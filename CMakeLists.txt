@@ -5734,6 +5734,20 @@ if(TARGET seabass_edit)
     set_tests_properties(delete_tracks_spelling_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # #347: a playlist exported from one copy of the fixture stick to
+    # another, saved, and read back in all three libraries, then undone.
+    add_executable(playlist_export_test tests/playlist_export_test.cpp
+        src/gui/edit/playlist_export_prepare.cpp src/gui/stick_catalogs.cpp)
+    target_include_directories(playlist_export_test PRIVATE src tests)
+    target_link_libraries(playlist_export_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(playlist_export_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME playlist_export_test COMMAND playlist_export_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(playlist_export_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     # #152: every staged change finds a file's export.pdb and Engine rows
     # the way the readers list them, on a copy of a real stick.
     add_executable(keyed_row_lookup_test tests/keyed_row_lookup_test.cpp)

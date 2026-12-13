@@ -1,0 +1,651 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// Export Playlist to Another Stick (#347), end to end: two sticks made
+// from copies of the anonymized fixture, a playlist of A prepared for B
+// (preparePlaylistExport), its changes saved on B, and B read back in all
+// three libraries. The fixture has no audio, so A gets a stand-in MP3 at
+// each of the playlist's tracks, and the length and tags come from readers
+// of this test's own (the export is what is tested, not TagLib).
+// The fixture's playlists are not the same across its libraries, so A gets
+// playlists of its own: "Seed Check" is exported to B first, which puts its
+// two tracks on B in every library, and "Export Check" holds those two and
+// two tracks only it has, all four in both rekordbox libraries of A. The
+// anonymized analysis files name their tracks padded with spaces, and a
+// few name another track; the test picks tracks whose files name them, and
+// gives those files the path as rekordbox writes it.
+// 1. B without the playlist and without the tracks only it held: those are
+//    to copy, the rest are on B already, nothing is asked.
+// 2. The save: the playlist on B in A's order in every library; each copy
+//    with A's rows, cues and analysis files; no track of B twice; A not
+//    written.
+// 3. B with the playlist now: asked, nothing staged; a new name answers
+//    it, the save adds a playlist and no track, and Undo takes it away.
+// 4. Undo of the first save: B as it was before it.
+
+#include <QString>
+#include <QStringList>
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "application/path_key.hpp"
+#include "application/ports/cancellation_token.hpp"
+#include "domain/playlist_tracks_deletion.hpp"
+#include "gui/edit/changes/delete_tracks_change.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/playlist_export_prepare.hpp"
+#include "gui/library_catalog_cache.hpp"
+#include "gui/stick_catalogs.hpp"
+#include "infrastructure/engine/libdjinterop_engine_reader.hpp"
+#include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "engine_change_fixture.hpp"
+
+using namespace seabass;
+using namespace seabass::gui;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+void require(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAILED: " << what << "\n";
+        std::exit(1);
+    }
+}
+
+std::string key(const std::string &path)
+{
+    return application::normalizedPathKey(path);
+}
+
+// A's tracks by file, for the readers below.
+std::map<std::string, domain::Track> sourceTracks;
+
+class StandInProbe : public application::TrackMetadataProbe
+{
+public:
+    std::optional<application::FileMetadata> read(const std::string &file) override
+    {
+        const auto found = sourceTracks.find(key(file));
+        if (found == sourceTracks.end()) {
+            return std::nullopt;
+        }
+        application::FileMetadata audio;
+        audio.durationSeconds = found->second.durationSeconds > 0 ? found->second.durationSeconds : 180.0;
+        audio.bitrate = found->second.bitrate > 0 ? found->second.bitrate : 320;
+        audio.sampleRate = 44100;
+        return audio;
+    }
+};
+
+class StandInTags : public application::TrackTagReader
+{
+public:
+    std::optional<domain::TrackTags> read(const std::string &file) override
+    {
+        if (sourceTracks.find(key(file)) == sourceTracks.end()) {
+            return std::nullopt;
+        }
+        return domain::TrackTags{};
+    }
+};
+
+std::vector<domain::PlaylistCatalog> readStick(const testing::EngineChangeStick &stick)
+{
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+    StickCatalogRead read = readAllStickCatalogTracks(pathToUtf8(stick.pioneer), application::CancellationToken::none());
+    require(read.failed.empty(), "every library on the stick reads");
+    require(read.catalogs.rekordbox && read.catalogs.oneLibrary && read.catalogs.engine, "all three libraries are on the stick");
+    std::vector<domain::PlaylistCatalog> catalogs;
+    catalogs.push_back({"rekordbox", std::move(*read.catalogs.rekordbox)});
+    catalogs.push_back({"onelibrary", std::move(*read.catalogs.oneLibrary)});
+    catalogs.push_back({"engine", std::move(*read.catalogs.engine)});
+    return catalogs;
+}
+
+// A file's place on its stick, from the stick's root.
+std::string placeOf(const std::string &file, const fs::path &root)
+{
+    const std::string prefix = pathToGenericUtf8(root) + "/";
+    const std::string generic = pathToGenericUtf8(pathFromUtf8(file));
+    require(generic.rfind(prefix, 0) == 0, "a file of the stick is under its root");
+    return generic.substr(prefix.size());
+}
+
+// The places of the playlist `name` in one library, in order, a repeat
+// once (as the export puts it).
+std::vector<std::string> playlistOf(const std::vector<domain::Track> &tracks, const std::string &name, const fs::path &root)
+{
+    std::multimap<int, std::string> byPosition;
+    for (const auto &track : tracks) {
+        for (const auto &membership : track.playlists) {
+            if (membership.name == name) {
+                byPosition.emplace(membership.position, placeOf(track.filePath, root));
+            }
+        }
+    }
+    std::vector<std::string> ordered;
+    std::set<std::string> seen;
+    for (const auto &[position, place] : byPosition) {
+        if (seen.insert(key(place)).second) {
+            ordered.push_back(place);
+        }
+    }
+    return ordered;
+}
+
+struct Libraries
+{
+    std::vector<domain::Track> rekordbox;
+    std::vector<domain::Track> oneLibrary;
+    std::vector<domain::Track> engine;
+};
+
+Libraries readBack(const testing::EngineChangeStick &stick)
+{
+    return {infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(),
+            infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)).readAll(),
+            infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll()};
+}
+
+std::map<std::string, std::vector<const domain::Track *>> byPlace(const std::vector<domain::Track> &tracks, const fs::path &root)
+{
+    std::map<std::string, std::vector<const domain::Track *>> rows;
+    for (const auto &track : tracks) {
+        if (!track.filePath.empty()) {
+            rows[key(placeOf(track.filePath, root))].push_back(&track);
+        }
+    }
+    return rows;
+}
+
+std::vector<double> cuePositions(const domain::Track &track)
+{
+    std::vector<double> at;
+    for (const auto &cue : track.cues) {
+        at.push_back(cue.positionMs);
+        if (cue.isLoop) {
+            at.push_back(cue.loopEndMs);
+        }
+    }
+    std::sort(at.begin(), at.end());
+    return at;
+}
+
+// What one library of B says of a track against what the same library of
+// A says: the fields, the cues and the tempo.
+void requireSameRow(const domain::Track &a, const domain::Track &b, const std::string &library)
+{
+    require(a.title == b.title && a.artist == b.artist && a.album == b.album, library + ": title, artist and album as on A");
+    require(std::fabs(a.bpm - b.bpm) < 0.01, library + ": the tempo as on A");
+    require(a.key == b.key, library + ": the key as on A");
+    const auto atA = cuePositions(a);
+    const auto atB = cuePositions(b);
+    require(atA.size() == atB.size(), library + ": as many cues as on A (" + std::to_string(atA.size()) + " against "
+                                          + std::to_string(atB.size()) + ")");
+    for (std::size_t i = 0; i < atA.size(); ++i) {
+        require(std::fabs(atA[i] - atB[i]) < 1.0, library + ": each cue where A has it");
+    }
+}
+
+std::map<std::string, std::string> databaseBytes(const testing::EngineChangeStick &stick)
+{
+    return {{"export.pdb", testing::fileBytes(stick.pioneer / "rekordbox" / "export.pdb")},
+            {"exportLibrary.db",
+             testing::fileBytes(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(stick.pioneer))))},
+            {"m.db", testing::fileBytes(stick.engine / "Database2" / "m.db")}};
+}
+
+PlaylistExportRequest requestFor(const testing::EngineChangeStick &a, const testing::EngineChangeStick &b,
+                                 const std::string &playlist, StandInProbe &probe, StandInTags &tags)
+{
+    PlaylistExportRequest request;
+    request.sourceRekordboxPath = a.pioneerPath();
+    request.sourceEnginePath = a.enginePath();
+    request.targetRekordboxPath = b.pioneerPath();
+    request.targetEnginePath = b.enginePath();
+    request.playlist = playlist;
+    request.date = "2026-12-13";
+    request.probe = &probe;
+    request.tags = &tags;
+    return request;
+}
+
+PreparedPlaylistExport prepare(const PlaylistExportRequest &request, const testing::EngineChangeStick &b)
+{
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+    return preparePlaylistExport(request, application::CancellationToken::none());
+}
+
+std::uint32_t bigEndian32(const std::string &bytes, size_t at)
+{
+    std::uint32_t value = 0;
+    for (size_t i = 0; i < 4; ++i) {
+        value = (value << 8) | static_cast<unsigned char>(bytes[at + i]);
+    }
+    return value;
+}
+
+void putBigEndian32(std::string &bytes, size_t at, std::uint32_t value)
+{
+    for (size_t i = 0; i < 4; ++i) {
+        bytes[at + i] = static_cast<char>((value >> (8 * (3 - i))) & 0xFF);
+    }
+}
+
+std::string fileBytes(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// The place an analysis file's PPTH names, trailing spaces taken off;
+// empty when it has none. The anonymized places are ASCII.
+std::string analysisPlace(const std::string &bytes)
+{
+    const size_t at = bytes.find("PPTH");
+    if (at == std::string::npos || bytes.size() < at + 16) {
+        return {};
+    }
+    const std::uint32_t header = bigEndian32(bytes, at + 4);
+    const std::uint32_t length = bigEndian32(bytes, at + 12);
+    if (bytes.size() < at + header + length) {
+        return {};
+    }
+    std::string place;
+    for (size_t i = 0; i + 1 < length; i += 2) {
+        const unsigned char high = static_cast<unsigned char>(bytes[at + header + i]);
+        const unsigned char low = static_cast<unsigned char>(bytes[at + header + i + 1]);
+        if (high == 0 && low != 0) {
+            place += static_cast<char>(low);
+        }
+    }
+    while (!place.empty() && place.back() == ' ') {
+        place.pop_back();
+    }
+    return place;
+}
+
+// Every analysis file beside `analysisFile` (its .DAT, .EXT, .2EX, named
+// from the stick's root) names
+// `place` ("/Contents/x.mp3"): the anonymized fixture has a few whose
+// files name other tracks, which the import rightly refuses to copy.
+bool analysisFilesName(const fs::path &root, const std::string &analysisFile, const std::string &place)
+{
+    const fs::path dir = (root / pathFromUtf8(analysisFile).relative_path()).parent_path();
+    if (!fs::is_directory(dir)) {
+        return false;
+    }
+    for (const auto &entry : fs::directory_iterator(dir)) {
+        if (entry.is_regular_file() && analysisPlace(fileBytes(entry.path())) != place) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The anonymized fixture pads each analysis file's path (PPTH) with
+// spaces to the original's length; rekordbox writes the place alone, and
+// the import copies only analysis files that name the track's place. This
+// gives A's copy of the files of `places` the place as rekordbox writes it.
+void unpadAnalysisPaths(const fs::path &pioneer, const std::set<std::string> &places)
+{
+    std::vector<fs::path> files;
+    for (const auto &entry : fs::recursive_directory_iterator(pioneer / "USBANLZ")) {
+        if (entry.is_regular_file()) {
+            files.push_back(entry.path());
+        }
+    }
+    for (const fs::path &file : files) {
+        std::string bytes = fileBytes(file);
+        const std::string place = analysisPlace(bytes);
+        if (place.empty() || places.count(place.substr(1)) == 0) {
+            continue;
+        }
+        const size_t at = bytes.find("PPTH");
+        std::string path;
+        for (const char c : place) {
+            path += '\0';
+            path += c;
+        }
+        path += std::string(2, '\0');
+        std::string rebuilt = bytes.substr(at, 16) + path;
+        putBigEndian32(rebuilt, 4, 16);
+        putBigEndian32(rebuilt, 8, static_cast<std::uint32_t>(16 + path.size()));
+        putBigEndian32(rebuilt, 12, static_cast<std::uint32_t>(path.size()));
+        bytes.replace(at, bigEndian32(bytes, at + 8), rebuilt);
+        putBigEndian32(bytes, 8, static_cast<std::uint32_t>(bytes.size()));
+        // A new file put in its place: the stick's analysis files are hard
+        // links to the committed fixture's (fixture_copy.hpp), which must
+        // stay as they are.
+        const fs::path rewritten = fs::path(file).concat(".unpadded");
+        std::ofstream(rewritten, std::ios::binary | std::ios::trunc) << bytes;
+        fs::rename(rewritten, file);
+    }
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: playlist_export_test <tests/fixtures/anonymized_library>\n";
+        return 2;
+    }
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const fs::path fixture = pathFromUtf8(argv[1]);
+    testing::sandboxSeabassHome(testing::scratchRoot() / "playlist_export_home");
+    const testing::EngineChangeStick a = testing::makeEngineChangeStick(fixture, "playlist_export_a");
+    const testing::EngineChangeStick b = testing::makeEngineChangeStick(fixture, "playlist_export_b");
+    testing::levelImportCounter(b);
+
+    // The playlist, made on A: the fixture's anonymized libraries share no
+    // playlist (one name holds other tracks in each) and no track between
+    // Engine and the two rekordbox libraries, so its tracks are ones both
+    // rekordbox libraries list, in no playlist there; not in the fixture's
+    // sorted order, so A's order shows. Two of them are held by a second
+    // playlist too ("Seed Check"); B gets those through an export of that
+    // playlist first, which puts them in all three of its libraries.
+    const std::string playlist = "Export Check";
+    const std::string seed = "Seed Check";
+    const QStringList all{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+    const QStringList rekordboxOnes{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
+    std::vector<std::string> placesInOrder;
+    std::vector<std::string> seedPlaces;
+    {
+        const std::vector<domain::PlaylistCatalog> fixtureCatalogs = readStick(a);
+        std::map<std::string, std::set<std::string>> formatsOf;
+        std::map<std::string, bool> inAPlaylist;
+        std::map<std::string, std::string> placeOfKey;
+        for (const auto &catalog : fixtureCatalogs) {
+            for (const auto &track : catalog.tracks) {
+                if (track.filePath.empty()) {
+                    continue;
+                }
+                const std::string place = placeOf(track.filePath, a.root);
+                formatsOf[key(place)].insert(catalog.format);
+                placeOfKey.emplace(key(place), place);
+                const bool ownAnalysis = catalog.format != "rekordbox" || track.analysisFile.empty() ||
+                                         analysisFilesName(a.root, track.analysisFile, "/" + place);
+                inAPlaylist[key(place)] = inAPlaylist[key(place)] || !track.playlists.empty() || !ownAnalysis;
+            }
+        }
+        std::vector<std::string> free;
+        for (const auto &[k, formats] : formatsOf) {
+            if (formats == std::set<std::string>{"onelibrary", "rekordbox"} && !inAPlaylist[k] && free.size() < 4) {
+                free.push_back(placeOfKey[k]);
+            }
+        }
+        require(free.size() == 4, "the fixture has four tracks in both rekordbox libraries and in no playlist");
+        placesInOrder = {free[3], free[0], free[2], free[1]};
+        seedPlaces = {free[1], free[0]};
+    }
+    const auto makePlaylist = [&](const std::string &name, const std::vector<std::string> &places) {
+        std::vector<std::shared_ptr<PendingChange>> changes{std::make_shared<CreatePlaylistChange>(
+            a.pioneerPath(), a.enginePath(), name, all, static_cast<int>(places.size()) + 1)};
+        for (const std::string &place : places) {
+            changes.push_back(std::make_shared<AddToPlaylistChange>(a.pioneerPath(), a.enginePath(), name,
+                                                                    pathToUtf8(a.root / pathFromUtf8(place)), QString(),
+                                                                    rekordboxOnes));
+        }
+        const auto made = testing::saveChanges(changes, a.pioneerPath(), a.enginePath());
+        require(made.error.isEmpty() && made.skippedIds.isEmpty(), "A gets the playlist " + name);
+    };
+    makePlaylist(playlist, placesInOrder);
+    // Every track of the playlist with its rows, before the seed holds two.
+    const domain::PlaylistTracksDeletion whole = domain::planPlaylistTracksDeletion(readStick(a), key, playlist);
+    require(whole.going.size() == 4 && whole.withoutFile == 0, "the playlist holds four tracks of its own");
+    makePlaylist(seed, seedPlaces);
+    const std::vector<domain::PlaylistCatalog> catalogsOfA = readStick(a);
+    const domain::PlaylistTracksDeletion plan = domain::planPlaylistTracksDeletion(catalogsOfA, key, playlist);
+    require(plan.going.size() == 2 && plan.staying.size() == 2 && plan.withoutFile == 0,
+            "the playlist has two tracks of its own and two of the seed's");
+
+    unpadAnalysisPaths(a.pioneer, std::set<std::string>(placesInOrder.begin(), placesInOrder.end()));
+    // A stand-in file at each of the playlist's tracks on A: a short LAME
+    // MP3 of the test fixtures, whose lead-in is known, each with a tag of
+    // its own, so that Engine's
+    // copy can take the grid from A's analysis files.
+    const fs::path standInAudio = fixture.parent_path() / "beat-click" / "beats-D-lame-44100.mp3";
+    require(fs::is_regular_file(standInAudio), "the stand-in MP3 is in the fixtures");
+    for (const auto &catalog : catalogsOfA) {
+        for (const auto &track : catalog.tracks) {
+            const bool inPlaylist = std::any_of(track.playlists.begin(), track.playlists.end(),
+                                                [&](const auto &m) { return m.name == playlist; });
+            if (!inPlaylist || track.filePath.empty()) {
+                continue;
+            }
+            sourceTracks.emplace(key(track.filePath), track);
+            const fs::path file = pathFromUtf8(track.filePath);
+            if (!fs::exists(file)) {
+                fs::create_directories(file.parent_path());
+                fs::copy_file(standInAudio, file);
+                // An ID3v1 tag naming the place, so that no two stand-ins
+                // are the same file.
+                std::string tag = "TAG" + placeOf(track.filePath, a.root);
+                tag.resize(128, '\0');
+                std::ofstream(file, std::ios::binary | std::ios::app) << tag;
+            }
+        }
+    }
+
+    StandInProbe probe;
+    StandInTags tags;
+    // A copy whose name B has for another file is asked about; copying it
+    // answers that.
+    const auto copyTheUnsure = [&](PlaylistExportRequest &request, PreparedPlaylistExport &prepared) {
+        for (const auto &row : prepared.rows) {
+            if (row.status == PlaylistExportRow::Status::Unsure) {
+                request.choices.unsure[row.sourceFile] = "copy";
+            }
+        }
+        if (!request.choices.unsure.empty()) {
+            std::cout << "  " << request.choices.unsure.size() << " unsure, copied\n";
+            prepared = prepare(request, b);
+        }
+    };
+
+    // B without any of the four tracks, then with the seed's two in all
+    // three libraries.
+    {
+        std::vector<DeleteTracksChange::Entry> entries;
+        for (const auto &track : whole.going) {
+            DeleteTracksChange::Entry entry{track.filePath, track.title, track.artist, track.rows};
+            for (auto &row : entry.rows) {
+                row.filePath = pathToUtf8(b.root / pathFromUtf8(placeOf(row.filePath, a.root)));
+            }
+            entry.filePath = pathToUtf8(b.root / pathFromUtf8(placeOf(track.filePath, a.root)));
+            for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+                if (std::none_of(entry.rows.begin(), entry.rows.end(), [&](const auto &row) { return row.format == format; })) {
+                    domain::Track row;
+                    row.format = format;
+                    row.filePath = entry.filePath;
+                    entry.rows.push_back(row);
+                    entry.standIns.push_back(format);
+                }
+            }
+            entries.push_back(std::move(entry));
+        }
+        const auto removed = testing::saveChanges(
+            {std::make_shared<DeleteTracksChange>(b.pioneerPath(), b.enginePath(), std::move(entries))},
+            b.pioneerPath(), b.enginePath());
+        require(removed.error.isEmpty() && removed.skippedIds.isEmpty(), "B loses the four tracks");
+
+        PlaylistExportRequest seeding = requestFor(a, b, seed, probe, tags);
+        PreparedPlaylistExport seeded = prepare(seeding, b);
+        copyTheUnsure(seeding, seeded);
+        require(seeded.refusal.empty() && seeded.openQuestions == 0 && seeded.toCopy == 2,
+                "the seed's two tracks are to copy to B");
+        const auto saved = testing::saveChanges(seeded.staging.changes, b.pioneerPath(), b.enginePath());
+        require(saved.error.isEmpty() && saved.skippedIds.isEmpty(),
+                "the seed saves on B: " + saved.error.toStdString() + " skipped " + saved.skippedIds.join(QStringLiteral(", ")).toStdString());
+        const Libraries onB = readBack(b);
+        require(playlistOf(onB.engine, seed, b.root) == seedPlaces, "B has the seed in all three libraries");
+        require(playlistOf(onB.rekordbox, playlist, b.root).empty() && playlistOf(onB.engine, playlist, b.root).empty(),
+                "B has no playlist of the export's name");
+    }
+
+    const Libraries onABefore = readBack(a);
+    const std::vector<std::string> expected = placesInOrder;
+    require(playlistOf(onABefore.rekordbox, playlist, a.root) == expected, "A's export.pdb has A's order");
+    require(playlistOf(onABefore.oneLibrary, playlist, a.root) == expected, "A's OneLibrary has A's order");
+    require(playlistOf(onABefore.engine, playlist, a.root).empty(), "A's Engine library has the playlist empty");
+    const auto aBytes = databaseBytes(a);
+    const auto bBytesBefore = databaseBytes(b);
+    const Libraries onBBefore = readBack(b);
+
+    // 1. What the export comes to.
+    PlaylistExportRequest request = requestFor(a, b, playlist, probe, tags);
+    PreparedPlaylistExport prepared = prepare(request, b);
+    require(prepared.refusal.empty(), "the export is not refused: " + prepared.refusal);
+    require(!prepared.playlistExists, "B has no playlist of that name");
+    copyTheUnsure(request, prepared);
+    require(prepared.openQuestions == 0 && prepared.staged, "nothing is asked and the export is staged");
+    require(prepared.toCopy == static_cast<int>(plan.going.size()),
+            "the tracks only the playlist held are to copy (" + std::to_string(prepared.toCopy) + ")");
+    require(prepared.onTarget == static_cast<int>(plan.staying.size()), "the tracks another playlist holds are on B (" + std::to_string(prepared.onTarget) + " of "
+                + std::to_string(plan.staying.size()) + ")");
+    require(prepared.differing == 0 && prepared.leftOut == 0, "none differs, none is left out");
+    require(prepared.bytesToCopy > 0 && prepared.freeBytes > 0, "the size to copy and B's room are known");
+    std::cout << "case 1 (" << prepared.toCopy << " to copy, " << prepared.onTarget << " on B, nothing asked) OK\n";
+
+    // 2. The save.
+    const auto saved = testing::saveChanges(prepared.staging.changes, b.pioneerPath(), b.enginePath());
+    require(saved.error.isEmpty(), "the export saves: " + saved.error.toStdString());
+    require(saved.skippedIds.isEmpty(), "no change of the export is skipped");
+    require(databaseBytes(a) == aBytes, "nothing of A is written");
+    const Libraries onB = readBack(b);
+    require(playlistOf(onB.rekordbox, playlist, b.root) == expected, "B's export.pdb has the playlist in A's order");
+    require(playlistOf(onB.oneLibrary, playlist, b.root) == expected, "B's OneLibrary has the playlist in A's order");
+    require(playlistOf(onB.engine, playlist, b.root) == expected, "B's Engine library has the playlist in A's order");
+    // Every library of B is held against A's export.pdb row the export
+    // reads: A's Engine library does not list these tracks, and the
+    // fixture anonymized A's OneLibrary on its own, so its titles are not
+    // those of A's export.pdb.
+    const std::pair<const std::vector<domain::Track> *, const std::vector<domain::Track> *> pairs[] = {
+        {&onABefore.rekordbox, &onB.rekordbox}, {&onABefore.rekordbox, &onB.oneLibrary}, {&onABefore.rekordbox, &onB.engine}};
+    const std::vector<domain::Track> *before[] = {&onBBefore.rekordbox, &onBBefore.oneLibrary, &onBBefore.engine};
+    const char *names[] = {"export.pdb", "OneLibrary", "Engine"};
+    for (int library = 0; library < 3; ++library) {
+        const auto rowsOfA = byPlace(*pairs[library].first, a.root);
+        const auto rowsOfB = byPlace(*pairs[library].second, b.root);
+        const auto rowsOfBBefore = byPlace(*before[library], b.root);
+        require(pairs[library].second->size() == before[library]->size() + plan.going.size(),
+                std::string(names[library]) + ": one row more for each copy, none for a track B had");
+        for (const std::string &place : expected) {
+            const auto atA = rowsOfA.find(key(place));
+            const auto atB = rowsOfB.find(key(place));
+            require(atA != rowsOfA.end() && atA->second.size() == 1, std::string(names[library]) + ": A lists the track once");
+            require(atB != rowsOfB.end() && atB->second.size() == 1, std::string(names[library]) + ": B lists the track once");
+            requireSameRow(*atA->second.front(), *atB->second.front(), names[library]);
+            if (rowsOfBBefore.count(key(place)) == 0) {
+                require(testing::fileBytes(b.root / pathFromUtf8(place)) == testing::fileBytes(a.root / pathFromUtf8(place)),
+                        "a copy's file is A's byte for byte");
+            }
+        }
+    }
+    // The rest of a copy's analysis: rekordbox's analysis files as A has
+    // them.
+    {
+        const auto rowsOfA = byPlace(onABefore.rekordbox, a.root);
+        const auto rowsOfB = byPlace(onB.rekordbox, b.root);
+        const auto engineOfB = byPlace(onB.engine, b.root);
+        int analysed = 0;
+        for (const auto &track : plan.going) {
+            const std::string place = key(placeOf(track.filePath, a.root));
+            const domain::Track &ra = *rowsOfA.at(place).front();
+            const domain::Track &rb = *rowsOfB.at(place).front();
+            require(!ra.analysisFile.empty(), "A's copy names its analysis file");
+            require(!rb.analysisFile.empty(), "a copy names its analysis file");
+            const fs::path analysisOfA = a.root / pathFromUtf8(ra.analysisFile).relative_path();
+            const fs::path analysisOfB = b.root / pathFromUtf8(rb.analysisFile).relative_path();
+            for (const char *extension : {".DAT", ".EXT", ".2EX"}) {
+                const fs::path fromA = fs::path(analysisOfA).replace_extension(extension);
+                const fs::path onToB = fs::path(analysisOfB).replace_extension(extension);
+                if (fs::exists(fromA)) {
+                    require(fs::exists(onToB) && testing::fileBytes(fromA) == testing::fileBytes(onToB),
+                            std::string("a copy's ") + extension + " is A's");
+                    ++analysed;
+                }
+            }
+            // The grid and overview Engine takes from rekordbox's previews
+            // (as Create Engine Library does), and the anonymized fixture's
+            // analysis files carry none: the copy has its Engine row and
+            // cues, and no grid made up without them.
+            const auto performance = testing::sqlRows(
+                b.db, "SELECT beatData IS NULL, overviewWaveFormData IS NULL FROM PerformanceData WHERE trackId = "
+                          + engineOfB.at(place).front()->sourceId);
+            require(performance.size() == 1 && performance.front() == std::vector<std::string>{"1", "1"},
+                    "a copy has its Engine performance row, with no grid where A's analysis has no preview");
+        }
+        require(analysed > 0, "the copies carry analysis files");
+        std::cout << "  " << analysed << " analysis files copied as A has them\n";
+    }
+    std::cout << "case 2 (the playlist on B in A's order in every library; copies with A's rows, cues and "
+                 "analysis files; no track twice; A not written) OK\n";
+
+    // 3. B with the playlist now: asked, then a playlist of another name
+    // with no track added.
+    {
+        const Libraries before = readBack(b);
+        const auto bBytesWithPlaylist = databaseBytes(b);
+        PlaylistExportRequest again = requestFor(a, b, playlist, probe, tags);
+        PreparedPlaylistExport asked = prepare(again, b);
+        require(asked.refusal.empty() && asked.playlistExists, "B has the playlist: asked");
+        require(asked.openQuestions >= 1 && !asked.staged, "nothing is staged while it is asked");
+        require(asked.onTarget == static_cast<int>(expected.size()) && asked.toCopy == 0, "every track is on B");
+        again.choices.existing = PlaylistExportChoices::Existing::NewName;
+        again.choices.newName = "Exported Copy";
+        asked = prepare(again, b);
+        require(asked.openQuestions == 0 && asked.staged && asked.targetPlaylist == "Exported Copy",
+                "a new name answers it");
+        const auto savedAgain = testing::saveChanges(asked.staging.changes, b.pioneerPath(), b.enginePath());
+        require(savedAgain.error.isEmpty() && savedAgain.skippedIds.isEmpty(),
+                "the second export saves: " + savedAgain.error.toStdString());
+        const Libraries after = readBack(b);
+        require(after.rekordbox.size() == before.rekordbox.size() && after.oneLibrary.size() == before.oneLibrary.size()
+                    && after.engine.size() == before.engine.size(),
+                "no track is added to B");
+        require(playlistOf(after.rekordbox, "Exported Copy", b.root) == expected
+                    && playlistOf(after.oneLibrary, "Exported Copy", b.root) == expected
+                    && playlistOf(after.engine, "Exported Copy", b.root) == expected,
+                "the new playlist has A's tracks in A's order in every library");
+        require(playlistOf(after.rekordbox, playlist, b.root) == expected
+                    && playlistOf(after.engine, playlist, b.root) == expected,
+                "the first playlist is as it was");
+        const auto undone = testing::undoSave(savedAgain, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty(), "Undo of the second export runs: " + undone.error.toStdString());
+        require(databaseBytes(b) == bBytesWithPlaylist, "Undo takes the second playlist away again");
+    }
+    std::cout << "case 3 (the name taken on B: asked, then a new playlist with no track added, undone) OK\n";
+
+    // 4. Undo.
+    {
+        const auto undone = testing::undoSave(saved, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty(), "Undo runs: " + undone.error.toStdString());
+        require(databaseBytes(b) == bBytesBefore, "B's libraries are as they were before the export");
+        for (const auto &track : plan.going) {
+            require(!fs::exists(b.root / pathFromUtf8(placeOf(track.filePath, a.root))), "no copied file stays on B");
+        }
+        require(databaseBytes(a) == aBytes, "A is still as it was");
+    }
+    std::cout << "case 4 (Undo: B as before the export) OK\n";
+
+    return 0;
+}
