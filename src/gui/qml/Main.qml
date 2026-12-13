@@ -302,6 +302,12 @@ ApplicationWindow {
                 window.stickGoneLabel = label;
             }
             window.checkCurrentPageStick();
+            const page = stackView.currentItem;
+            const stickPath = window.currentPageStickPath();
+            if (page && typeof page.stickReturned === "function" && stickPath.length > 0
+                    && mediaCtrl.pathIsPresent(stickPath)) {
+                page.stickReturned();
+            }
         }
     }
     Connections {

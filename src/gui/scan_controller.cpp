@@ -564,6 +564,9 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         ScanTaskResult failed;
         failed.phase = tracksPublished ? ScanTaskResult::Phase::Cues : ScanTaskResult::Phase::Tracks;
         failed.errorMessage = QString::fromStdString(e.what());
+        if (looksLikeStickGone(failed.errorMessage)) {
+            failed.errorMessage = stickGoneMessage();
+        }
         failed.accessDenied = catalogRefused(catalog, path.toStdString());
         if (const auto version = unsupportedSchemaVersion(failed.errorMessage); version && !failed.accessDenied) {
             failed.unsupportedSchema = *version;

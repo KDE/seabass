@@ -172,6 +172,19 @@ private slots:
         QCOMPARE(userFacingReadError(QStringLiteral("Unsupported schema: unknown")), QStringLiteral("Unsupported schema: unknown"));
     }
 
+    // Issue #287: a drive that went away mid-read is said plainly, not as
+    // the system's raw filesystem error.
+    void aPulledStickIsSaidPlainly()
+    {
+        const QString raw = QStringLiteral("last_write_time: A device which does not exist was specified");
+        QVERIFY(looksLikeStickGone(raw));
+        QVERIFY(looksLikeStickGone(QStringLiteral("last_write_time: No such device")));
+        QVERIFY(!looksLikeStickGone(QStringLiteral("database disk image is malformed")));
+        QCOMPARE(userFacingReadError(raw), stickGoneMessage());
+        QVERIFY(stickGoneMessage().contains(QStringLiteral("Plug the stick back in")));
+        QVERIFY(!stickGoneMessage().contains(QStringLiteral("--")));
+    }
+
     // Each site says what it can honestly claim: a read leaves things as
     // they were, the check after a restore says the files were written.
     void theWordsFitWhereTheLibraryWasRead()

@@ -3070,6 +3070,16 @@ Page {
         root.matchingPanelOpen = true;
     }
 
+    // Called by the window when a stick is plugged in again. A read that
+    // failed because the stick went is tried once more, so the list fills
+    // without Browse being reopened (issue #287).
+    function stickReturned() {
+        if (scanController.errorMessage.length > 0) {
+            scanErrorDialog.close();
+            root.rescan();
+        }
+    }
+
     function rescan() {
         // A reveal left from an earlier save is not this scan's.
         root.playlistToReveal = "";
