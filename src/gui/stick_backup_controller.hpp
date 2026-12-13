@@ -89,6 +89,14 @@ public:
     // restores the real one.
     using StickReader = std::function<infrastructure::system::StickHardwareInfo(const QString &stickRoot)>;
     static void setStickReaderForTesting(StickReader reader);
+    // Tests: called for every progress step of Back Up Now, on the worker
+    // thread and before the steps are thinned out for the page, with the
+    // run's token. A test cancels from here at an exact point; a cancel
+    // through the page's queued progress can arrive after a fast run has
+    // finished. Empty turns it off. backUp() takes a copy when it starts,
+    // so setting or clearing it during a run changes only later runs.
+    using BackupProgressHook = std::function<void(const application::BackupProgress &, application::CancellationToken &)>;
+    static void setBackupProgressHookForTesting(BackupProgressHook hook);
     ~StickBackupController() override;
 
     QString stickLabel() const { return m_stickLabel; }

@@ -69,6 +69,12 @@ StickBackupController::StickReader &stickReaderForTesting()
     return reader;
 }
 
+StickBackupController::BackupProgressHook &backupProgressHookForTesting()
+{
+    static StickBackupController::BackupProgressHook hook;
+    return hook;
+}
+
 infrastructure::system::StickHardwareInfo readStick(const QString &root, const std::string &label)
 {
     if (const auto &reader = stickReaderForTesting()) {
@@ -101,6 +107,11 @@ QString phaseName(BackupProgress::Phase phase)
 void StickBackupController::setStickReaderForTesting(StickReader reader)
 {
     stickReaderForTesting() = std::move(reader);
+}
+
+void StickBackupController::setBackupProgressHookForTesting(BackupProgressHook hook)
+{
+    backupProgressHookForTesting() = std::move(hook);
 }
 
 struct StickBackupController::PreviewResult
@@ -625,7 +636,11 @@ void StickBackupController::backUp()
     options.conflictingProcessProbe = [] { return infrastructure::system::isConflictingDjSoftwareRunning(); };
     QPointer<StickBackupController> self(this);
     auto lastPost = std::make_shared<std::chrono::steady_clock::time_point>();
-    options.onProgress = [self, lastPost](const BackupProgress &progress) {
+    options.onProgress = [self, lastPost, hook = backupProgressHookForTesting(),
+                          cancel = m_cancel](const BackupProgress &progress) mutable {
+        if (hook) {
+            hook(progress, cancel);
+        }
         auto now = std::chrono::steady_clock::now();
         bool phaseEdge = progress.bytesDone == 0 || progress.bytesDone == progress.bytesTotal;
         if (!phaseEdge && now - *lastPost < std::chrono::milliseconds(100)) {

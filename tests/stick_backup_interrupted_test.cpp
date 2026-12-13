@@ -149,15 +149,20 @@ struct Fixture
         }
     }
     // Leaves the Keep or Discard question open.
+    // The cancel is made on the worker thread at the first bytes read: from
+    // the page's queued progress it came after the end of a run fast enough
+    // (hardware SHA-256) to finish 48 MB between two updates.
     void backUpAndCancel()
     {
-        QObject::connect(page.get(), &StickBackupController::progressChanged, [this] {
-            if (page->bytesDone() > 0) {
-                page->cancel();
-            }
-        });
+        StickBackupController::setBackupProgressHookForTesting(
+            [](const BackupProgress &progress, CancellationToken &cancel) {
+                if (progress.phase == BackupProgress::Phase::Reading && progress.bytesDone > 0) {
+                    cancel.cancel();
+                }
+            });
         page->backUp();
         settle();
+        StickBackupController::setBackupProgressHookForTesting({});
         assert(page->pendingCancelDecision());
     }
     std::string pageError() const { return page->lastBackup().value("error").toString().toStdString(); }
