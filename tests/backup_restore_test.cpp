@@ -430,6 +430,41 @@ int main()
         std::cout << "case 7 (a damaged entry is reported and not written; the rest is) OK\n";
     }
 
+    // ---- An entry past the threaded-hash threshold (1 MiB) restores, and
+    // its damaged twin is caught: the CRC and SHA-256 run on a second thread
+    // for it, the other cases' entries all hash inline ----
+    {
+        Fixture f("big-entry");
+        const std::string big = pseudoRandom(1'500'000, 7);
+        writeFile(f.stick / "Contents" / "big.bin", big, 1'700'000'005);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        RestoreSummary summary = RestoreStickBackup::execute(f.restore);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(readFile(f.target / "Contents" / "big.bin") == big);
+        assert(tempFilesUnder(f.target) == 0);
+
+        // The same entry with one archive byte flipped, deep in its data.
+        fs::remove_all(f.target);
+        fs::create_directories(f.target);
+        std::uint64_t at = 0;
+        {
+            PosixArchiveFile file(f.archive, PosixArchiveFile::OpenMode::ReadOnly);
+            Zip64Reader reader = Zip64Reader::open(file);
+            at = reader.dataOffset(*reader.findEntry("Contents/big.bin")) + 1'200'000;
+        }
+        std::string bytes = readFile(f.archive);
+        bytes[static_cast<std::size_t>(at)] ^= 0x01;
+        std::ofstream(f.archive, std::ios::binary) << bytes;
+        summary = RestoreStickBackup::execute(f.restore);
+        assert(summary.status == RestoreSummary::Status::RestoredWithProblems);
+        assert(summary.writeErrors.size() == 1 && summary.writeErrors[0].find("Contents/big.bin") != std::string::npos);
+        assert(summary.writeErrors[0].find("checksum mismatch") != std::string::npos);
+        assert(!fs::exists(f.target / "Contents" / "big.bin"));
+        assert(fs::exists(f.target / "Contents" / "Sub" / "b.mp3"));
+        assert(tempFilesUnder(f.target) == 0);
+        std::cout << "case big-entry (an entry of 1.5 MiB restores; flipped, it is reported damaged and not written) OK\n";
+    }
+
     // ---- Cancel leaves no half-written file ----
     {
         Fixture f("cancel");
