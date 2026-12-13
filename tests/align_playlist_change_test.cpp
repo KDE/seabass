@@ -1195,6 +1195,77 @@ int main(int argc, char **argv)
     }
     std::cout << "case 9 (Engine playlists by id: a title holding a slash, same-named playlists in two folders) OK\n";
 
+    // 10. The scan's choice of one Engine twin (#324), through the functions
+    //     the Library Health page calls: the playlist the reference's titles
+    //     name alone, and what staging then passes on. Two Engine playlists
+    //     spell "Tx/Pl". Titles that name exactly one: written there only,
+    //     with the twin count dropped and the id kept together. Titles that
+    //     name neither: no id, the twins stay, the save refuses.
+    {
+        using Titles = std::vector<std::string>;
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(engine));
+            db.create_root_playlist("Tx/Pl");
+            db.create_root_playlist("Tx").create_sub_playlist("Pl");
+        }
+        const auto nodes = infrastructure::engine::listEnginePlaylists(pathToUtf8(engine));
+        const std::int64_t flat = infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Tx/Pl"});
+        const std::int64_t nested = infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Tx", "Pl"});
+        assert(flat != 0 && nested != 0 && flat != nested);
+        assert(domain::engineIdNamedBy(nodes, Titles{"Tx", "Pl"}) == nested);
+        assert(domain::engineIdNamedBy(nodes, Titles{"Tx/Pl"}) == flat);
+        assert(domain::engineIdNamedBy(nodes, Titles{"Tx", "Other"}) == 0 && "titles naming neither");
+        assert(domain::engineIdNamedBy(nodes, Titles{}) == 0 && "no titles");
+        {
+            // Two nodes of the same titles (never in a valid m.db, but the
+            // rule is "exactly one"): no choice.
+            auto doubled = nodes;
+            doubled.push_back(doubled.front());
+            assert(domain::engineIdNamedBy(doubled, doubled.front().titles) == 0);
+        }
+        const std::map<std::string, int> seen{{"engine", 2}, {"rekordbox", 1}};
+        const auto listed = [&](std::int64_t id) {
+            return infrastructure::engine::engineTrackIdsInPlaylistById(pathToUtf8(engine), id);
+        };
+        domain::PlaylistAlignment toEngine;
+        toEngine.format = "engine";
+        toEngine.add = {engineRow(engineId[A01])};
+        const auto stage = [&](const std::map<std::string, std::int64_t> &planned, const std::string &reference,
+                               const Titles &titles) {
+            auto staged = domain::twinsForStaging(seen, planned, reference);
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            return std::pair{staged, runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                                     pioneerQ, engineQ, "Tx/Pl", reference,
+                                                     std::vector<domain::PlaylistAlignment>{toEngine}, 1, staged.twins, titles,
+                                                     staged.engineId)},
+                                                 ctx)};
+        };
+        {
+            // Titles naming neither: nothing planned by id, twins kept, refused.
+            const auto [staged, result] = stage({}, "rekordbox", Titles{"Tx", "Other"});
+            assert(staged.engineId == 0 && staged.twins == seen);
+            assert(!result.error.isEmpty() && "the twins refuse");
+            assert(listed(flat).empty() && listed(nested).empty() && "nothing written");
+        }
+        {
+            // A plan narrowed for another reference is not this one's.
+            const auto [staged, result] = stage({{"onelibrary", nested}}, "rekordbox", Titles{"Tx", "Pl"});
+            assert(staged.engineId == 0 && staged.twins.contains("engine"));
+            assert(!result.error.isEmpty());
+            assert(listed(flat).empty() && listed(nested).empty());
+        }
+        {
+            // Titles naming the nested one: it alone is written to.
+            const std::int64_t chosen = domain::engineIdNamedBy(nodes, Titles{"Tx", "Pl"});
+            const auto [staged, result] = stage({{"rekordbox", chosen}}, "rekordbox", Titles{"Tx", "Pl"});
+            assert(staged.engineId == nested && !staged.twins.contains("engine") && staged.twins.at("rekordbox") == 1);
+            assert(result.error.isEmpty() && "the scan's choice goes through");
+            assert((listed(nested) == std::vector<std::int64_t>{engineId[A01]}));
+            assert(listed(flat).empty() && "the other twin is untouched");
+        }
+    }
+    std::cout << "case 10 (the scan's choice of one Engine twin is staged with its id, or refused) OK\n";
+
     fs::remove_all(three);
     std::cout << "align_playlist_change_test: all cases passed\n";
     return 0;

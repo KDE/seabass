@@ -6,11 +6,13 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "domain/engine_update_planning.hpp"
 #include "domain/track.hpp"
 
 namespace seabass::domain
@@ -130,6 +132,24 @@ std::vector<PlaylistAlignment> alignTo(const PlaylistDifference &difference, con
 std::optional<std::vector<PlaylistAlignment>> alignFromOneEnginePlaylist(
     const std::vector<PlaylistCatalog> &catalogs, const PlaylistDifference &difference, const std::string &reference,
     std::int64_t engineId, const std::function<std::string(const std::string &)> &key);
+
+// Playlist.id of the one Engine playlist or folder whose `titles` are
+// exactly these; 0 when none or several are (the plan then stays the
+// union of the twins, and they still refuse).
+std::int64_t engineIdNamedBy(const std::vector<EnginePlaylistInfo> &nodes, const std::vector<std::string> &titles);
+
+// What staging an alignment passes to AlignPlaylistChange: the twin counts
+// the scan saw, less Engine's when the plan was narrowed to one Engine
+// playlist for `reference` (`plannedById`), and that playlist's id. The
+// erase and the id go together: the count without the id would let the
+// save write into either twin.
+struct StagedTwins
+{
+    std::map<std::string, int> twins;
+    std::int64_t engineId = 0;
+};
+StagedTwins twinsForStaging(const std::map<std::string, int> &twinsAtScan,
+                            const std::map<std::string, std::int64_t> &plannedById, const std::string &reference);
 
 // The "same song" rule alignTo() swaps copies by.
 bool sameSong(const Track &a, const Track &b);

@@ -690,15 +690,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     } catch (const std::exception &) {
                         return std::nullopt;
                     }
-                    std::int64_t id = 0;
-                    int named = 0;
-                    for (const auto &node : *engineNodes) {
-                        if (node.titles == titles) {
-                            id = node.id;
-                            ++named;
-                        }
-                    }
-                    if (named != 1 || id == 0) {
+                    const std::int64_t id = domain::engineIdNamedBy(*engineNodes, titles);
+                    if (id == 0) {
                         return std::nullopt;
                     }
                     auto alignments = domain::alignFromOneEnginePlaylist(
@@ -2619,15 +2612,10 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
     // Staged first (it replaces a match staged before): refused, the
     // choice made before, staged or being read, stays as it was.
     const auto titles = finding->titlesByReference.find(ref);
-    std::map<std::string, int> twins = finding->twinsAtScan;
-    std::int64_t engineId = 0;
-    if (const auto planned = finding->enginePlannedById.find(ref); planned != finding->enginePlannedById.end()) {
-        twins.erase("engine");
-        engineId = planned->second;
-    }
+    auto staged = domain::twinsForStaging(finding->twinsAtScan, finding->enginePlannedById, ref);
     if (!m_session->stage(std::make_unique<AlignPlaylistChange>(
-            m_rekordboxPath, m_enginePath, name, ref, alignments->second, 1, std::move(twins),
-            titles == finding->titlesByReference.end() ? std::vector<std::string>{} : titles->second, engineId))) {
+            m_rekordboxPath, m_enginePath, name, ref, alignments->second, 1, std::move(staged.twins),
+            titles == finding->titlesByReference.end() ? std::vector<std::string>{} : titles->second, staged.engineId))) {
         emit playlistsChanged();
         return;
     }

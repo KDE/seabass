@@ -357,4 +357,31 @@ std::optional<std::vector<PlaylistAlignment>> alignFromOneEnginePlaylist(
     return alignments;
 }
 
+std::int64_t engineIdNamedBy(const std::vector<EnginePlaylistInfo> &nodes, const std::vector<std::string> &titles)
+{
+    if (titles.empty()) {
+        return 0;
+    }
+    std::int64_t id = 0;
+    int named = 0;
+    for (const auto &node : nodes) {
+        if (node.titles == titles) {
+            id = node.id;
+            ++named;
+        }
+    }
+    return named == 1 ? id : 0;
+}
+
+StagedTwins twinsForStaging(const std::map<std::string, int> &twinsAtScan,
+                            const std::map<std::string, std::int64_t> &plannedById, const std::string &reference)
+{
+    StagedTwins out{twinsAtScan, 0};
+    if (const auto planned = plannedById.find(reference); planned != plannedById.end() && planned->second != 0) {
+        out.twins.erase("engine");
+        out.engineId = planned->second;
+    }
+    return out;
+}
+
 }  // namespace seabass::domain
