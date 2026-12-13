@@ -7,12 +7,16 @@
 #include "transform.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -33,8 +37,9 @@ constexpr double WorkingRateHz = 11025.0;
 constexpr std::size_t FrameSamples = 16384;
 constexpr std::size_t FrameStep = 4096;
 constexpr int Octaves = 5;
-constexpr int ThirdsPerOctave = 36;
-constexpr int Thirds = Octaves * ThirdsPerOctave;
+// What a picture is read from: fifteenths of a semitone, five octaves of them.
+constexpr std::size_t PerSemitone = 15;
+constexpr std::size_t Fifteenths = Octaves * 12 * PerSemitone;
 
 // One weight an octave (C2 upwards, five of them) and a note, the tonic first: major, then minor.
 constexpr std::array<double, 60> MajorWeights{
@@ -92,47 +97,29 @@ private:
     double m_z1 = 0.0, m_z2 = 0.0;
 };
 
-// How much of each third of a semitone a track has, from C2 up five
-// octaves, read as the track comes: feed() its audio in pieces, in
-// order, then finish(). What is held meanwhile is one frame of the
-// thinned audio (a second and a half) and the sums.
-//
-// The audio is thinned first: every `step`th sample, after an
-// eighth-order Butterworth low-pass at four tenths of the new rate, so
-// that what would fold down into the notes (at 11 kHz, everything from
-// 8.9 kHz up) is 45 dB down and more. Then frame by frame, each a third
-// of a second after the one before: the peaks of its spectrum, each at
-// its true frequency (a parabola through the peak and its neighbors on
-// a log scale), gathered into thirds of a semitone, and every frame
-// counted the same, loud or quiet.
-class ThirdsReader
+// The audio thinned: every `step`th sample, after an eighth-order
+// Butterworth low-pass at four tenths of the new rate, so that what
+// would fold down into the notes (at 11 kHz, everything from 8.9 kHz up)
+// is 45 dB down and more.
+class Thinner
 {
 public:
     // `sampleRateHz` is KeyLowestSampleRateHz at the least.
-    explicit ThirdsReader(int sampleRateHz)
+    explicit Thinner(int sampleRateHz)
         : m_step(static_cast<std::size_t>(std::max(1.0, std::round(sampleRateHz / WorkingRateHz)))),
           m_rate(static_cast<double>(sampleRateHz) / static_cast<double>(m_step)),
           // The four sections of an eighth-order Butterworth.
           m_sections{LowPass(0.4 * m_rate, sampleRateHz, Q[0]), LowPass(0.4 * m_rate, sampleRateHz, Q[1]),
-                     LowPass(0.4 * m_rate, sampleRateHz, Q[2]), LowPass(0.4 * m_rate, sampleRateHz, Q[3])},
-          m_binHz(m_rate / static_cast<double>(FrameSamples)), m_window(FrameSamples), m_re(FrameSamples), m_im(FrameSamples)
+                     LowPass(0.4 * m_rate, sampleRateHz, Q[2]), LowPass(0.4 * m_rate, sampleRateHz, Q[3])}
     {
-        const auto firstBinAt = [&](double hz) { return static_cast<std::size_t>(std::ceil(hz / m_binHz)); };
-        m_low = std::max<std::size_t>(firstBinAt(m_c2 * std::pow(2.0, -0.5 / 12.0)), 2);
-        m_high = std::min(firstBinAt(m_c2 * 32.0 * std::pow(2.0, 0.5 / 12.0)), FrameSamples / 2 - 1);
-        for (std::size_t i = 0; i < FrameSamples; ++i) {
-            m_window[i] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(FrameSamples - 1));
-        }
-        internal::prepare(m_twiddles, FrameSamples, false, true);
-        m_magnitude.resize(m_high + 2);
-        m_audio.reserve(FrameSamples);
     }
 
-    void feed(std::span<const float> samples)
+    // The rate of what comes out.
+    double rate() const { return m_rate; }
+
+    // The samples kept of `samples`, added to `kept`.
+    void thin(std::span<const float> samples, std::vector<double> &kept)
     {
-        if (m_high <= m_low) {
-            return;
-        }
         // The filters in the loop's own hands while it runs: left in
         // the object, every sample kept would have to be taken for a
         // change to them. And the samples kept are counted down to, not
@@ -150,11 +137,7 @@ public:
             }
             if (untilKept == 0) {
                 untilKept = m_step;
-                m_audio.push_back(x);
-                if (m_audio.size() == FrameSamples) {
-                    frame();
-                    m_audio.erase(m_audio.begin(), m_audio.begin() + FrameStep);
-                }
+                kept.push_back(x);
             }
             --untilKept;
         }
@@ -162,9 +145,359 @@ public:
         m_untilKept = untilKept;
     }
 
+private:
+    static constexpr std::array<double, 4> Q{0.50979557910415917, 0.60134488693504529, 0.89997622313641570, 2.5629154477415055};
+
+    std::size_t m_step;
+    double m_rate;
+    std::array<LowPass, 4> m_sections;
+    // How many samples come before the next one kept.
+    std::size_t m_untilKept = 0;
+};
+
+// The value at the middle of `window` (Span values, in order) once
+// `gone` has been replaced by `come`: the window kept in order by
+// moving the new value to its place, where sorting the window again
+// would take many more steps.
+template<std::size_t Span>
+void replaceInOrder(std::array<double, Span> &window, double gone, double come)
+{
+    std::size_t i = 0;
+    while (i + 1 < Span && window[i] != gone) {
+        ++i;
+    }
+    while (i + 1 < Span && window[i + 1] < come) {
+        window[i] = window[i + 1];
+        ++i;
+    }
+    while (i > 0 && window[i - 1] > come) {
+        window[i] = window[i - 1];
+        --i;
+    }
+    window[i] = come;
+}
+
+// The harmonic part of the thinned audio: what holds its pitch, with
+// what is struck (drums, clicks: there for an instant, over many
+// pitches) taken out. Median-filtering separation (Fitzgerald 2010):
+// short frames of the spectrum, 93 ms long at 11 kHz and a quarter of
+// that apart, below 2.4 kHz (the notes read end at C7, 2.1 kHz). A
+// bin's median over 17 frames, its own and eight either side, is what
+// holds there; its median over 17 bins of its own frame, what is
+// struck. Each bin keeps the harmonic share of itself, H² / (H² + P²),
+// and the frames are made audio again, overlapping as they were.
+//
+// Read as the audio comes, and the same as it would be over the whole
+// track at once (scipy's stft and istft with a Hann window, zeros at
+// both ends, edges of the medians repeating the frame or bin at the
+// edge): a frame's harmonic share is known once the eight frames after
+// it are, and a sample is done once every frame over it is. What is held
+// meanwhile does not grow with the track: the last 18 frames below
+// 2.4 kHz, the samples of one frame and the overlap still being added
+// up: some 235 kB at 11 kHz, and 295 kB at 8 kHz, which has the most
+// bins below 2.4 kHz.
+class Separator
+{
+public:
+    static constexpr std::size_t Length = 1024;
+    static constexpr std::size_t Hop = 256;
+    static constexpr std::size_t Half = Length / 2;
+    // A median over the frame or bin itself and this many either side.
+    static constexpr std::size_t Wing = 8;
+    static constexpr std::size_t Span = 2 * Wing + 1;
+    // The frames held: a window of them, and the one that leaves it as
+    // the next comes in.
+    static constexpr std::size_t Held = Span + 1;
+    static constexpr double HighestHz = 2400.0;
+
+    explicit Separator(double rateHz)
+        : m_window(Length), m_in(Length, 0.0), m_re(Half), m_im(Half), m_sum(Length, 0.0), m_norm(Length, 0.0)
+    {
+        while (static_cast<double>(m_bins) * rateHz / static_cast<double>(Length) < HighestHz) {
+            ++m_bins;
+        }
+        m_bins = std::min(m_bins, Length / 2);
+        double windowSum = 0.0;
+        for (std::size_t i = 0; i < Length; ++i) {
+            // Periodic, as the stft's own window is.
+            m_window[i] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(Length));
+            windowSum += m_window[i];
+        }
+        m_windowSum = windowSum;
+        // A real frame transformed as half as many complex values: the
+        // even samples the real parts, the odd ones the imaginary.
+        internal::prepare(m_forward, Half, false, true);
+        internal::prepare(m_inverse, Half, true, true);
+        for (std::size_t k = 0; k < Half; ++k) {
+            m_turn[k] = std::polar(1.0, -2.0 * std::numbers::pi * static_cast<double>(k) / static_cast<double>(Length));
+        }
+        m_frameRe.resize(Held * m_bins);
+        m_frameIm.resize(Held * m_bins);
+        m_magnitude.resize(Held * m_bins);
+        m_struck.resize(Held * m_bins);
+        m_heldWindows.resize(m_bins);
+        // Half a frame of zeros before the audio, as the stft has.
+        m_filled = Length / 2;
+    }
+
+    // The thinned audio, in order; what is done of the harmonic part
+    // is added to `harmonic`.
+    void feed(const std::vector<double> &samples, std::vector<double> &harmonic)
+    {
+        for (const double sample : samples) {
+            m_in[m_filled++] = sample;
+            ++m_received;
+            if (m_filled == Length) {
+                analyze(harmonic);
+            }
+        }
+    }
+
+    // The rest of the harmonic part, the audio having ended.
+    void finish(std::vector<double> &harmonic)
+    {
+        if (m_received == 0) {
+            return;
+        }
+        // The last frame is the one that starts in the last hop of the
+        // audio: zeros after it, up to the end of that frame.
+        const std::size_t last = (m_received + Hop - 1) / Hop;
+        while (m_analyzed <= last) {
+            std::fill(m_in.begin() + static_cast<std::ptrdiff_t>(m_filled), m_in.end(), 0.0);
+            m_filled = Length;
+            analyze(harmonic);
+        }
+        while (m_made <= last) {
+            make(harmonic);
+        }
+        // What is left of the last frames that is audio.
+        emit(Length, harmonic);
+    }
+
+private:
+    std::size_t slot(std::size_t frame) const { return (frame % Held) * m_bins; }
+
+    // The frame that m_in holds: its spectrum and what is struck in it
+    // kept, and the frame eight before it made audio.
+    void analyze(std::vector<double> &harmonic)
+    {
+        const std::uint32_t *const order = m_forward.order.data();
+        for (std::size_t i = 0; i < Half; ++i) {
+            const std::size_t even = 2 * order[i];
+            m_re[i] = m_in[even] * m_window[even];
+            m_im[i] = m_in[even + 1] * m_window[even + 1];
+        }
+        internal::transformRows(m_re.data(), m_im.data(), Half, m_forward);
+        const std::size_t at = slot(m_analyzed);
+        const double scale = 1.0 / m_windowSum;
+        for (std::size_t k = 0; k < m_bins; ++k) {
+            // The transforms of the even and of the odd samples, told
+            // apart by their symmetry, and put together.
+            const std::complex<double> here(m_re[k], m_im[k]);
+            const std::complex<double> mirror = std::conj(std::complex<double>(m_re[(Half - k) % Half], m_im[(Half - k) % Half]));
+            const std::complex<double> evens = 0.5 * (here + mirror);
+            const std::complex<double> odds = std::complex<double>(0.0, -0.5) * (here - mirror);
+            const std::complex<double> value = evens + m_turn[k] * odds;
+            const double re = value.real() * scale;
+            const double im = value.imag() * scale;
+            m_frameRe[at + k] = re;
+            m_frameIm[at + k] = im;
+            // Not std::hypot: as exact here, and much faster.
+            m_magnitude[at + k] = std::sqrt(re * re + im * im);
+        }
+        // What is struck: the median along the bins of this frame.
+        const double *const magnitude = m_magnitude.data() + at;
+        const auto bin = [&](std::ptrdiff_t k) {
+            return magnitude[std::clamp<std::ptrdiff_t>(k, 0, static_cast<std::ptrdiff_t>(m_bins) - 1)];
+        };
+        std::array<double, Span> window{};
+        for (std::size_t j = 0; j < Span; ++j) {
+            window[j] = bin(static_cast<std::ptrdiff_t>(j) - static_cast<std::ptrdiff_t>(Wing));
+        }
+        std::sort(window.begin(), window.end());
+        for (std::size_t k = 0; k < m_bins; ++k) {
+            if (k > 0) {
+                const auto signedK = static_cast<std::ptrdiff_t>(k);
+                replaceInOrder(window, bin(signedK - 1 - static_cast<std::ptrdiff_t>(Wing)),
+                               bin(signedK + static_cast<std::ptrdiff_t>(Wing)));
+            }
+            m_struck[at + k] = window[Wing];
+        }
+        ++m_analyzed;
+        std::copy(m_in.begin() + Hop, m_in.end(), m_in.begin());
+        m_filled = Length - Hop;
+        if (m_analyzed > Wing) {
+            make(harmonic);
+        }
+    }
+
+    // The next frame to be made, made audio: each bin as much as holds
+    // in it, added to the overlap.
+    void make(std::vector<double> &harmonic)
+    {
+        const std::size_t frame = m_made;
+        const std::size_t last = m_analyzed - 1;
+        const auto frameAt = [&](std::ptrdiff_t f) {
+            return slot(static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(f, 0, static_cast<std::ptrdiff_t>(last))));
+        };
+        const auto signedFrame = static_cast<std::ptrdiff_t>(frame);
+        const auto wing = static_cast<std::ptrdiff_t>(Wing);
+        // What holds: each bin's median over the frames, kept in order
+        // from one frame to the next.
+        if (frame == 0) {
+            for (std::size_t k = 0; k < m_bins; ++k) {
+                std::array<double, Span> &window = m_heldWindows[k];
+                for (std::size_t j = 0; j < Span; ++j) {
+                    window[j] = m_magnitude[frameAt(static_cast<std::ptrdiff_t>(j) - wing) + k];
+                }
+                std::sort(window.begin(), window.end());
+            }
+        } else {
+            const std::size_t gone = frameAt(signedFrame - 1 - wing);
+            const std::size_t come = frameAt(signedFrame + wing);
+            for (std::size_t k = 0; k < m_bins; ++k) {
+                replaceInOrder(m_heldWindows[k], m_magnitude[gone + k], m_magnitude[come + k]);
+            }
+        }
+        // The harmonic part's spectrum: the bins kept, nothing above.
+        const std::size_t at = slot(frame);
+        for (std::size_t k = 0; k < m_bins; ++k) {
+            const double held = m_heldWindows[k][Wing];
+            const double struck = m_struck[at + k];
+            const double share = held * held / (held * held + struck * struck + 1e-12);
+            const double re = m_frameRe[at + k] * share;
+            const double im = m_frameIm[at + k] * share;
+            m_spectrumRe[k] = re;
+            m_spectrumIm[k] = im;
+        }
+        // Back to audio the way it came: the transforms of the even and
+        // the odd samples made from it, as one, in the order the
+        // butterflies want, transformed back half as long.
+        const std::uint32_t *const order = m_inverse.order.data();
+        for (std::size_t i = 0; i < Half; ++i) {
+            const std::size_t k = order[i];
+            const std::complex<double> here = k < m_bins ? std::complex<double>(m_spectrumRe[k], k == 0 ? 0.0 : m_spectrumIm[k])
+                                                         : std::complex<double>();
+            const std::complex<double> mirror = Half - k < m_bins
+                ? std::complex<double>(m_spectrumRe[Half - k], -m_spectrumIm[Half - k])
+                : std::complex<double>();
+            const std::complex<double> evens = 0.5 * (here + mirror);
+            const std::complex<double> odds = 0.5 * (here - mirror) * std::conj(m_turn[k]);
+            const std::complex<double> both = evens + std::complex<double>(0.0, 1.0) * odds;
+            m_re[i] = both.real();
+            m_im[i] = both.imag();
+        }
+        internal::transformRows(m_re.data(), m_im.data(), Half, m_inverse);
+        const double scale = m_windowSum / static_cast<double>(Half);
+        for (std::size_t n = 0; n < Half; ++n) {
+            m_sum[2 * n] += m_re[n] * scale * m_window[2 * n];
+            m_sum[2 * n + 1] += m_im[n] * scale * m_window[2 * n + 1];
+        }
+        for (std::size_t i = 0; i < Length; ++i) {
+            m_norm[i] += m_window[i] * m_window[i];
+        }
+        ++m_made;
+        emit(Hop, harmonic);
+    }
+
+    // The first `count` samples of the overlap, which no frame still to
+    // come reaches into, added to `harmonic` where they are audio (not
+    // the zeros before or after it), and the overlap moved on by a hop.
+    void emit(std::size_t count, std::vector<double> &harmonic)
+    {
+        for (std::size_t i = 0; i < count; ++i, ++m_position) {
+            // m_position counts from the first of the zeros before the
+            // audio.
+            if (m_position >= Length / 2 && m_position - Length / 2 < m_received) {
+                harmonic.push_back(m_norm[i] > 1e-10 ? m_sum[i] / m_norm[i] : m_sum[i]);
+            }
+        }
+        if (count < Length) {
+            std::copy(m_sum.begin() + static_cast<std::ptrdiff_t>(count), m_sum.end(), m_sum.begin());
+            std::copy(m_norm.begin() + static_cast<std::ptrdiff_t>(count), m_norm.end(), m_norm.begin());
+        }
+        std::fill(m_sum.end() - static_cast<std::ptrdiff_t>(count), m_sum.end(), 0.0);
+        std::fill(m_norm.end() - static_cast<std::ptrdiff_t>(count), m_norm.end(), 0.0);
+    }
+
+    // The bins kept: those under HighestHz.
+    std::size_t m_bins = 0;
+    std::vector<double> m_window;
+    double m_windowSum = 0.0;
+    internal::Twiddles m_forward;
+    internal::Twiddles m_inverse;
+    // The frame being read: zeros, then the audio from its start on.
+    std::vector<double> m_in;
+    std::size_t m_filled = 0;
+    // The samples of audio given.
+    std::size_t m_received = 0;
+    // The frame being transformed, either way.
+    std::vector<double> m_re;
+    std::vector<double> m_im;
+    // e^(-2 pi i k / Length), for the halves to be put together.
+    std::array<std::complex<double>, Half> m_turn{};
+    std::array<double, Length / 2> m_spectrumRe{};
+    std::array<double, Length / 2> m_spectrumIm{};
+    // The last Held frames, each m_bins long, at slot(): the spectrum
+    // (as the stft scales it), its magnitude, and what is struck.
+    std::vector<double> m_frameRe;
+    std::vector<double> m_frameIm;
+    std::vector<double> m_magnitude;
+    std::vector<double> m_struck;
+    // Per bin, the magnitudes of the frames around the one made last,
+    // in order.
+    std::vector<std::array<double, Span>> m_heldWindows;
+    std::size_t m_analyzed = 0;
+    std::size_t m_made = 0;
+    // The overlap of the frames made, from the first sample still to
+    // be given on, and what the windows add up to there.
+    std::vector<double> m_sum;
+    std::vector<double> m_norm;
+    // Where in the audio (zeros before it counted) m_sum begins.
+    std::size_t m_position = 0;
+};
+
+// How much of each fifteenth of a semitone a stretch of audio has, from
+// C2 up five octaves, frame by frame: each a second and a half long and
+// a third of a second after the one before, the peaks of its spectrum,
+// each at its true frequency (a parabola through the peak and its
+// neighbors on a log scale), gathered into fifteenths, and every frame
+// counted the same, loud or quiet. What is held is one frame of the
+// audio and the sums.
+class FifteenthsReader
+{
+public:
+    explicit FifteenthsReader(double rateHz)
+        : m_binHz(rateHz / static_cast<double>(FrameSamples)), m_window(FrameSamples), m_re(FrameSamples), m_im(FrameSamples)
+    {
+        const auto firstBinAt = [&](double hz) { return static_cast<std::size_t>(std::ceil(hz / m_binHz)); };
+        m_low = std::max<std::size_t>(firstBinAt(m_c2 * std::pow(2.0, -0.5 / 12.0)), 2);
+        m_high = std::min(firstBinAt(m_c2 * 32.0 * std::pow(2.0, 0.5 / 12.0)), FrameSamples / 2 - 1);
+        for (std::size_t i = 0; i < FrameSamples; ++i) {
+            m_window[i] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(FrameSamples - 1));
+        }
+        internal::prepare(m_twiddles, FrameSamples, false, true);
+        m_magnitude.resize(m_high + 2);
+        m_audio.reserve(FrameSamples);
+    }
+
+    void feed(const std::vector<double> &samples)
+    {
+        if (m_high <= m_low) {
+            return;
+        }
+        for (const double sample : samples) {
+            m_audio.push_back(sample);
+            if (m_audio.size() == FrameSamples) {
+                frame();
+                m_audio.erase(m_audio.begin(), m_audio.begin() + FrameStep);
+            }
+        }
+    }
+
     // Empty where there is nothing to read a key from: not one whole
     // frame of audio.
-    std::optional<std::array<double, Thirds>> finish() const
+    std::optional<std::array<double, Fifteenths>> finish() const
     {
         if (m_frames == 0) {
             return std::nullopt;
@@ -173,8 +506,6 @@ public:
     }
 
 private:
-    static constexpr std::array<double, 4> Q{0.50979557910415917, 0.60134488693504529, 0.89997622313641570, 2.5629154477415055};
-
     // The frame that m_audio holds, added to the sums.
     void frame()
     {
@@ -189,7 +520,7 @@ private:
         for (std::size_t k = m_low - 2; k <= m_high + 1; ++k) {
             m_magnitude[k] = std::abs(std::complex<double>(m_re[k], m_im[k]));
         }
-        std::array<double, Thirds> inFrame{};
+        m_inFrame.fill(0.0);
         double sum = 0.0;
         for (std::size_t k = m_low; k < m_high; ++k) {
             const double below = m_magnitude[k - 1], here = m_magnitude[k], above = m_magnitude[k + 1];
@@ -199,21 +530,20 @@ private:
             const double la = std::log(below + 1e-9), lb = std::log(here + 1e-9), lc = std::log(above + 1e-9);
             const double offset = std::clamp(0.5 * (la - lc) / (la - 2.0 * lb + lc - 1e-12), -0.5, 0.5);
             const double hz = (static_cast<double>(k) + offset) * m_binHz;
-            const double third = std::floor(36.0 * std::log2(hz / m_c2) + 1.5);
-            if (third >= 0.0 && third < static_cast<double>(Thirds)) {
-                inFrame[static_cast<std::size_t>(third)] += here;
+            // A note's fifteenths are the seven under it, its own and
+            // the seven over it.
+            const double fifteenth = std::floor(180.0 * std::log2(hz / m_c2) + 7.5);
+            if (fifteenth >= 0.0 && fifteenth < static_cast<double>(Fifteenths)) {
+                m_inFrame[static_cast<std::size_t>(fifteenth)] += here;
                 sum += here;
             }
         }
-        for (int i = 0; i < Thirds; ++i) {
-            m_total[static_cast<std::size_t>(i)] += inFrame[static_cast<std::size_t>(i)] / (sum + 1e-6);
+        for (std::size_t i = 0; i < Fifteenths; ++i) {
+            m_total[i] += m_inFrame[i] / (sum + 1e-6);
         }
         ++m_frames;
     }
 
-    std::size_t m_step;
-    double m_rate;
-    std::array<LowPass, 4> m_sections;
     double m_binHz;
     // C2, the lowest note read.
     double m_c2 = 440.0 * std::pow(2.0, -33.0 / 12.0);
@@ -225,12 +555,55 @@ private:
     std::vector<double> m_re;
     std::vector<double> m_im;
     std::vector<double> m_magnitude;
-    // The thinned audio from the start of the next frame on.
+    std::array<double, Fifteenths> m_inFrame{};
+    // The audio from the start of the next frame on.
     std::vector<double> m_audio;
-    // How many samples come before the next one kept.
-    std::size_t m_untilKept = 0;
     std::size_t m_frames = 0;
-    std::array<double, Thirds> m_total{};
+    std::array<double, Fifteenths> m_total{};
+};
+
+// How much of each fifteenth of a semitone a track has, read as the
+// track comes: feed() its audio in pieces, in order, then finish(). The
+// audio thinned, its harmonic part, and the fifteenths of that, a piece
+// at a time; what is held meanwhile does not grow with the track (see
+// Separator and FifteenthsReader): some 1.2 MB, 1.3 MB at 8 kHz, the
+// same for an hour of audio as for a minute.
+class KeyReader
+{
+public:
+    // `sampleRateHz` is KeyLowestSampleRateHz at the least.
+    explicit KeyReader(int sampleRateHz) : m_thinner(sampleRateHz), m_separator(m_thinner.rate()), m_reader(m_thinner.rate())
+    {
+    }
+
+    void feed(std::span<const float> samples)
+    {
+        // A piece at a time, so that what is held for a whole track
+        // given at once is no more than for one given in pieces.
+        for (std::size_t from = 0; from < samples.size(); from += Piece) {
+            m_thinned.clear();
+            m_harmonic.clear();
+            m_thinner.thin(samples.subspan(from, std::min(Piece, samples.size() - from)), m_thinned);
+            m_separator.feed(m_thinned, m_harmonic);
+            m_reader.feed(m_harmonic);
+        }
+    }
+
+    std::optional<std::array<double, Fifteenths>> finish()
+    {
+        m_harmonic.clear();
+        m_separator.finish(m_harmonic);
+        m_reader.feed(m_harmonic);
+        return m_reader.finish();
+    }
+
+private:
+    static constexpr std::size_t Piece = 16384;
+    Thinner m_thinner;
+    Separator m_separator;
+    FifteenthsReader m_reader;
+    std::vector<double> m_thinned;
+    std::vector<double> m_harmonic;
 };
 
 }  // namespace
@@ -245,45 +618,41 @@ std::string keyName(MusicalKey key)
 namespace
 {
 
-// The thirds of a semitone made into notes: how much of each note there
-// is in each of five octaves.
-std::optional<std::array<double, 60>> pictureOf(const std::optional<std::array<double, Thirds>> &thirds)
+// The fifteenths of a semitone made into notes: how much of each note
+// there is in each of five octaves.
+std::optional<std::array<double, 60>> pictureOf(const std::optional<std::array<double, Fifteenths>> &fifteenths)
 {
-    if (!thirds) {
+    if (!fifteenths) {
         return std::nullopt;
     }
-    // Which third of a semitone the notes are tuned on: the one that has
-    // the most in it over all notes and octaves. A third under, on, or a
-    // third over concert pitch, tried in that order; a tie keeps the first.
-    std::array<double, ThirdsPerOctave> perThird{};
-    for (int i = 0; i < Thirds; ++i) {
-        perThird[static_cast<std::size_t>(i % ThirdsPerOctave)] += (*thirds)[static_cast<std::size_t>(i)];
+    // Where the track is tuned, to a fifteenth of a semitone (6.7 cents):
+    // the mean of where in its semitone each fifteenth lies, as an angle
+    // around the semitone, weighed by how much it has. Concert pitch is
+    // the middle fifteenth of each note's own.
+    std::complex<double> around{};
+    for (std::size_t i = 0; i < Fifteenths; ++i) {
+        const double inSemitone = static_cast<double>(i % PerSemitone) - 7.0;
+        around += (*fifteenths)[i] * std::polar(1.0, 2.0 * std::numbers::pi * inSemitone / static_cast<double>(PerSemitone));
     }
-    int shift = -1;
-    double best = -1.0;
-    for (const int candidate : {-1, 0, 1}) {
-        double centers = 0.0;
-        for (int note = 0; note < 12; ++note) {
-            centers += perThird[static_cast<std::size_t>((3 * note + 1 + candidate + ThirdsPerOctave) % ThirdsPerOctave)];
-        }
-        if (centers > best) {
-            best = centers;
-            shift = candidate;
-        }
-    }
-    // A note: its center third and half of the one on either side.
+    // Halfway between two, the even one (as the prototype rounds).
+    const auto shift = static_cast<std::ptrdiff_t>(
+        std::nearbyint(std::atan2(around.imag(), around.real()) / (2.0 * std::numbers::pi) * static_cast<double>(PerSemitone)));
+    // A note: the semitone around it as the track is tuned, its middle
+    // third whole and the third on either side half (nothing below C2's
+    // or over the top note's).
+    const auto at = [&](std::ptrdiff_t i) {
+        return i >= 0 && i < static_cast<std::ptrdiff_t>(Fifteenths) ? (*fifteenths)[static_cast<std::size_t>(i)] : 0.0;
+    };
     std::array<double, 60> picture{};
     double all = 0.0;
-    for (int octave = 0; octave < Octaves; ++octave) {
-        const auto at = [&](int third) {
-            return (*thirds)[static_cast<std::size_t>(octave * ThirdsPerOctave
-                                                      + (third + shift + ThirdsPerOctave) % ThirdsPerOctave)];
-        };
-        for (int note = 0; note < 12; ++note) {
-            const double value = at(3 * note + 1) + 0.5 * (at(3 * note) + at(3 * note + 2));
-            picture[static_cast<std::size_t>(octave * 12 + note)] = value;
-            all += value;
+    for (std::size_t note = 0; note < 60; ++note) {
+        const std::ptrdiff_t from = static_cast<std::ptrdiff_t>(note * PerSemitone) + shift;
+        double value = 0.0;
+        for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(PerSemitone); ++j) {
+            value += (j >= 5 && j < 10 ? 1.0 : 0.5) * at(from + j);
         }
+        picture[note] = value;
+        all += value;
     }
     if (!(all > 0.0)) {
         return std::nullopt;
@@ -338,7 +707,7 @@ std::optional<std::array<double, 60>> pitchPicture(std::span<const float> sample
     if (sampleRateHz < KeyLowestSampleRateHz) {
         return std::nullopt;
     }
-    ThirdsReader reader(sampleRateHz);
+    KeyReader reader(sampleRateHz);
     reader.feed(samples);
     return pictureOf(reader.finish());
 }
@@ -353,7 +722,7 @@ public:
         }
     }
     // Empty where the sample rate is too low.
-    std::optional<ThirdsReader> reader;
+    std::optional<KeyReader> reader;
     // False where what was given as the sample rate is none (0, or less).
     bool hasRate;
     bool any = false;
