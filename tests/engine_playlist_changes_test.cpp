@@ -212,6 +212,12 @@ int main(int argc, char **argv)
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\"; not guessing which to rename"));
         refusedWith(std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Twice/Child", 1)),
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\""));
+        // A name another playlist has, and a path with an empty title, are
+        // refusals that say why, not a thrown "detail to report".
+        refusedWith(std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 001", "Playlist 002", 1),
+                    QStringLiteral("already has a playlist named \"Playlist 002\"; rename or move that one first"));
+        refusedWith(std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 001", "A//B", 1),
+                    QStringLiteral("does not take a playlist or folder without a name"));
         std::cout << "case 4 (a path two playlists spell: create, rename and delete refuse it) OK\n";
     }
 

@@ -462,6 +462,11 @@ int main(int argc, char **argv)
         assert(itself.find("into itself") != std::string::npos && "a move into itself is said");
         assert(engineRenameRefusal(library, "Playlist 001", "New Folder/New List/X").find("more than one") != std::string::npos
                && "a parent spelled by two playlists");
+        const std::string taken = engineRenameRefusal(library, "Playlist 001", "Playlist 002");
+        assert(taken.find("already has a playlist named \"Playlist 002\"") != std::string::npos && "a taken name is said");
+        assert(taken.find("rename or move that one first") != std::string::npos && "and what to do next");
+        const std::string emptyTitle = engineRenameRefusal(library, "Playlist 001", "New Folder//X");
+        assert(emptyTitle.find("without a name") != std::string::npos && "an empty title is said, not thrown");
         assert(engineRenameRefusal(library, "Playlist 001", "New Folder/Moved 001").empty() && "a good move");
         assert(engineRenameRefusal(library, "Playlist 001", "Playlist 001 renamed").empty() && "a rename in place");
     }

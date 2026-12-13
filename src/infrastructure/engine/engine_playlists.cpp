@@ -1546,12 +1546,21 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::
 std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
                                 const std::string &toPath)
 {
-    const auto toParts = splitPlaylistPath(toPath);
+    std::vector<std::string> toParts;
+    try {
+        toParts = splitPlaylistPath(toPath);
+    } catch (const std::runtime_error &) {
+        return "does not take a playlist or folder without a name; give every playlist and folder in the path a name and try again";
+    }
     if (toParts.back().find(';') != std::string::npos) {
         return "does not take a ';' in a playlist name";
     }
     PlaylistWriter db(engineLibraryPath);
     const PlaylistTree tree = readPlaylistTree(db);
+    // renameEnginePlaylist throws on this while writing; said now instead.
+    if (fromPath != toPath && !tree.at(toPath).empty()) {
+        return "already has a playlist named \"" + toPath + "\"; rename or move that one first";
+    }
     if (tree.at(fromPath).size() != 1) {
         return {};
     }
