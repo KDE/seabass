@@ -603,6 +603,68 @@ int main()
         std::cout << "case 9 (nameless unknown playlist ids count each) OK\n";
     }
 
+    // Case 10 (issue #339): a track that is in one source playlist more than
+    // once keeps one entry (Engine holds one entry per track in a playlist),
+    // and the extra ones are counted and named, one sentence per track, not
+    // one per drop.
+    {
+        using seabass::infrastructure::engine::describePlaylistEntryNotAdded;
+        fs::path path = root / "Engine Library duplicate entries";
+        Track twice = makeTrack("d1", "On Twice", "Artist", pathToUtf8(root / "song1.mp3"));
+        twice.playlists = {{"Techno/Peak Time", 0, 2}, {"Techno/Peak Time", 1, 2}};
+        Track untitled = makeTrack("d2", "", "", pathToUtf8(root / "song2.mp3"));
+        untitled.playlists = {{"Techno/Peak Time", 2, 2},
+                              {"Techno/Peak Time", 3, 2},
+                              {"Techno/Peak Time", 4, 2}};
+        const std::vector<seabass::domain::PlaylistInfo> tree = {
+            {"Techno", true, 1, 0, "Techno"},
+            {"Techno/Peak Time", false, 2, 1, "Peak Time"},
+        };
+        auto result = EngineLibraryCreator::create(pathToUtf8(path), {twice, untitled}, EngineSchemaGeneration::V2, tree);
+        assert(result.errorMessage.empty());
+        assert(result.tracksCreated == 2);
+        assert(result.playlistsCreated == 2);
+        // One entry per track: twice, and three times (two drops) with no
+        // artist and no title, so the file name.
+        assert(result.playlistEntriesNotAdded.size() == 2);
+        std::set<std::string> said;
+        for (const auto &entry : result.playlistEntriesNotAdded) {
+            said.insert(describePlaylistEntryNotAdded(entry));
+        }
+        assert((said
+                == std::set<std::string>{
+                    "On Twice by Artist is in Techno/Peak Time twice; Engine keeps one entry; remove the extra ones in "
+                    "rekordbox if you like",
+                    "song2.mp3 is in Techno/Peak Time 3 times; Engine keeps one entry; remove the extra ones in "
+                    "rekordbox if you like"}));
+        // Another refusal is said per playlist, in our words. No cheap way
+        // exists to make libdjinterop's add_track_back() fail other than
+        // with a duplicate (the tracks are created by the same call), so only
+        // the sentence is checked here, not the catch that records it.
+        assert(describePlaylistEntryNotAdded({"Techno/Peak Time", "", "", 0, 3})
+               == "3 tracks could not be added to Techno/Peak Time; they are in the library, so you can add them to "
+                  "the playlist by hand");
+        assert(describePlaylistEntryNotAdded({"Techno/Peak Time", "", "", 0, 1})
+               == "One track could not be added to Techno/Peak Time; it is in the library, so you can add it to the "
+                  "playlist by hand");
+        // And Engine really kept only one entry per track in the playlist.
+        {
+            sqlite3 *db = nullptr;
+            const std::string dbPath = pathToUtf8(path / "Database2" / "m.db");
+            assert(sqlite3_open_v2(dbPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+            sqlite3_stmt *stmt = nullptr;
+            assert(sqlite3_prepare_v2(db,
+                                      "SELECT count(*) FROM PlaylistEntity pe JOIN Playlist p ON p.id = pe.listId "
+                                      "WHERE p.title = 'Peak Time';",
+                                      -1, &stmt, nullptr) == SQLITE_OK);
+            assert(sqlite3_step(stmt) == SQLITE_ROW);
+            assert(sqlite3_column_int(stmt, 0) == 2);
+            sqlite3_finalize(stmt);
+            sqlite3_close(db);
+        }
+        std::cout << "case 10 (a track listed twice or three times in one playlist is named once) OK\n";
+    }
+
     // The player is asked to do the analysis itself. This project has no
     // waveform to give -- no rekordbox->Engine waveform conversion exists
     // yet -- and libdjinterop marks every track it creates as analysed,

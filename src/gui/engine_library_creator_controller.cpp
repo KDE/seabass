@@ -198,6 +198,12 @@ void EngineLibraryCreatorController::onCreateFinished()
                                                                             : QStringLiteral("%1 playlists").arg(result.playlistsNotCreated.size()))
                                .arg(result.playlistsNotCreated.join(QStringLiteral(", ")));
         }
+        for (const QString &notAdded : result.playlistEntriesNotAdded) {
+            // A track in one source playlist more than once (Engine keeps one
+            // entry), or tracks a playlist refused for another reason: said,
+            // not dropped quietly (#339).
+            detailLines << notAdded + QStringLiteral(".");
+        }
         if (!result.analysisWarning.isEmpty()) {
             detailLines << result.analysisWarning;
         }

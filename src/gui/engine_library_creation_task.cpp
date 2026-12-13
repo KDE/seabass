@@ -237,6 +237,10 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
             result.playlistsNotCreated << QString::fromStdString(
                 infrastructure::engine::describePlaylistNotCreated(entry));
         }
+        for (const auto &entry : creation.playlistEntriesNotAdded) {
+            result.playlistEntriesNotAdded << QString::fromStdString(
+                infrastructure::engine::describePlaylistEntryNotAdded(entry));
+        }
         if (!creation.errorMessage.empty()) {
             result.errorMessage = QString::fromStdString(creation.errorMessage);
         }

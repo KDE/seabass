@@ -39,6 +39,11 @@ struct EngineLibraryCreationTaskResult
     // whose parent is missing or that sits inside itself has no place to
     // go), spelled by their paths (#326): said, not dropped quietly.
     QStringList playlistsNotCreated;
+    // Tracks that appear more than once in one source playlist (Engine keeps
+    // one entry) and playlists that refused tracks for another reason, one
+    // calm sentence each (describePlaylistEntryNotAdded, #339): said, not
+    // dropped quietly.
+    QStringList playlistEntriesNotAdded;
     // With "Copy beat grids/waveforms from rekordbox to Engine" on in
     // Preferences: what the copy of rekordbox's analysis did, in the
     // sentence the syncs say (analysisSummaryNote()); empty when the

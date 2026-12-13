@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <optional>
 #include <set>
@@ -175,6 +176,10 @@ struct PlaylistMember
 {
     int position = -1;
     djinterop::track track;
+    // How the track is named in a report, taken from the source track while
+    // it is in hand (#339): its title, or its file name when it has none.
+    std::string title;
+    std::string artist;
 };
 
 // Memberships that name a playlist the source's tree does not have (id 0,
@@ -430,6 +435,11 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
         reporter.tick(++done);
     }
 
+    // (source playlist id, Engine track id) -> its entry in
+    // result.playlistEntriesNotAdded, so repeats of one track add up.
+    std::map<std::pair<std::uint32_t, std::int64_t>, std::size_t> duplicateIndex;
+    // source playlist id -> its "could not be added" entry, one per playlist
+    std::map<std::uint32_t, std::size_t> failureIndex;
     for (const auto &[id, entries] : members) {
         if (cancel.cancelled()) {
             break;
@@ -448,8 +458,40 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
             for (const PlaylistMember &member : ordered) {
                 try {
                     playlist->second.add_track_back(member.track);
-                } catch (const std::exception &) {
-                    // One missing entry, not a failed build.
+                } catch (const djinterop::track_already_in_playlist &) {
+                    // Engine keeps one entry per track in a playlist and
+                    // refuses the source's extra ones. Counted per track,
+                    // so a track listed three times is one sentence, not
+                    // two (#339).
+                    const std::pair<std::uint32_t, std::int64_t> key{id, member.track.id()};
+                    const auto seen = duplicateIndex.find(key);
+                    if (seen != duplicateIndex.end()) {
+                        ++result.playlistEntriesNotAdded[seen->second].extraCopies;
+                    } else {
+                        PlaylistEntryNotAdded notAdded;
+                        notAdded.playlistPath = spelled(id);
+                        notAdded.trackTitle = member.title;
+                        notAdded.artist = member.artist;
+                        notAdded.extraCopies = 1;
+                        duplicateIndex.emplace(key, result.playlistEntriesNotAdded.size());
+                        result.playlistEntriesNotAdded.push_back(std::move(notAdded));
+                    }
+                } catch (const std::exception &e) {
+                    // Any other refusal is one missing entry, not a failed
+                    // build. Counted per playlist and said in our own words;
+                    // the library's raw text goes to the log, not the screen.
+                    std::cerr << "Engine library: could not add \"" << member.title << "\" to playlist "
+                              << spelled(id) << ": " << e.what() << "\n";
+                    const auto seen = failureIndex.find(id);
+                    if (seen != failureIndex.end()) {
+                        ++result.playlistEntriesNotAdded[seen->second].failedTracks;
+                    } else {
+                        PlaylistEntryNotAdded notAdded;
+                        notAdded.playlistPath = spelled(id);
+                        notAdded.failedTracks = 1;
+                        failureIndex.emplace(id, result.playlistEntriesNotAdded.size());
+                        result.playlistEntriesNotAdded.push_back(std::move(notAdded));
+                    }
                 }
             }
         }
@@ -926,6 +968,21 @@ std::string describePlaylistNotCreated(const PlaylistNotCreated &entry)
     return entry.path + " (" + reason + ")";
 }
 
+std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry)
+{
+    if (entry.failedTracks > 0) {
+        return (entry.failedTracks == 1 ? std::string("One track") : std::to_string(entry.failedTracks) + " tracks")
+               + " could not be added to " + entry.playlistPath
+               + "; " + (entry.failedTracks == 1 ? "it is" : "they are")
+               + " in the library, so you can add "
+               + (entry.failedTracks == 1 ? "it" : "them") + " to the playlist by hand";
+    }
+    const std::string track = entry.artist.empty() ? entry.trackTitle : entry.trackTitle + " by " + entry.artist;
+    const std::string times = entry.extraCopies <= 1 ? std::string("twice") : std::to_string(entry.extraCopies + 1) + " times";
+    return track + " is in " + entry.playlistPath + " " + times
+           + "; Engine keeps one entry; remove the extra ones in rekordbox if you like";
+}
+
 std::string describePlaylistRenamed(const PlaylistRenamed &entry)
 {
     const std::string kind = entry.folder ? "folder" : "playlist";
@@ -1115,9 +1172,13 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
                         artworkByTrackPath[snapshot.relative_path.value_or("")] = track.artworkPath;
                     }
                 }
+                const std::string memberTitle = !track.title.empty()
+                    ? track.title
+                    : pathToUtf8(pathFromUtf8(track.filePath).filename());
                 for (const domain::PlaylistMembership &membership : track.playlists) {
                     if (membership.playlistId != 0 && treeIds.count(membership.playlistId) != 0) {
-                        playlistMembers[membership.playlistId].push_back({membership.position, created});
+                        playlistMembers[membership.playlistId].push_back(
+                            {membership.position, created, memberTitle, track.artist});
                     } else {
                         // Not placeable, and not silent: named in the result,
                         // keyed by the membership's own id so two unknown

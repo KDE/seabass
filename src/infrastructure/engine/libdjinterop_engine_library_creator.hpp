@@ -73,6 +73,26 @@ struct PlaylistRenamed
 // playlist in that folder has the same name".
 std::string describePlaylistRenamed(const PlaylistRenamed &entry);
 
+// A track the new library's playlist did not take (#339). Mostly it is a
+// track listed more than once in one source playlist: Engine keeps one
+// entry per track in a playlist and refuses the rest. Named here, not lost
+// without a word. One entry per (playlist, track), however often it repeats.
+struct PlaylistEntryNotAdded
+{
+    std::string playlistPath;  // the source playlist's spelled path, for display only
+    std::string trackTitle;    // the track's title, its file name when it has none
+    std::string artist;        // empty when the track has none
+    int extraCopies = 0;       // copies refused as duplicates: 1 means "twice"
+    // When Engine refused tracks for another reason: how many, for this
+    // playlist (title and artist then stay empty). The raw reason is logged,
+    // not shown.
+    int failedTracks = 0;
+};
+
+// One calm sentence, e.g. "Song One by Artist is in Techno/Peak Time twice;
+// Engine keeps one entry; remove the extra ones in rekordbox if you like".
+std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry);
+
 struct EngineLibraryCreationResult
 {
     int tracksCreated = 0;
@@ -95,6 +115,10 @@ struct EngineLibraryCreationResult
     // children. Counted and named here, never dropped or silently moved to
     // the top level (#326).
     std::vector<PlaylistNotCreated> playlistsNotCreated;
+    // Tracks that appear more than once in one source playlist (Engine keeps
+    // one entry, the extra ones are not added), and playlists that refused
+    // tracks for another reason (#339). Named here, not dropped quietly.
+    std::vector<PlaylistEntryNotAdded> playlistEntriesNotAdded;
     int artworkCopied = 0;     // tracks that ended up with a cover
     int tracksLeftForDeviceAnalysis = 0;  // tracks the player is asked to analyse itself
     int tracksTotal = 0;       // what was asked for, created or not
