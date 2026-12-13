@@ -312,7 +312,7 @@ ApplicationWindow {
                     if (typeof page.stickReturned === "function") {
                         page.stickReturned();
                     }
-                } else if (typeof page.stickWentAway === "function") {
+                } else if (window.stickGoneLibraryId.length > 0 && typeof page.stickWentAway === "function") {
                     page.stickWentAway();
                 }
             }
@@ -334,8 +334,9 @@ ApplicationWindow {
             if (label.length > 0) {
                 window.stickGoneLabel = label;
                 window.stickGoneLibraryId = EditSessionRegistry.libraryIdForPath(path);
-            } else {
-                // Another page, not a stick going: no id of the last one.
+            } else if (path.length === 0) {
+                // A page without a stick, not a stick going (a gone stick
+                // has an empty label too): no id of the last one.
                 window.stickGoneLibraryId = "";
             }
             window.checkCurrentPageStick();

@@ -303,6 +303,7 @@ struct PendingDeletionApplyResult
     QString errorMessage;
     QString statusMessage;
     int deleted = 0;  // gone from disk (or found already gone)
+    int failed = 0;   // still on disk after a delete was tried
     int total = 0;    // files the fresh scan confirmed safe to delete
     bool cancelled = false;
 };

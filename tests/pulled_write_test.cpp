@@ -88,6 +88,15 @@ int main(int argc, char **argv)
     CHECK(r->writeWhenPulled(a).isEmpty());
     r->onStickReturned(a, QStringLiteral("hardware"), QString());
 
+    // Two writes beside each other, one failed, the other succeeded
+    // last: the failure is not forgotten.
+    CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
+    CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
+    r->leaveDirectWrite(a, false);
+    r->leaveDirectWrite(a, true);
+    CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+    r->dismissPulledWrite(a);
+
     // Dismissed by the page.
     CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
     CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));

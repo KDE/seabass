@@ -559,6 +559,9 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
             return Refusal{Refusal::Kind::Locked, lockHolder(libraryId)};
         }
     }
+    if (holds.writes == 0) {
+        holds.anyFailed = false;
+    }
     ++holds.writes;
     holds.writeKind = kind;
     // Latched now, not when the stick is seen to go: a write to a vanished
@@ -575,12 +578,16 @@ void EditSessionRegistry::leaveDirectWrite(const QString &libraryId, bool succee
     if (it == m_directHolds.end() || it->second.writes == 0) {
         return;
     }
+    if (!succeeded) {
+        it->second.anyFailed = true;
+    }
     if (--it->second.writes == 0) {
         it->second.writeKind = HoldKind::Plain;
         releaseCookieIfUnneeded(libraryId);
-        if (succeeded) {
-            // Done and said so: a pull right after ("Done, pull the
-            // stick") has nothing to warn about.
+        if (succeeded && !it->second.anyFailed && libraryPresent(libraryId)) {
+            // Done and said so, and no write beside it failed: a pull
+            // right after ("Done, pull the stick") has nothing to warn
+            // about.
             m_pulledWrites.erase(libraryId);
             emit stateChanged();
             return;

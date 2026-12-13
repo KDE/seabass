@@ -591,7 +591,16 @@ void RecordingsController::onRunFinished()
     if (!thrown.isEmpty()) {
         result.error = thrown;
     }
-    m_writeHold.release(result.error.isEmpty());
+    bool cleanRun = result.error.isEmpty() && !result.report.cancelled;
+    for (const auto &o : result.report.outcomes) {
+        using S = RecordingOutcome::Status;
+        // A recording that was not deleted says nothing in `error`; a
+        // vanished one may be the pull itself.
+        if (o.status == S::DeleteFailed || o.status == S::Refused || o.status == S::Vanished) {
+            cleanRun = false;
+        }
+    }
+    m_writeHold.release(cleanRun);
     m_working = false;
     if (m_keep) {
         m_keep->setDeleteRunning(m_deleteRoot, false);

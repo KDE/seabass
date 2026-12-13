@@ -820,6 +820,7 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
         }
 
         result.deleted = deleted;
+        result.failed = failed;
         // Said out loud rather than folded into the count: the files are
         // gone and the list of what was waiting still names them, so the
         // next pass will offer them again and find nothing there. Silence
@@ -1939,7 +1940,7 @@ void CleanupController::onPruneFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
-    m_writeHold.release(thrown.isEmpty() && result.errorMessage.isEmpty());
+    m_writeHold.release(thrown.isEmpty() && result.errorMessage.isEmpty() && result.failed == 0 && !result.cancelled);
     m_pruning = false;
     setDeleting(false);
     setWriting(false);
@@ -2044,7 +2045,7 @@ void CleanupController::onDeletePendingFinished()
     if (!thrown.isEmpty()) {
         result.errorMessage = thrown;
     }
-    m_writeHold.release(thrown.isEmpty() && result.errorMessage.isEmpty());
+    m_writeHold.release(thrown.isEmpty() && result.errorMessage.isEmpty() && result.failed == 0 && !result.cancelled);
 
     if (!result.errorMessage.isEmpty()) {
         setErrorMessage(result.errorMessage);

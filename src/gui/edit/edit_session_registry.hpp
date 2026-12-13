@@ -315,6 +315,7 @@ private:
     struct DirectHolds
     {
         int writes = 0;
+        bool anyFailed = false;  // a write on this library ended unwell since writes was last 0
         HoldKind writeKind = HoldKind::Plain;
         int readers = 0;
         bool any() const { return writes > 0 || readers > 0; }
