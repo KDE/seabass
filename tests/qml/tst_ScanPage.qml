@@ -3144,11 +3144,14 @@ TestCase {
     // was.
     function test_aTrackAlreadyInThePlaylistAsksToMoveIt() {
         const t = makeDragPage();
-        const row = trackRow(t, 0);
-        compare(row.title, "Held Track 1000");
+        compare(trackRow(t, 0).title, "Held Track 1000");
         const target = playlistRow(t, "Held Reversed");
         compare(t.controller.playlistTrackCounts["Held Reversed"], 6);
         const confirmDrop = () => {
+            // The list may make its rows again after a drop, so each drag
+            // takes the row as it is now.
+            const row = trackRow(t, 0);
+            compare(row.title, "Held Track 1000");
             dragOnto(row, target);
             tryCompare(target, "dropTarget", true);
             compare(findChild(t.card, "dragHint").text, "Already in \"Held Reversed\"");
@@ -3420,7 +3423,10 @@ TestCase {
             rowsY.push(t.list.itemAtIndex(i).mapToItem(t.list, 0, 0).y);
         }
 
-        // Over a playlist row first, for longer than the delay.
+        // Over a playlist row first, for longer than the delay. The row
+        // must not open the playlist meanwhile (a slow machine passes
+        // springLoadDelay while the drag gets there), so it waits longer.
+        t.sidebar.springLoadDelay = 60000;
         const target = playlistRow(t, "Held Reversed");
         dragOnto(row, target);
         compare(t.page.dragging, true);
