@@ -120,10 +120,26 @@ infrastructure::backup::FilesystemBackupStore &SaveContext::archiveStore()
     return *m_backupStore;
 }
 
+namespace {
+std::optional<infrastructure::backup::StickSpace> &defaultSpaceForTesting()
+{
+    static std::optional<infrastructure::backup::StickSpace> space;
+    return space;
+}
+}  // namespace
+
+void SaveContext::setDefaultMeasuredSpaceForTesting(const std::optional<infrastructure::backup::StickSpace> &space)
+{
+    defaultSpaceForTesting() = space;
+}
+
 std::uint64_t SaveContext::releaseAutomaticBackupsIfTight()
 {
     if (m_spaceForTesting) {
         return releaseAutomaticBackupsIfTight(*m_spaceForTesting);
+    }
+    if (defaultSpaceForTesting()) {
+        return releaseAutomaticBackupsIfTight(*defaultSpaceForTesting());
     }
     return releaseAutomaticBackupsIfTight(infrastructure::backup::measureStickSpace(pathFromUtf8(stickRoot())));
 }

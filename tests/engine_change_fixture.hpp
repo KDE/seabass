@@ -236,6 +236,21 @@ inline std::string fileBytes(const std::filesystem::path &file)
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
+// The fixture stick is a folder on the test machine's disk, so the real
+// measurement reads that disk: with less than max(1 GB, 2% of the disk) free
+// the save releases its own automatic backups to make room, and Undo then
+// finds none. A Mac at 99% full failed two Undo tests that way. These tests
+// are about the changes, not about a tight stick, so every SaveContext in a
+// test that includes this header, including the ones LibraryEditSession
+// makes, sees a roomy stick. Tests of a tight stick must not include it.
+inline const bool roomyStickForTests = [] {
+    infrastructure::backup::StickSpace roomy;
+    roomy.capacityBytes = std::uint64_t{64} << 30;
+    roomy.freeBytes = std::uint64_t{32} << 30;
+    gui::SaveContext::setDefaultMeasuredSpaceForTesting(roomy);
+    return true;
+}();
+
 // One save of `changes`, as LibraryEditSession runs it: a SaveContext over
 // the stick's catalogs (either may be empty) and runSaveLoop.
 inline gui::SaveLoopResult saveChanges(const std::vector<std::shared_ptr<gui::PendingChange>> &changes,
@@ -243,16 +258,6 @@ inline gui::SaveLoopResult saveChanges(const std::vector<std::shared_ptr<gui::Pe
 {
     application::CancellationToken token;
     gui::SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, rekordboxPath, enginePath);
-    // The fixture stick is a folder on the test machine's disk, so the real
-    // measurement reads that disk: with less than 2% free (or 1 GB) the
-    // save releases its own automatic backups to make room, and Undo then
-    // finds none. A Mac at 99% full failed two Undo tests that way. These
-    // tests are about the changes, not about a tight stick, so the stick
-    // has plenty of room here.
-    infrastructure::backup::StickSpace roomy;
-    roomy.capacityBytes = std::uint64_t{64} << 30;
-    roomy.freeBytes = std::uint64_t{32} << 30;
-    ctx.setMeasuredSpaceForTesting(roomy);
     return gui::runSaveLoop(changes, ctx);
 }
 

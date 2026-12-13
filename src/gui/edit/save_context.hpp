@@ -149,6 +149,11 @@ public:
     // setup) would otherwise see them released whenever the disk its
     // scratch stick lives on is nearly full, as a developer's often is.
     void setMeasuredSpaceForTesting(const infrastructure::backup::StickSpace &space) { m_spaceForTesting = space; }
+    // Test seam, process-wide: the space every SaveContext without its own
+    // pin reads instead of measuring. For tests that save through
+    // LibraryEditSession, which makes its own SaveContext out of the
+    // test's reach. nullopt (the default) measures, as production does.
+    static void setDefaultMeasuredSpaceForTesting(const std::optional<infrastructure::backup::StickSpace> &space);
 
     // Backs `file` up under `label` unless this save already did; records
     // the backup for undo. Returns true when a backup was made now.
