@@ -1850,6 +1850,12 @@ bool OneLibraryCueWriter::addToPlaylist(const std::string &playlistPath, const s
     if (!playlistId) {
         throw std::runtime_error("onelibrary: no playlist \"" + playlistPath + "\"");
     }
+    // Two playlists spelling one path: which one is meant is not known,
+    // so neither is touched (#325).
+    if (const int n = playlistCountAtPath(playlistPath); n > 1) {
+        throw std::runtime_error("onelibrary: " + std::to_string(n) + " playlists or folders have the path \"" + playlistPath
+                                 + "\", so none was changed. Rename one of them first.");
+    }
     const std::vector<int64_t> contentIds = contentIdsAt(db, contentPath);
     if (contentIds.empty()) {
         throw OneLibraryRowMissing("onelibrary: no content row lists " + filePath);
@@ -1897,6 +1903,12 @@ bool OneLibraryCueWriter::removeFromPlaylist(const std::string &playlistPath, co
     const auto playlistId = playlistIdAtPath(db, playlistPath);
     if (!playlistId) {
         throw std::runtime_error("onelibrary: no playlist \"" + playlistPath + "\"");
+    }
+    // Two playlists spelling one path: which one is meant is not known,
+    // so neither is touched (#325).
+    if (const int n = playlistCountAtPath(playlistPath); n > 1) {
+        throw std::runtime_error("onelibrary: " + std::to_string(n) + " playlists or folders have the path \"" + playlistPath
+                                 + "\", so none was changed. Rename one of them first.");
     }
     const std::vector<int64_t> contentIds = contentIdsAt(db, contentPath);
     if (contentIds.empty()) {

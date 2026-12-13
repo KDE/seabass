@@ -166,6 +166,22 @@ int main(int argc, char **argv)
     assert(w.playlistCountAtPath("C / D") == 2);
     std::cout << "deleting by a path two playlists spell is refused, neither deleted OK\n";
 
+    // 4b. Adding to or removing from "C / D" is refused the same way, and
+    // neither of the two playlists gains or loses a row (#325).
+    {
+        for (const bool adding : {true, false}) {
+            bool refused = false;
+            try {
+                adding ? w.addToPlaylist("C / D", a01) : w.removeFromPlaylist("C / D", a01);
+            } catch (const std::runtime_error &) {
+                refused = true;
+            }
+            assert(refused);
+        }
+        assert(w.playlistContent("C / D").empty());
+    }
+    std::cout << "adding to a path two playlists spell is refused, neither changed OK\n";
+
     // 5. Deleting the playlist inside the folder.
     assert(w.deletePlaylist("F/Inside") == 1);
     {
