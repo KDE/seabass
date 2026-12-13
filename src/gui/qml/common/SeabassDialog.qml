@@ -399,28 +399,40 @@ Dialog {
         root.focusFooterButton(target);
     }
 
-    // Gives a footer button the focus. Where the style lays the footer
-    // out in a ListView (the macOS style does), the view's current item
-    // is moved to the button first: the view is a focus scope that hands
-    // the focus to its current item, which was the last button (Cancel),
-    // so the default lost the focus right after it had been given it and
-    // Return pressed Cancel.
+    // Gives a footer button the focus, with the box's view following it
+    // first (followFooterFocus).
     function focusFooterButton(target) {
         if (!target) {
             return;
         }
+        root.followFooterFocus(target);
+        target.forceActiveFocus();
+    }
+
+    // Moves the current item of the box's ListView (every style lays the
+    // footer out in one) to `button`. The view is a focus scope that
+    // hands the focus to its current item whenever it lays the box out
+    // again; under the macOS button order that item was Cancel, so the
+    // default lost the focus right after it had it and Return pressed
+    // Cancel. Run for every way a button gets the focus (the keys, a
+    // click, Tab) so a later layout (a button shown, disabled or given
+    // another role) cannot move it. Nothing happens for an item that is
+    // not one of the buttons.
+    function followFooterFocus(button) {
         const box = root.footer;
         const view = box ? box.contentItem : null;
         const model = box ? box.contentModel : null;
-        if (view && typeof view.currentIndex === "number" && model && typeof model.count === "number") {
-            for (let i = 0; i < model.count; ++i) {
-                if (model.get(i) === target) {
+        if (!button || !view || typeof view.currentIndex !== "number" || !model || typeof model.count !== "number") {
+            return;
+        }
+        for (let i = 0; i < model.count; ++i) {
+            if (model.get(i) === button) {
+                if (view.currentIndex !== i) {
                     view.currentIndex = i;
-                    break;
                 }
+                return;
             }
         }
-        target.forceActiveFocus();
     }
 
     function moveFooterSelection(delta) {
@@ -630,6 +642,7 @@ Dialog {
                 return;
             }
             root.lastFocusItem = item;
+            root.followFooterFocus(item);
             const popupItem = root.contentItem.parent;
             for (let at = item; at && at !== popupItem; at = at.parent) {
                 if (at.focus) {
