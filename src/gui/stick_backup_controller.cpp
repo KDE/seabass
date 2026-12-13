@@ -1116,10 +1116,11 @@ void StickBackupController::onRunFinished()
     bool clean = thrown.isEmpty() && result && result->refusal.isEmpty();
     if (clean && result->backup) {
         const BackupOutcomeStatus st = result->backup->status;
+        // KeptPartial from a plain backup means the stick went during a
+        // first backup, the pulled case itself; only a keep decision is clean.
         clean = st == BackupOutcomeStatus::Complete || st == BackupOutcomeStatus::NothingToDo
-            || st == BackupOutcomeStatus::KeptPartial || st == BackupOutcomeStatus::Discarded;
-    } else if (clean && result->activity == QStringLiteral("verify")) {
-        clean = result->verify.error.empty();
+            || st == BackupOutcomeStatus::Discarded
+            || (st == BackupOutcomeStatus::KeptPartial && result->activity == QStringLiteral("keep"));
     } else if (clean && result->activity == QStringLiteral("compact")) {
         clean = result->compaction.status == CompactionOutcome::Status::Compacted
             || result->compaction.status == CompactionOutcome::Status::NothingToReclaim;

@@ -494,16 +494,19 @@ void CloneStickController::onRunFinished()
     // The target stick's catalogs were replaced wholesale.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_targetRoot.toStdString());
     // Clean when the clone finished as Cloned. When nothing was written
-    // (a refusal, DJ software running, or the backup step not capturing
-    // the library while its archive is on neither stick), the hold lets go
-    // without touching the mark. Anything else leaves it to the settle
+    // (a refusal, DJ software running, the backup step not capturing the
+    // library, or a cancel before the restore started, the last two only
+    // while its archive is on neither stick: a cancelled backup step
+    // keeps or rolls back a partial generation in the archive), the hold
+    // lets go without touching the mark. Anything else leaves it to the settle
     // timer.
     using Status = application::CloneStickOutcome::Status;
     if (thrown.isEmpty() && result) {
         const Status status = result->outcome.status;
         const bool nothingWritten = !result->refusal.isEmpty() || status == Status::Refused
                                     || (status == Status::BackupIncomplete && !m_archiveOnSource && !m_archiveOnTarget)
-                                    || (status == Status::Cancelled && !result->outcome.restoreStarted);
+                                    || (status == Status::Cancelled && !result->outcome.restoreStarted && !m_archiveOnSource
+                                        && !m_archiveOnTarget);
         if (nothingWritten) {
             m_writeHold.releaseNothingWritten();
         } else {
