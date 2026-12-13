@@ -72,6 +72,7 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     // position within a playlist, the first wins, like every other field
     // here -- and that disagreement is divergence for synchronization to
     // settle, not something to average.
+    // A collapsed row's playlistId may come from any format and is not comparable across formats.
     for (const auto &membership : from.playlists) {
         bool known = std::any_of(into.playlists.begin(), into.playlists.end(),
                                   [&membership](const domain::PlaylistMembership &existing) {

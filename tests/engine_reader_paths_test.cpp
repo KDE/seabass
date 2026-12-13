@@ -21,6 +21,7 @@
 #include <cassert>
 #include <filesystem>
 #include <iostream>
+#include <set>
 #include <map>
 #include <set>
 #include <string>
@@ -53,6 +54,24 @@ void exec(sqlite3 *db, const std::string &sql)
         sqlite3_free(error);
         assert(false);
     }
+}
+
+// Playlist.id of the row with this parent and title, straight from m.db.
+std::int64_t playlistRowId(const fs::path &mdb, std::int64_t parent, const std::string &title)
+{
+    sqlite3 *db = nullptr;
+    assert(sqlite3_open_v2(seabass::pathToUtf8(mdb).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    sqlite3_stmt *stmt = nullptr;
+    assert(sqlite3_prepare_v2(db, "SELECT id FROM Playlist WHERE parentListId = ? AND title = ?", -1, &stmt, nullptr)
+           == SQLITE_OK);
+    sqlite3_bind_int64(stmt, 1, parent);
+    sqlite3_bind_text(stmt, 2, title.c_str(), -1, SQLITE_TRANSIENT);
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    const std::int64_t id = sqlite3_column_int64(stmt, 0);
+    assert(sqlite3_step(stmt) == SQLITE_DONE && "one row");
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return id;
 }
 
 }  // namespace
@@ -110,6 +129,21 @@ int main()
     std::cout << "case 1 (an empty relative path gives no file, and streaming sources are read) OK\n";
 
     // Every membership the fixture's playlists give carries the Engine
+    // Playlist row's own id (#324), read here from m.db. The fixture has
+    // root playlists only.
+    {
+        std::size_t memberships = 0;
+        for (const auto &track : tracks) {
+            for (const auto &membership : track.playlists) {
+                ++memberships;
+                assert(membership.playlistId == playlistRowId(library / "Database2" / "m.db", 0, membership.name));
+            }
+        }
+        assert(memberships > 0);
+        std::cout << "case 1b (" << memberships << " memberships carry their Playlist row id) OK\n";
+    }
+
+    // Every membership the fixture's playlists give carries the Engine
     // Playlist row's id (#324), and the ids differ per playlist.
     {
         std::size_t memberships = 0;
@@ -157,9 +191,7 @@ int main()
         assert(legacyTracks.size() == 1);
         assert(legacyTracks[0].streamingSource.empty());
         assert(!legacyTracks[0].filePath.empty());
-        for (const auto &warning : legacyReporter.warnings) {
-            assert(warning.find("streaming") == std::string::npos);
-        }
+        assert(legacyReporter.warnings.empty() && "an Engine 1.x library reads without a warning");
         fs::remove_all(legacy.parent_path(), ec);
     }
     // Two playlists of one name in different folders: a path cannot tell
@@ -193,6 +225,54 @@ int main()
         fs::remove_all(dupes.parent_path(), ec);
     }
     std::cout << "case 1c (same-named playlists in two folders get different ids) OK\n";
+
+    // Two playlists of one name in different folders, and a title holding
+    // a "/": a path cannot tell them apart, the ids can (#324).
+    {
+        const fs::path dupes = seabass::testing::scratchRoot() / "seabass_engine_reader_paths_dupes" / "Engine Library";
+        fs::remove_all(dupes.parent_path(), ec);
+        fs::create_directories(dupes.parent_path());
+        {
+            auto db = djinterop::engine::create_database(seabass::pathToUtf8(dupes), djinterop::engine::latest_v2_schema);
+            djinterop::track_snapshot snapshot;
+            snapshot.title = "Member";
+            snapshot.relative_path = "../Music/member.mp3";
+            auto member = db.create_track(snapshot);
+            auto folderA = db.create_root_playlist("Folder A");
+            auto folderB = db.create_root_playlist("Folder B");
+            folderA.create_sub_playlist("Same").add_track_back(member);
+            folderB.create_sub_playlist("Same").add_track_back(member);
+            folderA.create_sub_playlist("A/B").add_track_back(member);
+        }
+        seabass::infrastructure::engine::LibdjinteropEngineReader dupesReader(seabass::pathToUtf8(dupes));
+        RecordingReporter dupesReporter;
+        dupesReader.setProgressReporter(dupesReporter);
+        const auto dupesTracks = dupesReader.readAll();
+        assert(dupesTracks.size() == 1);
+        assert(dupesReporter.warnings.empty());
+        const auto &lists = dupesTracks[0].playlists;
+        assert(lists.size() == 3);
+        const fs::path mdb = dupes / "Database2" / "m.db";
+        const std::int64_t folderA = playlistRowId(mdb, 0, "Folder A");
+        const std::int64_t folderB = playlistRowId(mdb, 0, "Folder B");
+        std::set<std::uint32_t> seen;
+        for (const auto &membership : lists) {
+            std::int64_t expected = 0;
+            if (membership.name == "Folder A/Same") {
+                expected = playlistRowId(mdb, folderA, "Same");
+            } else if (membership.name == "Folder B/Same") {
+                expected = playlistRowId(mdb, folderB, "Same");
+            } else {
+                assert(membership.name == "Folder A/A/B" && "a title holding a slash stays one node");
+                expected = playlistRowId(mdb, folderA, "A/B");
+            }
+            assert(expected != 0 && membership.playlistId == expected);
+            seen.insert(membership.playlistId);
+        }
+        assert(seen.size() == 3);
+        fs::remove_all(dupes.parent_path(), ec);
+        std::cout << "case 1c (same name in two folders, and a slash title, get their own ids) OK\n";
+    }
 
     std::cout << "case 2 (an Engine 1.x library reads, with no streaming sources to find) OK\n";
 

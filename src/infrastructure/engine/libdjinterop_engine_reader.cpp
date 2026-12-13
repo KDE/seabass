@@ -117,8 +117,12 @@ PlaylistIdByParentAndTitle readPlaylistIds(const std::string &databaseRoot)
     PlaylistIdByParentAndTitle result;
     std::filesystem::path dbFile = pathFromUtf8(databaseRoot) / "Database2" / "m.db";
     std::error_code existsError;
+    bool flat = false;
     if (!std::filesystem::exists(dbFile, existsError)) {
-        dbFile = pathFromUtf8(databaseRoot) / "m.db";  // an Engine 1.x library
+        // An Engine 1.x library: m.db at the top, and a Playlist table of
+        // (id, title) only, every playlist at the top level.
+        dbFile = pathFromUtf8(databaseRoot) / "m.db";
+        flat = true;
     }
     sqlite3 *db = nullptr;
     const std::string dbPath = pathToUtf8(dbFile);
@@ -131,15 +135,22 @@ PlaylistIdByParentAndTitle readPlaylistIds(const std::string &databaseRoot)
     }
     sqlite3_busy_timeout(db, 5000);
     sqlite3_stmt *stmt = nullptr;
-    if (sqlite3_prepare_v2(db, "SELECT id, parentListId, title FROM Playlist", -1, &stmt, nullptr) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(db, flat ? "SELECT id, 0, title FROM Playlist" : "SELECT id, parentListId, title FROM Playlist", -1, &stmt, nullptr) != SQLITE_OK) {
         const std::string message = sqlite3_errmsg(db);
         sqlite3_close(db);
         throw std::runtime_error("cannot read playlist ids from " + dbPath + ": " + message);
     }
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+    int step;
+    while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
         const unsigned char *title = sqlite3_column_text(stmt, 2);
         result.emplace(std::make_pair(sqlite3_column_int64(stmt, 1), title ? reinterpret_cast<const char *>(title) : ""),
                        sqlite3_column_int64(stmt, 0));
+    }
+    if (step != SQLITE_DONE) {
+        const std::string message = sqlite3_errmsg(db);
+        sqlite3_finalize(stmt);
+        sqlite3_close(db);
+        throw std::runtime_error("cannot read playlist ids from " + dbPath + ": " + message);
     }
     sqlite3_finalize(stmt);
     sqlite3_close(db);
@@ -1357,7 +1368,8 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
             playlistIds = readPlaylistIds(databaseRoot);
         } catch (const std::exception &e) {
             failOnLock(e);
-            m_progress->warn(std::string("could not read playlist ids: ") + e.what());
+            m_progress->warn(std::string("Playlist ids in ") + m_engineLibraryPath + " could not be read (" + e.what()
+                             + "). Playlists are still read by name.");
         }
         for (const auto &root : db.root_playlists()) {
             collectPlaylistMemberships(root, "", 0, playlistIds, playlistsByTrackId);
