@@ -70,10 +70,15 @@ struct Revisions
     bool operator==(const Revisions &other) const = default;
 };
 
-/// The version and the revisions of the library that is linked, where the
-/// lines above are those of the headers a caller was built with.
+/// \brief The version of the library that is linked.
+/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.6.0"),
+/// where the lines above are those of the headers a caller was built with.
+/// \since 0.1
 const char *version();
-/// The revisions of the library that is linked.
+/// \brief The revisions of the library that is linked.
+/// \return One revision number a part, as in the headers a caller was built
+/// with.
+/// \since 0.1
 Revisions revisions();
 
 }  // namespace musicanalyze

@@ -48,13 +48,20 @@ struct Analysis
 };
 
 /// \brief The one call for a whole track's audio.
-/// `samples` are mono, full scale 1.0, at `sampleRateHz` (Hz), and are read
-/// and not kept. Times in the result are milliseconds from the first
-/// sample, tempo is in beats per minute. A free function with no shared
-/// state: calls from several threads at once are safe, each on its own
-/// audio.
-/// The range says which tempo is the beat where half or double would do as well: the default suits most music; drum and bass
-/// at its faster tempo wants about 88 to 175.
+/// \param samples Mono audio, full scale 1.0; read once and not kept. No
+/// samples is an error in the grid part and in the key part.
+/// \param sampleRateHz The rate of `samples`, in Hz.
+/// \param range Which tempo is the beat where half or double would do as
+/// well: the default suits most music; drum and bass at its faster tempo
+/// wants about 88 to 175.
+/// \return Everything the library makes of the audio: grid, tempo, key,
+/// waveform, and the revisions that made them. Times in the result are
+/// milliseconds from the first sample, tempo is in beats per minute;
+/// each part's `error` says why there is none.
+/// \since 0.1
+///
+/// A free function with no shared state: reentrant, calls from several
+/// threads at once are safe, each on its own audio.
 Analysis analyze(std::span<const float> samples, int sampleRateHz, TempoRange range = {});
 
 /// The same of audio that comes in pieces, a decoder's buffers say: feed()
@@ -64,20 +71,29 @@ Analysis analyze(std::span<const float> samples, int sampleRateHz, TempoRange ra
 /// (about 45 MB, and 4.3 MB a minute of music), and never the track: a mix
 /// of two hours takes under 600 MB, where its samples alone are 1.3 GB.
 ///
-/// Thread safety: one Analyzer is used from one thread at a time (it may
+/// It is not thread safe: one Analyzer is used from one thread at a time (it may
 /// move between threads between calls); separate Analyzers are independent.
 /// It copies what it needs of each piece, so a buffer given to feed() may be
 /// reused as soon as the call returns. It is move-only (it owns its state)
 /// and a feed() after finish() is ignored.
+/// \since 0.2
 class Analyzer
 {
 public:
-    /// Analyzes audio at `sampleRateHz`, working in `range`.
+    /// \brief Analyzes audio at `sampleRateHz`, working in `range`.
+    /// \param sampleRateHz The rate of the audio fed, in Hz.
+    /// \param range Which tempos may come out.
+    /// \since 0.2
     explicit Analyzer(int sampleRateHz, TempoRange range = {});
 
-    /// The next piece of audio, in order, of any length.
+    /// \brief The next piece of audio, in order, of any length.
+    /// \param samples Mono audio, full scale 1.0; copied, so the buffer may
+    /// be reused as soon as the call returns.
+    /// \since 0.2
     void feed(std::span<const float> samples);
-    /// Everything made of what was fed; the analyzer is spent after it.
+    /// \brief Everything made of what was fed; the analyzer is spent after it.
+    /// \return The analysis; each part's `error` says why there is none.
+    /// \since 0.2
     Analysis finish();
 
 private:

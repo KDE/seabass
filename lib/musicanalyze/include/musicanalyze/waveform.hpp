@@ -75,28 +75,44 @@ struct AudioWaveform
     std::uint64_t sampleCount = 0;
 };
 
-/// How many entries `sampleCount` samples make: every started 1/150 s
-/// counts. rekordbox's PWV3 has exactly this many, with the sample count
-/// it stores for an MP3 in PVBR, on 1309 of 1312 MP3 tracks measured (the
-/// other three are one entry short, all on an exact boundary).
+/// \brief How many entries `sampleCount` samples make.
+/// \param sampleCount How many samples the audio has.
+/// \param sampleRateHz The rate of the audio, in Hz.
+/// \return The entry count, 0 for a `sampleRateHz` of 0 or less: every started 1/150 s counts. rekordbox's PWV3
+/// has exactly this many, with the sample count it stores for an MP3 in
+/// PVBR, on 1309 of 1312 MP3 tracks measured (the other three are one
+/// entry short, all on an exact boundary).
+/// \since 0.1
 std::size_t waveformEntryCount(std::uint64_t sampleCount, int sampleRateHz);
 
-/// Measures a waveform in one pass. A sample rate under
-/// WaveformLowestSampleRateHz gives an empty waveform. A sample that is no
-/// number (a decoder's slip) counts as silence: left in, the filters would
-/// carry it through the rest of the track.
+/// \brief Measures a waveform in one pass.
+/// \param samples Mono audio, full scale 1.0; read once and not kept.
+/// \param sampleRateHz The rate of `samples`, in Hz.
+/// \return The waveform. A rate under WaveformLowestSampleRateHz gives an
+/// empty waveform. A sample that is no number (a decoder's slip) counts
+/// as silence: left in, the filters would carry it through the rest of
+/// the track.
+/// \since 0.1
 AudioWaveform waveformFromSamples(std::span<const float> samples, int sampleRateHz);
 
-/// The same of audio that comes in pieces, a decoder's buffers say: feed()
-/// them in order, of any length, then finish(). The waveform is the one
-/// waveformFromSamples() makes of the pieces joined, and what is held
-/// meanwhile is the waveform so far and no audio. A rate under
+/// \brief The waveform of audio that comes in pieces.
+///
+/// feed() the pieces in order, of any length, then finish(). The waveform is
+/// the one waveformFromSamples() makes of the pieces joined, and what is
+/// held meanwhile is the waveform so far and no audio. A rate under
 /// WaveformLowestSampleRateHz: nothing is measured and finish() gives an
 /// empty waveform.
+///
+/// It is not thread safe: use one instance from one thread at a time (it may
+/// move between threads between calls); separate instances are
+/// independent.
+/// \since 0.1
 class WaveformMeter
 {
 public:
-    /// The waveform meter for audio at `sampleRateHz`.
+    /// \brief The waveform meter for audio at `sampleRateHz`.
+    /// \param sampleRateHz The rate of the audio fed, in Hz.
+    /// \since 0.1
     explicit WaveformMeter(int sampleRateHz);
     /// Destroys the meter.
     ~WaveformMeter();
@@ -105,9 +121,15 @@ public:
     /// Moves the meter; the one moved from is spent.
     WaveformMeter &operator=(WaveformMeter &&) noexcept;
 
-    /// The next piece of audio, in order, of any length.
+    /// \brief The next piece of audio, in order, of any length.
+    /// \param samples Mono audio, full scale 1.0; copied, so the buffer may
+    /// be reused as soon as the call returns.
+    /// \since 0.1
     void feed(std::span<const float> samples);
-    /// The waveform of everything fed; the meter is spent after it.
+    /// \brief The waveform of everything fed; the meter is spent after it.
+    /// \return The waveform; empty where the sample rate was under
+    /// WaveformLowestSampleRateHz.
+    /// \since 0.1
     AudioWaveform finish();
 
 private:
@@ -115,15 +137,19 @@ private:
     std::unique_ptr<State> m_state;
 };
 
-/// The waveform squeezed (or stretched) into `columns` columns, each the
-/// mean of the entries it covers, for the fixed-size previews (rekordbox
-/// writes 400, 100 and 1200 columns whatever the track's length).
+/// \brief The waveform squeezed (or stretched) into `columns` columns.
+/// \param entries The entries of a measured waveform.
+/// \param columns How many columns to make; 0 gives an empty result.
+/// \return One entry a column, each the mean of the entries it covers, for
+/// the fixed-size previews (rekordbox writes 400, 100 and 1200 columns
+/// whatever the track's length). Empty in: empty out.
+/// \since 0.1
 /// \details
 /// Column j covers entries j * n / columns up to (j + 1) * n / columns, at least
 /// one. Means rather than peaks: rekordbox's 1200-column PWV6 follows the
 /// mean of its own PWV7 over the same span (correlation 0.96, 0.81, 0.74
 /// for low, mid and high over 200 tracks) more closely than the peak
-/// (0.88, 0.49, 0.48). Empty in, or 0 columns: empty out.
+/// (0.88, 0.49, 0.48).
 std::vector<WaveformEntry> reduceWaveform(const std::vector<WaveformEntry> &entries, std::size_t columns);
 
 }  // namespace musicanalyze

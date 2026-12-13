@@ -17,6 +17,19 @@ The public headers:
 - mix.hpp: the kick and groove measures on a given beat grid
 - beat.hpp: one beat of a beat grid
 - version.hpp: the library's version and what made a result
+
+\section threads Threads, reentrancy and exceptions
+
+All functions are reentrant: they may be called from several threads
+at once on different data. An analyzer or meter is not thread safe;
+use one instance from one thread at a time. The grid analysis keeps a
+transform cache per thread, about 2 MB at most (the twiddles for both
+directions and the working rows for transforms up to 32768 values). It
+lives as long as the thread does, so a thread pool keeps it. The
+library throws nothing of its own, only what the standard library
+throws when memory cannot be had: std::bad_alloc, or std::length_error
+for a size no container can hold. reduceWaveform() with a huge column
+count is one way to ask for that, as it reserves one entry a column.
 */
 
 <!--

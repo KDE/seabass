@@ -107,6 +107,12 @@ if(MUSICANALYZE_TESTS)
     target_link_libraries(musicanalyze_mix_test PRIVATE musicanalyze)
     set_target_properties(musicanalyze_mix_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     add_test(NAME musicanalyze_mix_test COMMAND musicanalyze_mix_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/mix_results.txt")
+    # The documentation's contracts (thread safety, \brief/\param/\return/\since
+    # on every public function), read from the headers at run time.
+    add_executable(musicanalyze_docs_test tests/docs_contract_test.cpp)
+    target_compile_definitions(musicanalyze_docs_test PRIVATE MUSICANALYZE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    set_target_properties(musicanalyze_docs_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    add_test(NAME musicanalyze_docs_test COMMAND musicanalyze_docs_test)
     # One and two minutes on an idle laptop: more than five on a busy CI runner.
     set_tests_properties(musicanalyze_test musicanalyze_mix_test PROPERTIES TIMEOUT 1200)
 endif()

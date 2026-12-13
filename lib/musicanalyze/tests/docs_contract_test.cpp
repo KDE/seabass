@@ -1,0 +1,214 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
+
+// The documentation's contracts, checked against the headers themselves:
+// the main page states what may be called from which thread and what the
+// library throws, every streaming class says it is not thread safe, and
+// every public function carries a \brief, a \param for each parameter, a
+// \return that says what an error looks like, and a \since. A doc-only
+// change is invisible to the compiler, so it gets a test of its own.
+
+#include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#ifndef MUSICANALYZE_SOURCE_DIR
+#define MUSICANALYZE_SOURCE_DIR "."
+#endif
+
+namespace
+{
+
+std::string readFile(const std::string &path)
+{
+    // The source directory is UTF-8; open it as a path, not as bytes in the
+    // locale's encoding.
+    std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())));
+    if (!in) {
+        return {};
+    }
+    std::ostringstream all;
+    all << in.rdbuf();
+    return all.str();
+}
+
+std::vector<std::string> linesOf(const std::string &text)
+{
+    std::vector<std::string> lines;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        lines.push_back(line);
+    }
+    return lines;
+}
+
+// The /// block directly above the line that holds `decl`, joined.
+std::string docBlockAbove(const std::vector<std::string> &lines, const std::string &decl)
+{
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].find(decl) == std::string::npos) {
+            continue;
+        }
+        std::string block;
+        for (std::size_t j = i; j-- > 0;) {
+            std::string line = lines[j];
+            const auto first = line.find_first_not_of(" \t\r");
+            if (first == std::string::npos || line.compare(first, 3, "///") != 0) {
+                break;
+            }
+            block = line.substr(first) + "\n" + block;
+        }
+        return block;
+    }
+    return {};
+}
+
+// Whether the block has "\\param <name>" as a whole word: followed by
+// white space, so \param range does not pass for \param rangeLimit.
+bool hasParam(const std::string &block, const std::string &name)
+{
+    const std::string tag = "\\param " + name;
+    for (auto at = block.find(tag); at != std::string::npos; at = block.find(tag, at + 1)) {
+        const auto end = at + tag.size();
+        if (end < block.size() && std::isspace(static_cast<unsigned char>(block[end]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether the block has "\\since <digits>.<digits>".
+bool hasSince(const std::string &block)
+{
+    const std::string tag = "\\since ";
+    for (auto at = block.find(tag); at != std::string::npos; at = block.find(tag, at + 1)) {
+        std::size_t i = at + tag.size();
+        const auto digits = [&] {
+            const auto from = i;
+            while (i < block.size() && std::isdigit(static_cast<unsigned char>(block[i]))) {
+                ++i;
+            }
+            return i > from;
+        };
+        if (digits() && i < block.size() && block[i] == '.') {
+            ++i;
+            if (digits()) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+struct FunctionContract
+{
+    std::string header;
+    std::string decl;
+    std::vector<std::string> params;
+};
+
+struct ClassContract
+{
+    std::string header;
+    std::string decl;
+};
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        ++failures;
+        std::cout << "FAIL: " << what << "\n";
+    }
+}
+
+}  // namespace
+
+int main()
+{
+    const std::string root = MUSICANALYZE_SOURCE_DIR;
+    const std::string include = root + "/include/musicanalyze/";
+
+    // The main page states the threading and exception contract.
+    const std::string mainpage = readFile(include + "mainpage.dox");
+    check(!mainpage.empty(), "mainpage.dox is missing or unreadable");
+    check(mainpage.find("reentrant") != std::string::npos, "mainpage.dox does not say the functions are reentrant");
+    check(mainpage.find("not thread safe") != std::string::npos, "mainpage.dox does not say an analyzer or meter is not thread safe");
+    check(mainpage.find("per thread") != std::string::npos, "mainpage.dox does not mention the per-thread transform cache");
+    check(mainpage.find("std::bad_alloc") != std::string::npos, "mainpage.dox does not say allocation failure is std::bad_alloc");
+
+    // Every streaming class says it is not thread safe.
+    const std::vector<ClassContract> classes = {
+        {"grid.hpp", "class BeatGridAnalyzer"},
+        {"key.hpp", "class KeyAnalyzer"},
+        {"waveform.hpp", "class WaveformMeter"},
+        {"mix.hpp", "class MixMeter"},
+        {"analysis.hpp", "class Analyzer"},
+    };
+    for (const auto &c : classes) {
+        const auto lines = linesOf(readFile(include + c.header));
+        const std::string block = docBlockAbove(lines, c.decl);
+        check(!block.empty(), std::string(c.header) + ": no doc block above " + c.decl);
+        check(block.find("not thread safe") != std::string::npos,
+              std::string(c.header) + ": " + c.decl + " does not say it is not thread safe");
+    }
+
+    // Every public function: a \brief, a \param for each parameter, a
+    // \return that says what an error looks like, and a \since.
+    const std::vector<FunctionContract> functions = {
+        {"grid.hpp", "TempoRange usableTempoRange(", {"range"}},
+        {"grid.hpp", "GridAnalysis gridFromSamples(", {"samples", "sampleRateHz", "range"}},
+        {"grid.hpp", "void feed(std::span<const float> samples)", {"samples"}},
+        {"grid.hpp", "GridAnalysis finish()", {}},
+        {"grid.hpp", "double usualBpm(", {"beats"}},
+        {"key.hpp", "std::string keyName(", {"key"}},
+        {"key.hpp", "KeyAnalysis keyFromSamples(", {"samples", "sampleRateHz"}},
+        {"key.hpp", "KeyAnalysis finish()", {}},
+        {"key.hpp", "std::optional<std::array<double, 60>> pitchPicture(", {"samples", "sampleRateHz"}},
+        {"waveform.hpp", "std::size_t waveformEntryCount(", {"sampleCount", "sampleRateHz"}},
+        {"waveform.hpp", "AudioWaveform waveformFromSamples(", {"samples", "sampleRateHz"}},
+        {"waveform.hpp", "AudioWaveform finish()", {}},
+        {"waveform.hpp", "std::vector<WaveformEntry> reduceWaveform(", {"entries", "columns"}},
+        {"mix.hpp", "bool gridOffTheBeat(", {"m"}},
+        {"mix.hpp", "bool mixSampleRateTaken(", {"sampleRateHz"}},
+        {"mix.hpp", "MixMeasures measureMix(", {"samples", "sampleRateHz", "beats"}},
+        {"mix.hpp", "MixMeasures finish(std::span<const Beat> beats)", {"beats"}},
+        {"mix.hpp", "int kickLastStep(", {"m"}},
+        {"mix.hpp", "GrooveFit grooveFit(const GroovePicture", {"a", "b", "lastKickStep"}},
+        {"mix.hpp", "GrooveFit grooveFit(const MixMeasures", {"a", "b"}},
+        {"mix.hpp", "double lowAwayFromTheKicks(", {"m"}},
+        {"mix.hpp", "bool kicksAlike(", {"a", "b", "toleranceMs"}},
+        {"analysis.hpp", "Analysis analyze(", {"samples", "sampleRateHz", "range"}},
+        {"analysis.hpp", "Analysis finish()", {}},
+        {"version.hpp", "const char *version()", {}},
+        {"version.hpp", "Revisions revisions()", {}},
+    };
+    for (const auto &f : functions) {
+        const auto lines = linesOf(readFile(include + f.header));
+        const std::string block = docBlockAbove(lines, f.decl);
+        const std::string where = std::string(f.header) + ": " + f.decl;
+        check(!block.empty(), where + ": no doc block above the declaration");
+        check(block.find("\\brief") != std::string::npos, where + ": no \\brief");
+        for (const auto &p : f.params) {
+            check(hasParam(block, p), where + ": no \\param " + p);
+        }
+        if (f.decl.rfind("void ", 0) != 0) {
+            check(block.find("\\return") != std::string::npos, where + ": no \\return");
+        }
+        check(hasSince(block), where + ": no \\since MAJOR.MINOR");
+    }
+
+    if (failures == 0) {
+        std::cout << "All documentation contracts are in place.\n";
+        return 0;
+    }
+    std::cout << failures << " documentation contract(s) missing.\n";
+    return 1;
+}

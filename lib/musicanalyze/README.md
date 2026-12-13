@@ -115,12 +115,21 @@ build/musicanalyze_example --demo     # a made-up track at 128 BPM
 
 Sample rates are in Hz, the times in a result in milliseconds from the
 first sample, tempo in beats per minute; the mixing measures give their
-lengths in seconds (see mix.hpp). The functions that take a whole track
-(`analyze()` and the `...FromSamples()` family) keep no shared state and
-may be called from several threads at once. An analyzer or meter object
-is used from one thread at a time; the pieces fed to it are copied from,
-not kept. Everything the library returns is a plain value owned by the
-caller. Only what is in `include/musicanalyze/` is public; `src/` is not.
+lengths in seconds (see mix.hpp). All functions are reentrant: the ones
+that take a whole track (`analyze()` and the `...FromSamples()` family)
+keep no shared state and may be called from several threads at once. An
+analyzer or meter is not thread safe: use one instance from one thread
+at a time; the pieces fed to it are copied from, not kept. The grid
+analysis keeps a transform cache per thread, about 2 MB at most (the
+twiddles for both directions and the working rows for transforms up to
+32768 values). It lives as long as the thread does, so a thread pool
+keeps it. The library throws nothing of its own, only what the standard
+library throws when memory cannot be had: `std::bad_alloc`, or
+`std::length_error` for a size no container can hold. `reduceWaveform()`
+with a huge column count is one way to ask for that, as it reserves one
+entry a column. Everything the library returns is a plain
+value owned by the caller. Only what is in `include/musicanalyze/` is
+public; `src/` is not.
 
 ## Documentation
 
@@ -140,7 +149,7 @@ Any of:
   build && cmake --install build`), then `find_package(musicanalyze)`.
 
 Standalone it needs CMake 3.16, a C++20 compiler and nothing else (no Qt,
-no ECM); `-DMUSICANALYZE_TESTS=OFF` skips the two tests. Inside Seabass
+no ECM); `-DMUSICANALYZE_TESTS=OFF` skips the tests. Inside Seabass
 it is built by the top-level `CMakeLists.txt` and linked into
 `seabass_core`; Seabass is its first user and reference, and the library
 does not depend on it. It is a static library for now. It compiles as

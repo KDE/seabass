@@ -28,8 +28,11 @@ struct MusicalKey
     bool operator==(const MusicalKey &other) const = default;
 };
 
-/// The key as rekordbox spells it: "C", "Db", "F#m", "Bbm". Flats but for
-/// F sharp, as in the libraries the references were read from.
+/// \brief The key as rekordbox spells it.
+/// \param key The key to spell.
+/// \return "C", "Db", "F#m", "Bbm": flats but for F sharp, as in the
+/// libraries the references were read from.
+/// \since 0.1
 std::string keyName(MusicalKey key);
 
 /// The lowest sample rate a key is read at: under it the top of the five
@@ -53,7 +56,15 @@ struct KeyAnalysis
     std::string error;
 };
 
-/// The key detector, a first version.
+/// \brief The musical key of a track, a first version.
+/// \param samples Mono audio, full scale 1.0; read once and not kept. No
+/// samples is an error.
+/// \param sampleRateHz The rate of `samples`, in Hz; under
+/// KeyLowestSampleRateHz is an error.
+/// \return The key read; `error` says so where there are no samples, no
+/// sample rate, or one under KeyLowestSampleRateHz. Audio too short to
+/// fill one frame, or with no pitch in it, is no error: `key` is empty.
+/// \since 0.1
 /// \details
 /// What it listens to: the track at about 11 kHz, a second and a half at a
 /// time, a third of a second apart. In each such frame the peaks of the
@@ -79,15 +90,24 @@ struct KeyAnalysis
 /// test music that exist at 44.1 and at 48 kHz).
 KeyAnalysis keyFromSamples(std::span<const float> samples, int sampleRateHz);
 
-/// The same of audio that comes in pieces, a decoder's buffers say: feed()
-/// them in order, of any length, then finish(). The key is the one
-/// keyFromSamples() reads from the pieces joined (which is this, fed
+/// \brief The key of audio that comes in pieces.
+///
+/// feed() the pieces in order, of any length, then finish(). The key is the
+/// one keyFromSamples() reads from the pieces joined (which is this, fed
 /// once), and what is held meanwhile is a second and a half of audio and
 /// the sums.
+///
+/// It is not thread safe: use one instance from one thread at a time (it may
+/// move between threads between calls); separate instances are
+/// independent.
+/// \since 0.2
 class KeyAnalyzer
 {
 public:
-    /// The key analyzer for audio at `sampleRateHz`.
+    /// \brief The key analyzer for audio at `sampleRateHz`.
+    /// \param sampleRateHz The rate of the audio fed, in Hz; under
+    /// KeyLowestSampleRateHz, finish() reports an error.
+    /// \since 0.2
     explicit KeyAnalyzer(int sampleRateHz);
     /// Destroys the analyzer.
     ~KeyAnalyzer();
@@ -96,9 +116,15 @@ public:
     /// Moves the analyzer; the one moved from is spent.
     KeyAnalyzer &operator=(KeyAnalyzer &&) noexcept;
 
-    /// The next piece of audio, in order, of any length.
+    /// \brief The next piece of audio, in order, of any length.
+    /// \param samples Mono audio, full scale 1.0; copied, so the buffer may
+    /// be reused as soon as the call returns.
+    /// \since 0.2
     void feed(std::span<const float> samples);
-    /// The key of everything fed; the analyzer is spent after it.
+    /// \brief The key of everything fed; the analyzer is spent after it.
+    /// \return The key analysis; `error` says so where no sample rate was
+    /// given, or it was too low, or nothing was fed.
+    /// \since 0.2
     KeyAnalysis finish();
 
 private:
@@ -106,10 +132,13 @@ private:
     std::unique_ptr<State> m_state;
 };
 
-/// What the decision is made from, for a test or a comparison to look at:
-/// how much of each note there is in each of five octaves from C2 (entry
-/// octave * 12 + note, C first), all 60 adding up to 1. Empty where there
-/// is no key to be read.
+/// \brief What the decision is made from, for a test or a comparison to look at.
+/// \param samples Mono audio, full scale 1.0; read once and not kept.
+/// \param sampleRateHz The rate of `samples`, in Hz.
+/// \return How much of each note there is in each of five octaves from C2
+/// (entry octave * 12 + note, C first), all 60 adding up to 1; empty where
+/// there is no key to be read.
+/// \since 0.1
 std::optional<std::array<double, 60>> pitchPicture(std::span<const float> samples, int sampleRateHz);
 
 }  // namespace musicanalyze

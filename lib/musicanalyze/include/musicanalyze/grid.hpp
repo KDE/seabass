@@ -56,8 +56,10 @@ struct TempoRange
     bool straightOnly = false;
 };
 
-/// The range an analysis works with when given `range`: the same, made
-/// valid by the rules above. What is no range at all is the default one.
+/// \brief The range an analysis works with when given `range`.
+/// \param range The wanted range; no range at all is the default one.
+/// \return The same range, made valid by the rules above.
+/// \since 0.1
 TempoRange usableTempoRange(TempoRange range);
 
 /// What the analyzer makes of a track: every beat it found, sample 0 of
@@ -159,7 +161,16 @@ inline constexpr double HitBeforeTheClickMs = 0.7;
 /// every band has room. No file a DJ plays is sampled that low.
 constexpr int GridLowestSampleRateHz = 8000;
 
-/// The beat grid of a track.
+/// \brief The beat grid of a track.
+/// \param samples Mono audio, full scale 1.0, sample 0 at 0 ms of the beats
+/// that come back; read once and not kept. No samples is an error.
+/// \param sampleRateHz The rate of `samples`, in Hz; under
+/// GridLowestSampleRateHz is an error.
+/// \param range Which tempos may come out; the default suits most music.
+/// \return The grid analysis. No samples, no sample rate, or one under
+/// GridLowestSampleRateHz: `error` says so. Audio too short to repeat
+/// itself is no error: it has no beats, and `error` stays empty.
+/// \since 0.1
 /// \details
 /// What it listens to: the audio from 30 Hz to 5 kHz in five bands, the
 /// envelope of each, and of the envelopes only the rises. Summed, they are
@@ -224,23 +235,29 @@ constexpr int GridLowestSampleRateHz = 8000;
 ///
 /// What it does not do yet: say which beat starts the bar (beatInBar is
 /// 0).
-///
-/// `samples` are mono, full scale 1.0, sample 0 at 0 ms of the beats that
-/// come back; they are read once and not kept. No samples, no sample
-/// rate, or one under GridLowestSampleRateHz: the error says so.
 GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, TempoRange range = {});
 
-/// The same of audio that comes in pieces, a decoder's buffers say: feed()
-/// them in order, of any length, then finish(). The grid is the one
-/// gridFromSamples() makes of the pieces joined (which is this, fed
+/// \brief The grid of audio that comes in pieces.
+///
+/// feed() the pieces in order, of any length, then finish(). The grid is
+/// the one gridFromSamples() makes of the pieces joined (which is this, fed
 /// once). What is held meanwhile is a few seconds of audio and what was
 /// heard so far (about 45 MB, and 4.2 MB a minute of music), and never the
 /// track. No sample rate or one too low, or nothing fed: the error says
 /// so.
+///
+/// It is not thread safe: use one instance from one thread at a time (it may
+/// move between threads between calls); separate instances are
+/// independent.
+/// \since 0.2
 class BeatGridAnalyzer
 {
 public:
-    /// The grid analyzer for audio at `sampleRateHz`, working in `range`.
+    /// \brief The grid analyzer for audio at `sampleRateHz`, working in `range`.
+    /// \param sampleRateHz The rate of the audio fed, in Hz; under
+    /// GridLowestSampleRateHz, finish() reports an error.
+    /// \param range Which tempos may come out.
+    /// \since 0.2
     explicit BeatGridAnalyzer(int sampleRateHz, TempoRange range = {});
     /// Destroys the analyzer.
     ~BeatGridAnalyzer();
@@ -249,9 +266,15 @@ public:
     /// Moves the analyzer; the one moved from is spent.
     BeatGridAnalyzer &operator=(BeatGridAnalyzer &&) noexcept;
 
-    /// The next piece of audio, in order, of any length.
+    /// \brief The next piece of audio, in order, of any length.
+    /// \param samples Mono audio, full scale 1.0; copied, so the buffer may
+    /// be reused as soon as the call returns.
+    /// \since 0.2
     void feed(std::span<const float> samples);
-    /// The grid of everything fed; the analyzer is spent after it.
+    /// \brief The grid of everything fed; the analyzer is spent after it.
+    /// \return The grid analysis; `error` says so where no sample rate was
+    /// given, or it was too low, or nothing was fed.
+    /// \since 0.2
     GridAnalysis finish();
 
 private:
@@ -259,9 +282,12 @@ private:
     std::unique_ptr<State> m_state;
 };
 
-/// A grid's tempo as one number: a minute over the middle gap between two
-/// beats, not rounded. 0 without two beats. On a grid that follows the
+/// \brief A grid's tempo as one number.
+/// \param beats The beats of a grid.
+/// \return A minute over the middle gap between two beats, in beats per
+/// minute, not rounded; 0 without two beats. On a grid that follows the
 /// tempo it is the track's usual tempo, not the tempo everywhere.
+/// \since 0.1
 double usualBpm(const std::vector<Beat> &beats);
 
 }  // namespace musicanalyze

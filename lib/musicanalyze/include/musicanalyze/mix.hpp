@@ -284,30 +284,55 @@ struct MixMeasures
 /// (twice, two thirds), were not tried.
 inline constexpr double MixOnBeatRatioBelow = 0.8;
 
-/// Whether a result's grid reads half a beat out (gridOnBeatRatio under
-/// MixOnBeatRatioBelow); false where there is no ratio.
+/// \brief Whether a result's grid reads half a beat out.
+/// \param m A measured result.
+/// \return gridOnBeatRatio under MixOnBeatRatioBelow; false where there is
+/// no ratio.
+/// \since 0.5
 bool gridOffTheBeat(const MixMeasures &m);
 
-/// Whether audio at this rate is measured (a caller can ask before it
-/// decodes a whole file for "unsupported sample rate").
+/// \brief Whether audio at this rate is measured.
+/// \param sampleRateHz The rate to ask about, in Hz.
+/// \return True where MixLowestRateHz to MixHighestRateHz and near a
+/// multiple of 50 Hz; a caller can ask before it decodes a whole file for
+/// "unsupported sample rate".
+/// \since 0.5
 bool mixSampleRateTaken(int sampleRateHz);
 
-/// Measures a track handed over whole. `beats` is its grid, from the
-/// first sample, in order; beatInBar 1 to 4 on every beat lets the picture
-/// start on the downbeat.
+/// \brief Measures a track handed over whole.
+/// \param samples Mono audio, full scale 1.0; read once and not kept.
+/// \param sampleRateHz The rate of `samples`, in Hz; a rate not taken is
+/// the error "unsupported sample rate".
+/// \param beats The track's grid, every beat's time in ms from the first
+/// sample, in order; beatInBar 1 to 4 on every beat lets the picture start
+/// on the downbeat.
+/// \return The measures; `error` says why there are none.
+/// \since 0.5
 MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::span<const Beat> beats);
 
-/// The same of audio that comes in pieces: feed() them in order, of any
-/// length, then finish(). The result is the one measureMix() makes of the
-/// pieces joined, to the last digit. Past `longestSeconds` (a caller may
-/// ask for less than MixLongestSeconds; anything else, a number or not,
-/// is MixLongestSeconds) nothing more is kept and finish() says "too
-/// long". A rate not taken keeps nothing and finish() says so.
+/// \brief The mix measures of audio that comes in pieces.
+///
+/// feed() the pieces in order, of any length, then finish(). The result is
+/// the one measureMix() makes of the pieces joined, to the last digit.
+/// Past `longestSeconds` (a caller may ask for less than
+/// MixLongestSeconds; anything else, a number or not, is
+/// MixLongestSeconds) nothing more is kept and finish() says "too long".
+/// A rate not taken keeps nothing and finish() says so.
+///
+/// It is not thread safe: use one instance from one thread at a time (it may
+/// move between threads between calls); separate instances are
+/// independent.
+/// \since 0.5
 class MixMeter
 {
 public:
-    /// The mix meter for audio at `sampleRateHz`, keeping at most
-    /// `longestSeconds` of it.
+    /// \brief The mix meter for audio at `sampleRateHz`.
+    /// \param sampleRateHz The rate of the audio fed, in Hz; a rate not
+    /// taken keeps nothing and finish() says so.
+    /// \param longestSeconds The most audio kept, in seconds; anything that
+    /// is not a number, 0, a negative value, or MixLongestSeconds or more is
+    /// MixLongestSeconds.
+    /// \since 0.5
     explicit MixMeter(int sampleRateHz, double longestSeconds = MixLongestSeconds);
     /// Destroys the meter.
     ~MixMeter();
@@ -316,10 +341,18 @@ public:
     /// Moves the meter; the one moved from is spent.
     MixMeter &operator=(MixMeter &&) noexcept;
 
-    /// Ignored after finish(), and by a meter moved from.
+    /// \brief The next piece of audio, in order, of any length.
+    /// \param samples Mono audio, full scale 1.0; copied, so the buffer may
+    /// be reused as soon as the call returns. Ignored after finish(), and by
+    /// a meter moved from.
+    /// \since 0.5
     void feed(std::span<const float> samples);
-    /// The measures of everything fed on this grid; the meter is spent
-    /// after it.
+    /// \brief The measures of everything fed on this grid; the meter is
+    /// spent after it.
+    /// \param beats The track's grid, every beat's time in ms from the first
+    /// sample, in order.
+    /// \return The measures; `error` says why there are none.
+    /// \since 0.5
     MixMeasures finish(std::span<const Beat> beats);
 
 private:
@@ -377,26 +410,43 @@ struct GrooveFit
     bool lowCompared = false;
 };
 
-/// The last step of a beat a track's kick rises to in the lowest band, at
-/// its own tempo: kickLowEndMs in steps of beatMs / 24, two at least;
-/// the latest, eleven, where it is unknown (none, no number, or before the
-/// attack).
+/// \brief The last step of a beat a track's kick rises to in the lowest band.
+/// \param m A measured result.
+/// \return kickLowEndMs in steps of beatMs / 24, two at least; the latest,
+/// eleven, where it is unknown (none, no number, or before the attack).
+/// \since 0.5
 int kickLastStep(const MixMeasures &m);
 
-/// How well two grooves fit: the best of the four ways one bar can lie
-/// over the other, whether or not the pictures know their downbeat, so
-/// that every pair is scored alike. The lowest band is compared without
-/// the step before each beat and the steps to `lastKickStep` (held to 2
-/// to 11), each row centered and scaled over the steps kept.
+/// \brief How well two grooves fit: the best of the four ways one bar can
+/// lie over the other.
+/// \param a The first track's groove picture.
+/// \param b The second track's groove picture.
+/// \param lastKickStep The last step the kicks rise to, held to 2 to 11.
+/// \return The fit; whether or not the pictures know their downbeat does
+/// not matter, so every pair is scored alike. The lowest band is compared
+/// without the step before each beat and the steps to `lastKickStep`, each
+/// row centered and scaled over the steps kept.
+/// \since 0.5
 GrooveFit grooveFit(const GroovePicture &a, const GroovePicture &b, int lastKickStep);
-/// The same, leaving out the wider of the two tracks' kicks.
+/// \brief The same, leaving out the wider of the two tracks' kicks.
+/// \param a The first track's measures.
+/// \param b The second track's measures.
+/// \return The fit, as grooveFit(a.groove, b.groove, ...).
+/// \since 0.5
 GrooveFit grooveFit(const MixMeasures &a, const MixMeasures &b);
 
-/// A track's share of its lowest band's rises away from its own kicks:
-/// near 0 where its low end is its kicks alone.
+/// \brief A track's share of its lowest band's rises away from its own kicks.
+/// \param m A measured result.
+/// \return The share: near 0 where its low end is its kicks alone.
+/// \since 0.5
 double lowAwayFromTheKicks(const MixMeasures &m);
 
-/// Both kicks steady and their lags at most `toleranceMs` apart.
+/// \brief Whether two tracks' kicks are alike.
+/// \param a The first track's measures.
+/// \param b The second track's measures.
+/// \param toleranceMs How far apart the lags may be, in ms.
+/// \return Both kicks steady and their lags at most `toleranceMs` apart.
+/// \since 0.5
 bool kicksAlike(const MixMeasures &a, const MixMeasures &b, double toleranceMs);
 
 }  // namespace musicanalyze
