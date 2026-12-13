@@ -20,12 +20,15 @@
 #include <cpuid.h>
 #define SEABASS_SHA256_TARGET_X86 __attribute__((target("sha,sse4.1,ssse3")))
 #endif
-#elif defined(__aarch64__) && (defined(__APPLE__) || defined(__linux__)) && defined(__clang__)
+// ARM64: clang only, little-endian only (the kernel loads the message with
+// vrev32q_u8), and only where the SHA-2 intrinsics are usable under a target
+// attribute: always on Apple, from clang 16 elsewhere (older clang gates them
+// on __ARM_FEATURE_SHA2, which a per-function attribute does not set).
+#elif defined(__aarch64__) && defined(__clang__) && defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) \
+    && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && (defined(__APPLE__) || (defined(__linux__) && __clang_major__ >= 16))
 #define SEABASS_SHA256_ARM64 1
 #include <arm_neon.h>
-#if defined(__APPLE__)
-#include <sys/sysctl.h>
-#else
+#if !defined(__APPLE__)
 #include <sys/auxv.h>
 #endif
 #endif
@@ -201,9 +204,7 @@ Sha256Compress hardwareKernel()
 bool cpuHasSha2()
 {
 #if defined(__APPLE__)
-    int value = 0;
-    std::size_t size = sizeof(value);
-    return sysctlbyname("hw.optional.arm.FEAT_SHA256", &value, &size, nullptr, 0) == 0 && value == 1;
+    return true;  // every arm64 Mac has SHA-2 (the FEAT_SHA256 sysctl only exists from macOS 12)
 #else
     return (getauxval(AT_HWCAP) & (1UL << 6)) != 0;  // HWCAP_SHA2
 #endif

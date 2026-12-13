@@ -40,9 +40,14 @@ class BackgroundChecksum
 {
 public:
     // `maxQueuedBytes` bounds the memory held between the caller and the
-    // hashing thread; feed() waits when the thread is that far behind.
+    // hashing thread; feed() waits when the thread is that far behind. Peak
+    // memory is about the bound plus two chunks: the one being hashed is
+    // counted, and one more may be copied in after the last check. With
+    // `useThread` false everything is hashed inline in feed() (small inputs,
+    // where starting a thread costs more than it saves).
     explicit BackgroundChecksum(std::size_t maxQueuedBytes = 8u << 20,
-                                Sha256::Implementation implementation = Sha256::Implementation::Automatic);
+                                Sha256::Implementation implementation = Sha256::Implementation::Automatic,
+                                bool useThread = true);
     ~BackgroundChecksum();
     BackgroundChecksum(const BackgroundChecksum &) = delete;
     BackgroundChecksum &operator=(const BackgroundChecksum &) = delete;
@@ -63,7 +68,7 @@ private:
     std::thread m_thread;
     std::mutex m_mutex;
     std::condition_variable m_hasWork;   // for the thread
-    std::condition_variable m_hasRoom;   // for feed() and finish()
+    std::condition_variable m_hasRoom;   // for feed(): room in the queue
     std::deque<std::vector<std::byte>> m_queue;
     std::vector<std::vector<std::byte>> m_spare;
     std::size_t m_queuedBytes = 0;

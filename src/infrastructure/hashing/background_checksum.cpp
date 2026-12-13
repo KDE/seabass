@@ -14,9 +14,12 @@
 namespace seabass::infrastructure::hashing
 {
 
-BackgroundChecksum::BackgroundChecksum(std::size_t maxQueuedBytes, Sha256::Implementation implementation)
+BackgroundChecksum::BackgroundChecksum(std::size_t maxQueuedBytes, Sha256::Implementation implementation, bool useThread)
     : m_maxQueuedBytes(std::max<std::size_t>(maxQueuedBytes, 1)), m_sha(implementation)
 {
+    if (!useThread) {
+        return;
+    }
     try {
         m_thread = std::thread([this] { run(); });
     } catch (const std::system_error &) {

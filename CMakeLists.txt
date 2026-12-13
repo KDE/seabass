@@ -777,7 +777,7 @@ add_library(seabass_core STATIC
 # generated/ alongside src/: seabass_version.hpp is written there at
 # configure time, and everything that links the core can ask what it is.
 target_include_directories(seabass_core PUBLIC src "${CMAKE_BINARY_DIR}/generated")
-target_link_libraries(seabass_core PUBLIC rekordbox_format DjInterop ZLIB::ZLIB storageprobe seabass_mp3_lead_in musicanalyze)
+target_link_libraries(seabass_core PUBLIC rekordbox_format DjInterop ZLIB::ZLIB storageprobe seabass_mp3_lead_in musicanalyze Threads::Threads)
 
 # The production sources the tests kept re-compiling, compiled once.
 #
@@ -961,7 +961,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/zip_archive_writer.cpp
 )
 target_include_directories(seabass_core_testing PUBLIC src)
-target_link_libraries(seabass_core_testing PUBLIC rekordbox_format DjInterop ZLIB::ZLIB storageprobe seabass_mp3_lead_in musicanalyze)
+target_link_libraries(seabass_core_testing PUBLIC rekordbox_format DjInterop ZLIB::ZLIB storageprobe seabass_mp3_lead_in musicanalyze Threads::Threads)
 
 # COMPILE_LANGUAGE:CXX-gated: this target also compiles sqlite3.c (below,
 # MSVC and macOS) as a plain C file, and both of these are C++-only. The

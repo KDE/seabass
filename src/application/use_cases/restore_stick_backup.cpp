@@ -651,6 +651,7 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
     temp += std::string(TempSuffix);
     std::error_code ec;
     fs::remove(longPathSafe(temp), ec);
+    bool damaged = false;
     try {
         {
             PosixArchiveFile out(longPathSafe(temp), PosixArchiveFile::OpenMode::ReadWrite);
@@ -675,7 +676,11 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             // renamed, exactly as when they were computed inline. An
             // exception out of the read or the write drops the hashing
             // thread's queue in the destructor.
-            infrastructure::hashing::BackgroundChecksum checksum;
+            // A small entry (most ANLZ and artwork files) is hashed inline:
+            // a thread per file would cost more than the hash saves.
+            constexpr std::uint64_t HashOnThreadFrom = 1u << 20;
+            infrastructure::hashing::BackgroundChecksum checksum(
+                8u << 20, infrastructure::hashing::Sha256::Implementation::Automatic, entry.size >= HashOnThreadFrom);
             std::uint64_t written = 0;
             reader.readEntry(
                 planned.index,
@@ -689,11 +694,15 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
                 },
                 chunkSize);
             const infrastructure::hashing::Checksums sums = checksum.finish();
-            if (sums.crc32 != entry.crc32 || written != entry.size || sums.sha256 != row->sha256) {
-                fs::remove(longPathSafe(temp), ec);
-                return "backup data for " + entry.name + " is damaged (checksum mismatch); not restored";
+            damaged = sums.crc32 != entry.crc32 || written != entry.size || sums.sha256 != row->sha256;
+            if (!damaged) {
+                out.barrier();
             }
-            out.barrier();
+        }
+        if (damaged) {
+            // Removed once `out` is closed: Windows cannot remove an open file.
+            fs::remove(longPathSafe(temp), ec);
+            return "backup data for " + entry.name + " is damaged (checksum mismatch); not restored";
         }
         // A database main file never lands beside the destination's own
         // -wal, -journal or -shm: they belong to the database being

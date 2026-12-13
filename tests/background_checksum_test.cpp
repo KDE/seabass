@@ -69,7 +69,16 @@ int main()
         check(result.bytes == 0 && result.crc32 == 0, "empty stream: no bytes, crc 0");
         check(toHex(result.sha256) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "empty stream: SHA-256 of nothing");
     }
-    std::cout << "case 2 (empty stream) OK\n";
+    // Inline mode (no thread) gives the same sums.
+    {
+        BackgroundChecksum inlineSums(1u << 20, Sha256::Implementation::Automatic, false);
+        for (std::size_t at = 0; at < data.size(); at += 70001) {
+            inlineSums.feed(std::span<const std::byte>(data).subspan(at, std::min<std::size_t>(70001, data.size() - at)));
+        }
+        const Checksums result = inlineSums.finish();
+        check(result.sha256 == wantSha && result.crc32 == wantCrc && result.bytes == data.size(), "inline mode matches");
+    }
+    std::cout << "case 2 (empty stream, inline mode) OK\n";
 
     // One flipped byte changes both sums: the caller's comparison sees it.
     {
