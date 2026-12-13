@@ -1378,6 +1378,17 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
     if (titlesOf(tree, subject) == toTitles) {
         return false;
     }
+    // Another row already spelling the new path is refused too, though by
+    // id it could be told apart: the GUI and Sync still find playlists by
+    // their spelled path, and would then refuse to edit either as
+    // ambiguous. Until #324 has moved them to ids, do not make that state.
+    for (const std::int64_t other : tree.at(toPath)) {
+        if (other != subject) {
+            throw std::runtime_error("engine: cannot rename \"" + fromPath + "\" to \"" + toPath
+                                     + "\": another playlist already spells that path, and Seabass would then find two "
+                                       "of them by it. Choose another name, or rename or move the other one first");
+        }
+    }
     // A new place that only swaps the last title keeps the playlist in its
     // own parent, found by the row's parent link. Resolving that parent
     // again by its path would throw where another playlist spells the

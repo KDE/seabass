@@ -1036,8 +1036,9 @@ int main(int argc, char **argv)
         assert(renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Renamed"}, &notes));
         assert(playlistId(idb, "Twin/Renamed", 0) == twinFlat);
         assert(playlistId(idb, "Part", playlistId(idb, "Twin", 0)) == twinKid && "the namesake stays");
-        assert(renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Part"}, &notes) && "and back");
-        assert(!renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Part"}, &notes) && "same titles: nothing to do");
+        assert(throws([&] { renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Part"}, &notes); },
+                      "rename by id: back onto a spelling the folder chain holds"));
+        assert(!renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Renamed"}, &notes) && "same titles: nothing to do");
         // A root "Id/Slash" moved into the folder "Twin" as "Slash": a
         // different place though the spelling "Id/Slash" is what a path says.
         createEnginePlaylist(lib, Titles{"Twin", "Id"});
