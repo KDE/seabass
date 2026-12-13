@@ -10,6 +10,11 @@
 # depend on it (track_field_edit_change_test did, and failed only in a
 # fresh checkout).
 #
+# Also fails when a tracked file there differs from what git has: a test
+# that wrote a committed fixture in place, directly or through a hard link
+# (copyPioneerFixture links USBANLZ files instead of copying them, and is
+# safe only while every writer replaces files by rename).
+#
 # Registered as the cleanup of a ctest fixture every test requires, so it
 # runs after all of them, in a full run and in a -R subset alike.
 #
@@ -40,4 +45,21 @@ if(NOT strays STREQUAL "")
         "instead of a copy of it; find which, make it work on a copy, then remove these "
         "(git clean -fdx tests/fixtures):\n${strays}")
 endif()
-message(STATUS "tests/fixtures holds only what git tracks")
+
+# --quiet exits 1 when something differs, 0 when nothing does.
+execute_process(
+    COMMAND "${GIT}" -c safe.directory=* -C "${SOURCE}" diff --quiet -- tests/fixtures
+    ERROR_VARIABLE error
+    RESULT_VARIABLE code)
+if(code EQUAL 1)
+    execute_process(
+        COMMAND "${GIT}" -c safe.directory=* -C "${SOURCE}" diff --stat -- tests/fixtures
+        OUTPUT_VARIABLE changed)
+    message(FATAL_ERROR
+        "A committed file in tests/fixtures was changed. A test wrote a fixture in place, or through a "
+        "hard link to it, instead of writing a copy; find which and make it work on a copy, then "
+        "restore the files (git checkout -- tests/fixtures):\n${changed}")
+elseif(NOT code EQUAL 0)
+    message(FATAL_ERROR "fixtures_left_clean.cmake: git diff --quiet tests/fixtures failed (${code}): ${error}")
+endif()
+message(STATUS "tests/fixtures holds only what git tracks, unchanged")
