@@ -100,7 +100,7 @@ KeyAnalysis keyFromSamples(std::span<const float> samples, int sampleRateHz);
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are
 /// independent.
-/// \since 0.2
+/// \since 0.2 (named KeyAnalyser until 0.3)
 class KeyAnalyzer
 {
 public:

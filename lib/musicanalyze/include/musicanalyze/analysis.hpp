@@ -58,7 +58,7 @@ struct Analysis
 /// waveform, and the revisions that made them. Times in the result are
 /// milliseconds from the first sample, tempo is in beats per minute;
 /// each part's `error` says why there is none.
-/// \since 0.1
+/// \since 0.1 (named analyse() until 0.3)
 ///
 /// A free function with no shared state: reentrant, calls from several
 /// threads at once are safe, each on its own audio.
@@ -76,7 +76,7 @@ Analysis analyze(std::span<const float> samples, int sampleRateHz, TempoRange ra
 /// It copies what it needs of each piece, so a buffer given to feed() may be
 /// reused as soon as the call returns. It is move-only (it owns its state)
 /// and a feed() after finish() is ignored.
-/// \since 0.2
+/// \since 0.2 (named Analyser until 0.3)
 class Analyzer
 {
 public:
