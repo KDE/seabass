@@ -633,6 +633,7 @@ int main()
         w.rekordboxPlaylists = {{"P", false, 1}, {"N/M", false, 2}};
         const auto p = plan(w, base);
         assert(!p.playlistsToCreate.empty());
+        assert(!p.membership.empty());
         for (const auto &edit : p.membership) {
             assert(edit.engineTitles.empty());
         }
@@ -682,6 +683,7 @@ int main()
         w.importKey["e2"] = 14204;
         const auto p = plan(w, base);
         assert(!p.playlistsToRename.empty());
+        assert(!p.membership.empty());
         for (const auto &edit : p.membership) {
             assert(edit.engineTitles.empty());
         }
