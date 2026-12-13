@@ -5281,6 +5281,8 @@ TestCase {
         compare(check.visible, true);
         compare(check.text, "Check for updates");
         compare(findChild(t.dialog, "scanErrorOkButton").text, "Cancel");
+        compare(check.highlighted, true, "the check is the default answer");
+        compare(findChild(t.dialog, "scanErrorOkButton").highlighted, false);
         verify(t.dialog.headline.indexOf("Check Now") < 0, "the button replaces the menu path");
         verify(t.dialog.headline.indexOf("Preferences") < 0, t.dialog.headline);
         verify(t.dialog.headline.endsWith("A newer Seabass may be able to read it."), t.dialog.headline);
