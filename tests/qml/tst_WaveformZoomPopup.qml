@@ -194,6 +194,10 @@ TestCase {
     // the spies were made is not waited for in vain.
     function waitForTiles(popup) {
         tryVerify(() => tiles(popup).length > 0, 2000, "tiles");
+        // A tile is marked made a moment after it is created, and that
+        // turns on its beat grid and ruler, which paint the canvas once
+        // more; the paint forced below has to come after that.
+        tryVerify(() => tiles(popup).every((tile) => tile.made), 2000, "every tile made");
         const spies = [];
         for (const tile of tiles(popup)) {
             for (const canvas of [tile, findChild(tile, "beatGridLayer"), findChild(tile, "waveformOverlay")]) {
@@ -1145,11 +1149,10 @@ TestCase {
         return spies;
     }
 
-    // waitForTiles returns once every canvas has painted, but a canvas
-    // can be asked to paint again by a size or a property that settles
-    // just after (a tile marked made, the ruler lane), and that paint
-    // comes a frame later. Waits until none arrives for five frames, so
-    // a test that counts paints counts only its own.
+    // waitForTiles waits for every tile to be made before it forces a
+    // paint, but on a slow machine a paint can still be on its way. Waits
+    // until none arrives for five frames, so a test that counts paints
+    // counts only its own; a canvas that never stops painting fails here.
     function waitForNoPaints(popup) {
         const spies = paintSpies(popup);
         const total = () => spies.reduce((sum, spy) => sum + spy.count, 0);
