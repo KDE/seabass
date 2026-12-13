@@ -836,13 +836,13 @@ Page {
             summary: {
                 if (!controller.browsingStore) {
                     if (controller.stagedAddCount > 0) {
-                        return controller.stagedAddCount + " of " + controller.proposalCount + " staged";
+                        return controller.stagedAddCount + " of " + controller.scopedProposalCount + " staged";
                     }
-                    if (controller.visibleProposalCount !== controller.proposalCount) {
-                        return controller.visibleProposalCount + " of " + controller.proposalCount + " shown";
+                    if (controller.visibleProposalCount !== controller.scopedProposalCount) {
+                        return controller.visibleProposalCount + " of " + controller.scopedProposalCount + " shown";
                     }
-                    return controller.proposalCount
-                         + (controller.proposalCount === 1 ? " track" : " tracks") + " to back up";
+                    return controller.scopedProposalCount
+                         + (controller.scopedProposalCount === 1 ? " track" : " tracks") + " to back up";
                 }
                 if (controller.storedTrackCount === 0) {
                     return "Nothing stored yet";

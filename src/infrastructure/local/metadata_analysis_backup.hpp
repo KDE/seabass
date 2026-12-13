@@ -82,6 +82,12 @@ struct AnalysisBackupSummary
     // Tracks whose cue origins record (#192) was kept, new or changed;
     // counting only, those there are to keep. Apart from tracksToKeep.
     int cueOriginsKept = 0;
+    // Which of the tracks given (their index in the list) have an analysis
+    // to keep, and which a cue origins record: what lets a page narrow the
+    // count to a playlist's tracks and count a track once where both
+    // changed. Each index once, in order.
+    std::vector<std::size_t> analysesAt;
+    std::vector<std::size_t> cueOriginsAt;
     // The stick's Engine library is Engine 1.x: nothing of it is kept, and
     // the page says so once, not a track at a time.
     bool engine1xNotKept = false;

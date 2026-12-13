@@ -30,7 +30,8 @@ MetadataBackupProposal proposal(const std::string &title, std::vector<std::strin
 // Select All in Metadata Backup stays inside the picked playlist, as the
 // Restore page's does: it staged the whole stick while the list showed
 // one playlist. The search does not narrow it, and nothing already
-// staged outside the playlist is dropped.
+// staged outside the playlist is dropped, though a Save is of the picked
+// playlist only: what is staged outside it is neither counted nor saved.
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
@@ -56,8 +57,13 @@ int main(int argc, char **argv)
     model.setStaged(2, true);
     model.setFilter(QString(), QStringLiteral("Warmup"));
     model.stageAll();
-    assert(model.stagedCount() == 3 && model.isStaged(2) && "what was staged outside stays");
-    std::cout << "case (staging outside the playlist is kept) OK\n";
+    assert(model.isStaged(2) && "what was staged outside stays");
+    assert(model.stagedCount() == 2 && model.scopedCount() == 2 && "but a playlist's Save counts its own tracks");
+    assert(model.stagedTracks().size() == 2 && model.stagedDescriptions().size() == 2);
+    model.setFilter(QString(), QString());
+    assert(model.stagedCount() == 3 && model.scopedCount() == 3 && model.stagedTracks().size() == 3
+           && "the whole stick counts it again");
+    std::cout << "case (staging outside the playlist is kept, not counted or saved) OK\n";
 
     model.unstageAll();
     model.setFilter(QString(), QString());

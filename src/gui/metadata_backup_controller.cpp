@@ -14,6 +14,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <set>
 #include <exception>
 #include <map>
 #include <string>
@@ -198,6 +199,8 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
                 cancel);
             result.analysesToKeep = count.tracksToKeep;
             result.cueOriginsToKeep = count.cueOriginsKept;
+            result.analysesAt = count.analysesAt;
+            result.cueOriginsAt = count.cueOriginsAt;
             result.backsUpAnalyses = !store.analysisTablesFromNewerBuild();
             result.detailedWaveformBytes = static_cast<qint64>(count.detailedBytesOnStick);
             result.analysisBytes = static_cast<qint64>(store.analysisBytesOnDisk());
@@ -246,7 +249,7 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
 // catalogs the cache still has to read (none, as a rule) plus the store
 // itself. The result carries the bar for the re-read to continue.
 MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::vector<domain::Track> wholeStick,
-                                       QString libraryPath, QString libraryId, QString stickLabel,
+                                       std::vector<domain::Track> analysisScope, QString libraryPath, QString libraryId, QString stickLabel,
                                        infrastructure::local::AnalysisBackupOptions analysisOptions,
                                        bool analysesOfWholeStick, std::shared_ptr<QtProgressReporter> reporter,
                                        application::CancellationToken cancel)
@@ -254,11 +257,16 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
     MetadataBackupTaskResult result;
     const auto refreshUnits = plannedUnitsForAllStickCatalogs(libraryPath.toStdString());
     // The tracks whose beat grids and waveforms are kept (#149): every
-    // stored track on the stick, so a grid that changed with nothing else
-    // is kept too, and a store an older Seabass filled gains them all;
-    // only those stored now where the person unstaged the analyses.
-    const bool wholeStickAnalyses = analysesOfWholeStick && !wholeStick.empty();
-    const size_t analysisTracks = !analysisOptions.analyses ? 0 : wholeStickAnalyses ? wholeStick.size() : tracks.size();
+    // stored track in the backup's scope (the picked playlist, else the
+    // whole stick), so a grid that changed with nothing else is kept too,
+    // and a store an older Seabass filled gains them all; only those
+    // stored now where the person unstaged the analyses. The scope is
+    // all that is read, kept and counted: a playlist's backup takes
+    // nothing of the tracks outside it. What the store already holds of
+    // them stays as it is: a record is only ever added to, and the sweep
+    // takes only parts no record names, whoever's run it was.
+    const bool wholeStickAnalyses = analysesOfWholeStick && !analysisScope.empty();
+    const size_t analysisTracks = !analysisOptions.analyses ? 0 : wholeStickAnalyses ? analysisScope.size() : tracks.size();
     // The store, then each track's beat grids and waveforms, then the
     // re-read.
     const size_t total = refreshUnits ? tracks.size() + analysisTracks + *refreshUnits + 1 : 0;
@@ -285,7 +293,7 @@ MetadataBackupTaskResult runStoreTask(std::vector<domain::Track> tracks, std::ve
         // they are committed, and the result says what failed after them.
         if (analysisOptions.analyses && !result.summary.cancelled) {
             try {
-                const std::vector<domain::Track> &analysed = wholeStickAnalyses ? source.wholeStick : tracks;
+                const std::vector<domain::Track> &analysed = wholeStickAnalyses ? analysisScope : tracks;
                 const std::vector<std::int64_t> rowIds =
                     wholeStickAnalyses ? store.rowIdsFor(analysed, source) : result.summary.rowIds;
                 progress.start("Storing beat grids and waveforms", analysed.size());
@@ -548,6 +556,68 @@ MetadataBackupController::~MetadataBackupController()
     awaitQuietly(m_saveWatcher);
 }
 
+bool MetadataBackupController::inPickedPlaylist(const domain::Track &track) const
+{
+    if (m_playlist.isEmpty()) {
+        return true;
+    }
+    const std::string wanted = m_playlist.toStdString();
+    return std::any_of(track.playlists.begin(), track.playlists.end(),
+                       [&wanted](const domain::PlaylistMembership &member) { return member.name == wanted; });
+}
+
+std::vector<domain::Track> MetadataBackupController::stickTracksInScope() const
+{
+    if (m_playlist.isEmpty()) {
+        return m_stickTracks;
+    }
+    std::vector<domain::Track> tracks;
+    for (const domain::Track &track : m_stickTracks) {
+        if (inPickedPlaylist(track)) {
+            tracks.push_back(track);
+        }
+    }
+    return tracks;
+}
+
+int MetadataBackupController::analysesToKeep() const
+{
+    if (!m_analysesStaged) {
+        return 0;
+    }
+    if (m_playlist.isEmpty()) {
+        return m_analysesToKeep;
+    }
+    return static_cast<int>(std::count_if(m_analysesAt.begin(), m_analysesAt.end(), [this](std::size_t at) {
+        return at < m_stickTracks.size() && inPickedPlaylist(m_stickTracks[at]);
+    }));
+}
+
+int MetadataBackupController::cueOriginsToKeep() const
+{
+    if (!m_analysesStaged) {
+        return 0;
+    }
+    if (m_playlist.isEmpty()) {
+        return m_cueOriginsToKeep;
+    }
+    return static_cast<int>(std::count_if(m_cueOriginsAt.begin(), m_cueOriginsAt.end(), [this](std::size_t at) {
+        return at < m_stickTracks.size() && inPickedPlaylist(m_stickTracks[at]);
+    }));
+}
+
+int MetadataBackupController::analysisTracksToKeep() const
+{
+    if (!m_analysesStaged) {
+        return 0;
+    }
+    std::set<std::size_t> tracks(m_analysesAt.begin(), m_analysesAt.end());
+    tracks.insert(m_cueOriginsAt.begin(), m_cueOriginsAt.end());
+    return static_cast<int>(std::count_if(tracks.begin(), tracks.end(), [this](std::size_t at) {
+        return at < m_stickTracks.size() && inPickedPlaylist(m_stickTracks[at]);
+    }));
+}
+
 QString MetadataBackupController::storeLocation() const
 {
     return pathToQString(MetadataStore::defaultDatabasePath().parent_path());
@@ -689,6 +759,8 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     m_proposalModel.clear();
     m_analysesToKeep = 0;
     m_cueOriginsToKeep = 0;
+    m_analysesAt.clear();
+    m_cueOriginsAt.clear();
     m_analysesStaged = false;
     emit sourceChanged();
     emit filterChanged();
@@ -752,6 +824,8 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     m_proposalModel.clear();
     m_analysesToKeep = 0;
     m_cueOriginsToKeep = 0;
+    m_analysesAt.clear();
+    m_cueOriginsAt.clear();
     m_analysesStaged = false;
     emit sourceChanged();
     emit filterChanged();
@@ -813,6 +887,8 @@ void MetadataBackupController::setDetailedWaveforms(bool on)
                 const bool unstaged = !m_analysesStaged && m_analysesToKeep + m_cueOriginsToKeep > 0;
                 m_analysesToKeep = count.tracksToKeep;
                 m_cueOriginsToKeep = count.cueOriginsKept;
+                m_analysesAt = count.analysesAt;
+                m_cueOriginsAt = count.cueOriginsAt;
                 m_analysesStaged = !unstaged && m_analysesToKeep + m_cueOriginsToKeep > 0;
                 emit selectionChanged();
             },
@@ -881,6 +957,8 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_proposalModel.setFilter(m_search, m_playlist);
     m_analysesToKeep = result.analysesToKeep;
     m_cueOriginsToKeep = result.cueOriginsToKeep;
+    m_analysesAt = std::move(result.analysesAt);
+    m_cueOriginsAt = std::move(result.cueOriginsAt);
     m_analysesStaged = m_analysesToKeep + m_cueOriginsToKeep > 0;
     m_backsUpAnalyses = result.backsUpAnalyses;
     m_detailedWaveformBytes = result.detailedWaveformBytes;
@@ -984,7 +1062,7 @@ void MetadataBackupController::beginSave()
     emit resultChanged();
 
     const std::vector<domain::Track> tracks = m_proposalModel.stagedTracks();
-    if (tracks.empty() && analysesToKeep() + cueOriginsToKeep() == 0) {
+    if (tracks.empty() && analysisTracksToKeep() == 0) {
         // Deletions only. No stick to read and nothing to write, so this
         // is a database delete and does not need a thread or a bar.
         if (applyStagedDeletions()) {
@@ -1002,15 +1080,15 @@ void MetadataBackupController::beginSave()
     // Awake for the whole backup: see SleepInhibitor.
     auto keepAwake = SleepInhibitor::hold(QStringLiteral("Backing up metadata to this computer"));
     m_saveWatcher.setFuture(QtConcurrent::run(
-        [keepAwake, tracks, wholeStick = m_stickTracks, libraryPath = m_sourceLibraryPath,
+        [keepAwake, tracks, wholeStick = m_stickTracks, analysisScope = stickTracksInScope(), libraryPath = m_sourceLibraryPath,
          libraryId = m_sourceLibraryId, stickLabel = m_sourceStickLabel, analysisOptions = stickAnalysisOptions(),
-         wholeStickAnalyses = analysesToKeep() + cueOriginsToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
+         wholeStickAnalyses = analysisTracksToKeep() > 0, reporter = makeReporter(), cancel = m_cancel,
          gate = storeGate()]() {
             if (gate) {
                 gate();
             }
-            return runStoreTask(tracks, wholeStick, libraryPath, libraryId, stickLabel, analysisOptions,
-                                wholeStickAnalyses, reporter, cancel);
+            return runStoreTask(tracks, wholeStick, std::move(analysisScope), libraryPath, libraryId, stickLabel,
+                                analysisOptions, wholeStickAnalyses, reporter, cancel);
         }));
 }
 
@@ -1229,6 +1307,8 @@ void MetadataBackupController::setPlaylist(const QString &name)
     m_proposalModel.setFilter(m_search, m_playlist);
     emit analysisChanged();
     emit filterChanged();
+    // The Save count, the list and the backup are of this playlist now.
+    emit selectionChanged();
 }
 
 void MetadataBackupController::loadMore()

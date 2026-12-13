@@ -307,14 +307,24 @@ void BackupProposalListModel::unstageAll()
 
 int BackupProposalListModel::stagedCount() const
 {
-    return static_cast<int>(std::count(m_staged.begin(), m_staged.end(), true));
+    int count = 0;
+    for (std::size_t i = 0; i < m_proposals.size(); ++i) {
+        count += m_staged[i] && inPlaylist(m_proposals[i]) ? 1 : 0;
+    }
+    return count;
+}
+
+int BackupProposalListModel::scopedCount() const
+{
+    return static_cast<int>(std::count_if(m_proposals.begin(), m_proposals.end(),
+                                          [this](const domain::MetadataBackupProposal &p) { return inPlaylist(p); }));
 }
 
 std::vector<domain::Track> BackupProposalListModel::stagedTracks() const
 {
     std::vector<domain::Track> tracks;
     for (std::size_t i = 0; i < m_proposals.size(); ++i) {
-        if (m_staged[i]) {
+        if (m_staged[i] && inPlaylist(m_proposals[i])) {
             tracks.push_back(m_proposals[i].stickTrack);
         }
     }
@@ -325,7 +335,7 @@ QStringList BackupProposalListModel::stagedDescriptions() const
 {
     QStringList lines;
     for (std::size_t i = 0; i < m_proposals.size(); ++i) {
-        if (!m_staged[i]) {
+        if (!m_staged[i] || !inPlaylist(m_proposals[i])) {
             continue;
         }
         const auto &track = m_proposals[i].stickTrack;

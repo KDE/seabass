@@ -78,9 +78,15 @@ public:
     bool isStaged(int index) const;
     void stageAll();
     void unstageAll();
+    // The staged proposals in the picked playlist, or all of them where
+    // none is picked: a backup of a playlist is of that playlist's tracks,
+    // so what is staged outside it is neither counted nor saved (it stays
+    // staged, and counts again with the whole stick).
     int stagedCount() const;
-    // The stick tracks of every staged proposal, which is exactly what
-    // MetadataStore::store() takes.
+    // The proposals in the picked playlist, or all where none is picked.
+    int scopedCount() const;
+    // The stick tracks of every staged proposal in that scope, which is
+    // exactly what MetadataStore::store() takes.
     std::vector<domain::Track> stagedTracks() const;
     // One line per staged row, for the save button's tooltip.
     QStringList stagedDescriptions() const;
@@ -93,6 +99,7 @@ public:
     // a count that disagrees with the list.
     void setFilter(const QString &search, const QString &playlist);
     int sourceIndexOfRow(int row) const;
+    // Every proposal, whatever playlist is picked.
     int totalCount() const { return static_cast<int>(m_proposals.size()); }
 
 private:

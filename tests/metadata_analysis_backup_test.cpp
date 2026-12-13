@@ -1724,6 +1724,7 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
         summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, counting, progress, cancel);
         check(summary.tracksToKeep == 1, "audio size: the audio file grown since is counted to keep ("
                                              + std::to_string(summary.tracksToKeep) + ")");
+        check(summary.analysesAt == std::vector<std::size_t>{0}, "audio size: and named by its place in the list");
         summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
         check(summary.analysesAdded == 1
                   && store.analysisFor(row.id, local::AnalysisLibraryRekordbox).analysis.audioBytes == 1500,

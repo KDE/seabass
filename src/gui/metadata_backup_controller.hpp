@@ -159,6 +159,9 @@ struct MetadataBackupScanResult
     int analysesToKeep = 0;
     // And those whose cue origins record (#192) is new or changed.
     int cueOriginsToKeep = 0;
+    // Which of stickTracks they are (infrastructure::local::AnalysisBackupSummary).
+    std::vector<std::size_t> analysesAt;
+    std::vector<std::size_t> cueOriginsAt;
     // Whether the analyses are backed up at all, and what they cost
     // (the properties of the same names).
     bool backsUpAnalyses = false;
@@ -240,6 +243,7 @@ class MetadataBackupController : public QObject
     Q_PROPERTY(bool hasScanned READ hasScanned NOTIFY analysisChanged)
     Q_PROPERTY(int proposalCount READ proposalCount NOTIFY analysisChanged)
     Q_PROPERTY(int visibleProposalCount READ visibleProposalCount NOTIFY analysisChanged)
+    Q_PROPERTY(int scopedProposalCount READ scopedProposalCount NOTIFY selectionChanged)
     Q_PROPERTY(int stagedAddCount READ stagedAddCount NOTIFY selectionChanged)
     Q_PROPERTY(bool allProposalsStaged READ allProposalsStaged NOTIFY selectionChanged)
     Q_PROPERTY(int tracksSeen READ tracksSeen NOTIFY analysisChanged)
@@ -322,11 +326,13 @@ public:
     QString sourceLibraryPath() const { return m_sourceLibraryPath; }
     bool hasScanned() const { return m_hasScanned; }
     int proposalCount() const { return m_proposalModel.totalCount(); }
+    // In the picked playlist, or all where none is: what a Save is of.
+    int scopedProposalCount() const { return m_proposalModel.scopedCount(); }
     int visibleProposalCount() const { return m_proposalModel.rowCount(); }
     int stagedAddCount() const { return m_proposalModel.stagedCount(); }
     bool allProposalsStaged() const
     {
-        return m_proposalModel.totalCount() > 0 && m_proposalModel.stagedCount() == m_proposalModel.totalCount();
+        return m_proposalModel.scopedCount() > 0 && m_proposalModel.stagedCount() == m_proposalModel.scopedCount();
     }
     int tracksSeen() const { return m_tracksSeen; }
     int alreadyCurrent() const { return m_alreadyCurrent; }
@@ -339,8 +345,12 @@ public:
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     QString selectedPlaylist() const { return m_playlist; }
 
-    int analysesToKeep() const { return m_analysesStaged ? m_analysesToKeep : 0; }
-    int cueOriginsToKeep() const { return m_analysesStaged ? m_cueOriginsToKeep : 0; }
+    // Within the picked playlist, or the whole stick where none is: a
+    // backup of one playlist keeps nothing of the tracks outside it.
+    int analysesToKeep() const;
+    int cueOriginsToKeep() const;
+    // The tracks of either, each counted once.
+    int analysisTracksToKeep() const;
     bool detailedWaveformsOffered() const { return m_hasScanned && !m_browsingStore && m_backsUpAnalyses; }
     bool detailedWaveforms() const;
     // Refused while busy. Counts again what there is to keep; the ticks
@@ -350,7 +360,7 @@ public:
     qint64 analysisBytes() const { return m_analysisBytes; }
     int pendingCount() const
     {
-        return stagedAddCount() + stagedForDeletionCount() + analysesToKeep() + cueOriginsToKeep();
+        return stagedAddCount() + stagedForDeletionCount() + analysisTracksToKeep();
     }
     bool dirty() const { return pendingCount() > 0; }
     QString state() const;
@@ -524,10 +534,16 @@ private:
     // tracks it stores only.
     int m_analysesToKeep = 0;
     int m_cueOriginsToKeep = 0;
+    // Which of m_stickTracks they are, to count the picked playlist's.
+    std::vector<std::size_t> m_analysesAt;
+    std::vector<std::size_t> m_cueOriginsAt;
     bool m_analysesStaged = false;
     bool m_backsUpAnalyses = false;
     // The settings, for the stick shown.
     infrastructure::local::AnalysisBackupOptions stickAnalysisOptions() const;
+    // The stick's tracks in the picked playlist (all where none is).
+    std::vector<domain::Track> stickTracksInScope() const;
+    bool inPickedPlaylist(const domain::Track &track) const;
     qint64 m_detailedWaveformBytes = 0;
     qint64 m_analysisBytes = 0;
     qint64 m_artworkBytes = 0;

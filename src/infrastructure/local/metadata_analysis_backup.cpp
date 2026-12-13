@@ -363,6 +363,9 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                                                                                [&] { return storedTrack(rowId); });
                 if (last == originsKept.end() || last->second != now) {
                     originsToKeep[{rowId, key}] = now;
+                    if (summary.cueOriginsAt.empty() || summary.cueOriginsAt.back() != i) {
+                        summary.cueOriginsAt.push_back(i);
+                    }
                 }
             }
         }
@@ -558,6 +561,9 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
             }
         }
         summary.tracksToKeep += toKeep ? 1 : 0;
+        if (toKeep) {
+            summary.analysesAt.push_back(i);
+        }
     }
     summary.cueOriginsKept = static_cast<int>(originsToKeep.size());
     if (!run) {

@@ -43,6 +43,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <thread>
@@ -428,6 +429,75 @@ int main(int argc, char **argv)
                   && controller.stagedAddCount() == ticked,
               "6: on again, the one kept without them is there to keep, and the ticks stay ("
                   + std::to_string(controller.analysesToKeep()) + ")");
+
+        // 6b. A playlist picked: the Save count, the list and the backup are
+        //     of its tracks only, a track counted once.
+        {
+            // The row 6 took out of the store is back, so that every .DAT
+            // below is a stored track's.
+            run.scan();
+            controller.stageAllForAdd();
+            if (controller.dirty()) {
+                run.save();
+                run.scan();
+            }
+            check(!controller.dirty(), "6b: nothing left before");
+            // The playlists each stored .DAT's track is in.
+            const std::string pioneer = pathToUtf8(root / "PIONEER");
+            std::map<fs::path, std::set<std::string>> playlistsOf;
+            for (const domain::Track &track : infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
+                if (track.analysisFile.empty()) {
+                    continue;
+                }
+                for (const auto &member : track.playlists) {
+                    playlistsOf[local::anlzSetFile(root / "PIONEER", track.analysisFile, "DAT")].insert(member.name);
+                }
+            }
+            // A playlist with one of two stored tracks in it, and one without.
+            std::string picked;
+            fs::path inside;
+            fs::path outside;
+            for (const fs::path &one : dats) {
+                for (const std::string &name : playlistsOf[one]) {
+                    for (const fs::path &other : dats) {
+                        if (picked.empty() && other != one && playlistsOf[other].count(name) == 0) {
+                            picked = name;
+                            inside = one;
+                            outside = other;
+                        }
+                    }
+                }
+            }
+            check(!picked.empty(), "6b: a playlist holds one stored track and not another");
+            if (!picked.empty()) {
+                check(shiftOneBeat(inside), "6b: a grid shifted inside the playlist");
+                check(shiftOneBeat(outside), "6b: a grid shifted outside it");
+                run.scan();
+                check(controller.analysesToKeep() == 2 && controller.pendingCount() == 2,
+                      "6b: the whole stick: both are to keep, each counted once ("
+                          + std::to_string(controller.analysesToKeep()) + ", " + std::to_string(controller.pendingCount()) + ")");
+                controller.setPlaylist(QString::fromStdString(picked));
+                check(controller.analysesToKeep() == 1 && controller.pendingCount() == 1,
+                      "6b: the playlist: only its track is to keep, and counted ("
+                          + std::to_string(controller.analysesToKeep()) + ", " + std::to_string(controller.pendingCount()) + ")");
+                run.save();
+                check(controller.lastRun().value(QStringLiteral("analysisTracksKept")).toInt() == 1
+                          && controller.lastRun().value(QStringLiteral("analysesAdded")).toInt() >= 1,
+                      "6b: the Save keeps that one and reads no other ("
+                          + std::to_string(controller.lastRun().value(QStringLiteral("analysisTracksKept")).toInt()) + ")");
+                check(controller.selectedPlaylist() == QString::fromStdString(picked) && controller.analysesToKeep() == 0
+                          && !controller.dirty(),
+                      "6b: nothing left in the playlist");
+                controller.setPlaylist(QString());
+                check(controller.analysesToKeep() == 1 && controller.dirty(),
+                      "6b: the track outside is still to keep on the whole stick");
+                run.save();
+                run.scan();
+                check(!controller.dirty(), "6b: and kept with the whole stick selected");
+                // Something for 7 to keep.
+                check(shiftOneBeat(outside), "6b: a grid shifted for the next case");
+            }
+        }
 
         // 7. Engine 1.x.
         std::error_code engineEc;
