@@ -96,6 +96,11 @@ int main(int argc, char **argv)
     r->leaveDirectWrite(a, true);
     CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
     r->dismissPulledWrite(a);
+    // The failure flag resets with the next write: a clean one right
+    // after clears at once, no settle time.
+    CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
+    r->leaveDirectWrite(a, true);
+    CHECK(r->writeWhenPulled(a).isEmpty());
 
     // Dismissed by the page.
     CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());

@@ -334,10 +334,13 @@ ApplicationWindow {
             if (label.length > 0) {
                 window.stickGoneLabel = label;
                 window.stickGoneLibraryId = EditSessionRegistry.libraryIdForPath(path);
-            } else if (path.length === 0) {
-                // A page without a stick, not a stick going (a gone stick
-                // has an empty label too): no id of the last one.
-                window.stickGoneLibraryId = "";
+            } else {
+                // Another page, not a stick going (a gone stick has an
+                // empty label too, but it does not change the page): never
+                // the last page's id. A path with no listed stick gets
+                // whatever the lookup says of it, which is nothing for a
+                // plain folder.
+                window.stickGoneLibraryId = path.length > 0 ? EditSessionRegistry.libraryIdForPath(path) : "";
             }
             window.checkCurrentPageStick();
         }
