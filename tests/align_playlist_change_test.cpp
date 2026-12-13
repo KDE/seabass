@@ -1071,6 +1071,19 @@ int main(int argc, char **argv)
         const auto refused = run({});
         assert(!refused.error.isEmpty() && "twins by path, no titles: refused");
         assert(listed(flat).empty() && listed(nested).empty() && "nothing written");
+        {
+            // As production passes it: the scan saw two Engine playlists at
+            // the path and planned from the union of both, so titles at
+            // apply do not make it safe. Refused, nothing written.
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            const auto r = runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                           pioneerQ, engineQ, "Tw/Pl", "rekordbox",
+                                           std::vector<domain::PlaylistAlignment>{toEngine}, 1,
+                                           std::map<std::string, int>{{"engine", 2}}, Titles{"Tw/Pl"})},
+                                       ctx);
+            assert(!r.error.isEmpty() && "twins seen at the scan still refuse");
+            assert(listed(flat).empty() && listed(nested).empty() && "nothing written");
+        }
         const auto flatSaved = run({"Tw/Pl"});
         assert(flatSaved.error.isEmpty() && flatSaved.appliedIds.size() == 1);
         assert((listed(flat) == std::vector<std::int64_t>{engineId[A01], engineId[A02]}));
@@ -1082,6 +1095,26 @@ int main(int argc, char **argv)
         assert(nestedSaved.error.isEmpty());
         assert((listed(nested) == std::vector<std::int64_t>{engineId[A03]}));
         assert((listed(flat) == std::vector<std::int64_t>{engineId[A01], engineId[A02]}) && "the flat one is untouched");
+        // The reference spells it "Ch/Pl" as one title; Engine has only the
+        // chain Ch > Pl. The one playlist that spells the path is written.
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(engine));
+            db.create_root_playlist("Ch").create_sub_playlist("Pl");
+        }
+        {
+            domain::PlaylistAlignment toCh;
+            toCh.format = "engine";
+            toCh.add = {engineRow(engineId[A02])};
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            const auto r = runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                           pioneerQ, engineQ, "Ch/Pl", "rekordbox",
+                                           std::vector<domain::PlaylistAlignment>{toCh}, 1, std::map<std::string, int>{},
+                                           Titles{"Ch/Pl"})},
+                                       ctx);
+            assert(r.error.isEmpty());
+            assert((listed(infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Ch", "Pl"}))
+                    == std::vector<std::int64_t>{engineId[A02]}));
+        }
         // Two playlists of one title in different folders: each by its own titles.
         {
             auto db = djinterop::engine::load_database(pathToUtf8(engine));

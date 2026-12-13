@@ -289,6 +289,19 @@ int main(int argc, char **argv)
         assert(run("Mb/Pl", {"Mb", "Pl"}, outsiders[2]).error.isEmpty());
         assert((listed({"Mb", "Pl"}) == std::vector<std::int64_t>{outsiders[2]}));
         assert((listed({"Mb/Pl"}) == std::vector<std::int64_t>{outsiders[1]}) && "the flat one is untouched");
+        // Titles that name nothing in Engine (here one title "Mg/Pl" where
+        // Engine has only the chain Mg > Pl) are not read as the path's
+        // other spelling: refused, nothing written.
+        {
+            {
+                auto db = djinterop::engine::load_database(library);
+                db.create_root_playlist("Mg").create_sub_playlist("Pl");
+            }
+            const std::string bytes = testing::fileBytes(pathFromUtf8(stick.db));
+            const auto r = run("Mg/Pl", {"Mg/Pl"}, outsiders[2]);
+            assert(r.error.contains(QStringLiteral("no single playlist with the titles")));
+            assert(testing::fileBytes(pathFromUtf8(stick.db)) == bytes && "nothing written");
+        }
         assert(run("MbB/Same", {"MbB", "Same"}, notMember).error.isEmpty());
         assert((listed({"MbB", "Same"}) == std::vector<std::int64_t>{notMember}) && listed({"MbA", "Same"}).empty());
         std::cout << "case 4 (by id: a title holding a slash, same-named playlists in two folders) OK\n";

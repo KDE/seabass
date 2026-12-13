@@ -109,7 +109,12 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
             try {
                 found.push_back(infrastructure::engine::resolveEnginePlaylistId(root, m_playlistTitles));
             } catch (const std::runtime_error &) {
-                found = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
+                // Not the path's other spelling: that could be another
+                // playlist than the one these titles meant.
+                return ChangeOutcome::failure(
+                    QStringLiteral("Engine has no single playlist with the titles %1 to update; it may have been renamed "
+                                   "or moved since it was read. Scan the stick again, then sync again.")
+                        .arg(quotedPath(m_playlist)));
             }
         } else {
             found = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);

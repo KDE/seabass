@@ -288,7 +288,10 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 }
             }();
             if (one) {
-                spellings["engine"] = 1;
+                // The scan keyed Engine's members by path, so the plan came
+                // from the union of twins: a twin count seen then still
+                // refuses, until the scan keys members by id (#324).
+                spellings["engine"] = std::max(spellings["engine"], 1);
             } else {
                 count("engine", infrastructure::engine::enginePlaylistCountAtPath(
                                     root, m_playlist,
@@ -308,8 +311,22 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         // library is written, unless this save creates it below.
         std::optional<std::int64_t> engineListId;
         const auto resolveEngineList = [&](const std::string &root) {
-            return engineByTitles() ? infrastructure::engine::resolveEnginePlaylistId(root, m_referenceTitles)
-                                    : infrastructure::engine::resolveEnginePlaylistId(root, m_playlist);
+            if (!engineByTitles()) {
+                return infrastructure::engine::resolveEnginePlaylistId(root, m_playlist);
+            }
+            try {
+                return infrastructure::engine::resolveEnginePlaylistId(root, m_referenceTitles);
+            } catch (const std::runtime_error &) {
+                // The titles come from the reference library, not from
+                // Engine, which may spell the same path another way: the
+                // one playlist that spells it is the one meant (twins were
+                // refused above).
+                const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
+                if (ids.size() == 1) {
+                    return ids.front();
+                }
+                throw;
+            }
         };
         for (const auto &a : m_alignments) {
             if (a.format == "engine" && !a.create && (!a.add.empty() || !a.remove.empty())) {
