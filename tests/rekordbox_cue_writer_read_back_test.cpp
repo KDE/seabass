@@ -132,11 +132,17 @@ int main(int argc, char **argv)
     struct Case
     {
         std::string name;
-        fs::path damaged;  // empty: nothing is damaged
-        int writes;        // the .DAT is never written once the .EXT failed
+        fs::path damaged;     // empty: nothing is damaged
+        int writes;           // the .DAT is never written once the .EXT failed
+        int durableWrites;    // the writes plus the restores
+        int directorySyncs;   // the flushes those took, the pending one included
     };
-    for (const Case &c : {Case{"nothing damaged", {}, 2}, Case{"the .EXT damaged after its write", extPath, 1},
-                          Case{"the .DAT damaged after its write", datPath, 2}}) {
+    // The .EXT damaged: its write (no flush), its restore (one flush), and
+    // the .EXT's pending flush on the way out, since no .DAT write came to
+    // cover it. The .DAT damaged: the .EXT (no flush), the .DAT (one flush,
+    // covering both), then both restored (one flush each).
+    for (const Case &c : {Case{"nothing damaged", {}, 2, 2, 1}, Case{"the .EXT damaged after its write", extPath, 1, 2, 2},
+                          Case{"the .DAT damaged after its write", datPath, 2, 4, 3}}) {
         std::cout << c.name << ":\n";
         writeFile(datPath, datOriginal);
         writeFile(extPath, extOriginal);
@@ -179,8 +185,10 @@ int main(int argc, char **argv)
         }
         // Every restore is a full durable write, and an .EXT whose .DAT
         // never came still has its directory flushed on the way out.
-        check(done.directorySyncs >= done.durableFileWrites - 1 && done.directorySyncs >= 1,
-              "the restores flushed their directory (" + done.describe() + ")");
+        check(done.durableFileWrites == static_cast<std::uint64_t>(c.durableWrites)
+                  && done.directorySyncs == static_cast<std::uint64_t>(c.directorySyncs),
+              std::to_string(c.durableWrites) + " durable writes and " + std::to_string(c.directorySyncs)
+                  + " directory flushes (" + done.describe() + ")");
         std::cout << "    " << error << "\n";
         check(!error.empty(), "the write failed");
         check(error.find(pathToUtf8(c.damaged)) != std::string::npos, "naming the damaged file");

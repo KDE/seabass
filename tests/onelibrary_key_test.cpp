@@ -201,13 +201,24 @@ int main()
         assert(count(db, verifier, "SELECT count(*) FROM content") == 2);
         assert(WorkCounters::instance().snapshot().encryptedKeyDerivations == 1
                && "once: the connection that reads back is handed the same key");
+        // A copy of a database (a backup, a scratch copy) carries its salt:
+        // the key kept for the original serves it. The original is another
+        // new database, so its salt is surely not cached yet and the one
+        // derivation below is its own.
+        const fs::path original = scratch / "original.db";
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb created(lib, pathToUtf8(original), /*readOnly=*/false);
+            created.exec(passphrasePragma());
+            created.exec("CREATE TABLE content(n integer);");
+        }
+        const fs::path copy = scratch / "copy.db";
+        fs::copy_file(original, copy);
         WorkCounters::instance().reset();
-        const fs::path fixture = freshDatabase("onelibrary_key_test-5b");
-        const std::string first = oneLibraryKeyPragma(pathToUtf8(fixture));
-        const auto derivedForTheFixture = WorkCounters::instance().snapshot().encryptedKeyDerivations;
-        const fs::path copy = freshDatabase("onelibrary_key_test-5c");
+        const std::string first = oneLibraryKeyPragma(pathToUtf8(original));
+        assert(WorkCounters::instance().snapshot().encryptedKeyDerivations == 1 && "the original is derived for");
         assert(oneLibraryKeyPragma(pathToUtf8(copy)) == first);
-        assert(WorkCounters::instance().snapshot().encryptedKeyDerivations == derivedForTheFixture
+        assert(WorkCounters::instance().snapshot().encryptedKeyDerivations == 1
                && "the key is kept by salt, so a copy of a database costs nothing more");
         std::cout << "case 5 (one key derivation per database, not per connection) OK\n";
     }

@@ -299,8 +299,16 @@ PendingDirectorySync::PendingDirectorySync(std::string filePath)
 
 PendingDirectorySync::~PendingDirectorySync()
 {
-    if (m_owed) {
+    if (!m_owed) {
+        return;
+    }
+    // A destructor is noexcept, and this one often runs while an exception
+    // unwinds: nothing may escape it. The flush is best effort here, as it
+    // is in every durable write (a directory that cannot be opened for
+    // fsync is not an error there either).
+    try {
         fsyncDirectoryContaining(m_filePath);
+    } catch (...) {
     }
 }
 
