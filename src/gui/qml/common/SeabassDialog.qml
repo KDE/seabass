@@ -396,9 +396,31 @@ Dialog {
 
     function selectFooterButton(target) {
         root.markFooterDefault(target, true);
-        if (target) {
-            target.forceActiveFocus();
+        root.focusFooterButton(target);
+    }
+
+    // Gives a footer button the focus. Where the style lays the footer
+    // out in a ListView (the macOS style does), the view's current item
+    // is moved to the button first: the view is a focus scope that hands
+    // the focus to its current item, which was the last button (Cancel),
+    // so the default lost the focus right after it had been given it and
+    // Return pressed Cancel.
+    function focusFooterButton(target) {
+        if (!target) {
+            return;
         }
+        const box = root.footer;
+        const view = box ? box.contentItem : null;
+        const model = box ? box.contentModel : null;
+        if (view && typeof view.currentIndex === "number" && model && typeof model.count === "number") {
+            for (let i = 0; i < model.count; ++i) {
+                if (model.get(i) === target) {
+                    view.currentIndex = i;
+                    break;
+                }
+            }
+        }
+        target.forceActiveFocus();
     }
 
     function moveFooterSelection(delta) {
@@ -436,7 +458,7 @@ Dialog {
         for (let i = 0; i < list.length; ++i) {
             if (list[i].highlighted) {
                 if (!picked) {
-                    list[i].forceActiveFocus();
+                    root.focusFooterButton(list[i]);
                 }
                 return;
             }
