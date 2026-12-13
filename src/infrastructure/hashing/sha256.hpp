@@ -23,10 +23,23 @@ using Sha256Digest = std::array<std::uint8_t, 32>;
 // the stick backup's manifest needs a strong per-file hash computed while
 // bytes stream past, which zlib's CRC32 is not. Correctness is pinned by
 // the FIPS test vectors in tests/sha256_test.cpp.
+//
+// On x86 with the SHA extensions and on ARM64 with the ARMv8 SHA-2
+// instructions, whole blocks are compressed by the CPU (picked once at run
+// time; the plain code stays as the fallback and as the reference the tests
+// compare against). Both give the same digest bit for bit.
 class Sha256
 {
 public:
-    Sha256();
+    enum class Implementation {
+        Automatic,  // the CPU's instructions when it has them, else the plain code
+        Scalar,     // always the plain code (tests, comparison)
+    };
+
+    explicit Sha256(Implementation implementation = Implementation::Automatic);
+
+    // Whether Implementation::Automatic uses CPU instructions on this machine.
+    static bool hardwareAccelerated();
 
     void update(std::span<const std::byte> bytes);
     void update(std::string_view text);
@@ -40,8 +53,10 @@ public:
     static Sha256Digest of(std::string_view text);
 
 private:
-    void processBlock(const std::uint8_t *block);
+    void processBlocks(const std::uint8_t *blocks, std::size_t count);
 
+    using CompressFunction = void (*)(std::uint32_t *state, const std::uint8_t *blocks, std::size_t count);
+    CompressFunction m_compress;
     std::array<std::uint32_t, 8> m_state{};
     std::array<std::uint8_t, 64> m_buffer{};
     std::size_t m_bufferLength = 0;
