@@ -121,6 +121,10 @@ public:
     // folder) or stick root, via MediaController's identities -- also for
     // a stick that has since been pulled.
     Q_INVOKABLE QString libraryIdForPath(const QString &anyLibraryPath);
+    // The library id of the drive that `folder` (any folder on it, not only
+    // a catalog folder) is on: the id of its mount root. Empty when the
+    // folder is not there.
+    QString libraryIdOfDriveHolding(const QString &folder);
     Q_INVOKABLE QString mountPointForPath(const QString &anyLibraryPath) const;
 
     Q_INVOKABLE bool isLockedByOther(const QString &libraryId);

@@ -44,7 +44,7 @@ public:
     // exclusive unless told otherwise, #170). On the first refusal every
     // lock taken so far is given back and the refusal is returned; nothing
     // is held, and since no write ran those locks leave no pulled-write
-    // mark behind (release(true)).
+    // mark behind (releaseNothingWritten()).
     // `retry` is kept for retryLockedAction().
     // `writePaths` and `expectedStrongIds`, when given, pair with
     // `libraryIds` by index: where the write goes on that library's stick,

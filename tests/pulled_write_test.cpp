@@ -216,6 +216,14 @@ int main(int argc, char **argv)
         CHECK(archiveDirIsOnStick(stick + QStringLiteral("/Backups"), stick));
         CHECK(!archiveDirIsOnStick(stick2, stick));
         CHECK(!archiveDirIsOnStick(seabass::gui::pathToQString(root / "host"), stick));
+        // The drive holding a subfolder (the usual place of a backup) is
+        // found whatever the depth, and is the drive's own id.
+        fs::create_directories(root / "stick" / "Backups" / "X");
+        const QString shallow = r->libraryIdOfDriveHolding(seabass::gui::pathToQString(root / "stick" / "Backups"));
+        const QString deep = r->libraryIdOfDriveHolding(seabass::gui::pathToQString(root / "stick" / "Backups" / "X"));
+        CHECK(!shallow.isEmpty());
+        CHECK(shallow == deep);
+        CHECK(r->libraryIdOfDriveHolding(seabass::gui::pathToQString(root / "no" / "such")).isEmpty());
         // Not there yet, under a link onto the stick.
         std::error_code ec;
         fs::create_directory_symlink(root / "stick", root / "link", ec);

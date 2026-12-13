@@ -494,7 +494,7 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // truncate it or rewrite its journal.
     const bool archiveOnItsStick =
         !archiveId.isEmpty()
-        && EditSessionRegistry::instance()->libraryIdForPath(QFileInfo(m_archivePath).absolutePath()) == archiveId;
+        && EditSessionRegistry::instance()->libraryIdOfDriveHolding(QFileInfo(m_archivePath).absolutePath()) == archiveId;
     if (auto refusal = m_writeHold.acquire({targetId, archiveId}, QString(),
                                           [this, targetRoot, exact] { restore(targetRoot, exact); }, {}, {},
                                           DirectWriteHold::Kind::Exclusive,

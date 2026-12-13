@@ -7,6 +7,8 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "application/path_key.hpp"
 
+#include <QStorageInfo>
+#include <QTimer>
 #include <QUuid>
 
 #include <algorithm>
@@ -432,6 +434,15 @@ QString EditSessionRegistry::libraryIdForPath(const QString &anyLibraryPath)
     return QString::fromStdString(info.stickIdentifier);
 }
 
+QString EditSessionRegistry::libraryIdOfDriveHolding(const QString &folder)
+{
+    const QStorageInfo storage(folder);
+    if (!storage.isValid() || !storage.isReady()) {
+        return {};
+    }
+    return libraryIdForPath(storage.rootPath());
+}
+
 bool EditSessionRegistry::isLockedByOther(const QString &libraryId)
 {
     auto probe = m_store->probe(libraryId.toStdString(), m_instanceId);
@@ -582,7 +593,9 @@ void EditSessionRegistry::leaveDirectWriteNothingWritten(const QString &libraryI
     if (it == m_directHolds.end() || it->second.writes == 0) {
         return;
     }
-    if (eraseMark) {
+    // Only the last hold on the library takes its own mark away; another
+    // writer still running owns it.
+    if (eraseMark && it->second.writes == 1) {
         m_pulledWrites.erase(libraryId);
     }
     if (--it->second.writes == 0) {

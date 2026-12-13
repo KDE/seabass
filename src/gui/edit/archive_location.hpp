@@ -41,6 +41,11 @@ inline QString resolvedPathOf(const QString &path)
         rest = existing.mid(slash) + rest;
         existing = slash == 0 ? QStringLiteral("/") : existing.left(slash);
     }
+    // A walk that ends at a Windows drive letter ("E:") means its root:
+    // "E:" alone is the drive's current folder.
+    if (existing.size() == 2 && existing.at(1) == QLatin1Char(':')) {
+        existing += QLatin1Char('/');
+    }
     const QString real = QFileInfo(existing).canonicalFilePath();
     return (real.isEmpty() ? existing : real) + rest;
 }
