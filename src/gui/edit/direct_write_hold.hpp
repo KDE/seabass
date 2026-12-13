@@ -56,7 +56,11 @@ public:
     // the key the library's edit session uses.
     std::optional<Refusal> acquire(const QStringList &libraryIds, const QString &stickLabel,
                                    std::function<void()> retry = {}, const QStringList &writePaths = {},
-                                   const QStringList &expectedStrongIds = {}, Kind kind = Kind::Exclusive);
+                                   const QStringList &expectedStrongIds = {}, Kind kind = Kind::Exclusive,
+                                   bool writesStick = true);
+    // `writesStick` false: a full-stick backup operation: it reads the
+    // stick and writes the archive on the host, so pulling the stick during it is
+    // not reported as a pulled write.
     // `succeeded`: the write is known to have finished well, so a pull
     // right after it says nothing about it (see writeWhenPulled()). Left
     // false when unknown or failed.

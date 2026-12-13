@@ -18,7 +18,8 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
                                                                  const QString &stickLabel,
                                                                  std::function<void()> retry,
                                                                  const QStringList &writePaths,
-                                                                 const QStringList &expectedStrongIds, Kind kind)
+                                                                 const QStringList &expectedStrongIds, Kind kind,
+                                                                 bool writesStick)
 {
     release();
     m_kind = kind;
@@ -37,7 +38,7 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
             continue;
         }
         if (auto refusal = kind == Kind::Shared ? registry->enterSharedHold(id, stickLabel)
-                                                : registry->enterDirectWrite(id, stickLabel, kind)) {
+                                                : registry->enterDirectWrite(id, stickLabel, kind, writesStick)) {
             release();
             m_refusedLibraryId = id;
             m_retry = std::move(retry);

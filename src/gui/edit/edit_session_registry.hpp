@@ -191,7 +191,7 @@ public:
     // Takes the direct-write hold for a write (any kind but Shared), or
     // says why not; nullopt means the write may proceed.
     std::optional<Refusal> enterDirectWrite(const QString &libraryId, const QString &stickLabel,
-                                            HoldKind kind = HoldKind::Plain);
+                                            HoldKind kind = HoldKind::Plain, bool writesStick = true);
     // The Shared hold: the same cookie, so another instance keeps off the
     // library too. Emits nothing, also when refused, and a browsed backup
     // may be read. A Locked refusal without a holder means that the cookie
@@ -321,7 +321,7 @@ private:
         bool any() const { return writes > 0 || readers > 0; }
     };
     std::map<QString, DirectHolds> m_directHolds;
-    // library id -> "session" or "direct", see writeWhenPulled().
+    // library id -> "direct" while a direct write has the library or has just ended, see writeWhenPulled().
     std::map<QString, QString> m_pulledWrites;
     int m_writeSettleMs = 3000;
     bool libraryPresent(const QString &libraryId) const;

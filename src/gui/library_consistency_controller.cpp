@@ -2193,9 +2193,6 @@ void LibraryConsistencyController::onFilesystemRepairFinished()
 {
     // The repair is over, however it went: finished, failed or declined,
     // and whether the stick came back, stayed away or under another path.
-    // The hold goes now, and not when the page does: it is keyed by the
-    // library id, so the unmount did not end it.
-    m_filesystemRepairHold.release();
     // The message goes somewhere. takeResult() without it swallows the
     // exception and hands back a default result -- repaired false,
     // declined false, message empty -- so a repair that THREW came out
@@ -2204,6 +2201,9 @@ void LibraryConsistencyController::onFilesystemRepairFinished()
     // this was the one that did not.
     QString thrown;
     const auto result = gui::takeResult(m_repairWatcher, &thrown);
+    // The hold goes now, and not when the page does: it is keyed by the
+    // library id, so the unmount did not end it.
+    m_filesystemRepairHold.release(thrown.isEmpty() && result.repaired && !result.declined);
     m_repairingFilesystem = false;
     m_filesystemMessage = thrown.isEmpty() ? QString::fromStdString(result.message) : thrown;
     const std::string stickRoot =

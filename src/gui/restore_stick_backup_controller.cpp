@@ -613,7 +613,8 @@ void RestoreStickBackupController::onRestoreFinished()
     // A restore replaces the catalogs wholesale, so nothing that read them
     // before may be trusted afterwards.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_restoreTarget.toStdString());
-    m_writeHold.release();
+    m_writeHold.release(thrown.isEmpty() && result && result->refusal.isEmpty()
+                        && result->summary.status == RestoreSummary::Status::Restored);
     m_restoring = false;
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);

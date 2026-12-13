@@ -875,7 +875,7 @@ void KeptAnalysisSpaceController::onRemoved()
 {
     QString thrown;
     const Removal removal = takeResult(m_removeWatcher, &thrown);
-    m_writeHold.release();
+    m_writeHold.release(thrown.isEmpty() && removal.failed == 0);
     m_removing = false;
     emit busyChanged();
     QVariantMap summary{

@@ -528,7 +528,7 @@ bool EditSessionRegistry::hasDirectHold(const QString &libraryId) const
 
 std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrite(const QString &libraryId,
                                                                                   const QString &stickLabel,
-                                                                                  HoldKind kind)
+                                                                                  HoldKind kind, bool writesStick)
 {
     if (libraryId.isEmpty()) {
         return std::nullopt;  // nothing to lock against (a blank drive)
@@ -567,7 +567,12 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
     // Latched now, not when the stick is seen to go: a write to a vanished
     // drive fails in milliseconds and has let go again long before the
     // stick list notices (and the page's dialog is up before that too).
-    m_pulledWrites[libraryId] = QStringLiteral("direct");
+    // Not for a full-stick backup operation: it only reads the stick and
+    // writes the archive on the host, so a pull during it has no write to
+    // the stick to warn about.
+    if (writesStick) {
+        m_pulledWrites[libraryId] = QStringLiteral("direct");
+    }
     emit stateChanged();
     return std::nullopt;
 }

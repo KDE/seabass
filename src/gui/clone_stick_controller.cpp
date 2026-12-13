@@ -482,7 +482,10 @@ void CloneStickController::onRunFinished()
     std::shared_ptr<RunResult> result = takeResult(m_runWatcher, &thrown);
     // The target stick's catalogs were replaced wholesale.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_targetRoot.toStdString());
-    m_writeHold.release();
+    // Clean only when the clone finished as Cloned: a pull right after has
+    // nothing to warn about. Anything else leaves it to the settle timer.
+    m_writeHold.release(thrown.isEmpty() && result && result->refusal.isEmpty()
+                        && result->outcome.status == application::CloneStickOutcome::Status::Cloned);
     m_cloning = false;
     emit busyChanged();
     if (!thrown.isEmpty()) {

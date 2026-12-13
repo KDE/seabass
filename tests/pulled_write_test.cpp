@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <iostream>
 
+#include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
@@ -108,6 +109,35 @@ int main(int argc, char **argv)
     r->dismissPulledWrite(a);
     CHECK(r->writeWhenPulled(a).isEmpty());
     r->leaveDirectWrite(a);
+
+    // A hold that only reads the stick (a backup: the archive goes to the
+    // host) latches nothing, and still keeps other writers out.
+    CHECK(!r->enterDirectWrite(a, QStringLiteral("A"), EditSessionRegistry::HoldKind::Exclusive, false).has_value());
+    CHECK(r->writeWhenPulled(a).isEmpty());
+    CHECK(r->enterDirectWrite(a, QStringLiteral("A")).has_value());
+    r->onStickRemoved(a, QStringLiteral("A"));
+    CHECK(r->writeWhenPulled(a).isEmpty());
+    r->leaveDirectWrite(a, true);
+    r->onStickReturned(a, QStringLiteral("hardware"), QString());
+    CHECK(r->writeWhenPulled(a).isEmpty());
+
+    // The hold object, as a controller uses it: release(true) on a clean
+    // finish clears at once, plain release() leaves it for the settle time.
+    {
+        seabass::gui::DirectWriteHold hold;
+        CHECK(!hold.acquire({a}, QStringLiteral("A")).has_value());
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        hold.release(true);
+        CHECK(r->writeWhenPulled(a).isEmpty());
+        CHECK(!hold.acquire({a}, QStringLiteral("A")).has_value());
+        hold.release();
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        r->dismissPulledWrite(a);
+        seabass::gui::DirectWriteHold backup;
+        CHECK(!backup.acquire({a}, QStringLiteral("A"), {}, {}, {}, seabass::gui::DirectWriteHold::Kind::Exclusive, false)
+                   .has_value());
+        CHECK(r->writeWhenPulled(a).isEmpty());
+    }
 
     return failures == 0 ? 0 : 1;
 }
