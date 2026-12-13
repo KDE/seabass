@@ -145,7 +145,7 @@ int main()
     const fs::path sourceDir = fs::path(SEABASS_SOURCE_DIR);
     const fs::path root = sourceDir / "src";
     if (!fs::is_directory(root)) {
-        std::cerr << "FAIL: " << root << " is not a directory; this test cannot check anything.\n";
+        std::cerr << "FAIL: " << seabass::pathToUtf8(root) << " is not a directory; this test cannot check anything.\n";
         return 1;
     }
     std::map<std::string, std::vector<Hit>> hitsByFile;
@@ -160,7 +160,7 @@ int main()
         }
         std::ifstream in(entry.path());
         if (!in) {
-            std::cerr << "FAIL: cannot open " << entry.path() << "; the scan would silently skip it. Check that the file is readable.\n";
+            std::cerr << "FAIL: cannot open " << seabass::pathToUtf8(entry.path()) << "; the scan would silently skip it. Check that the file is readable.\n";
             return 1;
         }
         std::vector<std::string> lines;
