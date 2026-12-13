@@ -1722,6 +1722,8 @@ void BeatGridsController::startLoad()
 void BeatGridsController::adoptLibrary(std::shared_ptr<BeatGridLibrary> library)
 {
     m_library = std::move(library);
+    m_totalTrackCount = static_cast<int>(std::count_if(
+        m_library->tracks.begin(), m_library->tracks.end(), [](const BeatGridLibrary::Track &t) { return !t.conflict; }));
     m_playlistNames.clear();
     m_playlistTrackCounts.clear();
     for (const auto &[name, ids] : m_library->playlists) {

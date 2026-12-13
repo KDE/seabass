@@ -1076,6 +1076,9 @@ TestCase {
         verify(fresh.length > 0, "OneLibrary lists first a file export.pdb has no row for");
         const o = openOn(stick);
         waitSettled(o.c);
+        // The playlist box counts the tracks All tracks lists, not the
+        // OneLibrary-only rows only a playlist shows.
+        compare(o.c.totalTrackCount, o.c.tracks.count, "All tracks counts the rows it lists");
         o.c.shownPlaylist = "Lists Apart";
         waitSettled(o.c);
         const rows = [];

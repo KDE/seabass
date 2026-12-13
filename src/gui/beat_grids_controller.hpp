@@ -363,7 +363,7 @@ public:
     QStringList playlistNames() const { return m_playlistNames; }
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     QVariantMap playlistThumbnails() const;
-    int totalTrackCount() const { return m_library ? static_cast<int>(m_library->tracks.size()) : 0; }
+    int totalTrackCount() const { return m_totalTrackCount; }
     int matchedCount() const { return m_library ? static_cast<int>(m_library->plan.items.size()) : 0; }
     QString shownPlaylist() const { return m_shownPlaylist; }
     void setShownPlaylist(const QString &name);
@@ -704,6 +704,9 @@ private:
     QString m_errorMessage;
     QString m_ledgerError;
     std::shared_ptr<const BeatGridLibrary> m_library;
+    // Tracks the "All tracks" list shows: the library's, less the OneLibrary-only
+    // rows (conflicts), which only a playlist lists.
+    int m_totalTrackCount = 0;
     // Another page saved to this library since it was read.
     bool m_libraryStale = false;
     bool m_pairingOnly = false;
