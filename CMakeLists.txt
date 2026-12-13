@@ -2532,6 +2532,9 @@ add_test(NAME no_raw_future_reads_test COMMAND no_raw_future_reads_test)
 add_executable(no_narrow_path_conversions_test tests/no_narrow_path_conversions_test.cpp)
 target_compile_definitions(no_narrow_path_conversions_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_narrow_path_conversions_test COMMAND no_narrow_path_conversions_test)
+add_executable(no_playlist_path_split_test tests/no_playlist_path_split_test.cpp)
+target_compile_definitions(no_playlist_path_split_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_playlist_path_split_test COMMAND no_playlist_path_split_test)
 
 # Source guard: nothing large goes into the system temporary folder,
 # which is RAM on most Linux desktops. Every use in src/ is listed in the
