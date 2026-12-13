@@ -258,7 +258,9 @@ std::optional<std::int64_t> engineListIdOf(const std::string &library, const std
 {
     const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(library, path);
     if (ids.size() > 1) {
-        throw std::runtime_error("Engine has " + std::to_string(ids.size()) + " playlists named \"" + path + "\"");
+        throw std::runtime_error("Engine has " + std::to_string(ids.size()) + " playlists named \"" + path
+                                 + "\", so it is not clear which one is meant and nothing was written. Rename one of "
+                                   "them in Engine DJ, then scan the stick again.");
     }
     if (ids.empty()) {
         return std::nullopt;

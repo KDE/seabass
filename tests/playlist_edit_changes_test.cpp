@@ -944,6 +944,39 @@ int main(int argc, char **argv)
     std::cout << "case 13 (an add by a path that is a folder in rekordbox and OneLibrary: nothing written against "
                  "the folder there, said in the log) OK\n";
 
+    // 13b. A path Engine spells twice (the folder Twice holding Child, and a
+    //      root titled "Twice/Child"): an add by that path is refused, saying
+    //      what, why and what next, and m.db is not touched (#324).
+    {
+        const std::string engineRoot = pathToUtf8(library);
+        (void)infrastructure::engine::createEnginePlaylist(engineRoot, "Twice/Child");
+        {
+            auto db = djinterop::engine::load_database(engineRoot);
+            db.create_root_playlist("Twice/Child");
+        }
+        assert(infrastructure::engine::enginePlaylistCountAtPath(engineRoot, "Twice/Child") == 2);
+        const auto bytesOfMdb = [&]() {
+            std::ifstream in(library / "Database2" / "m.db", std::ios::binary);
+            std::stringstream bytes;
+            bytes << in.rdbuf();
+            return bytes.str();
+        };
+        const std::string planted = bytesOfMdb();
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+        const SaveLoopResult refused = runSaveLoop(
+            {std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Twice/Child", file(A01), QStringLiteral("Tone A01"),
+                                                   QStringList{QStringLiteral("engine")})},
+            ctx);
+        if (!refused.error.contains(QStringLiteral("Engine has 2 playlists named \"Twice/Child\""))) {
+            std::cerr << "twin add: \"" << refused.error.toStdString() << "\"\n";
+        }
+        assert(refused.error.contains(QStringLiteral("Engine has 2 playlists named \"Twice/Child\"")));
+        assert(refused.error.contains(QStringLiteral("scan the stick again")) && "says what to do next");
+        assert(refused.appliedIds.isEmpty());
+        assert(bytesOfMdb() == planted && "nothing written");
+    }
+    std::cout << "case 13b (an add by a path Engine spells twice is refused, nothing written) OK\n";
+
     // 14. A delete and a rename asked for by a path that is a playlist in
     //     Engine and, in rekordbox and OneLibrary, a folder holding a
     //     playlist with a track (Browse lists the name, browsing Engine):
