@@ -434,4 +434,46 @@ std::vector<std::int64_t> engineTrackIdsInPlaylist(const std::string &engineLibr
 bool moveInEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath, std::int64_t trackId,
                           std::optional<std::int64_t> afterTrackId);
 
+// Writing by the playlist's Engine id (#324). A spelled path is a poor
+// address: two playlists in different folders may spell one path when a
+// title holds a "/", and a caller that cut the path itself would cut a
+// title in two. The caller resolves once, at staging, and writes by id:
+// the functions below take the Playlist.id the resolver returns, name no
+// path, and throw std::runtime_error when the id is no playlist any more.
+// The string forms above stay as thin wrappers (resolve, then write by id)
+// for callers that only have a spelling.
+//
+// The playlist's id from the titles that name it, from the top level
+// down, each level found among the children of the one above (a "/" in a
+// title stays in that title), or from a spelled path ("Folder/List").
+// Refuses, before anything is written, when no playlist matches (it may
+// have been renamed or removed since it was read: scan the stick again)
+// and when more than one does (rename one in Engine DJ; or give the
+// titles, which tell two same-named playlists in different folders
+// apart). Read from the library at `engineLibraryPath`, a write root.
+std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
+std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::string &playlistPath);
+
+// The ids of every playlist spelling `playlistPath`: none, one, or more.
+std::vector<std::int64_t> enginePlaylistIdsAtPath(const std::string &engineLibraryPath, const std::string &playlistPath);
+
+// deleteEnginePlaylist, renameEnginePlaylist (titles form),
+// addToEnginePlaylist, removeFromEnginePlaylist, insertIntoEnginePlaylist,
+// insertAtStartOfEnginePlaylist, engineTrackIdsInPlaylist and
+// moveInEnginePlaylist, for the playlist with this id. Same refusals,
+// results and messages, the path in a message being the one the id
+// spells now.
+int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId);
+bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                              const std::vector<std::string> &toTitles, std::vector<std::string> *notes = nullptr);
+bool addToEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId);
+bool removeFromEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId);
+bool insertIntoEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
+                                  std::optional<std::int64_t> afterTrackId);
+bool insertAtStartOfEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                                       std::int64_t trackId);
+std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId);
+bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
+                              std::optional<std::int64_t> afterTrackId);
+
 }  // namespace seabass::infrastructure::engine

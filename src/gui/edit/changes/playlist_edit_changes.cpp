@@ -261,6 +261,21 @@ int requireOneEnginePlaylist(const std::string &library, const std::string &path
     return n;
 }
 
+// The Engine id of the one playlist spelled `path`, resolved once so the
+// writes that follow go by id (#324); nullopt when there is none. Refuses
+// as requireOneEnginePlaylist does when several are spelled so.
+std::optional<std::int64_t> engineListIdOf(const std::string &library, const std::string &path)
+{
+    const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(library, path);
+    if (ids.size() > 1) {
+        throw std::runtime_error("Engine has " + std::to_string(ids.size()) + " playlists named \"" + path + "\"");
+    }
+    if (ids.empty()) {
+        return std::nullopt;
+    }
+    return ids.front();
+}
+
 void requireOneOneLibraryPlaylist(infrastructure::onelibrary::OneLibraryCueWriter &w, const std::string &path)
 {
     const int n = w.playlistCountAtPath(path);
@@ -776,7 +791,8 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                 // Engine spells it, so the delete must take it: a delete
                 // that removed nothing is not "nothing to do" but a save
                 // that would say done over a playlist still there (#327).
-                if (infrastructure::engine::deleteEnginePlaylist(session.writeRoot(), m_playlist) <= 0) {
+                const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
+                if (!listId || infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *listId) <= 0) {
                     throw std::runtime_error("Engine did not delete the playlist \"" + m_playlist + "\"");
                 }
                 session.noteItemApplied();
@@ -965,27 +981,28 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, AddLabel);
             requireOneEnginePlaylist(session.writeRoot(), m_playlist);
             const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
-            if (infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist) == 0) {
+            const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
+            if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
             } else if (ids.size() != 1) {
                 // None: Engine does not have the track. Two: which one the
                 // playlist should hold is a guess (Clean Up first).
                 leftAlone.push_back(ids.empty() ? "Engine has no row for the file"
                                                 : "Engine has " + std::to_string(ids.size()) + " rows for the file");
-            } else if (infrastructure::engine::insertIntoEnginePlaylist(session.writeRoot(), m_playlist, ids.front(),
-                                                                        std::nullopt)) {
+            } else if (infrastructure::engine::insertIntoEnginePlaylistById(session.writeRoot(), *listId, ids.front(),
+                                                                              std::nullopt)) {
                 session.noteItemApplied();
                 ++added;
                 if (m_toIndex) {
                     // Relinked after the entry before its place, or first.
-                    const auto order = infrastructure::engine::engineTrackIdsInPlaylist(session.writeRoot(), m_playlist);
+                    const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
                     std::string why;
                     if (const auto wanted =
                             movedOrder(order, std::set<std::int64_t>{ids.front()}, *m_toIndex, "Engine", why)) {
                         const auto at = std::find(wanted->begin(), wanted->end(), ids.front());
                         const std::optional<std::int64_t> after =
                             at == wanted->begin() ? std::nullopt : std::optional<std::int64_t>(*(at - 1));
-                        infrastructure::engine::moveInEnginePlaylist(session.writeRoot(), m_playlist, ids.front(), after);
+                        infrastructure::engine::moveInEnginePlaylistById(session.writeRoot(), *listId, ids.front(), after);
                     } else {
                         notPlaced.push_back(why);
                     }
@@ -1108,10 +1125,14 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, RemoveLabel);
             requireOneEnginePlaylist(session.writeRoot(), m_playlist);
+            const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
             // Relative to the stick's library folder, not the write root:
             // a save may write Engine through a scratch copy elsewhere.
             for (const std::int64_t id : sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath)) {
-                if (infrastructure::engine::removeFromEnginePlaylist(session.writeRoot(), m_playlist, id)) {
+                if (!listId) {
+                    throw std::runtime_error("Engine has no playlist \"" + m_playlist + "\" to take the track out of");
+                }
+                if (infrastructure::engine::removeFromEnginePlaylistById(session.writeRoot(), *listId, id)) {
                     session.noteItemApplied();
                     ++removed;
                 }
@@ -1251,11 +1272,12 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, MoveLabel);
             requireOneEnginePlaylist(session.writeRoot(), m_playlist);
-            if (infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist) == 0) {
+            const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
+            if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
             } else {
                 const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
-                const auto order = infrastructure::engine::engineTrackIdsInPlaylist(session.writeRoot(), m_playlist);
+                const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
                 std::string why;
                 if (const auto wanted =
                         movedOrder(order, std::set<std::int64_t>(ids.begin(), ids.end()), m_toIndex, "Engine", why)) {
@@ -1266,7 +1288,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                     });
                     const std::optional<std::int64_t> after =
                         at == wanted->begin() ? std::nullopt : std::optional<std::int64_t>(*(at - 1));
-                    if (infrastructure::engine::moveInEnginePlaylist(session.writeRoot(), m_playlist, *at, after)) {
+                    if (infrastructure::engine::moveInEnginePlaylistById(session.writeRoot(), *listId, *at, after)) {
                         session.noteItemApplied();
                         ++moved;
                     } else {
@@ -1440,7 +1462,8 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, MoveLabel);
             requireOneEnginePlaylist(session.writeRoot(), m_playlist);
-            if (infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), m_playlist) == 0) {
+            const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
+            if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
             } else {
                 std::vector<std::int64_t> run;
@@ -1450,7 +1473,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
                         run.push_back(ids.front());
                     }
                 }
-                const auto order = infrastructure::engine::engineTrackIdsInPlaylist(session.writeRoot(), m_playlist);
+                const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
                 if (const auto wanted =
                         run.size() == m_files.size() ? orderWithRunAt(order, run, m_toIndex) : std::nullopt) {
                     // Engine orders by links: each of the run goes after
@@ -1460,7 +1483,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
                     std::optional<std::int64_t> after =
                         first == wanted->begin() ? std::nullopt : std::optional<std::int64_t>(*(first - 1));
                     for (const std::int64_t id : run) {
-                        any = infrastructure::engine::moveInEnginePlaylist(session.writeRoot(), m_playlist, id, after)
+                        any = infrastructure::engine::moveInEnginePlaylistById(session.writeRoot(), *listId, id, after)
                               || any;
                         after = id;
                     }
@@ -1724,8 +1747,10 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RenameLabel);
             std::vector<std::string> notes;
-            const bool renamed = infrastructure::engine::renameEnginePlaylist(session.writeRoot(), m_playlist,
-                                                                              enginePlan.renamedTitles, &notes);
+            const std::string root = session.writeRoot();
+            const bool renamed = infrastructure::engine::renameEnginePlaylistById(
+                root, infrastructure::engine::resolveEnginePlaylistId(root, m_playlist), enginePlan.renamedTitles,
+                &notes);
             for (const auto &line : notes) {
                 ctx.log().record("playlist-rename: Engine: " + line);
             }

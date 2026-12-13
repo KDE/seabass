@@ -954,6 +954,86 @@ int main(int argc, char **argv)
         assert(dangling(lib).size() == 1);
     }
 
+    // Writing by id (#324): two playlists that spell one path, or a title
+    // holding a "/", are told apart by the titles the resolver is given and
+    // written by the id it returns.
+    {
+        const fs::path idPath = scratch / "byid" / "Engine Library";
+        fs::create_directories(idPath.parent_path());
+        fs::copy(fixture / "engine", idPath, fs::copy_options::recursive);
+        const std::string lib = pathToUtf8(idPath);
+        const std::string idb = pathToUtf8(idPath / "Database2" / "m.db");
+        const auto free = rows(idb, "SELECT id FROM Track WHERE id NOT IN (SELECT trackId FROM PlaylistEntity) "
+                                    "ORDER BY id LIMIT 3;");
+        assert(free.size() == 3);
+        const std::int64_t t1 = free[0][0], t2 = free[1][0], t3 = free[2][0];
+
+        // The same title in two folders: different paths, different ids.
+        const std::int64_t xInA = createEnginePlaylist(lib, Titles{"IdFolder A", "Same"});
+        const std::int64_t xInB = createEnginePlaylist(lib, Titles{"IdFolder B", "Same"});
+        assert(xInA != xInB);
+        assert(resolveEnginePlaylistId(lib, Titles{"IdFolder A", "Same"}) == xInA);
+        assert(resolveEnginePlaylistId(lib, Titles{"IdFolder B", "Same"}) == xInB);
+        assert(resolveEnginePlaylistId(lib, std::string("IdFolder B/Same")) == xInB);
+        assert(addToEnginePlaylistById(lib, xInA, t1));
+        assert(addToEnginePlaylistById(lib, xInB, t2));
+        assert(insertIntoEnginePlaylistById(lib, xInB, t1, std::nullopt));
+        assert(insertAtStartOfEnginePlaylistById(lib, xInB, t3));
+        assert((engineTrackIdsInPlaylistById(lib, xInA) == std::vector<std::int64_t>{t1}));
+        assert((engineTrackIdsInPlaylistById(lib, xInB) == std::vector<std::int64_t>{t3, t2, t1}));
+        assert(moveInEnginePlaylistById(lib, xInB, t1, std::nullopt));
+        assert((engineTrackIdsInPlaylistById(lib, xInB) == std::vector<std::int64_t>{t1, t3, t2}));
+        assert(removeFromEnginePlaylistById(lib, xInB, t3));
+        assert((engineTrackIdsInPlaylist(lib, "IdFolder B/Same") == std::vector<std::int64_t>{t1, t2}));
+        assert((engineTrackIdsInPlaylistById(lib, xInA) == std::vector<std::int64_t>{t1}) && "the other is untouched");
+
+        // A title holding a "/" at the top level, and a folder chain that
+        // spells the same path: the spelling is ambiguous, the titles are not.
+        const std::int64_t slashed = createEnginePlaylist(lib, Titles{"Id/Slash"});
+        assert(resolveEnginePlaylistId(lib, Titles{"Id/Slash"}) == slashed);
+        assert(resolveEnginePlaylistId(lib, std::string("Id/Slash")) == slashed);
+        assert(addToEnginePlaylistById(lib, slashed, t2));
+        std::vector<std::string> notes;
+        assert(renameEnginePlaylistById(lib, slashed, Titles{"Id/Renamed"}, &notes));
+        assert(playlistId(idb, "Id/Renamed", 0) == slashed && "renamed in place, one playlist, no folder \"Id\"");
+        assert((engineTrackIdsInPlaylistById(lib, slashed) == std::vector<std::int64_t>{t2}));
+        // Rename by id moves it into a folder by titles, keeping a "/" title.
+        assert(renameEnginePlaylistById(lib, slashed, Titles{"IdFolder A", "Id/Moved"}, &notes));
+        assert(playlistId(idb, "Id/Moved", playlistId(idb, "IdFolder A", 0)) == slashed);
+        assert(!renameEnginePlaylistById(lib, slashed, Titles{"IdFolder A", "Id/Moved"}, &notes) && "same place");
+        assert(deleteEnginePlaylistById(lib, slashed) == 1);
+        assert(scalar(idb, "SELECT count(*) FROM Playlist WHERE title = 'Id/Moved';") == 0);
+        assert(scalar(idb, "SELECT count(*) FROM PlaylistEntity WHERE listId = " + std::to_string(slashed) + ";") == 0);
+        assert(throws([&] { deleteEnginePlaylistById(lib, slashed); }, "by id: deleted twice"));
+        assert(throws([&] { addToEnginePlaylistById(lib, slashed, t1); }, "by id: write to a gone playlist"));
+
+        // Delete by id takes the folder's children and leaves a namesake.
+        const std::int64_t folderA = playlistId(idb, "IdFolder A", 0);
+        assert(deleteEnginePlaylistById(lib, folderA) == 2);
+        assert(scalar(idb, "SELECT count(*) FROM Playlist WHERE id = " + std::to_string(xInA) + ";") == 0);
+        assert((engineTrackIdsInPlaylistById(lib, xInB) == std::vector<std::int64_t>{t1, t2}) && "namesake stays");
+
+        // The resolver refuses none and two.
+        assert(throws([&] { resolveEnginePlaylistId(lib, Titles{"IdFolder B", "No Such"}); }, "resolver: none (titles)"));
+        assert(throws([&] { resolveEnginePlaylistId(lib, std::string("No Such Path")); }, "resolver: none (path)"));
+        assert(throws([&] { resolveEnginePlaylistId(lib, Titles{}); }, "resolver: no titles"));
+        createEnginePlaylist(lib, Titles{"Twin", "Part"});
+        {
+            // The planted one the guard in createEnginePlaylist would refuse.
+            auto d = djinterop::engine::load_database(lib);
+            d.create_root_playlist("Twin/Part");
+        }
+        assert(enginePlaylistIdsAtPath(lib, "Twin/Part").size() == 2);
+        assert(throws([&] { resolveEnginePlaylistId(lib, std::string("Twin/Part")); }, "resolver: two spell it"));
+        // The titles tell the two apart.
+        assert(resolveEnginePlaylistId(lib, Titles{"Twin/Part"}) != resolveEnginePlaylistId(lib, Titles{"Twin", "Part"}));
+        assert(throws([&] { addToEnginePlaylist(lib, "Twin/Part", t1); }, "string form still refuses two"));
+        const std::int64_t twinFlat = resolveEnginePlaylistId(lib, Titles{"Twin/Part"});
+        assert(addToEnginePlaylistById(lib, twinFlat, t1) && "by id, the ambiguous spelling is written");
+        assert(deleteEnginePlaylistById(lib, twinFlat) == 1);
+        assert(enginePlaylistIdsAtPath(lib, "Twin/Part").size() == 1);
+    }
+
     std::cout << "engine_playlists_test: all passed\n";
     return 0;
 }

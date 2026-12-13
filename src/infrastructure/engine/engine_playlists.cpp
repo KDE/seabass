@@ -141,6 +141,11 @@ bool addToEnginePlaylist(const std::string &engineLibraryPath, const std::string
     return insertIntoEnginePlaylist(engineLibraryPath, playlistPath, trackId, std::nullopt);
 }
 
+bool addToEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId)
+{
+    return insertIntoEnginePlaylistById(engineLibraryPath, playlistId, trackId, std::nullopt);
+}
+
 bool enginePlaylistExists(const std::string &engineLibraryPath, const std::string &playlistPath)
 {
     try {
@@ -689,55 +694,6 @@ int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<s
     return removed;
 }
 
-int deleteEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath)
-{
-    auto db = djinterop::engine::load_database(engineLibraryPath);
-    const auto top = playlistAtPath(db, playlistPath);
-    if (!top) {
-        return 0;
-    }
-    // Children before parents, so each playlist is removed after
-    // everything below it.
-    std::vector<djinterop::playlist> order;
-    std::vector<djinterop::playlist> pending{*top};
-    while (!pending.empty()) {
-        djinterop::playlist pl = pending.back();
-        pending.pop_back();
-        order.push_back(pl);
-        for (const auto &child : pl.children()) {
-            pending.push_back(child);
-        }
-    }
-    for (auto it = order.rbegin(); it != order.rend(); ++it) {
-        it->clear_tracks();
-        db.remove_playlist(*it);
-    }
-    if (playlistAtPath(db, playlistPath)) {
-        throw std::runtime_error("engine: \"" + playlistPath + "\" is still there after deleting it");
-    }
-    // No entry may be left naming a playlist that is gone.
-    const std::string file = pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db");
-    sqlite3 *handle = nullptr;
-    if (sqlite3_open_v2(file.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
-        sqlite3_busy_timeout(handle, 5000);
-        sqlite3_stmt *stmt = nullptr;
-        int orphans = 0;
-        if (sqlite3_prepare_v2(handle, "SELECT count(*) FROM PlaylistEntity WHERE listId NOT IN (SELECT id FROM Playlist);", -1,
-                               &stmt, nullptr)
-                == SQLITE_OK
-            && sqlite3_step(stmt) == SQLITE_ROW) {
-            orphans = sqlite3_column_int(stmt, 0);
-        }
-        sqlite3_finalize(stmt);
-        sqlite3_close(handle);
-        if (orphans > 0) {
-            throw std::runtime_error("engine: " + std::to_string(orphans) + " playlist entries left without a playlist");
-        }
-    } else {
-        sqlite3_close(handle);
-    }
-    return static_cast<int>(order.size());
-}
 
 namespace
 {
@@ -940,13 +896,28 @@ std::int64_t uniquePlaylist(const PlaylistTree &tree, const std::string &path)
 {
     const auto ids = tree.at(path);
     if (ids.empty()) {
-        throw std::runtime_error("engine: no playlist \"" + path + "\"");
+        throw std::runtime_error("engine: no playlist \"" + path
+                                 + "\" (it may have been renamed or removed since it was read); scan the stick again "
+                                   "and retry");
     }
     if (ids.size() > 1) {
         throw std::runtime_error("engine: " + std::to_string(ids.size()) + " playlists spell \"" + path
-                                 + "\"; refusing to pick one");
+                                 + "\"; refusing to pick one. Name the playlist by its list of titles, or rename one "
+                                   "of them in Engine DJ");
     }
     return ids.front();
+}
+
+// The playlist row `id` of `tree`, with the path it spells (for messages),
+// or a throw saying it is gone.
+std::string spelledPathOfId(const PlaylistTree &tree, std::int64_t id)
+{
+    const auto it = tree.spelled.find(id);
+    if (it == tree.spelled.end()) {
+        throw std::runtime_error("engine: no playlist with id=" + std::to_string(id)
+                                 + " any more (it was removed since it was looked up); scan the stick again and retry");
+    }
+    return it->second;
 }
 
 // The titles of `id` and of every playlist above it, top level first;
@@ -1152,6 +1123,130 @@ std::string engineEditTime()
 
 }  // namespace
 
+std::vector<std::int64_t> enginePlaylistIdsAtPath(const std::string &engineLibraryPath, const std::string &playlistPath)
+{
+    PlaylistWriter db(engineLibraryPath);
+    return readPlaylistTree(db).at(playlistPath);
+}
+
+std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::string &playlistPath)
+{
+    PlaylistWriter db(engineLibraryPath);
+    return uniquePlaylist(readPlaylistTree(db), playlistPath);
+}
+
+std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::vector<std::string> &titles)
+{
+    const std::string spelled = joinPlaylistPath(titles, titles.size());
+    if (titles.empty()) {
+        throw std::runtime_error("engine: no titles to find a playlist by; name the playlist by at least one title");
+    }
+    PlaylistWriter db(engineLibraryPath);
+    const auto ids = playlistsByTitles(readPlaylistTree(db), titles);
+    if (ids.empty()) {
+        throw std::runtime_error("engine: no playlist \"" + spelled
+                                 + "\" (it may have been renamed or removed since it was read); scan the stick again "
+                                   "and retry");
+    }
+    if (ids.size() > 1) {
+        throw std::runtime_error("engine: " + std::to_string(ids.size()) + " playlists are titled \"" + spelled
+                                 + "\" in one folder; refusing to pick one. Rename one of them in Engine DJ and scan "
+                                   "the stick again");
+    }
+    return ids.front();
+}
+
+int deleteEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath)
+{
+    const auto ids = enginePlaylistIdsAtPath(engineLibraryPath, playlistPath);
+    if (ids.empty()) {
+        return 0;
+    }
+    return deleteEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath));
+}
+
+int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId)
+{
+    auto db = djinterop::engine::load_database(engineLibraryPath);
+    // The playlist by its id: its titles from the top, each level found by
+    // title among the children of the one above (m.db keeps titles unique
+    // within a parent), never by cutting a spelled path at its slashes.
+    std::vector<std::string> titles;
+    {
+        PlaylistWriter reader(engineLibraryPath);
+        const PlaylistTree tree = readPlaylistTree(reader);
+        spelledPathOfId(tree, playlistId);
+        titles = titlesOf(tree, playlistId);
+    }
+    std::optional<djinterop::playlist> top;
+    {
+        std::vector<djinterop::playlist> level = db.root_playlists();
+        for (size_t depth = 0; depth < titles.size(); ++depth) {
+            std::optional<djinterop::playlist> match;
+            for (const auto &pl : level) {
+                if (pl.name() == titles[depth]) {
+                    match = pl;
+                    break;
+                }
+            }
+            if (!match) {
+                throw std::runtime_error("engine: playlist id=" + std::to_string(playlistId)
+                                         + " is not where its titles say; scan the stick again and retry");
+            }
+            top = match;
+            level = match->children();
+        }
+    }
+    if (!top) {
+        throw std::runtime_error("engine: no playlist id=" + std::to_string(playlistId) + " to delete");
+    }
+    // Children before parents, so each playlist is removed after
+    // everything below it.
+    std::vector<djinterop::playlist> order;
+    std::vector<djinterop::playlist> pending{*top};
+    while (!pending.empty()) {
+        djinterop::playlist pl = pending.back();
+        pending.pop_back();
+        order.push_back(pl);
+        for (const auto &child : pl.children()) {
+            pending.push_back(child);
+        }
+    }
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        it->clear_tracks();
+        db.remove_playlist(*it);
+    }
+    {
+        PlaylistWriter reader(engineLibraryPath);
+        if (readPlaylistTree(reader).rows.count(playlistId)) {
+            throw std::runtime_error("engine: playlist id=" + std::to_string(playlistId)
+                                     + " is still there after deleting it");
+        }
+    }
+    // No entry may be left naming a playlist that is gone.
+    const std::string file = pathToUtf8(pathFromUtf8(engineLibraryPath) / "Database2" / "m.db");
+    sqlite3 *handle = nullptr;
+    if (sqlite3_open_v2(file.c_str(), &handle, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_busy_timeout(handle, 5000);
+        sqlite3_stmt *stmt = nullptr;
+        int orphans = 0;
+        if (sqlite3_prepare_v2(handle, "SELECT count(*) FROM PlaylistEntity WHERE listId NOT IN (SELECT id FROM Playlist);", -1,
+                               &stmt, nullptr)
+                == SQLITE_OK
+            && sqlite3_step(stmt) == SQLITE_ROW) {
+            orphans = sqlite3_column_int(stmt, 0);
+        }
+        sqlite3_finalize(stmt);
+        sqlite3_close(handle);
+        if (orphans > 0) {
+            throw std::runtime_error("engine: " + std::to_string(orphans) + " playlist entries left without a playlist");
+        }
+    } else {
+        sqlite3_close(handle);
+    }
+    return static_cast<int>(order.size());
+}
+
 std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath)
 {
     return createEnginePlaylist(engineLibraryPath, splitPlaylistPath(playlistPath));
@@ -1254,10 +1349,17 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
 bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath,
                           const std::vector<std::string> &toTitles, std::vector<std::string> *notes)
 {
-    const std::string toPath = joinPlaylistPath(toTitles, toTitles.size());
+    return renameEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, fromPath), toTitles,
+                                    notes);
+}
+
+bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                              const std::vector<std::string> &toTitles, std::vector<std::string> *notes)
+{
     if (toTitles.empty()) {
-        throw std::runtime_error("engine: no titles to rename \"" + fromPath + "\" to");
+        throw std::runtime_error("engine: no titles to rename playlist id=" + std::to_string(playlistId) + " to");
     }
+    const std::string toPath = joinPlaylistPath(toTitles, toTitles.size());
     for (const auto &title : toTitles) {
         if (title.empty()) {
             throw std::runtime_error("engine: \"" + toPath + "\" is not a playlist path (an empty title)");
@@ -1267,7 +1369,8 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
     PlaylistWriter db(engineLibraryPath);
     const PlaylistTree tree = readPlaylistTree(db);
 
-    const std::int64_t subject = uniquePlaylist(tree, fromPath);
+    const std::int64_t subject = playlistId;
+    const std::string fromPath = spelledPathOfId(tree, subject);
     if (fromPath == toPath) {
         return false;
     }
@@ -1422,12 +1525,11 @@ std::string entityUuidFor(PlaylistWriter &db, std::int64_t trackId)
 // none or it is not a member), or first.
 enum class Placement { AfterAnchor, AtStart };
 
-bool insertEntry(const std::string &engineLibraryPath, const std::string &playlistPath, std::int64_t trackId,
-                 Placement placement, std::optional<std::int64_t> afterTrackId)
+bool insertEntry(const std::string &engineLibraryPath, std::int64_t listId, std::int64_t trackId, Placement placement,
+                 std::optional<std::int64_t> afterTrackId)
 {
-    splitPlaylistPath(playlistPath);
     PlaylistWriter db(engineLibraryPath);
-    const std::int64_t listId = uniquePlaylist(readPlaylistTree(db), playlistPath);
+    const std::string playlistPath = spelledPathOfId(readPlaylistTree(db), listId);
     bool trackExists = false;
     db.run("SELECT 1 FROM Track WHERE id = ?;", {trackId}, [&](sqlite3_stmt *) { trackExists = true; });
     if (!trackExists) {
@@ -1508,21 +1610,43 @@ bool insertEntry(const std::string &engineLibraryPath, const std::string &playli
 bool insertIntoEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
                               std::int64_t trackId, std::optional<std::int64_t> afterTrackId)
 {
-    return insertEntry(engineLibraryPath, playlistPath, trackId, Placement::AfterAnchor, afterTrackId);
+    splitPlaylistPath(playlistPath);
+    return insertIntoEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath),
+                                        trackId, afterTrackId);
+}
+
+bool insertIntoEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
+                                  std::optional<std::int64_t> afterTrackId)
+{
+    return insertEntry(engineLibraryPath, playlistId, trackId, Placement::AfterAnchor, afterTrackId);
 }
 
 bool insertAtStartOfEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
                                    std::int64_t trackId)
 {
-    return insertEntry(engineLibraryPath, playlistPath, trackId, Placement::AtStart, std::nullopt);
+    splitPlaylistPath(playlistPath);
+    return insertAtStartOfEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath),
+                                             trackId);
+}
+
+bool insertAtStartOfEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                                       std::int64_t trackId)
+{
+    return insertEntry(engineLibraryPath, playlistId, trackId, Placement::AtStart, std::nullopt);
 }
 
 bool removeFromEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
                               std::int64_t trackId)
 {
     splitPlaylistPath(playlistPath);
+    return removeFromEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath), trackId);
+}
+
+bool removeFromEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t listId,
+                              std::int64_t trackId)
+{
     PlaylistWriter db(engineLibraryPath);
-    const std::int64_t listId = uniquePlaylist(readPlaylistTree(db), playlistPath);
+    const std::string playlistPath = spelledPathOfId(readPlaylistTree(db), listId);
     bool trackExists = false;
     db.run("SELECT 1 FROM Track WHERE id = ?;", {trackId}, [&](sqlite3_stmt *) { trackExists = true; });
     if (!trackExists) {
@@ -1565,8 +1689,13 @@ bool removeFromEnginePlaylist(const std::string &engineLibraryPath, const std::s
 std::vector<std::int64_t> engineTrackIdsInPlaylist(const std::string &engineLibraryPath, const std::string &playlistPath)
 {
     splitPlaylistPath(playlistPath);
+    return engineTrackIdsInPlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath));
+}
+
+std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engineLibraryPath, std::int64_t listId)
+{
     PlaylistWriter db(engineLibraryPath);
-    const std::int64_t listId = uniquePlaylist(readPlaylistTree(db), playlistPath);
+    const std::string playlistPath = spelledPathOfId(readPlaylistTree(db), listId);
     const auto order = listInOrder(listEntries(db, listId));
     if (!order) {
         throw std::runtime_error("engine: the entries of \"" + playlistPath + "\" do not form one chain");
@@ -1578,8 +1707,14 @@ bool moveInEnginePlaylist(const std::string &engineLibraryPath, const std::strin
                           std::optional<std::int64_t> afterTrackId)
 {
     splitPlaylistPath(playlistPath);
+    return moveInEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath), trackId, afterTrackId);
+}
+
+bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t listId, std::int64_t trackId,
+                          std::optional<std::int64_t> afterTrackId)
+{
     PlaylistWriter db(engineLibraryPath);
-    const std::int64_t listId = uniquePlaylist(readPlaylistTree(db), playlistPath);
+    const std::string playlistPath = spelledPathOfId(readPlaylistTree(db), listId);
     const auto entries = listEntries(db, listId);
     const auto before = listInOrder(entries);
     if (!before) {
