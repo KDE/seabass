@@ -25,6 +25,8 @@
 #include <cstdio>
 #include <fstream>
 #include <filesystem>
+#include <map>
+#include <utility>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -103,20 +105,65 @@ T safeGet(application::ProgressReporter &progress, int64_t trackId, const char *
     }
 }
 
+// Engine's own Playlist.id by (parentListId, title). libdjinterop's
+// playlist class has no id to ask for, so the ids come from m.db read
+// directly, as the artwork and streaming columns are. m.db allows one
+// title once under one parent, so the pair names a row. Empty when the
+// table cannot be read (an id of 0 then stands for "not known").
+using PlaylistIdByParentAndTitle = std::map<std::pair<int64_t, std::string>, int64_t>;
+
+PlaylistIdByParentAndTitle readPlaylistIds(const std::string &databaseRoot)
+{
+    PlaylistIdByParentAndTitle result;
+    std::filesystem::path dbFile = pathFromUtf8(databaseRoot) / "Database2" / "m.db";
+    std::error_code existsError;
+    if (!std::filesystem::exists(dbFile, existsError)) {
+        dbFile = pathFromUtf8(databaseRoot) / "m.db";  // an Engine 1.x library
+    }
+    sqlite3 *db = nullptr;
+    const std::string dbPath = pathToUtf8(dbFile);
+    if (sqlite3_open_v2(dbPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+        const std::string message = db ? sqlite3_errmsg(db) : "out of memory";
+        if (db) {
+            sqlite3_close(db);
+        }
+        throw std::runtime_error("cannot read playlist ids from " + dbPath + ": " + message);
+    }
+    sqlite3_busy_timeout(db, 5000);
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT id, parentListId, title FROM Playlist", -1, &stmt, nullptr) != SQLITE_OK) {
+        const std::string message = sqlite3_errmsg(db);
+        sqlite3_close(db);
+        throw std::runtime_error("cannot read playlist ids from " + dbPath + ": " + message);
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char *title = sqlite3_column_text(stmt, 2);
+        result.emplace(std::make_pair(sqlite3_column_int64(stmt, 1), title ? reinterpret_cast<const char *>(title) : ""),
+                       sqlite3_column_int64(stmt, 0));
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_close(db);
+    return result;
+}
+
 // Recursively walks a playlist tree, recording each track's full playlist
-// path(s) (e.g. "Techno/Peak Time"). Best-effort: any failure here just
-// leaves playlists empty rather than failing the whole scan, since
-// membership is supplementary information, not core track data.
-void collectPlaylistMemberships(const djinterop::playlist &pl, const std::string &pathPrefix,
-                                 std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> &membership)
+// path(s) (e.g. "Techno/Peak Time") and the playlist's own id. Best-effort:
+// any failure here just leaves playlists empty rather than failing the
+// whole scan, since membership is supplementary information, not core
+// track data.
+void collectPlaylistMemberships(const djinterop::playlist &pl, const std::string &pathPrefix, int64_t parentId,
+                                const PlaylistIdByParentAndTitle &ids,
+                                std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> &membership)
 {
     std::string path = pathPrefix.empty() ? pl.name() : pathPrefix + "/" + pl.name();
+    const auto found = ids.find({parentId, pl.name()});
+    const int64_t id = found != ids.end() ? found->second : 0;
     int position = 0;
     for (const auto &tr : pl.tracks()) {
-        membership[tr.id()].push_back(domain::PlaylistMembership{path, position++});
+        membership[tr.id()].push_back(domain::PlaylistMembership{path, position++, static_cast<std::uint32_t>(id)});
     }
     for (const auto &child : pl.children()) {
-        collectPlaylistMemberships(child, path, membership);
+        collectPlaylistMemberships(child, path, id, ids, membership);
     }
 }
 
@@ -1304,8 +1351,16 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
 
     std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> playlistsByTrackId;
     try {
+        // Without the ids the memberships still read, by name as before.
+        PlaylistIdByParentAndTitle playlistIds;
+        try {
+            playlistIds = readPlaylistIds(databaseRoot);
+        } catch (const std::exception &e) {
+            failOnLock(e);
+            m_progress->warn(std::string("could not read playlist ids: ") + e.what());
+        }
         for (const auto &root : db.root_playlists()) {
-            collectPlaylistMemberships(root, "", playlistsByTrackId);
+            collectPlaylistMemberships(root, "", 0, playlistIds, playlistsByTrackId);
         }
     } catch (const std::exception &e) {
         failOnLock(e);

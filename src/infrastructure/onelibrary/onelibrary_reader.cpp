@@ -235,8 +235,8 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
             if (path.empty()) {
                 continue;
             }
-            playlistsByContentId[contentId].push_back(
-                PlaylistMembership{path, static_cast<int>(stmt.columnInt64(2))});
+            playlistsByContentId[contentId].push_back(PlaylistMembership{
+                path, static_cast<int>(stmt.columnInt64(2)), static_cast<std::uint32_t>(stmt.columnInt64(1))});
         }
     }
 

@@ -92,6 +92,10 @@ void createFixture(const std::string &pioneerRoot)
     db.exec("INSERT INTO playlist VALUES (10, 'Techno', 0);");
     db.exec("INSERT INTO playlist VALUES (11, 'Peak Time', 10);");
     db.exec("INSERT INTO playlist_content VALUES (566, 11, 3);");
+    // The same name under two folders: only the id tells them apart (#324).
+    db.exec("INSERT INTO playlist VALUES (12, 'House', 0);");
+    db.exec("INSERT INTO playlist VALUES (13, 'Peak Time', 12);");
+    db.exec("INSERT INTO playlist_content VALUES (566, 13, 1);");
 
     db.exec("INSERT INTO cue (content_id, kind, inUsec, cueComment) VALUES (566, 0, 12345000, 'breakdown');");   // memory cue
     db.exec("INSERT INTO cue (content_id, kind, inUsec, cueComment) VALUES (566, 1, 1000000, 'drop');");        // hot cue slot 1
@@ -150,9 +154,17 @@ int main()
         // with no cues; onelibrary_anlz_cues_test covers the file side.
         assert(t->cues.empty());
 
-        assert(t->playlists.size() == 1);
-        assert(t->playlists[0].name == "Techno/Peak Time");
-        assert(t->playlists[0].position == 3);
+        assert(t->playlists.size() == 2);
+        const PlaylistMembership *techno = nullptr;
+        const PlaylistMembership *house = nullptr;
+        for (const auto &membership : t->playlists) {
+            assert(membership.playlistId != 0 && "a membership carries its playlist id");
+            (membership.name == "Techno/Peak Time" ? techno : house) = &membership;
+        }
+        assert(techno && house && house->name == "House/Peak Time");
+        assert(techno->position == 3 && house->position == 1);
+        assert(techno->playlistId == 11 && house->playlistId == 13 && "the playlist row's own id");
+        assert(techno->playlistId != house->playlistId && "same leaf name, different ids");
 
         std::cout << "case 1 (fully-populated track parses every joined field) OK\n";
     }
