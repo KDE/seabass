@@ -3104,7 +3104,7 @@ TestCase {
         const reversed = t.controller.playlistNames.indexOf("Held Reversed");
         t.page.selectPlaylist(reversed + 1, "Held Reversed", false);
         waitForRendering(t.page);
-        const row = trackRow(t, 0);
+        let row = trackRow(t, 0);
         compare(row.title, "Held Track 1005", "the reversed playlist's first");
         const shown = playlistRow(t, "Held Reversed");
         const target = playlistRow(t, "Fresh");
@@ -3116,6 +3116,9 @@ TestCase {
         compare(t.card.confirming, false, "let go over no target: nothing asked");
         tryCompare(t.card, "visible", false);
 
+        // The list may make its rows again after a drop: the row as it is now.
+        row = trackRow(t, 0);
+        compare(row.title, "Held Track 1005");
         dragOnto(row, target);
         tryCompare(target, "dropTarget", true);
         dropOnto(row, target);
@@ -3200,13 +3203,16 @@ TestCase {
     function test_aDropIsCancelledByEscapeOrAClickElsewhere() {
         const t = makeDragPage();
         // A row the card, put down on the playlist, does not reach over:
-        // a press under the card is the card's.
-        const row = trackRow(t, 4);
+        // a press under the card is the card's. The list may make its rows
+        // again after a drop, so each use takes the row as it is now.
+        let row = trackRow(t, 4);
         const target = playlistRow(t, "Held Playlist");
         const confirmDrop = () => {
+            row = trackRow(t, 4);
             dragOnto(row, target);
             dropOnto(row, target);
             compare(t.card.confirming, true);
+            row = trackRow(t, 4);
         };
 
         confirmDrop();
@@ -3227,7 +3233,8 @@ TestCase {
         tryCompare(t.card, "visible", false);
 
         // Let go over the list, not a playlist: the card goes at once.
-        dragOnto(row, trackRow(t, 4));
+        row = trackRow(t, 4);
+        dragOnto(row, row);
         mouseRelease(row, grabPoint(row).x, row.height / 2 + row.height * 3);
         compare(t.card.confirming, false);
         tryCompare(t.card, "visible", false);
@@ -3243,7 +3250,7 @@ TestCase {
         t.fake.pendingRevision++;
         t.fake.newPlaylists = ["Fresh"];
         waitForRendering(t.page);
-        const row = trackRow(t, 0);
+        let row = trackRow(t, 0);
         const deleted = playlistRow(t, "Held Playlist");
         dragOnto(row, deleted);
         compare(t.page.dragging, true);
@@ -3254,6 +3261,8 @@ TestCase {
 
         const fresh = playlistRow(t, "Fresh");
         compare(fresh.pendingNew, true);
+        // The list may make its rows again after a drop: the row as it is now.
+        row = trackRow(t, 0);
         dragOnto(row, fresh);
         tryCompare(fresh, "dropTarget", true);
         dropOnto(row, fresh);
@@ -3271,7 +3280,7 @@ TestCase {
         const t = makeDragPage();
         t.fake.newPlaylists = ["Fresh"];
         waitForRendering(t.page);
-        const row = trackRow(t, 0);
+        let row = trackRow(t, 0);
         const fresh = playlistRow(t, "Fresh");
         dragOnto(row, fresh);
         tryCompare(fresh, "dropTarget", true);
@@ -3280,7 +3289,7 @@ TestCase {
         keyClick(Qt.Key_Escape);
         tryCompare(t.card, "visible", false);
         compare(t.fake.calls.length, 0, "nothing staged");
-        const cover = findChild(trackRow(t, 2), "rowCell_artwork");
+        let cover = findChild(trackRow(t, 2), "rowCell_artwork");
         mouseMove(cover, cover.width / 2, cover.height / 2);
         mouseClick(cover);
         compare(realPlayback.currentSourceId, "3", "the cover plays");
@@ -3289,6 +3298,8 @@ TestCase {
 
         // And sent away mid drag, the button still down: the carrier lets
         // go of the grab it took, and the button let go after is nobody's.
+        // The list may make its rows again after a drop: rows as they are now.
+        row = trackRow(t, 0);
         dragOnto(row, fresh);
         compare(t.card.carried, true, "carried by the card");
         keyClick(Qt.Key_Escape);
@@ -3296,6 +3307,7 @@ TestCase {
         compare(t.card.carried, false, "the grab given back");
         dropOnto(row, fresh);
         compare(t.card.confirming, false, "the let go asks nothing");
+        cover = findChild(trackRow(t, 2), "rowCell_artwork");
         mouseMove(cover, cover.width / 2, cover.height / 2);
         mouseClick(cover);
         compare(realPlayback.currentSourceId, "3", "the cover plays after a drag sent away");
@@ -3423,7 +3435,7 @@ TestCase {
             rowsY.push(t.list.itemAtIndex(i).mapToItem(t.list, 0, 0).y);
         }
 
-        // Over a playlist row first, for longer than the delay. The row
+        // Over a playlist row first, for longer than gap.hoverDelay. The row
         // must not open the playlist meanwhile (a slow machine passes
         // springLoadDelay while the drag gets there), so it waits longer.
         t.sidebar.springLoadDelay = 60000;
