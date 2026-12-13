@@ -39,6 +39,14 @@ struct ImportTarget
     // (ImportTrackChange::setAnalysis): their rows are checked and
     // rehearsed with an analysis file's name in them.
     bool analysisPlanned = false;
+    // For files that are tracks on another stick (#347, Export Playlist to
+    // Another Stick): what that stick has for the file
+    // (ImportTrackChange::setStickSource). Asked per source file; nullopt
+    // for a file that is not one. Its fields stand over the file's tags,
+    // its analysis file is checked and rehearsed for, and its cover is
+    // read with pictureReader from the picture it names.
+    std::function<std::optional<StickTrackSource>(const std::string &sourceFile)> stickSource;
+    std::function<std::optional<CoverPictures>(const std::string &pictureFile)> pictureReader;
 };
 
 // The playlist the imported tracks go into, by its full path.

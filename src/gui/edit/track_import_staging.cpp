@@ -249,12 +249,19 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                 continue;
             }
         }
-        std::string refusal = ImportTrackChange::rowRefusal(track, target.libraries, audio.fileSizeBytes, target.analysisPlanned);
+        // A track of another stick: that stick's fields over the tags,
+        // and its analysis file instead of an analysis made here.
+        const std::optional<StickTrackSource> fromStick = target.stickSource ? target.stickSource(source) : std::nullopt;
+        if (fromStick) {
+            track = fromStick->fieldsOver(std::move(track));
+        }
+        const bool withAnalysisFile = fromStick ? !fromStick->analysisFile.empty() : target.analysisPlanned;
+        std::string refusal = ImportTrackChange::rowRefusal(track, target.libraries, audio.fileSizeBytes, withAnalysisFile);
         if (!refusal.empty() && track.comment.size() > 250) {
             // The one text that is long in real files (a tracklist, a
             // licence): shortened in the row, whole in the file.
             track.comment = domain::storableText(firstCharacters(track.comment, 250));
-            refusal = ImportTrackChange::rowRefusal(track, target.libraries, audio.fileSizeBytes, target.analysisPlanned);
+            refusal = ImportTrackChange::rowRefusal(track, target.libraries, audio.fileSizeBytes, withAnalysisFile);
         }
         if (!refusal.empty()) {
             leave(refusal);
@@ -268,15 +275,24 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             leave(e.what());
             continue;
         }
+        if (fromStick) {
+            change->setStickSource(*fromStick);
+            // The other stick's picture for it, when it has one.
+            if (!fromStick->artworkFile.empty() && target.pictureReader) {
+                change->setCover([reader = target.pictureReader, picture = fromStick->artworkFile](const std::string &) {
+                    return reader(picture);
+                });
+            }
+        }
 #ifdef SEABASS_HAVE_TAGLIB
         // Asked now, so that the rehearsal counts the artwork row; read
         // and scaled at the save.
-        if (target.coverReader && infrastructure::audio::hasEmbeddedArtwork(source)) {
+        else if (target.coverReader && infrastructure::audio::hasEmbeddedArtwork(source)) {
             change->setCover(target.coverReader);
         }
 #endif
         // Last, so that only a track that is staged takes room in it.
-        if (const std::string full = rehearsal.add(track, audio.fileSizeBytes, change->withCover(), target.analysisPlanned); !full.empty()) {
+        if (const std::string full = rehearsal.add(track, audio.fileSizeBytes, change->withCover(), withAnalysisFile); !full.empty()) {
             leave(full);
             continue;
         }

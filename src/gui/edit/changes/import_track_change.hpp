@@ -18,6 +18,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "domain/beat_grid.hpp"
 #include "domain/imported_track.hpp"
+#include "domain/track.hpp"
 #include "domain/waveform_from_audio.hpp"
 #include "gui/edit/damaged_audio.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -303,6 +304,52 @@ struct RekordboxAnalysisFiles
 RekordboxAnalysisFiles rekordboxAnalysisFilesFor(const ImportAnalysis &analysis, const std::string &audioFile,
                                                  const std::string &stickPath, double durationSeconds);
 
+// A track that comes from another stick rather than from the computer
+// (#347, Export Playlist to Another Stick): what that stick has of it
+// besides the audio file, which ImportTrackChange then carries over in
+// place of an analysis of its own. Read from the other stick only, never
+// written there.
+struct StickTrackSource
+{
+    // The other stick's PIONEER folder; empty where it has no rekordbox
+    // library.
+    std::string pioneerRoot;
+    // The analysis file its rekordbox rows name
+    // ("/PIONEER/USBANLZ/.../ANLZ0000.DAT"); empty where they name none.
+    // Its .DAT, .EXT and .2EX are copied byte for byte: the grid, the
+    // waveforms and rekordbox's cues are in them, and their PPTH names
+    // the file's place on the stick, which the copy keeps.
+    std::string analysisFile;
+    // The other stick's Engine Library folder and the track's row there;
+    // empty and -1 where it has none. The row's analysis (grid, overview,
+    // waveform columns) goes into the new Engine row as kept.
+    std::string engineLibraryDir;
+    std::int64_t engineTrackId = -1;
+    // The cues the new Engine row gets, on rekordbox's timeline: those
+    // of the other stick's Engine row where it has one (loops included),
+    // else those of its rekordbox rows.
+    std::vector<domain::CuePoint> cues;
+    // The fields the other stick's libraries hold, over what the file's
+    // tags say (its rows may have been edited since it was tagged).
+    // Empty text and a tempo of 0: not known there, the tag's stays.
+    std::string title;
+    std::string artist;
+    std::string album;
+    std::string comment;
+    std::string key;
+    double bpm = 0.0;
+    // The other stick's cover picture file; empty for none.
+    std::string artworkFile;
+
+    // `track` with the fields above put over its own.
+    domain::ImportedTrack fieldsOver(domain::ImportedTrack track) const;
+};
+
+// Whether the analysis file `datBytes` (a .DAT) is of the audio file at
+// `stickPath` ("/Contents/..."): its PPTH spells that place. A copy of it
+// under another place would have the players look for another file.
+bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath);
+
 class ImportTrackChange : public PendingChange
 {
 public:
@@ -374,6 +421,19 @@ public:
     const std::string &notAnalysed() const { return m_notAnalysed; }
     const std::shared_ptr<const ImportAnalysis> &analysis() const { return m_analysis; }
 
+    // The file is a track on another stick (StickTrackSource): apply()
+    // copies that stick's analysis files into a free folder under
+    // /PIONEER/USBANLZ/ and names them in both rekordbox rows (OneLibrary's
+    // cue table filled from them), gives the Engine row that stick's cues
+    // and its Engine analysis (or, where it has no Engine row, the grid
+    // and waveforms of its analysis files), and writes no ledger entry:
+    // the analysis is not one Seabass made here. Not with setAnalysis().
+    // A .DAT whose PPTH names another place than track().stickPath fails
+    // the change before anything is written. Nothing is written to the
+    // other stick.
+    void setStickSource(StickTrackSource source);
+    const std::optional<StickTrackSource> &stickSource() const { return m_stickSource; }
+
     // Why the libraries named would refuse a row for `track`, a file of
     // `fileSizeBytes`, for what it is; empty when none would. What
     // apply() asks before it copies, for a caller that plans: a file
@@ -429,6 +489,7 @@ private:
     int m_itemCountHint = 1;
     CoverReader m_coverReader;
     std::shared_ptr<const ImportAnalysis> m_analysis;
+    std::optional<StickTrackSource> m_stickSource;
     std::string m_notAnalysed;
     std::uint32_t m_deviceLibraryId = 0;
     std::int64_t m_oneLibraryId = -1;

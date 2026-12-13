@@ -41,6 +41,8 @@
 #endif
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
+#include "infrastructure/local/rekordbox_analysis_source.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -535,6 +537,69 @@ void ImportTrackChange::setAnalysis(std::shared_ptr<const ImportAnalysis> analys
     }
 }
 
+void ImportTrackChange::setStickSource(StickTrackSource source)
+{
+    m_stickSource = std::move(source);
+}
+
+domain::ImportedTrack StickTrackSource::fieldsOver(domain::ImportedTrack track) const
+{
+    if (!title.empty()) {
+        track.title = domain::storableText(title);
+    }
+    if (!artist.empty()) {
+        track.artist = domain::storableText(artist);
+    }
+    if (!album.empty()) {
+        track.album = domain::storableText(album);
+    }
+    if (!comment.empty()) {
+        track.comment = domain::storableText(comment);
+    }
+    if (!key.empty()) {
+        track.key = key;
+    }
+    if (bpm > 0.0 && bpm < 1000.0) {
+        track.bpm = bpm;
+    }
+    return track;
+}
+
+bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
+{
+    // PPTH holds the path as UTF-16 big-endian. The place is looked for
+    // as those bytes followed by the string's terminating zero, so a path
+    // that is only the start of the one written does not pass.
+    if (stickPath.empty()) {
+        return false;
+    }
+    const QString path = QString::fromStdString(stickPath);
+    std::string wanted;
+    wanted.reserve(static_cast<size_t>(path.size() + 1) * 2);
+    for (const QChar c : path) {
+        wanted += static_cast<char>(c.unicode() >> 8);
+        wanted += static_cast<char>(c.unicode() & 0xFF);
+    }
+    wanted += std::string(2, '\0');
+    // The section: its tag, the header's length, the section's, the
+    // path's (its bytes and the NUL's), then the path.
+    const size_t at = datBytes.find("PPTH");
+    const auto u32 = [&](size_t offset) {
+        std::uint32_t value = 0;
+        for (size_t i = 0; i < 4; ++i) {
+            value = (value << 8) | static_cast<unsigned char>(datBytes[offset + i]);
+        }
+        return value;
+    };
+    if (at == std::string::npos || datBytes.size() < at + 16) {
+        return false;
+    }
+    const std::uint32_t header = u32(at + 4);
+    const std::uint32_t length = u32(at + 12);
+    return length == wanted.size() && header >= 16 && datBytes.size() >= at + header + length
+           && datBytes.compare(at + header, length, wanted) == 0;
+}
+
 std::string ImportTrackChange::ledgerStickRoot() const
 {
     return infrastructure::paths::normalStickRootForCatalogPath(
@@ -695,9 +760,45 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 .arg(m_libraries.join(QStringLiteral(", "))));
     }
 
+    // A track from another stick: its analysis files there, read now
+    // (read only; nothing is written to that stick). The files name the
+    // track's place, which is the place it gets here, so they are copied
+    // as they are; files naming another place are not this track's.
+    std::optional<infrastructure::local::BackedUpAnalysis> stickAnlz;
+    if (m_stickSource && !m_stickSource->analysisFile.empty()) {
+        std::string error;
+        std::vector<std::string> leftOut;
+        stickAnlz = infrastructure::local::readAnlzAnalysisForBackup(
+            pathFromUtf8(m_stickSource->pioneerRoot), infrastructure::local::AnalysisLibraryRekordbox,
+            m_stickSource->analysisFile, sourceSize, &error, true, &leftOut);
+        if (!error.empty()) {
+            return ChangeOutcome::failure(
+                QStringLiteral("The analysis file of %1 on the other stick cannot be read (%2). Nothing was imported.")
+                    .arg(QString::fromStdString(track.stickPath), QString::fromStdString(error)));
+        }
+        for (const std::string &file : leftOut) {
+            ctx.log().record(std::string(Label) + ": " + track.stickPath + ": " + file
+                             + " on the other stick cannot be read; copied without it");
+        }
+        if (!stickAnlz || !stickAnlz->anlzFiles.contains("DAT")) {
+            ctx.log().record(std::string(Label) + ": " + track.stickPath
+                             + ": the other stick names an analysis file it does not have; copied without one");
+            stickAnlz.reset();
+        } else {
+            for (const auto &[extension, bytes] : stickAnlz->anlzFiles) {
+                if (!anlzNamesPlace(bytes, track.stickPath)) {
+                    return ChangeOutcome::failure(
+                        QStringLiteral("The analysis file %1 on the other stick is not the one of %2. Nothing was "
+                                       "imported.")
+                            .arg(QString::fromStdString(extension), QString::fromStdString(track.stickPath)));
+                }
+            }
+        }
+    }
+
     infrastructure::rekordbox::PdbRowWriter::NewTrack pdbRow = deviceLibraryRow(track, sourceSize);
     infrastructure::onelibrary::OneLibraryCueWriter::NewTrack oneRow = oneLibraryRow(track, destination, sourceSize);
-    if (const std::string refusal = rowRefusal(track, m_libraries, sourceSize, static_cast<bool>(analysis));
+    if (const std::string refusal = rowRefusal(track, m_libraries, sourceSize, analysis || stickAnlz);
         !refusal.empty()) {
         return ChangeOutcome::failure(QString::fromStdString(refusal + ". Nothing was imported."));
     }
@@ -776,7 +877,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
     }
     std::string analysisFile;  // "/PIONEER/USBANLZ/.../ANLZ0000.DAT"
-    if (anlz && (toDeviceLibrary || toOneLibrary)) {
+    if ((anlz || stickAnlz) && (toDeviceLibrary || toOneLibrary)) {
         auto &inUse = ctx.sharedForWholeSave<AnalysisFoldersInUse>(
             "track-import:anlz:" + application::normalizedPathKey(pioneer),
             [&]() { return std::make_unique<AnalysisFoldersInUse>(pioneer); });
@@ -890,10 +991,16 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
 
         if (!analysisFile.empty()) {
             // The three analysis files, before a row that names them is
-            // in a library.
+            // in a library: built from the analysis, or the other stick's.
             const std::string stem = analysisFile.substr(0, analysisFile.size() - 3);
-            const std::pair<const char *, const std::string *> files[] = {
-                {"DAT", &anlz->dat}, {"EXT", &anlz->ext}, {"2EX", &anlz->twoEx}};
+            std::vector<std::pair<std::string, const std::string *>> files;
+            if (stickAnlz) {
+                for (const auto &[extension, bytes] : stickAnlz->anlzFiles) {
+                    files.emplace_back(extension, &bytes);
+                }
+            } else {
+                files = {{"DAT", &anlz->dat}, {"EXT", &anlz->ext}, {"2EX", &anlz->twoEx}};
+            }
             for (const auto &[extension, bytes] : files) {
                 const fs::path file = pictureFile(stem + extension);
                 const std::string path = pathToUtf8(file);
@@ -925,6 +1032,13 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 }
             }
             m_oneLibraryId = writer.addTrack(oneRow);
+            // The cue table, from the analysis file copied: what the
+            // other stick's cues are, read as the player reads them.
+            if (stickAnlz && !analysisFile.empty()) {
+                if (const auto cues = writer.analysisFileCuesOf(m_oneLibraryId); cues && !cues->empty()) {
+                    writer.writeCuesForContents({m_oneLibraryId}, *cues);
+                }
+            }
         }
         if (toEngine) {
             FormatWriteSession &session =
@@ -940,6 +1054,11 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             row.source.comment = track.comment;
             row.source.fileSizeBytes = copied.bytes;
             row.source.filePath = destination;
+            if (m_stickSource) {
+                // On rekordbox's timeline; the row's own shift is taken
+                // off where Engine's cues are written.
+                row.source.cues = m_stickSource->cues;
+            }
             domain::TrackTags tags;
             tags.album = track.album;
             tags.genre = track.genre;
@@ -971,7 +1090,51 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 return ChangeOutcome::failure(
                     QStringLiteral("Engine has %1 rows for %2 after adding one.").arg(rows.size()).arg(subject()));
             }
-            if (anlz) {
+            using PutBack = infrastructure::engine::LibdjinteropEngineCueWriter::BackedUpAnalysisPutBack::Outcome;
+            if (m_stickSource && m_stickSource->engineTrackId >= 0) {
+                // The other stick's Engine analysis, as it is stored
+                // there: grid, overview and the row's analysis columns.
+                std::string readError;
+                const auto kept = infrastructure::local::readEngineAnalysisForBackup(
+                    pathFromUtf8(m_stickSource->engineLibraryDir), m_stickSource->engineTrackId, sourceSize, &readError);
+                if (!readError.empty()) {
+                    return ChangeOutcome::failure(
+                        QStringLiteral("The Engine analysis of %1 on the other stick cannot be read (%2).")
+                            .arg(subject(), QString::fromStdString(readError)));
+                }
+                if (kept && kept->engineColumns) {
+                    const auto put = engineAnalysisWriterFor(ctx, session, m_stickRoot.toStdString())
+                                         .putBackAnalysis(std::to_string(m_engineId), *kept->engineColumns);
+                    if (put.outcome == PutBack::Refused || put.outcome == PutBack::UnsupportedSchema) {
+                        return ChangeOutcome::failure(
+                            QStringLiteral("Engine's new row for %1 could not take the other stick's analysis: %2")
+                                .arg(subject(), QString::fromStdString(put.reason)));
+                    }
+                    m_engineAnalysed = true;
+                }
+            } else if (m_stickSource && stickAnlz) {
+                // No Engine row there: the grid and overview from its
+                // rekordbox analysis, as Create Engine Library takes them.
+                application::BeatGridCopyItem item;
+                item.key = m_stickSource->key;
+                item.bpm = m_stickSource->bpm;
+                const application::RekordboxAnalysis forEngine = infrastructure::local::rekordboxAnalysisAt(
+                    m_stickSource->pioneerRoot, m_stickSource->analysisFile, item);
+                application::AnalysisImportOptions options;
+                options.fileSampleRateHz = static_cast<double>(track.sampleRateHz);
+                options.fileIsMp3 = isMp3;
+#ifdef SEABASS_HAVE_TAGLIB
+                if (const auto exact = infrastructure::audio::readExactSampleCount(destination)) {
+                    options.fileSampleCount = exact->samples;
+                }
+#endif
+                options.fileCountRequired = !isMp3;
+                options.grids = !forEngine.beats.empty();
+                const application::AnalysisImportResult written =
+                    engineAnalysisWriterFor(ctx, session, m_stickRoot.toStdString())
+                        .importAnalysis(std::to_string(m_engineId), forEngine, options);
+                m_engineAnalysed = written.completedRow;
+            } else if (anlz) {
                 // Grid and overview into the new row, as a copy of
                 // rekordbox's analysis writes them: the writer moves the
                 // grid onto Engine's timeline again and marks the row
@@ -1040,6 +1203,12 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             noteWithoutGrid(ctx, id(), true);
         } else if (m_analysis && !analysis) {
             noteWithoutGrid(ctx, id(), false);
+        }
+        if (m_stickSource) {
+            ctx.log().record(std::string(Label) + ": " + track.stickPath + " came from another stick, with "
+                             + (stickAnlz ? std::to_string(stickAnlz->anlzFiles.size()) + " analysis file(s)"
+                                          : std::string("no analysis files"))
+                             + (m_stickSource->engineTrackId >= 0 ? " and its Engine analysis" : ""));
         }
         ctx.log().record(std::string(Label) + ": imported \"" + track.title + "\" from " + pathToUtf8(pathFromUtf8(source).filename()) + " to "
                          + track.stickPath + " (" + std::to_string(copied.bytes) + " bytes): DeviceLibrary id "
