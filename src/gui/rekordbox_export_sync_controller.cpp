@@ -1644,7 +1644,9 @@ void RekordboxExportSyncController::stageSelected()
                 }
                 addList.push_back(std::move(add));
             }
-            const std::vector<std::string> titles = engineTitles[playlist];
+            const auto titlesIt = engineTitles.find(playlist);
+            const std::vector<std::string> titles = titlesIt != engineTitles.end() ? titlesIt->second
+                                                                                  : std::vector<std::string>{};
             planned.push_back({group, true,
                                [enginePath, playlist, addList, removeList,
                                 titles](int hint) -> std::unique_ptr<PendingChange> {

@@ -439,9 +439,19 @@ private:
     }
 
     // Engine's own titles of its playlist at `path`, from its read; empty
-    // when it has none there or its titles do not spell the path.
+    // when it has none there or its titles do not spell the path. A
+    // playlist that holds tracks and has children reads as a folder, so it
+    // gets none and the writer falls back to the path. Also empty when a
+    // rename of this sync lands on `path` or above it: after it Engine may
+    // hold a twin spelling the same path, and titles would pick the wrong
+    // one where the path alone is refused as ambiguous.
     std::vector<std::string> engineTitlesAt(const std::string &path) const
     {
+        for (const auto &rename : out.playlistsToRename) {
+            if (path == rename.toPath || isInside(path, rename.toPath)) {
+                return {};
+            }
+        }
         for (const auto &playlist : in.enginePlaylists) {
             if (playlist.path == path && !playlist.folder && !playlist.titles.empty()
                 && joined(playlist.titles, playlist.titles.size()) == path) {

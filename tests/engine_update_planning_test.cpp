@@ -619,6 +619,75 @@ int main()
         std::cout << "membership edit carries Engine's titles OK\n";
     }
 
+    // #324: no titles for a playlist rekordbox made in this sync (Engine has
+    // nothing at its path), so the edit is written by path.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"P", 0}})};
+        w.rekordboxPlaylists = {{"P", false, 1}};
+        w.enginePlaylists = {EnginePlaylistInfo{"P", false, 1, {"P"}}};
+        w.importKey = {{"e1", 14204}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"P", 0}, {"N/M", 0}})};
+        w.rekordboxPlaylists = {{"P", false, 1}, {"N/M", false, 2}};
+        const auto p = plan(w, base);
+        assert(!p.playlistsToCreate.empty());
+        for (const auto &edit : p.membership) {
+            assert(edit.engineTitles.empty());
+        }
+        std::cout << "created playlist: no Engine titles OK\n";
+    }
+
+    // #324: no titles for a playlist renamed in this sync, nor for one
+    // moved by a parent's rename.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"Old", 0}, {"F/X", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"Old", 0}, {"F/X", 0}})};
+        w.rekordboxPlaylists = {{"Old", false, 1}, {"F", true, 2}, {"F/X", false, 3}};
+        w.enginePlaylists = {EnginePlaylistInfo{"Old", false, 1, {"Old"}}, EnginePlaylistInfo{"F", true, 1, {"F"}},
+                             EnginePlaylistInfo{"F/X", false, 1, {"F", "X"}}};
+        w.importKey = {{"e1", 14204}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"New", 0}, {"G/X", 0}}), rb("2", "Music/B.mp3", {{"New", 0}, {"G/X", 0}})};
+        w.rekordboxPlaylists = {{"New", false, 1}, {"G", true, 2}, {"G/X", false, 3}};
+        w.engine.push_back(en("e2", "Music/B.mp3"));
+        w.importKey["e2"] = 14204;
+        const auto p = plan(w, base);
+        assert(p.playlistsToRename.size() == 2);
+        assert(!p.membership.empty());
+        for (const auto &edit : p.membership) {
+            assert(edit.engineTitles.empty());
+        }
+        std::cout << "renamed or moved playlist: no Engine titles OK\n";
+    }
+
+    // #324: rekordbox renames folder X to A, so its B spells "A/B", which
+    // Engine's unrelated top-level "A/B" already spells. After the rename
+    // Engine holds two at that path: no titles, so the writer refuses on
+    // the path instead of writing to the wrong one.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"X/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"X/B", 0}, {"A/B", 0}})};
+        w.rekordboxPlaylists = {{"X", true, 1}, {"X/B", false, 2, 1}};
+        w.enginePlaylists = {EnginePlaylistInfo{"X", true, 1, {"X"}}, EnginePlaylistInfo{"X/B", false, 1, {"X", "B"}},
+                             EnginePlaylistInfo{"A/B", false, 1, {"A/B"}}};
+        w.importKey = {{"e1", 14204}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}}), rb("2", "Music/B.mp3", {{"A/B", 0}})};
+        w.rekordboxPlaylists = {{"A", true, 1}, {"A/B", false, 2, 1}};
+        w.engine.push_back(en("e2", "Music/B.mp3"));
+        w.importKey["e2"] = 14204;
+        const auto p = plan(w, base);
+        assert(!p.playlistsToRename.empty());
+        for (const auto &edit : p.membership) {
+            assert(edit.engineTitles.empty());
+        }
+        std::cout << "rename onto a twin's path: no Engine titles OK\n";
+    }
+
     // B equals E, rekordbox added a track: add, checked.
     {
         World w;
