@@ -15,6 +15,9 @@ SeabassDialog {
     property string saveText: "Save Changes"
     property string discardText: "Discard Changes"
     property int pendingCount: 0
+    // False where a Save would do nothing: the dialog then offers Stay
+    // beside Discard instead.
+    property bool saveOffered: true
 
     // A count with its noun in English, singular or plural.
     function plural(n, one, many) {
@@ -35,9 +38,17 @@ SeabassDialog {
     footer: DialogButtonBox {
         Button {
             objectName: "saveButton"
+            visible: dialog.saveOffered
             text: dialog.saveText
             highlighted: true
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+        }
+        Button {
+            objectName: "stayButton"
+            visible: !dialog.saveOffered
+            text: "Stay"
+            highlighted: true
+            DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }
         Button {
             objectName: "discardButton"

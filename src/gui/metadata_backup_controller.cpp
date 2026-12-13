@@ -561,19 +561,21 @@ int MetadataBackupController::pendingCount() const
     int count = stagedAddCount() + stagedForDeletionCount() + analysisTracksToKeep();
     if (m_analysesStaged && stagedAddCount() > 0) {
         // A track staged and also with an analysis to keep is one change.
-        std::set<std::string> analysed;
-        std::set<std::size_t> at(m_analysesAt.begin(), m_analysesAt.end());
-        at.insert(m_cueOriginsAt.begin(), m_cueOriginsAt.end());
-        for (const std::size_t one : at) {
-            if (one < m_stickTracks.size() && inPickedPlaylist(m_stickTracks[one])) {
-                analysed.insert(backupTrackKey(m_stickTracks[one]));
-            }
-        }
-        for (const domain::Track &staged : m_proposalModel.stagedTracks()) {
-            count -= analysed.count(backupTrackKey(staged)) > 0 ? 1 : 0;
-        }
+        count -= m_proposalModel.stagedAmong(m_analysisKeys);
     }
     return count;
+}
+
+void MetadataBackupController::rememberAnalysisKeys()
+{
+    m_analysisKeys.clear();
+    for (const auto *list : {&m_analysesAt, &m_cueOriginsAt}) {
+        for (const std::size_t at : *list) {
+            if (at < m_stickTracks.size()) {
+                m_analysisKeys.insert(backupTrackKey(m_stickTracks[at]));
+            }
+        }
+    }
 }
 
 bool MetadataBackupController::inPickedPlaylist(const domain::Track &track) const
@@ -782,6 +784,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     m_cueOriginsToKeep = 0;
     m_analysesAt.clear();
     m_cueOriginsAt.clear();
+    m_analysisKeys.clear();
     m_analysesStaged = false;
     emit sourceChanged();
     emit filterChanged();
@@ -847,6 +850,7 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     m_cueOriginsToKeep = 0;
     m_analysesAt.clear();
     m_cueOriginsAt.clear();
+    m_analysisKeys.clear();
     m_analysesStaged = false;
     emit sourceChanged();
     emit filterChanged();
@@ -910,6 +914,7 @@ void MetadataBackupController::setDetailedWaveforms(bool on)
                 m_cueOriginsToKeep = count.cueOriginsKept;
                 m_analysesAt = count.analysesAt;
                 m_cueOriginsAt = count.cueOriginsAt;
+                rememberAnalysisKeys();
                 m_analysesStaged = !unstaged && m_analysesToKeep + m_cueOriginsToKeep > 0;
                 emit selectionChanged();
             },
@@ -940,6 +945,7 @@ void MetadataBackupController::endScanWithoutAPlan(const QString &errorMessage)
 {
     setCurrentPhase({});
     m_stickTracks.clear();
+    m_keptStaging.clear();
     if (!errorMessage.isEmpty()) {
         setErrorMessage(errorMessage);
     }
@@ -981,6 +987,7 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_cueOriginsToKeep = result.cueOriginsToKeep;
     m_analysesAt = std::move(result.analysesAt);
     m_cueOriginsAt = std::move(result.cueOriginsAt);
+    rememberAnalysisKeys();
     m_analysesStaged = m_analysesToKeep + m_cueOriginsToKeep > 0;
     m_backsUpAnalyses = result.backsUpAnalyses;
     m_detailedWaveformBytes = result.detailedWaveformBytes;
@@ -1046,7 +1053,9 @@ void MetadataBackupController::clearDeletionStaging()
 void MetadataBackupController::clearAllStaging()
 {
     m_browseModel.clearDeletionStaging();
-    m_proposalModel.unstageAll();
+    // Everything, the rows outside the picked playlist too: this is Clear
+    // and Discard, not the toolbar's Unstage all.
+    m_proposalModel.unstageEverything();
     m_analysesStaged = false;
     emit selectionChanged();
 }

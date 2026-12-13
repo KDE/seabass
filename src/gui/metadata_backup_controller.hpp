@@ -245,6 +245,7 @@ class MetadataBackupController : public QObject
     Q_PROPERTY(bool hasScanned READ hasScanned NOTIFY analysisChanged)
     Q_PROPERTY(int proposalCount READ proposalCount NOTIFY analysisChanged)
     Q_PROPERTY(int visibleProposalCount READ visibleProposalCount NOTIFY analysisChanged)
+    Q_PROPERTY(int stagedOutsideCount READ stagedOutsideCount NOTIFY selectionChanged)
     Q_PROPERTY(int scopedProposalCount READ scopedProposalCount NOTIFY selectionChanged)
     Q_PROPERTY(int stagedAddCount READ stagedAddCount NOTIFY selectionChanged)
     Q_PROPERTY(bool allProposalsStaged READ allProposalsStaged NOTIFY selectionChanged)
@@ -334,6 +335,8 @@ public:
     int stagedAddCount() const { return m_proposalModel.stagedCount(); }
     // Whatever the picked playlist: for the guards that would drop staging.
     int stagedAddCountAll() const { return m_proposalModel.stagedCountAll(); }
+    // Staged, but outside the picked playlist: not part of a Save.
+    int stagedOutsideCount() const { return stagedAddCountAll() - stagedAddCount(); }
     bool allProposalsStaged() const
     {
         return m_proposalModel.scopedCount() > 0 && m_proposalModel.stagedCount() == m_proposalModel.scopedCount();
@@ -542,6 +545,9 @@ private:
     // Staged rows a Save left alone (outside the picked playlist), staged
     // again in the plan the refresh after it brings.
     std::set<std::string> m_keptStaging;
+    // The tracks with an analysis or cue origins to keep, by backupTrackKey().
+    std::set<std::string> m_analysisKeys;
+    void rememberAnalysisKeys();
     std::vector<std::size_t> m_analysesAt;
     std::vector<std::size_t> m_cueOriginsAt;
     bool m_analysesStaged = false;

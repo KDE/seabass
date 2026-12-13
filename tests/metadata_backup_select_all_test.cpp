@@ -65,7 +65,6 @@ int main(int argc, char **argv)
            && "the whole stick counts it again");
     std::cout << "case (staging outside the playlist is kept, not counted or saved) OK\n";
 
-
     model.unstageAll();
     model.setFilter(QString(), QString());
     model.stageAll();
@@ -81,6 +80,12 @@ int main(int argc, char **argv)
     model.unstageAll();
     assert(model.stagedCount() == 0 && model.stagedCountAll() == 1 && model.isStaged(2)
            && "only the playlist's rows are cleared");
+    {
+        auto copy = model.stagedKeys();
+        model.unstageEverything();
+        assert(model.stagedCountAll() == 0 && "Clear takes the hidden rows too");
+        model.restage(copy);
+    }
     const auto keys = model.stagedKeys();
     assert(keys.size() == 1);
     model.setProposals({proposal("Closer", {"Peak"}), proposal("Aria", {"Warmup"})});

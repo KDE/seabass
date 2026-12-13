@@ -12,15 +12,19 @@
 #include <string>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "domain/metadata_backup_plan.hpp"
 
 namespace seabass::gui
 {
 
-// What names a track across two reads of the same stick.
+// What names a track across two reads of the same stick: its file, by the
+// key the catalogs are collapsed on, so a reshuffled catalog or other row
+// ids do not change it. A track with no file is named by its row.
 inline std::string backupTrackKey(const domain::Track &track)
 {
-    return track.filePath + '\n' + track.format + '\n' + track.sourceId;
+    return track.filePath.empty() ? "row:" + track.format + '\n' + track.sourceId
+                                  : application::normalizedPathKey(track.filePath);
 }
 
 // What one planned backup run would change on the stick in front of you,
@@ -92,6 +96,12 @@ public:
     // would throw staging away ask, since a row outside the playlist is
     // still a choice the person made.
     int stagedCountAll() const;
+    // Unstages every proposal, the playlist's or not: what Clear and a
+    // discard mean.
+    void unstageEverything();
+    // How many of the staged proposals in the picked playlist are named in
+    // `keys` (backupTrackKey()).
+    int stagedAmong(const std::set<std::string> &keys) const;
     // The identity of every staged proposal, and staging them again by it
     // in a new plan (the same track, whatever its place in the list).
     std::set<std::string> stagedKeys() const;

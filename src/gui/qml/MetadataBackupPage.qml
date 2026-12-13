@@ -430,6 +430,18 @@ Page {
         leaveFn();
     }
 
+    // The rows staged outside the picked playlist, which a Save leaves
+    // alone and leaving or changing source drops.
+    function outsideLine(verb) {
+        const n = controller.stagedOutsideCount;
+        if (n === 0) {
+            return "";
+        }
+        return n + (n === 1 ? " track" : " tracks") + " staged outside \u201c" + controller.selectedPlaylist
+            + "\u201d " + (n === 1 ? "is" : "are") + " not part of this Save; " + verb + " drops "
+            + (n === 1 ? "it." : "them.");
+    }
+
     function runPendingLeave() {
         var fn = root.pendingLeave;
         root.pendingLeave = null;
@@ -1208,11 +1220,19 @@ Page {
         message: "You have staged changes to your metadata backup. Save them before leaving?"
         // The stock line says "not on the stick yet", which is the one
         // thing that is never true here.
-        detailText: controller.pendingCount > 0
+        detailText: (controller.pendingCount > 0
             ? root.plural(controller.pendingCount, "change is staged and not in the backup yet.",
-                          "changes are staged and not in the backup yet.") : ""
+                          "changes are staged and not in the backup yet.") : "")
+            + (controller.pendingCount > 0 && controller.stagedOutsideCount > 0 ? " " : "")
+            + root.outsideLine("leaving")
         saveText: root.saveVerb
+        // Nothing for a Save to do: only the rows outside the playlist are
+        // staged, so the way out is to discard them or stay.
+        saveOffered: controller.pendingCount > 0
         onSaveRequested: {
+            if (controller.pendingCount === 0) {
+                return;
+            }
             // Not followed by runPendingLeave(): onSaveCompleted does
             // that, once there is actually something to leave behind.
             root.leaveAfterSave = true;
@@ -1234,9 +1254,12 @@ Page {
         severity: SeabassDialog.Warning
         title: "Change source"
         headline: "Discard what you have staged?"
-        detailText: root.plural(controller.pendingCount, "change is staged against ", "changes are staged against ")
-            + (controller.browsingStore ? "the backup" : controller.sourceStickLabel)
-            + ". Changing source discards them, because what they were decided against is about to be "
+        detailText: (controller.pendingCount > 0
+                ? root.plural(controller.pendingCount, "change is staged against ", "changes are staged against ")
+                    + (controller.browsingStore ? "the backup" : controller.sourceStickLabel) + ". "
+                : "")
+            + (controller.stagedOutsideCount > 0 ? root.outsideLine("changing source") + " " : "")
+            + "Changing source discards what is staged, because what it was decided against is about to be "
             + "read again. Nothing has been written, so nothing is lost but the ticking."
         acceptText: "Discard and change"
         rejectText: "Stay here"

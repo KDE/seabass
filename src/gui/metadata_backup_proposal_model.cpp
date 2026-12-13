@@ -309,6 +309,28 @@ void BackupProposalListModel::unstageAll()
     }
 }
 
+void BackupProposalListModel::unstageEverything()
+{
+    if (m_proposals.empty()) {
+        return;
+    }
+    m_staged.assign(m_proposals.size(), false);
+    if (!m_visible.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1), {StagedRole});
+    }
+}
+
+int BackupProposalListModel::stagedAmong(const std::set<std::string> &keys) const
+{
+    int count = 0;
+    for (std::size_t i = 0; i < m_proposals.size(); ++i) {
+        if (m_staged[i] && inPlaylist(m_proposals[i]) && keys.count(backupTrackKey(m_proposals[i].stickTrack)) > 0) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 int BackupProposalListModel::stagedCountAll() const
 {
     return static_cast<int>(std::count(m_staged.begin(), m_staged.end(), true));

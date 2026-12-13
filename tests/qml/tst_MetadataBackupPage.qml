@@ -357,6 +357,24 @@ TestCase {
         verify(!page.leaveAfterSave, "and must forget the pending leave");
     }
 
+    function test_theLeaveDialogWithNothingToSaveOffersNoSave() {
+        // Only rows outside the picked playlist staged: a Save would do
+        // nothing, so the dialog offers Discard and Stay, and asking to
+        // save must not leave the page waiting to leave after the next
+        // ordinary Save.
+        var page = make();
+        var dialog = findChild(page, "unsavedDialog");
+        verify(dialog, "the unsaved-changes dialog must exist");
+        compare(page.leaveAfterSave, false);
+        dialog.open();
+        verify(!findChild(dialog, "saveButton").visible, "no Save where there is nothing to save");
+        verify(findChild(dialog, "stayButton").visible, "Stay is there");
+        verify(findChild(dialog, "discardButton").visible, "and Discard");
+        dialog.saveRequested();
+        compare(page.leaveAfterSave, false, "a Save asked of an empty Save sets nothing to leave after");
+        dialog.close();
+    }
+
     function test_aCancelledScanSaysSoRatherThanLookingHung() {
         // Without this the page sat on "Reading X..." with an empty
         // list, no busy indicator and the empty-state label suppressed,

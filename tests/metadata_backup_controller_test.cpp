@@ -557,7 +557,15 @@ int main(int argc, char **argv)
                                                   QStringLiteral("OTHER"))
                               && !controller.browseStore(),
                           "6d: another stick or the store is not taken over staging outside the playlist");
+                    // Clear is everything, the hidden rows too.
+                    controller.clearAllStaging();
+                    check(controller.stagedAddCountAll() == 0 && !controller.dirty(),
+                          "6d: Clear takes the rows outside the playlist as well");
+                    controller.setPlaylist(QString());
                     controller.stageAllForAdd();
+                    controller.setPlaylist(QString::fromStdString(picked));
+                    check(controller.stagedOutsideCount() == total - inPicked && controller.pendingCount() == inPicked,
+                          "6d: the rows outside are told apart from the Save's");
                     run.save();
                     // What the rescan still proposes: some copies of a saved recording
                     // outside the playlist are folded into it now, so not all of them.
