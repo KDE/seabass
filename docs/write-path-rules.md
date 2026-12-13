@@ -195,3 +195,13 @@ was holding shut.
 - An out-parameter or return value that carries a safety answer is
   **required**, never defaulted. If a caller may legitimately not care,
   that is a different function.
+- A write finds what it writes **by identity, not by a spelled name**.
+  Engine DJ titles may contain `/`, so a top-level playlist `A/B` and a
+  playlist `B` in folder `A` both spell the path `A/B` (#324). Writers
+  resolve the playlist's id once, from the titles when the caller has
+  them, and write by that id. A path that names more than one playlist,
+  with nothing to tell them apart, is refused before anything is
+  written, and the message says to rename one of them. A plan computed
+  from one playlist's members is applied only to that playlist: the
+  save checks it found the id the scan planned from, and when the scan
+  could not tell the twins apart it refuses rather than act on both.
