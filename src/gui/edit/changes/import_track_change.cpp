@@ -567,20 +567,15 @@ domain::ImportedTrack StickTrackSource::fieldsOver(domain::ImportedTrack track) 
 
 bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
 {
-    // PPTH holds the path as UTF-16 big-endian. The place is looked for
-    // as those bytes followed by the string's terminating zero, so a path
-    // that is only the start of the one written does not pass.
+    // PPTH holds the path as UTF-16 big-endian, ended by a zero; a file
+    // may carry more zeros after it, which are padding, not part of the
+    // name. The name is compared whole and case for case, both sides in
+    // Unicode's composed form (NFC): a stick made on a Mac may spell an
+    // accented letter decomposed in one place and composed in the other.
+    // A path that is only the start of the one written does not pass.
     if (stickPath.empty()) {
         return false;
     }
-    const QString path = QString::fromStdString(stickPath);
-    std::string wanted;
-    wanted.reserve(static_cast<size_t>(path.size() + 1) * 2);
-    for (const QChar c : path) {
-        wanted += static_cast<char>(c.unicode() >> 8);
-        wanted += static_cast<char>(c.unicode() & 0xFF);
-    }
-    wanted += std::string(2, '\0');
     // The section: its tag, the header's length, the section's, the
     // path's (its bytes and the NUL's), then the path.
     const size_t at = datBytes.find("PPTH");
@@ -596,8 +591,29 @@ bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
     }
     const std::uint32_t header = u32(at + 4);
     const std::uint32_t length = u32(at + 12);
-    return length == wanted.size() && header >= 16 && datBytes.size() >= at + header + length
-           && datBytes.compare(at + header, length, wanted) == 0;
+    if (header < 16 || length < 2 || length % 2 != 0 || datBytes.size() - at - header < length) {
+        return false;
+    }
+    std::u16string units;
+    units.reserve(length / 2);
+    for (size_t i = 0; i < length; i += 2) {
+        const auto high = static_cast<unsigned char>(datBytes[at + header + i]);
+        const auto low = static_cast<unsigned char>(datBytes[at + header + i + 1]);
+        units += static_cast<char16_t>((high << 8) | low);
+    }
+    // At least the terminating zero, then only zeros after the name.
+    if (units.back() != u'\0') {
+        return false;
+    }
+    while (!units.empty() && units.back() == u'\0') {
+        units.pop_back();
+    }
+    if (units.empty() || units.find(u'\0') != std::u16string::npos) {
+        return false;
+    }
+    const QString written = QString::fromUtf16(units.data(), static_cast<qsizetype>(units.size()));
+    const QString wanted = QString::fromStdString(stickPath);
+    return written.normalized(QString::NormalizationForm_C) == wanted.normalized(QString::NormalizationForm_C);
 }
 
 std::string ImportTrackChange::ledgerStickRoot() const

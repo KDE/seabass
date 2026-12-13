@@ -346,8 +346,10 @@ struct StickTrackSource
 };
 
 // Whether the analysis file `datBytes` (a .DAT) is of the audio file at
-// `stickPath` ("/Contents/..."): its PPTH spells that place. A copy of it
-// under another place would have the players look for another file.
+// `stickPath` ("/Contents/..."): its PPTH spells that place, zeros after
+// the name taken for padding, case for case, both in Unicode's composed
+// form (NFC). A copy of it under another place would have the players
+// look for another file.
 bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath);
 
 class ImportTrackChange : public PendingChange

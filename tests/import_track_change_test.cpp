@@ -19,7 +19,9 @@
 // 7. what an interrupted import left in the folder an import copies into
 //    is swept;
 // 8 and 9. a save that fails in the middle (a full stick) leaves the
-//    stick as it was, byte for byte.
+//    stick as it was, byte for byte;
+// 10. an analysis file names a track's place when its PPTH spells it,
+//    padded with zeros or decomposed, and not when it spells another.
 
 #include <cassert>
 #include <filesystem>
@@ -150,6 +152,31 @@ Counts countsOf(const testing::EngineChangeStick &stick)
 }
 
 const QStringList AllThree{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+
+// A .DAT's bytes as far as anlzNamesPlace reads them: a file header, then
+// a PPTH section holding `path` (UTF-8, written as UTF-16 big-endian) and
+// `zeros` UTF-16 zeros after it.
+std::string datNaming(const std::string &path, int zeros = 1)
+{
+    const auto bigEndian32 = [](std::uint32_t value) {
+        std::string bytes(4, '\0');
+        for (int i = 3; i >= 0; --i) {
+            bytes[static_cast<size_t>(i)] = static_cast<char>(value & 0xFF);
+            value >>= 8;
+        }
+        return bytes;
+    };
+    std::string body;
+    for (const QChar c : QString::fromStdString(path)) {
+        body += static_cast<char>(c.unicode() >> 8);
+        body += static_cast<char>(c.unicode() & 0xFF);
+    }
+    body += std::string(static_cast<size_t>(zeros) * 2, '\0');
+    const std::string section = "PPTH" + bigEndian32(16) + bigEndian32(static_cast<std::uint32_t>(16 + body.size()))
+                                + bigEndian32(static_cast<std::uint32_t>(body.size())) + body;
+    return "PMAI" + bigEndian32(28) + bigEndian32(static_cast<std::uint32_t>(28 + section.size())) + std::string(16, '\0')
+           + section;
+}
 
 }  // namespace
 
@@ -561,6 +588,33 @@ int main(int argc, char **argv)
             },
             QStringLiteral("not adding a second row"));
         std::cout << "case 9 (Engine fails late for the second track: the save goes back, the stick as it was) OK\n";
+    }
+
+    // 10. Which analysis files name a track's place: their PPTH spells it,
+    //     zeros after the name taken for padding, and both spellings in
+    //     Unicode's composed form; any other name is refused.
+    {
+        const std::string composed = "/Contents/Caf\xc3\xa9/Tr\xc3\xa4" "ck.mp3";
+        const std::string decomposed = "/Contents/Cafe\xcc\x81/Tra\xcc\x88" "ck.mp3";
+        assert(anlzNamesPlace(datNaming(composed), composed) && "the place as rekordbox writes it");
+        assert(anlzNamesPlace(datNaming(composed, 7), composed) && "zeros after the name are padding");
+        assert(anlzNamesPlace(datNaming(decomposed), composed) && "a decomposed PPTH names the composed place");
+        assert(anlzNamesPlace(datNaming(composed), decomposed) && "and the other way round");
+        assert(anlzNamesPlace(datNaming(decomposed, 3), composed) && "padded and decomposed at once");
+        assert(!anlzNamesPlace(datNaming("/Contents/Other.mp3"), composed) && "another file's place is refused");
+        assert(!anlzNamesPlace(datNaming("/Contents/Caf\xc3\xa9/Tr\xc3\xa4" "ck.mp3.bak"), composed) && "a longer name is refused");
+        assert(!anlzNamesPlace(datNaming("/Contents/Caf\xc3\xa9/Tr\xc3\xa4"), composed) && "the start of the name is refused");
+        assert(!anlzNamesPlace(datNaming("/contents/caf\xc3\xa9/tr\xc3\xa4" "ck.mp3"), composed) && "another case is another name");
+        assert(!anlzNamesPlace(datNaming(composed + "   "), composed) && "trailing spaces are part of the name");
+        assert(!anlzNamesPlace(datNaming(composed, 0), composed) && "a name without its zero is refused");
+        std::string junkAfterZero = datNaming(composed + std::string(1, '\0') + "x");
+        assert(!anlzNamesPlace(junkAfterZero, composed) && "only zeros may follow the name");
+        assert(!anlzNamesPlace(datNaming(composed), "") && "no place, no match");
+        assert(!anlzNamesPlace("no section here", composed));
+        std::string cut = datNaming(composed);
+        cut.resize(cut.size() - 4);
+        assert(!anlzNamesPlace(cut, composed) && "a section cut short is refused");
+        std::cout << "case 10 (a padded or decomposed PPTH names its place; another name does not) OK\n";
     }
 
     std::cout << "import_track_change_test: all cases passed\n";

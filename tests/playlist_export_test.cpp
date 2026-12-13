@@ -14,7 +14,7 @@
 // two tracks only it has, all four in both rekordbox libraries of A. The
 // anonymized analysis files name their tracks padded with spaces, and a
 // few name another track; the test picks tracks whose files name them, and
-// gives those files the path as rekordbox writes it.
+// turns those spaces into zeros, padding a stick's files can have.
 // 1. B without the playlist and without the tracks only it held: those are
 //    to copy, the rest are on B already, nothing is asked.
 // 2. The save: the playlist on B in A's order in every library; each copy
@@ -242,13 +242,6 @@ std::uint32_t bigEndian32(const std::string &bytes, size_t at)
     return value;
 }
 
-void putBigEndian32(std::string &bytes, size_t at, std::uint32_t value)
-{
-    for (size_t i = 0; i < 4; ++i) {
-        bytes[at + i] = static_cast<char>((value >> (8 * (3 - i))) & 0xFF);
-    }
-}
-
 std::string fileBytes(const fs::path &file)
 {
     std::ifstream in(file, std::ios::binary);
@@ -301,10 +294,14 @@ bool analysisFilesName(const fs::path &root, const std::string &analysisFile, co
 }
 
 // The anonymized fixture pads each analysis file's path (PPTH) with
-// spaces to the original's length; rekordbox writes the place alone, and
-// the import copies only analysis files that name the track's place. This
-// gives A's copy of the files of `places` the place as rekordbox writes it.
-void unpadAnalysisPaths(const fs::path &pioneer, const std::set<std::string> &places)
+// spaces to the original's length, which no stick has: rekordbox ends the
+// place with a zero, and a file may carry more zeros after it. The import
+// copies only analysis files that name the track's place, and takes zeros
+// after the name for padding. This turns the spaces after the place in A's
+// copy of the files of `places` into zeros, every length as the fixture
+// has it, so the export runs on the fixture's own sections, padded as a
+// stick's can be.
+void zeroPadAnalysisPaths(const fs::path &pioneer, const std::set<std::string> &places)
 {
     std::vector<fs::path> files;
     for (const auto &entry : fs::recursive_directory_iterator(pioneer / "USBANLZ")) {
@@ -319,22 +316,22 @@ void unpadAnalysisPaths(const fs::path &pioneer, const std::set<std::string> &pl
             continue;
         }
         const size_t at = bytes.find("PPTH");
-        std::string path;
-        for (const char c : place) {
-            path += '\0';
-            path += c;
+        const size_t start = at + bigEndian32(bytes, at + 4);
+        const size_t length = bigEndian32(bytes, at + 12);
+        bool changed = false;
+        for (size_t i = start + place.size() * 2; i + 1 < start + length; i += 2) {
+            if (bytes[i] == '\0' && bytes[i + 1] == ' ') {
+                bytes[i + 1] = '\0';
+                changed = true;
+            }
         }
-        path += std::string(2, '\0');
-        std::string rebuilt = bytes.substr(at, 16) + path;
-        putBigEndian32(rebuilt, 4, 16);
-        putBigEndian32(rebuilt, 8, static_cast<std::uint32_t>(16 + path.size()));
-        putBigEndian32(rebuilt, 12, static_cast<std::uint32_t>(path.size()));
-        bytes.replace(at, bigEndian32(bytes, at + 8), rebuilt);
-        putBigEndian32(bytes, 8, static_cast<std::uint32_t>(bytes.size()));
+        if (!changed) {
+            continue;
+        }
         // A new file put in its place: the stick's analysis files are hard
         // links to the committed fixture's (fixture_copy.hpp), which must
         // stay as they are.
-        const fs::path rewritten = fs::path(file).concat(".unpadded");
+        const fs::path rewritten = fs::path(file).concat(".zeropadded");
         std::ofstream(rewritten, std::ios::binary | std::ios::trunc) << bytes;
         fs::rename(rewritten, file);
     }
@@ -417,7 +414,7 @@ int main(int argc, char **argv)
     require(plan.going.size() == 2 && plan.staying.size() == 2 && plan.withoutFile == 0,
             "the playlist has two tracks of its own and two of the seed's");
 
-    unpadAnalysisPaths(a.pioneer, std::set<std::string>(placesInOrder.begin(), placesInOrder.end()));
+    zeroPadAnalysisPaths(a.pioneer, std::set<std::string>(placesInOrder.begin(), placesInOrder.end()));
     // A stand-in file at each of the playlist's tracks on A: a short LAME
     // MP3 of the test fixtures, whose lead-in is known, each with a tag of
     // its own, so that Engine's
