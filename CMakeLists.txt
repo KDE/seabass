@@ -710,6 +710,7 @@ add_library(seabass_core STATIC
     src/infrastructure/system/stick_hardware_info.cpp
     src/infrastructure/zip_archive_writer.cpp
     src/infrastructure/hashing/sha256.cpp
+    src/infrastructure/hashing/background_checksum.cpp
     src/infrastructure/hashing/sha512.cpp
     src/infrastructure/hashing/sha1.cpp
     src/infrastructure/stick_backup/posix_archive_file.cpp
@@ -893,6 +894,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/fs_remove.cpp
     src/infrastructure/no_replace_rename.cpp
     src/infrastructure/hashing/sha256.cpp
+    src/infrastructure/hashing/background_checksum.cpp
     src/infrastructure/hashing/sha512.cpp
     src/infrastructure/hashing/sha1.cpp
     src/infrastructure/local/app_data_directory.cpp
@@ -6327,6 +6329,13 @@ add_executable(sha256_test
 target_link_libraries(sha256_test PRIVATE seabass_core_testing)
 target_include_directories(sha256_test PRIVATE src)
 add_test(NAME sha256_test COMMAND sha256_test)
+
+add_executable(background_checksum_test
+    tests/background_checksum_test.cpp
+)
+target_link_libraries(background_checksum_test PRIVATE seabass_core_testing ZLIB::ZLIB)
+target_include_directories(background_checksum_test PRIVATE src)
+add_test(NAME background_checksum_test COMMAND background_checksum_test)
 
 # SHA-512 is compiled optimised in every build: OneLibrary's SQLCipher key
 # is derived with it (256,000 rounds of PBKDF2), 155 ms optimised against

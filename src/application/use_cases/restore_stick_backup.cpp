@@ -32,6 +32,7 @@
 #include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
+#include "infrastructure/hashing/background_checksum.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -669,23 +670,26 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             // the corrupt file is renamed into place, and the restore reports
             // Restored with no warning at all.
             out.truncate(0);
-            std::uint32_t crc = 0;
-            infrastructure::hashing::Sha256 hasher;
+            // CRC-32 and SHA-256 run on a second thread while this one
+            // writes; the sums are compared below, before anything is
+            // renamed, exactly as when they were computed inline. An
+            // exception out of the read or the write drops the hashing
+            // thread's queue in the destructor.
+            infrastructure::hashing::BackgroundChecksum checksum;
             std::uint64_t written = 0;
             reader.readEntry(
                 planned.index,
                 [&](std::span<const std::byte> piece) {
+                    checksum.feed(piece);
                     out.append(piece);
-                    crc = static_cast<std::uint32_t>(
-                        ::crc32(crc, reinterpret_cast<const Bytef *>(piece.data()), static_cast<uInt>(piece.size())));
-                    hasher.update(piece);
                     written += piece.size();
                     if (progress) {
                         progress(written);
                     }
                 },
                 chunkSize);
-            if (crc != entry.crc32 || written != entry.size || hasher.finish() != row->sha256) {
+            const infrastructure::hashing::Checksums sums = checksum.finish();
+            if (sums.crc32 != entry.crc32 || written != entry.size || sums.sha256 != row->sha256) {
                 fs::remove(longPathSafe(temp), ec);
                 return "backup data for " + entry.name + " is damaged (checksum mismatch); not restored";
             }

@@ -34,6 +34,7 @@
 // SAFETY: the zip and the unpacked tree are only read. The target directory
 // is the only place written to.
 
+#include "infrastructure/hashing/background_checksum.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
 #include "infrastructure/stick_backup/backup_manifest.hpp"
@@ -69,6 +70,10 @@ namespace
 // SHA-256 (what an infinitely fast hash would leave) or the per-file fsync.
 const bool noSha = std::getenv("RB_NO_SHA") != nullptr;
 const bool noFsync = std::getenv("RB_NO_FSYNC") != nullptr;
+// RB_OLD=1: the restore as it was before #341 (CRC-32 and the plain SHA-256
+// on the writing thread). Without it: what writeEntry does now (both on a
+// second thread, SHA-256 with the CPU's instructions where there are any).
+const bool oldRestore = std::getenv("RB_OLD") != nullptr;
 
 double since(Clock::time_point t0)
 {
@@ -192,7 +197,10 @@ int runRestore(const fs::path &zip, const fs::path &target, std::size_t chunk)
             PosixArchiveFile out(temp, PosixArchiveFile::OpenMode::ReadWrite);
             out.truncate(0);
             std::uint32_t crc = 0;
-            seabass::infrastructure::hashing::Sha256 hasher;
+            seabass::infrastructure::hashing::Sha256 hasher(oldRestore
+                                                                ? seabass::infrastructure::hashing::Sha256::Implementation::Scalar
+                                                                : seabass::infrastructure::hashing::Sha256::Implementation::Automatic);
+            seabass::infrastructure::hashing::BackgroundChecksum background;
             std::uint64_t written = 0;
             double sink = 0, sinkWrite = 0, sinkCrc = 0, sinkSha = 0;
             const double read0 = file.readSeconds();
@@ -201,12 +209,17 @@ int runRestore(const fs::path &zip, const fs::path &target, std::size_t chunk)
                 job.index,
                 [&](std::span<const std::byte> piece) {
                     const auto a = Clock::now();
+                    if (!oldRestore) {
+                        background.feed(piece);
+                    }
                     out.append(piece);
                     const auto b = Clock::now();
-                    crc = static_cast<std::uint32_t>(::crc32(crc, reinterpret_cast<const Bytef *>(piece.data()),
-                                                             static_cast<uInt>(piece.size())));
+                    if (oldRestore) {
+                        crc = static_cast<std::uint32_t>(::crc32(crc, reinterpret_cast<const Bytef *>(piece.data()),
+                                                                 static_cast<uInt>(piece.size())));
+                    }
                     const auto c = Clock::now();
-                    if (!noSha) {
+                    if (oldRestore && !noSha) {
                         hasher.update(piece);
                     }
                     const auto d = Clock::now();
@@ -224,7 +237,14 @@ int runRestore(const fs::path &zip, const fs::path &target, std::size_t chunk)
             s.write += sinkWrite;
             s.crc += sinkCrc;
             s.sha += sinkSha;
-            hasher.finish();
+            if (oldRestore) {
+                hasher.finish();
+            } else {
+                // The wait for the hashing thread to catch up counts as SHA-256.
+                const auto w = Clock::now();
+                crc = background.finish().crc32;
+                s.sha += since(w);
+            }
             if (written != job.size || crc == 0xdeadbeef) {
                 std::cerr << "size mismatch for " << job.path << "\n";
             }
