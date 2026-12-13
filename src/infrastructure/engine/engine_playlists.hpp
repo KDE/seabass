@@ -360,7 +360,9 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
 // with one after the last (the PlaylistPath view's spelling), not by id.
 // Renaming that playlist would leave them pointing at a path that is gone,
 // which renameEnginePlaylist does not follow; a caller leaves the library
-// alone instead. 0 for a library with no Smartlist table.
+// alone instead. playlistPath is matched against each playlist's real
+// titles, so a "/" inside a title stays part of that title. 0 for a
+// library with no Smartlist table.
 int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::string &playlistPath);
 
 // What renameEnginePlaylist(fromPath, toPath) would refuse that a caller can

@@ -402,6 +402,19 @@ int main(int argc, char **argv)
     assert(kid2 == playlistId(db, "Kid 2", slashFolder));
     unchangedApartFrom({}, {slashFolder});
     assert(throws([&] { createEnginePlaylist(library, Titles{"A / B"}); }, "titles: exists"));
+
+    // Smart playlists filed under a playlist (#331): Engine spells the path
+    // of "A / B" as "A / B;" (one title), and "Fold / er" holds "Kid".
+    assert(engineSmartlistsFiledUnder(library, "A / B") == 0);
+    assert(exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                    "VALUES ('u-slash', 'Smart', 'A / B;', '', '', ''), "
+                    "('u-kid', 'Smart 2', 'Fold / er;Kid;', '', '', '');"));
+    assert(engineSmartlistsFiledUnder(library, "A / B") == 1 && "a slash-titled playlist is found by its title");
+    assert(engineSmartlistsFiledUnder(library, "Fold / er/Kid") == 1);
+    assert(engineSmartlistsFiledUnder(library, "Fold / er") == 1 && "a folder counts what is filed below it");
+    assert(engineSmartlistsFiledUnder(library, "Kid") == 0 && "a title that is not the top is not it");
+    assert(engineSmartlistsFiledUnder(library, "Playlist 000") == 0);
+    assert(exec(db, "DELETE FROM Smartlist;"));
     assert(throws([&] { createEnginePlaylist(library, Titles{}); }, "titles: none"));
     assert(throws([&] { createEnginePlaylist(library, Titles{"X", ""}); }, "titles: empty title"));
     assert(throws([&] { createEnginePlaylist(library, Titles{"New Folder/New List", "Deeper"}); }, "titles: two spell it"));
