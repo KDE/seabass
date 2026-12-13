@@ -450,7 +450,8 @@ bool moveInEnginePlaylist(const std::string &engineLibraryPath, const std::strin
 // have been renamed or removed since it was read: scan the stick again)
 // and when more than one does (rename one in Engine DJ; or give the
 // titles, which tell two same-named playlists in different folders
-// apart). Read from the library at `engineLibraryPath`, a write root.
+// apart). Needs a write root: they open m.db read-write (BEGIN IMMEDIATE,
+// rolled back), as the writers do; so does enginePlaylistIdsAtPath below.
 std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
 std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::string &playlistPath);
 

@@ -1178,6 +1178,8 @@ int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t 
         spelledPathOfId(tree, playlistId);
         titles = titlesOf(tree, playlistId);
     }
+    // m.db keeps (title, parentListId) unique (UNIQUE(title, parentListId)),
+    // so each level's title names one playlist and the walk lands on the row.
     std::optional<djinterop::playlist> top;
     {
         std::vector<djinterop::playlist> level = db.root_playlists();
@@ -1371,11 +1373,10 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
 
     const std::int64_t subject = playlistId;
     const std::string fromPath = spelledPathOfId(tree, subject);
-    if (fromPath == toPath) {
+    // By the row, not by spelling: another playlist may spell the same path
+    // (a root "A/B" beside the folder chain A, B).
+    if (titlesOf(tree, subject) == toTitles) {
         return false;
-    }
-    if (!tree.at(toPath).empty()) {
-        throw std::runtime_error("engine: cannot rename \"" + fromPath + "\": \"" + toPath + "\" already exists");
     }
     // A new place that only swaps the last title keeps the playlist in its
     // own parent, found by the row's parent link. Resolving that parent
@@ -1395,6 +1396,15 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
                                  + target.parentPath + "\"; refusing to pick one");
     }
     const std::int64_t newParent = target.parents.front();
+    if (newParent == tree.rows.at(subject).parent && tree.rows.at(subject).title == toTitles.back()) {
+        return false;
+    }
+    for (const auto &[id, row] : tree.rows) {
+        if (id != subject && row.parent == newParent && row.title == toTitles.back()) {
+            throw std::runtime_error("engine: cannot rename \"" + fromPath + "\": \"" + toPath
+                                     + "\" already exists");
+        }
+    }
     const auto note = [notes](const std::string &line) {
         if (notes) {
             notes->push_back(line);
@@ -1449,8 +1459,8 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
     }
 
     const PlaylistTree after = readPlaylistTree(db);
-    const auto at = after.at(toPath);
-    if (at.size() != 1 || at.front() != subject || !after.at(fromPath).empty()) {
+    const auto readBack = after.rows.find(subject);
+    if (readBack == after.rows.end() || readBack->second.title != toTitles.back() || readBack->second.parent != newParent) {
         throw std::runtime_error("engine: \"" + fromPath + "\" does not read back as \"" + toPath + "\" after renaming it");
     }
     const auto newSiblings = siblingsInOrder(after, newParent);

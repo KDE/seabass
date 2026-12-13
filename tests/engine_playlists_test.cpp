@@ -1030,6 +1030,23 @@ int main(int argc, char **argv)
         assert(throws([&] { addToEnginePlaylist(lib, "Twin/Part", t1); }, "string form still refuses two"));
         const std::int64_t twinFlat = resolveEnginePlaylistId(lib, Titles{"Twin/Part"});
         assert(addToEnginePlaylistById(lib, twinFlat, t1) && "by id, the ambiguous spelling is written");
+        // Rename one twin by id: the other twin spelling the new path or
+        // the old one changes nothing about it.
+        const std::int64_t twinKid = resolveEnginePlaylistId(lib, Titles{"Twin", "Part"});
+        assert(renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Renamed"}, &notes));
+        assert(playlistId(idb, "Twin/Renamed", 0) == twinFlat);
+        assert(playlistId(idb, "Part", playlistId(idb, "Twin", 0)) == twinKid && "the namesake stays");
+        assert(renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Part"}, &notes) && "and back");
+        assert(!renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Part"}, &notes) && "same titles: nothing to do");
+        // A root "Id/Slash" moved into the folder "Twin" as "Slash": a
+        // different place though the spelling "Id/Slash" is what a path says.
+        createEnginePlaylist(lib, Titles{"Twin", "Id"});
+        const std::int64_t idSlash = createEnginePlaylist(lib, Titles{"Id/Slash"});
+        assert(renameEnginePlaylistById(lib, idSlash, Titles{"Twin", "Id", "Slash"}, &notes) && "a move, not a no-op");
+        assert(playlistId(idb, "Slash", playlistId(idb, "Id", playlistId(idb, "Twin", 0))) == idSlash);
+        // A sibling of the same title under the new parent is refused.
+        assert(throws([&] { renameEnginePlaylistById(lib, twinFlat, Titles{"Twin", "Part"}, &notes); },
+                      "rename by id: sibling has the title"));
         assert(deleteEnginePlaylistById(lib, twinFlat) == 1);
         assert(enginePlaylistIdsAtPath(lib, "Twin/Part").size() == 1);
     }

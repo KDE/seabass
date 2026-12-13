@@ -754,6 +754,16 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
     QStringList folders;
     QStringList holding;
     try {
+        // Engine's playlist is found before any format is written: a throw
+        // here (two spelled alike, a broken row) leaves every library as it
+        // was, not one deleted and the others not.
+        std::optional<std::int64_t> engineListId;
+        if (m_libraries.contains(QStringLiteral("engine"))) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, m_label);
+            requireOneEnginePlaylist(session.writeRoot(), m_playlist);
+            engineListId = engineListIdOf(session.writeRoot(), m_playlist);
+        }
         if (m_libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "rekordbox", pioneer, m_itemCountHint, m_label);
@@ -783,7 +793,7 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("engine"))) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, m_label);
-            const int there = requireOneEnginePlaylist(session.writeRoot(), m_playlist);
+            const int there = engineListId ? 1 : 0;
             if (there > 0 && enginePlaylistsBelow(session.writeRoot(), m_playlist)) {
                 leftAlone.push_back("Engine's \"" + m_playlist + "\" holds other playlists");
                 holding << QStringLiteral("engine");
@@ -791,8 +801,7 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                 // Engine spells it, so the delete must take it: a delete
                 // that removed nothing is not "nothing to do" but a save
                 // that would say done over a playlist still there (#327).
-                const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
-                if (!listId || infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *listId) <= 0) {
+                if (infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *engineListId) <= 0) {
                     throw std::runtime_error("Engine did not delete the playlist \"" + m_playlist + "\"");
                 }
                 session.noteItemApplied();

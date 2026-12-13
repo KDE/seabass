@@ -208,8 +208,8 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
                                               .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(why)));
         }
         std::vector<std::string> notes;
-        // The one playlist spelled m_from (counted above), resolved once and
-        // written by id. A change that knows no titles for the new place
+        // With titles, the playlist spelled m_from (counted above to be one)
+        // is resolved to its id here and written by id. A change that knows no titles for the new place
         // still hands the spelled m_to to the string form, which cuts it.
         const bool renamed = m_toTitles.empty()
             ? infrastructure::engine::renameEnginePlaylist(root, m_from, m_to)
