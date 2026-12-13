@@ -251,19 +251,9 @@ std::optional<uint32_t> pdbPlaylistId(const infrastructure::rekordbox::PdbRowWri
     return ids.empty() ? std::nullopt : std::optional<uint32_t>(ids.front());
 }
 
-// How many playlists Engine spells `path` (0 or 1); throws for more.
-int requireOneEnginePlaylist(const std::string &library, const std::string &path)
-{
-    const int n = infrastructure::engine::enginePlaylistCountAtPath(library, path);
-    if (n > 1) {
-        throw std::runtime_error("Engine has " + std::to_string(n) + " playlists named \"" + path + "\"");
-    }
-    return n;
-}
-
 // The Engine id of the one playlist spelled `path`, resolved once so the
-// writes that follow go by id (#324); nullopt when there is none. Refuses
-// as requireOneEnginePlaylist does when several are spelled so.
+// writes that follow go by id (#324); nullopt when there is none. Throws,
+// saying so, when several are spelled so.
 std::optional<std::int64_t> engineListIdOf(const std::string &library, const std::string &path)
 {
     const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(library, path);
@@ -560,26 +550,27 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
     if (libraries.contains(QStringLiteral("engine"))) {
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), itemCountHint, label);
-        const int there = requireOneEnginePlaylist(session.writeRoot(), playlist);
-        if (there == 0 && byTitles) {
+        // Only a path is known for "is anything there already?", so the one
+        // playlist spelled so is looked for by its id: none creates, one
+        // skips, several throw (twins are refused, nothing is written).
+        const bool there = engineListIdOf(session.writeRoot(), playlist).has_value();
+        if (!there && byTitles) {
             // Engine builds the folders it lacks, each from its own title
             // as the library this playlist is followed from has it, so a
             // title with a "/" stays one playlist (#327).
             infrastructure::engine::createEnginePlaylist(session.writeRoot(), titles);
             session.noteItemApplied();
             created << QStringLiteral("engine");
-        } else if (there == 0) {
+        } else if (!there) {
             // Without the titles, as rekordbox and OneLibrary do: inside a
             // folder that is there, never a chain of folders made out of a
             // "/" in a name (#327: a top-level "A / B" is not the folder
             // "A " holding " B").
             if (!parent.empty()) {
-                const int folders = infrastructure::engine::enginePlaylistCountAtPath(session.writeRoot(), parent);
-                if (folders != 1) {
-                    throw std::runtime_error(folders == 0 ? "Engine has no folder \"" + parent + "\" to create \"" + name
-                                                                + "\" in"
-                                                          : "Engine has " + std::to_string(folders) + " playlists named \""
-                                                                + parent + "\"");
+                // The folder is found by its id: none is refused here, several
+                // by engineListIdOf.
+                if (!engineListIdOf(session.writeRoot(), parent)) {
+                    throw std::runtime_error("Engine has no folder \"" + parent + "\" to create \"" + name + "\" in");
                 }
             }
             infrastructure::engine::createEnginePlaylist(session.writeRoot(), playlist);
@@ -761,7 +752,6 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("engine"))) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, m_label);
-            requireOneEnginePlaylist(session.writeRoot(), m_playlist);
             engineListId = engineListIdOf(session.writeRoot(), m_playlist);
         }
         if (m_libraries.contains(QStringLiteral("rekordbox"))) {
@@ -988,7 +978,6 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, AddLabel);
-            requireOneEnginePlaylist(session.writeRoot(), m_playlist);
             const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
             const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
             if (!listId) {
@@ -1133,7 +1122,6 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, RemoveLabel);
-            requireOneEnginePlaylist(session.writeRoot(), m_playlist);
             const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
             // Relative to the stick's library folder, not the write root:
             // a save may write Engine through a scratch copy elsewhere.
@@ -1280,7 +1268,6 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, MoveLabel);
-            requireOneEnginePlaylist(session.writeRoot(), m_playlist);
             const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
             if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
@@ -1470,7 +1457,6 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, MoveLabel);
-            requireOneEnginePlaylist(session.writeRoot(), m_playlist);
             const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
             if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");

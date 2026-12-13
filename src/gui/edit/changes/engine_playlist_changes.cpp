@@ -89,19 +89,29 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, label);
         const std::string root = session.writeRoot();
-        const int existing = infrastructure::engine::enginePlaylistCountAtPath(root, m_path);
+        // Only a path is known for "is anything there already?": the answer
+        // is wanted for every playlist that spells it, whichever titles it
+        // was built from, so the ids spelling m_path are listed rather than
+        // one resolved by titles. Counting them is safe: none creates, one
+        // skips, several refuse, and nothing is written on a count alone.
+        const size_t existing = infrastructure::engine::enginePlaylistIdsAtPath(root, m_path).size();
         if (existing == 1) {
             ctx.log().record(label + ": Engine has the playlist \"" + m_path + "\" already; nothing to create");
             return ChangeOutcome::skip();
         }
         if (existing > 1) {
-            return ChangeOutcome::failure(QStringLiteral("Engine has %1 playlists named %2; not creating another.")
-                                              .arg(existing)
-                                              .arg(quotedPath(m_path)));
+            return ChangeOutcome::failure(
+                QStringLiteral("Engine has %1 playlists named %2, so it is not clear which one is meant and no "
+                               "other was created. Rename one of them in Engine DJ, scan the stick again and run "
+                               "Sync once more.")
+                    .arg(existing)
+                    .arg(quotedPath(m_path)));
         }
         const std::int64_t id = m_titles.empty() ? infrastructure::engine::createEnginePlaylist(root, m_path)
                                                  : infrastructure::engine::createEnginePlaylist(root, m_titles);
-        if (infrastructure::engine::enginePlaylistCountAtPath(root, m_path) != 1) {
+        // The created playlist, by its id, must be the one playlist the path
+        // spells now.
+        if (infrastructure::engine::enginePlaylistIdsAtPath(root, m_path) != std::vector<std::int64_t>{id}) {
             return ChangeOutcome::failure(
                 QStringLiteral("Engine does not name exactly one playlist %1 after creating it.").arg(quotedPath(m_path)));
         }
@@ -178,23 +188,32 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, label);
         const std::string root = session.writeRoot();
-        if (infrastructure::engine::enginePlaylistCountAtPath(root, m_from) == 0
-            && infrastructure::engine::enginePlaylistCountAtPath(root, m_to) == 1) {
-            ctx.log().record(label + ": Engine has \"" + m_to + "\" and no \"" + m_from + "\"; already renamed");
-            return ChangeOutcome::skip();
-        }
-        if (infrastructure::engine::enginePlaylistCountAtPath(root, m_from) == 0) {
+        // The playlist to rename is found once, by its id, and written by it.
+        // Only the spelled path is known for it (the titles are known for
+        // the new place only), so every playlist spelling m_from is listed.
+        const auto fromIds = infrastructure::engine::enginePlaylistIdsAtPath(root, m_from);
+        if (fromIds.empty()) {
+            // "Is anything at the new path?" is a question about the path
+            // alone, so a count is right here: exactly one there, and none
+            // at m_from, is the rename already done. Nothing is written.
+            if (infrastructure::engine::enginePlaylistIdsAtPath(root, m_to).size() == 1) {
+                ctx.log().record(label + ": Engine has \"" + m_to + "\" and no \"" + m_from + "\"; already renamed");
+                return ChangeOutcome::skip();
+            }
             return ChangeOutcome::failure(
                 QStringLiteral("Engine has no playlist %1 any more (probably renamed or removed on the player or in "
                                "Engine DJ since the scan), so it was not renamed; scan the stick again and Sync shows "
                                "what is left to do.")
                     .arg(quotedPath(m_from)));
         }
-        if (const int named = infrastructure::engine::enginePlaylistCountAtPath(root, m_from); named > 1) {
-            return ChangeOutcome::failure(QStringLiteral("Engine has %1 playlists named %2; not guessing which to rename.")
-                                              .arg(named)
-                                              .arg(quotedPath(m_from)));
+        if (fromIds.size() > 1) {
+            return ChangeOutcome::failure(
+                QStringLiteral("Engine has %1 playlists named %2, so it is not clear which one to rename and none was "
+                               "renamed. Rename one of them in Engine DJ, scan the stick again and run Sync once more.")
+                    .arg(fromIds.size())
+                    .arg(quotedPath(m_from)));
         }
+        const std::int64_t fromId = fromIds.front();
         if (m_from == m_to) {
             ctx.log().record(label + ": \"" + m_from + "\" is its own new name; nothing to rename");
             return ChangeOutcome::skip();
@@ -208,13 +227,12 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
                                               .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(why)));
         }
         std::vector<std::string> notes;
-        // With titles, the playlist spelled m_from (counted above to be one)
-        // is resolved to its id here and written by id. A change that knows no titles for the new place
-        // still hands the spelled m_to to the string form, which cuts it.
+        // With titles, the playlist found above is written by its id. A
+        // change that knows no titles for the new place still hands the
+        // spelled m_to to the string form, which cuts it.
         const bool renamed = m_toTitles.empty()
             ? infrastructure::engine::renameEnginePlaylist(root, m_from, m_to)
-            : infrastructure::engine::renameEnginePlaylistById(
-                root, infrastructure::engine::resolveEnginePlaylistId(root, m_from), m_toTitles, &notes);
+            : infrastructure::engine::renameEnginePlaylistById(root, fromId, m_toTitles, &notes);
         for (const auto &line : notes) {
             ctx.log().record(label + ": " + line);
         }
@@ -222,8 +240,10 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
             ctx.log().record(label + ": \"" + m_from + "\" is its own new name; nothing to rename");
             return ChangeOutcome::skip();
         }
-        if (infrastructure::engine::enginePlaylistCountAtPath(root, m_from) != 0
-            || infrastructure::engine::enginePlaylistCountAtPath(root, m_to) != 1) {
+        // After the rename the same playlist, by id, is the one at the new
+        // path, and nothing is left at the old one.
+        if (!infrastructure::engine::enginePlaylistIdsAtPath(root, m_from).empty()
+            || infrastructure::engine::enginePlaylistIdsAtPath(root, m_to) != std::vector<std::int64_t>{fromId}) {
             return ChangeOutcome::failure(QStringLiteral("Engine does not read %1 as renamed to %2 after renaming it.")
                                               .arg(quotedPath(m_from), quotedPath(m_to)));
         }

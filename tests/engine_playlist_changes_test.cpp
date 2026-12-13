@@ -207,9 +207,11 @@ int main(int argc, char **argv)
             assert(testing::fileBytes(pathFromUtf8(stick.db)) == planted && "nothing written");
         };
         refusedWith(std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "Twice/Child", 1),
-                    QStringLiteral("Engine has 2 playlists named \"Twice/Child\""));
+                    QStringLiteral("Engine has 2 playlists named \"Twice/Child\", so it is not clear which one is meant "
+                                   "and no other was created. Rename one of them in Engine DJ, scan the stick again"));
         refusedWith(std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Twice/Child", "Once", 1),
-                    QStringLiteral("Engine has 2 playlists named \"Twice/Child\"; not guessing which to rename"));
+                    QStringLiteral("Engine has 2 playlists named \"Twice/Child\", so it is not clear which one to rename "
+                                   "and none was renamed. Rename one of them in Engine DJ, scan the stick again"));
         refusedWith(std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Twice/Child", 1)),
                     QStringLiteral("Engine has 2 playlists named \"Twice/Child\""));
         // A name another playlist has, and a path with an empty title, are
@@ -260,6 +262,26 @@ int main(int argc, char **argv)
         assert(playlistId(stick.db, "Iranian Chillout / Isfahan") == id008 && "renamed in place, same id");
         assert(enginePlaylistCountAtPath(library, "Playlist 008") == 0);
         std::cout << "case 7 (a rename to a name with a \"/\" by titles) OK\n";
+    }
+
+    // 8. A playlist whose own title holds a "/" is renamed by its id, and
+    // the result is checked by that id: the one playlist at the new path.
+    {
+        {
+            auto db = djinterop::engine::load_database(library);
+            db.create_root_playlist("Slash/Root");
+        }
+        const std::int64_t slashId = playlistId(stick.db, "Slash/Root");
+        auto rename = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Slash/Root", "Slash/Renamed", 1,
+                                                                   std::vector<std::string>{"Slash/Renamed"});
+        const SaveLoopResult r = testing::saveChanges({rename}, stick.pioneerPath(), stick.enginePath());
+        if (!r.error.isEmpty()) {
+            std::cerr << "slash root rename: " << r.error.toStdString() << "\n";
+        }
+        assert(r.error.isEmpty() && r.appliedIds == QStringList{rename->id()});
+        assert(playlistId(stick.db, "Slash/Renamed") == slashId && "the same playlist, renamed in place");
+        assert(enginePlaylistCountAtPath(library, "Slash/Root") == 0);
+        std::cout << "case 8 (a playlist titled with a \"/\" renamed by its id) OK\n";
     }
 
     std::cout << "engine_playlist_changes_test: all cases passed\n";
