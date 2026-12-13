@@ -1723,7 +1723,13 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
         if (enginePlan.write) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RenameLabel);
-            if (infrastructure::engine::renameEnginePlaylist(session.writeRoot(), m_playlist, enginePlan.renamedTitles)) {
+            std::vector<std::string> notes;
+            const bool renamed = infrastructure::engine::renameEnginePlaylist(session.writeRoot(), m_playlist,
+                                                                              enginePlan.renamedTitles, &notes);
+            for (const auto &line : notes) {
+                ctx.log().record("playlist-rename: Engine: " + line);
+            }
+            if (renamed) {
                 session.noteItemApplied();
                 ++done;
             }

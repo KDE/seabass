@@ -346,8 +346,13 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
 // a move is found level by level, by its parent and its own title, and
 // its spelling must name it alone. fromPath is matched whole against the
 // spelled paths, never cut. A stopgap for #324's playlist path type.
+// Where the titles name no playlist and a spelling decided instead (a
+// rename in place by the old parent's spelling, #331, or the one folder
+// spelled like the titles' parent, a library made before #327), a line
+// saying so goes to `notes` for the caller's save log; to std::cerr when
+// notes is null.
 bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath,
-                          const std::vector<std::string> &toTitles);
+                          const std::vector<std::string> &toTitles, std::vector<std::string> *notes = nullptr);
 
 // How many smart playlists (the Smartlist table, Engine 3) are filed by
 // a path at or below playlistPath: Engine keeps a smart playlist's place

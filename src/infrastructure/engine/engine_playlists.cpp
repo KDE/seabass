@@ -1252,7 +1252,7 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
 }
 
 bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath,
-                          const std::vector<std::string> &toTitles)
+                          const std::vector<std::string> &toTitles, std::vector<std::string> *notes)
 {
     const std::string toPath = joinPlaylistPath(toTitles, toTitles.size());
     if (toTitles.empty()) {
@@ -1292,13 +1292,20 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
                                  + target.parentPath + "\"; refusing to pick one");
     }
     const std::int64_t newParent = target.parents.front();
+    const auto note = [notes](const std::string &line) {
+        if (notes) {
+            notes->push_back(line);
+        } else {
+            std::cerr << "note: engine: " << line << "\n";
+        }
+    };
     if (target.inPlaceBySpelling) {
-        std::cerr << "note: engine: \"" << toPath << "\" spells the parent \"" << fromPath
-                  << "\" already has, with its titles cut differently; renaming it in place\n";
+        note("\"" + toPath + "\" keeps the parent of \"" + fromPath
+             + "\", spelled the same with its titles cut differently; renamed in place");
     }
     if (target.parentBySpelling) {
-        std::cerr << "note: engine: Engine spells the folder \"" << target.parentPath
-                  << "\" with different titles than asked; moving \"" << fromPath << "\" into the one folder spelled so\n";
+        note("Engine spells the folder \"" + target.parentPath + "\" with different titles than asked; moved \""
+             + fromPath + "\" into the one folder spelled so");
     }
     if (!target.inPlace && tree.within(newParent, subject)) {
         throw std::runtime_error("engine: cannot move \"" + fromPath + "\" into itself (\"" + toPath + "\")");

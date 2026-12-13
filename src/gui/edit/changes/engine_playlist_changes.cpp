@@ -207,8 +207,13 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
             return ChangeOutcome::failure(QStringLiteral("The playlist %1 was not renamed to %2: Engine %3.")
                                               .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(why)));
         }
-        const bool renamed = m_toTitles.empty() ? infrastructure::engine::renameEnginePlaylist(root, m_from, m_to)
-                                                : infrastructure::engine::renameEnginePlaylist(root, m_from, m_toTitles);
+        std::vector<std::string> notes;
+        const bool renamed = m_toTitles.empty()
+            ? infrastructure::engine::renameEnginePlaylist(root, m_from, m_to)
+            : infrastructure::engine::renameEnginePlaylist(root, m_from, m_toTitles, &notes);
+        for (const auto &line : notes) {
+            ctx.log().record(label + ": " + line);
+        }
         if (!renamed) {
             ctx.log().record(label + ": \"" + m_from + "\" is its own new name; nothing to rename");
             return ChangeOutcome::skip();

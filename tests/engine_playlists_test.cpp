@@ -549,6 +549,13 @@ int main(int argc, char **argv)
         assert(throws([&] { renameEnginePlaylist(library, "Playlist 014", Titles{"Tri/Two", "One", "X"}); },
                       "titles: spelling names two"));
         unchangedApartFrom({}, {});
+        // Titles that find one parent (the chain) and a spelling two
+        // playlists have: refused as ambiguous too.
+        assert(engineRenameRefusal(library, "Playlist 014", Titles{"Tri", "Two", "One", "X"}).find("more than one")
+               != std::string::npos);
+        assert(throws([&] { renameEnginePlaylist(library, "Playlist 014", Titles{"Tri", "Two", "One", "X"}); },
+                      "titles: one by titles, two by spelling"));
+        unchangedApartFrom({}, {});
     }
     (void)child;
     (void)plantedAmbiguous;

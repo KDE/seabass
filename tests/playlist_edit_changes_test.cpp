@@ -170,6 +170,9 @@ int main(int argc, char **argv)
     const auto save = [&](std::shared_ptr<PendingChange> change) {
         SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
         const SaveLoopResult result = runSaveLoop({change}, ctx);
+        if (!result.error.isEmpty()) {
+            std::cerr << "save: " << result.error.toStdString() << "\n";
+        }
         assert(result.error.isEmpty());
         return result;
     };
@@ -1422,7 +1425,9 @@ int main(int argc, char **argv)
 
         // The same in Engine (#324): the folder "E / F" holds "Kid". The
         // new path goes to Engine as titles, not cut at the "/" in the
-        // folder's title.
+        // folder's title. Browse refuses a "/" in the new name itself, so
+        // this rename stays in place, which the cut path also managed by
+        // the parent's spelling (#331); the titles route is what it runs.
         (void)infrastructure::engine::createEnginePlaylist(pathToUtf8(library), std::vector<std::string>{"E / F", "Kid"});
         const QStringList engineOnly{QStringLiteral("engine")};
         assert(playlistWhereabouts(pioneerQ, libraryQ, "E / F/Kid").having == engineOnly);
