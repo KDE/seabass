@@ -33,6 +33,8 @@
 #include <string>
 #include <vector>
 
+#include "../src/infrastructure/paths/utf8_path.hpp"
+
 namespace fs = std::filesystem;
 
 namespace
@@ -152,7 +154,7 @@ int main()
         if (!entry.is_regular_file()) {
             continue;
         }
-        const std::string ext = entry.path().extension().string();
+        const std::string ext = seabass::pathToUtf8(entry.path().extension());
         if (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".mm" && ext != ".qml" && ext != ".js") {
             continue;
         }
@@ -174,7 +176,7 @@ int main()
         if (!mentionsPlaylist) {
             continue;
         }
-        const std::string relative = entry.path().lexically_relative(sourceDir).generic_string();
+        const std::string relative = seabass::pathToGenericUtf8(entry.path().lexically_relative(sourceDir));
         for (std::size_t i = 0; i < lines.size(); ++i) {
             if (isCommentLine(lines[i]) || hasMarker(lines[i])) {
                 continue;
