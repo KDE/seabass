@@ -24,6 +24,7 @@
 
 #include "domain/track.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/work_counters.hpp"
 #include "infrastructure/rekordbox/anlz_path_index.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -35,6 +36,7 @@ namespace fs = std::filesystem;
 using namespace seabass;
 using namespace seabass::infrastructure::rekordbox;
 using namespace anlz_strict;
+using seabass::infrastructure::WorkCounters;
 
 namespace
 {
@@ -139,8 +141,14 @@ int main(int argc, char **argv)
         writeFile(datPath, datOriginal);
         writeFile(extPath, extOriginal);
         int written = 0;
+        // The durable writes and directory flushes done by the time each
+        // file is read back: the .EXT's rename waits for the .DAT's
+        // directory flush, which covers both (one directory, one fsync).
+        std::vector<infrastructure::WorkCountersSnapshot> atReadBack;
+        WorkCounters::instance().reset();
         RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &path) {
             ++written;
+            atReadBack.push_back(WorkCounters::instance().snapshot());
             if (!c.damaged.empty() && pathFromUtf8(path) == c.damaged) {
                 breakLastLegacyEntry(c.damaged);
             }
@@ -153,16 +161,61 @@ int main(int argc, char **argv)
         }
         RekordboxCueWriter::setAfterWriteForTesting({});
         check(written == c.writes, std::to_string(c.writes) + " file(s) written and read back");
+        const auto done = WorkCounters::instance().snapshot();
+        if (!atReadBack.empty()) {
+            check(atReadBack[0].durableFileWrites == 1 && atReadBack[0].directorySyncs == 0,
+                  "the .EXT is in place with its directory not yet flushed");
+        }
+        if (atReadBack.size() > 1) {
+            check(atReadBack[1].durableFileWrites == 2 && atReadBack[1].directorySyncs == 1,
+                  "the .DAT's write flushed the directory once, for both");
+        }
         if (c.damaged.empty()) {
             check(error.empty(), "the write succeeded" + (error.empty() ? std::string() : " (threw: " + error + ")"));
             check(readFile(datPath) != datOriginal && readFile(extPath) != extOriginal, "and changed both files");
+            check(done.durableFileWrites == 2 && done.directorySyncs == 1,
+                  "two files, one directory flush (" + done.describe() + ")");
             continue;
         }
+        // Every restore is a full durable write, and an .EXT whose .DAT
+        // never came still has its directory flushed on the way out.
+        check(done.directorySyncs >= done.durableFileWrites - 1 && done.directorySyncs >= 1,
+              "the restores flushed their directory (" + done.describe() + ")");
         std::cout << "    " << error << "\n";
         check(!error.empty(), "the write failed");
         check(error.find(pathToUtf8(c.damaged)) != std::string::npos, "naming the damaged file");
         check(readFile(datPath) == datOriginal, "the .DAT is back as it was");
         check(readFile(extPath) == extOriginal, "the .EXT is back as it was");
+    }
+
+    // The .DAT changed on disk by someone else between the two writes: its
+    // write refuses (the staleness check), the .EXT goes back, and the
+    // directory is flushed for it even though no .DAT write covered it.
+    {
+        std::cout << "the .DAT changed on disk before its write:\n";
+        writeFile(datPath, datOriginal);
+        writeFile(extPath, extOriginal);
+        const std::string someoneElses = datOriginal + std::string(16, '\0');
+        WorkCounters::instance().reset();
+        RekordboxCueWriter::setAfterWriteForTesting([&](const std::string &path) {
+            if (pathFromUtf8(path) == extPath) {
+                writeFile(datPath, someoneElses);
+            }
+        });
+        std::string error;
+        try {
+            writer.writeHotCues(std::to_string(trackId), cues);
+        } catch (const std::exception &e) {
+            error = e.what();
+        }
+        RekordboxCueWriter::setAfterWriteForTesting({});
+        const auto done = WorkCounters::instance().snapshot();
+        std::cout << "    " << error << "\n";
+        check(error.find(pathToUtf8(datPath)) != std::string::npos, "the write failed naming the .DAT");
+        check(readFile(datPath) == someoneElses, "the .DAT is left as the other writer left it");
+        check(readFile(extPath) == extOriginal, "the .EXT is back as it was");
+        check(done.durableFileWrites == 2 && done.directorySyncs == 2,
+              "the restore flushed the directory, and so did the pending .EXT flush (" + done.describe() + ")");
     }
 
     fs::remove_all(scratch);

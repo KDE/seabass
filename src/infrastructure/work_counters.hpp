@@ -33,6 +33,7 @@ struct WorkCountersSnapshot
     std::uint64_t encryptedKeyDerivations = 0;
     std::uint64_t trackDatabaseParses = 0;
     std::uint64_t durableFileWrites = 0;
+    std::uint64_t directorySyncs = 0;
     std::uint64_t pdbWriterOpens = 0;
     std::uint64_t pdbWriterCommits = 0;
 
@@ -63,6 +64,11 @@ public:
     void noteTrackDatabaseParse() { m_trackDatabaseParses.fetch_add(1, std::memory_order_relaxed); }
     // A whole-file durable replacement: write, flush, rename, flush.
     void noteDurableFileWrite() { m_durableFileWrites.fetch_add(1, std::memory_order_relaxed); }
+    // A directory flushed so the renames in it survive a pull: the last
+    // step of most durable writes, one more fsync on the stick each.
+    // Counted on Windows too, where the flush itself is not needed, so a
+    // test pins the same number on every platform.
+    void noteDirectorySync() { m_directorySyncs.fetch_add(1, std::memory_order_relaxed); }
     // export.pdb or exportExt.pdb read whole into a PdbRowWriter, and one
     // written back whole by its commit(): once each per save, however
     // many tracks the save imports.
@@ -78,6 +84,7 @@ private:
     std::atomic<std::uint64_t> m_encryptedKeyDerivations{0};
     std::atomic<std::uint64_t> m_trackDatabaseParses{0};
     std::atomic<std::uint64_t> m_durableFileWrites{0};
+    std::atomic<std::uint64_t> m_directorySyncs{0};
     std::atomic<std::uint64_t> m_pdbWriterOpens{0};
     std::atomic<std::uint64_t> m_pdbWriterCommits{0};
 };

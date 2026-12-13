@@ -801,6 +801,14 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
     //
     // What this cannot see: the read comes through the page cache, so it
     // proves the bytes the kernel holds, not the bytes the medium does.
+    //
+    // When both files are written, the .EXT's directory is flushed by the
+    // .DAT's write (they sit side by side): one fsync on the stick fewer
+    // per track, and both files are on the medium before this returns,
+    // as before. Until then a pull can lose the .EXT's rename and keep
+    // the .DAT's; that is a track half written, which a pull between the
+    // two writes always could leave, the other way round. Any way out
+    // before the .DAT's write has returned flushes the directory itself.
     const std::string extAfter = file.toBytes();
     // OnlyIfChanged: each file is written only when its bytes change, so
     // a .DAT-only change leaves the 167 KB .EXT alone too.
@@ -818,8 +826,14 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
         }
         beforeWrite(files);
     }
-    if (writeExt) {
+    std::optional<infrastructure::PendingDirectorySync> extDirectory;
+    if (writeExt && datFile) {
+        extDirectory.emplace(extPath);
+        file.writeRawDirectoryLater(extPath);
+    } else if (writeExt) {
         file.writeRaw(extPath);
+    }
+    if (writeExt) {
         if (auto problem = analysisFileReadBackProblem(extPath, extAfter)) {
             throw std::runtime_error(restoreAfterFailedReadBack({{extPath, extBefore}}, extPath, *problem));
         }
@@ -828,6 +842,9 @@ bool RekordboxCueWriter::writeCuesToAnalysisFile(const std::string &analyzePath,
         const std::string datAfter = datFile->toBytes();
         try {
             datFile->writeRaw(datPath);
+            if (extDirectory) {
+                extDirectory->coveredBy(datPath);
+            }
         } catch (const std::exception &e) {
             if (!writeExt) {
                 throw;

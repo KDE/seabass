@@ -12,6 +12,7 @@
 #include "infrastructure/durable_file_write.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/work_counters.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure;
@@ -195,6 +196,55 @@ int main()
         std::cout << "case 7 (the filesystem a path is on can be flushed, and a missing path says no) OK\n";
     }
 #endif
+
+    // 8. A write whose directory flush is left for later: the file is in
+    //    place at once, the directory is flushed exactly once, either by
+    //    the next durable write into the same directory or by the pending
+    //    flush itself when nothing covers it.
+    {
+        auto &counters = WorkCounters::instance();
+        const fs::path dir = root / "pair";
+        fs::create_directories(dir);
+        const std::string ext = seabass::pathToUtf8(dir / "ANLZ0000.EXT");
+        const std::string dat = seabass::pathToUtf8(dir / "ANLZ0000.DAT");
+
+        // Covered: two files, one directory flush.
+        counters.reset();
+        {
+            PendingDirectorySync pending(ext);
+            assert(writeFileDurablyAtomicDirectoryLater(ext, "ext bytes"));
+            assert(readFile(dir / "ANLZ0000.EXT") == "ext bytes");
+            assert(counters.snapshot().directorySyncs == 0 && "the first file leaves the directory alone");
+            assert(writeFileDurablyAtomic(dat, "dat bytes"));
+            pending.coveredBy(dat);
+        }
+        assert(counters.snapshot().durableFileWrites == 2);
+        assert(counters.snapshot().directorySyncs == 1 && "the second file's flush covers both");
+
+        // Not covered (the second write never came): flushed on the way out.
+        counters.reset();
+        {
+            PendingDirectorySync pending(ext);
+            assert(writeFileDurablyAtomicDirectoryLater(ext, "ext bytes again"));
+            assert(counters.snapshot().directorySyncs == 0);
+        }
+        assert(counters.snapshot().directorySyncs == 1 && "a pending flush nothing covered happens anyway");
+
+        // A write in another directory covers nothing.
+        counters.reset();
+        {
+            const fs::path elsewhere = root / "elsewhere";
+            fs::create_directories(elsewhere);
+            PendingDirectorySync pending(ext);
+            assert(writeFileDurablyAtomicDirectoryLater(ext, "ext bytes once more"));
+            const std::string other = seabass::pathToUtf8(elsewhere / "ANLZ0000.DAT");
+            assert(writeFileDurablyAtomic(other, "dat bytes"));
+            pending.coveredBy(other);
+            assert(counters.snapshot().directorySyncs == 1);
+        }
+        assert(counters.snapshot().directorySyncs == 2 && "another directory's flush is not this one's");
+        std::cout << "case 8 (a directory flush left for later happens exactly once) OK\n";
+    }
 
     fs::remove_all(root);
     std::cout << "all cases passed\n";

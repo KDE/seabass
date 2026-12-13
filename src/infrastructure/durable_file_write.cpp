@@ -22,6 +22,7 @@
 #include <mutex>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 #if defined(_WIN32)
 // windows.h defines min and max as macros unless told not to; the list of
@@ -200,6 +201,7 @@ bool appendDurably(const fs::path &path, const std::string &data)
 
 void fsyncDirectoryContaining(const std::string &)
 {
+    WorkCounters::instance().noteDirectorySync();
     // No direct equivalent needed on Windows: FlushFileBuffers on the
     // file itself already forces the data durable, and MoveFileEx-based
     // renames (what std::filesystem::rename uses here) don't have the
@@ -214,6 +216,7 @@ void fsyncDirectoryContaining(const std::string &)
 // can still lose that update on some filesystems/media.
 void fsyncDirectoryContaining(const std::string &filePath)
 {
+    WorkCounters::instance().noteDirectorySync();
     fs::path dir = pathFromUtf8(filePath).parent_path();
     if (dir.empty()) {
         dir = ".";
@@ -245,7 +248,12 @@ bool appendToFileDurably(const std::string &path, const std::string &data)
     return true;
 }
 
-bool writeFileDurablyAtomic(const std::string &path, const std::string &data)
+namespace
+{
+
+enum class DirectorySync { Now, Later };
+
+bool writeAtomic(const std::string &path, const std::string &data, DirectorySync directorySync)
 {
     WorkCounters::instance().noteDurableFileWrite();
     const fs::path target = pathFromUtf8(path);
@@ -263,11 +271,44 @@ bool writeFileDurablyAtomic(const std::string &path, const std::string &data)
         fs::remove(tempPath, ec);
         return false;
     }
-    fsyncDirectoryContaining(path);
+    if (directorySync == DirectorySync::Now) {
+        fsyncDirectoryContaining(path);
+    }
     if (isAnalysisFilePath(path)) {
         noteAnalysisFileWritten(path);
     }
     return true;
+}
+
+}  // namespace
+
+bool writeFileDurablyAtomic(const std::string &path, const std::string &data)
+{
+    return writeAtomic(path, data, DirectorySync::Now);
+}
+
+bool writeFileDurablyAtomicDirectoryLater(const std::string &path, const std::string &data)
+{
+    return writeAtomic(path, data, DirectorySync::Later);
+}
+
+PendingDirectorySync::PendingDirectorySync(std::string filePath)
+    : m_filePath(std::move(filePath))
+{
+}
+
+PendingDirectorySync::~PendingDirectorySync()
+{
+    if (m_owed) {
+        fsyncDirectoryContaining(m_filePath);
+    }
+}
+
+void PendingDirectorySync::coveredBy(const std::string &laterPath)
+{
+    if (pathFromUtf8(laterPath).parent_path() == pathFromUtf8(m_filePath).parent_path()) {
+        m_owed = false;
+    }
 }
 
 bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &targetPath)

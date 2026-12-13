@@ -51,6 +51,10 @@ public:
     // bytes don't parse back as a valid ANLZ file, or if the durable
     // write/rename fails.
     void writeRaw(const std::string &path) const;
+    // The same, with the directory flush left to the caller: see
+    // infrastructure::writeFileDurablyAtomicDirectoryLater(), and hold a
+    // PendingDirectorySync for `path` before calling this.
+    void writeRawDirectoryLater(const std::string &path) const;
 
     // The file as writeRaw() would write it, len_file recomputed. For a
     // file just read, exactly the bytes that were read.
@@ -60,6 +64,8 @@ public:
     std::vector<AnlzRawSection> sections;
 
 private:
+    void write(const std::string &path, bool flushDirectory) const;
+
     std::string m_sourcePath;
     std::uintmax_t m_sourceFileSize = 0;
     std::filesystem::file_time_type m_sourceMtime;

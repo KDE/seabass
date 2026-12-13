@@ -110,6 +110,16 @@ std::string AnlzFile::toBytes() const
 
 void AnlzFile::writeRaw(const std::string &path) const
 {
+    write(path, true);
+}
+
+void AnlzFile::writeRawDirectoryLater(const std::string &path) const
+{
+    write(path, false);
+}
+
+void AnlzFile::write(const std::string &path, bool flushDirectory) const
+{
     // Staleness check: only meaningful when writing back to the same
     // path this instance was read from -- if the file changed on disk
     // in the meantime, something else touched it and this in-memory
@@ -130,7 +140,9 @@ void AnlzFile::writeRaw(const std::string &path) const
     // before writing them anywhere.
     validateAnlzBytes(out, path);
 
-    if (!infrastructure::writeFileDurablyAtomic(path, out)) {
+    const bool written = flushDirectory ? infrastructure::writeFileDurablyAtomic(path, out)
+                                        : infrastructure::writeFileDurablyAtomicDirectoryLater(path, out);
+    if (!written) {
         throw std::runtime_error("failed to durably write " + path);
     }
 }

@@ -26,6 +26,39 @@ namespace seabass::infrastructure
 // completely untouched, if the write, fsync, or rename failed.
 bool writeFileDurablyAtomic(const std::string &path, const std::string &data);
 
+// writeFileDurablyAtomic() without its last step: the file is written,
+// flushed and renamed into place, and the directory is left unflushed.
+// For two files in one directory written straight after each other (a
+// track's .EXT and .DAT): the second one's writeFileDurablyAtomic()
+// flushes the directory, and with it both renames, one fsync on the
+// stick fewer per pair. Until then the rename may not survive a pull:
+// the caller holds a PendingDirectorySync for `path` and lets it go only
+// once a durable write into the same directory has returned.
+bool writeFileDurablyAtomicDirectoryLater(const std::string &path, const std::string &data);
+
+// The directory flush writeFileDurablyAtomicDirectoryLater() left out,
+// owed until covered() says a later durable write in the same directory
+// has done it. Every other way out (an exception, an early return, a
+// restore that failed) flushes it here, so the rename is never left to
+// the kernel.
+class PendingDirectorySync
+{
+public:
+    explicit PendingDirectorySync(std::string filePath);
+    ~PendingDirectorySync();
+    PendingDirectorySync(const PendingDirectorySync &) = delete;
+    PendingDirectorySync &operator=(const PendingDirectorySync &) = delete;
+
+    // `laterPath` was written with writeFileDurablyAtomic() after the
+    // pending file. Covers it only when the two share a directory;
+    // otherwise the flush is still owed and still happens here.
+    void coveredBy(const std::string &laterPath);
+
+private:
+    std::string m_filePath;
+    bool m_owed = true;
+};
+
 // Appends `data` to the file at `path`, creating it if needed, and
 // makes it durable before returning: the write goes through O_APPEND
 // (so a second process appending to the same file cannot overwrite this

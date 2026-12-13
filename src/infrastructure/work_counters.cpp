@@ -15,6 +15,7 @@ std::string WorkCountersSnapshot::describe() const
     out << "engine opens=" << engineDatabaseOpens << " encrypted opens=" << encryptedDatabaseOpens
         << " key derivations=" << encryptedKeyDerivations
         << " pdb parses=" << trackDatabaseParses << " durable writes=" << durableFileWrites
+        << " directory syncs=" << directorySyncs
         << " pdb writer opens=" << pdbWriterOpens << " pdb writer commits=" << pdbWriterCommits;
     return out.str();
 }
@@ -32,6 +33,7 @@ WorkCountersSnapshot WorkCounters::snapshot() const
             m_encryptedKeyDerivations.load(std::memory_order_relaxed),
             m_trackDatabaseParses.load(std::memory_order_relaxed),
             m_durableFileWrites.load(std::memory_order_relaxed),
+            m_directorySyncs.load(std::memory_order_relaxed),
             m_pdbWriterOpens.load(std::memory_order_relaxed),
             m_pdbWriterCommits.load(std::memory_order_relaxed)};
 }
@@ -43,6 +45,7 @@ void WorkCounters::reset()
     m_encryptedKeyDerivations.store(0, std::memory_order_relaxed);
     m_trackDatabaseParses.store(0, std::memory_order_relaxed);
     m_durableFileWrites.store(0, std::memory_order_relaxed);
+    m_directorySyncs.store(0, std::memory_order_relaxed);
     m_pdbWriterOpens.store(0, std::memory_order_relaxed);
     m_pdbWriterCommits.store(0, std::memory_order_relaxed);
 }
