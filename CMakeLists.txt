@@ -4377,6 +4377,11 @@ if(TARGET seabass_edit)
     # The registry instance() makes, holding a lock as the process exits:
     # it goes with the statics, after StickReadSnapshots, and must not lock
     # that destroyed mutex on the way (#188: "mutex lock failed", libc++).
+    add_executable(pulled_write_test tests/pulled_write_test.cpp)
+    target_include_directories(pulled_write_test PRIVATE src tests)
+    target_link_libraries(pulled_write_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml)
+    add_test(NAME pulled_write_test COMMAND pulled_write_test)
+    set_tests_properties(pulled_write_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
     add_executable(edit_session_registry_exit_test tests/edit_session_registry_exit_test.cpp)
     target_include_directories(edit_session_registry_exit_test PRIVATE src tests)
     target_link_libraries(edit_session_registry_exit_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml)

@@ -28,9 +28,17 @@ TestCase {
     }
 
     function test_saveUnderWayDoesNotSayIt() {
-        const d = createTemporaryObject(dialogComponent, testCase, {stickLabel: "MAIN", saveWasUnderWay: true});
+        const d = createTemporaryObject(dialogComponent, testCase, {stickLabel: "MAIN", pulledWrite: "session"});
         verify(d.detailText.indexOf("nothing is damaged") < 0);
         verify(d.detailText.indexOf("save was under way") >= 0);
         verify(d.detailText.indexOf("Undo Last Save") >= 0);
+        verify(d.detailText.indexOf("editing pages") >= 0);
+    }
+
+    function test_directWriteDoesNotPromiseUndo() {
+        const d = createTemporaryObject(dialogComponent, testCase, {stickLabel: "MAIN", pulledWrite: "direct"});
+        verify(d.detailText.indexOf("nothing is damaged") < 0);
+        verify(d.detailText.indexOf("Undo Last Save") < 0);
+        verify(d.detailText.indexOf("Manage Backups") >= 0);
     }
 }

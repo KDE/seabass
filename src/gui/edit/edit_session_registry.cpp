@@ -675,6 +675,14 @@ void EditSessionRegistry::onStickRemoved(const QString &libraryId, const QString
 {
     Q_UNUSED(label);
     LibraryEditSession *session = findSession(libraryId);
+    const auto holds = m_directHolds.find(libraryId);
+    if (session && session->writing()) {
+        m_pulledWrites[libraryId] = QStringLiteral("session");
+    } else if (holds != m_directHolds.end() && holds->second.writes > 0) {
+        m_pulledWrites[libraryId] = QStringLiteral("direct");
+    } else {
+        m_pulledWrites.erase(libraryId);
+    }
     if (!session || !(session->lockHeld() || session->dirty() || session->writing())) {
         return;
     }
@@ -688,6 +696,7 @@ void EditSessionRegistry::onStickRemoved(const QString &libraryId, const QString
 void EditSessionRegistry::onStickReturned(const QString &libraryId, const QString &identityStrength,
                                           const QString &mountPoint)
 {
+    m_pulledWrites.erase(libraryId);
     LibraryEditSession *session = findSession(libraryId);
     if (!session) {
         return;
@@ -697,6 +706,22 @@ void EditSessionRegistry::onStickReturned(const QString &libraryId, const QStrin
         // Its save carries on by itself (#229): no notice left to dismiss.
         acknowledgeStickReturned();
     }
+}
+
+QString EditSessionRegistry::writeWhenPulled(const QString &anyLibraryPath)
+{
+    return pulledWriteFor(libraryIdForPath(anyLibraryPath));
+}
+
+QString EditSessionRegistry::pulledWriteFor(const QString &libraryId) const
+{
+    const auto it = m_pulledWrites.find(libraryId);
+    return it == m_pulledWrites.end() ? QString() : it->second;
+}
+
+void EditSessionRegistry::dismissPulledWrite(const QString &anyLibraryPath)
+{
+    m_pulledWrites.erase(libraryIdForPath(anyLibraryPath));
 }
 
 void EditSessionRegistry::setQuitAfterSave(bool value)

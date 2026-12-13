@@ -276,12 +276,25 @@ signals:
     // own words: "readOnly" or "held".
     void directWriteRefused(const QString &libraryId, const QString &reason, const QString &kind);
 
+public:
+    // What a stick was being written for when it was pulled, for the
+    // page that was reading it (issue #287): "session" is a save of an
+    // edit session (it noted the save and can be undone), "direct" is any
+    // other write (cleanup, recordings, repair ...), "" is nothing. Kept
+    // per library from the pull until the stick is back or the notice is
+    // dismissed, so a write on another stick says nothing about this one.
+    // By path, which works after the stick is gone.
+    Q_INVOKABLE QString writeWhenPulled(const QString &anyLibraryPath);
+    QString pulledWriteFor(const QString &libraryId) const;
+    Q_INVOKABLE void dismissPulledWrite(const QString &anyLibraryPath);
+    // The stick presence events (public so a test can raise them).
+    void onStickRemoved(const QString &libraryId, const QString &label);
+    void onStickReturned(const QString &libraryId, const QString &identityStrength, const QString &mountPoint);
+
 private:
     EditSessionRegistry();
     LibraryEditSession *findSession(const QString &libraryId) const;
     LibraryEditSession *ensureSession(const QString &libraryId, const QString &stickLabel);
-    void onStickRemoved(const QString &libraryId, const QString &label);
-    void onStickReturned(const QString &libraryId, const QString &identityStrength, const QString &mountPoint);
     // The sentence for a HeldInProcess refusal: another task is writing to
     // the library right now, or a recording from it is being saved as
     // FLAC, the one task that takes it Shared. Names the stick as
@@ -307,6 +320,8 @@ private:
         bool any() const { return writes > 0 || readers > 0; }
     };
     std::map<QString, DirectHolds> m_directHolds;
+    // library id -> "session" or "direct", see writeWhenPulled().
+    std::map<QString, QString> m_pulledWrites;
     QStringList m_lockedByOther;
     QPointer<MediaController> m_mediaController;
     QPointer<LibraryEditSession> m_stickRemovedSession;

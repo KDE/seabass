@@ -286,6 +286,9 @@ ApplicationWindow {
             return;
         }
         if (!stickGoneDialog.opened) {
+            // Asked now, per stick: the registry latched it at the pull.
+            window.stickGonePath = path;
+            stickGoneDialog.pulledWrite = EditSessionRegistry.writeWhenPulled(path);
             stickGoneDialog.open();
         }
     }
@@ -325,26 +328,14 @@ ApplicationWindow {
     StickGoneDialog {
         id: stickGoneDialog
         stickLabel: window.stickGoneLabel
-        saveWasUnderWay: window.saveWasUnderWay
-        onAccepted: stackView.pop(null)
-        onClosed: window.saveWasUnderWay = false
+        onAccepted: window.dismissStickGone()
+        onRejected: window.dismissStickGone()
     }
-
-    // A save started on some stick and had not finished when it went.
-    // Latched here because by the time the stick's row has gone the
-    // write may already have failed, so asking then would say "no".
-    // Cleared when the write ends with the stick still there, or when
-    // the dialog is dismissed.
-    property bool saveWasUnderWay: false
-    Connections {
-        target: EditSessionRegistry
-        function onStateChanged() {
-            if (EditSessionRegistry.anyWriting) {
-                window.saveWasUnderWay = true;
-            } else if (!stickGoneDialog.opened && mediaCtrl.pathIsPresent(window.currentPageStickPath())) {
-                window.saveWasUnderWay = false;
-            }
-        }
+    property string stickGonePath: ""
+    function dismissStickGone() {
+        EditSessionRegistry.dismissPulledWrite(window.stickGonePath);
+        stickGoneDialog.pulledWrite = "";
+        stackView.pop(null);
     }
 
     // Pushes the resolved Material colors + the theme toggle into the
