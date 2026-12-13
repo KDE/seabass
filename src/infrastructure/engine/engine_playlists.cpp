@@ -1160,6 +1160,28 @@ std::vector<std::int64_t> enginePlaylistIdsAtPath(const std::string &engineLibra
     return readPlaylistTree(db).at(playlistPath);
 }
 
+std::vector<std::string> enginePlaylistTitlesOfId(const std::string &engineLibraryPath, std::int64_t playlistId)
+{
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    spelledPathOfId(tree, playlistId);  // throws when the id is gone
+    return titlesOf(tree, playlistId);
+}
+
+std::vector<std::string> enginePlaylistPathsBelowId(const std::string &engineLibraryPath, std::int64_t playlistId)
+{
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    spelledPathOfId(tree, playlistId);  // throws when the id is gone
+    std::vector<std::string> below;
+    for (const auto &[id, spelled] : tree.spelled) {
+        if (id != playlistId && tree.within(id, playlistId)) {
+            below.push_back(spelled);
+        }
+    }
+    return below;
+}
+
 std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::string &playlistPath)
 {
     PlaylistWriter db(engineLibraryPath);
@@ -1845,57 +1867,60 @@ bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
 namespace
 {
 
-// The ";"-joined spelling of every playlist whose "/"-joined display path is
-// `wanted`, from the playlists' real titles: a "/" inside a title is part of
-// that title and not a level (#324, #331).
-void smartlistKeys(const djinterop::playlist &pl, const std::string &prefix, const std::string &keyPrefix,
-                   const std::string &wanted, std::vector<std::string> &keys)
+// How many Smartlist rows are filed at or below the playlist whose key is
+// given. Engine files a smart playlist by its parent's and its next
+// sibling's paths, titles joined by ";" with one after the last, so the key
+// is built from the titles and never from a "/"-joined spelling. instr()
+// rather than substr(): it counts characters, not the bytes a UTF-8 title
+// takes.
+int smartlistsFiledUnderKey(PlaylistWriter &db, const std::string &key)
 {
-    const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
-    const std::string key = keyPrefix + pl.name() + ";";
-    if (spelled == wanted) {
-        keys.push_back(key);
-    }
-    for (const auto &child : pl.children()) {
-        smartlistKeys(child, spelled, key, wanted, keys);
-    }
-}
-
-}  // namespace
-
-int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::string &playlistPath)
-{
-    std::vector<std::string> keys;
-    {
-        // The live file, like the rest of this save's reads.
-        const StickDatabaseRead read =
-            StickDatabaseRead::engine(engineLibraryPath, StickDatabaseRead::IfNoCopy::Make, ReadFor::Writing);
-        auto reader = openEngineForReading(read, ReadFor::Writing);
-        for (const auto &root : reader.root_playlists()) {
-            smartlistKeys(root, "", "", playlistPath, keys);
-        }
-    }
-    if (keys.empty()) {
-        // No playlist spells it: the whole path as one title, rather than
-        // counting nothing where we cannot tell.
-        keys.push_back(playlistPath + ";");
-    }
-    PlaylistWriter db(engineLibraryPath);
     bool hasTable = false;
     db.run("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Smartlist';", {},
            [&](sqlite3_stmt *) { hasTable = true; });
     if (!hasTable) {
         return 0;
     }
+    int n = 0;
+    db.run("SELECT count(*) FROM Smartlist WHERE instr(parentPlaylistPath, ?) = 1 OR instr(nextPlaylistPath, ?) = 1;",
+           {key, key}, [&](sqlite3_stmt *s) { n = sqlite3_column_int(s, 0); });
+    return n;
+}
+
+// The ";"-joined key of playlist `id`, from its parent chain.
+std::string smartlistKeyOfId(const PlaylistTree &tree, std::int64_t id)
+{
+    std::string key;
+    for (const auto &title : titlesOf(tree, id)) {
+        key += title + ";";
+    }
+    return key;
+}
+
+}  // namespace
+
+int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, std::int64_t playlistId)
+{
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    spelledPathOfId(tree, playlistId);  // throws when the id is gone
+    return smartlistsFiledUnderKey(db, smartlistKeyOfId(tree, playlistId));
+}
+
+int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::string &playlistPath)
+{
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    const auto ids = tree.at(playlistPath);
+    if (ids.empty()) {
+        // No playlist spells it: the whole path as one title, rather than
+        // counting nothing where we cannot tell.
+        return smartlistsFiledUnderKey(db, playlistPath + ";");
+    }
+    // Each playlist spelled so counts, so two spelled alike are both guarded.
     int filed = 0;
-    // Each spelling that fits the path counts, so two playlists spelled
-    // alike are both guarded. instr() rather than substr(): it counts
-    // characters, not the bytes a UTF-8 title takes.
-    for (const auto &spelled : keys) {
-        int n = 0;
-        db.run("SELECT count(*) FROM Smartlist WHERE instr(parentPlaylistPath, ?) = 1 OR instr(nextPlaylistPath, ?) = 1;",
-               {spelled, spelled}, [&](sqlite3_stmt *s) { n = sqlite3_column_int(s, 0); });
-        filed = std::max(filed, n);
+    for (const std::int64_t id : ids) {
+        filed = std::max(filed, smartlistsFiledUnderKey(db, smartlistKeyOfId(tree, id)));
     }
     return filed;
 }

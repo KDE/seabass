@@ -364,6 +364,10 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
 // titles, so a "/" inside a title stays part of that title. 0 for a
 // library with no Smartlist table.
 int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::string &playlistPath);
+// The same for the playlist with this id, found by its parent chain: a "/"
+// in a title cannot make another playlist's smart playlists count here.
+// Throws when the id is no playlist any more.
+int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, std::int64_t playlistId);
 
 // What renameEnginePlaylist(fromPath, toPath) would refuse that a caller can
 // know before writing anything: a title Engine cannot store, or a child of
@@ -457,6 +461,16 @@ std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const
 
 // The ids of every playlist spelling `playlistPath`: none, one, or more.
 std::vector<std::int64_t> enginePlaylistIdsAtPath(const std::string &engineLibraryPath, const std::string &playlistPath);
+
+// The titles of the playlist with this id and of every folder above it, top
+// level first, from its parent chain: a "/" inside a title stays in that
+// title. Throws when the id is no playlist any more.
+std::vector<std::string> enginePlaylistTitlesOfId(const std::string &engineLibraryPath, std::int64_t playlistId);
+
+// The spelled paths of every playlist below the one with this id, by its
+// parent chain and not by path prefix: a top-level "A/B" is not below the
+// folder A. Throws when the id is no playlist any more.
+std::vector<std::string> enginePlaylistPathsBelowId(const std::string &engineLibraryPath, std::int64_t playlistId);
 
 // deleteEnginePlaylist, renameEnginePlaylist (titles form),
 // addToEnginePlaylist, removeFromEnginePlaylist, insertIntoEnginePlaylist,

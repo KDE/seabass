@@ -433,6 +433,21 @@ int main(int argc, char **argv)
     assert(exec(db, "DELETE FROM Smartlist WHERE listUuid = 'u-twin-a';"));
     assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 2 && "filed under the folder twin only");
     assert(exec(db, "DELETE FROM Smartlist;"));
+    // By id, each twin counts only what is filed under itself (#324).
+    {
+        const std::int64_t slashTwin = playlistId(db, "New Folder/New List", 0);
+        const std::int64_t folderTwin = playlistId(db, "New List", playlistId(db, "New Folder", 0));
+        assert(slashTwin != folderTwin);
+        assert(exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
+                        "VALUES ('u-id-a', 'Id A', 'New Folder/New List;', '', '', ''), "
+                        "('u-id-b1', 'Id B1', 'New Folder;New List;', '', '', ''), "
+                        "('u-id-b2', 'Id B2', 'New Folder;New List;', 'New Folder;New List;Id B1;', '', '');"));
+        assert(engineSmartlistsFiledUnder(library, slashTwin) == 1 && "the slash-titled twin: its own one");
+        assert(engineSmartlistsFiledUnder(library, folderTwin) == 2 && "the folder twin: its own two");
+        assert(engineSmartlistsFiledUnder(library, playlistId(db, "New Folder", 0)) == 2 && "the folder counts what is below it");
+        assert(throws([&] { engineSmartlistsFiledUnder(library, std::int64_t{999999}); }, "smartlists: id gone"));
+        assert(exec(db, "DELETE FROM Smartlist;"));
+    }
     assert(throws([&] { createEnginePlaylist(library, Titles{}); }, "titles: none"));
     assert(throws([&] { createEnginePlaylist(library, Titles{"X", ""}); }, "titles: empty title"));
     assert(throws([&] { createEnginePlaylist(library, Titles{"New Folder/New List", "Deeper"}); }, "titles: two spell it"));

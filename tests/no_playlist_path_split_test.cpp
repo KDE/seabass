@@ -57,7 +57,6 @@ const std::map<std::string, int> &allowlist()
         {"src/domain/rekordbox_baseline.cpp", 1},
         {"src/domain/rekordbox_xml.cpp", 1},
         {"src/gui/cleanup_controller.cpp", 1},
-        {"src/gui/edit/changes/engine_playlist_changes.cpp", 1},
         {"src/gui/edit/changes/import_track_change.cpp", 1},
         {"src/gui/edit/changes/kept_analysis_save.cpp", 2},
         {"src/gui/edit/changes/playlist_edit_changes.cpp", 2},

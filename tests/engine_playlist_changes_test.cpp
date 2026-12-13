@@ -223,6 +223,34 @@ int main(int argc, char **argv)
         std::cout << "case 4 (a path two playlists spell: create, rename and delete refuse it) OK\n";
     }
 
+    // 4b. Delete takes what is below by the parent chain, not by path
+    // prefix (#324): the top-level playlist "Lone/Sub" is no child of the
+    // playlist "Lone", so Lone goes and "Lone/Sub" stays; a real child is
+    // still refused.
+    {
+        using Titles = std::vector<std::string>;
+        (void)infrastructure::engine::createEnginePlaylist(library, Titles{"Lone"});
+        (void)infrastructure::engine::createEnginePlaylist(library, Titles{"Lone/Sub"});
+        assert(enginePlaylistCountAtPath(library, "Lone") == 1 && enginePlaylistCountAtPath(library, "Lone/Sub") == 1);
+        const SaveLoopResult gone = testing::saveChanges(
+            {std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Lone", 1))}, stick.pioneerPath(),
+            stick.enginePath());
+        if (!gone.error.isEmpty()) {
+            std::cerr << "delete Lone: " << gone.error.toStdString() << "\n";
+        }
+        assert(gone.error.isEmpty() && gone.appliedIds.size() == 1);
+        assert(enginePlaylistCountAtPath(library, "Lone") == 0 && "Lone is deleted");
+        assert(enginePlaylistCountAtPath(library, "Lone/Sub") == 1 && "the slash-titled top-level playlist stays");
+
+        (void)infrastructure::engine::createEnginePlaylist(library, Titles{"Hold", "Inner"});
+        auto holding = std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Hold", 1));
+        const SaveLoopResult refused = testing::saveChanges({holding}, stick.pioneerPath(), stick.enginePath());
+        assert(refused.failedId == holding->id() && refused.error.contains(QStringLiteral("\"Hold/Inner\"")));
+        assert(enginePlaylistCountAtPath(library, "Hold/Inner") == 1);
+        assert(enginePlaylistCountAtPath(library, "Hold") == 1 && "the refused delete wrote nothing");
+        std::cout << "case 4b (delete: what is below goes by the parent chain, not by path prefix) OK\n";
+    }
+
     // 5. A playlist gone from Engine since the scan: a
     // message that says what, why and next, not the raw "engine: no playlist".
     {

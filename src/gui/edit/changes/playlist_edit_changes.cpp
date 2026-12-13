@@ -568,14 +568,20 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
             // folder that is there, never a chain of folders made out of a
             // "/" in a name (#327: a top-level "A / B" is not the folder
             // "A " holding " B").
+            std::vector<std::string> madeTitles;
             if (!parent.empty()) {
                 // The folder is found by its id: none is refused here, several
-                // by engineListIdOf.
-                if (!engineListIdOf(session.writeRoot(), parent)) {
+                // by engineListIdOf. Its titles come from that row, so the
+                // new playlist goes into the folder the id names even when
+                // its spelling also reads as another chain of folders.
+                const auto folder = engineListIdOf(session.writeRoot(), parent);
+                if (!folder) {
                     throw std::runtime_error("Engine has no folder \"" + parent + "\" to create \"" + name + "\" in");
                 }
+                madeTitles = infrastructure::engine::enginePlaylistTitlesOfId(session.writeRoot(), *folder);
             }
-            infrastructure::engine::createEnginePlaylist(session.writeRoot(), playlist);
+            madeTitles.push_back(name);
+            infrastructure::engine::createEnginePlaylist(session.writeRoot(), madeTitles);
             session.noteItemApplied();
             created << QStringLiteral("engine");
         }
@@ -1608,6 +1614,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
         // Engine: `renamed` as titles, top level first (#324).
         std::vector<std::string> renamedTitles;
         uint32_t pdbId = 0;
+        std::int64_t id = 0;  // Engine: Playlist.id
     };
     Plan pdbPlan;
     Plan oneLibraryPlan;
@@ -1680,17 +1687,25 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RenameLabel);
             const std::string root = session.writeRoot();
-            const int atOld = infrastructure::engine::enginePlaylistCountAtPath(root, m_playlist);
-            // From the tree's own parent links, not from the last '/' of the
-            // string, which a "/" inside the name would turn into a cut
-            // inside the name (#317).
+            // The playlists spelling the old path, by id: the titles and
+            // the smart-playlist guard below come from the one row, never
+            // from cutting the spelled path at a "/" (#324).
+            const auto engineIds = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
+            const int atOld = static_cast<int>(engineIds.size());
             if (atOld == 0) {
+                // Nothing is there: check() says so, the path only names it.
                 enginePlan.renamed = renamedPath(m_playlist, m_newName);
-            } else {
-                enginePlan.renamedTitles = infrastructure::engine::engineRenamedTitlesOf(root, m_playlist, m_newName);
+            } else if (atOld == 1) {
+                enginePlan.renamedTitles = infrastructure::engine::enginePlaylistTitlesOfId(root, engineIds.front());
+                enginePlan.renamedTitles.back() = m_newName;
+                enginePlan.id = engineIds.front();
                 for (size_t i = 0; i < enginePlan.renamedTitles.size(); ++i) {
                     enginePlan.renamed += (i ? "/" : "") + enginePlan.renamedTitles[i];
                 }
+            } else {
+                // Several spell it: check() refuses, and the leaf is not
+                // known, so no spelling of the new path is guessed.
+                enginePlan.renamed = renamedPath(m_playlist, m_newName);
             }
             enginePlan.write = check("Engine DJ", enginePlan.renamed, atOld,
                                      infrastructure::engine::enginePlaylistCountAtPath(root, enginePlan.renamed), false,
@@ -1708,7 +1723,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 // Engine files a smart playlist by its parent's path, which
                 // renameEnginePlaylist does not follow: renamed, they would
                 // point at a path that is gone.
-                if (const int smart = infrastructure::engine::engineSmartlistsFiledUnder(root, m_playlist); smart > 0) {
+                if (const int smart = infrastructure::engine::engineSmartlistsFiledUnder(root, engineIds.front()); smart > 0) {
                     refused.push_back(smart == 1 ? std::string("Engine DJ files a smart playlist under it, which would "
                                                                "lose its place; move that smart playlist elsewhere in "
                                                                "Engine DJ first")
@@ -1746,7 +1761,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             std::vector<std::string> notes;
             const std::string root = session.writeRoot();
             const bool renamed = infrastructure::engine::renameEnginePlaylistById(
-                root, infrastructure::engine::resolveEnginePlaylistId(root, m_playlist), enginePlan.renamedTitles,
+                root, enginePlan.id, enginePlan.renamedTitles,
                 &notes);
             for (const auto &line : notes) {
                 ctx.log().record("playlist-rename: Engine: " + line);

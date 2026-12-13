@@ -1592,6 +1592,74 @@ int main(int argc, char **argv)
     }
     std::cout << "case 22 (every node's own titles, folders included, from Engine and OneLibrary) OK\n";
 
+    // 22b. A "/" in a title never makes a create or a rename act on the
+    //      wrong Engine playlist (#324). A top-level "YA/YB" and a folder
+    //      YA holding YB spell one path: a create or rename addressing it
+    //      is refused with m.db untouched. Where only one of them spells
+    //      the path, that one is the target and the other is left alone.
+    {
+        const std::string enginePath = pathToUtf8(library);
+        namespace engine = infrastructure::engine;
+        using Titles = std::vector<std::string>;
+        const QStringList engineOnly{QStringLiteral("engine")};
+        const auto mdbBytes = [&]() {
+            std::ifstream in(library / "Database2" / "m.db", std::ios::binary);
+            std::stringstream bytes;
+            bytes << in.rdbuf();
+            return bytes.str();
+        };
+        const auto refused = [&](std::shared_ptr<PendingChange> change) {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            return runSaveLoop({change}, ctx);
+        };
+        const auto rename = [&](const std::string &from, const std::string &to, const QStringList &libraries) {
+            return std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, from, to, libraries);
+        };
+        const auto titlesAt = [&](const std::string &path) {
+            const auto ids = engine::enginePlaylistIdsAtPath(enginePath, path);
+            assert(ids.size() == 1);
+            return engine::enginePlaylistTitlesOfId(enginePath, ids.front());
+        };
+
+        // Create below a path only the top-level playlist spells.
+        (void)engine::createEnginePlaylist(enginePath, Titles{"YA/YB"});
+        {
+            const auto made = save(std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, "YA/YB/New", engineOnly));
+            assert(made.appliedIds.size() == 1);
+            assert((titlesAt("YA/YB/New") == Titles{"YA/YB", "New"}) && "inside the top-level playlist, no folder YA made");
+            assert(engine::enginePlaylistCountAtPath(enginePath, "YA") == 0);
+        }
+        // The folder twin appears: the same create is refused, nothing written.
+        {
+            auto db = djinterop::engine::load_database(enginePath);
+            db.create_root_playlist("YA").create_sub_playlist("YB");
+        }
+        assert(engine::enginePlaylistCountAtPath(enginePath, "YA/YB") == 2);
+        {
+            const std::string before = mdbBytes();
+            const SaveLoopResult r = refused(std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, "YA/YB/Other", engineOnly));
+            assert(r.appliedIds.isEmpty() && r.error.contains(QStringLiteral("Engine has 2 playlists named \"YA/YB\"")));
+            assert(r.error.contains(QStringLiteral("scan the stick again")));
+            assert(mdbBytes() == before && "nothing written");
+            const SaveLoopResult renamed = refused(rename("YA/YB", "YC", engineOnly));
+            assert(renamed.appliedIds.isEmpty() && renamed.error.contains(QStringLiteral("2 playlists")));
+            assert(mdbBytes() == before && "the rename of a twin path writes nothing");
+        }
+        // Rename by a path only the top-level playlist spells, with another
+        // playlist inside a folder of the same first title: the folder's
+        // child is not touched.
+        (void)engine::createEnginePlaylist(enginePath, Titles{"ZA/ZB"});
+        (void)engine::createEnginePlaylist(enginePath, Titles{"ZA", "Kid"});
+        {
+            const auto done = save(rename("ZA/ZB", "ZC", engineOnly));
+            assert(done.appliedIds.size() == 1);
+            assert((titlesAt("ZC") == Titles{"ZC"}) && "the top-level playlist is renamed, at the top level");
+            assert(engine::enginePlaylistCountAtPath(enginePath, "ZA/ZB") == 0);
+            assert((titlesAt("ZA/Kid") == Titles{"ZA", "Kid"}) && "the folder's child stays");
+        }
+    }
+    std::cout << "case 22b (Engine twins spelling one path: the right one created in or renamed, ambiguity refused) OK\n";
+
     // 23. A rename one library refuses is made nowhere (#331): every
     //     library is checked before the first write, so rekordbox,
     //     OneLibrary or Engine alone holding the new name, or Engine having

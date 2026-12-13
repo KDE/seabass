@@ -290,10 +290,14 @@ public:
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(),
                                                                    m_itemCountHint,
                                                                    rekordboxExportSyncOwner().toStdString());
-            for (const auto &playlist : infrastructure::engine::listEnginePlaylists(session.writeRoot())) {
-                if (playlist.path.size() > m_path.size() && playlist.path.compare(0, m_path.size(), m_path) == 0
-                    && playlist.path[m_path.size()] == '/') {
-                    const QString quoted = quotedPath(playlist.path);
+            // Below by the parent chain of the playlist's id, not by a
+            // path prefix, which a "/" inside a title would satisfy for
+            // another playlist. Several spelling the path are left to the
+            // delete below, which refuses them.
+            const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(session.writeRoot(), m_path);
+            if (ids.size() == 1) {
+                for (const auto &path : infrastructure::engine::enginePlaylistPathsBelowId(session.writeRoot(), ids.front())) {
+                    const QString quoted = quotedPath(path);
                     if (!inside.contains(quoted)) {
                         inside << quoted;
                     }
