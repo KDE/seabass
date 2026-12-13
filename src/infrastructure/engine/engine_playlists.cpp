@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <optional>
 #include <set>
@@ -998,6 +999,12 @@ struct RenameTarget
     bool inPlace = true;
     std::vector<std::int64_t> parents;
     std::string parentPath;
+    // How the titles were matched where they name no playlist themselves:
+    // inPlace by the old parent's spelling only (#331), or the new parent
+    // found by its spelling alone, an Engine folder chain A, B where the
+    // titles say one folder "A/B" (a library made before #327).
+    bool inPlaceBySpelling = false;
+    bool parentBySpelling = false;
 };
 
 RenameTarget renameTarget(const PlaylistTree &tree, std::int64_t subject, const std::vector<std::string> &toTitles)
@@ -1014,14 +1021,25 @@ RenameTarget renameTarget(const PlaylistTree &tree, std::int64_t subject, const 
     const std::string oldParentPath = target.oldParent == 0                ? std::string()
                                       : oldParentSpelled == tree.spelled.end() ? std::string("\n")
                                                                                : oldParentSpelled->second;
-    target.inPlace = titlesOf(tree, target.oldParent) == parentTitles || oldParentPath == target.parentPath;
+    const bool sameTitles = titlesOf(tree, target.oldParent) == parentTitles;
+    target.inPlace = sameTitles || oldParentPath == target.parentPath;
     if (target.inPlace) {
+        target.inPlaceBySpelling = !sameTitles;
         target.parents = {target.oldParent};
         return target;
     }
     target.parents = playlistsByTitles(tree, parentTitles);
-    if (!parentTitles.empty() && target.parents.size() == 1 && tree.at(target.parentPath).size() > 1) {
-        target.parents = tree.at(target.parentPath);
+    if (!parentTitles.empty()) {
+        const std::vector<std::int64_t> spelled = tree.at(target.parentPath);
+        if (target.parents.size() == 1 && spelled.size() > 1) {
+            target.parents = spelled;
+        } else if (target.parents.empty() && !spelled.empty()) {
+            // Moved by its spelling before #324: the one folder spelled
+            // so is the one meant, with titles cut differently. Two
+            // spelled so are refused as ambiguous, not as missing.
+            target.parents = spelled;
+            target.parentBySpelling = spelled.size() == 1;
+        }
     }
     return target;
 }
@@ -1266,13 +1284,22 @@ bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::strin
     const RenameTarget target = renameTarget(tree, subject, toTitles);
     const std::int64_t oldParent = target.oldParent;
     if (target.parents.empty()) {
-        throw std::runtime_error("engine: no playlist \"" + target.parentPath + "\"");
+        throw std::runtime_error("engine: no playlist \"" + target.parentPath + "\" to move \"" + fromPath
+                                 + "\" into; create that folder first");
     }
     if (target.parents.size() > 1) {
         throw std::runtime_error("engine: " + std::to_string(target.parents.size()) + " playlists spell \""
                                  + target.parentPath + "\"; refusing to pick one");
     }
     const std::int64_t newParent = target.parents.front();
+    if (target.inPlaceBySpelling) {
+        std::cerr << "note: engine: \"" << toPath << "\" spells the parent \"" << fromPath
+                  << "\" already has, with its titles cut differently; renaming it in place\n";
+    }
+    if (target.parentBySpelling) {
+        std::cerr << "note: engine: Engine spells the folder \"" << target.parentPath
+                  << "\" with different titles than asked; moving \"" << fromPath << "\" into the one folder spelled so\n";
+    }
     if (!target.inPlace && tree.within(newParent, subject)) {
         throw std::runtime_error("engine: cannot move \"" + fromPath + "\" into itself (\"" + toPath + "\")");
     }

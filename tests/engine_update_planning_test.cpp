@@ -719,6 +719,35 @@ int main()
         std::cout << "playlist renamed by id OK\n";
     }
 
+    // A rename carries rekordbox's titles, a "/" in one included (#324).
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3")};
+        w.engine = {en("e1", "Music/A.mp3")};
+        w.rekordboxPlaylists = {{"Old", false, 1, 0, "Old", 0, {"Old"}}};
+        w.enginePlaylists = {{"Old", false, 1, {"Old"}}};
+        const auto base = baselineOf(w);
+        w.rekordboxPlaylists = {{"Iranian Chillout / Isfahan", false, 1, 0, "Iranian Chillout / Isfahan", 0,
+                                 {"Iranian Chillout / Isfahan"}}};
+        const auto p = plan(w, base);
+        assert(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].toPath == "Iranian Chillout / Isfahan");
+        assert((p.playlistsToRename[0].toTitles == std::vector<std::string>{"Iranian Chillout / Isfahan"}));
+
+        // A move into a folder with a "/" in its title.
+        World m;
+        m.rekordbox = w.rekordbox;
+        m.engine = w.engine;
+        m.rekordboxPlaylists = {{"A / B", true, 2, 0, "A / B", 0, {"A / B"}}, {"Old", false, 1, 0, "Old", 1, {"Old"}}};
+        m.enginePlaylists = {{"A / B", true, 1, {"A / B"}}, {"Old", false, 1, {"Old"}}};
+        const auto moveBase = baselineOf(m);
+        m.rekordboxPlaylists = {{"A / B", true, 2, 0, "A / B", 0, {"A / B"}},
+                                {"A / B/Old", false, 1, 2, "Old", 0, {"A / B", "Old"}}};
+        const auto q = plan(m, moveBase);
+        assert(q.playlistsToRename.size() == 1 && q.playlistsToRename[0].toPath == "A / B/Old");
+        assert((q.playlistsToRename[0].toTitles == std::vector<std::string>{"A / B", "Old"}));
+        std::cout << "a rename carries the playlist's own titles OK\n";
+    }
+
     // #99, as the TESTSHARK round found it: the record holds rekordbox
     // playlist 2 as "T73 Delete Me" with A and B. The DJ deleted it in
     // rekordbox and exported a new, unrelated "T73 New" with C and D, and

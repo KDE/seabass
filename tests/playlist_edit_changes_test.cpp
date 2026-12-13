@@ -1420,6 +1420,21 @@ int main(int argc, char **argv)
         assert(inFolder.appliedIds.size() == 1 && "renamed inside the folder, not cut at the slash in its name");
         assert(playlistWhereabouts(pioneerQ, libraryQ, "A / B/Kid2").having == oneOnly);
 
+        // The same in Engine (#324): the folder "E / F" holds "Kid". The
+        // new path goes to Engine as titles, not cut at the "/" in the
+        // folder's title.
+        (void)infrastructure::engine::createEnginePlaylist(pathToUtf8(library), std::vector<std::string>{"E / F", "Kid"});
+        const QStringList engineOnly{QStringLiteral("engine")};
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "E / F/Kid").having == engineOnly);
+        const auto inEngineFolder =
+            save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "E / F/Kid", "Kid2", engineOnly));
+        if (!inEngineFolder.error.isEmpty()) {
+            std::cerr << "engine rename in \"E / F\": " << inEngineFolder.error.toStdString() << "\n";
+        }
+        assert(inEngineFolder.error.isEmpty() && inEngineFolder.appliedIds.size() == 1);
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "E / F/Kid2").having == engineOnly);
+        assert(infrastructure::engine::enginePlaylistCountAtPath(pathToUtf8(library), "E / F/Kid") == 0);
+
         // Two rows naming each other as parent: a path the guarded walk
         // spells (64 parents up) is the one asked for; the walk up the
         // parents must end, not loop for ever. Nothing can be renamed by

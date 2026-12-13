@@ -520,6 +520,35 @@ int main(int argc, char **argv)
         assert(throws([&] { renameEnginePlaylist(library, "Playlist 013", Titles{}); }, "titles: none"));
         assert(throws([&] { renameEnginePlaylist(library, "Playlist 013", Titles{"G", ""}); }, "titles: empty title"));
         unchangedApartFrom({}, {});
+
+        // A library made before #327: Engine has the folder chain Chain,
+        // Link where rekordbox has one folder "Chain/Link". The one folder
+        // spelled so is the one meant, as before titles.
+        createEnginePlaylist(library, "Chain/Link");
+        const std::int64_t chain = playlistId(db, "Chain", 0);
+        const std::int64_t link = playlistId(db, "Link", chain);
+        unchangedApartFrom({}, {0, chain});
+        const std::int64_t id013 = playlistId(db, "Playlist 013", 0);
+        assert(engineRenameRefusal(library, "Playlist 013", Titles{"Chain/Link", "Moved 013"}).empty()
+               && "the preflight agrees with the write");
+        assert(renameEnginePlaylist(library, "Playlist 013", Titles{"Chain/Link", "Moved 013"}));
+        assert(playlistId(db, "Moved 013", link) == id013 && "moved into the folder its spelling names");
+        unchangedApartFrom({}, {0, link});
+        // Titles that name nothing and a spelling two playlists have: still refused.
+        createEnginePlaylist(library, "Tri/Two/One");
+        const std::int64_t tri = playlistId(db, "Tri", 0);
+        const std::int64_t two = playlistId(db, "Two", tri);
+        {
+            auto d = djinterop::engine::load_database(library);
+            d.create_root_playlist("Tri/Two/One");
+        }
+        assert(enginePlaylistCountAtPath(library, "Tri/Two/One") == 2);
+        unchangedApartFrom({}, {0, tri, two});
+        assert(engineRenameRefusal(library, "Playlist 014", Titles{"Tri/Two", "One", "X"}).find("more than one")
+               != std::string::npos);
+        assert(throws([&] { renameEnginePlaylist(library, "Playlist 014", Titles{"Tri/Two", "One", "X"}); },
+                      "titles: spelling names two"));
+        unchangedApartFrom({}, {});
     }
     (void)child;
     (void)plantedAmbiguous;

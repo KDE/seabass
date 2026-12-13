@@ -424,6 +424,20 @@ private:
         return it == titlesAt.end() ? std::vector<std::string>() : it->second;
     }
 
+    // A rekordbox playlist's own titles, found by its id, where the reader
+    // gave them: two playlists may spell one path, and the path's titles
+    // are the first one's (#324). Else the path's.
+    std::vector<std::string> titlesOf(const BaselinePlaylist &playlist) const
+    {
+        for (const auto &info : in.rekordboxPlaylists) {
+            if (info.id == playlist.id && info.path == playlist.path && !info.titles.empty()
+                && joined(info.titles, info.titles.size()) == info.path) {
+                return info.titles;
+            }
+        }
+        return titlesOf(playlist.path);
+    }
+
     static std::string joined(const std::vector<std::string> &titles, std::size_t count)
     {
         std::string out;
@@ -1240,7 +1254,7 @@ private:
             rename.pdbId = r.id;
             rename.fromPath = from;
             rename.toPath = r.path;
-            rename.toTitles = titlesOf(r.path);
+            rename.toTitles = titlesOf(r);
             rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
                                        "Rename " + quoted(from) + " to " + quoted(r.path), state, parentDeps);
             choice.emplace_back(std::move(rename));
@@ -1740,7 +1754,7 @@ private:
                 move.pdbId = r.id;
                 move.fromPath = from;
                 move.toPath = r.path;
-                move.toTitles = titlesOf(r.path);
+                move.toTitles = titlesOf(r);
                 move.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
                                          "Move " + quoted(from) + " to " + quoted(r.path), state, parentDeps);
                 conflict.rekordboxChoice.emplace_back(std::move(move));
@@ -1780,7 +1794,7 @@ private:
                     rename.pdbId = r.id;
                     rename.fromPath = pathAfterRenames(b->path);
                     rename.toPath = r.path;
-                    rename.toTitles = titlesOf(r.path);
+                    rename.toTitles = titlesOf(r);
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
                                                unsureWhich ? keptByTheRenameText(*b, r)
                                                            : "rekordbox renamed this playlist from " + quoted(b->path)
@@ -1845,7 +1859,7 @@ private:
                     rename.pdbId = r.id;
                     rename.fromPath = pathAfterRenames(*guess);
                     rename.toPath = r.path;
-                    rename.toTitles = titlesOf(r.path);
+                    rename.toTitles = titlesOf(r);
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::NoBaselineRenameGuess,
                                                "Rename " + quoted(*guess) + " to " + quoted(r.path), state, parentDeps);
                     create.header = makeHeader(key, true, false, EngineUpdateReason::NoBaselineRenameGuess,
