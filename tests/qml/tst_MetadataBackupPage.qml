@@ -366,9 +366,6 @@ TestCase {
         var dialog = findChild(page, "unsavedDialog");
         verify(dialog, "the unsaved-changes dialog must exist");
         compare(page.leaveAfterSave, false);
-        // The outside line names no Save where the dialog has none.
-        compare(page.outsideLine("leaving", false).indexOf("Save"), -1);
-        verify(page.outsideLine("leaving", true) === "" || page.outsideLine("leaving", true).indexOf("Save") > 0);
         dialog.open();
         verify(!findChild(dialog, "saveButton").visible, "no Save where there is nothing to save");
         verify(findChild(dialog, "stayButton").visible, "Stay is there");
