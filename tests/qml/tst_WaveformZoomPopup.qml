@@ -1134,18 +1134,47 @@ TestCase {
         compare(ticks.filter((tick) => tick.timeMs === 62000)[0].bar, 32);
     }
 
-    // A frame of playback moves the strip and paints nothing, but the
-    // tile that scrolls into view.
-    function test_playbackRepaintsNoTile() {
-        const player = makeFakePlayer({position: 60000});
-        const popup = openLoaded(player);
-        waitForTiles(popup);
+    // Every canvas of every tile watched for `paint`.
+    function paintSpies(popup) {
         const spies = [];
         for (const tile of tiles(popup)) {
             for (const canvas of [tile, findChild(tile, "beatGridLayer"), findChild(tile, "waveformOverlay")]) {
                 spies.push(createTemporaryObject(spyComponent, testCase, {target: canvas, signalName: "paint"}));
             }
         }
+        return spies;
+    }
+
+    // waitForTiles returns once every canvas has painted, but a canvas
+    // can be asked to paint again by a size or a property that settles
+    // just after (a tile marked made, the ruler lane), and that paint
+    // comes a frame later. Waits until none arrives for five frames, so
+    // a test that counts paints counts only its own.
+    function waitForNoPaints(popup) {
+        const spies = paintSpies(popup);
+        const total = () => spies.reduce((sum, spy) => sum + spy.count, 0);
+        let last = -1;
+        let quiet = 0;
+        for (let i = 0; i < 100 && quiet < 5; ++i) {
+            wait(20);
+            const now = total();
+            quiet = now === last ? quiet + 1 : 0;
+            last = now;
+        }
+        verify(quiet >= 5, "the canvases stopped painting");
+        for (const spy of spies) {
+            spy.destroy();
+        }
+    }
+
+    // A frame of playback moves the strip and paints nothing, but the
+    // tile that scrolls into view.
+    function test_playbackRepaintsNoTile() {
+        const player = makeFakePlayer({position: 60000});
+        const popup = openLoaded(player);
+        waitForTiles(popup);
+        waitForNoPaints(popup);
+        const spies = paintSpies(popup);
         const firstTiles = [popup.firstTile];
         const xBefore = strip(popup).x;
         player.playing = true;
