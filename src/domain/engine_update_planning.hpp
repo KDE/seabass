@@ -256,6 +256,11 @@ struct MembershipEdit
     Kind kind = Kind::Add;
     std::uint32_t pdbId = 0;
     std::string playlistPath;  // Engine's path at apply time: rekordbox's path now
+    // Engine's own titles of that playlist as read from its m.db, top level
+    // first, so the writer finds it by id (#324). Empty when Engine has no
+    // such playlist yet or will only have it after a rename of this sync:
+    // never rekordbox's titles, which may spell the path differently.
+    std::vector<std::string> engineTitles;
     std::string pathKey;
     // Add: rekordbox's row (Engine's may not exist yet; the writer finds
     // it by file at apply time). Remove: Engine's row.

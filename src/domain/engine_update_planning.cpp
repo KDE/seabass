@@ -438,6 +438,19 @@ private:
         return titlesOf(playlist.path);
     }
 
+    // Engine's own titles of its playlist at `path`, from its read; empty
+    // when it has none there or its titles do not spell the path.
+    std::vector<std::string> engineTitlesAt(const std::string &path) const
+    {
+        for (const auto &playlist : in.enginePlaylists) {
+            if (playlist.path == path && !playlist.folder && !playlist.titles.empty()
+                && joined(playlist.titles, playlist.titles.size()) == path) {
+                return playlist.titles;
+            }
+        }
+        return {};
+    }
+
     static std::string joined(const std::vector<std::string> &titles, std::size_t count)
     {
         std::string out;
@@ -2139,6 +2152,9 @@ private:
                 edit.kind = MembershipEdit::Kind::Remove;
                 edit.pdbId = r.id;
                 edit.playlistPath = path;
+                if (!st.created && st.engineNow == path) {
+                    edit.engineTitles = engineTitlesAt(path);
+                }
                 edit.pathKey = key;
                 if (const Track *row = engineRow(key)) {
                     edit.track = *row;
@@ -2152,6 +2168,9 @@ private:
                 edit.kind = MembershipEdit::Kind::Add;
                 edit.pdbId = r.id;
                 edit.playlistPath = path;
+                if (!st.created && st.engineNow == path) {
+                    edit.engineTitles = engineTitlesAt(path);
+                }
                 edit.pathKey = key;
                 edit.track = *rByKey.at(key);
                 edit.afterPathKey = after;

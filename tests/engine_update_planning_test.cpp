@@ -597,6 +597,28 @@ int main()
         std::cout << "one file in two letter cases is level OK\n";
     }
 
+    // #324: a membership edit carries Engine's own titles of the playlist,
+    // so a title holding "/" is written by id. rekordbox's reader gave no
+    // titles here, so they cannot be where the edit's titles come from.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
+        w.rekordboxPlaylists = {{"A/B", false, 1}};
+        w.enginePlaylists = {EnginePlaylistInfo{"A/B", false, 1, {"A/B"}}};
+        w.importKey = {{"e1", 14204}};
+        const auto base = baselineOf(w);
+        w.rekordbox.push_back(rb("2", "Music/B.mp3", {{"A/B", 0}}));
+        w.engine.push_back(en("e2", "Music/B.mp3"));
+        w.importKey["e2"] = 14204;
+        const auto p = plan(w, base);
+        assert(p.membership.size() == 1);
+        const auto &edit = p.membership[0];
+        assert(edit.playlistPath == "A/B");
+        assert((edit.engineTitles == std::vector<std::string>{"A/B"}));
+        std::cout << "membership edit carries Engine's titles OK\n";
+    }
+
     // B equals E, rekordbox added a track: add, checked.
     {
         World w;

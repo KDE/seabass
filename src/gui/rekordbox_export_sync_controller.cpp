@@ -1606,8 +1606,12 @@ void RekordboxExportSyncController::stageSelected()
         // first, adds in rekordbox's order.
         std::vector<std::string> order;
         std::map<std::string, std::vector<std::size_t>> byPlaylist;
+        std::map<std::string, std::vector<std::string>> engineTitles;
         for (std::size_t i : members) {
             const auto &e = std::get<MembershipEdit>(*rows[i].edit);
+            if (!e.engineTitles.empty()) {
+                engineTitles[e.playlistPath] = e.engineTitles;
+            }
             if (!byPlaylist.count(e.playlistPath)) {
                 order.push_back(e.playlistPath);
             }
@@ -1640,10 +1644,12 @@ void RekordboxExportSyncController::stageSelected()
                 }
                 addList.push_back(std::move(add));
             }
+            const std::vector<std::string> titles = engineTitles[playlist];
             planned.push_back({group, true,
-                               [enginePath, playlist, addList, removeList](int hint) -> std::unique_ptr<PendingChange> {
+                               [enginePath, playlist, addList, removeList,
+                                titles](int hint) -> std::unique_ptr<PendingChange> {
                                    return std::make_unique<EngineMembershipChange>(enginePath, playlist, addList,
-                                                                                   removeList, hint);
+                                                                                   removeList, hint, titles);
                                }});
         }
     }
