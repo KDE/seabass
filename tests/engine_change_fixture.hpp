@@ -35,6 +35,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
@@ -242,6 +243,16 @@ inline gui::SaveLoopResult saveChanges(const std::vector<std::shared_ptr<gui::Pe
 {
     application::CancellationToken token;
     gui::SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, rekordboxPath, enginePath);
+    // The fixture stick is a folder on the test machine's disk, so the real
+    // measurement reads that disk: with less than 2% free (or 1 GB) the
+    // save releases its own automatic backups to make room, and Undo then
+    // finds none. A Mac at 99% full failed two Undo tests that way. These
+    // tests are about the changes, not about a tight stick, so the stick
+    // has plenty of room here.
+    infrastructure::backup::StickSpace roomy;
+    roomy.capacityBytes = std::uint64_t{64} << 30;
+    roomy.freeBytes = std::uint64_t{32} << 30;
+    ctx.setMeasuredSpaceForTesting(roomy);
     return gui::runSaveLoop(changes, ctx);
 }
 
