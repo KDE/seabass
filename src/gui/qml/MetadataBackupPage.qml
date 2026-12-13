@@ -432,14 +432,19 @@ Page {
 
     // The rows staged outside the picked playlist, which a Save leaves
     // alone and leaving or changing source drops.
-    function outsideLine(verb) {
+    // `withSave`: the dialog has a Save to say they are not part of.
+    function outsideLine(verb, withSave) {
         const n = controller.stagedOutsideCount;
         if (n === 0) {
             return "";
         }
-        return n + (n === 1 ? " track" : " tracks") + " staged outside \u201c" + controller.selectedPlaylist
-            + "\u201d " + (n === 1 ? "is" : "are") + " not part of this Save; " + verb + " drops "
-            + (n === 1 ? "it." : "them.");
+        const one = n === 1;
+        const noun = n + (one ? " track" : " tracks");
+        const where = "\u201c" + controller.selectedPlaylist + "\u201d";
+        const drops = verb + " drops " + (one ? "it." : "them.");
+        return withSave
+            ? noun + " staged outside " + where + (one ? " is" : " are") + " not part of this Save; " + drops
+            : noun + (one ? " is" : " are") + " staged outside " + where + "; " + drops;
     }
 
     function runPendingLeave() {
@@ -1224,7 +1229,7 @@ Page {
             ? root.plural(controller.pendingCount, "change is staged and not in the backup yet.",
                           "changes are staged and not in the backup yet.") : "")
             + (controller.pendingCount > 0 && controller.stagedOutsideCount > 0 ? " " : "")
-            + root.outsideLine("leaving")
+            + root.outsideLine("leaving", true)
         saveText: root.saveVerb
         // Nothing for a Save to do: only the rows outside the playlist are
         // staged, so the way out is to discard them or stay.
@@ -1258,7 +1263,7 @@ Page {
                 ? root.plural(controller.pendingCount, "change is staged against ", "changes are staged against ")
                     + (controller.browsingStore ? "the backup" : controller.sourceStickLabel) + ". "
                 : "")
-            + (controller.stagedOutsideCount > 0 ? root.outsideLine("changing source") + " " : "")
+            + (controller.stagedOutsideCount > 0 ? root.outsideLine("changing source", false) + " " : "")
             + "Changing source discards what is staged, because what it was decided against is about to be "
             + "read again. Nothing has been written, so nothing is lost but the ticking."
         acceptText: "Discard and change"

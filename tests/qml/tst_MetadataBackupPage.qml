@@ -370,6 +370,17 @@ TestCase {
         verify(!findChild(dialog, "saveButton").visible, "no Save where there is nothing to save");
         verify(findChild(dialog, "stayButton").visible, "Stay is there");
         verify(findChild(dialog, "discardButton").visible, "and Discard");
+        const stay = findChild(dialog, "stayButton");
+        tryVerify(function () { return stay.activeFocus; }, 2000, "Stay has the focus");
+        verify(stay.highlighted, "and is the default");
+        verify(!findChild(dialog, "discardButton").highlighted, "Discard is not");
+        var rejected = 0;
+        dialog.rejected.connect(function () { rejected++; });
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "visible", false, 2000, "Return answers Stay: the dialog closes without Discard");
+        compare(rejected, 1, "as a rejection");
+        compare(page.leaveAfterSave, false);
+        dialog.open();
         dialog.saveRequested();
         compare(page.leaveAfterSave, false, "a Save asked of an empty Save sets nothing to leave after");
         dialog.close();

@@ -37,6 +37,7 @@ SeabassDialog {
 
     footer: DialogButtonBox {
         Button {
+            id: saveButton
             objectName: "saveButton"
             visible: dialog.saveOffered
             text: dialog.saveText
@@ -44,6 +45,7 @@ SeabassDialog {
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
         }
         Button {
+            id: stayButton
             objectName: "stayButton"
             visible: !dialog.saveOffered
             text: "Stay"
@@ -61,4 +63,12 @@ SeabassDialog {
         }
     }
     onAccepted: dialog.saveRequested()
+
+    // Return answers the default: Save, or Stay where there is nothing to
+    // save. Marked, so that every opening starts from it (resetFooterDefault).
+    function markOwnDefault() {
+        dialog.markFooterDefault(dialog.saveOffered ? saveButton : stayButton);
+    }
+    onSaveOfferedChanged: dialog.markOwnDefault()
+    Component.onCompleted: dialog.markOwnDefault()
 }
