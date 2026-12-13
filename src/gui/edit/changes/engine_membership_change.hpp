@@ -73,7 +73,8 @@ public:
     };
 
     EngineMembershipChange(QString enginePath, std::string playlistPath, std::vector<Add> adds,
-                           std::vector<Remove> removes, int itemCountHint);
+                           std::vector<Remove> removes, int itemCountHint,
+                           std::vector<std::string> playlistTitles = {});
 
     static QString idFor(const std::string &playlistPath);
 
@@ -101,6 +102,8 @@ private:
     std::vector<Add> m_adds;
     std::vector<Remove> m_removes;
     int m_itemCountHint = 1;
+    // The playlist's titles from the top level down, when known (#324).
+    std::vector<std::string> m_playlistTitles;
     int m_added = 0;
     int m_removed = 0;
     int m_alreadyDone = 0;

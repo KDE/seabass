@@ -17,9 +17,10 @@ namespace seabass::gui
 {
 
 EngineMembershipChange::EngineMembershipChange(QString enginePath, std::string playlistPath, std::vector<Add> adds,
-                                               std::vector<Remove> removes, int itemCountHint)
+                                               std::vector<Remove> removes, int itemCountHint,
+                                               std::vector<std::string> playlistTitles)
     : m_enginePath(std::move(enginePath)), m_playlist(std::move(playlistPath)), m_adds(std::move(adds)),
-      m_removes(std::move(removes)), m_itemCountHint(itemCountHint)
+      m_removes(std::move(removes)), m_itemCountHint(itemCountHint), m_playlistTitles(std::move(playlistTitles))
 {
 }
 
@@ -95,16 +96,34 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, label);
         const std::string root = session.writeRoot();
-        const int playlists = infrastructure::engine::enginePlaylistCountAtPath(root, m_playlist);
-        if (playlists == 0) {
+        // The playlist is found once, before any write, and written by its
+        // id from then on (#324). The titles, when they spell the path,
+        // tell two playlists that spell one path apart; without them a
+        // path two playlists spell stays ambiguous.
+        std::string spelled;
+        for (size_t i = 0; i < m_playlistTitles.size(); ++i) {
+            spelled += (i ? "/" : "") + m_playlistTitles[i];
+        }
+        std::vector<std::int64_t> found;
+        if (!m_playlistTitles.empty() && spelled == m_playlist) {
+            try {
+                found.push_back(infrastructure::engine::resolveEnginePlaylistId(root, m_playlistTitles));
+            } catch (const std::runtime_error &) {
+                found = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
+            }
+        } else {
+            found = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
+        }
+        if (found.empty()) {
             return ChangeOutcome::failure(
                 QStringLiteral("Engine has no playlist %1 to update.").arg(quotedPath(m_playlist)));
         }
-        if (playlists > 1) {
+        if (found.size() > 1) {
             return ChangeOutcome::failure(QStringLiteral("Engine has %1 playlists named %2; not guessing which to update.")
-                                              .arg(playlists)
+                                              .arg(found.size())
                                               .arg(quotedPath(m_playlist)));
         }
+        const std::int64_t listId = found.front();
         // The one row of a file, nothing when it has none, a failure
         // message when it has more.
         QString ambiguity;
@@ -138,7 +157,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                         .arg(*id)
                         .arg(QString::fromStdString(r.filePath)));
             }
-            if (infrastructure::engine::removeFromEnginePlaylist(root, m_playlist, *id)) {
+            if (infrastructure::engine::removeFromEnginePlaylistById(root, listId, *id)) {
                 ++m_removed;
             } else {
                 ++m_alreadyDone;
@@ -157,7 +176,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
             }
             bool added = false;
             if (!a.afterFilePath) {
-                added = infrastructure::engine::insertAtStartOfEnginePlaylist(root, m_playlist, *id);
+                added = infrastructure::engine::insertAtStartOfEnginePlaylistById(root, listId, *id);
             } else {
                 // A missing anchor (no row for its file, or a row not in
                 // the playlist) appends: insertIntoEnginePlaylist does
@@ -166,7 +185,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                 if (!ambiguity.isEmpty()) {
                     return ChangeOutcome::failure(ambiguity);
                 }
-                added = infrastructure::engine::insertIntoEnginePlaylist(root, m_playlist, *id, anchor);
+                added = infrastructure::engine::insertIntoEnginePlaylistById(root, listId, *id, anchor);
             }
             if (added) {
                 ++m_added;

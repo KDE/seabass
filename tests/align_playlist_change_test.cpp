@@ -1040,6 +1040,70 @@ int main(int argc, char **argv)
     }
     std::cout << "case 7 (adds to an existing playlist go after its members, in the reference's order) OK\n";
 
+    // 9. Engine playlists by id (#324). A root playlist titled "Tw/Pl" and
+    //    the folder Tw holding "Pl" spell one path. With the reference's
+    //    titles the change finds the one it means, writes only it, and the
+    //    path is not refused as ambiguous. Without titles the twins are
+    //    still refused, nothing written.
+    {
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(engine));
+            db.create_root_playlist("Tw/Pl");
+            db.create_root_playlist("Tw").create_sub_playlist("Pl");
+        }
+        using Titles = std::vector<std::string>;
+        const std::int64_t flat = infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Tw/Pl"});
+        const std::int64_t nested = infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Tw", "Pl"});
+        assert(flat != nested);
+        const auto listed = [&](std::int64_t id) {
+            return infrastructure::engine::engineTrackIdsInPlaylistById(pathToUtf8(engine), id);
+        };
+        domain::PlaylistAlignment toEngine;
+        toEngine.format = "engine";
+        toEngine.add = {engineRow(engineId[A01]), engineRow(engineId[A02])};
+        const auto run = [&](const Titles &titles) {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+            return runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                   pioneerQ, engineQ, "Tw/Pl", "rekordbox", std::vector<domain::PlaylistAlignment>{toEngine}, 1,
+                                   std::map<std::string, int>{}, titles)},
+                               ctx);
+        };
+        const auto refused = run({});
+        assert(!refused.error.isEmpty() && "twins by path, no titles: refused");
+        assert(listed(flat).empty() && listed(nested).empty() && "nothing written");
+        const auto flatSaved = run({"Tw/Pl"});
+        assert(flatSaved.error.isEmpty() && flatSaved.appliedIds.size() == 1);
+        assert((listed(flat) == std::vector<std::int64_t>{engineId[A01], engineId[A02]}));
+        assert(listed(nested).empty() && "the folder's playlist is not touched");
+        // The same, the other way: the nested one by its titles.
+        toEngine.remove = {engineRow(engineId[A01])};
+        toEngine.add = {engineRow(engineId[A03])};
+        const auto nestedSaved = run({"Tw", "Pl"});
+        assert(nestedSaved.error.isEmpty());
+        assert((listed(nested) == std::vector<std::int64_t>{engineId[A03]}));
+        assert((listed(flat) == std::vector<std::int64_t>{engineId[A01], engineId[A02]}) && "the flat one is untouched");
+        // Two playlists of one title in different folders: each by its own titles.
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(engine));
+            db.create_root_playlist("SameA").create_sub_playlist("Same");
+            db.create_root_playlist("SameB").create_sub_playlist("Same");
+        }
+        domain::PlaylistAlignment toSame;
+        toSame.format = "engine";
+        toSame.add = {engineRow(engineId[A03])};
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+        const auto r = runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                       pioneerQ, engineQ, "SameB/Same", "rekordbox",
+                                       std::vector<domain::PlaylistAlignment>{toSame}, 1, std::map<std::string, int>{},
+                                       Titles{"SameB", "Same"})},
+                                   ctx);
+        assert(r.error.isEmpty());
+        assert((listed(infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"SameB", "Same"}))
+                == std::vector<std::int64_t>{engineId[A03]}));
+        assert(listed(infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"SameA", "Same"})).empty());
+    }
+    std::cout << "case 9 (Engine playlists by id: a title holding a slash, same-named playlists in two folders) OK\n";
+
     fs::remove_all(three);
     std::cout << "align_playlist_change_test: all cases passed\n";
     return 0;

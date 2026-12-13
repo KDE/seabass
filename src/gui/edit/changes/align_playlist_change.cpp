@@ -228,6 +228,14 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             const FormatWriteSession *existing = existingFormatWriteSession(ctx, format, catalog);
             return existing ? std::pair{existing->writeRoot(), true} : std::pair{catalog, false};
         };
+        // Whether the reference's titles spell this playlist's path.
+        const auto engineByTitles = [this] {
+            std::string spelled;
+            for (size_t i = 0; i < m_referenceTitles.size(); ++i) {
+                spelled += (i ? "/" : "") + m_referenceTitles[i];
+            }
+            return !m_referenceTitles.empty() && spelled == m_playlist;
+        };
         std::map<std::string, int> spellings = m_twinsAtScan;
         const auto count = [&spellings](const char *format, int now) {
             spellings[format] = std::max(spellings[format], now);
@@ -269,9 +277,23 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         if (!enginePath.empty() && present(pathFromUtf8(enginePath) / "Database2" / "m.db")) {
             const auto [root, saving] = rootFor("engine", enginePath);
             // The stick's m.db, when nothing in the save writes it, from
-            // a copy whenever a read would write beside it.
-            count("engine", infrastructure::engine::enginePlaylistCountAtPath(
-                                root, m_playlist, saving ? infrastructure::ReadFor::Writing : infrastructure::ReadFor::Reading));
+            // a copy whenever a read would write beside it. The reference's titles, when they spell this path, tell a
+            // playlist from another that spells it too (#324).
+            const bool one = saving && engineByTitles() && [&] {
+                try {
+                    infrastructure::engine::resolveEnginePlaylistId(root, m_referenceTitles);
+                    return true;
+                } catch (const std::runtime_error &) {
+                    return false;
+                }
+            }();
+            if (one) {
+                spellings["engine"] = 1;
+            } else {
+                count("engine", infrastructure::engine::enginePlaylistCountAtPath(
+                                    root, m_playlist,
+                                    saving ? infrastructure::ReadFor::Writing : infrastructure::ReadFor::Reading));
+            }
         }
         if (const QString why = twinsRefusal(spellings, m_playlist); !why.isEmpty()) {
             return ChangeOutcome::failure(why);
@@ -279,6 +301,21 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         if (rekordboxLacksIt) {
             return ChangeOutcome::failure(QStringLiteral("rekordbox has no playlist \"%1\" any more, so nothing was changed.")
                                               .arg(QString::fromStdString(m_playlist)));
+        }
+        // Engine's playlist is found once and written by id (#324). The
+        // reference's titles tell it from another that spells the same
+        // path; without them the path has to name one. Found before any
+        // library is written, unless this save creates it below.
+        std::optional<std::int64_t> engineListId;
+        const auto resolveEngineList = [&](const std::string &root) {
+            return engineByTitles() ? infrastructure::engine::resolveEnginePlaylistId(root, m_referenceTitles)
+                                    : infrastructure::engine::resolveEnginePlaylistId(root, m_playlist);
+        };
+        for (const auto &a : m_alignments) {
+            if (a.format == "engine" && !a.create && (!a.add.empty() || !a.remove.empty())) {
+                engineListId = resolveEngineList(
+                    sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, Label).writeRoot());
+            }
         }
         for (const auto &a : m_alignments) {
             if (a.create) {
@@ -359,12 +396,16 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 FormatWriteSession &session =
                     sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, Label);
                 const std::string root = session.writeRoot();
+                if (!engineListId) {
+                    engineListId = resolveEngineList(root);
+                }
+                const std::int64_t listId = *engineListId;
                 for (const auto &track : a.add) {
-                    added += infrastructure::engine::addToEnginePlaylist(root, m_playlist, std::stoll(track.sourceId)) ? 1 : 0;
+                    added += infrastructure::engine::addToEnginePlaylistById(root, listId, std::stoll(track.sourceId)) ? 1 : 0;
                 }
                 for (const auto &track : a.remove) {
                     removed +=
-                        infrastructure::engine::removeFromEnginePlaylist(root, m_playlist, std::stoll(track.sourceId)) ? 1 : 0;
+                        infrastructure::engine::removeFromEnginePlaylistById(root, listId, std::stoll(track.sourceId)) ? 1 : 0;
                 }
                 session.noteItemApplied();
             }

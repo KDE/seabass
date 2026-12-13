@@ -255,6 +255,45 @@ int main(int argc, char **argv)
                      "refused, nothing written) OK\n";
     }
 
+    // (case 3 left outsiders[0] with a second row; the rest use others.)
+    // 4. By id (#324): a root playlist titled "Mb/Pl" and the folder Mb
+    //    holding "Pl" spell one path. Without titles the change refuses;
+    //    with them it writes only the one meant. Two playlists of one
+    //    title in different folders are told apart the same way.
+    {
+        {
+            auto db = djinterop::engine::load_database(library);
+            db.create_root_playlist("Mb/Pl");
+            db.create_root_playlist("Mb").create_sub_playlist("Pl");
+            db.create_root_playlist("MbA").create_sub_playlist("Same");
+            db.create_root_playlist("MbB").create_sub_playlist("Same");
+        }
+        using Titles = std::vector<std::string>;
+        const auto idOf = [&](const Titles &t) { return infrastructure::engine::resolveEnginePlaylistId(library, t); };
+        const auto listed = [&](const Titles &t) {
+            return infrastructure::engine::engineTrackIdsInPlaylistById(library, idOf(t));
+        };
+        const auto run = [&](const std::string &path, const Titles &titles, std::int64_t trackId) {
+            auto change = std::make_shared<EngineMembershipChange>(
+                stick.enginePath(), path,
+                std::vector<EngineMembershipChange::Add>{{fileOf(trackId), std::nullopt, "t"}},
+                std::vector<EngineMembershipChange::Remove>{}, 1, titles);
+            return testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+        };
+        const auto twins = run("Mb/Pl", {}, outsiders[1]);
+        assert(twins.error.contains(QStringLiteral("Engine has 2 playlists named \"Mb/Pl\"")));
+        assert(listed({"Mb/Pl"}).empty() && listed({"Mb", "Pl"}).empty());
+        assert(run("Mb/Pl", {"Mb/Pl"}, outsiders[1]).error.isEmpty());
+        assert((listed({"Mb/Pl"}) == std::vector<std::int64_t>{outsiders[1]}) && listed({"Mb", "Pl"}).empty());
+        // The titles of the folder chain spell the same path: the nested one.
+        assert(run("Mb/Pl", {"Mb", "Pl"}, outsiders[2]).error.isEmpty());
+        assert((listed({"Mb", "Pl"}) == std::vector<std::int64_t>{outsiders[2]}));
+        assert((listed({"Mb/Pl"}) == std::vector<std::int64_t>{outsiders[1]}) && "the flat one is untouched");
+        assert(run("MbB/Same", {"MbB", "Same"}, notMember).error.isEmpty());
+        assert((listed({"MbB", "Same"}) == std::vector<std::int64_t>{notMember}) && listed({"MbA", "Same"}).empty());
+        std::cout << "case 4 (by id: a title holding a slash, same-named playlists in two folders) OK\n";
+    }
+
     std::cout << "engine_membership_change_test: all cases passed\n";
     return 0;
 }
