@@ -1213,6 +1213,8 @@ void cueOriginsComeBack()
         };
         const auto counted = run(true);
         check(counted.cueOriginsKept == 1 && counted.tracksToKeep == 0, "22: a changed record is counted, apart");
+        check(counted.cueOriginsAt.size() == 1 && counted.analysesAt.empty(),
+              "22: and named by the track's place in the list, apart from the analyses");
         check(run(false).cueOriginsKept == 1 && run(true).cueOriginsKept == 0, "22: kept, and then no more");
         local::StickCueOriginsStore(c.root).keep(moved.record);
         run(false);

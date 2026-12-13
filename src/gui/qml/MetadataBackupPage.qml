@@ -1229,7 +1229,7 @@ Page {
             ? root.plural(controller.pendingCount, "change is staged and not in the backup yet.",
                           "changes are staged and not in the backup yet.") : "")
             + (controller.pendingCount > 0 && controller.stagedOutsideCount > 0 ? " " : "")
-            + root.outsideLine("leaving", true)
+            + root.outsideLine("leaving", controller.pendingCount > 0)
         saveText: root.saveVerb
         // Nothing for a Save to do: only the rows outside the playlist are
         // staged, so the way out is to discard them or stay.

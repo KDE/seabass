@@ -528,6 +528,54 @@ int main(int argc, char **argv)
                     check(!controller.dirty(), "6c: and both kept");
                 }
 
+                // 6e. Where cue points were first, with a playlist picked: the
+                //     count is the playlist's tracks', the Save keeps those only.
+                {
+                    const auto keepOrigin = [&](const fs::path &dat, int hot) {
+                        domain::CueOrigins record;
+                        for (const domain::Track &track :
+                             infrastructure::rekordbox::KaitaiRekordboxReader(pioneer).readTracks()) {
+                            if (!track.analysisFile.empty()
+                                && local::anlzSetFile(root / "PIONEER", track.analysisFile, "DAT") == dat) {
+                                record.pathKey = local::cueOriginsKeyOf(pioneer, track);
+                            }
+                        }
+                        check(!record.pathKey.empty(), "6e: the stored track's key");
+                        record.stickPath = "/" + record.pathKey;
+                        domain::CueOrigin line;
+                        line.library = "engine";
+                        line.origin.kind = domain::CuePoint::Kind::Hot;
+                        line.origin.hotCueNumber = hot;
+                        line.origin.positionMs = 3000.0;
+                        line.lastMs = 3030.0;
+                        line.movedBy = line.lastBy = "align-cues";
+                        line.firstUnix = line.lastUnix = 300;
+                        record.cues.push_back(line);
+                        local::StickCueOriginsStore(root).keep(record);
+                    };
+                    keepOrigin(inside, 3);
+                    keepOrigin(outside, 4);
+                    run.scan();
+                    check(controller.cueOriginsToKeep() == 2 && controller.analysesToKeep() == 0
+                              && controller.pendingCount() == 2,
+                          "6e: the whole stick: both records are to keep ("
+                              + std::to_string(controller.cueOriginsToKeep()) + ")");
+                    controller.setPlaylist(QString::fromStdString(picked));
+                    check(controller.cueOriginsToKeep() == 1 && controller.pendingCount() == 1,
+                          "6e: the playlist: only its track's record ("
+                              + std::to_string(controller.cueOriginsToKeep()) + ")");
+                    run.save();
+                    check(controller.lastRun().value(QStringLiteral("cueOriginsKept")).toInt() == 1
+                              && controller.cueOriginsToKeep() == 0 && !controller.dirty(),
+                          "6e: the Save keeps that one only");
+                    controller.setPlaylist(QString());
+                    check(controller.cueOriginsToKeep() == 1 && controller.dirty(),
+                          "6e: the other is still to keep with the whole stick");
+                    run.save();
+                    run.scan();
+                    check(!controller.dirty(), "6e: and kept with it");
+                }
+
                 // 6d. Rows staged outside the picked playlist: not counted, not
                 //     saved, kept staged through the Save and its refresh, and
                 //     counted for the guards that would drop them.
