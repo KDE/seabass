@@ -603,6 +603,7 @@ add_library(seabass_core STATIC
     src/domain/rekordbox_xml.cpp
     src/domain/library_consistency.cpp
     src/domain/moved_files.cpp
+    src/domain/stick_track_matching.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
     src/domain/library_statistics.cpp
@@ -859,6 +860,7 @@ add_library(seabass_core_testing STATIC
     src/domain/playlist_tracks_deletion.cpp
     src/domain/library_fingerprint.cpp
     src/domain/moved_files.cpp
+    src/domain/stick_track_matching.cpp
     src/domain/imported_track.cpp
     src/domain/track_import_plan.cpp
     src/domain/onelibrary_cue_table.cpp
@@ -2848,6 +2850,12 @@ add_executable(moved_files_test tests/moved_files_test.cpp)
 target_link_libraries(moved_files_test PRIVATE seabass_core_testing)
 target_include_directories(moved_files_test PRIVATE src)
 add_test(NAME moved_files_test COMMAND moved_files_test)
+
+# #347: a track on one stick paired with the other stick's, never a guess.
+add_executable(stick_track_matching_test tests/stick_track_matching_test.cpp)
+target_link_libraries(stick_track_matching_test PRIVATE seabass_core_testing)
+target_include_directories(stick_track_matching_test PRIVATE src)
+add_test(NAME stick_track_matching_test COMMAND stick_track_matching_test)
 
 add_executable(track_import_plan_test tests/track_import_plan_test.cpp)
 target_link_libraries(track_import_plan_test PRIVATE seabass_core_testing)
