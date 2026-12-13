@@ -732,6 +732,18 @@ ApplicationWindow {
             updateChecker: updateCtrl
             // Save as FLAC on Own Recordings: the Recordings page's.
             keepController: recordingsKeepCtrl
+            // The sticks a playlist can be exported to (#347).
+            mediaController: mediaCtrl
+            onExportPlaylistRequested: (playlist, targetLabel, targetRekordboxPath, targetEnginePath) =>
+                stackView.push(exportPlaylistPageComponent, {
+                    sourceLabel: scanPage.stickLabel,
+                    sourceRekordboxPath: scanPage.rekordboxPath,
+                    sourceEnginePath: scanPage.enginePath,
+                    playlist: playlist,
+                    targetLabel: targetLabel,
+                    targetRekordboxPath: targetRekordboxPath,
+                    targetEnginePath: targetEnginePath,
+                })
             onRecordingsPageRequested: path => stackView.push(recordingsPageComponent, {
                 stickLabel: scanPage.stickLabel,
                 rekordboxPath: scanPage.rekordboxPath,
@@ -752,6 +764,11 @@ ApplicationWindow {
                 libraryPath: libraryPath,
             })
         }
+    }
+
+    Component {
+        id: exportPlaylistPageComponent
+        ExportPlaylistPage {}
     }
 
     Component {

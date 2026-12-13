@@ -32,6 +32,44 @@ Page {
     // "Show on the Recordings page" on a recording of Own Recordings: Clean
     // Up Recordings of this stick, at the recording at `path`.
     signal recordingsPageRequested(string path)
+    // "Export to another stick..." in a playlist's menu, with the stick
+    // picked: Export Playlist to Another Stick (#347) of `playlist` (its
+    // full path) onto that stick.
+    signal exportPlaylistRequested(string playlist, string targetLabel, string targetRekordboxPath,
+                                   string targetEnginePath)
+
+    // The window's MediaController, whose sticks a playlist can be exported
+    // to; null: no other stick is offered.
+    property var mediaController: null
+    // The sticks other than this one a playlist can go to: plugged in (or
+    // a folder library), with a library, not a backup being browsed and
+    // not read-only. Asked when the playlist menu opens.
+    function exportTargets() {
+        const sticks = root.mediaController?.sticks ?? null;
+        if (sticks === null) {
+            return [];
+        }
+        const targets = [];
+        const count = sticks.rowCount();
+        for (let i = 0; i < count; ++i) {
+            const stick = sticks.get(i);
+            const rekordbox = stick.hasRekordbox ? (stick.rekordboxPath ?? "") : "";
+            const engine = stick.hasEngine ? (stick.enginePath ?? "") : "";
+            if (rekordbox.length === 0 && engine.length === 0) {
+                continue;
+            }
+            if (stick.isBrowsedBackup || stick.readOnly || (!stick.mounted && !stick.isFolder)) {
+                continue;
+            }
+            const same = (rekordbox.length > 0 && rekordbox === root.rekordboxPath)
+                || (engine.length > 0 && engine === root.enginePath);
+            if (same) {
+                continue;
+            }
+            targets.push({label: stick.label, rekordboxPath: rekordbox, enginePath: engine});
+        }
+        return targets;
+    }
 
     // The window's KeepRecordingController, which Save as FLAC on a
     // recording of Own Recordings runs through, as the Recordings page's
@@ -490,6 +528,41 @@ Page {
             }
         }
         onAccepted: root.importFiles(importPlaylistDialog.files, importPlaylistNameField.text.trim(), true, -1)
+    }
+    // Which stick a playlist is exported to: every other stick plugged
+    // in, the first picked.
+    SeabassDialog {
+        id: exportTargetDialog
+        objectName: "exportTargetDialog"
+        property string playlist: ""
+        property var targets: []
+        property int picked: 0
+        severity: SeabassDialog.Question
+        title: qsTr("Export to another stick")
+        headline: qsTr("The playlist goes into every library on the stick you pick, in this order.")
+        detailText: qsTr("Tracks the stick has are used as they are, the others are copied. Nothing is written "
+            + "until you Save on the next page, and nothing on this stick changes.")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAboutToShow: exportTargetDialog.picked = 0
+        Repeater {
+            objectName: "exportTargetRepeater"
+            model: exportTargetDialog.targets
+            delegate: RadioButton {
+                required property var modelData
+                required property int index
+                objectName: "exportTarget_" + index
+                text: modelData.label
+                checked: exportTargetDialog.picked === index
+                onClicked: exportTargetDialog.picked = index
+            }
+        }
+        onAccepted: {
+            const target = exportTargetDialog.targets[exportTargetDialog.picked];
+            if (target) {
+                root.exportPlaylistRequested(exportTargetDialog.playlist, target.label, target.rekordboxPath,
+                                             target.enginePath);
+            }
+        }
     }
     // What an import came to: what waits for Save, and every file left
     // out with its reason.
@@ -1309,6 +1382,10 @@ Page {
         // Tracks waiting to be imported into this playlist.
         readonly property int importing: root.trackImportController.pendingRevision >= 0 && playlist.length > 0
             ? root.trackImportController.trackCountChange(playlist) : 0
+        // The sticks the playlist can be exported to, read as the menu
+        // opens.
+        property var exportTargets: []
+        onAboutToShow: playlistMenu.exportTargets = root.exportTargets()
         // Tracks of this playlist waiting for Save with a new analysis.
         readonly property int reanalysing: root.trackImportController.pendingRevision >= 0 && playlist.length > 0
             && ("reanalysisCount" in root.trackImportController)
@@ -1352,6 +1429,20 @@ Page {
             onTriggered: {
                 importFolderDialog.playlist = playlistMenu.playlist;
                 importFolderDialog.open();
+            }
+        }
+        MenuItem {
+            id: exportPlaylistItem
+            objectName: "exportPlaylistItem"
+            visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
+                && playlistMenu.exportTargets.length > 0
+            enabled: visible
+            height: visible ? implicitHeight : 0
+            text: qsTr("Export to another stick...")
+            onTriggered: {
+                exportTargetDialog.playlist = playlistMenu.playlist;
+                exportTargetDialog.targets = playlistMenu.exportTargets;
+                exportTargetDialog.open();
             }
         }
         MenuItem {
@@ -1400,7 +1491,8 @@ Page {
         // Under the items above whenever one of them is shown.
         MenuSeparator {
             objectName: "playlistImportSeparator"
-            visible: importTracksItem.visible || importFolderItem.visible || takeBackImportItem.visible
+            visible: importTracksItem.visible || importFolderItem.visible || exportPlaylistItem.visible
+                || takeBackImportItem.visible
                 || analyseAgainItem.visible || takeBackReanalysisItem.visible || restoreAnalysisItem.visible
             height: visible ? implicitHeight : 0
         }

@@ -188,6 +188,7 @@ set(SEABASS_GUI_QML_FILES
     qml/LibraryHealthHubPage.qml
     qml/StickStatisticsPage.qml
     qml/PlaylistDiffPage.qml
+    qml/ExportPlaylistPage.qml
     qml/StickPerformancePage.qml
     qml/TreemapView.qml
     qml/EngineLibraryCreatorPage.qml
@@ -290,12 +291,16 @@ set(SEABASS_GUI_SOURCES
     track_edit_controller.cpp
     track_import_controller.hpp
     track_import_controller.cpp
+    playlist_export_controller.hpp
+    playlist_export_controller.cpp
     track_import_analysis.cpp
     analysis_resources.hpp
     analysis_resources.cpp
     track_import_cover.cpp
     edit/track_import_prepare.hpp
     edit/track_import_prepare.cpp
+    edit/playlist_export_prepare.hpp
+    edit/playlist_export_prepare.cpp
     edit/track_reanalysis_prepare.hpp
     edit/track_reanalysis_prepare.cpp
     edit/analysis_restore_prepare.hpp

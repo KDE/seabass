@@ -1,0 +1,510 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import SeabassGui
+
+// Export Playlist to Another Stick (#347), from Browse's playlist menu:
+// one playlist of the stick in hand (A) onto another stick (B), in A's
+// order, into every library B has.
+//
+// The page first says what the export comes to: the tracks to copy, their
+// size against B's free space, the tracks B has already, and what it
+// cannot be sure of. Then it asks, as Sync Cue Points does, the choices
+// side by side and nothing written until each is answered: a playlist of
+// that name on B, a track on both sticks with other cues or another
+// tempo, a track that cannot be matched with certainty. With every
+// question answered the export is staged into B's edit session, and B's
+// Save writes it, backup first, with Undo after. Nothing is written to A.
+Page {
+    id: root
+    objectName: "exportPlaylistPage"
+
+    // A: the stick the playlist is on.
+    required property string sourceLabel
+    required property string sourceRekordboxPath
+    required property string sourceEnginePath
+    // The playlist, by its full path on A.
+    required property string playlist
+    // B: the stick it goes to.
+    required property string targetLabel
+    required property string targetRekordboxPath
+    required property string targetEnginePath
+
+    // A test hands in a stand-in; the page makes its own otherwise.
+    property var controller: null
+    readonly property var exporter: root.controller !== null ? root.controller : ownController
+
+    readonly property var overview: root.exporter?.overview ?? ({})
+    readonly property bool ready: root.overview.ready === true
+    readonly property var rows: root.overview.rows ?? []
+    readonly property bool idle: !(root.exporter?.busy ?? false) && !(editHost.session?.writing ?? false)
+
+    function plural(n, one, many) {
+        return n === 1 ? "1 " + one : n + " " + many;
+    }
+    function sizeText(bytes) {
+        if (bytes < 1000 * 1000) {
+            return Math.max(0, Math.round(bytes / 1000)) + " KB";
+        }
+        if (bytes < 1000 * 1000 * 1000) {
+            return (bytes / (1000 * 1000)).toFixed(1) + " MB";
+        }
+        return (bytes / (1000 * 1000 * 1000)).toFixed(2) + " GB";
+    }
+    function fileName(path) {
+        const at = path.lastIndexOf("/");
+        return at < 0 ? path : path.substring(at + 1);
+    }
+    function trackText(row) {
+        const title = row.title.length > 0 ? row.title : root.fileName(row.sourceFile);
+        return row.artist.length > 0 ? row.artist + ": " + title : title;
+    }
+    function rowsOf(status) {
+        return root.rows.filter((row) => row.status === status);
+    }
+    function bpmText(bpm) {
+        return bpm > 0 ? bpm.toFixed(2) + " BPM" : "no tempo";
+    }
+    function startExport() {
+        root.exporter.prepare(root.sourceRekordboxPath, root.sourceEnginePath,
+                              root.targetRekordboxPath, root.targetEnginePath, root.playlist);
+    }
+
+    PlaylistExportController {
+        id: ownController
+    }
+
+    EditSessionHost {
+        id: editHost
+        objectName: "exportEditHost"
+        anchors.fill: parent
+        // The import's changes: the same editor as Browse's import.
+        feature: "addcue"
+        libraryId: typeof EditSessionRegistry !== "undefined"
+            ? EditSessionRegistry.libraryIdForPath(root.targetRekordboxPath.length > 0
+                ? root.targetRekordboxPath : root.targetEnginePath) : ""
+        stickLabel: root.targetLabel
+        rekordboxPath: root.targetRekordboxPath
+        enginePath: root.targetEnginePath
+        saveLabel: "Export Playlist"
+        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
+    }
+
+    Connections {
+        target: root.exporter
+        // The save wrote the export: read both sticks again, so the page
+        // says what B has now.
+        function onExported() {
+            root.exporter.refresh();
+        }
+    }
+
+    Component.onCompleted: root.startExport()
+
+    header: ToolBar {
+        leftPadding: 0
+        rightPadding: 0
+        topPadding: 0
+        bottomPadding: Theme.headerBottomPadding
+        background: Rectangle { color: Theme.surface }
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.margins: Theme.pageMargin
+            spacing: Theme.rowSpacing
+
+            BackBreadcrumb {
+                stack: root.StackView.view
+                stickLabel: root.sourceLabel
+                middleLabel: "Browse"
+                title: "Export to " + root.targetLabel
+                backEnabled: !(editHost.session?.writing ?? false)
+                onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
+                onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
+            }
+            Item { Layout.fillWidth: true }
+        }
+    }
+
+    component Figure: RowLayout {
+        id: figure
+        property string value: ""
+        property string label: ""
+        property color valueColor: Theme.text
+        spacing: Theme.tightSpacing
+        StatValue {
+            Layout.alignment: Qt.AlignBaseline
+            text: figure.value
+            color: figure.valueColor
+        }
+        TableHeaderLabel {
+            Layout.alignment: Qt.AlignBaseline
+            label: figure.label
+        }
+    }
+
+    // A track of the playlist, as a line: its name, and under it why.
+    component TrackLine: ColumnLayout {
+        id: line
+        required property var row
+        Layout.fillWidth: true
+        spacing: 0
+        Label {
+            Layout.fillWidth: true
+            text: root.trackText(line.row)
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+        }
+        Label {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: line.row.reason
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            color: Theme.textMuted
+            font.pointSize: Theme.fontSmall
+        }
+    }
+
+    PageScrollView {
+        id: scroll
+        objectName: "exportScroll"
+        anchors.fill: parent
+        anchors.margins: Theme.pageMargin
+
+        ColumnLayout {
+            width: parent.width
+            spacing: Theme.sectionSpacing
+
+            Label {
+                objectName: "exportHeadline"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                font.family: Theme.titleFamily
+                font.pointSize: Theme.subtitleSize
+                text: (root.exporter?.busy ?? false) && !root.ready
+                    ? "Reading both sticks..."
+                    : "“" + root.playlist + "” from " + root.sourceLabel + " to " + root.targetLabel
+            }
+
+            Label {
+                objectName: "exportError"
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: root.exporter?.errorMessage ?? ""
+                textFormat: Text.PlainText
+                color: Theme.danger
+                wrapMode: Text.WordWrap
+            }
+
+            WarningBanner {
+                objectName: "exportRefusal"
+                Layout.fillWidth: true
+                visible: root.ready && (root.overview.refusal ?? "").length > 0
+                text: root.overview.refusal ?? ""
+            }
+
+            // What the export comes to.
+            Flow {
+                objectName: "exportFigures"
+                Layout.fillWidth: true
+                visible: root.ready && (root.overview.refusal ?? "").length === 0
+                spacing: Theme.sectionSpacing
+                Figure {
+                    objectName: "toCopyFigure"
+                    value: root.overview.toCopy ?? 0
+                    label: "to copy (" + root.sizeText(root.overview.bytesToCopy ?? 0) + ")"
+                }
+                Figure {
+                    objectName: "freeFigure"
+                    value: root.sizeText(root.overview.freeBytes ?? 0)
+                    label: "free on " + root.targetLabel
+                    valueColor: root.overview.fits === false ? Theme.danger : Theme.text
+                }
+                Figure {
+                    objectName: "onTargetFigure"
+                    value: root.overview.onTarget ?? 0
+                    label: "on " + root.targetLabel + " already"
+                }
+                Figure {
+                    objectName: "unsureFigure"
+                    value: root.overview.unsure ?? 0
+                    label: "not certain"
+                }
+                Figure {
+                    objectName: "differingFigure"
+                    value: root.overview.differing ?? 0
+                    label: "other cues or tempo"
+                }
+                Figure {
+                    objectName: "leftOutFigure"
+                    value: root.overview.leftOut ?? 0
+                    label: "left out"
+                }
+            }
+
+            Label {
+                objectName: "exportState"
+                Layout.fillWidth: true
+                visible: root.ready && (root.overview.refusal ?? "").length === 0
+                wrapMode: Text.WordWrap
+                textFormat: Text.PlainText
+                color: root.overview.staged === true ? Theme.good : Theme.textMuted
+                text: {
+                    if (root.overview.fits === false) {
+                        return "The tracks to copy do not fit on " + root.targetLabel + ".";
+                    }
+                    const open = root.overview.openQuestions ?? 0;
+                    if (open > 0) {
+                        return root.plural(open, "question", "questions") + " below to answer before the export can be saved.";
+                    }
+                    if (root.overview.staged === true) {
+                        return "Ready: Export Playlist saves it to " + root.targetLabel + ", with a backup first.";
+                    }
+                    return (root.overview.note ?? "").length > 0 ? root.overview.note : "Nothing to export.";
+                }
+            }
+
+            // A playlist of that name on B.
+            ColumnLayout {
+                objectName: "existingSection"
+                Layout.fillWidth: true
+                visible: root.ready && root.overview.playlistExists === true
+                spacing: Theme.tightSpacing
+                Subtitle {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: root.targetLabel + " has a playlist “" + (root.overview.targetPlaylist ?? "") + "”"
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.tightSpacing
+                    Button {
+                        objectName: "addMissingButton"
+                        text: "Add the Missing Tracks to It"
+                        highlighted: root.overview.existingChoice === "add"
+                        enabled: root.idle
+                        onClicked: root.exporter.setExistingPlaylist("add", "")
+                    }
+                    Button {
+                        objectName: "newNameButton"
+                        text: "Make a New Playlist"
+                        highlighted: root.overview.existingChoice === "rename"
+                        enabled: root.idle && newNameField.text.trim().length > 0
+                        onClicked: root.exporter.setExistingPlaylist("rename", newNameField.text)
+                    }
+                    TextField {
+                        id: newNameField
+                        objectName: "newNameField"
+                        Layout.preferredWidth: 260
+                        placeholderText: "New playlist name"
+                        text: (root.overview.newName ?? "").length > 0 ? root.overview.newName
+                            : root.fileName(root.playlist) + " (" + root.sourceLabel + ")"
+                    }
+                    ToolButton {
+                        objectName: "existingUndoButton"
+                        visible: root.overview.existingChoice !== undefined && root.overview.existingChoice !== "ask"
+                        text: "Undo choice"
+                        font.pointSize: Theme.fontSmall
+                        enabled: root.idle
+                        onClicked: root.exporter.setExistingPlaylist("ask", "")
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+            }
+
+            // On both sticks, with other cues or another tempo: each
+            // stick's side by side.
+            ColumnLayout {
+                objectName: "differsSection"
+                Layout.fillWidth: true
+                visible: differsRepeater.count > 0
+                spacing: Theme.tightSpacing
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.rowSpacing
+                    Subtitle {
+                        Layout.fillWidth: true
+                        text: "On both sticks, with other cues or tempo"
+                    }
+                    Button {
+                        objectName: "keepAllButton"
+                        text: "Use " + root.targetLabel + "'s for All"
+                        enabled: root.idle
+                        onClicked: root.exporter.setAllDiffering("keep")
+                    }
+                }
+                Repeater {
+                    id: differsRepeater
+                    model: root.rowsOf("differs")
+                    delegate: ColumnLayout {
+                        id: differs
+                        required property var modelData
+                        objectName: "differsRow"
+                        Layout.fillWidth: true
+                        spacing: Theme.tightSpacing
+                        TrackLine { row: differs.modelData }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            uniformCellWidths: true
+                            columnSpacing: Theme.rowSpacing
+                            rowSpacing: Theme.tightSpacing
+                            Label {
+                                objectName: "differsSourceSide"
+                                Layout.fillWidth: true
+                                font.family: Theme.dataFamily
+                                font.pointSize: Theme.fontSmall
+                                text: root.sourceLabel + ": " + root.plural(differs.modelData.sourceCueCount, "cue", "cues")
+                                    + ", " + root.bpmText(differs.modelData.sourceBpm)
+                            }
+                            Label {
+                                objectName: "differsTargetSide"
+                                Layout.fillWidth: true
+                                font.family: Theme.dataFamily
+                                font.pointSize: Theme.fontSmall
+                                text: root.targetLabel + ": " + root.plural(differs.modelData.targetCueCount, "cue", "cues")
+                                    + ", " + root.bpmText(differs.modelData.targetBpm)
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.tightSpacing
+                            Button {
+                                objectName: "keepTargetButton"
+                                text: "Use " + root.targetLabel + "'s Track"
+                                highlighted: differs.modelData.answered && differs.modelData.choice === "keep"
+                                enabled: root.idle
+                                onClicked: root.exporter.setDifferingChoice(differs.modelData.sourceFile, "keep")
+                            }
+                            Button {
+                                objectName: "leaveOutButton"
+                                text: "Leave It Out"
+                                highlighted: differs.modelData.answered && differs.modelData.choice === "leave"
+                                enabled: root.idle
+                                onClicked: root.exporter.setDifferingChoice(differs.modelData.sourceFile, "leave")
+                            }
+                            ToolButton {
+                                visible: differs.modelData.answered
+                                text: "Undo choice"
+                                font.pointSize: Theme.fontSmall
+                                enabled: root.idle
+                                onClicked: root.exporter.setDifferingChoice(differs.modelData.sourceFile, "ask")
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                    }
+                }
+            }
+
+            // Cannot be matched with certainty: B's tracks it could be,
+            // each its own button, beside copying it and leaving it out.
+            ColumnLayout {
+                objectName: "unsureSection"
+                Layout.fillWidth: true
+                visible: unsureRepeater.count > 0
+                spacing: Theme.tightSpacing
+                Subtitle {
+                    Layout.fillWidth: true
+                    text: "Not certain"
+                }
+                Repeater {
+                    id: unsureRepeater
+                    model: root.rowsOf("unsure")
+                    delegate: ColumnLayout {
+                        id: unsure
+                        required property var modelData
+                        objectName: "unsureRow"
+                        Layout.fillWidth: true
+                        spacing: Theme.tightSpacing
+                        TrackLine { row: unsure.modelData }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: Theme.tightSpacing
+                            Repeater {
+                                model: unsure.modelData.candidates
+                                delegate: Button {
+                                    required property var modelData
+                                    objectName: "candidateButton"
+                                    text: "Use " + root.fileName(modelData.file)
+                                    highlighted: unsure.modelData.answered && unsure.modelData.choice === modelData.file
+                                    enabled: root.idle
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: modelData.reason
+                                    onClicked: root.exporter.setUnsureChoice(unsure.modelData.sourceFile, modelData.file)
+                                }
+                            }
+                            Button {
+                                objectName: "copyAnywayButton"
+                                text: "Copy It"
+                                highlighted: unsure.modelData.answered && unsure.modelData.choice === "copy"
+                                enabled: root.idle
+                                onClicked: root.exporter.setUnsureChoice(unsure.modelData.sourceFile, "copy")
+                            }
+                            Button {
+                                objectName: "unsureLeaveOutButton"
+                                text: "Leave It Out"
+                                highlighted: unsure.modelData.answered && unsure.modelData.choice === ""
+                                enabled: root.idle
+                                onClicked: root.exporter.setUnsureChoice(unsure.modelData.sourceFile, "")
+                            }
+                            ToolButton {
+                                visible: unsure.modelData.answered
+                                text: "Undo choice"
+                                font.pointSize: Theme.fontSmall
+                                enabled: root.idle
+                                onClicked: root.exporter.setUnsureChoice(unsure.modelData.sourceFile, "ask")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The rest, as lists: what is copied, what B has, what is left
+            // out and why.
+            Repeater {
+                model: [
+                    {status: "copy", title: "To copy"},
+                    {status: "onTarget", title: "On " + root.targetLabel + " already"},
+                    {status: "leftOut", title: "Left out"},
+                ]
+                delegate: ColumnLayout {
+                    id: listSection
+                    required property var modelData
+                    readonly property var listed: root.rowsOf(modelData.status)
+                    objectName: "list_" + modelData.status
+                    Layout.fillWidth: true
+                    visible: listed.length > 0
+                    spacing: Theme.tightSpacing
+                    Subtitle {
+                        Layout.fillWidth: true
+                        text: listSection.modelData.title + " (" + listSection.listed.length + ")"
+                    }
+                    Repeater {
+                        model: listSection.listed
+                        delegate: TrackLine {
+                            required property var modelData
+                            row: modelData
+                        }
+                    }
+                }
+            }
+
+            Item {
+                Layout.preferredHeight: editHost.saveClearance
+            }
+        }
+    }
+
+    BusyOverlay {
+        busy: root.exporter?.busy ?? false
+        label: "Reading both sticks..."
+        cancellable: true
+        onCancelRequested: root.exporter.cancel()
+    }
+}

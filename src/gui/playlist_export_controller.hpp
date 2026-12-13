@@ -1,0 +1,126 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <QFutureWatcher>
+#include <QObject>
+#include <QPointer>
+#include <QQmlEngine>
+#include <QString>
+#include <QStringList>
+#include <QVariantMap>
+
+#include <set>
+
+#include "application/ports/cancellation_token.hpp"
+#include "gui/edit/playlist_export_prepare.hpp"
+
+namespace seabass::gui
+{
+
+class LibraryEditSession;
+
+// Export Playlist to Another Stick (#347): one playlist of the stick in
+// hand (A) onto another stick (B), into every library B has, in A's
+// order. The tracks B lacks are copied with all that belongs to them,
+// the ones it has are put into the playlist as they are, and what cannot
+// be matched with certainty, or is on both with other cues, is asked.
+//
+// prepare() reads both sticks off the GUI thread
+// (preparePlaylistExport); `busy` meanwhile. Then `overview` says what
+// the export comes to, and with every question answered its changes are
+// staged into B's edit session as one batch: B's page's Save writes
+// them, backup first, with Undo after. Nothing is written to A.
+//
+// Each answer (setExistingPlaylist(), setUnsureChoice(),
+// setDifferingChoice()) prepares the export again from both sticks as
+// they are; what was staged stays until the new batch is ready, which
+// then takes its place.
+class PlaylistExportController : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    // What the last preparing came to: {ready (false until the first
+    // one is done), refusal, playlist (A's), targetPlaylist, playlistExists,
+    // existingChoice ("ask", "add", "rename"), newName, toCopy, onTarget,
+    // unsure, differing, leftOut, bytesToCopy, freeBytes, fits,
+    // openQuestions, staged, note, rows: [{sourceFile, title, artist,
+    // status ("copy", "onTarget", "unsure", "differs", "leftOut"),
+    // reason, targetFile, bytes, choice, answered, sourceCueCount,
+    // targetCueCount, sourceBpm, targetBpm, candidates: [{file, reason}]}]}.
+    Q_PROPERTY(QVariantMap overview READ overview NOTIFY overviewChanged)
+    // How many changes of the export wait in B's session.
+    Q_PROPERTY(int stagedCount READ stagedCount NOTIFY overviewChanged)
+
+public:
+    explicit PlaylistExportController(QObject *parent = nullptr);
+    ~PlaylistExportController() override;
+
+    bool busy() const { return m_busy; }
+    QString errorMessage() const { return m_errorMessage; }
+    QVariantMap overview() const { return m_overview; }
+    int stagedCount() const { return static_cast<int>(m_staged.size()); }
+
+    // The playlist `playlist` (its full path) of the stick whose PIONEER
+    // and Engine Library folders are sourceRekordbox and sourceEngine, to
+    // the stick of targetRekordbox and targetEngine (either of a pair may
+    // be empty). Every answer starts open. False, with errorMessage, for
+    // a request refused at once.
+    Q_INVOKABLE bool prepare(const QString &sourceRekordbox, const QString &sourceEngine,
+                             const QString &targetRekordbox, const QString &targetEngine, const QString &playlist);
+    // B has a playlist of that name: "add" puts the missing tracks at its
+    // end, "rename" makes a new one named `newName`, "ask" takes the
+    // answer back.
+    Q_INVOKABLE bool setExistingPlaylist(const QString &choice, const QString &newName = QString());
+    // A track that cannot be matched with certainty, by its file on A:
+    // "" leaves it out, "copy" copies it, a file of B (one of its
+    // candidates) puts that track into the playlist. "ask" takes the
+    // answer back.
+    Q_INVOKABLE bool setUnsureChoice(const QString &sourceFile, const QString &choice);
+    // A track both sticks have with other cues or tempo: "keep" puts B's
+    // track into the playlist as it is, "leave" leaves it out, "ask"
+    // takes the answer back.
+    Q_INVOKABLE bool setDifferingChoice(const QString &sourceFile, const QString &choice);
+    // The same answer for every track still asked about of a kind:
+    // setDifferingChoice() for each differing track.
+    Q_INVOKABLE bool setAllDiffering(const QString &choice);
+    // Prepares again with the answers given, after a save or to see the
+    // sticks as they are now.
+    Q_INVOKABLE bool refresh();
+    // Stops the preparing; what was staged stays.
+    Q_INVOKABLE void cancel();
+    // Takes the staged batch back out of B's session.
+    Q_INVOKABLE void dropStaged();
+
+signals:
+    void busyChanged();
+    void errorMessageChanged();
+    void overviewChanged();
+    // A save wrote the export to B.
+    void exported();
+
+private:
+    bool attachSession();
+    bool start();
+    void onPrepared();
+    void setBusy(bool busy);
+    void setErrorMessage(const QString &message);
+    void forgetStaged();
+
+    QPointer<LibraryEditSession> m_session;
+    QFutureWatcher<PreparedPlaylistExport> m_watcher;
+    application::CancellationToken m_cancel;
+    PlaylistExportRequest m_request;
+    bool m_busy = false;
+    bool m_saveMetRead = false;
+    QString m_errorMessage;
+    QVariantMap m_overview;
+    std::set<QString> m_staged;
+    int m_applied = 0;
+};
+
+}  // namespace seabass::gui

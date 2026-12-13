@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#pragma once
+
+#include <QString>
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/track_import_staging.hpp"
+
+namespace seabass::gui
+{
+
+// What the person chose for the questions an export asks (#347). A
+// question without an answer here is open, and nothing is staged while
+// any is.
+struct PlaylistExportChoices
+{
+    // The other stick has a playlist of that name already.
+    enum class Existing {
+        Ask,
+        // Its missing tracks go to the end of the playlist the other stick
+        // has.
+        AddMissing,
+        // A new playlist, at the top level, named `newName`.
+        NewName,
+    };
+    Existing existing = Existing::Ask;
+    std::string newName;
+    // A track that cannot be matched with certainty, by its file on the
+    // source stick: "" leaves it out, "copy" copies it as a track of its
+    // own, and a file of the other stick (one of its candidates) puts that
+    // track into the playlist.
+    std::map<std::string, std::string> unsure;
+    // A track both sticks have whose cues or tempo differ, by its file on
+    // the source stick: true puts the other stick's track into the
+    // playlist as it is, false leaves it out.
+    std::map<std::string, bool> differing;
+};
+
+struct PlaylistExportRequest
+{
+    // The stick the playlist is on (A) and the one it goes to (B), as a
+    // page knows them: the PIONEER folder and the Engine Library folder,
+    // either may be empty.
+    QString sourceRekordboxPath;
+    QString sourceEnginePath;
+    QString targetRekordboxPath;
+    QString targetEnginePath;
+    // The playlist on A, by its full path ("Folder/List").
+    std::string playlist;
+    // The day of the export, "YYYY-MM-DD".
+    std::string date;
+    PlaylistExportChoices choices;
+    // A copied track's cover: from the picture file A's library names
+    // (pictureReader), else from the file's tags (coverReader). Unset: no
+    // cover.
+    std::function<std::optional<CoverPictures>(const std::string &pictureFile)> pictureReader;
+    CoverReader coverReader;
+    // What reads a copied file's length and tags. Unset: TagLib where the
+    // build has it, else nothing (a test sets its own).
+    application::TrackMetadataProbe *probe = nullptr;
+    application::TrackTagReader *tags = nullptr;
+};
+
+// One track of the playlist, in A's order.
+struct PlaylistExportRow
+{
+    enum class Status {
+        // Not on B: copied with all that belongs to it.
+        Copy,
+        // On B already: B's track goes into the playlist.
+        OnTarget,
+        // Cannot be matched with certainty: a person decides.
+        Unsure,
+        // On B already with other cues or another tempo: a person decides.
+        Differs,
+        // Left out, by the person or for the reason given.
+        LeftOut,
+    };
+    std::string sourceFile;
+    std::string title;
+    std::string artist;
+    Status status = Status::LeftOut;
+    // Why the status is what it is, in a page's words.
+    std::string reason;
+    // OnTarget and Differs: B's file. Copy: where the file goes on B.
+    std::string targetFile;
+    // Unsure: B's tracks it could be, by file, each with its reason.
+    std::vector<std::pair<std::string, std::string>> candidates;
+    std::uint64_t bytes = 0;
+    // What each stick has of the track, for a page to set side by side:
+    // its cues (the most any library has) and its tempo. B's are 0 where
+    // no track of B is named.
+    int sourceCueCount = 0;
+    int targetCueCount = 0;
+    double sourceBpm = 0.0;
+    double targetBpm = 0.0;
+    // Unsure and Differs: the answer given, as PlaylistExportChoices
+    // spells it ("", "copy", a file; "keep", "leave"); empty and
+    // `answered` false while the question is open.
+    std::string choice;
+    bool answered = false;
+};
+
+struct PreparedPlaylistExport
+{
+    // Why nothing can be exported at all, in words for the person. Empty
+    // otherwise.
+    std::string refusal;
+    std::vector<PlaylistExportRow> rows;
+    int toCopy = 0;
+    int onTarget = 0;
+    int unsure = 0;
+    int differing = 0;
+    int leftOut = 0;
+    std::uint64_t bytesToCopy = 0;
+    std::uint64_t freeBytes = 0;
+    // The tracks to copy fit on B, with the room its libraries need.
+    bool fits = true;
+    // The playlist the tracks go into on B: A's full path when B has a
+    // playlist there, else A's playlist's own name at the top level.
+    std::string targetPlaylist;
+    // B has a playlist by that name: a question, unless answered.
+    bool playlistExists = false;
+    // Questions still open, in words; staging waits until there are none.
+    int openQuestions = 0;
+    // The changes of the one save on B, made only when every question is
+    // answered and the tracks fit.
+    bool staged = false;
+    StagedImport staging;
+};
+
+// From a playlist on A to the changes of one save on B: both sticks'
+// libraries read, the playlist's tracks matched with B's
+// (domain::matchTracksAcrossSticks, no audio compared: a track whose
+// length alone would settle it stays Unsure), the missing ones planned
+// as an import from A (domain::planTrackImport, at A's place on B) and,
+// with every question answered, staged (stageTrackImport) with A's
+// analysis files, Engine performance data, cues, cover and fields.
+//
+// Reads both sticks and writes neither: not for the GUI thread. A stick
+// with a library that cannot be read takes part in nothing. Throws
+// application::OperationCancelled on a cancel.
+PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &request,
+                                             const application::CancellationToken &cancel);
+
+}  // namespace seabass::gui
