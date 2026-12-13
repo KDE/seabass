@@ -30,6 +30,7 @@ struct WorkCountersSnapshot
 {
     std::uint64_t engineDatabaseOpens = 0;
     std::uint64_t encryptedDatabaseOpens = 0;
+    std::uint64_t encryptedKeyDerivations = 0;
     std::uint64_t trackDatabaseParses = 0;
     std::uint64_t durableFileWrites = 0;
     std::uint64_t pdbWriterOpens = 0;
@@ -46,10 +47,17 @@ public:
     // Opening an Engine library: a full SQLite open plus schema
     // detection, ~151 ms per call against a stick.
     void noteEngineDatabaseOpen() { m_engineDatabaseOpens.fetch_add(1, std::memory_order_relaxed); }
-    // Opening a SQLCipher database. The costly part is not the I/O but
-    // deriving the key from a passphrase, ~115 ms of CPU every time,
-    // which is why a scratch copy on a ramdisk does not help here.
+    // Opening a SQLCipher database. Cheap since its key is handed over
+    // ready made (onelibrary::oneLibraryKeyPragma()): what is left is the
+    // open itself and the page reads. A save opens exportLibrary.db twice
+    // on purpose, one connection to write and one to read every write
+    // back (#161), and neither derives the key again.
     void noteEncryptedDatabaseOpen() { m_encryptedDatabaseOpens.fetch_add(1, std::memory_order_relaxed); }
+    // Deriving a SQLCipher key from the passphrase and a database's salt:
+    // 256,000 rounds of PBKDF2-HMAC-SHA512, ~115 ms of CPU that no faster
+    // medium helps with. Once per database for the life of the process; a
+    // second one for the same salt is the regression to look for.
+    void noteEncryptedKeyDerivation() { m_encryptedKeyDerivations.fetch_add(1, std::memory_order_relaxed); }
     // Parsing export.pdb end to end, ~8 ms, historically done twice per
     // item where one pass per save indexes every track in 0.03 s.
     void noteTrackDatabaseParse() { m_trackDatabaseParses.fetch_add(1, std::memory_order_relaxed); }
@@ -67,6 +75,7 @@ public:
 private:
     std::atomic<std::uint64_t> m_engineDatabaseOpens{0};
     std::atomic<std::uint64_t> m_encryptedDatabaseOpens{0};
+    std::atomic<std::uint64_t> m_encryptedKeyDerivations{0};
     std::atomic<std::uint64_t> m_trackDatabaseParses{0};
     std::atomic<std::uint64_t> m_durableFileWrites{0};
     std::atomic<std::uint64_t> m_pdbWriterOpens{0};

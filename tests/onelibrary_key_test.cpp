@@ -16,6 +16,7 @@
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/work_counters.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -26,6 +27,7 @@ using seabass::infrastructure::onelibrary::oneLibraryKeyPragma;
 using seabass::infrastructure::onelibrary::SqlCipherDb;
 using seabass::infrastructure::onelibrary::SqlCipherLibrary;
 using seabass::infrastructure::onelibrary::SqlCipherStatement;
+using seabass::infrastructure::WorkCounters;
 
 namespace
 {
@@ -168,6 +170,46 @@ int main()
         }
         assert(oneLibraryKeyPragma(pathToUtf8(scratch / "plain.db")) == passphrasePragma());
         std::cout << "case 4 (missing, short and plain files get the passphrase) OK\n";
+    }
+
+    // 5. The key is derived once per database, however many connections
+    //    open it. A save opens exportLibrary.db twice, to write and to read
+    //    every write back (#161): that is two opens and one derivation,
+    //    and the 115 ms of a second derivation is what this pins out.
+    {
+        // A database of its own, so its salt is one no case before has
+        // seen: SQLCipher picks a random one for a new file.
+        const fs::path scratch = seabass::testing::scratchRoot() / "onelibrary_key_test-5";
+        std::error_code ec;
+        fs::remove_all(scratch, ec);
+        fs::create_directories(scratch);
+        const fs::path db = scratch / "exportLibrary.db";
+        {
+            SqlCipherLibrary lib;
+            SqlCipherDb created(lib, pathToUtf8(db), /*readOnly=*/false);
+            created.exec(passphrasePragma());
+            created.exec("CREATE TABLE content(n integer);");
+            created.exec("INSERT INTO content(n) VALUES (1), (2);");
+        }
+        WorkCounters::instance().reset();
+        const std::string writer = oneLibraryKeyPragma(pathToUtf8(db));
+        assert(usesTheDerivedKey(writer));
+        assert(WorkCounters::instance().snapshot().encryptedKeyDerivations == 1 && "a new salt is derived for");
+        const std::string verifier = oneLibraryKeyPragma(pathToUtf8(db));
+        assert(writer == verifier);
+        assert(count(db, writer, "SELECT count(*) FROM content") == 2);
+        assert(count(db, verifier, "SELECT count(*) FROM content") == 2);
+        assert(WorkCounters::instance().snapshot().encryptedKeyDerivations == 1
+               && "once: the connection that reads back is handed the same key");
+        WorkCounters::instance().reset();
+        const fs::path fixture = freshDatabase("onelibrary_key_test-5b");
+        const std::string first = oneLibraryKeyPragma(pathToUtf8(fixture));
+        const auto derivedForTheFixture = WorkCounters::instance().snapshot().encryptedKeyDerivations;
+        const fs::path copy = freshDatabase("onelibrary_key_test-5c");
+        assert(oneLibraryKeyPragma(pathToUtf8(copy)) == first);
+        assert(WorkCounters::instance().snapshot().encryptedKeyDerivations == derivedForTheFixture
+               && "the key is kept by salt, so a copy of a database costs nothing more");
+        std::cout << "case 5 (one key derivation per database, not per connection) OK\n";
     }
 
     std::cout << "onelibrary_key_test: all cases passed\n";

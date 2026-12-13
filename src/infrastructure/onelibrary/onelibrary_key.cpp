@@ -6,6 +6,7 @@
 
 #include "infrastructure/hashing/sha512.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/work_counters.hpp"
 
 #include <algorithm>
 #include <array>
@@ -131,6 +132,7 @@ std::string oneLibraryKeyPragma(const std::string &dbPath)
         // deriveOneLibraryKey): PBKDF2-HMAC-SHA512, 256000 rounds, a
         // 32-byte key.
         const std::vector<std::uint8_t> saltBytes(salt.begin(), salt.end());
+        WorkCounters::instance().noteEncryptedKeyDerivation();
         const auto key = hashing::pbkdf2HmacSha512(passphrase, saltBytes, 256000, 32);
         static const char *digits = "0123456789ABCDEF";
         std::string hex;
