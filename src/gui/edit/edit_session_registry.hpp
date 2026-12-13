@@ -277,16 +277,16 @@ signals:
     void directWriteRefused(const QString &libraryId, const QString &reason, const QString &kind);
 
 public:
-    // What a stick was being written for when it was pulled, for the
-    // page that was reading it (issue #287): "session" is a save of an
-    // edit session (it noted the save and can be undone), "direct" is any
-    // other write (cleanup, recordings, repair ...), "" is nothing. Kept
-    // per library from the pull until the stick is back or the notice is
-    // dismissed, so a write on another stick says nothing about this one.
-    // By path, which works after the stick is gone.
-    Q_INVOKABLE QString writeWhenPulled(const QString &anyLibraryPath);
-    QString pulledWriteFor(const QString &libraryId) const;
-    Q_INVOKABLE void dismissPulledWrite(const QString &anyLibraryPath);
+    // Whether a write to this library (any write but an edit session's
+    // save, whose own StickRemovedDialog covers it) was running, or had
+    // only just ended, when the stick went (issue #287): "direct", else "".
+    // Latched when the write STARTS, since a write to a vanished drive
+    // fails and lets go before the stick list hears of the pull. Cleared
+    // when the stick is back, when the notice is dismissed, or a few
+    // seconds after the write ends with the stick still there.
+    Q_INVOKABLE QString writeWhenPulled(const QString &libraryId) const;
+    Q_INVOKABLE void dismissPulledWrite(const QString &libraryId);
+    void setWriteSettleMs(int ms) { m_writeSettleMs = ms; }
     // The stick presence events (public so a test can raise them).
     void onStickRemoved(const QString &libraryId, const QString &label);
     void onStickReturned(const QString &libraryId, const QString &identityStrength, const QString &mountPoint);
@@ -322,6 +322,8 @@ private:
     std::map<QString, DirectHolds> m_directHolds;
     // library id -> "session" or "direct", see writeWhenPulled().
     std::map<QString, QString> m_pulledWrites;
+    int m_writeSettleMs = 3000;
+    bool libraryPresent(const QString &libraryId) const;
     QStringList m_lockedByOther;
     QPointer<MediaController> m_mediaController;
     QPointer<LibraryEditSession> m_stickRemovedSession;

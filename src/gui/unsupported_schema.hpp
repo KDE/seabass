@@ -234,17 +234,15 @@ inline QString unsupportedSchemaTitle(const QString &version)
     return QStringLiteral("Seabass does not know this library version");
 }
 
-// Every place that puts a library reader's error on screen goes through
-// this: the unsupported-schema refusal is said in Seabass's words, any
-// other error keeps its own text.
-// A std::filesystem or I/O error that means the drive went away under the
-// read ("last_write_time: A device which does not exist was specified" on
-// Windows, "No such device" or "Input/output error" elsewhere). Matched
-// on the system's own wording; issue #287.
-inline bool looksLikeStickGone(const QString &what)
+// A std::filesystem or I/O error that means the drive went away or is not
+// answering ("last_write_time: A device which does not exist was specified"
+// on Windows, "No such device" or "Input/output error" elsewhere, SQLite's
+// "disk I/O error"). Matched on the system's own wording; issue #287. Says
+// nothing yet about WHICH of the two it is: see readFailureMessage().
+inline bool looksLikeDeviceError(const QString &what)
 {
     for (const char *needle : {"device which does not exist", "No such device", "Input/output error",
-                               "device is not ready", "device is not connected"}) {
+                               "disk I/O error", "device is not ready", "device is not connected"}) {
         if (what.contains(QLatin1String(needle), Qt::CaseInsensitive)) {
             return true;
         }
@@ -252,6 +250,8 @@ inline bool looksLikeStickGone(const QString &what)
     return false;
 }
 
+// Only the scan page promises the refill: it retries by itself when the
+// stick is back.
 inline QString stickGoneMessage()
 {
     return QStringLiteral(
@@ -259,11 +259,30 @@ inline QString stickGoneMessage()
         "Plug the stick back in and the list will fill again by itself.");
 }
 
+inline QString failingDriveMessage()
+{
+    return QStringLiteral(
+        "The USB stick stopped answering while Seabass was reading it, so this page could not finish. "
+        "The stick may be failing or loosely connected. Plug it in again, try another port, then open "
+        "the page again.");
+}
+
+// What to show for a read that threw `what`: a device error is "removed"
+// only when the stick's folder is really gone, else it is a drive that is
+// there and failing.
+inline QString readFailureMessage(const QString &what, bool stickFolderGone)
+{
+    if (!looksLikeDeviceError(what)) {
+        return what;
+    }
+    return stickFolderGone ? stickGoneMessage() : failingDriveMessage();
+}
+
+// Every place that puts a library reader's error on screen goes through
+// this: the unsupported-schema refusal is said in Seabass's words, any
+// other error keeps its own text.
 inline QString userFacingReadError(const QString &what, ReadSite site = ReadSite::Stick, bool button = false)
 {
-    if (site == ReadSite::Stick && looksLikeStickGone(what)) {
-        return stickGoneMessage();
-    }
     if (const auto version = unsupportedSchemaVersion(what)) {
         return unsupportedSchemaMessage(*version, site, button);
     }

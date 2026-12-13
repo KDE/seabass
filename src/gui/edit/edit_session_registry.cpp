@@ -561,6 +561,10 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
     }
     ++holds.writes;
     holds.writeKind = kind;
+    // Latched now, not when the stick is seen to go: a write to a vanished
+    // drive fails in milliseconds and has let go again long before the
+    // stick list notices (and the page's dialog is up before that too).
+    m_pulledWrites[libraryId] = QStringLiteral("direct");
     emit stateChanged();
     return std::nullopt;
 }
@@ -574,6 +578,16 @@ void EditSessionRegistry::leaveDirectWrite(const QString &libraryId)
     if (--it->second.writes == 0) {
         it->second.writeKind = HoldKind::Plain;
         releaseCookieIfUnneeded(libraryId);
+        // The write ended. Forgotten only once the stick has stayed there
+        // for a while: a write cut by a pull ends first, and the stick
+        // list hears of the pull later.
+        QTimer::singleShot(m_writeSettleMs, this, [this, libraryId]() {
+            const auto holds = m_directHolds.find(libraryId);
+            const bool writing = holds != m_directHolds.end() && holds->second.writes > 0;
+            if (!writing && libraryPresent(libraryId)) {
+                m_pulledWrites.erase(libraryId);
+            }
+        });
     }
     emit stateChanged();
 }
@@ -675,14 +689,6 @@ void EditSessionRegistry::onStickRemoved(const QString &libraryId, const QString
 {
     Q_UNUSED(label);
     LibraryEditSession *session = findSession(libraryId);
-    const auto holds = m_directHolds.find(libraryId);
-    if (session && session->writing()) {
-        m_pulledWrites[libraryId] = QStringLiteral("session");
-    } else if (holds != m_directHolds.end() && holds->second.writes > 0) {
-        m_pulledWrites[libraryId] = QStringLiteral("direct");
-    } else {
-        m_pulledWrites.erase(libraryId);
-    }
     if (!session || !(session->lockHeld() || session->dirty() || session->writing())) {
         return;
     }
@@ -708,20 +714,24 @@ void EditSessionRegistry::onStickReturned(const QString &libraryId, const QStrin
     }
 }
 
-QString EditSessionRegistry::writeWhenPulled(const QString &anyLibraryPath)
-{
-    return pulledWriteFor(libraryIdForPath(anyLibraryPath));
-}
-
-QString EditSessionRegistry::pulledWriteFor(const QString &libraryId) const
+QString EditSessionRegistry::writeWhenPulled(const QString &libraryId) const
 {
     const auto it = m_pulledWrites.find(libraryId);
     return it == m_pulledWrites.end() ? QString() : it->second;
 }
 
-void EditSessionRegistry::dismissPulledWrite(const QString &anyLibraryPath)
+void EditSessionRegistry::dismissPulledWrite(const QString &libraryId)
 {
-    m_pulledWrites.erase(libraryIdForPath(anyLibraryPath));
+    m_pulledWrites.erase(libraryId);
+}
+
+bool EditSessionRegistry::libraryPresent(const QString &libraryId) const
+{
+    if (!m_mediaController) {
+        return true;  // no stick list to ask (tests)
+    }
+    const auto stick = m_mediaController->stickForLibraryId(libraryId);
+    return stick.has_value() && stick->mounted;
 }
 
 void EditSessionRegistry::setQuitAfterSave(bool value)

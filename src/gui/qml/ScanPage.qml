@@ -3074,7 +3074,9 @@ Page {
     // failed because the stick went is tried once more, so the list fills
     // without Browse being reopened (issue #287).
     function stickReturned() {
-        if (scanController.errorMessage.length > 0) {
+        // Once, and only for a read the stick's going cut short: the
+        // rescan clears the message, so a later call finds nothing to do.
+        if (scanController.errorMessage === scanController.stickGoneText()) {
             scanErrorDialog.close();
             root.rescan();
         }

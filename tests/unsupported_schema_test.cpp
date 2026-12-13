@@ -177,12 +177,19 @@ private slots:
     void aPulledStickIsSaidPlainly()
     {
         const QString raw = QStringLiteral("last_write_time: A device which does not exist was specified");
-        QVERIFY(looksLikeStickGone(raw));
-        QVERIFY(looksLikeStickGone(QStringLiteral("last_write_time: No such device")));
-        QVERIFY(!looksLikeStickGone(QStringLiteral("database disk image is malformed")));
-        QCOMPARE(userFacingReadError(raw), stickGoneMessage());
+        QVERIFY(looksLikeDeviceError(raw));
+        QVERIFY(looksLikeDeviceError(QStringLiteral("last_write_time: No such device")));
+        QVERIFY(!looksLikeDeviceError(QStringLiteral("database disk image is malformed")));
+        // The folder is gone: removed. Still there: a failing drive.
+        QCOMPARE(readFailureMessage(raw, true), stickGoneMessage());
+        QCOMPARE(readFailureMessage(raw, false), failingDriveMessage());
         QVERIFY(stickGoneMessage().contains(QStringLiteral("Plug the stick back in")));
+        QVERIFY(failingDriveMessage().contains(QStringLiteral("open the page again")));
         QVERIFY(!stickGoneMessage().contains(QStringLiteral("--")));
+        // Any other error is untouched, and the shared helper no longer maps device errors.
+        QCOMPARE(readFailureMessage(QStringLiteral("database disk image is malformed"), true),
+                 QStringLiteral("database disk image is malformed"));
+        QCOMPARE(userFacingReadError(raw), raw);
     }
 
     // Each site says what it can honestly claim: a read leaves things as

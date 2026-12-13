@@ -7,6 +7,7 @@
 // finished write, a returned stick and a dismissed notice all clear it.
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QString>
 
 #include <cstdlib>
@@ -42,33 +43,48 @@ int main(int argc, char **argv)
     const QString a = QStringLiteral("stick-a");
     const QString b = QStringLiteral("stick-b");
 
-    // A direct write on A fails with the stick gone: A is latched, B is not.
+    r->setWriteSettleMs(150);
+    const auto settle = [] {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 400) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+    };
+
+    // The order the app has: the write starts, the stick list's counts
+    // change (the page's dialog opens and asks) BEFORE stickRemoved comes.
+    // The answer is already there, for A only.
     CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
-    r->onStickRemoved(b, QStringLiteral("B"));
-    CHECK(r->pulledWriteFor(b).isEmpty());
-    r->onStickRemoved(a, QStringLiteral("A"));
-    CHECK(r->pulledWriteFor(a) == QLatin1String("direct"));
-    CHECK(r->pulledWriteFor(b).isEmpty());
-    // The write failing afterwards does not forget it.
+    CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+    CHECK(r->writeWhenPulled(b).isEmpty());
+
+    // The write fails in milliseconds and lets go before stickRemoved
+    // (a 500 ms debounce later): still latched, and stickRemoved changes
+    // nothing.
     r->leaveDirectWrite(a);
-    CHECK(r->pulledWriteFor(a) == QLatin1String("direct"));
+    CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+    r->onStickRemoved(a, QStringLiteral("A"));
+    r->onStickRemoved(b, QStringLiteral("B"));
+    CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+    CHECK(r->writeWhenPulled(b).isEmpty());
     // Back: cleared.
     r->onStickReturned(a, QStringLiteral("hardware"), QString());
-    CHECK(r->pulledWriteFor(a).isEmpty());
+    CHECK(r->writeWhenPulled(a).isEmpty());
 
-    // A write that finished before the pull leaves nothing to say.
+    // A write that finished, the stick staying: forgotten after the settle time.
     CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
     r->leaveDirectWrite(a);
-    r->onStickRemoved(a, QStringLiteral("A"));
-    CHECK(r->pulledWriteFor(a).isEmpty());
+    CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+    settle();
+    CHECK(r->writeWhenPulled(a).isEmpty());
 
-    // A stale latch is replaced by the next pull's truth, and dismissed.
+    // Dismissed by the page.
     CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
-    r->onStickRemoved(a, QStringLiteral("A"));
-    CHECK(r->pulledWriteFor(a) == QLatin1String("direct"));
+    CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+    r->dismissPulledWrite(a);
+    CHECK(r->writeWhenPulled(a).isEmpty());
     r->leaveDirectWrite(a);
-    r->onStickRemoved(a, QStringLiteral("A"));
-    CHECK(r->pulledWriteFor(a).isEmpty());
 
     return failures == 0 ? 0 : 1;
 }

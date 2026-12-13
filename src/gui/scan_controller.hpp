@@ -388,6 +388,9 @@ public:
     // its Engine catalog names none for. A scan whose first phase is
     // still running is ignored rather than overlapped; one in its cue
     // phase is stopped and replaced.
+    // The message a read gets when the stick went away under it; the page
+    // retries when the stick is back only for this one.
+    Q_INVOKABLE QString stickGoneText() const;
     Q_INVOKABLE void scan(const QString &format, const QString &path, const QString &siblingRekordboxPath = QString());
 
     // True if exportLibrary.db (OneLibrary) exists for the stick at this

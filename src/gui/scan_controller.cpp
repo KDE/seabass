@@ -17,9 +17,11 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <filesystem>
 #include <numeric>
 #include <optional>
 #include <set>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -564,8 +566,10 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         ScanTaskResult failed;
         failed.phase = tracksPublished ? ScanTaskResult::Phase::Cues : ScanTaskResult::Phase::Tracks;
         failed.errorMessage = QString::fromStdString(e.what());
-        if (looksLikeStickGone(failed.errorMessage)) {
-            failed.errorMessage = stickGoneMessage();
+        if (looksLikeDeviceError(failed.errorMessage)) {
+            std::error_code ec;
+            failed.errorMessage = readFailureMessage(failed.errorMessage,
+                                                     !std::filesystem::exists(pathFromUtf8(path.toStdString()), ec));
         }
         failed.accessDenied = catalogRefused(catalog, path.toStdString());
         if (const auto version = unsupportedSchemaVersion(failed.errorMessage); version && !failed.accessDenied) {
@@ -2208,6 +2212,11 @@ bool ScanController::unsupportedSchemaNewer() const
 QString ScanController::unsupportedSchemaAdvice() const
 {
     return unsupportedSchemaNewer() ? checkForUpdatesSentence() : QString();
+}
+
+QString ScanController::stickGoneText() const
+{
+    return stickGoneMessage();
 }
 
 void ScanController::setErrorMessage(const QString &message, bool accessDenied, const QString &unsupportedSchema)

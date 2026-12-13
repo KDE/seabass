@@ -287,8 +287,7 @@ ApplicationWindow {
         }
         if (!stickGoneDialog.opened) {
             // Asked now, per stick: the registry latched it at the pull.
-            window.stickGonePath = path;
-            stickGoneDialog.pulledWrite = EditSessionRegistry.writeWhenPulled(path);
+            stickGoneDialog.pulledWrite = EditSessionRegistry.writeWhenPulled(window.stickGoneLibraryId);
             stickGoneDialog.open();
         }
     }
@@ -303,6 +302,7 @@ ApplicationWindow {
             var label = mediaCtrl.stickLabelForPath(path);
             if (label.length > 0) {
                 window.stickGoneLabel = label;
+                window.stickGoneLibraryId = EditSessionRegistry.libraryIdForPath(path);
             }
             window.checkCurrentPageStick();
             const page = stackView.currentItem;
@@ -313,6 +313,14 @@ ApplicationWindow {
             }
         }
     }
+    // A session save pulled out from under it raises StickRemovedDialog;
+    // this window's own dialog must not stack on it.
+    Connections {
+        target: EditSessionRegistry
+        function onStickRemovedSessionChanged() {
+            window.checkCurrentPageStick();
+        }
+    }
     Connections {
         target: stackView
         function onCurrentItemChanged() {
@@ -320,6 +328,7 @@ ApplicationWindow {
             var label = mediaCtrl.stickLabelForPath(path);
             if (label.length > 0) {
                 window.stickGoneLabel = label;
+                window.stickGoneLibraryId = EditSessionRegistry.libraryIdForPath(path);
             }
             window.checkCurrentPageStick();
         }
@@ -331,9 +340,12 @@ ApplicationWindow {
         onAccepted: window.dismissStickGone()
         onRejected: window.dismissStickGone()
     }
-    property string stickGonePath: ""
+    // The library id of the stick the page in front reads, taken while it
+    // is still listed: once it is gone the mount point may be another
+    // stick's (a drive letter is reused), so it is not looked up later.
+    property string stickGoneLibraryId: ""
     function dismissStickGone() {
-        EditSessionRegistry.dismissPulledWrite(window.stickGonePath);
+        EditSessionRegistry.dismissPulledWrite(window.stickGoneLibraryId);
         stickGoneDialog.pulledWrite = "";
         stackView.pop(null);
     }
