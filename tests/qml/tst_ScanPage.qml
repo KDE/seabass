@@ -5294,6 +5294,24 @@ TestCase {
         tryCompare(t.stack, "depth", 1, 5000);
     }
 
+    // The check is the default answer: Return in the dialog presses it,
+    // not Cancel.
+    function test_returnInTheNewerLibraryDialogChecksForUpdates() {
+        const pioneer = browseFixture.failReadingUnsupportedSchema("3.0.4");
+        const checker = createTemporaryObject(fakeCheckerComponent, testCase);
+        const t = openFailingPage(pioneer, {updateChecker: checker});
+        compare(t.dialog.title, "This library is newer than Seabass");
+        compare(checker.asked, 0);
+        tryCompare(findChild(t.dialog, "checkForNewVersionButton"), "activeFocus", true, 5000,
+                   "the default button has the focus on opening");
+        keyClick(Qt.Key_Return);
+        compare(checker.asked, 1, "Return asks the checker");
+        compare(t.dialog.detailText, "Seabass 9.9 is the newest.");
+        compare(t.dialog.visible, true, "and the dialog stays open to say what it found");
+        findChild(t.dialog, "scanErrorOkButton").clicked();
+        tryCompare(t.stack, "depth", 1, 5000);
+    }
+
     // A version below the oldest Seabass reads, or one between the ones it
     // reads: libdjinterop says the same words, but the library is not newer,
     // so no check for a new Seabass is offered, and the hint is another.
