@@ -607,11 +607,23 @@ PlaylistIdByParentAndTitle readPlaylistIdsOf(const std::string &databaseRoot)
 {
     PlaylistIdByParentAndTitle ids;
     sqlite3 *db = nullptr;
-    const std::string file = pathToUtf8(pathFromUtf8(databaseRoot) / "Database2" / "m.db");
+    std::filesystem::path dbFile = pathFromUtf8(databaseRoot) / "Database2" / "m.db";
+    std::error_code existsError;
+    bool flat = false;
+    if (!std::filesystem::exists(dbFile, existsError)) {
+        // An Engine 1.x library, as the reader finds it: m.db at the top
+        // and a Playlist table of (id, title) only, every playlist at the
+        // top level.
+        dbFile = pathFromUtf8(databaseRoot) / "m.db";
+        flat = true;
+    }
+    const std::string file = pathToUtf8(dbFile);
     if (sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
         sqlite3_busy_timeout(db, 5000);
         sqlite3_stmt *stmt = nullptr;
-        if (sqlite3_prepare_v2(db, "SELECT id, parentListId, title FROM Playlist;", -1, &stmt, nullptr) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(db, flat ? "SELECT id, 0, title FROM Playlist;" : "SELECT id, parentListId, title FROM Playlist;",
+                               -1, &stmt, nullptr)
+            == SQLITE_OK) {
             while (sqlite3_step(stmt) == SQLITE_ROW) {
                 const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
                 ids.emplace(std::pair{sqlite3_column_int64(stmt, 1), std::string(title ? title : "")},
