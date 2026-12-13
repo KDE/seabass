@@ -72,6 +72,10 @@ public:
         std::string title;  // for the log
     };
 
+    // playlistTitles, when given, must be Engine's own titles of the
+    // playlist, as read from its m.db: a title from rekordbox can spell
+    // the path differently, and then no Engine playlist has those titles
+    // and every save is refused, rescan or not.
     EngineMembershipChange(QString enginePath, std::string playlistPath, std::vector<Add> adds,
                            std::vector<Remove> removes, int itemCountHint,
                            std::vector<std::string> playlistTitles = {});

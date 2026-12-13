@@ -108,13 +108,14 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
         if (!m_playlistTitles.empty() && spelled == m_playlist) {
             try {
                 found.push_back(infrastructure::engine::resolveEnginePlaylistId(root, m_playlistTitles));
-            } catch (const std::runtime_error &) {
+            } catch (const std::runtime_error &error) {
                 // Not the path's other spelling: that could be another
-                // playlist than the one these titles meant.
+                // playlist than the one these titles meant. The library's
+                // own text says which case it is: none, or two titled so.
                 return ChangeOutcome::failure(
-                    QStringLiteral("Engine has no single playlist with the titles %1 to update; it may have been renamed "
-                                   "or moved since it was read. Scan the stick again, then sync again.")
-                        .arg(quotedPath(m_playlist)));
+                    QStringLiteral("Engine has no single playlist with the titles %1 to update (%2). It may have been "
+                                   "renamed or moved since it was read. Scan the stick again, then sync again.")
+                        .arg(quotedPath(m_playlist), QString::fromStdString(error.what())));
             }
         } else {
             found = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
