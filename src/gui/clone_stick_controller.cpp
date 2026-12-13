@@ -8,6 +8,7 @@
 #include "gui/sleep_inhibitor.hpp"
 #include "clone_stick_controller.hpp"
 
+#include <QFileInfo>
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -17,6 +18,7 @@
 #include "application/find_stick_archive.hpp"
 #include "gui/library_fingerprint_reader.hpp"
 #include "gui/stick_backup_paths.hpp"
+#include "gui/edit/archive_location.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/future_result.hpp"
 #include "gui/stick_events.hpp"
@@ -363,15 +365,19 @@ void CloneStickController::start(bool exact)
     }
     // The source's archive on disk is updated and the target is
     // overwritten: both libraries' locks, or neither.
-    // The source is only read (its backup goes to the host), so a pull of
-    // it is not a pulled write; the target is the one written.
+    // The source is only read, so a pull of it is not a pulled write, unless
+    // the backup folder is on it: the archive, its journal and the lock go
+    // there. The target is the one written.
     auto *registry = EditSessionRegistry::instance();
     const QString sourceId = registry->libraryIdForPath(m_sourceRoot);
     const QString targetId = registry->libraryIdForPath(m_targetRoot);
+    const QString archiveDir = QFileInfo(m_archivePath).absolutePath();
+    m_archiveOnSource = archiveDirIsOnStick(archiveDir, m_sourceRoot);
+    m_archiveOnTarget = archiveDirIsOnStick(archiveDir, m_targetRoot);
     if (auto refusal = m_writeHold.acquire({sourceId, targetId}, m_sourceLabel, [this, exact] { start(exact); },
                                           {m_sourceRoot, m_targetRoot}, {m_sourceIdAtRead, m_targetIdAtRead},
                                           DirectWriteHold::Kind::Exclusive,
-                                          sourceId == targetId ? QStringList() : QStringList{sourceId})) {
+                                          sourceId == targetId || m_archiveOnSource ? QStringList() : QStringList{sourceId})) {
         if (refusal->kind == DirectWriteHold::Refusal::Kind::NotTheStick) {
             setErrorMessage(refusal->message);
         }
@@ -487,16 +493,24 @@ void CloneStickController::onRunFinished()
     std::shared_ptr<RunResult> result = takeResult(m_runWatcher, &thrown);
     // The target stick's catalogs were replaced wholesale.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_targetRoot.toStdString());
-    // Clean when the clone finished as Cloned, or never wrote the target
+    // Clean when the clone finished as Cloned. When nothing was written
     // (a refusal, DJ software running, or the backup step not capturing
-    // the library): a pull right after has nothing to warn about.
-    // Anything else leaves it to the settle timer.
+    // the library while its archive is on neither stick), the hold lets go
+    // without touching the mark. Anything else leaves it to the settle
+    // timer.
     using Status = application::CloneStickOutcome::Status;
-    const bool targetUntouched = result
-        && (!result->refusal.isEmpty() || result->outcome.status == Status::Refused
-            || result->outcome.status == Status::BackupIncomplete);
-    m_writeHold.release(thrown.isEmpty() && result
-                        && (targetUntouched || result->outcome.status == Status::Cloned));
+    if (thrown.isEmpty() && result) {
+        const Status status = result->outcome.status;
+        const bool nothingWritten = !result->refusal.isEmpty() || status == Status::Refused
+                                    || (status == Status::BackupIncomplete && !m_archiveOnSource && !m_archiveOnTarget);
+        if (nothingWritten) {
+            m_writeHold.releaseNothingWritten();
+        } else {
+            m_writeHold.release(result->refusal.isEmpty() && status == Status::Cloned);
+        }
+    } else {
+        m_writeHold.release();
+    }
     m_cloning = false;
     emit busyChanged();
     if (!thrown.isEmpty()) {

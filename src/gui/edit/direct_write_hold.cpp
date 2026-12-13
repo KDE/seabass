@@ -37,15 +37,22 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
         if (id.isEmpty() || m_held.contains(id)) {
             continue;
         }
+        const bool readOnly = readOnlyIds.contains(id);
+        const bool hadMark = !registry->writeWhenPulled(id).isEmpty();
         if (auto refusal = kind == Kind::Shared ? registry->enterSharedHold(id, stickLabel)
-                                                : registry->enterDirectWrite(id, stickLabel, kind, !readOnlyIds.contains(id))) {
+                                                : registry->enterDirectWrite(id, stickLabel, kind, !readOnly)) {
             // Nothing ran: the locks taken so far wrote nothing either.
-            release(true);
+            releaseNothingWritten();
             m_refusedLibraryId = id;
             m_retry = std::move(retry);
             return refusal;
         }
         m_held.push_back(id);
+        if (readOnly) {
+            m_readOnly.push_back(id);
+        } else if (!hadMark && kind != Kind::Shared) {
+            m_markAdded.push_back(id);
+        }
     }
     m_refusedLibraryId.clear();
     m_retry = nullptr;
@@ -54,6 +61,16 @@ std::optional<DirectWriteHold::Refusal> DirectWriteHold::acquire(const QStringLi
 
 void DirectWriteHold::release(bool succeeded)
 {
+    releaseAs(succeeded, false);
+}
+
+void DirectWriteHold::releaseNothingWritten()
+{
+    releaseAs(false, true);
+}
+
+void DirectWriteHold::releaseAs(bool succeeded, bool nothingWritten)
+{
     if (m_held.isEmpty()) {
         return;
     }
@@ -61,11 +78,18 @@ void DirectWriteHold::release(bool succeeded)
     for (const QString &id : m_held) {
         if (m_kind == Kind::Shared) {
             registry->leaveSharedHold(id);
+        } else if (m_readOnly.contains(id)) {
+            // Only read, so whatever the run's outcome it wrote nothing here.
+            registry->leaveDirectWriteNothingWritten(id, false);
+        } else if (nothingWritten) {
+            registry->leaveDirectWriteNothingWritten(id, m_markAdded.contains(id));
         } else {
             registry->leaveDirectWrite(id, succeeded);
         }
     }
     m_held.clear();
+    m_readOnly.clear();
+    m_markAdded.clear();
 }
 
 void DirectWriteHold::retryLockedAction()

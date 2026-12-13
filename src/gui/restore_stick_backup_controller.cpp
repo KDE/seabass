@@ -15,6 +15,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -488,11 +489,16 @@ void RestoreStickBackupController::restore(const QString &targetRoot, bool exact
     // right now, that one's.
     const QString targetId = EditSessionRegistry::instance()->libraryIdForPath(targetRoot);
     const QString archiveId = m_archiveInfo.value("identifier").toString();
-    // The archive's own library is only read.
+    // The archive's own library is only read, unless the archive is on its
+    // stick: restoring takes the archive's write lock there and may
+    // truncate it or rewrite its journal.
+    const bool archiveOnItsStick =
+        !archiveId.isEmpty()
+        && EditSessionRegistry::instance()->libraryIdForPath(QFileInfo(m_archivePath).absolutePath()) == archiveId;
     if (auto refusal = m_writeHold.acquire({targetId, archiveId}, QString(),
                                           [this, targetRoot, exact] { restore(targetRoot, exact); }, {}, {},
                                           DirectWriteHold::Kind::Exclusive,
-                                          archiveId == targetId ? QStringList() : QStringList{archiveId})) {
+                                          archiveId == targetId || archiveOnItsStick ? QStringList() : QStringList{archiveId})) {
         if (refusal->showsLockedDialog()) {
             emit lockRefused(refusal->holder, m_writeHold.refusedLibraryId());
 
@@ -617,8 +623,11 @@ void RestoreStickBackupController::onRestoreFinished()
     // before may be trusted afterwards.
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(m_restoreTarget.toStdString());
     // A refusal (DJ software running) came before anything was written.
-    m_writeHold.release(thrown.isEmpty() && result
-                        && (!result->refusal.isEmpty() || result->summary.status == RestoreSummary::Status::Restored));
+    if (thrown.isEmpty() && result && !result->refusal.isEmpty()) {
+        m_writeHold.releaseNothingWritten();
+    } else {
+        m_writeHold.release(thrown.isEmpty() && result && result->summary.status == RestoreSummary::Status::Restored);
+    }
     m_restoring = false;
     if (!thrown.isEmpty()) {
         setErrorMessage(thrown);

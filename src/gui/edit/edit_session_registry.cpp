@@ -567,14 +567,40 @@ std::optional<EditSessionRegistry::Refusal> EditSessionRegistry::enterDirectWrit
     // Latched now, not when the stick is seen to go: a write to a vanished
     // drive fails in milliseconds and has let go again long before the
     // stick list notices (and the page's dialog is up before that too).
-    // Not for a full-stick backup operation: it only reads the stick and
-    // writes the archive on the host, so a pull during it has no write to
-    // the stick to warn about.
+    // Not for a read-only id: a run that only reads the stick (its archive
+    // is elsewhere) has no write to the stick to warn about.
     if (writesStick) {
         m_pulledWrites[libraryId] = QStringLiteral("direct");
     }
     emit stateChanged();
     return std::nullopt;
+}
+
+void EditSessionRegistry::leaveDirectWriteNothingWritten(const QString &libraryId, bool eraseMark)
+{
+    auto it = m_directHolds.find(libraryId);
+    if (it == m_directHolds.end() || it->second.writes == 0) {
+        return;
+    }
+    if (eraseMark) {
+        m_pulledWrites.erase(libraryId);
+    }
+    if (--it->second.writes == 0) {
+        it->second.writeKind = HoldKind::Plain;
+        releaseCookieIfUnneeded(libraryId);
+        if (m_pulledWrites.count(libraryId) > 0) {
+            // A mark from an earlier write stays, and goes when the stick
+            // has stayed there (as leaveDirectWrite does).
+            QTimer::singleShot(m_writeSettleMs, this, [this, libraryId]() {
+                const auto holds = m_directHolds.find(libraryId);
+                const bool writing = holds != m_directHolds.end() && holds->second.writes > 0;
+                if (!writing && libraryPresent(libraryId)) {
+                    m_pulledWrites.erase(libraryId);
+                }
+            });
+        }
+    }
+    emit stateChanged();
 }
 
 void EditSessionRegistry::leaveDirectWrite(const QString &libraryId, bool succeeded)

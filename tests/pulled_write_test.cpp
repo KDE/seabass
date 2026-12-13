@@ -14,8 +14,10 @@
 #include <filesystem>
 #include <iostream>
 
+#include "gui/edit/archive_location.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -159,6 +161,67 @@ int main(int argc, char **argv)
         CHECK(!refused.held());
         CHECK(r->writeWhenPulled(a).isEmpty());
         r->leaveDirectWrite(b, true);
+    }
+
+    // A failed write leaves its mark; a hold that wrote nothing (refused
+    // clone, declined prompt) lets go without erasing it.
+    {
+        CHECK(!r->enterDirectWrite(a, QStringLiteral("A")).has_value());
+        r->leaveDirectWrite(a, false);
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        seabass::gui::DirectWriteHold quiet;
+        CHECK(!quiet.acquire({a}, QStringLiteral("A")).has_value());
+        quiet.releaseNothingWritten();
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        // The same through a read-only id, even on release(true).
+        seabass::gui::DirectWriteHold reader;
+        CHECK(!reader.acquire({a}, QStringLiteral("A"), {}, {}, {}, seabass::gui::DirectWriteHold::Kind::Exclusive, {a})
+                   .has_value());
+        reader.release(true);
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        // A refused clone A -> B after a failed write on A keeps A's mark.
+        CHECK(!r->enterDirectWrite(b, QStringLiteral("B")).has_value());
+        seabass::gui::DirectWriteHold clone;
+        CHECK(clone.acquire({a, b}, QStringLiteral("A")).has_value());
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        r->leaveDirectWrite(b, true);
+        r->dismissPulledWrite(a);
+        // A mark the hold added itself goes with a nothing-written release.
+        seabass::gui::DirectWriteHold fresh;
+        CHECK(!fresh.acquire({a}, QStringLiteral("A")).has_value());
+        CHECK(r->writeWhenPulled(a) == QLatin1String("direct"));
+        fresh.releaseNothingWritten();
+        CHECK(r->writeWhenPulled(a).isEmpty());
+    }
+
+    // Where the backup folder is, against the stick.
+    {
+        using seabass::gui::archiveDirIsOnStick;
+        using seabass::gui::pathIsInside;
+        CHECK(pathIsInside(QStringLiteral("E:/"), QStringLiteral("E:/")));
+        CHECK(pathIsInside(QStringLiteral("E:/Backups"), QStringLiteral("E:/")));
+        CHECK(!pathIsInside(QStringLiteral("F:/Backups"), QStringLiteral("E:/")));
+        CHECK(pathIsInside(QStringLiteral("/media/A/x"), QStringLiteral("/media/A")));
+        CHECK(!pathIsInside(QStringLiteral("/media/AB/x"), QStringLiteral("/media/A")));
+        CHECK(pathIsInside(QStringLiteral("/media/A"), QStringLiteral("/media/A")));
+        CHECK(!pathIsInside(QString(), QStringLiteral("/media/A")));
+
+        const fs::path root = home / "archive_where";
+        fs::create_directories(root / "stick");
+        fs::create_directories(root / "stick2");
+        fs::create_directories(root / "host");
+        const QString stick = seabass::gui::pathToQString(root / "stick");
+        const QString stick2 = seabass::gui::pathToQString(root / "stick2");
+        CHECK(archiveDirIsOnStick(stick, stick));
+        CHECK(archiveDirIsOnStick(stick + QStringLiteral("/Backups"), stick));
+        CHECK(!archiveDirIsOnStick(stick2, stick));
+        CHECK(!archiveDirIsOnStick(seabass::gui::pathToQString(root / "host"), stick));
+        // Not there yet, under a link onto the stick.
+        std::error_code ec;
+        fs::create_directory_symlink(root / "stick", root / "link", ec);
+        CHECK(!ec);
+        CHECK(archiveDirIsOnStick(seabass::gui::pathToQString(root / "link" / "later" / "deeper"), stick));
+        CHECK(!archiveDirIsOnStick(seabass::gui::pathToQString(root / "host" / "later"), stick));
     }
 
     return failures == 0 ? 0 : 1;

@@ -247,6 +247,11 @@ public:
     // one dialog (Main.qml) shows every such refusal.
     void reportReadOnlyRefusal(const QString &libraryId, const QString &label);
     Q_INVOKABLE void leaveDirectWrite(const QString &libraryId, bool succeeded = false);
+    // The hold ends and nothing was written through it: the pulled-write
+    // mark stays as it was, so a failed write beside or before it is still
+    // warned about. `eraseMark` takes away a mark this hold itself
+    // latched (enterDirectWrite on an id that had none).
+    void leaveDirectWriteNothingWritten(const QString &libraryId, bool eraseMark);
 
     Q_INVOKABLE void refreshLocks();
     Q_INVOKABLE void saveAll();

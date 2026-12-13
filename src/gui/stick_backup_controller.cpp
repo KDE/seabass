@@ -28,6 +28,7 @@
 #include <chrono>
 #include <filesystem>
 
+#include "gui/edit/archive_location.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
@@ -594,17 +595,7 @@ void StickBackupController::applyProgress(const BackupProgress &progress)
 
 bool StickBackupController::archiveOnStick() const
 {
-    // The backup folder is a setting and may be on a removable stick. Only
-    // then does a backup task write to the stick it backs up.
-    // The folder may not exist yet: then its plain absolute path stands.
-    const auto resolved = [](const QDir &dir) {
-        const QString real = dir.canonicalPath();
-        return real.isEmpty() ? QDir::cleanPath(dir.absolutePath()) : real;
-    };
-    const QString archiveDir = resolved(QFileInfo(m_archivePath).absoluteDir());
-    const QString root = resolved(QDir(m_stickRoot));
-    return !m_archivePath.isEmpty() && !m_stickRoot.isEmpty()
-           && (archiveDir == root || archiveDir.startsWith(root + QLatin1Char('/')));
+    return archiveDirIsOnStick(QFileInfo(m_archivePath).absolutePath(), m_stickRoot);
 }
 
 bool StickBackupController::enterDirectWrite(std::function<void()> retry, DirectWriteHold::Kind kind)

@@ -418,6 +418,7 @@ set(SEABASS_GUI_SOURCES
     stick_catalogs.cpp
     edit/library_edit_session.hpp
     edit/library_edit_session.cpp
+    edit/archive_location.hpp
     edit/edit_session_registry.hpp
     edit/edit_session_registry.cpp
     edit/direct_write_hold.hpp

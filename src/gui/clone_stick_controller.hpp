@@ -158,6 +158,9 @@ private:
     QString m_sourceIdAtRead;  // strongStickIdentityAt of each root when configured
     QString m_targetIdAtRead;
     DirectWriteHold m_writeHold;
+    // Where the backup folder was at the last start(): which stick takes the archive.
+    bool m_archiveOnSource = false;
+    bool m_archiveOnTarget = false;
     QString m_archivePath;  // <label>.zip
     // The one the last preview found a clone would update: that, or this
     // stick's backup under another name.

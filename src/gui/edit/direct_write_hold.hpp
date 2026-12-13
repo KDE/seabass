@@ -66,6 +66,10 @@ public:
     // right after it says nothing about it (see writeWhenPulled()). Left
     // false when unknown or failed.
     void release(bool succeeded = false);
+    // The run ended without writing anything (refused, never started): the
+    // pulled-write mark stays as it was before the run, an earlier failed
+    // write included.
+    void releaseNothingWritten();
     bool held() const { return !m_held.isEmpty(); }
 
     // The locks held, handed to a new hold; this one holds none after.
@@ -76,7 +80,11 @@ public:
         auto next = std::make_unique<DirectWriteHold>();
         next->m_held = std::move(m_held);
         next->m_kind = m_kind;
+        next->m_readOnly = std::move(m_readOnly);
+        next->m_markAdded = std::move(m_markAdded);
         m_held.clear();
+        m_readOnly.clear();
+        m_markAdded.clear();
         return next;
     }
 
@@ -88,7 +96,11 @@ public:
     void retryLockedAction();
 
 private:
+    void releaseAs(bool succeeded, bool nothingWritten);
+
     QStringList m_held;
+    QStringList m_readOnly;   // of m_held: only read, never latched
+    QStringList m_markAdded;  // of m_held: this hold latched a mark that was not there
     Kind m_kind = Kind::Exclusive;  // of every lock in m_held
     QString m_refusedLibraryId;
     std::function<void()> m_retry;
