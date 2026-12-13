@@ -12,7 +12,7 @@
 /// The major version.
 #define MUSICANALYZE_VERSION_MAJOR 0
 /// The minor version.
-#define MUSICANALYZE_VERSION_MINOR 6
+#define MUSICANALYZE_VERSION_MINOR 7
 /// The patch version.
 #define MUSICANALYZE_VERSION_PATCH 0
 
@@ -52,7 +52,11 @@ namespace musicanalyze
 /// beat (calmed() in grid.cpp).
 inline constexpr int GridRevision = 7;
 /// The key part's revision, under the same rule as GridRevision.
-inline constexpr int KeyRevision = 1;
+/// Key 2: the pitch picture is read from the harmonic part of the audio
+/// (Separator in key.cpp), and the tuning is a circular mean over
+/// fifteenths of a semitone (pictureOf() in key.cpp): another key on
+/// some tracks, another margin on most.
+inline constexpr int KeyRevision = 2;
 /// The waveform part's revision, under the same rule as GridRevision.
 inline constexpr int WaveformRevision = 1;
 
@@ -71,7 +75,7 @@ struct Revisions
 };
 
 /// \brief The version of the library that is linked.
-/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.6.0"),
+/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.7.0"),
 /// where the lines above are those of the headers a caller was built with.
 /// \since 0.1
 const char *version();

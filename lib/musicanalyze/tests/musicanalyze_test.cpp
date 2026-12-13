@@ -19,6 +19,7 @@
 // remove the file and write it anew.)
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1452,6 +1453,61 @@ void theVersionIsTheHeaders()
     check(revisions().grid >= 1 && revisions().key >= 1 && revisions().waveform >= 1, "every part has a revision");
 }
 
+// The key is read from what holds, not from what is struck: a C major
+// chord held for half a minute under a loud click four times a second
+// (two milliseconds of noise, louder than the chord) gives the picture
+// the chord gives alone, and clicks alone give nothing on the chord's
+// notes. Read from all of the audio, the clicks spread over every note
+// and take a fifth of the picture.
+void theKeyHearsTheChordAndNotTheClicks()
+{
+    const int rate = 44100;
+    Audio chord = silence(rate, 30.0);
+    Audio clicks = silence(rate, 30.0);
+    for (const double hz : {261.63, 329.63, 392.0}) {
+        for (int overtone = 1; overtone <= 4; ++overtone) {
+            for (std::size_t i = 0; i < chord.samples.size(); ++i) {
+                chord.samples[i] += static_cast<float>(0.05 / overtone * std::sin(2.0 * std::numbers::pi * hz * overtone * static_cast<double>(i) / rate));
+            }
+        }
+    }
+    Noise noise(9);
+    for (double at = 0.1; at < 30.0; at += 0.25) {
+        const auto start = static_cast<std::size_t>(at * rate);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(0.002 * rate); ++i) {
+            clicks.samples[start + i] += static_cast<float>(noise.next() * std::exp(-static_cast<double>(i) / (0.0005 * rate)));
+        }
+    }
+    Audio both = chord;
+    for (std::size_t i = 0; i < both.samples.size(); ++i) {
+        both.samples[i] += clicks.samples[i];
+    }
+    const auto onTheChord = [](const std::array<double, 60> &picture) {
+        double share = 0.0;
+        for (std::size_t i = 0; i < picture.size(); ++i) {
+            share += i % 12 == 0 || i % 12 == 4 || i % 12 == 7 ? picture[i] : 0.0;
+        }
+        return share;
+    };
+    const auto alone = pitchPicture(chord.samples, rate);
+    const auto clicked = pitchPicture(both.samples, rate);
+    const auto onlyClicks = pitchPicture(clicks.samples, rate);
+    check(alone && clicked, "a held chord has a picture, with clicks and without");
+    if (!alone || !clicked) {
+        return;
+    }
+    double apart = 0.0;
+    for (std::size_t i = 0; i < alone->size(); ++i) {
+        apart += std::abs((*alone)[i] - (*clicked)[i]);
+    }
+    check(onTheChord(*alone) > 0.85, "a held chord's picture is on its notes: " + number(onTheChord(*alone), 3));
+    check(onTheChord(*clicked) > 0.85, "under the clicks the picture is still on the chord's notes: " + number(onTheChord(*clicked), 3));
+    check(apart < 0.15, "the clicks hardly change the chord's picture: " + number(apart, 3) + " apart of 2");
+    check(!onlyClicks || onTheChord(*onlyClicks) < 0.05, "clicks alone are not on the chord's notes: " + number(onlyClicks ? onTheChord(*onlyClicks) : 0.0, 3));
+    const KeyAnalysis key = keyFromSamples(both.samples, rate);
+    check(key.key == MusicalKey{0, false}, "under the clicks the key is the chord's, C");
+}
+
 // With a whole BPM preferred, kicks nudged off the beat for a stretch
 // here and there do not bend the grid of a track at a whole BPM: the
 // straight grid at that BPM explains the rest of it, which no tempo
@@ -1564,6 +1620,7 @@ int main(int argc, char **argv)
         return 2;
     }
     theVersionIsTheHeaders();
+    theKeyHearsTheChordAndNotTheClicks();
     theRangeIsMadeValid();
     whatCannotBeAnalyzedSaysSo();
     theOneCallIsItsParts();
