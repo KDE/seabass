@@ -1508,6 +1508,42 @@ void theKeyHearsTheChordAndNotTheClicks()
     check(key.key == MusicalKey{0, false}, "under the clicks the key is the chord's, C");
 }
 
+// The key does not hang on how loud the track is played: the same
+// chords at a thousandth and at a hundred thousandth of the level give
+// the key and the margin they give at full level.
+void theKeyIsTheSameLoudOrQuiet()
+{
+    const Audio loud = chords(44100, {{57, 60, 64}, {53, 57, 60}, {48, 52, 55}, {55, 59, 62}}, 30.0);
+    const KeyAnalysis atFull = keyFromSamples(loud.samples, loud.rate);
+    check(atFull.key && atFull.margin > 0.0, "the chords at full level have a key");
+    for (const double gain : {1e-3, 1e-5}) {
+        Audio quiet = loud;
+        for (float &sample : quiet.samples) {
+            sample = static_cast<float>(sample * gain);
+        }
+        const KeyAnalysis key = keyFromSamples(quiet.samples, quiet.rate);
+        const double apart = std::abs(key.margin - atFull.margin) / atFull.margin;
+        check(key.key == atFull.key && apart < 1e-6,
+              "the chords at " + number(gain, 5) + " of the level have the key and margin of full level: margin " + number(key.margin, 6)
+                  + " against " + number(atFull.margin, 6));
+    }
+    // What is a billionth of the music, as good as silence, is not
+    // counted beside it: a long stretch of it after the chords leaves
+    // the key and the margin as they are with silence there.
+    Audio thenSilence = loud;
+    thenSilence.samples.resize(loud.samples.size() * 3, 0.0f);
+    Audio thenHiss = thenSilence;
+    Noise noise(11);
+    for (std::size_t i = loud.samples.size(); i < thenHiss.samples.size(); ++i) {
+        thenHiss.samples[i] = static_cast<float>(1e-9 * noise.next());
+    }
+    const KeyAnalysis silent = keyFromSamples(thenSilence.samples, thenSilence.rate);
+    const KeyAnalysis hissing = keyFromSamples(thenHiss.samples, thenHiss.rate);
+    check(silent.key && hissing.key == silent.key && std::abs(hissing.margin - silent.margin) < 1e-6 * silent.margin,
+          "a long hiss a billionth of the chords' level changes neither key nor margin: margin " + number(hissing.margin, 6)
+              + " against " + number(silent.margin, 6));
+}
+
 // With a whole BPM preferred, kicks nudged off the beat for a stretch
 // here and there do not bend the grid of a track at a whole BPM: the
 // straight grid at that BPM explains the rest of it, which no tempo
@@ -1621,6 +1657,7 @@ int main(int argc, char **argv)
     }
     theVersionIsTheHeaders();
     theKeyHearsTheChordAndNotTheClicks();
+    theKeyIsTheSameLoudOrQuiet();
     theRangeIsMadeValid();
     whatCannotBeAnalyzedSaysSo();
     theOneCallIsItsParts();

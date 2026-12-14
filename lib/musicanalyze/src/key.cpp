@@ -364,7 +364,10 @@ private:
         for (std::size_t k = 0; k < m_bins; ++k) {
             const double held = m_heldWindows[k][Wing];
             const double struck = m_struck[at + k];
-            const double share = held * held / (held * held + struck * struck + 1e-12);
+            // The steady part's share of the two, which no level
+            // changes; where neither is there, nothing is kept.
+            const double both = held * held + struck * struck;
+            const double share = both > 0.0 ? held * held / both : 0.0;
             const double re = m_frameRe[at + k] * share;
             const double im = m_frameIm[at + k] * share;
             m_spectrumRe[k] = re;
@@ -462,8 +465,8 @@ private:
 // a third of a second after the one before, the peaks of its spectrum,
 // each at its true frequency (a parabola through the peak and its
 // neighbors on a log scale), gathered into fifteenths, and every frame
-// counted the same, loud or quiet. What is held is one frame of the
-// audio and the sums.
+// counted the same, loud or quiet, down to about a millionth of the
+// loudest. What is held is one frame of the audio and the sums.
 class FifteenthsReader
 {
 public:
@@ -479,6 +482,7 @@ public:
         internal::prepare(m_twiddles, FrameSamples, false, true);
         m_magnitude.resize(m_high + 2);
         m_audio.reserve(FrameSamples);
+        m_byLoudness.reserve(QuietestCounted + 1);
     }
 
     void feed(const std::vector<double> &samples)
@@ -502,7 +506,19 @@ public:
         if (m_frames == 0) {
             return std::nullopt;
         }
-        return m_total;
+        // The quietest first, every time in the same order.
+        std::vector<const Sums *> order;
+        for (const Sums &sums : m_byLoudness) {
+            order.push_back(&sums);
+        }
+        std::sort(order.begin(), order.end(), [](const Sums *a, const Sums *b) { return a->loudness < b->loudness; });
+        std::array<double, Fifteenths> total{};
+        for (const Sums *sums : order) {
+            for (std::size_t i = 0; i < Fifteenths; ++i) {
+                total[i] += sums->total[i];
+            }
+        }
+        return total;
     }
 
 private:
@@ -538,11 +554,41 @@ private:
                 sum += here;
             }
         }
-        for (std::size_t i = 0; i < Fifteenths; ++i) {
-            m_total[i] += m_inFrame[i] / (sum + 1e-6);
-        }
         ++m_frames;
+        // Each frame counts as one, however loud, but not what is under
+        // about a millionth of the loudest frame: numbers left over from
+        // silence. How loud it is is the power of two its sum is under,
+        // and frames are summed by that, so a frame that is too quiet
+        // can still be left out when a louder one comes.
+        if (!(sum > 0.0)) {
+            return;
+        }
+        int loudness = 0;
+        std::frexp(sum, &loudness);
+        if (!m_byLoudness.empty() && loudness < m_loudest - QuietestCounted) {
+            return;
+        }
+        if (m_byLoudness.empty() || loudness > m_loudest) {
+            m_loudest = loudness;
+            std::erase_if(m_byLoudness, [&](const Sums &sums) { return sums.loudness < m_loudest - QuietestCounted; });
+        }
+        auto sums = std::find_if(m_byLoudness.begin(), m_byLoudness.end(), [&](const Sums &each) { return each.loudness == loudness; });
+        if (sums == m_byLoudness.end()) {
+            m_byLoudness.push_back(Sums{loudness, {}});
+            sums = std::prev(m_byLoudness.end());
+        }
+        for (std::size_t i = 0; i < Fifteenths; ++i) {
+            sums->total[i] += m_inFrame[i] / sum;
+        }
     }
+
+    // The frames as loud as each other, to a power of two, summed.
+    struct Sums {
+        int loudness = 0;
+        std::array<double, Fifteenths> total{};
+    };
+    // How many powers of two under the loudest frame one still counts.
+    static constexpr int QuietestCounted = 20;
 
     double m_binHz;
     // C2, the lowest note read.
@@ -559,14 +605,16 @@ private:
     // The audio from the start of the next frame on.
     std::vector<double> m_audio;
     std::size_t m_frames = 0;
-    std::array<double, Fifteenths> m_total{};
+    // At most QuietestCounted + 1 of them.
+    std::vector<Sums> m_byLoudness;
+    int m_loudest = 0;
 };
 
 // How much of each fifteenth of a semitone a track has, read as the
 // track comes: feed() its audio in pieces, in order, then finish(). The
 // audio thinned, its harmonic part, and the fifteenths of that, a piece
 // at a time; what is held meanwhile does not grow with the track (see
-// Separator and FifteenthsReader): some 1.2 MB, 1.3 MB at 8 kHz, the
+// Separator and FifteenthsReader): some 1.3 MB, 1.4 MB at 8 kHz, the
 // same for an hour of audio as for a minute.
 class KeyReader
 {
@@ -634,9 +682,23 @@ std::optional<std::array<double, 60>> pictureOf(const std::optional<std::array<d
         const double inSemitone = static_cast<double>(i % PerSemitone) - 7.0;
         around += (*fifteenths)[i] * std::polar(1.0, 2.0 * std::numbers::pi * inSemitone / static_cast<double>(PerSemitone));
     }
-    // Halfway between two, the even one (as the prototype rounds).
-    const auto shift = static_cast<std::ptrdiff_t>(
-        std::nearbyint(std::atan2(around.imag(), around.real()) / (2.0 * std::numbers::pi) * static_cast<double>(PerSemitone)));
+    // Halfway between two, the even one (as the prototype rounds), the
+    // same whatever rounding the caller has set. Half a semitone off is
+    // as far one way as the other: both ways are the same shift, 7 down
+    // and a semitone up.
+    double turned = std::atan2(around.imag(), around.real()) / (2.0 * std::numbers::pi) * static_cast<double>(PerSemitone);
+    if (turned >= 7.5) {
+        turned -= static_cast<double>(PerSemitone);
+    }
+    const double under = std::floor(turned);
+    const double over = turned - under;
+    auto shift = static_cast<std::ptrdiff_t>(under);
+    if (over > 0.5 || (over == 0.5 && shift % 2 != 0)) {
+        ++shift;
+    }
+    if (shift == -8) {
+        shift = 7;
+    }
     // A note: the semitone around it as the track is tuned, its middle
     // third whole and the third on either side half (nothing below C2's
     // or over the top note's).

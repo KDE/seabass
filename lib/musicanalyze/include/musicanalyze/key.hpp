@@ -110,7 +110,7 @@ KeyAnalysis keyFromSamples(std::span<const float> samples, int sampleRateHz);
 /// feed() the pieces in order, of any length, then finish(). The key is the
 /// one keyFromSamples() reads from the pieces joined (which is this, fed
 /// once), and what is held meanwhile is bounded, whatever the length:
-/// some 1.2 MB, 1.3 MB at 8 kHz (a second and a half of audio, the drum
+/// some 1.3 MB, 1.4 MB at 8 kHz (a second and a half of audio, the drum
 /// separation's last 18 short frames, and the sums).
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may
