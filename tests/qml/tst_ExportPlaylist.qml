@@ -287,6 +287,22 @@ TestCase {
                 JSON.stringify(["existing", "rename", "Peak/Late"]));
     }
 
+    // A new name the export does not take: its reason shows under the
+    // field, and goes once the overview has none.
+    function test_aRefusedNewNameSaysWhy() {
+        const made = makeExportPage();
+        const page = made.page;
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistName: "Peak", targetPlaylist: "Peak", playlistExists: true, nameNeeded: false,
+            existingChoice: "rename", newName: "Peak", newNameRefused: "Why the name is not taken."});
+        tryCompare(findChild(page, "existingSection"), "visible", true);
+        const refused = findChild(page, "newNameRefused");
+        compare(refused.visible, true);
+        compare(refused.text, "Why the name is not taken.");
+        made.controller.overview = Object.assign({}, made.controller.overview, {newNameRefused: ""});
+        compare(refused.visible, false);
+    }
+
     // The Ready line names the playlist on the other stick by its whole
     // path, so a folder it goes into is named too.
     function test_readyNamesTheWholeTargetPath() {

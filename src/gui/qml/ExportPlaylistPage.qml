@@ -347,6 +347,16 @@ Page {
                     }
                     Item { Layout.fillWidth: true }
                 }
+                // Why the new name given does not answer it, under the field.
+                Label {
+                    objectName: "newNameRefused"
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: root.overview.newNameRefused ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: Theme.danger
+                }
             }
 
             // On both sticks, with other cues or another tempo: each

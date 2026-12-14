@@ -162,6 +162,9 @@ struct PreparedPlaylistExport
     bool nameNeeded = false;
     std::string nameNeededWhy;
     std::string suggestedName;
+    // Why the new name asked for does not answer the question, in words
+    // for the page; empty when it does or none is given.
+    std::string newNameRefused;
     // Questions still open, in words; staging waits until there are none.
     int openQuestions = 0;
     // The changes of the one save on B, made only when every question is

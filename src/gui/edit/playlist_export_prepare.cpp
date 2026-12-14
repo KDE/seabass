@@ -649,6 +649,13 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         prepared.nameNeeded = true;
         prepared.nameNeededWhy = "Engine takes no \";\" in a playlist or folder name, and the other stick has an Engine "
                                  "library. Give it a new name there.";
+        // The name offered then is the title with each ";" made ", ",
+        // so taking it as it is answers the question.
+        std::string suggested;
+        for (const char c : prepared.playlistTitles.back()) {
+            suggested += c == ';' ? std::string(", ") : std::string(1, c);
+        }
+        prepared.suggestedName = QString::fromStdString(suggested).trimmed().toStdString();
     }
     if (!where.unreadable.isEmpty()) {
         prepared.refusal = "The other stick's playlists could not be read in "
@@ -712,11 +719,17 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 break;
             }
             if (engineRefuses({name})) {
+                prepared.newNameRefused = "Engine takes no \";\" in a name. Pick a name without one.";
                 playlistAnswered = false;
                 break;
             }
             const PlaylistTitlesWhereabouts named = playlistWhereaboutsByTitles(targetPioneer, targetEngine, {name});
-            if (!named.having.isEmpty() || !named.unreadable.isEmpty()) {
+            if (!named.having.isEmpty()) {
+                prepared.newNameRefused = "The other stick already has a playlist of that name. Pick another.";
+                playlistAnswered = false;
+                break;
+            }
+            if (!named.unreadable.isEmpty()) {
                 playlistAnswered = false;
                 break;
             }
@@ -734,7 +747,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     // A playlist made new beside another node that reads the same: the
     // save makes it (it finds each by its titles), yet Browse lists the
     // two under one name until one is renamed.
-    if (playlist && playlist->create && !where.spellingShared.isEmpty()) {
+    if (playlist && (playlist->create || playlist->createWhereMissing) && !where.spellingShared.isEmpty()) {
         prepared.warnings.push_back("The other stick already has a playlist or folder that reads \""
                                     + prepared.targetPlaylist
                                     + "\". Browse lists both under that name until one is renamed.");

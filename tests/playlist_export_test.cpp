@@ -39,9 +39,12 @@
 // 12. A playlist "AC/DC" and B with a folder AC holding DC: two things on
 //     B, the overview says so, B's DC keeps what it held.
 // 13. A title holding a ";" with Engine on B: a new name asked for on the
-//     page.
+//     page, the suggested one without the ";"; a refused new name says
+//     why. B without Engine asks nothing.
 // 14. Two folders of one title on B where a folder would go: a new name
 //     asked for; a new name B reads otherwise is said in the overview.
+// 15. Adding to B's playlist, made where it is missing beside a folder
+//     path that reads the same: the overview says so.
 
 #include <QString>
 #include <QStringList>
@@ -1227,15 +1230,42 @@ int main(int argc, char **argv)
         require(asked.refusal.empty() && asked.nameNeeded && !asked.staged && asked.openQuestions >= 1,
                 "a \";\" with Engine on B asks for a new name: " + asked.refusal);
         require(asked.nameNeededWhy.find("\";\"") != std::string::npos, "and says why: " + asked.nameNeededWhy);
+        const std::string suggested = asked.suggestedName;
+        require(suggested == "Semi, colon", "the name offered has no \";\": " + suggested);
+        require(asked.newNameRefused.empty(), "no new name given, none refused");
+        {
+            // B without an Engine library: a ";" asks nothing there. The
+            // Engine library is moved aside for the question and put back;
+            // nothing is saved meanwhile.
+            const fs::path away = b.root / "Engine Library away";
+            fs::rename(b.engine, away);
+            PlaylistExportRequest noEngine = request;
+            noEngine.targetEnginePath.clear();
+            PreparedPlaylistExport plain = prepare(noEngine, b);
+            require(plain.refusal.empty() && !plain.nameNeeded && plain.targetTitles == std::vector<std::string>{semi},
+                    "without Engine on B the title goes as it is: " + plain.refusal + plain.nameNeededWhy);
+            copyTheUnsure(noEngine, plain, {}, static_cast<int>(seedPlaces.size()), 0);
+            require(plain.staged && plain.openQuestions == 0, "and it is staged");
+            fs::rename(away, b.engine);
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+        }
         request.choices.existing = PlaylistExportChoices::Existing::NewName;
         request.choices.newName = "Semi;other";
         asked = prepare(request, b);
         require(!asked.staged && asked.openQuestions >= 1, "a new name holding a \";\" does not answer it");
-        request.choices.newName = "Semi colon";
+        require(asked.newNameRefused == "Engine takes no \";\" in a name. Pick a name without one.",
+                "and the page says why: " + asked.newNameRefused);
+        request.choices.newName = seed;
         asked = prepare(request, b);
+        require(!asked.staged && asked.openQuestions >= 1
+                    && asked.newNameRefused == "The other stick already has a playlist of that name. Pick another.",
+                "a name B has already is refused, and says so: " + asked.newNameRefused);
+        request.choices.newName = suggested;
+        asked = prepare(request, b);
+        require(asked.newNameRefused.empty(), "the name offered is not refused: " + asked.newNameRefused);
         copyTheUnsure(request, asked, {}, static_cast<int>(seedPlaces.size()), 0);
-        require(asked.staged && asked.openQuestions == 0 && asked.targetTitles == std::vector<std::string>{"Semi colon"},
-                "a new name without one answers it");
+        require(asked.staged && asked.openQuestions == 0 && asked.targetTitles == std::vector<std::string>{suggested},
+                "the name offered answers it");
         const auto saved = testing::saveChanges(asked.staging.changes, b.pioneerPath(), b.enginePath());
         require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "and it saves: " + saved.error.toStdString());
         const auto undone = testing::undoSave(saved, b.pioneerPath(), b.enginePath());
@@ -1280,6 +1310,35 @@ int main(int argc, char **argv)
                 "the overview says B already reads AC/DC otherwise");
     }
     std::cout << "case 14 (two folders where one would go: asked on the page; a new name B reads otherwise: said) OK\n";
+
+    // 15. A playlist "Mix/Up" on A; B has it in its rekordbox libraries
+    //     only, and in Engine a folder Mix holding Up, which reads the
+    //     same. Adding the missing tracks makes the playlist in Engine
+    //     beside that folder: the overview says so.
+    {
+        const std::vector<std::string> one{"Mix/Up"};  // path-ok: one title
+        const auto onA = makeByTitles(a, one, seedPlaces, rekordboxOnes);
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets the playlist: " + onA.error.toStdString());
+        auto rekordboxPlaylist = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), spell(one),
+                                                                        rekordboxOnes, 1);
+        rekordboxPlaylist->makeFoldersFrom(one);
+        auto engineFolder = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "Mix/Up",  // path-ok: a label
+                                                                   QStringList{QStringLiteral("engine")}, 1);
+        engineFolder->makeFoldersFrom({"Mix", "Up"});
+        const auto onB = testing::saveChanges({rekordboxPlaylist, engineFolder}, b.pioneerPath(), b.enginePath());
+        require(onB.error.isEmpty() && onB.skippedIds.isEmpty(), "B gets both: " + onB.error.toStdString());
+        PlaylistExportRequest request = requestFor(a, b, spell(one), probe, tags);  // path-ok: Browse's name
+        PreparedPlaylistExport asked = prepare(request, b);
+        require(asked.refusal.empty() && asked.playlistExists && !asked.staged, "B's playlist is asked about: " + asked.refusal);
+        request.choices.existing = PlaylistExportChoices::Existing::AddMissing;
+        asked = prepare(request, b);
+        require(asked.refusal.empty(), "adding is not refused: " + asked.refusal);
+        copyTheUnsure(request, asked, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(asked.staged && asked.openQuestions == 0, "adding the missing tracks is staged");
+        require(warned(asked, "already has a playlist or folder that reads \"Mix/Up\""),  // path-ok: one title
+                "the overview says B already reads Mix/Up otherwise");
+    }
+    std::cout << "case 15 (added to where it is missing, beside a node that reads the same: said) OK\n";
 
     return 0;
 }

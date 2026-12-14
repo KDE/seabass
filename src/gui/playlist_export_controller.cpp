@@ -337,6 +337,7 @@ void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
     overview[QStringLiteral("suggestedName")] = QString::fromStdString(prepared.suggestedName);
     overview[QStringLiteral("existingChoice")] = existingName(m_request.choices.existing);
     overview[QStringLiteral("newName")] = QString::fromStdString(m_request.choices.newName);
+    overview[QStringLiteral("newNameRefused")] = QString::fromStdString(prepared.newNameRefused);
     overview[QStringLiteral("toCopy")] = prepared.toCopy;
     overview[QStringLiteral("onTarget")] = prepared.onTarget;
     overview[QStringLiteral("unsure")] = prepared.unsure;
