@@ -217,6 +217,25 @@ int main()
         std::cout << "case 2 (refuses to overwrite an existing library) OK\n";
     }
 
+    // Case 2b: a library folder whose m.db is not a database (a stick the
+    // library cannot read) ends as an error message, not as an exception.
+    {
+        fs::path brokenPath = root / "Engine Library Broken";
+        fs::create_directories(brokenPath / "Database2");
+        {
+            std::ofstream out(brokenPath / "Database2" / "m.db", std::ios::binary);
+            out << "this is not a sqlite database, only text in its place, long enough to be read as a header";
+        }
+        std::vector<Track> tracks = {makeTrack("r3b", "Song 3b", "Artist", pathToUtf8(root / "song3.mp3"))};
+        auto result = EngineLibraryCreator::create(pathToUtf8(brokenPath), tracks, EngineSchemaGeneration::V2, {});
+        assert(result.errorMessage.find("that Seabass could not read") != std::string::npos);
+        assert(result.errorMessage.find("Nothing was changed there") != std::string::npos);
+        assert(result.errorMessage.find("move that Engine Library folder away") != std::string::npos);
+        assert(result.errorMessage.find("try again") != std::string::npos);
+        assert(result.tracksCreated == 0);
+        std::cout << "case 2b (an unreadable library folder is an error message) OK\n";
+    }
+
     // Case 3: a track with no resolved local file is skipped, not
     // fabricated into the new library.
     {

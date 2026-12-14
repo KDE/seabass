@@ -1346,7 +1346,20 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
     EngineLibraryCreationResult result;
     result.tracksTotal = static_cast<int>(tracks.size());
 
-    if (djinterop::engine::database_exists(directory)) {
+    bool exists = false;
+    try {
+        exists = djinterop::engine::database_exists(directory);
+    } catch (const std::exception &e) {
+        // A throw here means an m.db was found and could not be read (a
+        // damaged file, a newer Engine version, or the stick not answering):
+        // a missing library is a plain "false".
+        result.errorMessage = "There is an Engine Library at " + directory + " that Seabass could not read ("
+                              + e.what()
+                              + "). Nothing was changed there. If the stick was only just plugged in, plug it in "
+                                "again and try again. Otherwise move that Engine Library folder away, then try again.";
+        return result;
+    }
+    if (exists) {
         result.errorMessage = "An Engine Library already exists at " + directory + ": refusing to overwrite it.";
         return result;
     }

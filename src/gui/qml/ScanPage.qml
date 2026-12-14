@@ -5296,9 +5296,10 @@ Page {
                             Label {
                                 Layout.fillWidth: true
                                 wrapMode: Text.WordWrap
-                                text: "Conserved: cues (merged, never lost) and playlist membership on both formats. "
+                                text: "Cues: the kept copy keeps its own, and the removed copy's others are added to it, except a hot cue whose slot is taken or a memory cue within half a second of one it has. "
+                                    + "No cues are added when the two copies could not be lined up, and a cue that would fall outside the kept copy is left out. "
                                     + "Every playlist the removed copy was in now points at the kept copy instead. "
-                                    + "Not conserved yet: rating, color tag, genre and other tag fields."
+                                    + "Not carried over yet: rating, color tag, genre and other tag fields."
                                 color: Theme.textMuted
                                 font.pointSize: Theme.fontSmall
                             }

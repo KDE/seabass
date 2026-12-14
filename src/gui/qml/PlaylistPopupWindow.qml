@@ -52,11 +52,55 @@ Window {
         ? Math.max(0, Math.min(root.lastRowSizeStop, root.appSettings.trackRowSize)) : 2
     property real rowHeight: RowSizes.heights[root.rowSizeStop]
     property real coverSize: RowSizes.coverSizes[root.rowSizeStop]
-    Behavior on rowHeight { NumberAnimation { duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic } }
+    Behavior on rowHeight { NumberAnimation { id: rowHeightAnimation; duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic } }
     Behavior on coverSize { NumberAnimation { duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic } }
-    function setRowSizeStop(stop) {
+    // The row point at the anchor stays where it is while the size changes
+    // (as in Browse): its index, how far into it the view was, and where in
+    // the view it sits (0: the first visible row, or the pointer's y).
+    property int zoomAnchorIndex: -1
+    property real zoomAnchorFraction: 0
+    property real zoomAnchorOffset: 0
+    function anchorAt(viewY) {
+        const h = root.rowHeight;
+        if (h > 0 && list.count > 0) {
+            const offset = viewY === undefined ? 0 : Math.max(0, Math.min(list.height, viewY));
+            root.zoomAnchorOffset = offset;
+            const at = Math.max(0, list.contentY - list.originY + offset) / h;
+            root.zoomAnchorIndex = Math.min(list.count - 1, Math.floor(at));
+            root.zoomAnchorFraction = at - Math.floor(at);
+        }
+    }
+    function setRowSizeStop(stop, viewY) {
         if (root.appSettings) {
-            root.appSettings.trackRowSize = Math.max(0, Math.min(root.lastRowSizeStop, stop));
+            const next = Math.max(0, Math.min(root.lastRowSizeStop, stop));
+            if (next !== root.rowSizeStop && root.zoomAnchorIndex < 0) {
+                root.anchorAt(viewY);
+            }
+            root.appSettings.trackRowSize = next;
+        }
+    }
+    function clampListY(y) {
+        const top = list.originY;
+        const bottom = top + Math.max(0, list.contentHeight + list.bottomMargin - list.height);
+        return Math.max(top, Math.min(bottom, y));
+    }
+    function applyZoomAnchor() {
+        if (root.zoomAnchorIndex >= 0) {
+            list.forceLayout();
+            list.contentY = root.clampListY(list.originY
+                + (root.zoomAnchorIndex + root.zoomAnchorFraction) * root.rowHeight - root.zoomAnchorOffset);
+        }
+    }
+    onRowHeightChanged: root.applyZoomAnchor()
+    Connections {
+        target: rowHeightAnimation
+        function onRunningChanged() {
+            // Not while a newer notch has the size on its way elsewhere.
+            if (!rowHeightAnimation.running && root.rowHeight === RowSizes.heights[root.rowSizeStop]) {
+                root.applyZoomAnchor();
+                list.contentY = root.clampListY(list.contentY);
+                root.zoomAnchorIndex = -1;
+            }
         }
     }
     // A track is dragged out of here right now (the window system's drag
@@ -196,7 +240,9 @@ Window {
                 }
                 const notches = RowSizes.wheelNotches(ctrlWheelZoom, ctrlWheelIdle, event);
                 if (notches !== 0) {
-                    root.setRowSizeStop(root.rowSizeStop + notches);
+                    // event.y is in the list's contentItem, not in the view.
+                    root.setRowSizeStop(root.rowSizeStop + notches,
+                                        ctrlWheelZoom.parent.mapToItem(list, event.x, event.y).y);
                 }
                 event.accepted = true;
             }

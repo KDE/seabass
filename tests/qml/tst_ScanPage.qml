@@ -3085,6 +3085,46 @@ TestCase {
         cleanupExperimental();
     }
 
+    // Zooming a long popup playlist keeps the place: the slider keeps the
+    // first visible row, Ctrl + wheel the row under the pointer.
+    function test_thePopupKeepsItsPlaceWhileZooming() {
+        realAppSettings.trackRowSize = 2;
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        const base = p.popup.tracks[0];
+        const many = [];
+        for (let i = 0; i < 200; ++i) {
+            many.push(Object.assign({}, base, {title: "Long " + i, filePath: "/nonexistent/long-" + i + ".mp3"}));
+        }
+        p.popup.tracks = many;
+        tryCompare(p.list, "count", 200);
+        verify(waitForPolish(p.list));
+        // Row 40 first, half of it scrolled past.
+        p.list.contentY = p.list.originY + 40.5 * 56;
+        verify(waitForPolish(p.list));
+        compare(p.list.indexAt(10, p.list.contentY + 1), 40, "row 40 is first");
+        p.popup.setRowSizeStop(3);
+        tryCompare(p.popup, "rowHeight", 80, 3000);
+        tryCompare(p.popup, "zoomAnchorIndex", -1, 3000);
+        verify(waitForPolish(p.list));
+        verify(Math.abs(p.list.contentY - p.list.originY - 40.5 * 80) <= 1,
+               "row 40 is still first, as far in as before, contentY " + (p.list.contentY - p.list.originY));
+        // Ctrl + wheel: the row point under the pointer stays under it.
+        const y = Math.min(300, p.list.height - 10);
+        const before = (p.list.contentY - p.list.originY + y) / 80;
+        mouseWheel(p.list, p.list.width / 2, y, 0, -120, Qt.NoButton, Qt.ControlModifier);
+        compare(realAppSettings.trackRowSize, 2);
+        tryCompare(p.popup, "rowHeight", 56, 3000);
+        tryCompare(p.popup, "zoomAnchorIndex", -1, 3000);
+        verify(waitForPolish(p.list));
+        const after = (p.list.contentY - p.list.originY + y) / 56;
+        verify(Math.abs(after - before) <= 1 / 56, "the row point under the pointer is still there: "
+               + before + " then " + after);
+        realAppSettings.trackRowSize = 2;
+        p.popup.close();
+        cleanupExperimental();
+    }
+
     // The popup shows what is staged in its playlist, as Browse would:
     // a staged move in its new place, italic; a staged removal struck
     // through.
