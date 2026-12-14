@@ -390,6 +390,23 @@ void runEventsFor(int ms)
     waitUntil([] { return false; }, ms);
 }
 
+// The test takes a loaded track's extract away from under the player.
+// Windows does not remove a file that is open, and the loaded player holds
+// it, so there the player lets go of it first; elsewhere it stays loaded.
+void takeExtractAway(seabass::gui::PlaybackController &player, const fs::path &extract)
+{
+#if defined(_WIN32)
+    auto *media = player.findChild<QMediaPlayer *>();
+    assert(media != nullptr && "the controller has its player once a track is loaded");
+    media->setSource(QUrl());
+    std::error_code ec;
+    assert(waitUntil([&] { return fs::remove(extract, ec) || !fs::exists(extract); }, 10000));
+#else
+    (void)player;
+    fs::remove(extract);
+#endif
+}
+
 // Runs the event loop until no async worker is left running.
 bool waitForNoWorkers(int timeoutMs)
 {
@@ -1197,7 +1214,7 @@ int main(int argc, char **argv)
         assert(fs::is_regular_file(extract));
         // The test takes the extract file away and puts a non-empty folder
         // at its path: a remove of it now fails.
-        fs::remove(extract);
+        takeExtractAway(player, extract);
         fs::create_directories(extract / "occupied");
         // A track change tries to remove it, fails, and keeps the path.
         player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("big-play"),
@@ -1250,7 +1267,7 @@ int main(int argc, char **argv)
                 }
             }
             assert(!extract.empty());
-            fs::remove(extract);
+            takeExtractAway(player, extract);
             fs::create_directories(extract / "occupied");
             player.stop();
             assert(player.extractRemovalsPending() == 1);
