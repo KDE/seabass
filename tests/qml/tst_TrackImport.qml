@@ -89,11 +89,16 @@ TestCase {
             // Analyse again.
             property string reanalysingPlaylist: ""
             property bool reanalysingAllTracks: false
+            property string reanalysingTrack: ""
             property var lastReanalysis: ({})
             property var reanalysed: ({})
             signal reanalysisReady()
             function analyseAgain(rekordboxPath, enginePath, playlist) {
                 calls.push(["analyseAgain", rekordboxPath, enginePath, playlist]);
+                return true;
+            }
+            function analyseTrackAgain(rekordboxPath, enginePath, file) {
+                calls.push(["analyseTrackAgain", rekordboxPath, enginePath, file]);
                 return true;
             }
             function dropReanalysis(playlist) {
@@ -850,6 +855,7 @@ TestCase {
         tryCompare(menu, "opened", true);
         const item = findChild(page, "restoreTrackAnalysisItem");
         verify(item !== null, "the row menu has the item");
+        openAnalysisSubmenu(page);
         compare(item.visible, true, "something kept: offered");
         compare(item.text, "Restore original analysis", "both libraries' originals: plainly");
         item.triggered();
@@ -869,6 +875,7 @@ TestCase {
         other.filePath = "/nonexistent/TESTSTICK/Contents/Artist/nothing kept.mp3";
         page.openTrackMenu(other, page);
         tryCompare(menu, "opened", true);
+        openAnalysisSubmenu(page);
         compare(item.visible, false, "nothing kept: absent");
         menu.close();
         tryCompare(menu, "visible", false);
@@ -888,6 +895,175 @@ TestCase {
         tryCompare(dialog, "opened", false);
     }
 
+    // ---- Track Analysis in a row's menu: Analyse this track (the
+    // playlist's Analyse again for one track) and Restore, in a submenu
+    // that is there only while one of them shows. ----
+
+    function analysisSubmenuAt(page) {
+        const menu = findChild(page, "trackMenu");
+        const submenu = findChild(page, "trackAnalysisMenu");
+        verify(submenu !== null, "the page has the submenu");
+        for (let i = 0; i < menu.count; ++i) {
+            const item = menu.itemAt(i);
+            if (item && item.subMenu === submenu) {
+                return i;
+            }
+        }
+        return -1;
+    }
+    // Opens Track Analysis from the open row menu, as picking it does:
+    // its entries are visible only then.
+    function openAnalysisSubmenu(page) {
+        const menu = findChild(page, "trackMenu");
+        const submenu = findChild(page, "trackAnalysisMenu");
+        const at = analysisSubmenuAt(page);
+        verify(at >= 0, "Track Analysis is in the row menu");
+        menu.itemAt(at).triggered();
+        tryCompare(submenu, "opened", true);
+        return submenu;
+    }
+    function findMatchingAt(page) {
+        const menu = findChild(page, "trackMenu");
+        for (let i = 0; i < menu.count; ++i) {
+            if (menu.itemAt(i) && menu.itemAt(i).objectName === "findMatchingItem") {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // Experimental on: the submenu follows Find matching tracks, its
+    // Analyse this track asks the controller for the row's own file, and
+    // waits while an import or an analysis runs.
+    function test_theRowMenuAnalysesTheTrackAgain() {
+        const page = pageWithOriginal(true);
+        const fake = page.trackImportController;
+        const menu = findChild(page, "trackMenu");
+        page.openTrackMenu(keptRow(), page);
+        tryCompare(menu, "opened", true);
+        const at = analysisSubmenuAt(page);
+        verify(at >= 0, "Track Analysis is in the row menu");
+        compare(at, findMatchingAt(page) + 1, "right after Find matching tracks");
+        compare(menu.itemAt(at).text, "Track Analysis");
+        const item = findChild(page, "trackAnalyseAgainItem");
+        verify(item !== null);
+        compare(item.menu, findChild(page, "trackAnalysisMenu"), "in the submenu");
+        compare(findChild(page, "restoreTrackAnalysisItem").menu, findChild(page, "trackAnalysisMenu"),
+                "Restore is in the submenu too");
+        openAnalysisSubmenu(page);
+        compare(item.visible, true);
+        compare(item.enabled, true);
+        compare(item.text, "Analyse this track");
+        compare(findChild(page, "restoreTrackAnalysisItem").visible, true, "something kept: Restore beside it");
+        item.triggered();
+        compare(JSON.stringify(fake.calls),
+                JSON.stringify([["analyseTrackAgain"].concat(testCase.stick, [testCase.keptTrack])]),
+                "the row's own file is analysed again");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        fake.busy = true;
+        page.openTrackMenu(keptRow(), page);
+        tryCompare(menu, "opened", true);
+        openAnalysisSubmenu(page);
+        compare(item.visible, true);
+        compare(item.enabled, false, "waits while a run is in hand");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        fake.busy = false;
+        // Nothing kept: Restore absent, the submenu stays for Analyse.
+        const other = keptRow();
+        other.filePath = "/nonexistent/TESTSTICK/Contents/Artist/nothing kept.mp3";
+        page.openTrackMenu(other, page);
+        tryCompare(menu, "opened", true);
+        openAnalysisSubmenu(page);
+        compare(findChild(page, "restoreTrackAnalysisItem").visible, false);
+        compare(item.visible, true);
+        menu.close();
+        tryCompare(menu, "visible", false);
+    }
+
+    // A row waiting for its import and a streaming row: offered, but not
+    // to be picked, and told why, as their neighbours are.
+    function test_theRowMenuAnalyseWaitsForAFile_data() {
+        return [{tag: "pending import", pendingImport: true, streaming: "",
+                 text: "Analyse this track (after saving)"},
+                {tag: "streaming", pendingImport: false, streaming: "spotify",
+                 text: "Analyse this track (streaming track, no local file)"}];
+    }
+    function test_theRowMenuAnalyseWaitsForAFile(data) {
+        const page = makePage(true);
+        const menu = findChild(page, "trackMenu");
+        const row = keptRow();
+        row.pendingImport = data.pendingImport;
+        row.streamingSource = data.streaming;
+        page.openTrackMenu(row, page);
+        tryCompare(menu, "opened", true);
+        openAnalysisSubmenu(page);
+        const item = findChild(page, "trackAnalyseAgainItem");
+        compare(item.visible, true);
+        compare(item.enabled, false);
+        compare(item.text, data.text);
+        menu.close();
+        tryCompare(menu, "visible", false);
+    }
+
+    // Experimental off: neither entry, so no submenu; on again, it is back.
+    function test_withoutExperimentalTheRowMenuHasNoTrackAnalysis() {
+        const page = pageWithOriginal(false);
+        const menu = findChild(page, "trackMenu");
+        page.openTrackMenu(keptRow(), page);
+        tryCompare(menu, "opened", true);
+        compare(analysisSubmenuAt(page), -1, "no Track Analysis");
+        compare(findChild(page, "trackAnalyseAgainItem").visible, false);
+        menu.close();
+        tryCompare(menu, "visible", false);
+        realAppSettings.experimentalFeaturesEnabled = true;
+        page.openTrackMenu(keptRow(), page);
+        tryCompare(menu, "opened", true);
+        compare(analysisSubmenuAt(page), findMatchingAt(page) + 1, "back in its place");
+        menu.close();
+        tryCompare(menu, "visible", false);
+        realAppSettings.experimentalFeaturesEnabled = false;
+        page.openTrackMenu(keptRow(), page);
+        tryCompare(menu, "opened", true);
+        compare(analysisSubmenuAt(page), -1, "taken out again");
+        menu.close();
+        tryCompare(menu, "visible", false);
+    }
+
+    // One track's run: the strip names the track, the result's headline
+    // too when nothing could be analysed, and Take back hands the run's
+    // own key back.
+    function test_aTracksAnalyseAgainIsNamed() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        fake.reanalysingTrack = "kept one.mp3";
+        fake.progressStep = "stick";
+        fake.busy = true;
+        tryCompare(strip, "visible", true);
+        compare(findChild(strip, "passiveProgressSummary").text, "Analysing \"kept one.mp3\" again");
+        compare(strip.steps.map(s => s.label).join("|"), "Read the stick|Analyse the tracks");
+        fake.busy = false;
+        fake.reanalysingTrack = "";
+        tryCompare(strip, "visible", false);
+        const dialog = findChild(page, "reanalysisResultDialog");
+        fake.lastReanalysis = {playlist: "\u001fkept", track: "kept one.mp3", analysed: 0, leftAlone: 1,
+                               leftAloneTracks: [{name: "kept one.mp3", why: "is not on the stick"}]};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "\"kept one.mp3\" could not be analysed again.");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        fake.lastReanalysis = {playlist: "\u001fkept", track: "kept one.mp3", analysed: 1, leftAlone: 0};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "1 track analysed again.");
+        findChild(page, "reanalysisTakeBackButton").clicked();
+        tryCompare(dialog, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["dropReanalysis", "\u001fkept"]]));
+    }
+
     // Experimental off: no row menu item; the playlist's stays, as always.
     function test_withoutExperimentalTheRowMenuHasNoRestore() {
         const page = pageWithOriginal(false);
@@ -895,6 +1071,7 @@ TestCase {
         page.openTrackMenu(keptRow(), page);
         tryCompare(menu, "opened", true);
         compare(findChild(page, "restoreTrackAnalysisItem").visible, false);
+        compare(findChild(page, "restoreTrackAnalysisItem").whose, "", "not even decided as kept");
         menu.close();
         tryCompare(menu, "visible", false);
         const playlistMenu = findChild(page, "playlistMenu");

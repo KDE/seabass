@@ -814,6 +814,9 @@ Page {
         // What the headline calls it: the playlist, or "All tracks" for the
         // whole library (an empty playlist).
         readonly property string playlistName: playlist.length > 0 ? playlist : qsTr("All tracks")
+        // One track's run, from its row's menu: its file's name; "" for a
+        // playlist's or the whole library's.
+        readonly property string track: outcome.track ?? ""
         readonly property int cuesToMove: outcome.cuesToMove ?? 0
         readonly property int autoCueTracks: outcome.autoCueTracks ?? 0
         readonly property int autoCues: outcome.autoCues ?? 0
@@ -825,6 +828,7 @@ Page {
         title: qsTr("Analyse again")
         headline: analysed > 0
             ? (analysed === 1 ? qsTr("1 track analysed again.") : qsTr("%n tracks analysed again.", "", analysed))
+            : track.length > 0 ? qsTr("\"%1\" could not be analysed again.").arg(track)
             : qsTr("No track of \"%1\" could be analysed again.").arg(playlistName)
         // The count of tracks left as they are goes beside their list where
         // the reasons came along, as the import's dialog has it.
@@ -2007,6 +2011,10 @@ Page {
                 root.addTrackToPlaylist(playlist, filePath, row.title, -1, "");
             }
         }
+        // Analyse this track: offered under the same switch as the
+        // playlist's Analyse again; to be picked only for a row whose file
+        // is on the stick (trackAnalyseItem).
+        readonly property bool canAnalyse: root.trackImportEnabled
         // The submenu only while it has somewhere to add to.
         onAboutToShow: {
             const shown = trackMenu.indexOfMenu(addToMenu) >= 0;
@@ -2015,6 +2023,27 @@ Page {
             } else if (!(canAdd && addTargets.length > 0) && shown) {
                 trackMenu.removeMenu(addToMenu);
             }
+            // Track Analysis only while one of its entries would show:
+            // Restore decides for this opening first. Asked by their own
+            // conditions, as an entry of a closed submenu is never visible.
+            // In its place after Find matching tracks; taken out, not
+            // destroyed, so it can come back.
+            restoreTrackAnalysisItem.prepare();
+            const analysisAt = trackMenu.indexOfMenu(trackAnalysisMenu);
+            const wantsAnalysis = trackMenu.canAnalyse || restoreTrackAnalysisItem.whose.length > 0;
+            if (wantsAnalysis && analysisAt < 0) {
+                trackMenu.insertMenu(trackMenu.indexOfItem(findMatchingItem) + 1, trackAnalysisMenu);
+            } else if (!wantsAnalysis && analysisAt >= 0) {
+                trackMenu.takeMenu(analysisAt);
+            }
+        }
+        function indexOfItem(target) {
+            for (let i = 0; i < count; ++i) {
+                if (itemAt(i) === target) {
+                    return i;
+                }
+            }
+            return -1;
         }
         function indexOfMenu(menu) {
             for (let i = 0; i < count; ++i) {
@@ -2040,19 +2069,11 @@ Page {
             ToolTip.text: qsTr("For a track that is on the stick twice: keeps the better copy and moves the other copy's cues and playlists onto it. The other copy leaves the library, and its file is listed for Free Up Space to delete.")
         }
         MenuItem {
+            id: findMatchingItem
             objectName: "findMatchingItem"
             enabled: !trackMenu.pendingImport
             text: trackMenu.pendingImport ? qsTr("Find matching tracks (after saving)") : qsTr("Find matching tracks")
             onTriggered: root.toggleAnchor(trackMenu.row)
-        }
-        // The way back from Analyse again for this one track, where
-        // something of it is kept (Experimental, as Analyse again is).
-        RestoreTrackAnalysisMenuItem {
-            controller: root.originalAnalysisController
-            rekordboxPath: root.rekordboxPath
-            enginePath: root.enginePath
-            filePath: trackMenu.pendingImport || trackMenu.streaming ? "" : trackMenu.filePath
-            experimental: root.trackImportEnabled
         }
         // A new track's playlists are the import's: "Add to" waits for
         // the save, said rather than left out.
@@ -2116,6 +2137,40 @@ Page {
             text: trackMenu.addedTo(trackMenu.lastAdd) ? qsTr("Don't add to \"%1\"").arg(trackMenu.lastAdd)
                                                        : qsTr("Add to \"%1\"").arg(trackMenu.lastAdd)
             onTriggered: trackMenu.toggleAdd(trackMenu.lastAdd)
+        }
+    }
+
+    // The row menu's "Track Analysis": Analyse again for this one track,
+    // as the playlist menu's does for a playlist (the same run, dialogs
+    // and change), and the way back from it. Put into the row menu while
+    // one of its entries shows (trackMenu's onAboutToShow): a submenu
+    // cannot be hidden.
+    Menu {
+        id: trackAnalysisMenu
+        objectName: "trackAnalysisMenu"
+        title: qsTr("Track Analysis")
+        MenuItem {
+            id: trackAnalyseItem
+            objectName: "trackAnalyseAgainItem"
+            visible: trackMenu.canAnalyse
+            height: visible ? implicitHeight : 0
+            enabled: visible && root.trackImportController.busy !== true && !trackMenu.streaming
+                && !trackMenu.pendingImport && trackMenu.filePath.length > 0
+            text: trackMenu.streaming ? qsTr("Analyse this track (streaming track, no local file)")
+                : trackMenu.pendingImport ? qsTr("Analyse this track (after saving)")
+                : qsTr("Analyse this track")
+            onTriggered: root.trackImportController.analyseTrackAgain(root.rekordboxPath, root.enginePath,
+                                                                      trackMenu.filePath)
+        }
+        // The way back from Analyse again for this one track, where
+        // something of it is kept (Experimental, as Analyse again is).
+        RestoreTrackAnalysisMenuItem {
+            id: restoreTrackAnalysisItem
+            controller: root.originalAnalysisController
+            rekordboxPath: root.rekordboxPath
+            enginePath: root.enginePath
+            filePath: trackMenu.pendingImport || trackMenu.streaming ? "" : trackMenu.filePath
+            experimental: root.trackImportEnabled
         }
     }
 
@@ -4018,7 +4073,9 @@ Page {
                 // to read in or plan to check. For a playlist, or for the
                 // whole library ("All tracks").
                 readonly property string reanalysing: root.trackImportController.reanalysingPlaylist ?? ""
-                readonly property bool reanalysis: reanalysing.length > 0
+                // One track's, from its row's menu: its file's name.
+                readonly property string reanalysingTrack: root.trackImportController.reanalysingTrack ?? ""
+                readonly property bool reanalysis: reanalysing.length > 0 || reanalysingTrack.length > 0
                     || root.trackImportController.reanalysingAllTracks === true
                 readonly property var stepKeys: reanalysis ? ["stick", "analysis"]
                                                            : ["stick", "files", "check", "analysis"]
@@ -4058,7 +4115,8 @@ Page {
                     file => step === "analysis" ? qsTr("Analysing %1").arg(file) : qsTr("Reading %1").arg(file))
                 note: qsTr("Nothing is written until you save.")
                 summary: reanalysis
-                    ? (reanalysing.length > 0
+                    ? (reanalysingTrack.length > 0 ? qsTr("Analysing \"%1\" again").arg(reanalysingTrack)
+                    : reanalysing.length > 0
                         ? (step === "analysis" && stepTotal > 0
                             ? qsTr("Analysing the tracks of \"%1\" again: track %2 of %3").arg(reanalysing)
                                 .arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
