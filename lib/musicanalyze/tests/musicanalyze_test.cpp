@@ -1542,6 +1542,23 @@ void theKeyIsTheSameLoudOrQuiet()
     check(silent.key && hissing.key == silent.key && std::abs(hissing.margin - silent.margin) < 1e-6 * silent.margin,
           "a long hiss a billionth of the chords' level changes neither key nor margin: margin " + number(hissing.margin, 6)
               + " against " + number(silent.margin, 6));
+    // Music a hundred thousandth of the level (-100 dB) is still music:
+    // a quiet intro in another key, F sharp major, before the chords
+    // moves the margin away from the same chords after silence.
+    const Audio intro = chords(44100, {{54, 58, 61}}, 20.0);
+    Audio afterSilence;
+    afterSilence.rate = loud.rate;
+    afterSilence.samples.assign(intro.samples.size(), 0.0f);
+    afterSilence.samples.insert(afterSilence.samples.end(), loud.samples.begin(), loud.samples.end());
+    Audio afterIntro = afterSilence;
+    for (std::size_t i = 0; i < intro.samples.size(); ++i) {
+        afterIntro.samples[i] = static_cast<float>(1e-5 * intro.samples[i]);
+    }
+    const KeyAnalysis plain = keyFromSamples(afterSilence.samples, afterSilence.rate);
+    const KeyAnalysis introduced = keyFromSamples(afterIntro.samples, afterIntro.rate);
+    check(plain.key && std::abs(introduced.margin - plain.margin) > 1e-2 * plain.margin,
+          "a quiet intro in another key, a hundred thousandth of the chords' level, is heard: margin " + number(introduced.margin, 6)
+              + " against " + number(plain.margin, 6) + " after silence");
 }
 
 // With a whole BPM preferred, kicks nudged off the beat for a stretch

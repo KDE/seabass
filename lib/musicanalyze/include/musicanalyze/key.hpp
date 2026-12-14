@@ -75,7 +75,9 @@ struct KeyAnalysis
 /// third of a second apart. In each such frame the peaks of the spectrum
 /// between C2 and C7 are found, each put at its true frequency (a parabola
 /// through the peak and its neighbors) and gathered into fifteenths of a
-/// semitone. Every frame counts the same, loud or quiet. Over the track
+/// semitone. Every frame counts the same, loud or quiet, down to about a
+/// millionth of the loudest frame (some 120 dB below it); quieter frames
+/// are taken for silence. Over the track
 /// that gives how much of each fifteenth there is in each of five octaves.
 /// The track's tuning is where in the semitone that weight sits, on
 /// average around the circle of fifteen; each note takes the five
