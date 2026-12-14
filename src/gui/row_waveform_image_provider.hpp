@@ -13,6 +13,7 @@
 #include <QString>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -130,6 +131,8 @@ public:
     void setKeepHook(std::function<void()> hook);
     // Parses of an export.pdb, successful or not.
     int indexParseCount() const { return m_parses.load(); }
+    // How long a pdb that failed to parse is believed (default 5 s).
+    void setFailedIndexLifeMs(int ms) { m_failedIndexLife.store(ms); }
 
     // A waveform served for a source id instead of reading any file, as if
     // its analysis files were in `folder` (ends in '/') with a file key
@@ -150,8 +153,10 @@ private:
         std::filesystem::file_time_type modified;
         std::uintmax_t size = 0;
         // Null: the pdb is there and could not be parsed (kept under its
-        // stamp, so a damaged one is not parsed again for every row).
+        // stamp for m_failedIndexLife, so a damaged one is not parsed again
+        // for every row).
         std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> index;
+        std::chrono::steady_clock::time_point failedAt;
     };
     // `failed` is set when the pdb is there and cannot be parsed. One
     // thread at a time parses a folder's; the others wait for its result.
@@ -181,6 +186,7 @@ private:
     std::function<void()> m_renderHook;
     std::function<void()> m_keepHook;
     std::atomic<int> m_parses{0};
+    std::atomic<int> m_failedIndexLife{5000};
     std::mutex m_injectLock;
     QMap<QString, Injected> m_injected;
 };

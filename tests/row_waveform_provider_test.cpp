@@ -390,9 +390,10 @@ void theIndexIsParsedOnceAtATime()
 }
 
 // A pdb read while it is being written fails to parse; once it is whole again,
-// with the same size and time (a FAT stick's clock is 2 s), and the write is
-// noted, its strips come back: the failure is not kept for good.
-void aPdbThatFailedToParseIsReadAgainAfterAWrite()
+// with the same size and time (a FAT stick's clock is 2 s), it is believed to
+// be damaged only for a short life: inside it not parsed again, after it read
+// again and its strips come back.
+void aPdbThatFailedToParseIsReadAgainAfterItsLife()
 {
     const fs::path stick = g_scratch / "pdb-retry" / "PIONEER";
     fs::create_directories(stick.parent_path());
@@ -424,6 +425,7 @@ void aPdbThatFailedToParseIsReadAgainAfterAWrite()
     fs::last_write_time(pdb, stamp);
 
     RowWaveformService service(db("pdb-retry"));
+    service.setFailedIndexLifeMs(1000);
     RowStripRequest r = request(sourceId);
     r.libraryPath = pathToQString(stick);
     QString error;
@@ -433,9 +435,15 @@ void aPdbThatFailedToParseIsReadAgainAfterAWrite()
     fs::copy_file(whole, pdb, fs::copy_options::overwrite_existing);
     fs::last_write_time(pdb, stamp);
     CHECK(fs::file_size(pdb) == size);
+    // Inside the life: still believed damaged, not parsed again, even after
+    // an analysis file write.
     seabass::infrastructure::noteAnalysisFileWritten(seabass::pathToUtf8(dat));
+    CHECK(service.strip(r, notCancelled, error).isNull() && "inside its life the failure stands");
+    CHECK(service.indexParseCount() == 1 && "a failed parse is not repeated inside its life");
+    // After it: parsed again, and the whole pdb gives strips.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
     const QImage strip = get(service, r);
-    CHECK(!strip.isNull() && "the pdb is read again after a write, the same size and time or not");
+    CHECK(!strip.isNull() && "after its life the pdb is read again, the same size and time");
     CHECK(service.indexParseCount() == 2);
 }
 
@@ -489,7 +497,7 @@ int main(int argc, char **argv)
     aWriteJustBeforeKeepingStillDropsTheStrip();
     aRealRekordboxStripIsKeptAndDroppedByAWrite();
     theIndexIsParsedOnceAtATime();
-    aPdbThatFailedToParseIsReadAgainAfterAWrite();
+    aPdbThatFailedToParseIsReadAgainAfterItsLife();
     aRequestCancelledBeforeItStartsRendersNothing();
     anIdSurvivesTheTrip();
     std::cout << "row_waveform_provider_test: all cases passed\n";

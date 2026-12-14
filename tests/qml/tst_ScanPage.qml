@@ -6083,17 +6083,19 @@ TestCase {
         rowStripHooks.release();
         tryVerify(() => strip.source.toString() !== oldSource, 5000, "the new one takes over");
         compare(lane.shown, 1, "with no gap");
-        // A wider row (a window resize): the same.
+        // A wider row (a window resize): the same, with the new strip held
+        // back so the checks always run.
         const wide = strip.source.toString();
         const wideSize = strip.sourceSize;
+        rowStripHooks.hold();
         t.page.width = t.page.width + 400;
         for (let i = 0; i < 8; ++i) {
             wait(60);
             compare(lane.shown, 1, "no fade-out while resizing");
-            if (strip.source.toString() === wide) {
-                compare(strip.sourceSize, wideSize, "the shown strip is not asked for at a size it was not made at");
-            }
+            compare(strip.source.toString(), wide, "the shown strip is not swapped before the wider one is made");
+            compare(strip.sourceSize, wideSize, "the shown strip is not asked for at a size it was not made at");
         }
+        rowStripHooks.release();
         tryCompare(lane, "shown", 1, 5000);
     }
 

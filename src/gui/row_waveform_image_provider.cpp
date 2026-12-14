@@ -147,8 +147,14 @@ std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformServi
     }
     const auto kept = [&]() -> const IndexEntry * {
         const auto found = m_indexes.find(pioneerRoot);
-        return found != m_indexes.end() && found->second.modified == modified && found->second.size == size
-            ? &found->second : nullptr;
+        if (found == m_indexes.end() || found->second.modified != modified || found->second.size != size) {
+            return nullptr;
+        }
+        // A failed parse is believed only for a few seconds: a pdb caught
+        // half written can come back with the same size and (2 s) time.
+        const bool young = std::chrono::steady_clock::now() - found->second.failedAt
+            < std::chrono::milliseconds(m_failedIndexLife.load());
+        return found->second.index != nullptr || young ? &found->second : nullptr;
     };
     std::shared_ptr<std::mutex> parsing;
     {
@@ -166,7 +172,8 @@ std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformServi
     // Parsed outside the map's lock (a pdb takes a while, and the others'
     // lookups, other sticks or this one's hits, do not wait for it), by one
     // thread at a time for this folder: the others wait here and take its
-    // result. A pdb that cannot be parsed is kept as that, under its stamp.
+    // result. A pdb that cannot be parsed is kept as that, under its stamp, for
+    // m_failedIndexLife (then it is parsed again).
     const std::lock_guard<std::mutex> parse(*parsing);
     {
         const std::lock_guard<std::mutex> guard(m_indexLock);
@@ -195,7 +202,7 @@ std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformServi
         }
     }
     const std::lock_guard<std::mutex> guard(m_indexLock);
-    m_indexes[pioneerRoot] = IndexEntry{modified, size, index};
+    m_indexes[pioneerRoot] = IndexEntry{modified, size, index, std::chrono::steady_clock::now()};
     failed = index == nullptr;
     return index;
 }
@@ -258,14 +265,6 @@ void RowWaveformService::forgetWrittenFolders()
         return;
     }
     const infrastructure::AnalysisFileWriteReader::Writes written = m_writes.take();
-    {
-        // A pdb that failed to parse is looked at again: what was written
-        // may be the file that parses now, with the stamp restored.
-        const std::lock_guard<std::mutex> indexGuard(m_indexLock);
-        for (auto it = m_indexes.begin(); it != m_indexes.end();) {
-            it = it->second.index == nullptr ? m_indexes.erase(it) : std::next(it);
-        }
-    }
     if (!m_cache) {
         return;
     }
