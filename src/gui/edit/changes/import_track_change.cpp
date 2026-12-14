@@ -39,6 +39,7 @@
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/exact_sample_count.hpp"
 #endif
+#include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
@@ -888,6 +889,33 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         created.removeOnRestoreIfAbsent = true;
         ctx.backupAllNow({created});
     };
+    // Every file of the track known before the copy, declared as above in
+    // one call: one write of the save record's manifest for all of them
+    // where a call each took one per file, a durable rewrite each and on a
+    // FAT32 stick mounted with `flush` a tenth of a second at its close.
+    // Only names that are free now: a file that is there is not this
+    // track's to take away. A name declared and then not written (a
+    // library that keeps Engine's covers in m.db, a failure before the
+    // write) is restored to what it was, not there. declareCreated() still
+    // comes before each write and costs nothing for a file declared here;
+    // a name this list missed is declared there, as before.
+    const auto declareAllCreated = [&](const std::vector<std::string> &files) {
+        std::vector<BackupTarget> created;
+        for (const std::string &file : files) {
+            std::error_code missing;
+            if (file.empty()
+                || fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(file)), missing).type() != fs::file_type::not_found) {
+                continue;
+            }
+            ctx.protectForThisChange(file);
+            BackupTarget target{file, Label};
+            target.removeOnRestoreIfAbsent = true;
+            created.push_back(std::move(target));
+        }
+        if (!created.empty()) {
+            ctx.backupAllNow(created);
+        }
+    };
     // Throws when a picture cannot be written: the row would name a file
     // that is not there.
     const auto writePictures = [&](const std::string &onStick) {
@@ -997,6 +1025,45 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             pdbSession->noteItemApplied();
         }
 
+        // OneLibrary's picture is named after the image row the writer
+        // makes next, chosen now so that it is declared with the others.
+        std::string oneLibraryPicture;
+        if (toOneLibrary && cover) {
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
+            const std::string picture = infrastructure::rekordbox::PdbRowWriter::artworkPathFor(
+                'b', static_cast<std::uint64_t>(sharedOneLibraryWriter(ctx, pioneer).nextImageId()));
+            if (pictureNamesFree(picture)) {
+                oneLibraryPicture = picture;
+            }
+        }
+        {
+            std::vector<std::string> made;
+            if (!analysisFile.empty()) {
+                const std::string stem = analysisFile.substr(0, analysisFile.size() - 3);
+                if (stickAnlz) {
+                    for (const auto &[extension, bytes] : stickAnlz->anlzFiles) {
+                        made.push_back(pathToUtf8(pictureFile(stem + extension)));
+                    }
+                } else {
+                    for (const char *extension : {"DAT", "EXT", "2EX"}) {
+                        made.push_back(pathToUtf8(pictureFile(stem + extension)));
+                    }
+                }
+            }
+            for (const std::string *picture : {&pdbRow.artworkPath, &oneLibraryPicture}) {
+                if (!picture->empty()) {
+                    made.push_back(pathToUtf8(pictureFile(*picture)));
+                    made.push_back(pathToUtf8(pictureFile(mediumPictureOf(*picture))));
+                }
+            }
+            if (toEngine && cover) {
+                // Always the stick's own Artwork/, as Engine's writer
+                // names it (AddEngineTrackChange::filesToBackup()).
+                made.push_back(infrastructure::engine::artworkFileForImageBytes(m_enginePath.toStdString(), cover->large));
+            }
+            declareAllCreated(made);
+        }
+
         // What an interrupted import left in the folder this file goes
         // to, once a save: files no library names, never taken back.
         const fs::path folder = pathFromUtf8(destination).parent_path();
@@ -1070,13 +1137,9 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         if (toOneLibrary) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
-            if (cover) {
-                const std::string picture =
-                    infrastructure::rekordbox::PdbRowWriter::artworkPathFor('b', static_cast<std::uint64_t>(writer.nextImageId()));
-                if (pictureNamesFree(picture)) {
-                    writePictures(picture);
-                    oneRow.imagePath = picture;
-                }
+            if (!oneLibraryPicture.empty()) {
+                writePictures(oneLibraryPicture);
+                oneRow.imagePath = oneLibraryPicture;
             }
             m_oneLibraryId = writer.addTrack(oneRow);
             // The cue table, from the analysis file copied: what the

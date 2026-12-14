@@ -21,7 +21,11 @@
 // 8 and 9. a save that fails in the middle (a full stick) leaves the
 //    stick as it was, byte for byte;
 // 10. an analysis file names a track's place when its PPTH spells it,
-//    padded with zeros or decomposed, and not when it spells another.
+//    padded with zeros or decomposed, and not when it spells another;
+// 11. the files an import makes beside its audio file (analysis files,
+//    cover pictures, Engine's artwork) are noted for Undo in one manifest
+//    write per track, and a failed save or an Undo still takes every one
+//    of them away.
 
 #include <cassert>
 #include <filesystem>
@@ -31,9 +35,13 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 
 #include "domain/imported_track.hpp"
+#include "gui/edit/changes/analysis_ledger_record.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
@@ -43,6 +51,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
+#include "infrastructure/work_counters.hpp"
 #include "engine_change_fixture.hpp"
 
 using namespace seabass;
@@ -638,6 +647,150 @@ int main(int argc, char **argv)
                && "a path one character longer than what is left is refused");
         assert(anlzNamesPlace(setField(named, 12, pathBytes), composed) && "the exact length still passes");
         std::cout << "case 10 (a padded or decomposed PPTH names its place; another name does not) OK\n";
+    }
+
+    // 11. A track with every file an import makes beside its audio file:
+    //     three analysis files, two cover pictures in each Pioneer library
+    //     and Engine's artwork file. Each is noted in the save's backup
+    //     record before it is written, so that Undo takes it away again,
+    //     and the notes of one track go into the record's manifest in one
+    //     write: a write per file was a durable rewrite of the manifest
+    //     each, and on a FAT32 stick mounted with `flush` a tenth of a
+    //     second of waiting at every close. Batched, they still mean what
+    //     they meant: a save that fails after the first track made all of
+    //     its files takes every one of them away, and so does Undo.
+    {
+        const fs::path wav = computer / "analysed" / "analysed.wav";
+        testing::writeSilentWav(wav, 44100, 10);
+        auto analysis = std::make_shared<ImportAnalysis>();
+        analysis->waveform.sampleRateHz = 44100;
+        analysis->waveform.sampleCount = 10 * 44100;
+        analysis->waveform.entries.assign(1500, domain::WaveformEntry{0.5f, 0.5f, 0.5f, 0.5f});
+        for (int i = 0; i < 20; ++i) {
+            analysis->beats.push_back({i * 500.0, i % 4 + 1});
+        }
+        analysis->bpm = 120.0;
+        ImportAnalysis::Provenance provenance;
+        provenance.fileSize = fs::file_size(wav);
+        provenance.fileMtimeUnix = *fileMtimeUnixOf(pathToUtf8(wav));
+        analysis->provenance = provenance;
+        // Pictures a reader takes for JPEGs, each its own bytes, so that
+        // Engine writes its artwork file and no two tracks share one.
+        int picture = 0;
+        const CoverReader jpegCover = [&picture](const std::string &) {
+            const std::string jpeg = std::string("\xFF\xD8\xFF\xE0", 4) + std::to_string(++picture);
+            return std::optional<CoverPictures>(CoverPictures{jpeg + std::string(2000, 's'), jpeg + std::string(6000, 'm'),
+                                                              jpeg + std::string(12000, 'l')});
+        };
+        const auto importOf = [&](const testing::EngineChangeStick &stick, const std::string &stickPath, int count) {
+            domain::ImportedTrack track = description(stickPath);
+            track.sampleRateHz = 44100;
+            track.durationSeconds = 10.0;
+            auto change = std::make_shared<ImportTrackChange>(pathToUtf8(wav), pathToQString(stick.root), stick.pioneerPath(),
+                                                              stick.enginePath(), track, AllThree, count);
+            change->setCover(jpegCover);
+            change->setAnalysis(analysis);
+            return change;
+        };
+        // Every file under the stick and its bytes, as cases 8 and 9 take
+        // them: not Seabass's own folder, nor SQLite's -shm index.
+        const auto snapshot = [](const fs::path &root) {
+            std::map<std::string, std::string> files;
+            for (auto at = fs::recursive_directory_iterator(root); at != fs::recursive_directory_iterator(); ++at) {
+                const std::string relative = pathToGenericUtf8(fs::relative(at->path(), root));
+                const bool sqliteIndex = relative.size() > 4 && relative.compare(relative.size() - 4, 4, "-shm") == 0;
+                if (at->is_regular_file() && !at->is_symlink() && relative.rfind("Seabass/", 0) != 0 && !sqliteIndex) {
+                    files.emplace(relative, testing::fileBytes(at->path()));
+                }
+            }
+            return files;
+        };
+        const auto newFiles = [](const std::map<std::string, std::string> &before,
+                                 const std::map<std::string, std::string> &after) {
+            std::set<std::string> made;
+            for (const auto &[file, bytes] : after) {
+                if (before.count(file) == 0) {
+                    made.insert(file);
+                }
+            }
+            return made;
+        };
+        // The files of one track besides its audio file and the catalogs.
+        const auto madeBeside = [](const std::set<std::string> &made) {
+            size_t anlz = 0, pioneerArt = 0, engineArt = 0;
+            for (const std::string &file : made) {
+                anlz += file.rfind("PIONEER/USBANLZ/", 0) == 0;
+                pioneerArt += file.rfind("PIONEER/Artwork/", 0) == 0;
+                engineArt += file.find("/Artwork/") != std::string::npos && file.rfind("PIONEER/", 0) != 0;
+            }
+            return std::tuple{anlz, pioneerArt, engineArt};
+        };
+        const auto manifestWritesOf = [&](const std::string &name, int tracks) {
+            const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
+            testing::levelImportCounter(stick);
+            const auto before = snapshot(stick.root);
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            for (int i = 0; i < tracks; ++i) {
+                changes.push_back(importOf(stick, "/Contents/Analysed/" + std::to_string(i) + ".wav", tracks));
+            }
+            infrastructure::WorkCounters::instance().reset();
+            const SaveLoopResult saved = testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
+            const std::uint64_t writes = infrastructure::WorkCounters::instance().snapshot().backupManifestWrites;
+            if (!saved.error.isEmpty()) {
+                std::cerr << "save: " << saved.error.toStdString() << "\n";
+            }
+            assert(saved.error.isEmpty());
+            const auto after = snapshot(stick.root);
+            const auto made = newFiles(before, after);
+            const auto [anlz, pioneerArt, engineArt] = madeBeside(made);
+            std::cout << "  " << name << ": " << tracks << " track(s), " << writes << " manifest write(s), " << anlz
+                      << " analysis, " << pioneerArt << " Pioneer picture(s), " << engineArt << " Engine artwork file(s)\n";
+            assert(anlz == 3u * tracks && pioneerArt == 4u * tracks && engineArt == 1u * tracks
+                   && "every kind of file an import makes, made for every track");
+            // Undo takes every one of them away again.
+            const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+            assert(undone.error.isEmpty());
+            const auto undoneFiles = snapshot(stick.root);
+            for (const std::string &file : made) {
+                if (undoneFiles.count(file) != 0) {
+                    std::cerr << "left after Undo: " << file << "\n";
+                }
+            }
+            assert(newFiles(before, undoneFiles).empty() && "Undo leaves none of the files the save made");
+            return writes;
+        };
+        const std::uint64_t one = manifestWritesOf("import_track_batch_one", 1);
+        const std::uint64_t three = manifestWritesOf("import_track_batch_three", 3);
+        assert(three >= one);
+        const std::uint64_t perTrack = (three - one) / 2;
+        std::cout << "  manifest writes per track: " << perTrack << "\n";
+        // One write declares every file the import makes for a track (ANLZ,
+        // pictures, Engine artwork). The beat-grid copy into Engine adds one
+        // more under its own label for the track's overview file.
+        assert(perTrack <= 2 && "one manifest write per track for every file it makes, not one per file");
+
+        // A save that fails late: the second track's Engine row, after the
+        // first made all of its files and the second its own Pioneer ones.
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_batch_rollback");
+        testing::levelImportCounter(stick);
+        const std::string id =
+            std::to_string(testing::sqlScalar(stick.db, "SELECT min(id) FROM Track WHERE path IS NOT NULL;"));
+        assert(testing::sqlExec(stick.db, "UPDATE Track SET path = '../Contents/Analysed/second.wav', "
+                                          "filename = 'second.wav' WHERE id = " + id + ";"));
+        const auto before = snapshot(stick.root);
+        auto first = importOf(stick, "/Contents/Analysed/first.wav", 2);
+        auto second = importOf(stick, "/Contents/Analysed/second.wav", 2);
+        const SaveLoopResult saved = testing::saveChanges({first, second}, stick.pioneerPath(), stick.enginePath());
+        assert(!saved.error.isEmpty() && saved.error.contains(QStringLiteral("not adding a second row")));
+        assert(saved.rolledBack && saved.appliedIds.isEmpty());
+        assert(first->deviceLibraryId() > 0 && first->engineId() > 0 && "the first track was written whole");
+        const auto after = snapshot(stick.root);
+        for (const std::string &file : newFiles(before, after)) {
+            std::cerr << "left after the failed save: " << file << "\n";
+        }
+        assert(after == before && "the stick holds what it held, byte for byte");
+        std::cout << "case 11 (one manifest write per track for the files it makes; a failed save and Undo take "
+                     "every one away) OK\n";
     }
 
     std::cout << "import_track_change_test: all cases passed\n";

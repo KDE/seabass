@@ -349,22 +349,25 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
             if (existing == m_recordByLabel.end()) {
                 // A label with only absent files still gets its record:
                 // backup() leaves an empty archive, and the absent lines
-                // are what its restore acts on.
-                record = archiveStore().backup(files, label);
+                // are what its restore acts on. Noted in the same write
+                // of the manifest as the copies: on a FAT32 stick every
+                // durable rewrite of it is a writable close the kernel
+                // waits a tenth of a second at.
+                record = archiveStore().backup(files, label, absent);
                 madeHere.push_back(record.id);
                 m_recordByLabel[label] = record.id;
                 m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                                      QString::fromStdString(record.id)});
                 noteSaveInProgress();
             } else if (!files.empty()) {
-                record = archiveStore().addToArchive(existing->second, files);
+                record = archiveStore().addToArchive(existing->second, files, absent);
             } else {
                 // Nothing to copy into the record this save already has;
                 // only absent files to note in it. Logged by its id.
                 record.id = existing->second;
                 record.path = record.id;
+                archiveStore().recordAbsent(record.id, absent);
             }
-            archiveStore().recordAbsent(record.id, absent);
             log().record(label + ": backed up " + std::to_string(files.size()) + " file(s) -> " + record.path);
             for (const std::string &file : absent) {
                 log().record(label + ": " + pathToUtf8(pathFromUtf8(file).filename())

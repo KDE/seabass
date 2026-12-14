@@ -309,6 +309,7 @@ bool writeManifest(const fs::path &dir, const Manifest &manifest)
         }
         out << '\n';
     }
+    WorkCounters::instance().noteBackupManifestWrite();
     return writeFileDurablyAtomic(pathToUtf8(dir / ManifestFileName), out.str());
 }
 
@@ -606,9 +607,45 @@ void FilesystemBackupStore::setBeforeRestoreMoveForTesting(
     beforeRestoreMoveHook() = std::move(hook);
 }
 
+namespace
+{
+
+// Adds `filePaths` to the manifest's absent files, as recordAbsent()
+// promises them: a file that is there is backed up, not noted absent
+// (noted, its restore would delete what the stick held before the save),
+// and a stat that fails says nothing either way and is refused too.
+// `recordedPathFor` is the store's own spelling of a file in a manifest.
+template<typename RecordedPathFor>
+void noteAbsentIn(Manifest &manifest, const std::vector<std::string> &filePaths, const RecordedPathFor &recordedPathFor)
+{
+    for (const std::string &file : filePaths) {
+        const fs::path source = pathFromUtf8(file);
+        std::error_code existsEc;
+        if (fs::exists(source, existsEc) || existsEc) {
+            throw std::runtime_error(pathToUtf8(source) + " is there, so it cannot be recorded as absent");
+        }
+        const std::string recorded = recordedPathFor(source);
+        if (std::find(manifest.absent.begin(), manifest.absent.end(), recorded) == manifest.absent.end()) {
+            manifest.absent.push_back(recorded);
+        }
+    }
+}
+
+}  // namespace
+
 BackupRecord FilesystemBackupStore::backup(const std::vector<std::string> &filePaths, const std::string &label,
                                           BackupOrigin origin)
 {
+    return backup(filePaths, label, {}, origin);
+}
+
+BackupRecord FilesystemBackupStore::backup(const std::vector<std::string> &filePaths, const std::string &label,
+                                          const std::vector<std::string> &absentPaths, BackupOrigin origin)
+{
+    // Refused before the record's folder is made: a file that is there
+    // after all needs a copy.
+    Manifest absentOnly;
+    noteAbsentIn(absentOnly, absentPaths, [this](const fs::path &file) { return recordedPathFor(file); });
     // timestampNow() has second resolution and a save can make several
     // records inside one second, so a directory that already exists is
     // never reused: two records landing in one directory would overwrite
@@ -638,6 +675,7 @@ BackupRecord FilesystemBackupStore::backup(const std::vector<std::string> &fileP
         manifest.version = ManifestFormatVersion;
         manifest.origin = origin;
         manifest.entries = written;
+        manifest.absent = absentOnly.absent;
         if (!writeManifest(dir, manifest)) {
             throw std::runtime_error("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
         }
@@ -759,7 +797,8 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
     return {std::move(written), archiveBytes};
 }
 
-BackupRecord FilesystemBackupStore::addToArchive(const std::string &id, const std::vector<std::string> &filePaths)
+BackupRecord FilesystemBackupStore::addToArchive(const std::string &id, const std::vector<std::string> &filePaths,
+                                                const std::vector<std::string> &absentPaths)
 {
     m_lastArchiveRepair.clear();
     fs::path dir = m_baseDirectory / pathFromUtf8(id);
@@ -776,6 +815,9 @@ BackupRecord FilesystemBackupStore::addToArchive(const std::string &id, const st
         // make the damage permanent under a manifest that reads as whole.
         throw std::runtime_error("the manifest of backup " + id + " is damaged, so nothing is added to it");
     }
+    // Before anything is appended: a file that is there after all leaves
+    // the record as it was.
+    noteAbsentIn(manifest, absentPaths, [this](const fs::path &file) { return recordedPathFor(file); });
 
     // An append that fails part-way (the stick fills up on the second
     // file of a label) leaves the new entry's bytes after the old
@@ -884,20 +926,7 @@ void FilesystemBackupStore::recordAbsent(const std::string &id, const std::vecto
     if (!manifest.readable) {
         throw std::runtime_error("the manifest of backup " + id + " is damaged, so nothing is added to it");
     }
-    for (const std::string &file : filePaths) {
-        const fs::path source = pathFromUtf8(file);
-        std::error_code existsEc;
-        // A file that is there is backed up, not noted absent: noted, its
-        // restore would delete what the stick held before the save. A
-        // stat that fails says nothing either way, and is refused too.
-        if (fs::exists(source, existsEc) || existsEc) {
-            throw std::runtime_error(pathToUtf8(source) + " is there, so it cannot be recorded as absent");
-        }
-        const std::string recorded = recordedPathFor(source);
-        if (std::find(manifest.absent.begin(), manifest.absent.end(), recorded) == manifest.absent.end()) {
-            manifest.absent.push_back(recorded);
-        }
-    }
+    noteAbsentIn(manifest, filePaths, [this](const fs::path &file) { return recordedPathFor(file); });
     if (!writeManifest(dir, manifest)) {
         throw std::runtime_error("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
     }

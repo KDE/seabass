@@ -212,7 +212,11 @@ fs::path artworkFileForBytes(const fs::path &artworkDir, const std::string &byte
 
 std::string artworkFileForImage(const std::string &engineLibraryPath, const std::string &imageFile)
 {
-    const std::string bytes = readWholeFile(pathFromUtf8(imageFile));
+    return artworkFileForImageBytes(engineLibraryPath, readWholeFile(pathFromUtf8(imageFile)));
+}
+
+std::string artworkFileForImageBytes(const std::string &engineLibraryPath, const std::string &bytes)
+{
     const std::string extension = extensionForImage(bytes);
     if (bytes.empty() || extension.empty()) {
         return {};

@@ -36,6 +36,7 @@ struct WorkCountersSnapshot
     std::uint64_t directorySyncs = 0;
     std::uint64_t pdbWriterOpens = 0;
     std::uint64_t pdbWriterCommits = 0;
+    std::uint64_t backupManifestWrites = 0;
 
     std::string describe() const;
 };
@@ -74,6 +75,12 @@ public:
     // many tracks the save imports.
     void notePdbWriterOpen() { m_pdbWriterOpens.fetch_add(1, std::memory_order_relaxed); }
     void notePdbWriterCommit() { m_pdbWriterCommits.fetch_add(1, std::memory_order_relaxed); }
+    // A backup record's manifest written on the stick: a durable whole-file
+    // replacement of its own (temp, flush, rename, folder flush), and on a
+    // FAT32 stick mounted with `flush` a tenth of a second of waiting at
+    // its close. Once per record and once per call that adds to it, so a
+    // save that notes created files one by one pays it per file.
+    void noteBackupManifestWrite() { m_backupManifestWrites.fetch_add(1, std::memory_order_relaxed); }
 
     WorkCountersSnapshot snapshot() const;
     void reset();
@@ -87,6 +94,7 @@ private:
     std::atomic<std::uint64_t> m_directorySyncs{0};
     std::atomic<std::uint64_t> m_pdbWriterOpens{0};
     std::atomic<std::uint64_t> m_pdbWriterCommits{0};
+    std::atomic<std::uint64_t> m_backupManifestWrites{0};
 };
 
 }  // namespace seabass::infrastructure

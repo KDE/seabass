@@ -42,6 +42,15 @@ public:
     application::BackupRecord backup(const std::vector<std::string> &filePaths, const std::string &label,
                                      application::BackupOrigin origin
                                      = application::BackupOrigin::Automatic) override;
+    // The same, with the files in `absentPaths` noted absent in the one
+    // manifest write that names the archive's entries: what backup() and
+    // recordAbsent() do one after the other, at one durable write of the
+    // manifest where they took two. The absent files are checked first,
+    // as recordAbsent() checks them, and a file that is there after all
+    // refuses the record before anything is written.
+    application::BackupRecord backup(const std::vector<std::string> &filePaths, const std::string &label,
+                                     const std::vector<std::string> &absentPaths,
+                                     application::BackupOrigin origin = application::BackupOrigin::Automatic);
 
     // Appends to an existing record, so a save that discovers its files
     // as it goes still ends up with one record. Each call re-writes the archive's central directory
@@ -55,7 +64,11 @@ public:
     // first. Both say so in lastArchiveRepair().
     //
     // Throws if `id` is not an archive record.
-    application::BackupRecord addToArchive(const std::string &id, const std::vector<std::string> &filePaths);
+    //
+    // The files in `absentPaths` are noted absent in the same manifest
+    // write, as backup() above notes them.
+    application::BackupRecord addToArchive(const std::string &id, const std::vector<std::string> &filePaths,
+                                           const std::vector<std::string> &absentPaths = {});
 
     // Notes in record `id` that these files did not exist when it was
     // made, so restore() removes them and gives back a stick without them:

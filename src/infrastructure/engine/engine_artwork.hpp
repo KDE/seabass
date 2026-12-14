@@ -207,6 +207,9 @@ std::string artworkFileName(std::span<const std::uint8_t> hash);
 // when the file cannot be read or is neither a JPEG nor a PNG, which
 // repairArtwork() writes nothing for.
 std::string artworkFileForImage(const std::string &engineLibraryPath, const std::string &imageFile);
+// The same for an image's bytes, for a caller that holds them rather
+// than a file.
+std::string artworkFileForImageBytes(const std::string &engineLibraryPath, const std::string &imageBytes);
 
 // How SQLite stored an AlbumArt.hash value, which is what tells the two
 // kinds of storage apart: a blob names a file, text names the image in
