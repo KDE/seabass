@@ -386,6 +386,21 @@ public:
         const auto it = m_changesWriting.find(format);
         return it == m_changesWriting.end() ? 0 : it->second;
     }
+    // Whether every change of this save that writes `format` is a playlist
+    // edit (PendingChange::playlistEdited() names one), set by the save
+    // loop with the counts above. Such a save writes that database through
+    // a scratch copy whatever its count (sharedFormatWriteSession()): a
+    // playlist edit is a handful of rows each, every change costs the
+    // stick its own commit and fsyncs, and one copy back is cheaper from
+    // the first change on. For OneLibrary it is also what makes the copy
+    // safe at all: only the playlist edits are known to reach
+    // exportLibrary.db through sharedOneLibraryWriter() alone.
+    void setPlaylistEditsOnly(const std::string &format, bool only) { m_playlistEditsOnly[format] = only; }
+    bool playlistEditsOnly(const std::string &format) const
+    {
+        const auto it = m_playlistEditsOnly.find(format);
+        return it != m_playlistEditsOnly.end() && it->second;
+    }
     const QStringList &summaryNotes() const { return m_summaryNotes; }
     // Informational, not something to act on (the unused cover rows a
     // Cover Art repair removed): `sentence` for the summary dialog when it
@@ -502,6 +517,7 @@ private:
     QStringList m_summaryInfo;
     QStringList m_summaryInfoClauses;
     std::map<std::string, int> m_changesWriting;
+    std::map<std::string, bool> m_playlistEditsOnly;
 
     // Whether this save has a stick to log to; tests run without one.
     bool hasStick() const { return !m_rekordboxPath.isEmpty() || !m_enginePath.isEmpty(); }

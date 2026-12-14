@@ -30,7 +30,7 @@ std::string FormatWriteSession::databaseFileFor(const std::string &format, const
 }
 
 FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPath, int itemCountHint,
-                                       std::string label, SaveContext &ctx)
+                                       std::string label, SaveContext &ctx, bool anyItemCount)
     : m_format(std::move(format)),
       m_catalogPath(std::move(catalogPath)),
       m_label(std::move(label)),
@@ -58,10 +58,15 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
     infrastructure::BulkWriteStrategyInputs inputs;
     inputs.itemCount = itemCountHint;
     inputs.existingFileBytes = sizeEc ? 0 : m_existingBytes;
+    inputs.anyItemCount = anyItemCount;
     // Empty when there is no temporary folder: no room there, so direct.
     std::error_code tempEc;
     const fs::path scratchParent = fs::temp_directory_path(tempEc);
-    bool useWholeFile = !sizeEc && infrastructure::shouldUseWholeFileReplace(inputs)
+    // OneLibrary's copy is of the .db alone, so it is taken only while
+    // that is the whole library: committed rows still in a -wal would be
+    // left out of the copy and then lost under it at the commit.
+    const bool oneFile = m_format != "onelibrary" || walBytesOf(m_dbFile) == 0;
+    bool useWholeFile = !sizeEc && oneFile && infrastructure::shouldUseWholeFileReplace(inputs)
         && infrastructure::hasRoomForWholeFileReplace(pathFromUtf8(m_dbFile).parent_path(), scratchParent,
                                                       m_existingBytes);
 
@@ -90,7 +95,24 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
             m_itemsApplied = m_itemsLanded;
         }
     });
-    m_ctx.onFinish([this](bool ok) { commit(ok); });
+    if (m_format == "onelibrary") {
+        // After the writer's fold, which is an ordinary finish hook
+        // registered when the writer is made -- after this session.
+        m_ctx.onFinishLast([this](bool ok) { commit(ok); });
+    } else {
+        m_ctx.onFinish([this](bool ok) { commit(ok); });
+    }
+}
+
+std::optional<std::uintmax_t> FormatWriteSession::walBytesOf(const std::string &dbFile)
+{
+    const fs::path wal = pathFromUtf8(dbFile + "-wal");
+    std::error_code ec;
+    if (!fs::exists(wal, ec)) {
+        return ec ? std::nullopt : std::optional<std::uintmax_t>(0);
+    }
+    const auto size = fs::file_size(wal, ec);
+    return ec ? std::nullopt : std::optional<std::uintmax_t>(size);
 }
 
 void FormatWriteSession::commit(bool ok)
@@ -112,6 +134,32 @@ void FormatWriteSession::commit(bool ok)
         return;
     }
     fs::path scratchFile = m_scratch->path / m_scratchSubdir / m_scratchFilename;
+    if (m_format == "onelibrary") {
+        // The copy goes onto the stick as one file, so it has to be one:
+        // rows still in its -wal would not reach the stick at all. The
+        // writer folded on finishing; this folds again for a writer that
+        // did not get that far, and refuses what is still not folded, which
+        // fails the save and puts it back whole.
+        const std::string scratchDb = pathToUtf8(scratchFile);
+        if (walBytesOf(scratchDb) != std::optional<std::uintmax_t>(0)) {
+            infrastructure::onelibrary::OneLibraryCueWriter::foldLogOf(scratchDb);
+        }
+        if (const auto left = walBytesOf(scratchDb); left != std::optional<std::uintmax_t>(0)) {
+            m_ctx.log().record(m_label + ": the onelibrary scratch copy is not one file ("
+                               + (left ? std::to_string(*left) + " bytes of log" : std::string("log unreadable"))
+                               + "); not committing it");
+            throw std::runtime_error(m_label + ": the scratch-built OneLibrary database could not be folded into "
+                                               "one file, so it was not put on the stick");
+        }
+        // Nothing may have written the live database meanwhile; a log
+        // beside it now is rows the copy would bury.
+        if (walBytesOf(m_dbFile) != std::optional<std::uintmax_t>(0)) {
+            m_ctx.log().record(m_label + ": the stick's exportLibrary.db has a log beside it; not committing the "
+                                         "onelibrary scratch copy over it");
+            throw std::runtime_error(m_label + ": the OneLibrary database on the stick changed during the save, so "
+                                               "the scratch-built copy was not put over it");
+        }
+    }
     if (!infrastructure::copyFileDurablyAtomic(pathToUtf8(scratchFile), m_dbFile)) {
         m_ctx.log().record(m_label + ": FAILED to commit the " + m_format + " scratch copy back onto the stick");
         throw std::runtime_error(m_label + ": failed to commit the scratch-built " + m_format

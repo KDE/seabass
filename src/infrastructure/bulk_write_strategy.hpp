@@ -21,6 +21,14 @@ struct BulkWriteStrategyInputs
     // point/stick label these callers don't currently carry -- so a
     // conservative fallback below is used instead.
     std::optional<double> knownSequentialBytesPerSec;
+    // Skip the minimum item count and decide on the estimate alone. For a
+    // save made only of playlist edits: each one is its own commit and
+    // round of fsyncs against the stick, and the scratch route's extra
+    // parts are already proven on the save path, so a handful of them is
+    // no reason to write the stick change by change. The size comparison
+    // still applies: a database large enough to cost more to copy twice
+    // than to write directly stays direct.
+    bool anyItemCount = false;
 };
 
 // True if copying the whole existing file to fast local scratch, applying

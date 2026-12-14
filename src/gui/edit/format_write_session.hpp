@@ -37,8 +37,17 @@ public:
     // PIONEER or Engine Library folder. itemCountHint: how many writes
     // this save is expected to make against the database (drives the
     // scratch decision). label: backup/log label, e.g. "sync".
+    // anyItemCount: the save is playlist edits only for this format (see
+    // SaveContext::playlistEditsOnly()), so the scratch copy is not held
+    // back by the minimum item count, only by its cost.
+    //
+    // OneLibrary gets a scratch copy only that way, and only while the live
+    // exportLibrary.db is one file (no -wal with frames in it): the copy is
+    // of the .db alone. Its commit runs after every other finish hook, so
+    // after the writer's own fold (OneLibraryCueWriter::finishWriting()),
+    // and refuses a copy that is not one file either.
     FormatWriteSession(std::string format, std::string catalogPath, int itemCountHint, std::string label,
-                       SaveContext &ctx);
+                       SaveContext &ctx, bool anyItemCount = false);
 
     const std::string &format() const { return m_format; }
     // Where writers should be pointed: the scratch copy's root (same
@@ -54,6 +63,10 @@ public:
 
     // The database file a format keeps everything in, for any caller.
     static std::string databaseFileFor(const std::string &format, const std::string &catalogPath);
+
+    // Bytes in the database's -wal: 0 when there is none, nullopt when it
+    // cannot be told.
+    static std::optional<std::uintmax_t> walBytesOf(const std::string &dbFile);
 
 private:
     void commit(bool ok);

@@ -45,7 +45,7 @@ constexpr double FallbackSequentialBytesPerSec = 5.0 * 1024 * 1024;
 
 bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs)
 {
-    if (inputs.itemCount < MinItemCountForWholeFileReplace) {
+    if (inputs.itemCount < 1 || (!inputs.anyItemCount && inputs.itemCount < MinItemCountForWholeFileReplace)) {
         return false;
     }
 

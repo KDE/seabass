@@ -252,13 +252,19 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // changesWriting()).
     {
         std::map<std::string, int> writing;
+        std::map<std::string, int> playlistEdits;
         for (const auto &change : changes) {
+            const bool playlistEdit = !change->playlistEdited().isEmpty();
             for (const QString &format : change->formatsTouched()) {
                 ++writing[format.toStdString()];
+                if (playlistEdit) {
+                    ++playlistEdits[format.toStdString()];
+                }
             }
         }
         for (const auto &[format, count] : writing) {
             ctx.setChangesWriting(format, count);
+            ctx.setPlaylistEditsOnly(format, count > 0 && playlistEdits[format] == count);
         }
     }
     for (const auto &change : changes) {

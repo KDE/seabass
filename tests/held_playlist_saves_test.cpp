@@ -36,6 +36,17 @@
 //       rows: the stick as it was;
 //    f. after a save that went back, landing the held rows again is a
 //       no-op: the writers they were in are gone.
+// 3. A save made of playlist edits alone builds exportLibrary.db and m.db on
+//    a scratch copy and puts each on the stick whole, whatever the number of
+//    edits (FormatWriteSession, sharedOneLibraryWriter()):
+//    a. adds, a move, a remove and a create in one save: both copies taken
+//       and committed, the playlists alike in all three libraries, and no
+//       -wal, -shm or -journal left beside either database;
+//    b. Undo Last Save after it: all three catalogs the bytes they were;
+//    c. a change that wrote both copies and then fails: the save goes back
+//       whole, the three catalogs the bytes they were, nothing beside them;
+//    d. one add takes the copies too; a save that also holds a OneLibrary
+//       change that is not a playlist edit writes exportLibrary.db in place.
 
 #include <algorithm>
 #include <cassert>
@@ -61,6 +72,8 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_import_state.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -423,6 +436,119 @@ std::string logOf(const fs::path &root)
 {
     std::error_code ec;
     return fs::exists(root / "Seabass" / "seabass.log", ec) ? testing::fileBytes(root / "Seabass" / "seabass.log") : std::string();
+}
+
+fs::path oneLibraryDb(const ThreeStick &s)
+{
+    return s.pioneer / "rekordbox" / "exportLibrary.db";
+}
+fs::path engineDb(const ThreeStick &s)
+{
+    return s.library / "Database2" / "m.db";
+}
+
+// The sidecars beside the stick's two SQLite databases, by name.
+std::vector<std::string> sidecarsOf(const ThreeStick &s)
+{
+    std::vector<std::string> there;
+    for (const fs::path &db : {oneLibraryDb(s), engineDb(s)}) {
+        for (const char *suffix : {"-wal", "-shm", "-journal"}) {
+            std::error_code ec;
+            if (fs::exists(pathFromUtf8(pathToUtf8(db) + suffix), ec)) {
+                there.push_back(pathToUtf8(db.filename()) + suffix);
+            }
+        }
+    }
+    return there;
+}
+
+// The stick's OneLibrary database as one file, the state a save that wrote
+// it leaves: the fixture carries a -wal, and a database with a log beside it
+// is written in place (FormatWriteSession).
+void foldOneLibrary(const ThreeStick &s)
+{
+    infrastructure::onelibrary::OneLibraryCueWriter::foldLogOf(pathToUtf8(oneLibraryDb(s)));
+    if (!sidecarsOf(s).empty()) {
+        for (const auto &f : sidecarsOf(s)) {
+            std::cerr << "left beside: " << f << "\n";
+        }
+    }
+    assert(sidecarsOf(s).empty() && "precondition: both databases one file");
+}
+
+// The stick made in the state a save leaves it in: Engine's import record
+// level with export.pdb. The fixture's is not, so any save, Undo Last
+// Save included, levels it (keepImportLevel()), and the Undo would not
+// end on the bytes the save started from.
+void levelImportRecord(const ThreeStick &s)
+{
+    namespace engine = infrastructure::engine;
+    const auto state = engine::readRekordboxImportState(pathToUtf8(s.library), pathToUtf8(s.pioneer),
+                                                        infrastructure::ReadFor::Writing);
+    assert(state.error.empty() && state.hasEngineLibrary && state.hasRekordboxLibrary);
+    std::string error;
+    assert(engine::markRekordboxLibraryImported(pathToUtf8(s.library), state.librarySequence, &error) && error.empty());
+    assert(sidecarsOf(s).empty());
+}
+
+struct Catalogs
+{
+    std::string pdb;
+    std::string oneLibrary;
+    std::string engine;
+    bool operator==(const Catalogs &) const = default;
+};
+Catalogs catalogsOf(const ThreeStick &s)
+{
+    return {exportPdbOf(s.pioneer), testing::fileBytes(oneLibraryDb(s)), testing::fileBytes(engineDb(s))};
+}
+
+// A playlist edit of the test's own that writes OneLibrary and Engine as the
+// real ones do, through the save's shared writer and session, and then fails.
+class WritesThenFails : public PendingChange
+{
+public:
+    explicit WritesThenFails(const ThreeStick &s) : m_pioneer(pathToUtf8(s.pioneer)), m_library(pathToUtf8(s.library)) {}
+    QString id() const override { return QStringLiteral("test:writes-then-fails"); }
+    QString description() const override { return QStringLiteral("Writes both databases, then fails"); }
+    QString unit() const override { return QStringLiteral("edits"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("onelibrary"), QStringLiteral("engine")}; }
+    QString playlistEdited() const override { return QStringLiteral("Ghost"); }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        return {{infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(m_pioneer), "test-fails"},
+                {pathToUtf8(pathFromUtf8(m_library) / "Database2" / "m.db"), "test-fails"}};
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(m_pioneer), "test-fails");
+        sharedOneLibraryWriter(ctx, m_pioneer).createPlaylist("", "Ghost", false);
+        FormatWriteSession &engine = sharedFormatWriteSession(ctx, "engine", m_library, 1, "test-fails");
+        infrastructure::engine::createEnginePlaylist(engine.writeRoot(), std::string("Ghost"));
+        engine.noteItemApplied();
+        return ChangeOutcome::failure(QStringLiteral("failed on purpose after writing"));
+    }
+
+private:
+    std::string m_pioneer;
+    std::string m_library;
+};
+
+// A OneLibrary change that is not a playlist edit, and writes nothing.
+class NotAPlaylistEdit : public PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:not-a-playlist-edit"); }
+    QString description() const override { return QStringLiteral("Not a playlist edit"); }
+    QString unit() const override { return QStringLiteral("edits"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("onelibrary")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+};
+
+bool contains(const std::string &text, const std::string &part)
+{
+    return text.find(part) != std::string::npos;
 }
 
 }  // namespace
@@ -854,6 +980,108 @@ int main(int argc, char **argv)
         assert(infrastructure::WorkCounters::instance().snapshot().pdbWriterCommits == commitsBefore);
         assert(exportPdbOf(s.pioneer) == pdbBefore);
         std::cout << "case 2f (after a save that went back, landing the held rows does nothing) OK\n";
+    }
+
+    const std::string oneLibraryCopy = "onelibrary update(s) to a local scratch copy first";
+    const std::string engineCopy = "engine update(s) to a local scratch copy first";
+
+    // 3a/3b. A save of playlist edits alone, and Undo Last Save after it.
+    if (wanted("3a") || wanted("3b")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_scratch");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        const SaveLoopResult saved = save(
+            {std::make_shared<CreatePlaylistChange>(p, e, "Fresh", All),
+             std::make_shared<AddToPlaylistChange>(p, e, "Fresh", s.file(A02), QStringLiteral("a02"), All),
+             std::make_shared<AddToPlaylistChange>(p, e, "Fresh", s.file(A04), QStringLiteral("a04"), All),
+             std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
+             std::make_shared<MoveInPlaylistChange>(p, e, "Q1", s.file(A05), QStringLiteral("a05"), 0, All),
+             std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All)},
+            p, e);
+        requireSaved(saved);
+        const std::string log = logOf(s.root);
+        assert(contains(log, oneLibraryCopy) && contains(log, "committed the onelibrary scratch copy (")
+               && "exportLibrary.db built on a copy and put on the stick whole");
+        assert(contains(log, engineCopy) && contains(log, "committed the engine scratch copy (")
+               && "m.db built on a copy and put on the stick whole");
+        for (const auto &f : sidecarsOf(s)) {
+            std::cerr << "left beside: " << f << "\n";
+        }
+        assert(sidecarsOf(s).empty() && "no -wal, -shm or -journal on the stick");
+        assert(playlistInThree(s, "Fresh") == (InThree{{"a02.mp3", "a04.mp3"}, {"a02.mp3", "a04.mp3"}, {"a02.mp3", "a04.mp3"}}));
+        const std::vector<std::string> q1{"a05.mp3", "a01.mp3", "a02.mp3", "a04.mp3", "a10.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}) && "Q1 alike in all three");
+        assert(playlistInThree(s, "F1/F1A") == (InThree{{"b01.mp3", "c01.mp3"}, {"b01.mp3", "c01.mp3"}, {"b01.mp3", "c01.mp3"}}));
+        std::cout << "case 3a (a save of playlist edits alone: both databases built on a copy and put on the stick "
+                     "whole, the playlists alike in all three, nothing left beside them) OK\n";
+
+        requireSaved(testing::undoSave(saved, p, e));
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && "export.pdb the bytes it was");
+        assert(after.oneLibrary == before.oneLibrary && "exportLibrary.db the bytes it was");
+        assert(after.engine == before.engine && "m.db the bytes it was");
+        assert(sidecarsOf(s).empty());
+        std::cout << "case 3b (Undo Last Save after it: all three catalogs the bytes they were) OK\n";
+    }
+
+    // 3c. A change that wrote both copies and then fails.
+    if (wanted("3c")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_scratch_fails");
+        foldOneLibrary(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        const SaveLoopResult failed = save({std::make_shared<CreatePlaylistChange>(p, e, "Fresh", All),
+                                            std::make_shared<AddToPlaylistChange>(p, e, "Fresh", s.file(A02), QStringLiteral("a02"), All),
+                                            std::make_shared<WritesThenFails>(s)},
+                                           p, e);
+        assert(!failed.error.isEmpty() && failed.rolledBack && failed.failedId == QStringLiteral("test:writes-then-fails"));
+        assert(failed.appliedIds.isEmpty());
+        const std::string log = logOf(s.root);
+        assert(contains(log, oneLibraryCopy) && contains(log, engineCopy) && "the copies were taken");
+        assert(!contains(log, "committed the onelibrary scratch copy") && !contains(log, "committed the engine scratch copy"));
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && after.oneLibrary == before.oneLibrary && after.engine == before.engine
+               && "the three catalogs the bytes they were");
+        assert(sidecarsOf(s).empty());
+        assert(playlistInThree(s, "Fresh") == (InThree{{"<none>"}, {"<none>"}, {"<none>"}}));
+        assert(playlistInThree(s, "Ghost") == (InThree{{"<none>"}, {"<none>"}, {"<none>"}}));
+        std::cout << "case 3c (a change that wrote both copies and then fails: the save back whole, the catalogs the "
+                     "bytes they were) OK\n";
+    }
+
+    // 3d. One add takes the copies; a save with a OneLibrary change that is
+    //     not a playlist edit writes exportLibrary.db in place.
+    if (wanted("3d")) {
+        {
+            const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_scratch_one");
+            foldOneLibrary(s);
+            requireSaved(save({std::make_shared<AddToPlaylistChange>(s.pioneerQ(), s.libraryQ(), "Q1", s.file(A10),
+                                                                     QStringLiteral("a10"), All)},
+                              s.pioneerQ(), s.libraryQ()));
+            const std::string log = logOf(s.root);
+            assert(contains(log, oneLibraryCopy) && contains(log, engineCopy) && "one add takes both copies");
+            assert(sidecarsOf(s).empty());
+            const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+            assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+        }
+        {
+            const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_scratch_mixed");
+            foldOneLibrary(s);
+            requireSaved(save({std::make_shared<AddToPlaylistChange>(s.pioneerQ(), s.libraryQ(), "Q1", s.file(A10),
+                                                                     QStringLiteral("a10"), All),
+                               std::make_shared<NotAPlaylistEdit>()},
+                              s.pioneerQ(), s.libraryQ()));
+            const std::string log = logOf(s.root);
+            assert(!contains(log, oneLibraryCopy) && "not playlist edits alone: OneLibrary written in place");
+            assert(contains(log, engineCopy) && "Engine's changes are still playlist edits alone");
+            const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+            assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+        }
+        std::cout << "case 3d (one add takes the copies; a save with another OneLibrary change writes it in place) OK\n";
     }
 
     std::cout << "held_playlist_saves_test: all cases passed\n";

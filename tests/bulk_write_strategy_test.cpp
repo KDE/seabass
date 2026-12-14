@@ -66,6 +66,27 @@ int main()
         std::cout << "case 5 (unknown throughput -> conservative fallback still decides) OK\n";
     }
 
+    // anyItemCount (a save of playlist edits alone) drops the floor but not
+    // the estimate: one item on a small file takes the copy, one item on a
+    // file too large to copy twice in its time does not, and zero items
+    // never does.
+    {
+        BulkWriteStrategyInputs inputs;
+        inputs.anyItemCount = true;
+        inputs.itemCount = 1;
+        inputs.existingFileBytes = 150 * 1024;
+        assert(shouldUseWholeFileReplace(inputs));
+        inputs.existingFileBytes = 20ull * 1024 * 1024;
+        assert(!shouldUseWholeFileReplace(inputs));
+        inputs.existingFileBytes = 150 * 1024;
+        inputs.itemCount = 0;
+        assert(!shouldUseWholeFileReplace(inputs));
+        inputs.itemCount = 1;
+        inputs.anyItemCount = false;
+        assert(!shouldUseWholeFileReplace(inputs));
+        std::cout << "case 5b (any item count: the estimate alone decides, never for zero) OK\n";
+    }
+
     // Room for two copies on both sides, the scratch side counted by the
     // memory when it is in memory (#228). Not measured is no room.
     {

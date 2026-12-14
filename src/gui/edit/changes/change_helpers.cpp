@@ -513,14 +513,47 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
     // prevent, on somebody else's machine.
     const std::string key = oneLibraryWriterKey(pioneerRoot);
     // The checkpoint hangs off creation, not off FormatWriteSession: this
-    // format never gets a scratch copy (hint = 0, see below), so that
-    // session's commit() returns before it could do anything, and it
-    // holds no reference to this writer. make() runs once per key per
+    // format gets a scratch copy only in a save of playlist edits alone
+    // (see below), otherwise that session's commit() returns before it
+    // could do anything, and it holds no reference to this writer either
+    // way. make() runs once per key per
     // save, so the hook is registered once however many features mirror.
     bool created = false;
+    // A save of playlist edits alone writes a scratch copy of the database
+    // when that is cheaper (sharedFormatWriteSession()), and the writer is
+    // pointed at it -- still under the live key, so every change of the
+    // save finds the same one. Only for a caller that names the live
+    // database: one that passes realStickRoot has pointed it somewhere
+    // already.
+    FormatWriteSession *scratch = nullptr;
+    if (!realStickRoot && ctx.playlistEditsOnly("onelibrary")) {
+        FormatWriteSession &session =
+            sharedFormatWriteSession(ctx, "onelibrary", pioneerRoot, ctx.changesWriting("onelibrary"), "playlist");
+        if (session.usesScratch()) {
+            scratch = &session;
+            // Counted per change that asks, so a cancelled save still
+            // commits what the changes that landed wrote; one that is
+            // rolled back takes its count back with it.
+            session.noteItemApplied();
+        }
+    }
+    const std::string writtenDb = scratch ? infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(scratch->writeRoot())
+                                          : infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot);
+    // On the copy, the stick the analysis files are on is still the real
+    // one: the parent of the PIONEER folder.
+    std::string writerRoot = pioneerRoot;
+    std::optional<std::string> writerStickRoot = realStickRoot;
+    if (scratch) {
+        fs::path pioneer = pathFromUtf8(pioneerRoot).lexically_normal();
+        if (!pioneer.has_filename()) {
+            pioneer = pioneer.parent_path();
+        }
+        writerRoot = scratch->writeRoot();
+        writerStickRoot = pathToUtf8(pioneer.parent_path());
+    }
     auto &writer = ctx.shared<infrastructure::onelibrary::OneLibraryCueWriter>(key, [&]() {
         created = true;
-        return std::make_unique<infrastructure::onelibrary::OneLibraryCueWriter>(pioneerRoot, realStickRoot);
+        return std::make_unique<infrastructure::onelibrary::OneLibraryCueWriter>(writerRoot, writerStickRoot);
     });
     if (created) {
         // Its cue writes land in the stick's analysis files as well as in
@@ -540,7 +573,7 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
         // So a rolled-back save folds THIS database, whatever the change
         // that failed happened to touch.
         ctx.noteWalDatabase(
-            infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot),
+            writtenDb,
             [](const std::string &db) { return infrastructure::onelibrary::OneLibraryCueWriter::foldLogOf(db); },
             [&ctx, key]() {
                 auto *live = ctx.sharedIfPresent<infrastructure::onelibrary::OneLibraryCueWriter>(key);
@@ -714,13 +747,24 @@ FormatWriteSession &sharedFormatWriteSession(SaveContext &ctx, const std::string
     // session's writeRoot(), so a scratch copy is safe for all of them.
     // Not export.pdb: changes writing rekordbox include every cue write,
     // which lands in the analysis files and never in export.pdb.
-    const int hint = format == "onelibrary" ? 0
-                   : format == "engine"     ? std::max(itemCountHint, ctx.changesWriting("engine"))
-                                            : itemCountHint;
+    //
+    // Except in a save made of playlist edits alone. Those reach
+    // exportLibrary.db only through sharedOneLibraryWriter(), which points
+    // its writer at this session's writeRoot() and folds the copy's log
+    // before the commit (FormatWriteSession::commit() refuses a copy that
+    // is not one file, and takes none while the stick's database has a
+    // log). The same flag lets Engine take its copy for any number of
+    // them: every playlist edit is its own commit on the stick otherwise.
+    const bool playlistsOnly = ctx.playlistEditsOnly(format);
+    const int hint = format == "onelibrary"
+        ? (playlistsOnly ? std::max(itemCountHint, ctx.changesWriting("onelibrary")) : 0)
+        : format == "engine" ? std::max(itemCountHint, ctx.changesWriting("engine"))
+                             : itemCountHint;
+    const bool anyItemCount = playlistsOnly && (format == "onelibrary" || format == "engine");
     // For the whole save: a failed change is rolled back, and the session
     // still has to commit what the changes before it wrote.
     return ctx.sharedForWholeSave<FormatWriteSession>(key, [&]() {
-        return std::make_unique<FormatWriteSession>(format, catalogPath, hint, label, ctx);
+        return std::make_unique<FormatWriteSession>(format, catalogPath, hint, label, ctx, anyItemCount);
     });
 }
 
