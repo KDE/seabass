@@ -22,6 +22,7 @@
 #endif
 
 #include "application/use_cases/scan_library.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 
@@ -62,6 +63,29 @@ public:
 
 private:
     seabass::application::CancellationToken m_token;
+};
+
+// Presses Cancel at the first tick of the copy onto the target: files
+// of the new library are on the target by then.
+class CancelInTheCopy : public seabass::application::ProgressReporter
+{
+public:
+    explicit CancelInTheCopy(seabass::application::CancellationToken token) : m_token(std::move(token)) {}
+    void start(const std::string &label, size_t) override { m_inCopy = label == "Copying to stick"; }
+    void tick(size_t) override
+    {
+        if (m_inCopy) {
+            m_token.cancel();
+            pressed = true;
+        }
+    }
+    void finish() override { m_inCopy = false; }
+    void warn(const std::string &) override {}
+    bool pressed = false;
+
+private:
+    seabass::application::CancellationToken m_token;
+    bool m_inCopy = false;
 };
 
 // What the copy onto the target reports: its count, its ticks and the
@@ -1105,6 +1129,129 @@ int main()
         std::cout << "case (a failed write onto the stick keeps its reason and leaves no partial file) OK\n";
     }
 #endif
+
+    // Nothing of a copy that did not finish stays on the target: not a
+    // file, not a folder it made.
+    const auto nothingLeft = [](const fs::path &target) {
+        return !fs::exists(fs::symlink_status(target)) || fs::is_empty(target);
+    };
+    using seabass::infrastructure::FilesystemFlush;
+    using seabass::infrastructure::setFilesystemFlushForTests;
+
+    // The flush after the last file fails: the files are all written,
+    // and still none of them stays, so a retry finds nothing in its way
+    // and the words do not send the user off to remove files by hand.
+    {
+        const fs::path target = root / "last flush fails" / "Engine Library";
+        const std::vector<Track> tracks = {makeTrack("l1", "Last flush", "Artist", pathToUtf8(root / "song1.mp3"))};
+        int flushes = 0;
+        bool databaseWasThere = false;
+        const auto result = EngineLibraryCreator::create(
+            pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {}, seabass::application::NullProgressReporter::instance(),
+            seabass::application::CancellationToken::none(), std::nullopt, {},
+            [&](const std::string &, const auto &) {
+                setFilesystemFlushForTests([&](const std::string &, std::error_code &error) {
+                    ++flushes;
+                    databaseWasThere = fs::exists(target / "Database2" / "m.db");
+                    error = std::make_error_code(std::errc::io_error);
+                    return FilesystemFlush::Failed;
+                });
+            });
+        setFilesystemFlushForTests({});
+        const std::string &said = result.errorMessage;
+        assert(flushes == 1 && "the copy stops at the flush that failed");
+        assert(databaseWasThere && "it was the flush after the last file");
+        assert(said.find("making sure it had reached the stick failed") != std::string::npos && said.c_str());
+        assert(said.find(std::generic_category().message(EIO)) != std::string::npos && "the reason is kept");
+        assert(said.find("try again") != std::string::npos && "and what to do next");
+        assert(said.find("could not be removed") == std::string::npos && said.c_str());
+        assert(nothingLeft(target) && "a failed last flush leaves nothing on the target");
+        std::cout << "case (a failed last flush takes back the whole copy) OK\n";
+    }
+
+    // A flush part way through fails: the copy stops there, sends
+    // nothing more, and takes back what it had written.
+    {
+        const fs::path target = root / "flush fails part way" / "Engine Library";
+        const std::vector<Track> tracks = {makeTrack("m1", "Part way", "Artist", pathToUtf8(root / "song1.mp3"))};
+        int flushes = 0;
+        bool databaseWasThere = false;
+        const auto result = EngineLibraryCreator::create(
+            pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {}, seabass::application::NullProgressReporter::instance(),
+            seabass::application::CancellationToken::none(), std::nullopt, {},
+            [&](const std::string &scratch, const auto &) {
+                {
+                    // More than one flush window, and copied before any database.
+                    std::ofstream filler(seabass::pathFromUtf8(scratch) / "filler.bin", std::ios::binary);
+                    const std::string mebibyte(1 << 20, 'x');
+                    for (int i = 0; i < 17; ++i) {
+                        filler << mebibyte;
+                    }
+                }
+                setFilesystemFlushForTests([&](const std::string &, std::error_code &error) {
+                    ++flushes;
+                    databaseWasThere = fs::exists(target / "Database2" / "m.db");
+                    error = std::make_error_code(std::errc::io_error);
+                    return FilesystemFlush::Failed;
+                });
+            });
+        setFilesystemFlushForTests({});
+        const std::string &said = result.errorMessage;
+        assert(flushes == 1 && "nothing is flushed again after a flush failed");
+        assert(!databaseWasThere && "it was a flush part way, before the database went over");
+        assert(said.find("making sure it had reached the stick failed") != std::string::npos && said.c_str());
+        assert(nothingLeft(target) && "a failed flush part way leaves nothing on the target");
+        std::cout << "case (a failed flush part way stops the copy and takes it back) OK\n";
+    }
+
+    // Two files in the way, both late in the order of the copy: both are
+    // named in one refusal, and nothing was written or made before it,
+    // not the file that sorts first and not a folder.
+    {
+        const fs::path target = root / "two in the way" / "Engine Library";
+        fs::create_directories(target);
+        std::ofstream(target / "yy-also.bin", std::ios::binary) << "mine";
+        std::ofstream(target / "zz-last.bin", std::ios::binary) << "mine too";
+        const std::vector<Track> tracks = {makeTrack("t1", "Two", "Artist", pathToUtf8(root / "song1.mp3"))};
+        const auto result = EngineLibraryCreator::create(
+            pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {}, seabass::application::NullProgressReporter::instance(),
+            seabass::application::CancellationToken::none(), std::nullopt, {},
+            [](const std::string &scratch, const auto &) {
+                for (const char *name : {"aa-first.bin", "yy-also.bin", "zz-last.bin"}) {
+                    std::ofstream(seabass::pathFromUtf8(scratch) / name, std::ios::binary) << "new";
+                }
+            });
+        const std::string &said = result.errorMessage;
+        assert(said.find("yy-also.bin") != std::string::npos && said.find("zz-last.bin") != std::string::npos
+               && said.c_str());
+        assert(said.find("remove them") != std::string::npos && said.find("try again") != std::string::npos
+               && "the refusal says what to do next");
+        std::set<std::string> there;
+        for (const auto &entry : fs::directory_iterator(target)) {
+            there.insert(pathToUtf8(entry.path().filename()));
+        }
+        assert((there == std::set<std::string>{"yy-also.bin", "zz-last.bin"})
+               && "nothing was written or made before the refusal");
+        std::string kept;
+        std::getline(std::ifstream(target / "yy-also.bin", std::ios::binary) >> std::ws, kept);
+        assert(kept == "mine" && "and what was there is as it was");
+        std::cout << "case (every file in the way is named at once, before anything is written) OK\n";
+    }
+
+    // Cancel while the copy is under way stops it, and the copy takes
+    // back what it had put on the target.
+    {
+        const fs::path target = root / "cancelled in the copy" / "Engine Library";
+        const std::vector<Track> tracks = {makeTrack("c1", "Stopped", "Artist", pathToUtf8(root / "song1.mp3"))};
+        seabass::application::CancellationToken token;
+        CancelInTheCopy reporter(token);
+        const auto result = EngineLibraryCreator::create(pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {},
+                                                         reporter, token);
+        assert(reporter.pressed && "the copy was under way");
+        assert(result.cancelled && result.errorMessage.c_str());
+        assert(nothingLeft(target) && "a cancelled copy leaves nothing on the target");
+        std::cout << "case (cancel during the copy: taken back, nothing on the target) OK\n";
+    }
 
     fs::remove_all(root);
     std::cout << "All libdjinterop_engine_library_creator tests passed.\n";

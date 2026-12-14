@@ -965,28 +965,38 @@ std::string systemSaid(int error)
     throw std::runtime_error(message);
 }
 
-// Seabass writes over nothing that is already on the stick.
-void refuseIfAlreadyThere(const fs::path &to)
+// What is found where the copy wants to put something. Looking never
+// throws: a place that cannot be looked at gets its own words.
+fs::file_type foundAt(const fs::path &place, bool followLinks)
 {
-    if (fs::exists(fs::symlink_status(to))) {
-        throw std::runtime_error(
-            "Could not copy the new library onto the stick: " + pathToUtf8(to)
-            + " is already there, and Seabass does not write over it. It may be left from an earlier try: "
-              "remove it, or pick a stick without it, then try again.");
+    std::error_code error;
+    const fs::file_status found = followLinks ? fs::status(place, error) : fs::symlink_status(place, error);
+    if (found.type() == fs::file_type::none || found.type() == fs::file_type::unknown) {
+        throw std::runtime_error("Could not copy the new library onto the stick: " + pathToUtf8(place)
+                                 + " could not be looked at" + (error ? " (" + error.message() + ")" : std::string())
+                                 + ". The stick may have been unplugged. Plug it in again, then try again.");
     }
+    return found.type();
 }
 
+// The copy is all or nothing. Before the first byte goes over, every
+// place it will write to is looked at, and anything already there
+// refuses the whole copy: Seabass writes over nothing on the stick.
+// After that, whatever stops it (a failed write, a failed flush, Cancel),
+// each file and each folder this run made is removed again, and only
+// those, so the stick is as it was and nothing is in the way of a retry.
+// A folder is only removed while it is empty.
 void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destination,
-                             application::ProgressReporter &reporter)
+                             application::ProgressReporter &reporter, const application::CancellationToken &cancel)
 {
+    std::vector<fs::path> folders;
     std::vector<fs::path> files;
     std::vector<fs::path> databases;
     std::uintmax_t total = 0;
-    fs::create_directories(destination);
     for (auto it = fs::recursive_directory_iterator(scratch); it != fs::recursive_directory_iterator(); ++it) {
         const fs::path relative = fs::relative(it->path(), scratch);
         if (it->is_directory()) {
-            fs::create_directories(destination / relative);
+            folders.push_back(relative);
             continue;
         }
         const fs::path extension = it->path().extension();
@@ -994,13 +1004,55 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
             .push_back(relative);
         total += it->file_size();
     }
-    // The same order every time, whatever order the folder is read in.
+    // The same order every time, whatever order the folder is read in. A
+    // folder sorts before what is in it.
+    std::sort(folders.begin(), folders.end());
     std::sort(files.begin(), files.end());
     std::sort(databases.begin(), databases.end());
     files.insert(files.end(), databases.begin(), databases.end());
-    // All of them looked at before the first byte goes over.
+
+    // Nothing is made or written until all of it has been looked at.
+    std::vector<fs::path> inTheWay;
+    std::vector<fs::path> foldersToMake;  // above and including the target, deepest first
+    for (fs::path place = destination; !place.empty(); place = place.parent_path()) {
+        const fs::file_type found = foundAt(place, true);
+        if (found != fs::file_type::not_found) {
+            if (found != fs::file_type::directory) {
+                inTheWay.push_back(place);
+            }
+            break;
+        }
+        foldersToMake.push_back(place);
+        if (place == place.parent_path()) {
+            break;
+        }
+    }
+    for (const fs::path &relative : folders) {
+        const fs::file_type found = foundAt(destination / relative, false);
+        if (found != fs::file_type::not_found && found != fs::file_type::directory) {
+            inTheWay.push_back(destination / relative);
+        }
+    }
     for (const fs::path &relative : files) {
-        refuseIfAlreadyThere(destination / relative);
+        if (foundAt(destination / relative, false) != fs::file_type::not_found) {
+            inTheWay.push_back(destination / relative);
+        }
+    }
+    if (inTheWay.size() == 1) {
+        throw std::runtime_error(
+            "Could not copy the new library onto the stick: " + pathToUtf8(inTheWay.front())
+            + " is already there, and Seabass does not write over it. It may be left from an earlier try: "
+              "remove it, or pick a stick without it, then try again.");
+    }
+    if (!inTheWay.empty()) {
+        std::string names;
+        for (const fs::path &place : inTheWay) {
+            names += (names.empty() ? "" : ", ") + pathToUtf8(place);
+        }
+        throw std::runtime_error(
+            "Could not copy the new library onto the stick: these are already there, and Seabass does not write "
+            "over them: " + names + ". They may be left from an earlier try: remove them, or pick a stick without "
+            "them, then try again.");
     }
 
     reporter.start("Copying to stick", total);
@@ -1009,43 +1061,75 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
     std::uintmax_t copied = 0;
     std::uintmax_t flushedAt = 0;
     std::uintmax_t ticked = 0;
-    // The last flush is what says all of it reached the stick, so it
-    // failing fails the copy. A periodic one that failed is remembered
-    // and fails the copy at the end as well: the system reports a lost
-    // write once, and the last flush may no longer hear of it. Where no
-    // flush is offered (Windows) neither is an error.
-    std::error_code flushFailure;
-    const auto flush = [&](bool last) {
+    // A flush that fails stops the copy there and then: the system
+    // reports a lost write once, so a later flush may say all is well,
+    // and nothing more is sent after a write is known to be lost. Where
+    // no flush is offered (Windows) neither is an error.
+    const auto flush = [&] {
         flushedAt = copied;
         std::error_code error;
         const FilesystemFlush flushed = flushFilesystemOfChecked(target, error);
-        if (flushed == FilesystemFlush::Failed && !flushFailure) {
-            flushFailure = error ? error : std::make_error_code(std::errc::io_error);
+        if (flushed == FilesystemFlush::Failed) {
+            throw std::runtime_error(
+                "Could not copy the new library onto the stick: making sure it had reached the stick failed"
+                + (error ? " (" + error.message() + ")" : std::string())
+                + ". The stick may have been unplugged. Plug it in again, then try again.");
         }
-        if (flushed == FilesystemFlush::Done && !flushFailure) {
+        if (flushed == FilesystemFlush::Done) {
             const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
             if (seconds > 0.0 && copied > 0) {
                 reporter.throughput(static_cast<double>(copied) / seconds);
             }
         }
-        if (last && flushFailure) {
-            throw std::runtime_error(
-                "The new library was copied, but some of it may not have reached the stick: making sure of it "
-                "failed (" + flushFailure.message() + "). The stick may have been unplugged. Plug it in again and "
-                "check that the player reads the library; if it does not, remove the new library's files from "
-                + target + " and create it again.");
-        }
     };
-    std::vector<char> chunk(CopyChunk);
-    // Whatever goes wrong before the last file is closed, every file this
-    // call made goes again, and only those: a cut off m.db is not left
-    // for the player, and nothing is in the way of a retry. A file is
-    // refused before it is opened, so nothing that was there is in `made`.
+    std::vector<fs::path> madeFolders;
     std::vector<fs::path> made;
+    // Removes what this run made, and answers the files that would not
+    // go. The streams are closed by then: they live inside the loop.
+    const auto takeBack = [&]() -> std::string {
+        std::string left;
+        for (const fs::path &file : made) {
+            std::error_code failed;
+            fs::remove(file, failed);
+            if (failed) {
+                left += (left.empty() ? "" : ", ") + pathToUtf8(file);
+            }
+            if (const std::string written = pathToUtf8(file); isEngineDbPath(written)) {
+                try {
+                    noteAnalysisFileWritten(written);
+                } catch (...) {
+                }
+            }
+        }
+        for (auto folder = madeFolders.rbegin(); folder != madeFolders.rend(); ++folder) {
+            std::error_code ignored;
+            fs::remove(*folder, ignored);  // not recursive: only while it is empty
+        }
+        return left;
+    };
+    std::vector<std::string> databasesWritten;
+    std::vector<char> chunk(CopyChunk);
     try {
+        for (auto folder = foldersToMake.rbegin(); folder != foldersToMake.rend(); ++folder) {
+            if (fs::create_directory(*folder)) {
+                madeFolders.push_back(*folder);
+            }
+        }
+        for (const fs::path &relative : folders) {
+            if (fs::create_directory(destination / relative)) {
+                madeFolders.push_back(destination / relative);
+            }
+        }
         for (const fs::path &relative : files) {
             const fs::path to = destination / relative;
-            refuseIfAlreadyThere(to);
+            // Once more, right before it is opened: nothing that was
+            // there gets into `made`.
+            if (foundAt(to, false) != fs::file_type::not_found) {
+                throw std::runtime_error(
+                    "Could not copy the new library onto the stick: " + pathToUtf8(to)
+                    + " is already there, and Seabass does not write over it. Remove it, or pick a stick without "
+                      "it, then try again.");
+            }
             errno = 0;
             std::ifstream in(scratch / relative, std::ios::binary);
             if (!in) {
@@ -1061,6 +1145,9 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
             }
             made.push_back(to);
             for (;;) {
+                if (cancel.cancelled()) {
+                    throw application::OperationCancelled();
+                }
                 errno = 0;
                 in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
                 if (in.bad()) {
@@ -1082,7 +1169,7 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
                     if (!out.flush()) {
                         throwCopyFailed(to, errno);
                     }
-                    flush(false);
+                    flush();
                 }
                 // Its count only once the last flush is done.
                 if (const std::uintmax_t at = std::min(copied, total - 1); at > ticked) {
@@ -1095,19 +1182,32 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
             if (!out) {
                 throwCopyFailed(to, errno);
             }
-            if (const std::string written = pathToUtf8(to); isEngineDbPath(written)) {
-                noteAnalysisFileWritten(written);
+            if (std::string written = pathToUtf8(to); isEngineDbPath(written)) {
+                databasesWritten.push_back(std::move(written));
             }
         }
-    } catch (...) {
-        // The streams are closed by now: they live inside the loop.
-        for (const fs::path &file : made) {
-            std::error_code ignored;
-            fs::remove(file, ignored);
+        flush();
+    } catch (const application::OperationCancelled &) {
+        const std::string left = takeBack();
+        if (left.empty()) {
+            throw;
         }
+        throw std::runtime_error("The copy onto the stick was stopped, but these files of the new library could not "
+                                 "be removed again: " + left + ". Remove them before you create the library again.");
+    } catch (const std::exception &e) {
+        const std::string left = takeBack();
+        if (left.empty()) {
+            throw;
+        }
+        throw std::runtime_error(std::string(e.what()) + " These files of the new library could not be removed "
+                                 "again: " + left + ". Remove them before you try again.");
+    } catch (...) {
+        takeBack();
         throw;
     }
-    flush(true);
+    for (const std::string &written : databasesWritten) {
+        noteAnalysisFileWritten(written);
+    }
     reporter.tick(total);
 }
 
@@ -1443,11 +1543,12 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
         // One pass of large sequential writes onto the real target, instead
         // of the many small fsync'd writes the per-track loop above would
         // otherwise have done directly against it.
-        copyLibraryDatabaseLast(scratchDir, pathFromUtf8(directory), reporter);
+        copyLibraryDatabaseLast(scratchDir, pathFromUtf8(directory), reporter, cancel);
         reporter.finish();
     } catch (const application::OperationCancelled &) {
-        // From beforeCopy: before the copy, so the stick is untouched and
-        // the scratch copy dies with scratchGuard.
+        // From beforeCopy, or from the copy itself, which has taken back
+        // what it made: the stick is as it was, and the scratch copy dies
+        // with scratchGuard.
         result.cancelled = true;
         reporter.finish();
     } catch (const std::exception &e) {

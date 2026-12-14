@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <functional>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -109,6 +110,11 @@ bool flushFilesystemOf(const std::string &path);
 // what the system said.
 enum class FilesystemFlush { Done, Unsupported, Failed };
 FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error);
+
+// For tests only: stands in for the system's flush, answering as
+// flushFilesystemOfChecked() does. {} puts the real one back.
+using FilesystemFlushForTests = std::function<FilesystemFlush(const std::string &path, std::error_code &error)>;
+void setFilesystemFlushForTests(FilesystemFlushForTests flush);
 
 // Whether `path` names one of rekordbox's analysis files: a name ending in
 // .DAT, .EXT or .2EX, in any case. Where they sit is not asked: a false

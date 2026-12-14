@@ -372,9 +372,26 @@ bool flushFilesystemOf(const std::string &path)
     return flushFilesystemOfChecked(path, error) == FilesystemFlush::Done;
 }
 
+namespace
+{
+FilesystemFlushForTests &filesystemFlushForTests()
+{
+    static FilesystemFlushForTests flush;
+    return flush;
+}
+}  // namespace
+
+void setFilesystemFlushForTests(FilesystemFlushForTests flush)
+{
+    filesystemFlushForTests() = std::move(flush);
+}
+
 FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error)
 {
     error.clear();
+    if (const FilesystemFlushForTests &standIn = filesystemFlushForTests(); standIn) {
+        return standIn(path, error);
+    }
 #if defined(_WIN32)
     (void)path;
     return FilesystemFlush::Unsupported;

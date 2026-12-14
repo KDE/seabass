@@ -62,7 +62,8 @@ std::shared_ptr<QtProgressReporter> EngineLibraryCreatorController::makeReporter
     // One announcement for the whole creation (#58): the task folds the
     // scan, the create and the copy onto one bar (application::
     // PhasedProgress), names each stretch as a phase, and the count only
-    // ever goes up. The copy's phase is what cancellable() keys off.
+    // ever goes up. Cancel stays on through the copy as well: a stopped
+    // copy takes back what it had put on the stick.
     connect(reporter.get(), &QtProgressReporter::started, this, [this](const QString &label, int total) {
         setCurrentPhase(label);
         emit cancellableChanged();
@@ -86,7 +87,7 @@ std::shared_ptr<QtProgressReporter> EngineLibraryCreatorController::makeReporter
 
 bool EngineLibraryCreatorController::cancellable() const
 {
-    return m_busy && !m_cancel.cancelled() && m_currentPhase != QStringLiteral("Copying to stick");
+    return m_busy && !m_cancel.cancelled();
 }
 
 void EngineLibraryCreatorController::cancelWrite()
