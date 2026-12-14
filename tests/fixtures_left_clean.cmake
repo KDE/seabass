@@ -58,7 +58,7 @@ if(code EQUAL 1)
     message(FATAL_ERROR
         "A committed file in tests/fixtures was changed. A test wrote a fixture in place, or through a "
         "hard link to it, instead of writing a copy; find which and make it work on a copy, then "
-        "restore the files (git restore tests/fixtures):\n${changed}")
+        "restore the files (git restore --source=HEAD --staged --worktree tests/fixtures):\n${changed}")
 elseif(NOT code EQUAL 0)
     message(FATAL_ERROR "fixtures_left_clean.cmake: git diff of tests/fixtures failed (${code}): ${error}")
 endif()

@@ -199,11 +199,14 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
             }
             MetadataSource source;
             source.stickRoot = pathFromQString(libraryPath).parent_path();
-            source.wholeStick = stickTracks;
+            std::vector<std::int64_t> rowIds;
+            if (analysesOn) {
+                source.wholeStick = stickTracks;
+                rowIds = store.rowIdsFor(stickTracks, source);
+            }
             application::NullProgressReporter quiet;
             const auto count = infrastructure::local::backUpAnalyses(
-                store, stickTracks,
-                analysesOn ? store.rowIdsFor(stickTracks, source) : std::vector<std::int64_t>{}, source.stickRoot,
+                store, stickTracks, rowIds, source.stickRoot,
                 analysisOptions, quiet, cancel);
             if (analysesOn) {
                 result.analysesToKeep = count.tracksToKeep;
