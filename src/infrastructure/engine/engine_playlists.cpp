@@ -1200,6 +1200,15 @@ std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const
     return uniquePlaylist(readPlaylistTree(db), playlistPath);
 }
 
+std::vector<std::int64_t> enginePlaylistIdsByTitles(const std::string &engineLibraryPath, const std::vector<std::string> &titles)
+{
+    if (titles.empty()) {
+        return {};
+    }
+    PlaylistWriter db(engineLibraryPath);
+    return playlistsByTitles(readPlaylistTree(db), titles);
+}
+
 std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::vector<std::string> &titles)
 {
     const std::string spelled = joinPlaylistPath(titles, titles.size());
@@ -1319,7 +1328,8 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
     return createEnginePlaylist(engineLibraryPath, splitPlaylistPath(playlistPath));
 }
 
-std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::vector<std::string> &parts)
+std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::vector<std::string> &parts,
+                                  bool spellingMayRepeat)
 {
     const std::string playlistPath = joinPlaylistPath(parts, parts.size());
     if (parts.empty()) {
@@ -1342,7 +1352,10 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
     size_t firstMissing = parts.size();
     for (size_t i = 0; i < parts.size(); ++i) {
         const std::string prefix = joinPlaylistPath(parts, i + 1);
-        const auto spelled = tree.at(prefix);
+        // A caller that finds every playlist by its titles (#347) may
+        // create beside a different playlist that spells the same: only
+        // the same title in the same folder counts then.
+        const auto spelled = spellingMayRepeat ? std::vector<std::int64_t>{} : tree.at(prefix);
         if (i + 1 == parts.size() && !spelled.empty()) {
             throw std::runtime_error("engine: \"" + playlistPath + "\" already exists");
         }
@@ -1372,6 +1385,9 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
             throw std::runtime_error("engine: creating \"" + playlistPath + "\" would make \"" + prefix
                                      + "\" name two playlists");
         }
+        if (spellingMayRepeat && i + 1 == parts.size() && !ids.empty()) {
+            throw std::runtime_error("engine: \"" + playlistPath + "\" already exists");
+        }
         if (ids.empty()) {
             firstMissing = i;
         } else {
@@ -1395,7 +1411,9 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
     const PlaylistTree after = readPlaylistTree(db);
     for (size_t i = firstMissing; i < parts.size(); ++i) {
         const std::string prefix = joinPlaylistPath(parts, i + 1);
-        const auto ids = after.at(prefix);
+        const auto ids = spellingMayRepeat
+                             ? playlistsByTitles(after, std::vector<std::string>(parts.begin(), parts.begin() + static_cast<std::ptrdiff_t>(i + 1)))
+                             : after.at(prefix);
         if (ids.size() != 1 || ids.front() != created[i - firstMissing]) {
             throw std::runtime_error("engine: \"" + prefix + "\" does not read back as the playlist just created");
         }

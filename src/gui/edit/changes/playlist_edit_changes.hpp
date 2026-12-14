@@ -92,6 +92,45 @@ struct PlaylistWhereabouts
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath = {});
 
+// The same, for the playlist these titles name from the top level down
+// (#347): a title may hold a "/", so "AC/DC" and a folder "AC" holding
+// "DC" are two nodes here, never one path. `several`: two nodes of these
+// titles (one name twice in a folder). `folders`: the node is a folder as
+// its library counts one (Engine: a playlist holding others, also in
+// `holdingOthers`). `spellingShared`: another node of other titles reads
+// as the same joined path there, so a track's membership, which names its
+// playlist by that path, cannot tell the two apart. `withFile` stays empty.
+struct PlaylistTitlesWhereabouts : PlaylistWhereabouts
+{
+    QStringList spellingShared;
+};
+PlaylistTitlesWhereabouts playlistWhereaboutsByTitles(const QString &pioneerRoot, const QString &enginePath,
+                                                      const std::vector<std::string> &titles);
+
+// The nodes of a library's playlist tree (export.pdb's or OneLibrary's
+// playlistTree()) that `titles` name, each level found among the children
+// of the one above by its own title, never by cutting a spelling: none,
+// one, or two of one name in one folder.
+template<typename Node>
+std::vector<Node> playlistNodesByTitles(const std::vector<Node> &tree, const std::vector<std::string> &titles)
+{
+    std::vector<Node> level;
+    std::vector<decltype(Node::id)> parents{0};
+    for (std::size_t i = 0; i < titles.size(); ++i) {
+        level.clear();
+        for (const Node &node : tree) {
+            if (node.name == titles[i] && std::find(parents.begin(), parents.end(), node.parentId) != parents.end()) {
+                level.push_back(node);
+            }
+        }
+        parents.clear();
+        for (const Node &node : level) {
+            parents.push_back(node.id);
+        }
+    }
+    return level;
+}
+
 // Every playlist one library holds, by full path ("Folder/List"), folders
 // left out, read now: catalog is "rekordbox" or "onelibrary" with the
 // PIONEER folder, or "engine" with the Engine Library folder. What the
@@ -116,6 +155,9 @@ struct PlaylistPathsRead
         // it holds no tracks, in Engine it is a playlist with children,
         // which may.
         bool folder = false;
+        // The library's own id of the node: what PlaylistMembership's
+        // playlistId carries for its tracks.
+        std::int64_t id = 0;
     };
     std::vector<Node> nodes;
     std::string error;
@@ -135,6 +177,12 @@ class SaveContext;
 // hold a "/", #327; a stopgap for #324). Without them Engine, too, needs
 // the folder. Returns the libraries it was created in;
 // throws when one cannot be written or holds the path more than once.
+// makeFolders, with titles that spell `playlist`: every library finds
+// the playlist and each folder above it by its titles, never by the
+// spelled path, and makes the folders it lacks, so a playlist exported
+// into a folder the stick lacks gets it in every library, and a title
+// with a "/" ("AC/DC") arrives as that one title, beside a folder "AC"
+// holding "DC" if the stick has one (#347).
 // CreatePlaylistChange and AlignPlaylistChange (a playlist only some
 // libraries have, followed from one that has it) both create through it.
 // export.pdb's rows go into the save's shared buffer (sharedPdbRows()): a
@@ -142,7 +190,8 @@ class SaveContext;
 // (SaveContext::landHeldWrites()).
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                              const std::string &playlist, const QStringList &libraries, int itemCountHint,
-                             const char *label, const std::vector<std::string> &titles = {});
+                             const char *label, const std::vector<std::string> &titles = {},
+                             bool makeFolders = false);
 
 // Creates an empty playlist at the top level, last there, in every
 // library on the stick named, each through its own writer (#62's
@@ -172,6 +221,10 @@ public:
     // Both may stand in one save: a playlist that is there by its turn is
     // not made again.
     void stageForImport() { m_forImport = true; }
+    // Made inside its folders, each one a library lacks made first: the
+    // playlist's titles from the top level down, spelling its path; a
+    // title may hold a "/" (createPlaylistIn's makeFolders).
+    void makeFoldersFrom(std::vector<std::string> titles) { m_folderTitles = std::move(titles); }
 
     static QString idFor(const std::string &playlist);
     // The id the track import's create of `playlist` has (stageForImport).
@@ -199,6 +252,7 @@ private:
     int m_itemCountHint = 1;
     QString m_unitKey;
     bool m_forImport = false;
+    std::vector<std::string> m_folderTitles;
 };
 
 // Deletes a playlist from every library on the stick named, each through
@@ -313,6 +367,11 @@ public:
     // The libraries the stager left out because the node at the path is
     // a folder there: the save's summary says so once the save lands.
     void sayLeftAlone(QStringList folders) { m_leftOutFolders = std::move(folders); }
+    // Finds the playlist in each library by these titles (from the top
+    // level down, spelling the path) rather than by the path: a title may
+    // hold a "/", and another playlist may read as the same path (#347).
+    // Not with a toIndex: placing goes by path.
+    void findByTitles(std::vector<std::string> titles) { m_titles = std::move(titles); }
 
 private:
     QString m_pioneerRoot;
@@ -325,6 +384,7 @@ private:
     QString m_unitKey;
     bool m_forImport = false;
     QStringList m_leftOutFolders;
+    std::vector<std::string> m_titles;
 };
 
 // Takes one file out of a playlist in every library on the stick that has
@@ -413,6 +473,12 @@ std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbR
 // How many of export.pdb's playlists and folders spell `path`: more than
 // one means an edit would have to guess which.
 std::size_t pdbPlaylistCountAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path);
+// The folder a playlist of `titles` (from the top level down) goes into,
+// each folder above it that export.pdb lacks made, last in its level: its
+// id, 0 for the top level. Each folder is found by its parent and its own
+// title (which may hold a "/"). Throws when a node on the way is a
+// playlist, or when a folder holds that title twice.
+std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles);
 
 // Moves a run of files already in a playlist to one place, in the order
 // given, in every library on the stick named: what a batch of imported

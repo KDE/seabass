@@ -21,6 +21,7 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -224,6 +225,60 @@ int main(int argc, char **argv)
     session->unstageAll(QStringList{unrelatedId});
     require(session->pendingCount() == 0, "the unrelated edit is taken back");
     std::cout << "case 3 (an edit staged while a run is in hand: the run stages nothing) OK\n";
+
+    // The export's batch staged, under `name`, and what B's session holds
+    // then.
+    const auto stageUnder = [&](const QString &name) {
+        require(controller.setExistingPlaylist(QStringLiteral("rename"), name),
+                "the answer starts a run: " + controller.errorMessage().toStdString());
+        require(waitUntil([&] { return !controller.busy(); }), "the run lands in time");
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+        require(controller.overview().value(QStringLiteral("staged")).toBool() && session->pendingCount() > 1,
+                "the export is staged, more than one change");
+        std::vector<std::shared_ptr<PendingChange>> held = session->pendingChanges();
+        return held;
+    };
+
+    // 4. The export staged, then an unrelated edit of B: an answer's run
+    //    is refused, and the export's batch is taken out of the session
+    //    too, so a Save elsewhere does not write it with the other edit.
+    {
+        stageUnder(QStringLiteral("Superseded Check Sixth"));
+        auto other = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "Unrelated Check", all, 2);
+        require(session->stageAll(std::vector<std::shared_ptr<PendingChange>>{other}), "an unrelated edit of B is staged");
+        require(!controller.setExistingPlaylist(QStringLiteral("rename"), QStringLiteral("Superseded Check Seventh")),
+                "the answer's run is refused while B has another edit waiting");
+        require(!controller.errorMessage().isEmpty(), "the page is told why");
+        require(session->pendingCount() == 1 && session->pendingChanges().front() == other,
+                "only the unrelated edit is left in B's session: " + std::to_string(session->pendingCount()));
+        require(!controller.overview().value(QStringLiteral("staged")).toBool(), "the overview says nothing is staged");
+        session->unstageAll(QStringList{other->id()});
+        require(session->pendingCount() == 0, "the unrelated edit is taken back");
+    }
+    std::cout << "case 4 (the export staged, then another edit: refused, and the export unstaged) OK\n";
+
+    // 5. The export staged, then a change of the same id put in place of
+    //    one of its own by another page: that change is not the export's,
+    //    so the answer's run is refused, and only the export's own changes
+    //    are taken out, the other page's staying.
+    {
+        const std::string eighth = "Superseded Check Eighth";
+        const auto held = stageUnder(QString::fromStdString(eighth));
+        auto twin = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), eighth,
+                                                           QStringList{QStringLiteral("rekordbox")}, 1);
+        twin->stageForImport();
+        require(std::any_of(held.begin(), held.end(), [&](const auto &change) { return change->id() == twin->id(); }),
+                "the export staged a change of the twin's id");
+        require(session->stageAll(std::vector<std::shared_ptr<PendingChange>>{twin}), "the twin is staged over it");
+        require(session->pendingCount() == static_cast<int>(held.size()), "the twin took the place of the export's");
+        require(!controller.setExistingPlaylist(QStringLiteral("rename"), QStringLiteral("Superseded Check Ninth")),
+                "the answer's run is refused: the twin is not the export's");
+        require(session->pendingCount() == 1 && session->pendingChanges().front() == twin,
+                "the export's own changes are taken out, the twin stays: " + std::to_string(session->pendingCount()));
+        session->unstageAll(QStringList{twin->id()});
+        require(session->pendingCount() == 0, "the twin is taken back");
+    }
+    std::cout << "case 5 (a change of the same id put over the export's: not taken for the export's) OK\n";
 
     std::cout << "playlist_export_controller_test: all cases passed\n";
     return 0;

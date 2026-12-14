@@ -277,7 +277,14 @@ Page {
                         return root.plural(open, "question", "questions") + " below to answer before the export can be saved.";
                     }
                     if (root.overview.staged === true) {
-                        return "Ready: Export Playlist saves it to " + root.targetLabel + ", with a backup first.";
+                        // The playlist on B by its whole path, so a folder
+                        // it goes into is named too.
+                        const target = "“" + (root.overview.targetPlaylist ?? "") + "”";
+                        return root.overview.existingChoice === "add"
+                            ? "Ready: Export Playlist adds the missing tracks to " + target + " on " + root.targetLabel
+                              + ", with a backup first."
+                            : "Ready: Export Playlist saves it to " + root.targetLabel + " as " + target
+                              + ", with a backup first.";
                     }
                     if ((root.overview.note ?? "").length > 0) {
                         return root.overview.note;
@@ -286,7 +293,7 @@ Page {
                 }
             }
 
-            // A playlist of that name on B, or a name B cannot take.
+            // A playlist of that name on B, or one where a folder of it would go.
             ColumnLayout {
                 id: existingSection
                 objectName: "existingSection"
@@ -299,8 +306,7 @@ Page {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: existingSection.nameNeeded
-                        ? "The playlist’s name holds a “/”, which " + root.targetLabel
-                          + " would take for a folder. Give it a new name there."
+                        ? (root.overview.nameNeededWhy ?? "")
                         : root.targetLabel + " has a playlist “" + (root.overview.targetPlaylist ?? "") + "”"
                 }
                 RowLayout {
@@ -318,9 +324,9 @@ Page {
                         objectName: "newNameButton"
                         text: "Make a New Playlist"
                         highlighted: root.overview.existingChoice === "rename"
-                        // One title at the top level: a "/" would make a folder.
-                        enabled: root.idle && newNameField.text.trim().length > 0 && !newNameField.text.includes("/")
-                        onClicked: root.exporter.setExistingPlaylist("rename", newNameField.text)
+                        // One title at the top level; a "/" is part of the name.
+                        enabled: root.idle && newNameField.text.trim().length > 0
+                        onClicked: root.exporter.setExistingPlaylist("rename", newNameField.text.trim())
                     }
                     TextField {
                         id: newNameField
@@ -328,7 +334,8 @@ Page {
                         Layout.preferredWidth: 260
                         placeholderText: "New playlist name"
                         text: (root.overview.newName ?? "").length > 0 ? root.overview.newName
-                            : ((root.overview.playlistName ?? "") + " (" + root.sourceLabel + ")").replace(/\//g, " ")
+                            : existingSection.nameNeeded ? (root.overview.suggestedName ?? "")
+                            : (root.overview.playlistName ?? "") + " (" + root.sourceLabel + ")"
                     }
                     ToolButton {
                         objectName: "existingUndoButton"

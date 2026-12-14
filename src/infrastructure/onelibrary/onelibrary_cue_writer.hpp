@@ -623,6 +623,11 @@ public:
     // the playlist does not exist or no content row lists the file.
     // Return whether anything changed.
     bool addToPlaylist(const std::string &playlistPath, const std::string &filePath);
+    // The same add, to the playlist with this id (playlistTree()), for a
+    // caller that found it by its titles: a title may hold a "/", so a
+    // spelled path can name two nodes (#347). Throws when the id is no
+    // playlist or a folder.
+    bool addToPlaylistById(int64_t playlistId, const std::string &filePath);
     bool removeFromPlaylist(const std::string &playlistPath, const std::string &filePath);
 
     // The playlist tree (#62), as the playlist table holds it: every
@@ -643,6 +648,8 @@ public:
     // A playlist's rows in its order, as (content_id, sequenceNo); throws
     // when there is no such playlist.
     std::vector<std::pair<int64_t, int64_t>> playlistContent(const std::string &playlistPath);
+    // The same, by the playlist's id (none for an id without rows).
+    std::vector<std::pair<int64_t, int64_t>> playlistContentById(int64_t playlistId);
     // playlist_content rows whose playlist does not exist: what deleting a
     // playlist must never leave behind.
     int64_t playlistContentRowsWithoutPlaylist();
@@ -662,6 +669,13 @@ public:
     // Returns the new playlist_id.
     int64_t createPlaylist(const std::string &parentPath, const std::string &name, bool isFolder,
                            std::optional<size_t> position = std::nullopt);
+    // The same in the folder with this id (0: the top level), for a caller
+    // that found it by its titles (#347). The title may hold a "/": it is
+    // a legal character in a name, and the row keeps it as it is. Throws
+    // std::invalid_argument for an empty title, a parent that is no
+    // folder, or a title its level already has.
+    int64_t createPlaylistUnder(int64_t parentId, const std::string &title, bool isFolder,
+                                std::optional<size_t> position = std::nullopt);
     // Deletes the playlist or folder at `path` with everything under it
     // and every playlist_content row of those playlists; the level closes
     // up. Tracks stay: rekordbox also deletes tracks no other playlist
@@ -742,6 +756,11 @@ public:
     static std::optional<std::uint64_t> foldLogOf(const std::string &dbPath);
 
 private:
+    // addToPlaylist's append to the playlist of this id, without asking
+    // what kind of node it is: the path form keeps writing where it always
+    // has, addToPlaylistById refuses a folder first.
+    bool appendToPlaylist(int64_t playlistId, const std::string &filePath);
+
     // The two connections this writer works through, opened on first use
     // and then kept.
     //

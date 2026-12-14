@@ -64,7 +64,17 @@ struct ImportPlaylist
     // which the person never made by name and so may be missing from a
     // library a player or rekordbox left without it.
     bool createWhereMissing = false;
+    // The playlist's titles from the top level down, when it is made
+    // inside folders (#347): they spell `path` (a title may hold a "/"),
+    // the playlist and each folder above it are found by them, never by
+    // cutting `path`, and each folder a library lacks is made with it.
+    // Empty: the playlist is found by `path`, and one made is made at the
+    // top level.
+    std::vector<std::string> titles;
 };
+
+// Whether `titles` (none empty; a title may hold a "/") spell `path`.
+bool importTitlesSpell(const std::vector<std::string> &titles, const std::string &path);
 
 // A file the plan would import that is left out of the save, and why, in
 // words for the person who offered it.

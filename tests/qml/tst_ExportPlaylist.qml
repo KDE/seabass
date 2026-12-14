@@ -260,28 +260,42 @@ TestCase {
         compare(findChild(page, "existingUndoButton").visible, true);
     }
 
-    // A playlist whose name holds a "/" that the other stick would take
-    // for a folder: only a new name is offered, and that name cannot hold
-    // a "/" either.
-    function test_aNameWithASlashAsksForANewName() {
+    // The other stick has a playlist where a folder of it would go: only
+    // a new name is offered. A "/" in that name is part of it, as in any
+    // title, and the name goes over trimmed.
+    function test_aFolderClashAsksForANewName() {
         const made = makeExportPage();
         const page = made.page;
         made.controller.overview = Object.assign({}, made.controller.overview, {
-            playlistName: "Peak/Late", targetPlaylist: "", playlistExists: false, nameNeeded: true});
+            playlistName: "Peak", targetPlaylist: "Sets/Peak", playlistExists: false, nameNeeded: true,
+            nameNeededWhy: "Why the name is needed, as the export says it.",
+            suggestedName: "Peak"});
         tryCompare(findChild(page, "existingSection"), "visible", true);
-        compare(findChild(page, "existingTitle").text,
-                "The playlist’s name holds a “/”, which OTHERSTICK would take for a folder. Give it a new name there.");
+        // The page shows the export's own reason and suggested name.
+        compare(findChild(page, "existingTitle").text, "Why the name is needed, as the export says it.");
         compare(findChild(page, "addMissingButton").visible, false);
         const field = findChild(page, "newNameField");
-        compare(field.text, "Peak Late (TESTSTICK)");
+        compare(field.text, "Peak");
         const button = findChild(page, "newNameButton");
         compare(button.enabled, true);
-        field.text = "Peak/Late";
+        field.text = "   ";
         compare(button.enabled, false);
-        field.text = "Peak Late";
+        field.text = "  Peak/Late  ";
         compare(button.enabled, true);
         mouseClick(button);
         compare(JSON.stringify(made.controller.calls[made.controller.calls.length - 1]),
-                JSON.stringify(["existing", "rename", "Peak Late"]));
+                JSON.stringify(["existing", "rename", "Peak/Late"]));
+    }
+
+    // The Ready line names the playlist on the other stick by its whole
+    // path, so a folder it goes into is named too.
+    function test_readyNamesTheWholeTargetPath() {
+        const made = makeExportPage();
+        const page = made.page;
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistName: "Sets/Peak", targetPlaylist: "Sets/Peak", playlistExists: false,
+            nameNeeded: false, openQuestions: 0, staged: true});
+        tryCompare(findChild(page, "exportState"), "text",
+                   "Ready: Export Playlist saves it to OTHERSTICK as “Sets/Peak”, with a backup first.");
     }
 }

@@ -323,7 +323,12 @@ std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const st
 // a title may hold a "/" and stays one playlist ({"A / B"} is one
 // playlist at the top, never "A " holding " B"). Each level is found by
 // its parent and its own title. A stopgap for #324's playlist path type.
-std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
+// spellingMayRepeat is for a caller that finds every playlist by its
+// titles (#347's export): it skips the refusals that keep the joined
+// spelling unique ("AC/DC" beside a folder "AC" holding "DC" are two
+// playlists then); the same title twice in one folder is still refused.
+std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::vector<std::string> &titles,
+                                  bool spellingMayRepeat = false);
 
 // Renames the playlist at fromPath to toPath: a new title within the same
 // parent, or a move into the existing playlist named by toPath's parent
@@ -458,6 +463,9 @@ bool moveInEnginePlaylist(const std::string &engineLibraryPath, const std::strin
 // rolled back), as the writers do; so does enginePlaylistIdsAtPath below.
 std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
 std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::string &playlistPath);
+// Every playlist these titles name (none, one, or more), never throwing
+// for a count. Needs a write root, as resolveEnginePlaylistId does.
+std::vector<std::int64_t> enginePlaylistIdsByTitles(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
 
 // The ids of every playlist spelling `playlistPath`: none, one, or more.
 std::vector<std::int64_t> enginePlaylistIdsAtPath(const std::string &engineLibraryPath, const std::string &playlistPath);

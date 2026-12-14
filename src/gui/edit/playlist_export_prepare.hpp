@@ -34,7 +34,8 @@ struct PlaylistExportChoices
         // Its missing tracks go to the end of the playlist the other stick
         // has.
         AddMissing,
-        // A new playlist, at the top level, named `newName`.
+        // A new playlist, at the top level, named `newName` (a "/" in it
+    // is part of the name).
         NewName,
     };
     Existing existing = Existing::Ask;
@@ -145,16 +146,22 @@ struct PreparedPlaylistExport
     // The playlist on A, by its titles from the top level down (a
     // stopgap for #324's playlist path type, as PlaylistInfo::titles).
     std::vector<std::string> playlistTitles;
-    // The playlist the tracks go into on B, by its titles: A's when B has
-    // a playlist there, else A's playlist's own title at the top level,
-    // or the new name asked for. targetPlaylist spells them, for the page.
+    // The playlist the tracks go into on B, by its titles: A's, inside
+    // the same folders (each one B lacks made by the save), or the new
+    // name asked for. targetPlaylist spells them, for the page only.
     std::vector<std::string> targetTitles;
     std::string targetPlaylist;
     // B has a playlist by that name: a question, unless answered.
     bool playlistExists = false;
-    // A's playlist's own title holds a "/", which B's libraries would
-    // take for a folder: a question only a new name answers.
+    // A's playlist cannot go to B under its own titles: B has a playlist
+    // where one of its folders would go. A question only a new name
+    // answers; nameNeededWhy says why, in words for the page. A title
+    // holding a "/" goes to B as it is, and asks nothing.
+    // suggestedName is the name offered when a new one is asked for: the
+    // playlist's own title.
     bool nameNeeded = false;
+    std::string nameNeededWhy;
+    std::string suggestedName;
     // Questions still open, in words; staging waits until there are none.
     int openQuestions = 0;
     // The changes of the one save on B, made only when every question is
@@ -210,6 +217,9 @@ struct FoundPlaylist
     std::vector<std::string> titles;
     // The libraries whose playlist of that name has those titles.
     std::set<std::string> holding;
+    // Each holding library's own id of that playlist: what its tracks'
+    // PlaylistMembership::playlistId carries.
+    std::map<std::string, std::int64_t> ids;
     // The ones whose playlist of that name has other titles (a "/" inside
     // one of them): another playlist, left out of the export.
     std::vector<std::string> otherTitles;
@@ -226,13 +236,6 @@ FoundPlaylist findPlaylist(const std::vector<std::pair<std::string, std::vector<
 // the catalog happened to list them in), so two libraries holding the
 // same entries read in the same order.
 void sortEntries(std::vector<std::pair<int, std::string>> &entries);
-
-// The titles A's playlist may take on B, in the order they are tried:
-// its own titles, then its own title alone at the top level, each only
-// where no title holds a "/" (B's libraries take a playlist by its path
-// joined at "/", so such a title would come out as a folder). None: it
-// needs a new name.
-std::vector<std::vector<std::string>> targetTitleChoices(const std::vector<std::string> &titles);
 
 // Whether a missing track is copied without the import asking again
 // about B's songs alike: when A's libraries knew its length (the

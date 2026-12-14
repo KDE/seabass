@@ -661,8 +661,11 @@ public:
     // are matched by path across the libraries) or a parent that is not
     // a folder, PdbPageFull when the
     // rows cannot be placed; nothing changes then. Returns the new id.
+    // titleMayHoldSlash lets a '/' through for a caller that found the
+    // parent by its titles and checks by titles (#347): the format keeps
+    // any character, the refusal only guards path-matching callers.
     uint32_t createPlaylist(uint32_t parentId, const std::string &name, bool isFolder,
-                            std::optional<size_t> position = std::nullopt);
+                            std::optional<size_t> position = std::nullopt, bool titleMayHoldSlash = false);
 
     // Deletes a playlist, or a folder with everything in it: the tree
     // rows of the node and its descendants, every entry of each playlist

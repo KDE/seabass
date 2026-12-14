@@ -27,6 +27,12 @@
 //    and tempo: the matching does not take that file for it, the copy's
 //    plan finds the very bytes on B, and the tempo that differs is asked about as for a track
 //    found the same.
+// 6.-8. A's analysis naming another file, part of B unread, A's libraries
+//    holding other tracks: each said in the overview.
+// 9. A playlist inside a folder, B without the folder: B gains the folder
+//    in every library, the playlist inside it; a playlist of B where the
+//    folder would go asks for a new name.
+// 10. A title holding a "/": a new name is asked for and checked.
 
 #include <QString>
 #include <QStringList>
@@ -40,6 +46,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -54,10 +61,12 @@
 #include "gui/edit/playlist_export_prepare.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 
@@ -875,6 +884,305 @@ int main(int argc, char **argv)
         require(databaseBytes(a) == aBytes, "A is as it was");
     }
     std::cout << "case 8 (A's libraries holding other tracks: warned, the export follows one) OK\n";
+
+    // Whether `titles` is a folder (true), a playlist (false) or nothing
+    // (none) in each library of a stick, in the order rekordbox,
+    // OneLibrary, Engine.
+    const auto nodeKinds = [](const testing::EngineChangeStick &stick, const std::vector<std::string> &titles) {
+        std::vector<std::optional<bool>> kinds;
+        const std::pair<const char *, std::string> libraries[] = {
+            {"rekordbox", pathToUtf8(stick.pioneer)}, {"onelibrary", pathToUtf8(stick.pioneer)}, {"engine", stick.engineUtf8()}};
+        for (const auto &[format, path] : libraries) {
+            const PlaylistPathsRead read = playlistPathsIn(format, path);
+            require(read.error.empty(), std::string("the playlists of ") + format + " read");
+            std::optional<bool> kind;
+            for (const auto &node : read.nodes) {
+                if (node.titles == titles) {
+                    kind = node.folder;
+                }
+            }
+            kinds.push_back(kind);
+        }
+        return kinds;
+    };
+    const std::vector<std::optional<bool>> nowhere{std::nullopt, std::nullopt, std::nullopt};
+
+    // 9. A playlist inside a folder on A, and B without that folder: the
+    //    export keeps A's titles, and the save makes the folder in every
+    //    library of B, the playlist inside it.
+    {
+        const std::vector<std::string> titles{"Sets", "Peak"};
+        const std::string nested = "Sets/Peak";  // path-ok: a test's own spelling, for the readers' names
+        auto made = std::make_shared<CreatePlaylistChange>(a.pioneerPath(), a.enginePath(), nested, all, 3);
+        made->makeFoldersFrom(titles);
+        std::vector<std::shared_ptr<PendingChange>> changes{made};
+        for (const std::string &place : seedPlaces) {
+            changes.push_back(std::make_shared<AddToPlaylistChange>(a.pioneerPath(), a.enginePath(), nested,
+                                                                    pathToUtf8(a.root / pathFromUtf8(place)), QString(),
+                                                                    rekordboxOnes));
+        }
+        const auto onA = testing::saveChanges(changes, a.pioneerPath(), a.enginePath());
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets Sets/Peak: " + onA.error.toStdString());
+        require(nodeKinds(a, {"Sets"}) == std::vector<std::optional<bool>>{true, true, true}, "A has the folder Sets");
+        require(nodeKinds(b, {"Sets"}) == nowhere, "B has no Sets");
+        const auto bBytes = databaseBytes(b);
+
+        PlaylistExportRequest folded = requestFor(a, b, nested, probe, tags);
+        PreparedPlaylistExport asked = prepare(folded, b);
+        require(asked.refusal.empty(), "the export is not refused: " + asked.refusal);
+        require(!asked.nameNeeded && !asked.playlistExists, "nothing is asked of the name");
+        require(asked.targetTitles == titles && asked.targetPlaylist == nested,
+                "the target is A's path, folder and all: " + asked.targetPlaylist);
+        copyTheUnsure(folded, asked, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(asked.openQuestions == 0 && asked.staged, "the export is staged");
+        const auto savedNested = testing::saveChanges(asked.staging.changes, b.pioneerPath(), b.enginePath());
+        require(savedNested.error.isEmpty() && savedNested.skippedIds.isEmpty(),
+                "the export into a folder saves: " + savedNested.error.toStdString());
+        require(nodeKinds(b, {"Sets"}) == std::vector<std::optional<bool>>{true, true, true},
+                "B has the folder Sets in every library");
+        require(nodeKinds(b, titles) == std::vector<std::optional<bool>>{false, false, false},
+                "B has the playlist Peak inside it in every library");
+        const Libraries after = readBack(b);
+        require(playlistOf(after.rekordbox, nested, b.root) == seedPlaces
+                    && playlistOf(after.oneLibrary, nested, b.root) == seedPlaces
+                    && playlistOf(after.engine, nested, b.root) == seedPlaces,
+                "Peak holds A's tracks in A's order in every library");
+        require(playlistOf(after.engine, "Peak", b.root).empty() && playlistOf(after.rekordbox, "Peak", b.root).empty(),
+                "no playlist Peak at the top level");
+        const auto undone = testing::undoSave(savedNested, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty(), "Undo of the export into a folder runs: " + undone.error.toStdString());
+        require(databaseBytes(b) == bBytes, "Undo takes the folder and the playlist away again");
+
+        // B with a playlist Sets where the folder would go: a new name is
+        // asked for, and nothing is staged until it is given.
+        const auto plain = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "Sets", all, 1)}, b.pioneerPath(),
+            b.enginePath());
+        require(plain.error.isEmpty() && plain.skippedIds.isEmpty(), "B gets a playlist Sets");
+        PlaylistExportRequest blocked = requestFor(a, b, nested, probe, tags);
+        PreparedPlaylistExport held = prepare(blocked, b);
+        require(held.refusal.empty() && held.nameNeeded && !held.staged && held.openQuestions >= 1,
+                "a playlist where the folder would go asks for a new name");
+        require(held.nameNeededWhy.find("\"Sets\"") != std::string::npos, "and says which: " + held.nameNeededWhy);
+        require(held.suggestedName == "Peak", "the name offered is the playlist's own");
+        blocked.choices.existing = PlaylistExportChoices::Existing::AddMissing;
+        held = prepare(blocked, b);
+        require(!held.staged && held.openQuestions >= 1, "adding to it does not answer it");
+        blocked.choices.existing = PlaylistExportChoices::Existing::NewName;
+        blocked.choices.newName = "Peak";
+        held = prepare(blocked, b);
+        require(held.staged && held.openQuestions == 0 && held.targetTitles == std::vector<std::string>{"Peak"},
+                "a new name answers it, at the top level");
+        const auto unplain = testing::undoSave(plain, b.pioneerPath(), b.enginePath());
+        require(unplain.error.isEmpty() && databaseBytes(b) == bBytes, "Undo takes B's Sets away again");
+    }
+    std::cout << "case 9 (a playlist in a folder: B gains the folder in every library; a playlist in its way asks) OK\n";
+
+    // Titles joined by "/", as the readers and Browse spell a playlist.
+    const auto spell = [](const std::vector<std::string> &titles) {
+        std::string spelled;
+        for (const std::string &title : titles) {
+            spelled += (spelled.empty() ? "" : "/") + title;
+        }
+        return spelled;
+    };
+    // The tracks the one playlist `titles` names holds in each library of
+    // a stick, as places among `places` in its order ("?" for another),
+    // found by titles and read by ids: the readers' memberships go by the
+    // joined path, which two nodes can share. A library with none or two
+    // of those titles gives {"none"} or {"twice"}. In the order rekordbox,
+    // OneLibrary, Engine.
+    const auto membersByTitles = [](const testing::EngineChangeStick &stick, const std::vector<std::string> &titles,
+                                    const std::vector<std::string> &places) {
+        std::vector<std::vector<std::string>> out;
+        const auto count = [](std::size_t n) { return std::vector<std::string>{n == 0 ? "none" : "twice"}; };
+        {
+            const infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+            const auto nodes = playlistNodesByTitles(pdb.playlistTree(), titles);
+            if (nodes.size() != 1 || nodes.front().isFolder) {
+                out.push_back(count(nodes.size()));
+            } else {
+                std::map<std::uint32_t, std::string> placeOfId;
+                for (const std::string &place : places) {
+                    for (const auto id : pdb.trackIdsForFile(pathToUtf8(stick.pioneer), pathToUtf8(stick.root / pathFromUtf8(place)))) {
+                        placeOfId[id] = place;
+                    }
+                }
+                std::vector<std::string> held;
+                for (const auto id : pdb.playlistTrackIds(nodes.front().id)) {
+                    held.push_back(placeOfId.contains(id) ? placeOfId.at(id) : "?");
+                }
+                out.push_back(held);
+            }
+        }
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter one(pathToUtf8(stick.pioneer));
+            const auto nodes = playlistNodesByTitles(one.playlistTree(), titles);
+            if (nodes.size() != 1 || nodes.front().isFolder) {
+                out.push_back(count(nodes.size()));
+            } else {
+                std::map<std::int64_t, std::string> placeOfId;
+                for (const std::string &place : places) {
+                    try {
+                        for (const auto id : one.contentIdsForFile(pathToUtf8(stick.root / pathFromUtf8(place)))) {
+                            placeOfId[id] = place;
+                        }
+                    } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
+                    }
+                }
+                auto rows = one.playlistContentById(nodes.front().id);
+                std::sort(rows.begin(), rows.end(), [](const auto &l, const auto &r) { return l.second < r.second; });
+                std::vector<std::string> held;
+                for (const auto &[contentId, sequence] : rows) {
+                    held.push_back(placeOfId.contains(contentId) ? placeOfId.at(contentId) : "?");
+                }
+                out.push_back(held);
+            }
+        }
+        {
+            const std::string engine = stick.engineUtf8();
+            const auto ids = infrastructure::engine::enginePlaylistIdsByTitles(engine, titles);
+            if (ids.size() != 1) {
+                out.push_back(count(ids.size()));
+            } else {
+                std::map<std::int64_t, std::string> placeOfId;
+                for (const std::string &place : places) {
+                    for (const auto id : infrastructure::engine::engineTrackIdsForFile(
+                             engine, engine, pathToUtf8(stick.root / pathFromUtf8(place)))) {
+                        placeOfId[id] = place;
+                    }
+                }
+                std::vector<std::string> held;
+                for (const auto id : infrastructure::engine::engineTrackIdsInPlaylistById(engine, ids.front())) {
+                    held.push_back(placeOfId.contains(id) ? placeOfId.at(id) : "?");
+                }
+                out.push_back(held);
+            }
+        }
+        return out;
+    };
+    // What membersByTitles found, for a failure's message.
+    const auto shown = [](const std::vector<std::vector<std::string>> &held) {
+        std::string out;
+        for (const auto &library : held) {
+            out += " [";
+            for (const std::string &place : library) {
+                out += place + ";";
+            }
+            out += "]";
+        }
+        return out;
+    };
+    // `titles` made a playlist on a stick, every library, holding `places`
+    // (none: empty) in `holding`, through Seabass's own edits by titles:
+    // the way a "/" inside a title is written.
+    const auto makeByTitles = [&](const testing::EngineChangeStick &stick, const std::vector<std::string> &titles,
+                                  const std::vector<std::string> &places, const QStringList &holding) {
+        const std::string spelled = spell(titles);  // path-ok: the change's label, the titles go with it
+        auto made = std::make_shared<CreatePlaylistChange>(stick.pioneerPath(), stick.enginePath(), spelled, all,
+                                                           static_cast<int>(places.size()) + 1);
+        made->makeFoldersFrom(titles);
+        std::vector<std::shared_ptr<PendingChange>> changes{made};
+        for (const std::string &place : places) {
+            auto add = std::make_shared<AddToPlaylistChange>(stick.pioneerPath(), stick.enginePath(), spelled,
+                                                             pathToUtf8(stick.root / pathFromUtf8(place)), QString(), holding);
+            add->findByTitles(titles);
+            changes.push_back(add);
+        }
+        return testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
+    };
+    // A's playlist `titles`, holding the seed's two, exported to B, which
+    // has both tracks already: nothing asked, B gets those very titles.
+    const auto exportByTitles = [&](const std::vector<std::string> &titles) {
+        const std::string spelled = spell(titles);  // path-ok: the name Browse lists it under
+        PlaylistExportRequest request = requestFor(a, b, spelled, probe, tags);
+        PreparedPlaylistExport prepared = prepare(request, b);
+        require(prepared.refusal.empty(), "the export of \"" + spelled + "\" is not refused: " + prepared.refusal);
+        require(prepared.playlistTitles == titles, "A's playlist is found by its titles");
+        require(!prepared.nameNeeded && !prepared.playlistExists, "nothing is asked of the name: " + prepared.nameNeededWhy);
+        require(prepared.targetTitles == titles && prepared.targetPlaylist == spelled, "the target is A's titles");
+        copyTheUnsure(request, prepared, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(prepared.openQuestions == 0 && prepared.staged && prepared.toCopy == 0, "the export is staged, nothing to copy");
+        return prepared;
+    };
+    const std::vector<std::vector<std::string>> seedEverywhere{seedPlaces, seedPlaces, seedPlaces};
+
+    // 10. A playlist title holding a "/" on A: B gets that very title, in
+    //     every library, read back by titles; no folder is made of it.
+    {
+        const std::vector<std::string> titles{"Seed/Check"};  // path-ok: one title
+        const auto onA = makeByTitles(a, titles, seedPlaces, rekordboxOnes);
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets the playlist: " + onA.error.toStdString());
+        require(nodeKinds(a, titles) == std::vector<std::optional<bool>>{false, false, false},
+                "A has one playlist of that title in every library");
+        const auto onAHeld = membersByTitles(a, titles, seedPlaces);
+        require(onAHeld[0] == seedPlaces && onAHeld[1] == seedPlaces,
+                "A's playlist holds the seed's two in both rekordbox libraries:" + shown(onAHeld));
+        const auto bBytes = databaseBytes(b);
+        const PreparedPlaylistExport prepared = exportByTitles(titles);
+        const auto saved = testing::saveChanges(prepared.staging.changes, b.pioneerPath(), b.enginePath());
+        require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "the export saves: " + saved.error.toStdString());
+        require(nodeKinds(b, titles) == std::vector<std::optional<bool>>{false, false, false},
+                "B has the playlist of that very title in every library");
+        require(nodeKinds(b, {"Seed"}) == nowhere, "no folder is made of the \"/\"");
+        require(membersByTitles(b, titles, seedPlaces) == seedEverywhere,
+                "it holds A's tracks in A's order in every library:" + shown(membersByTitles(b, titles, seedPlaces)));
+        const auto undone = testing::undoSave(saved, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty() && databaseBytes(b) == bBytes, "Undo takes it away again");
+    }
+    std::cout << "case 10 (a playlist title holding a \"/\": B gets that title in every library) OK\n";
+
+    // 11. A folder title holding a "/" on A: B gets that folder, the
+    //     playlist inside it, in every library.
+    {
+        const std::vector<std::string> titles{"Old/New", "Peak"};  // path-ok: a folder's one title
+        const auto onA = makeByTitles(a, titles, seedPlaces, rekordboxOnes);
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets the folder and playlist: " + onA.error.toStdString());
+        require(nodeKinds(a, {"Old/New"}) == std::vector<std::optional<bool>>{true, true, true},  // path-ok: one title
+                "A has the folder in every library");
+        const auto bBytes = databaseBytes(b);
+        const PreparedPlaylistExport prepared = exportByTitles(titles);
+        const auto saved = testing::saveChanges(prepared.staging.changes, b.pioneerPath(), b.enginePath());
+        require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "the export saves: " + saved.error.toStdString());
+        require(nodeKinds(b, {"Old/New"}) == std::vector<std::optional<bool>>{true, true, true},  // path-ok: one title
+                "B has the folder of that very title in every library");
+        require(nodeKinds(b, titles) == std::vector<std::optional<bool>>{false, false, false},
+                "and the playlist inside it");
+        require(nodeKinds(b, {"Old"}) == nowhere, "no folder is made of the \"/\"");
+        require(membersByTitles(b, titles, seedPlaces) == seedEverywhere,
+                "it holds A's tracks in A's order in every library:" + shown(membersByTitles(b, titles, seedPlaces)));
+        const auto undone = testing::undoSave(saved, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty() && databaseBytes(b) == bBytes, "Undo takes them away again");
+    }
+    std::cout << "case 11 (a folder title holding a \"/\": B gets that folder in every library) OK\n";
+
+    // 12. A playlist "AC/DC" on A, and B with a folder AC holding a
+    //     playlist DC: both read "AC/DC", and stay two things. B's DC is
+    //     not taken for the export's playlist, and keeps what it held.
+    {
+        const std::vector<std::string> one{"AC/DC"};  // path-ok: one title
+        const std::vector<std::string> two{"AC", "DC"};
+        const auto onA = makeByTitles(a, one, seedPlaces, rekordboxOnes);
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets the playlist: " + onA.error.toStdString());
+        const auto onB = makeByTitles(b, two, {seedPlaces.front()}, all);
+        require(onB.error.isEmpty() && onB.skippedIds.isEmpty(), "B gets the folder and its playlist: " + onB.error.toStdString());
+        const std::vector<std::vector<std::string>> bOwn(3, std::vector<std::string>{seedPlaces.front()});
+        require(membersByTitles(b, two, seedPlaces) == bOwn, "B's DC holds its one track:" + shown(membersByTitles(b, two, seedPlaces)));
+        const auto bBytes = databaseBytes(b);
+        const PreparedPlaylistExport prepared = exportByTitles(one);
+        const auto saved = testing::saveChanges(prepared.staging.changes, b.pioneerPath(), b.enginePath());
+        require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "the export saves: " + saved.error.toStdString());
+        require(nodeKinds(b, one) == std::vector<std::optional<bool>>{false, false, false},
+                "B has the playlist AC/DC at the top level in every library");
+        require(nodeKinds(b, {"AC"}) == std::vector<std::optional<bool>>{true, true, true}, "and still the folder AC");
+        require(membersByTitles(b, one, seedPlaces) == seedEverywhere,
+                "AC/DC holds A's tracks in A's order:" + shown(membersByTitles(b, one, seedPlaces)));
+        require(membersByTitles(b, two, seedPlaces) == bOwn,
+                "B's DC holds what it held, nothing added:" + shown(membersByTitles(b, two, seedPlaces)));
+        const auto undone = testing::undoSave(saved, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty() && databaseBytes(b) == bBytes, "Undo takes AC/DC away again");
+    }
+    std::cout << "case 12 (a playlist AC/DC and a folder AC holding DC: two things on B) OK\n";
 
     return 0;
 }

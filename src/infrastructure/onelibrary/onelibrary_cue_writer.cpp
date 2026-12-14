@@ -1844,7 +1844,6 @@ std::vector<int64_t> contentOrder(SqlCipherDb &db, int64_t playlistId)
 bool OneLibraryCueWriter::addToPlaylist(const std::string &playlistPath, const std::string &filePath)
 {
     checkNotStale();
-    const std::string contentPath = toContentPath(m_stickRoot, filePath);
     SqlCipherDb &db = writeConnection();
     const auto playlistId = playlistIdAtPath(db, playlistPath);
     if (!playlistId) {
@@ -1856,11 +1855,34 @@ bool OneLibraryCueWriter::addToPlaylist(const std::string &playlistPath, const s
         throw std::runtime_error("onelibrary: " + std::to_string(n) + " playlists or folders have the path \"" + playlistPath
                                  + "\", so none was changed. Rename one of them first.");
     }
+    return appendToPlaylist(*playlistId, filePath);
+}
+
+bool OneLibraryCueWriter::addToPlaylistById(int64_t playlistId, const std::string &filePath)
+{
+    checkNotStale();
+    {
+        SqlCipherStatement there(writeConnection(), "SELECT attribute FROM playlist WHERE playlist_id = ?");
+        there.bindInt64(1, playlistId);
+        if (!there.step()) {
+            throw std::runtime_error("onelibrary: no playlist " + std::to_string(playlistId));
+        }
+        if (there.columnInt64(0) == 1) {
+            throw std::runtime_error("onelibrary: playlist " + std::to_string(playlistId) + " is a folder");
+        }
+    }
+    return appendToPlaylist(playlistId, filePath);
+}
+
+bool OneLibraryCueWriter::appendToPlaylist(int64_t playlistId, const std::string &filePath)
+{
+    const std::string contentPath = toContentPath(m_stickRoot, filePath);
+    SqlCipherDb &db = writeConnection();
     const std::vector<int64_t> contentIds = contentIdsAt(db, contentPath);
     if (contentIds.empty()) {
         throw OneLibraryRowMissing("onelibrary: no content row lists " + filePath);
     }
-    if (membershipRows(db, *playlistId, contentIds) > 0) {
+    if (membershipRows(db, playlistId, contentIds) > 0) {
         return false;
     }
     db.exec("BEGIN IMMEDIATE;");
@@ -1868,12 +1890,12 @@ bool OneLibraryCueWriter::addToPlaylist(const std::string &playlistPath, const s
         int64_t next = 1;
         {
             SqlCipherStatement last(db, "SELECT coalesce(max(sequenceNo), 0) FROM playlist_content WHERE playlist_id = ?");
-            last.bindInt64(1, *playlistId);
+            last.bindInt64(1, playlistId);
             last.step();
             next = last.columnInt64(0) + 1;
         }
         SqlCipherStatement insert(db, "INSERT INTO playlist_content (playlist_id, content_id, sequenceNo) VALUES (?, ?, ?)");
-        insert.bindInt64(1, *playlistId);
+        insert.bindInt64(1, playlistId);
         insert.bindInt64(2, contentIds.front());
         insert.bindInt64(3, next);
         insert.run();
@@ -1886,9 +1908,9 @@ bool OneLibraryCueWriter::addToPlaylist(const std::string &playlistPath, const s
         throw;
     }
     (void)runReadBack([&] {
-        if (membershipRows<ReadBackStatement>(readBackConnection(), *playlistId, contentIds) == 0) {
-            throw std::runtime_error("onelibrary: post-write verification failed, " + filePath + " is not in \""
-                                     + playlistPath + "\"");
+        if (membershipRows<ReadBackStatement>(readBackConnection(), playlistId, contentIds) == 0) {
+            throw std::runtime_error("onelibrary: post-write verification failed, " + filePath + " is not in playlist "
+                                     + std::to_string(playlistId));
         }
     });
     refreshStalenessBaseline();
@@ -2003,9 +2025,15 @@ std::vector<std::pair<int64_t, int64_t>> OneLibraryCueWriter::playlistContent(co
     if (!id) {
         throw std::runtime_error("onelibrary: no playlist \"" + playlistPath + "\"");
     }
+    return playlistContentById(*id);
+}
+
+std::vector<std::pair<int64_t, int64_t>> OneLibraryCueWriter::playlistContentById(int64_t playlistId)
+{
+    SqlCipherDb &db = verifyConnection();
     std::vector<std::pair<int64_t, int64_t>> rows;
     SqlCipherStatement read(db, "SELECT content_id, sequenceNo FROM playlist_content WHERE playlist_id = ? ORDER BY sequenceNo, rowid");
-    read.bindInt64(1, *id);
+    read.bindInt64(1, playlistId);
     while (read.step()) {
         rows.emplace_back(read.columnInt64(0), read.columnInt64(1));
     }
@@ -2523,20 +2551,36 @@ int64_t OneLibraryCueWriter::createPlaylist(const std::string &parentPath, const
         throw std::invalid_argument("onelibrary: a playlist name must be non-empty and hold no '/'");
     }
     checkNotStale();
-    SqlCipherDb &db = writeConnection();
-    const auto rows = playlistRows(db);
     int64_t parentId = 0;
     if (!parentPath.empty()) {
+        SqlCipherDb &db = writeConnection();
         const auto parent = playlistIdAtPath(db, parentPath);
-        const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto &r) { return parent && r.id == *parent; });
-        if (row == rows.end() || !row->isFolder) {
+        if (!parent) {
             throw std::invalid_argument("onelibrary: no folder \"" + parentPath + "\"");
         }
         parentId = *parent;
     }
+    return createPlaylistUnder(parentId, name, isFolder, position);
+}
+
+int64_t OneLibraryCueWriter::createPlaylistUnder(int64_t parentId, const std::string &title, bool isFolder,
+                                                 std::optional<size_t> position)
+{
+    if (title.empty()) {
+        throw std::invalid_argument("onelibrary: a playlist title must be non-empty");
+    }
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    const auto rows = playlistRows(db);
+    if (parentId != 0) {
+        const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto &r) { return r.id == parentId; });
+        if (row == rows.end() || !row->isFolder) {
+            throw std::invalid_argument("onelibrary: playlist " + std::to_string(parentId) + " is no folder");
+        }
+    }
     for (const auto &r : rows) {
-        if (r.parentId == parentId && r.name == name) {
-            throw std::invalid_argument("onelibrary: \"" + name + "\" is already there");
+        if (r.parentId == parentId && r.name == title) {
+            throw std::invalid_argument("onelibrary: \"" + title + "\" is already there");
         }
     }
     int64_t id = 1;
@@ -2550,7 +2594,7 @@ int64_t OneLibraryCueWriter::createPlaylist(const std::string &parentPath, const
         SqlCipherStatement insert(db, "INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) "
                                       "VALUES (?, 0, ?, NULL, ?, ?)");
         insert.bindInt64(1, id);
-        insert.bindText(2, name);
+        insert.bindText(2, title);
         insert.bindInt64(3, isFolder ? 1 : 0);
         insert.bindInt64(4, parentId);
         insert.run();
@@ -2563,17 +2607,16 @@ int64_t OneLibraryCueWriter::createPlaylist(const std::string &parentPath, const
         }
         throw;
     }
-    const std::string path = parentPath.empty() ? name : parentPath + "/" + name;
     (void)runReadBack([&] {
-        // By the new row's id, not by the path spelled from `parentPath`: a
-        // folder whose name holds a "/" makes that spelling ambiguous, and
-        // another node can spell it too (#317).
+        // By the new row's id, not by a spelled path: a folder whose name
+        // holds a "/" makes that spelling ambiguous, and another node can
+        // spell it too (#317).
         ReadBackStatement check(readBackConnection(),
                                 "SELECT name, playlist_id_parent, attribute FROM playlist WHERE playlist_id = ?");
         check.bindInt64(1, id);
-        if (!check.step() || check.columnText(0) != name || check.columnInt64(1) != parentId
+        if (!check.step() || check.columnText(0) != title || check.columnInt64(1) != parentId
             || static_cast<int>(check.columnInt64(2)) != (isFolder ? 1 : 0)) {
-            throw std::runtime_error("onelibrary: post-write verification failed, \"" + path + "\" is not there");
+            throw std::runtime_error("onelibrary: post-write verification failed, \"" + title + "\" is not there");
         }
     });
     refreshStalenessBaseline();

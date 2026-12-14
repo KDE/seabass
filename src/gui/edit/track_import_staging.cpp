@@ -43,6 +43,18 @@ std::string firstCharacters(const std::string &text, size_t characters)
 
 }  // namespace
 
+bool importTitlesSpell(const std::vector<std::string> &titles, const std::string &path)
+{
+    std::string spelled;
+    for (const std::string &title : titles) {
+        if (title.empty()) {
+            return false;
+        }
+        spelled += (spelled.empty() ? "" : "/") + title;
+    }
+    return !titles.empty() && spelled == path;
+}
+
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
                               const std::string &date, const std::optional<ImportPlaylist> &playlist,
@@ -67,7 +79,15 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
     StagedImport staged;
     if (playlist) {
         const QString name = QString::fromStdString(playlist->path);
-        const PlaylistWhereabouts where = playlistWhereabouts(target.pioneerRoot, target.enginePath, playlist->path);
+        // With its titles, the playlist is found by them (#347): a title
+        // may hold a "/", and another node may read as the same path.
+        const bool byTitles = importTitlesSpell(playlist->titles, playlist->path);
+        const PlaylistTitlesWhereabouts titled =
+            byTitles ? playlistWhereaboutsByTitles(target.pioneerRoot, target.enginePath, playlist->titles)
+                     : PlaylistTitlesWhereabouts{};
+        const PlaylistWhereabouts where =
+            byTitles ? static_cast<const PlaylistWhereabouts &>(titled)
+                     : playlistWhereabouts(target.pioneerRoot, target.enginePath, playlist->path);
         const auto asSet = [](const QStringList &list) { return QSet<QString>(list.begin(), list.end()); };
         // "rekordbox, OneLibrary, Engine": the libraries as the UI names them.
         const auto names = [](const QStringList &libraries) {
@@ -101,7 +121,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             }
         }
         const bool makes = playlist->create || (playlist->createWhereMissing && !lacking.isEmpty());
-        if (makes && playlist->path.find('/') != std::string::npos) {
+        if (makes && !byTitles && playlist->path.find('/') != std::string::npos) {
             staged.refusal = "A new playlist is made at the top level, and its name cannot hold a \"/\": \"" + playlist->path + "\".";
             return staged;
         }
@@ -113,9 +133,14 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                              + names(lacking) + "), so the tracks would be listed in some libraries and not in others.";
             return staged;
         }
+        if (byTitles && !where.folders.isEmpty()) {
+            staged.refusal = "\"" + playlist->path + "\" is a folder in " + names(where.folders)
+                             + ", not a playlist, so it takes no tracks.";
+            return staged;
+        }
         // A folder at that path counts as "having" it and takes no
         // tracks: the libraries that hold it must hold it as a playlist.
-        for (const QString &library : where.having) {
+        for (const QString &library : byTitles ? QStringList() : where.having) {
             const std::string catalog = library.toStdString();
             const PlaylistPathsRead playlists = playlistPathsIn(
                 catalog, (catalog == "engine" ? target.enginePath : target.pioneerRoot).toStdString());
@@ -137,7 +162,8 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
     // each with its playlist entry.
     ImportRehearsal rehearsal(target.libraries.contains(QStringLiteral("rekordbox")) ? target.pioneerRoot : QString());
     if (playlist) {
-        if (const std::string why = rehearsal.usePlaylist(playlist->path, playlist->create || playlist->createWhereMissing);
+        if (const std::string why = rehearsal.usePlaylist(playlist->path, playlist->create || playlist->createWhereMissing,
+                                                              playlist->titles);
             !why.empty()) {
             staged.refusal = "The playlist \"" + playlist->path + "\" cannot take the tracks: " + why + ".";
             return staged;
@@ -314,6 +340,9 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         auto made = std::make_shared<CreatePlaylistChange>(target.pioneerRoot, target.enginePath, playlist->path,
                                                            staged.createdIn, toImport);
         made->stageForImport();
+        if (importTitlesSpell(playlist->titles, playlist->path)) {
+            made->makeFoldersFrom(playlist->titles);
+        }
         for (const Entered &first : entered) {
             if (first.import) {
                 made->tieTo(first.import->unitKeys().last());
@@ -332,6 +361,9 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             auto entry = std::make_shared<AddToPlaylistChange>(target.pioneerRoot, target.enginePath, playlist->path,
                                                                one.file, one.title, target.libraries);
             entry->stageForImport();
+            if (importTitlesSpell(playlist->titles, playlist->path)) {
+                entry->findByTitles(playlist->titles);
+            }
             if (one.import) {
                 // "/Contents/..." is what the import's own unit key is made of.
                 entry->tieTo(one.import->unitKeys().last());

@@ -4339,12 +4339,12 @@ std::vector<PdbRowWriter::PlaylistTreeNode> PdbRowWriter::playlistTree() const
     return nodes;
 }
 
-uint32_t PdbRowWriter::createPlaylist(uint32_t parentId, const std::string &name, bool isFolder, std::optional<size_t> position)
+uint32_t PdbRowWriter::createPlaylist(uint32_t parentId, const std::string &name, bool isFolder, std::optional<size_t> position, bool titleMayHoldSlash)
 {
     if (m_format != Format::Export) {
         throw std::logic_error("playlists live in export.pdb");
     }
-    if (name.empty() || name.find('/') != std::string::npos) {
+    if (name.empty() || (!titleMayHoldSlash && name.find('/') != std::string::npos)) {
         throw std::invalid_argument("a playlist name must be non-empty and hold no '/'");
     }
     const auto tree = treeRowsOf(m_buffer);

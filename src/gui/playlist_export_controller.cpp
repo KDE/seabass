@@ -236,8 +236,26 @@ bool PlaylistExportController::othersPending() const
     if (!m_session) {
         return false;
     }
-    const QStringList ids = m_session->pendingIds();
-    return std::any_of(ids.begin(), ids.end(), [this](const QString &id) { return !m_staged.contains(id); });
+    const auto &pending = m_session->pendingChanges();
+    return std::any_of(pending.begin(), pending.end(), [this](const std::shared_ptr<PendingChange> &change) {
+        const auto ours = m_staged.find(change->id());
+        return ours == m_staged.end() || ours->second != change;
+    });
+}
+
+QStringList PlaylistExportController::stillStaged() const
+{
+    QStringList ids;
+    if (!m_session) {
+        return ids;
+    }
+    for (const std::shared_ptr<PendingChange> &change : m_session->pendingChanges()) {
+        const auto ours = m_staged.find(change->id());
+        if (ours != m_staged.end() && ours->second == change) {
+            ids << change->id();
+        }
+    }
+    return ids;
 }
 
 bool PlaylistExportController::start()
@@ -246,6 +264,9 @@ bool PlaylistExportController::start()
         return false;
     }
     if (othersPending()) {
+        // The export's own batch goes too: it shares its owner with the
+        // edit, so a Save on the other page would write both together.
+        dropStaged();
         setErrorMessage(tr("The other stick has edits waiting to be saved. Save or discard them first: the export "
                            "is checked against the stick as it is."));
         return false;
@@ -280,21 +301,15 @@ void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
     }
     // The batch that waits makes way for the new one.
     if (m_session && !m_staged.empty()) {
-        QStringList ids;
-        for (const QString &id : m_staged) {
-            ids << id;
-        }
-        m_session->unstageAll(ids);
+        m_session->unstageAll(stillStaged());
     }
     m_staged.clear();
     if (prepared.staged && m_session) {
         std::vector<std::shared_ptr<PendingChange>> changes = prepared.staging.changes;
-        QStringList ids;
-        for (const auto &change : changes) {
-            ids << change->id();
-        }
-        if (m_session->stageAll(std::move(changes))) {
-            m_staged.insert(ids.begin(), ids.end());
+        if (m_session->stageAll(changes)) {
+            for (const auto &change : changes) {
+                m_staged[change->id()] = change;
+            }
         } else {
             prepared.staged = false;
             setErrorMessage(tr("The other stick's changes could not be staged: another page is editing it, or "
@@ -318,6 +333,8 @@ void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
     overview[QStringLiteral("targetPlaylist")] = QString::fromStdString(prepared.targetPlaylist);
     overview[QStringLiteral("playlistExists")] = prepared.playlistExists;
     overview[QStringLiteral("nameNeeded")] = prepared.nameNeeded;
+    overview[QStringLiteral("nameNeededWhy")] = QString::fromStdString(prepared.nameNeededWhy);
+    overview[QStringLiteral("suggestedName")] = QString::fromStdString(prepared.suggestedName);
     overview[QStringLiteral("existingChoice")] = existingName(m_request.choices.existing);
     overview[QStringLiteral("newName")] = QString::fromStdString(m_request.choices.newName);
     overview[QStringLiteral("toCopy")] = prepared.toCopy;
@@ -368,11 +385,7 @@ void PlaylistExportController::cancel()
 void PlaylistExportController::dropStaged()
 {
     if (m_session && !m_staged.empty() && !m_session->writing()) {
-        QStringList ids;
-        for (const QString &id : m_staged) {
-            ids << id;
-        }
-        m_session->unstageAll(ids);
+        m_session->unstageAll(stillStaged());
     }
     forgetStaged();
     m_overview[QStringLiteral("staged")] = false;

@@ -11,6 +11,8 @@
 #include <QStringList>
 #include <QVariantMap>
 
+#include <map>
+#include <memory>
 #include <set>
 
 #include "gui/async_request.hpp"
@@ -46,7 +48,8 @@ class PlaylistExportController : public QObject
     // What the last preparing came to: {ready (false until the first
     // one is done), refusal, warnings (a list of words), playlist (A's, as Browse lists it),
     // playlistName (its own title, the last of its titles), targetPlaylist, playlistExists,
-    // nameNeeded (its own title holds a "/": only a new name answers),
+    // nameNeeded (the other stick has a playlist where one of its folders
+    // would go: only a new name answers),
     // existingChoice ("ask", "add", "rename"), newName, toCopy, onTarget,
     // unsure, differing, leftOut, bytesToCopy, freeBytes, fits,
     // openQuestions, staged, note, rows: [{sourceFile, title, artist,
@@ -106,8 +109,15 @@ signals:
 
 private:
     bool attachSession();
-    // Whether B's session holds a change that is not the export's own.
+    // Whether B's session holds a change that is not the export's own:
+    // known by the change itself, not its id, since another page's edit
+    // of the same playlist or track has the same id and takes the
+    // export's place when staged (#347).
     bool othersPending() const;
+    // The ids of the export's changes B's session still holds as staged,
+    // each the very change the export staged: what is unstaged when the
+    // export makes way, never another page's edit staged over one.
+    QStringList stillStaged() const;
     bool start();
     void onPrepared(PreparedPlaylistExport prepared);
     void setErrorMessage(const QString &message);
@@ -117,7 +127,7 @@ private:
     PlaylistExportRequest m_request;
     QString m_errorMessage;
     QVariantMap m_overview;
-    std::set<QString> m_staged;
+    std::map<QString, std::shared_ptr<PendingChange>> m_staged;
     int m_applied = 0;
     // Each preparing has a watcher of its own: a newer one supersedes it
     // and its late answer is swallowed. Last, so it goes first, waiting

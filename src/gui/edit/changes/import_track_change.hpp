@@ -96,7 +96,11 @@ public:
     // export.pdb does not have is made in the copy first, at the top
     // level, as CreatePlaylistChange makes it. Empty when the copy has
     // the playlist now; otherwise why not.
-    std::string usePlaylist(const std::string &path, bool create);
+    // With `titles` that spell `path` (a title may hold a "/"), the
+    // playlist is found by them and made inside its folders, each one the
+    // copy lacks made first, as CreatePlaylistChange::makeFoldersFrom()
+    // makes them.
+    std::string usePlaylist(const std::string &path, bool create, const std::vector<std::string> &titles = {});
 
     // Adds `track`'s row to the rehearsal copy, and its playlist entry
     // when a playlist is in use. Empty when they went in; otherwise why

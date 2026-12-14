@@ -13,8 +13,10 @@
 // titles it may take on the other stick, and the order of entries with
 // one position.
 
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -182,13 +184,13 @@ void alikeWithoutAFile()
 
 using Nodes = std::vector<PlaylistPathsRead::Node>;
 
-PlaylistPathsRead::Node node(const std::vector<std::string> &titles, bool folder = false)
+PlaylistPathsRead::Node node(const std::vector<std::string> &titles, bool folder = false, std::int64_t id = 0)
 {
     std::string path;
     for (const std::string &title : titles) {
         path += (path.empty() ? "" : "/") + title;
     }
-    return {path, titles, folder};
+    return {path, titles, folder, id};
 }
 
 void twinsRefused()
@@ -212,10 +214,12 @@ void aFolderIsNoTwin()
     // export.pdb and OneLibrary: a folder holds no tracks, so a folder and
     // a playlist of one name leave no doubt which is meant.
     for (const char *format : {"rekordbox", "onelibrary"}) {
-        const FoundPlaylist found =
-            findPlaylist({{format, {node({"A/B"}, true), node({"A", "B"}), node({"A"}, true)}}}, "A/B");
+        const FoundPlaylist found = findPlaylist(
+            {{format, {node({"A/B"}, true, 5), node({"A", "B"}, false, 7), node({"A"}, true, 6)}}}, "A/B");
         require(found.refusal.empty(), std::string("a folder of the name is no twin in ") + format + ": " + found.refusal);
         require(found.titles == std::vector<std::string>{"A", "B"}, "the playlist's titles, not the folder's");
+        require(found.ids == std::map<std::string, std::int64_t>{{format, 7}},
+                std::string("the playlist's own id, not the folder's, in ") + format);
     }
     const FoundPlaylist only = findPlaylist({{"rekordbox", {node({"Crates"}, true)}}}, "Crates");
     require(only.refusal.empty() && only.titles.empty(), "a folder alone is no playlist to export");
@@ -237,26 +241,13 @@ void otherTitlesLeftAside()
             "the titles of the first library listing it");
     require(found.holding == std::set<std::string>{"rekordbox"}, "only rekordbox holds the playlist");
     require(found.otherTitles == std::vector<std::string>{"engine"}, "Engine's other playlist is named, not held");
+    require(found.ids.size() == 1 && found.ids.count("rekordbox"), "no id is taken from Engine's other playlist");
 
     const FoundPlaylist same = findPlaylist(
         {{"rekordbox", {node({"A"}, true), node({"A", "B"})}}, {"onelibrary", {node({"A"}, true), node({"A", "B"})}}},
         "A/B");
     require(same.holding.size() == 2 && same.otherTitles.empty(), "the same titles: both hold it");
     std::cout << "a library whose playlist of the name has other titles: left aside OK\n";
-}
-
-void titlesOnTheOtherStick()
-{
-    using Titles = std::vector<std::vector<std::string>>;
-    require(targetTitleChoices({"Peak"}) == Titles{{"Peak"}}, "a title alone: as it is");
-    require(targetTitleChoices({"Sets", "Peak"}) == Titles{{"Sets", "Peak"}, {"Peak"}},
-            "in a folder: there, else at the top level");
-    require(targetTitleChoices({"A/B"}).empty(), "its own title holds a \"/\": a new name is needed");
-    require(targetTitleChoices({"Sets", "A/B"}).empty(), "its own title in a folder holds one: a new name too");
-    require(targetTitleChoices({"Old/New", "Peak"}) == Titles{{"Peak"}},
-            "a folder's title holds one: its own title at the top level");
-    require(targetTitleChoices({}).empty(), "no titles: nothing");
-    std::cout << "the titles a playlist may take on the other stick OK\n";
 }
 
 void entriesOfOnePosition()
@@ -283,7 +274,6 @@ int main()
     twinsRefused();
     aFolderIsNoTwin();
     otherTitlesLeftAside();
-    titlesOnTheOtherStick();
     entriesOfOnePosition();
     return 0;
 }

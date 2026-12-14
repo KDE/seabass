@@ -382,15 +382,47 @@ std::vector<std::uint32_t> ImportRehearsal::enteredForTesting() const
     return m_rows ? m_rows->entered : std::vector<std::uint32_t>();
 }
 
-std::string ImportRehearsal::usePlaylist(const std::string &path, bool create)
+namespace
+{
+// Whether `titles` (none empty; a title may hold a "/") spell `path`.
+bool titlesSpell(const std::vector<std::string> &titles, const std::string &path)
+{
+    std::string spelled;
+    for (const std::string &title : titles) {
+        if (title.empty()) {
+            return false;
+        }
+        spelled += (spelled.empty() ? "" : "/") + title;
+    }
+    return !titles.empty() && spelled == path;
+}
+} // namespace
+
+std::string ImportRehearsal::usePlaylist(const std::string &path, bool create, const std::vector<std::string> &titles)
 {
     if (!m_rows) {
         return {};
     }
     try {
-        m_rows->playlist = pdbPlaylistAt(m_rows->writer, path);
-        if (!m_rows->playlist && create && path.find('/') == std::string::npos) {
-            m_rows->playlist = m_rows->writer.createPlaylist(0, path, false);
+        if (titlesSpell(titles, path)) {
+            // By its titles, never by the path: a title may hold a "/",
+            // and another node may read as the same path (#347).
+            const auto nodes = playlistNodesByTitles(m_rows->writer.playlistTree(), titles);
+            if (nodes.size() > 1) {
+                return "export.pdb has more than one playlist titled \"" + path + "\" in one folder";
+            }
+            m_rows->playlist.reset();
+            if (!nodes.empty() && !nodes.front().isFolder) {
+                m_rows->playlist = nodes.front().id;
+            } else if (nodes.empty() && create) {
+                m_rows->playlist = m_rows->writer.createPlaylist(pdbMakeFolders(m_rows->writer, titles), titles.back(),
+                                                                 false, std::nullopt, /*titleMayHoldSlash=*/true);
+            }
+        } else {
+            m_rows->playlist = pdbPlaylistAt(m_rows->writer, path);
+            if (!m_rows->playlist && create && path.find('/') == std::string::npos) {
+                m_rows->playlist = m_rows->writer.createPlaylist(0, path, false);
+            }
         }
     } catch (const std::exception &e) {
         return e.what();

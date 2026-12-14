@@ -345,6 +345,96 @@ std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbR
     return found;
 }
 
+std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles)
+{
+    std::uint32_t parentId = 0;
+    for (std::size_t i = 0; i + 1 < titles.size(); ++i) {
+        const std::string path = joinedTitles(std::vector<std::string>(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1)));
+        std::vector<infrastructure::rekordbox::PdbRowWriter::PlaylistTreeNode> here;
+        for (const auto &node : rows.playlistTree()) {
+            if (node.parentId == parentId && node.name == titles[i]) {
+                here.push_back(node);
+            }
+        }
+        if (here.size() > 1) {
+            throw std::runtime_error("rekordbox has more than one \"" + path + "\" where a folder would go");
+        }
+        if (here.empty()) {
+            parentId = rows.createPlaylist(parentId, titles[i], true, std::nullopt, /*titleMayHoldSlash=*/true);
+        } else if (!here.front().isFolder) {
+            throw std::runtime_error("rekordbox has a playlist \"" + path + "\" where a folder would go");
+        } else {
+            parentId = here.front().id;
+        }
+    }
+    return parentId;
+}
+
+PlaylistTitlesWhereabouts playlistWhereaboutsByTitles(const QString &pioneerRoot, const QString &enginePath,
+                                                      const std::vector<std::string> &titles)
+{
+    PlaylistTitlesWhereabouts where;
+    const std::string spelled = joinedTitles(titles);
+    const auto look = [&](const char *library, const std::string &catalogFile, const std::string &root) {
+        std::error_code ec;
+        const bool there = std::filesystem::exists(pathFromUtf8(catalogFile), ec);
+        if (ec) {
+            where.onStick << QString::fromLatin1(library);
+            where.unreadable << QString::fromLatin1(library);
+            return;
+        }
+        if (!there) {
+            return;
+        }
+        where.onStick << QString::fromLatin1(library);
+        const PlaylistPathsRead read = playlistPathsIn(library, root);
+        if (!read.error.empty()) {
+            where.unreadable << QString::fromLatin1(library);
+            return;
+        }
+        int count = 0;
+        bool folder = false;
+        bool holding = false;
+        bool shared = false;
+        for (const PlaylistPathsRead::Node &node : read.nodes) {
+            if (node.titles == titles) {
+                ++count;
+                folder = folder || node.folder;
+            } else if (node.path == spelled) {
+                shared = true;
+            }
+            if (node.titles.size() > titles.size() && std::equal(titles.begin(), titles.end(), node.titles.begin())) {
+                holding = true;
+            }
+        }
+        if (count > 0) {
+            where.having << QString::fromLatin1(library);
+        }
+        if (count > 1) {
+            where.several << QString::fromLatin1(library);
+        }
+        if (count > 0 && folder) {
+            where.folders << QString::fromLatin1(library);
+        }
+        if (count > 0 && holding) {
+            where.holdingOthers << QString::fromLatin1(library);
+        }
+        if (shared) {
+            where.spellingShared << QString::fromLatin1(library);
+        }
+    };
+    const std::string pioneer = pioneerRoot.toStdString();
+    if (!pioneer.empty()) {
+        look("rekordbox", exportPdbOf(pioneer), pioneer);
+        look("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), pioneer);
+    }
+    const std::string engine = enginePath.toStdString();
+    if (!engine.empty()) {
+        look("engine", engineDbOf(engine), engine);
+    }
+    return where;
+}
+
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath)
 {
@@ -478,7 +568,7 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
                 if (!node.isFolder) {
                     read.paths.push_back(spelled);
                 }
-                read.nodes.push_back({spelled, titles, node.isFolder});
+                read.nodes.push_back({spelled, titles, node.isFolder, static_cast<std::int64_t>(node.id)});
             }
         };
         if (catalog == "rekordbox") {
@@ -492,7 +582,7 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
                 if (!info.folder) {
                     read.paths.push_back(info.path);
                 }
-                read.nodes.push_back({info.path, info.titles, info.folder});
+                read.nodes.push_back({info.path, info.titles, info.folder, info.id});
             }
         }
     } catch (const std::exception &e) {
@@ -503,9 +593,94 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
     return read;
 }
 
+namespace
+{
+// createPlaylistIn's makeFolders: every library finds the playlist, and
+// each folder above it, by parent and title, and makes what it lacks. A
+// title keeps any "/" it holds, and a node of other titles that reads as
+// the same path is another node, left alone (#347).
+QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
+                                     const std::vector<std::string> &titles, const QStringList &libraries,
+                                     int itemCountHint, const char *label)
+{
+    const std::string pioneer = pioneerRoot.toStdString();
+    const std::string spelled = joinedTitles(titles);
+    const auto twice = [&](const char *library) {
+        return std::runtime_error(std::string(library) + " has more than one playlist titled \"" + spelled
+                                  + "\" in one folder");
+    };
+    QStringList created;
+    if (libraries.contains(QStringLiteral("rekordbox"))) {
+        FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, itemCountHint, label);
+        infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
+        const auto there = playlistNodesByTitles(rows.playlistTree(), titles);
+        if (there.size() > 1) {
+            throw twice("rekordbox");
+        }
+        if (there.empty()) {
+            rows.createPlaylist(pdbMakeFolders(rows, titles), titles.back(), false, std::nullopt,
+                                /*titleMayHoldSlash=*/true);
+            rows.endEdit();
+            session.noteItemApplied();
+            created << QStringLiteral("rekordbox");
+        }
+    }
+    if (libraries.contains(QStringLiteral("onelibrary"))) {
+        ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), label);
+        auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+        const auto tree = writer.playlistTree();
+        const auto there = playlistNodesByTitles(tree, titles);
+        if (there.size() > 1) {
+            throw twice("OneLibrary");
+        }
+        if (there.empty()) {
+            // Each folder above it that OneLibrary lacks, from the top
+            // level down; one that is there but is a playlist refuses.
+            std::int64_t parent = 0;
+            for (std::size_t i = 0; i + 1 < titles.size(); ++i) {
+                std::vector<infrastructure::onelibrary::OneLibraryCueWriter::PlaylistNode> here;
+                for (const auto &node : writer.playlistTree()) {
+                    if (node.parentId == parent && node.name == titles[i]) {
+                        here.push_back(node);
+                    }
+                }
+                const std::string path = joinedTitles(
+                    std::vector<std::string>(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1)));
+                if (here.size() > 1) {
+                    throw std::runtime_error("OneLibrary has more than one \"" + path + "\" where a folder would go");
+                }
+                if (here.empty()) {
+                    parent = writer.createPlaylistUnder(parent, titles[i], true);
+                } else if (!here.front().isFolder) {
+                    throw std::runtime_error("OneLibrary has a playlist \"" + path + "\" where a folder would go");
+                } else {
+                    parent = here.front().id;
+                }
+            }
+            writer.createPlaylistUnder(parent, titles.back(), false);
+            created << QStringLiteral("onelibrary");
+        }
+    }
+    if (libraries.contains(QStringLiteral("engine"))) {
+        FormatWriteSession &session =
+            sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), itemCountHint, label);
+        const auto there = infrastructure::engine::enginePlaylistIdsByTitles(session.writeRoot(), titles);
+        if (there.size() > 1) {
+            throw twice("Engine");
+        }
+        if (there.empty()) {
+            infrastructure::engine::createEnginePlaylist(session.writeRoot(), titles, /*spellingMayRepeat=*/true);
+            session.noteItemApplied();
+            created << QStringLiteral("engine");
+        }
+    }
+    return created;
+}
+}  // namespace
+
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                              const std::string &playlist, const QStringList &libraries, int itemCountHint,
-                             const char *label, const std::vector<std::string> &titles)
+                             const char *label, const std::vector<std::string> &titles, bool makeFolders)
 {
     const std::string pioneer = pioneerRoot.toStdString();
     // The titles, when they are given and spell this playlist, tell the
@@ -520,6 +695,9 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
                              : slash == std::string::npos ? playlist
                                                           : playlist.substr(slash + 1);
     QStringList created;
+    if (makeFolders && byTitles) {
+        return createPlaylistByTitlesIn(ctx, pioneerRoot, enginePath, titles, libraries, itemCountHint, label);
+    }
     if (libraries.contains(QStringLiteral("rekordbox"))) {
         FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, itemCountHint, label);
         infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
@@ -672,7 +850,8 @@ ChangeOutcome CreatePlaylistChange::apply(SaveContext &ctx)
     int created = 0;
     try {
         created = static_cast<int>(
-            createPlaylistIn(ctx, m_pioneerRoot, m_enginePath, m_playlist, m_libraries, m_itemCountHint, CreateLabel)
+            createPlaylistIn(ctx, m_pioneerRoot, m_enginePath, m_playlist, m_libraries, m_itemCountHint, CreateLabel,
+                             m_folderTitles, !m_folderTitles.empty())
                 .size());
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
@@ -918,13 +1097,28 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, AddLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
-            const auto playlist = pdbPlaylistId(rows, m_playlist);
+            std::optional<std::uint32_t> playlist;
+            bool isFolder = false;
+            if (m_titles.empty()) {
+                playlist = pdbPlaylistId(rows, m_playlist);
+                isFolder = playlist && folderAt(rows.playlistTree(), m_playlist);
+            } else {
+                const auto nodes = playlistNodesByTitles(rows.playlistTree(), m_titles);
+                if (nodes.size() > 1) {
+                    throw std::runtime_error("rekordbox has more than one playlist titled \"" + m_playlist
+                                             + "\" in one folder");
+                }
+                if (!nodes.empty()) {
+                    playlist = nodes.front().id;
+                    isFolder = nodes.front().isFolder;
+                }
+            }
             // Every row the reader lists for the file, in any spelling, is
             // the file: the entry goes to the first, which is a row in the
             // file's exact spelling where there is one (trackIdsForFile()),
             // the row OneLibrary's lookup takes too.
             const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
-            if (playlist && folderAt(rows.playlistTree(), m_playlist)) {
+            if (playlist && isFolder) {
                 leftAlone.push_back("rekordbox's \"" + m_playlist + "\" is a folder, not a playlist");
                 folders << QStringLiteral("rekordbox");
             } else if (!playlist || ids.empty()) {
@@ -951,22 +1145,43 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         if (m_libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), AddLabel);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
-            requireOneOneLibraryPlaylist(writer, m_playlist);
-            if (writer.playlistCountAtPath(m_playlist) == 0) {
+            std::optional<std::int64_t> byTitles;
+            bool none = false;
+            bool isFolder = false;
+            if (m_titles.empty()) {
+                requireOneOneLibraryPlaylist(writer, m_playlist);
+                none = writer.playlistCountAtPath(m_playlist) == 0;
+                isFolder = !none && folderAt(writer.playlistTree(), m_playlist);
+            } else {
+                const auto nodes = playlistNodesByTitles(writer.playlistTree(), m_titles);
+                if (nodes.size() > 1) {
+                    throw std::runtime_error("OneLibrary has more than one playlist titled \"" + m_playlist
+                                             + "\" in one folder");
+                }
+                none = nodes.empty();
+                if (!none) {
+                    byTitles = nodes.front().id;
+                    isFolder = nodes.front().isFolder;
+                }
+            }
+            if (none) {
                 leftAlone.push_back("OneLibrary has no such playlist");
-            } else if (folderAt(writer.playlistTree(), m_playlist)) {
+            } else if (isFolder) {
                 leftAlone.push_back("OneLibrary's \"" + m_playlist + "\" is a folder, not a playlist");
                 folders << QStringLiteral("onelibrary");
             } else {
                 bool addedHere = false;
                 try {
-                    addedHere = writer.addToPlaylist(m_playlist, m_filePath);
+                    addedHere = byTitles ? writer.addToPlaylistById(*byTitles, m_filePath)
+                                         : writer.addToPlaylist(m_playlist, m_filePath);
                 } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                     leftAlone.push_back("OneLibrary has no row for the file");
                 }
                 if (addedHere) {
                     ++added;
-                    if (m_toIndex) {
+                    if (m_toIndex && byTitles) {
+                        notPlaced.push_back("OneLibrary's playlist is found by its titles, and placing goes by path");
+                    } else if (m_toIndex) {
                         const auto file = writer.contentIdsForFile(m_filePath);
                         std::vector<int64_t> order;
                         for (const auto &[content, sequence] : writer.playlistContent(m_playlist)) {
@@ -987,7 +1202,19 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, AddLabel);
             const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
-            const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
+            std::optional<std::int64_t> listId;
+            if (m_titles.empty()) {
+                listId = engineListIdOf(session.writeRoot(), m_playlist);
+            } else {
+                const auto lists = infrastructure::engine::enginePlaylistIdsByTitles(session.writeRoot(), m_titles);
+                if (lists.size() > 1) {
+                    throw std::runtime_error("Engine has more than one playlist titled \"" + m_playlist
+                                             + "\" in one folder");
+                }
+                if (!lists.empty()) {
+                    listId = lists.front();
+                }
+            }
             if (!listId) {
                 leftAlone.push_back("Engine has no such playlist");
             } else if (ids.size() != 1) {
