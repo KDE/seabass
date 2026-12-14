@@ -216,10 +216,14 @@ public:
     // indistinguishable from a genuine hang. Defaults to NullProgressReporter
     // for callers (tests) that don't care.
     //
-    // cancel: checked between two tracks of the first phase only. A
-    // cancel there throws the scratch build away and returns with
-    // `cancelled` set and nothing created at `directory`; the second
-    // phase is one copy and runs to its end once started.
+    // cancel: checked between two tracks of the first phase. A cancel
+    // there throws the scratch build away and returns with `cancelled`
+    // set and nothing created at `directory`. The second phase honours
+    // it too, between two chunks of the copy and once more right before
+    // the final flush: whatever the copy had already put at `directory`
+    // is removed again before returning. Only a cancel that arrives
+    // while that final flush is running comes too late, and the library
+    // is finished.
     //
     // rekordboxLibrarySequence: the sequence export.pdb carried when
     // `tracks` were read from it (issue #42). A library made from that

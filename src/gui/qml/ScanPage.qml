@@ -2037,7 +2037,7 @@ Page {
             hoverEnabled: true
             ToolTip.visible: hovered
             ToolTip.delay: 400
-            ToolTip.text: qsTr("For a track that is on the stick twice: keeps the better copy and moves the other copy's cues and playlists onto it, then removes the other copy.")
+            ToolTip.text: qsTr("For a track that is on the stick twice: keeps the better copy and moves the other copy's cues and playlists onto it. The other copy leaves the library, and its file is listed for Free Up Space to delete.")
         }
         MenuItem {
             objectName: "findMatchingItem"
