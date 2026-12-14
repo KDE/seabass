@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <system_error>
+#include <string_view>
 #include <vector>
 
 namespace seabass::infrastructure
@@ -115,6 +116,40 @@ FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_cod
 // flushFilesystemOfChecked() does. {} puts the real one back.
 using FilesystemFlushForTests = std::function<FilesystemFlush(const std::string &path, std::error_code &error)>;
 void setFilesystemFlushForTests(FilesystemFlushForTests flush);
+// Closing a file that was written costs a tenth of a second on a FAT stick
+// mounted with "flush", which is how desktops mount removable vfat: the
+// kernel sleeps in the closing thread at the last close of a writable file.
+// An import writes about a dozen files per track, so on an XDJ-RX2's FAT32
+// stick the closes alone were more than a second per track, one after the
+// other. So a durable write that has flushed its file hands the descriptor
+// here and goes on: a few threads close them, and their sleeps overlap.
+//
+// Nothing a reader can see depends on the close. The data is on the stick
+// before the descriptor comes here (fsync), the rename that follows works
+// on an open file, and the name is never whole before the rename. What
+// does depend on it is unmounting, which an open file refuses, so every
+// holder of the stick's write lock waits for the closes when it lets go
+// (StickWriteLock), and so do flushFilesystemOf() and the unmount itself.
+//
+// POSIX only. A Windows handle that is still open keeps a rename and a
+// delete out, so Windows closes where it always did. Never for an SQLite
+// file: a close drops every POSIX lock this process holds on the file,
+// including SQLite's own, from any descriptor.
+//
+// `fd` is a file already flushed, with `name` its path (the name it will
+// have, if it is a temp) and `firstBytes` the start of what it holds. An
+// SQLite file by either is closed here and now.
+#if !defined(_WIN32)
+void closeLater(int fd, const std::string &name, std::string_view firstBytes);
+#endif
+// Returns once every descriptor handed to closeLater() so far is closed.
+// Never throws. A no-op on Windows.
+void drainDeferredCloses() noexcept;
+// How many descriptors are handed over and not yet closed.
+std::size_t deferredClosesPending();
+// For tests: every close waits this long first, so that one still pending
+// can be seen. Zero, the default, for no wait.
+void setDeferredCloseDelayForTesting(unsigned milliseconds);
 
 // Whether `path` names one of rekordbox's analysis files: a name ending in
 // .DAT, .EXT or .2EX, in any case. Where they sit is not asked: a false

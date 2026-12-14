@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/durable_file_write.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
@@ -188,6 +189,33 @@ int main()
         assert(heldNow == 1 && "only the new holder is held now");
         (void)heldNow;
         std::cout << "case 8 (after a dropped lock the path is locked again, and the dropped one touches nothing) OK\n";
+    }
+
+    // A holder lets go only once every file it wrote is closed: a durable
+    // write closes later and on another thread, and a file still open
+    // keeps the stick from being unmounted after the save. Each close
+    // waits a while here, so one still pending would be seen.
+    {
+        const fs::path stick = root / "closes";
+        fs::create_directories(stick);
+        const fs::path lockPath = stick / ".write.lock";
+        seabass::infrastructure::setDeferredCloseDelayForTesting(300);
+        {
+            StickWriteLock lock(lockPath);
+            for (int i = 0; i < 4; ++i) {
+                assert(seabass::infrastructure::writeFileDurablyAtomic(
+                    seabass::pathToUtf8(stick / ("ANLZ000" + std::to_string(i) + ".EXT")), "analysis"));
+            }
+        }
+        assert(seabass::infrastructure::deferredClosesPending() == 0 && "released after the closes");
+        {
+            StickWriteLock lock(lockPath);
+            assert(seabass::infrastructure::writeFileDurablyAtomic(seabass::pathToUtf8(stick / "ANLZ0009.DAT"), "x"));
+            lock.releaseAndRemoveFile();
+            assert(seabass::infrastructure::deferredClosesPending() == 0 && "removed after the closes");
+        }
+        seabass::infrastructure::setDeferredCloseDelayForTesting(0);
+        std::cout << "case 9 (a lock lets go once every file written under it is closed) OK\n";
     }
 
     fs::remove_all(root);

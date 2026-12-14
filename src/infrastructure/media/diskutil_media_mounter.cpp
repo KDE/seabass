@@ -5,6 +5,7 @@
 #include "infrastructure/media/diskutil_media_mounter.hpp"
 
 #include "infrastructure/media/macos_disk_description.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/process/run_command.hpp"
 #include "infrastructure/system/rekordbox_process_detector.hpp"
 
@@ -92,6 +93,8 @@ bool DiskutilMediaMounter::unmount(const std::string &devicePath, std::string &e
     }
     m_lastRefusalLasting = false;
     m_lastRefusalHolder.clear();
+    // A file still being closed (closeLater()) would refuse the eject.
+    drainDeferredCloses();
     if (runDiskutil({"diskutil", "eject", "/dev/" + disk}, "eject", errorMessage)) {
         return true;
     }

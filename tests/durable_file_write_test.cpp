@@ -9,6 +9,7 @@
 #include <iostream>
 #include <sstream>
 #include <system_error>
+#include <string>
 
 #include "infrastructure/durable_file_write.hpp"
 
@@ -263,6 +264,43 @@ int main()
         }
         assert(counters.snapshot().directorySyncs == 2 && "another directory's flush is not this one's");
         std::cout << "case 8 (a directory flush left for later happens exactly once) OK\n";
+    }
+
+    // A durable write closes its file later and on another thread (on a FAT
+    // stick mounted with "flush" every close sleeps a tenth of a second),
+    // never an SQLite file's, and flushFilesystemOf() waits for the closes.
+    // Each close waits a while here, so one still pending can be seen.
+    {
+#if !defined(_WIN32)
+        drainDeferredCloses();
+        setDeferredCloseDelayForTesting(300);
+        const std::string anlz = seabass::pathToUtf8(root / "ANLZ0001.DAT");
+        assert(writeFileDurablyAtomic(anlz, "analysis bytes"));
+        assert(deferredClosesPending() == 1 && "the close of a flushed file comes later");
+        assert(readFile(seabass::pathFromUtf8(anlz)) == "analysis bytes" && "the file is whole under its name meanwhile");
+        drainDeferredCloses();
+        assert(deferredClosesPending() == 0);
+
+        const std::string catalog = seabass::pathToUtf8(root / "catalog.bin");
+        assert(writeFileDurablyAtomic(catalog, std::string("SQLite format 3\0rest of a database", 35)));
+        assert(deferredClosesPending() == 0 && "an SQLite file by its bytes is closed at once");
+        for (const char *name : {"m.db", "m.db-journal", "exportLibrary.db-wal", "x.db-shm"}) {
+            assert(writeFileDurablyAtomic(seabass::pathToUtf8(root / name), "not a header"));
+            assert(deferredClosesPending() == 0 && "an SQLite file by its name is closed at once");
+        }
+
+        for (int i = 0; i < 3; ++i) {
+            assert(writeFileDurablyAtomic(seabass::pathToUtf8(root / ("cover" + std::to_string(i) + ".jpg")), "jpeg"));
+        }
+        assert(deferredClosesPending() > 0);
+        flushFilesystemOf(seabass::pathToUtf8(root));
+        assert(deferredClosesPending() == 0 && "the flush at the end of a save leaves no file open");
+        setDeferredCloseDelayForTesting(0);
+        std::cout << "case 9 (a durable write closes later, never a database, and the flush waits for it) OK\n";
+#else
+        assert(deferredClosesPending() == 0);
+        std::cout << "case 9 (Windows closes where it writes) OK\n";
+#endif
     }
 
     fs::remove_all(root);

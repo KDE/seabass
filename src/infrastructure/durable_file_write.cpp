@@ -14,6 +14,8 @@
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -24,6 +26,7 @@
 #include <sstream>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #if defined(_WIN32)
@@ -52,7 +55,7 @@ namespace
 // wchar_t* the W calls want, on POSIX the char* open() wants. The public
 // std::string paths are UTF-8 by the rule in utf8_path.hpp and are
 // converted once, at the entry points below.
-bool writeFileDurably(const fs::path &path, const std::string &data)
+bool writeFileDurably(const fs::path &path, const std::string &data, bool /*closeLaterAllowed*/)
 {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
@@ -109,9 +112,132 @@ bool appendDurably(const fs::path &path, const std::string &data)
 
 #else
 
-bool writeFileDurably(const fs::path &path, const std::string &data)
+// The threads behind closeLater(). Made once and never destroyed: a
+// descriptor still handed over when the process ends is closed by the
+// kernel, and a static destructor that writes a file late cannot find the
+// pool gone.
+class DeferredCloses
 {
-    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+public:
+    static DeferredCloses &instance()
+    {
+        static DeferredCloses *const pool = new DeferredCloses;
+        return *pool;
+    }
+
+    void add(int fd)
+    {
+        std::unique_lock<std::mutex> guard(m_lock);
+        if (!m_started) {
+            m_started = true;
+            for (unsigned i = 0; i < Threads; ++i) {
+                try {
+                    std::thread([this] { run(); }).detach();
+                    ++m_threads;
+                } catch (...) {
+                    break;
+                }
+            }
+        }
+        if (m_threads == 0) {
+            // No thread could be started: closed here, as before.
+            guard.unlock();
+            ::close(fd);
+            return;
+        }
+        // A bound on the descriptors open at once: past it the writer
+        // waits for a close, as it did before the pool.
+        m_room.wait(guard, [this] { return m_queue.size() < MaxQueued; });
+        m_queue.push_back(fd);
+        m_work.notify_one();
+    }
+
+    void drain()
+    {
+        std::unique_lock<std::mutex> guard(m_lock);
+        m_idle.wait(guard, [this] { return m_queue.empty() && m_busy == 0; });
+    }
+
+    std::size_t pending()
+    {
+        const std::lock_guard<std::mutex> guard(m_lock);
+        return m_queue.size() + m_busy;
+    }
+
+    void setDelay(unsigned milliseconds) { m_delayMs.store(milliseconds); }
+
+private:
+    // Eight closes sleeping at once take a FAT stick's import from one
+    // close's sleep per file to an eighth of it, and more threads gain
+    // little: the writes between the closes then take the time.
+    static constexpr unsigned Threads = 8;
+    static constexpr std::size_t MaxQueued = 64;
+
+    void run()
+    {
+        for (;;) {
+            int fd = -1;
+            {
+                std::unique_lock<std::mutex> guard(m_lock);
+                m_work.wait(guard, [this] { return !m_queue.empty(); });
+                fd = m_queue.front();
+                m_queue.pop_front();
+                ++m_busy;
+                m_room.notify_one();
+            }
+            if (const unsigned delay = m_delayMs.load(); delay > 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+            }
+            // The file was flushed before it came here, so what close()
+            // says about the data has been said by fsync() already.
+            ::close(fd);
+            {
+                const std::lock_guard<std::mutex> guard(m_lock);
+                --m_busy;
+                if (m_queue.empty() && m_busy == 0) {
+                    m_idle.notify_all();
+                }
+            }
+        }
+    }
+
+    std::mutex m_lock;
+    std::condition_variable m_work;
+    std::condition_variable m_room;
+    std::condition_variable m_idle;
+    std::deque<int> m_queue;
+    std::size_t m_busy = 0;
+    unsigned m_threads = 0;
+    bool m_started = false;
+    std::atomic<unsigned> m_delayMs{0};
+};
+
+// What a file's close must not be deferred for, by its name or its first
+// bytes: an SQLite database and its journals. A close drops this process's
+// POSIX locks on the file from every descriptor, SQLite's own included, so
+// a late close of a database Seabass has open again would unlock it under
+// SQLite's feet.
+bool mayCloseLater(const std::string &name, std::string_view firstBytes)
+{
+    static constexpr std::string_view SqliteHeader("SQLite format 3\0", 16);
+    if (firstBytes.substr(0, SqliteHeader.size()) == SqliteHeader) {
+        return false;
+    }
+    std::string lower = name;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const std::string_view end : {std::string_view(".db"), std::string_view(".sqlite"), std::string_view("-journal"),
+                                       std::string_view("-wal"), std::string_view("-shm")}) {
+        if (lower.size() >= end.size() && std::string_view(lower).substr(lower.size() - end.size()) == end) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool writeFileDurably(const fs::path &path, const std::string &data, bool closeLaterAllowed)
+{
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) {
         return false;
     }
@@ -137,7 +263,11 @@ bool writeFileDurably(const fs::path &path, const std::string &data)
         ok = ::fsync(fd) == 0;
 #endif
     }
-    ::close(fd);
+    if (ok && closeLaterAllowed) {
+        DeferredCloses::instance().add(fd);
+    } else {
+        ::close(fd);
+    }
     return ok;
 }
 
@@ -261,7 +391,12 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
     const fs::path target = pathFromUtf8(path);
     fs::path tempPath = target;
     tempPath += ".tmp-seabass-write";
-    if (!writeFileDurably(tempPath, data)) {
+#if defined(_WIN32)
+    const bool closeLaterAllowed = false;
+#else
+    const bool closeLaterAllowed = mayCloseLater(path, data);
+#endif
+    if (!writeFileDurably(tempPath, data, closeLaterAllowed)) {
         std::error_code removeEc;
         fs::remove(tempPath, removeEc);
         return false;
@@ -366,6 +501,48 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
     return writeFileDurablyAtomic(targetPath, bytes);
 }
 
+#if defined(_WIN32)
+
+void drainDeferredCloses() noexcept {}
+
+std::size_t deferredClosesPending()
+{
+    return 0;
+}
+
+void setDeferredCloseDelayForTesting(unsigned) {}
+
+#else
+
+void closeLater(int fd, const std::string &name, std::string_view firstBytes)
+{
+    if (mayCloseLater(name, firstBytes)) {
+        DeferredCloses::instance().add(fd);
+    } else {
+        ::close(fd);
+    }
+}
+
+void drainDeferredCloses() noexcept
+{
+    try {
+        DeferredCloses::instance().drain();
+    } catch (...) {
+    }
+}
+
+std::size_t deferredClosesPending()
+{
+    return DeferredCloses::instance().pending();
+}
+
+void setDeferredCloseDelayForTesting(unsigned milliseconds)
+{
+    DeferredCloses::instance().setDelay(milliseconds);
+}
+
+#endif
+
 bool flushFilesystemOf(const std::string &path)
 {
     std::error_code error;
@@ -389,6 +566,10 @@ void setFilesystemFlushForTests(FilesystemFlushForTests flush)
 FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error)
 {
     error.clear();
+    // The closes first: on a FAT stick a close still writes the file's
+    // directory entry, and this is the flush that is meant to leave
+    // nothing behind.
+    drainDeferredCloses();
     if (const FilesystemFlushForTests &standIn = filesystemFlushForTests(); standIn) {
         return standIn(path, error);
     }

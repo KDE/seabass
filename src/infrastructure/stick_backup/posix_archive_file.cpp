@@ -222,6 +222,13 @@ PosixArchiveFile::~PosixArchiveFile()
     }
 }
 
+int PosixArchiveFile::releaseFd()
+{
+    const int fd = m_fd;
+    m_fd = -1;
+    return fd;
+}
+
 void PosixArchiveFile::append(std::span<const std::byte> bytes)
 {
     if (m_mode == OpenMode::ReadOnly) {

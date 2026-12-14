@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <optional>
 #include <span>
+#include <string>
 #include <system_error>
 #include <vector>
 
@@ -168,6 +169,8 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         const std::uint64_t size = in.size();
         hashing::Sha256 hasher;
         bool cancelled = false;
+        // What closeLater() is told the file starts with.
+        std::string firstBytes;
         {
             PosixArchiveFile out(longPathSafe(temp), PosixArchiveFile::OpenMode::ReadWrite);
             // The temporary file starts empty whatever the remove above
@@ -183,6 +186,9 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
                 }
                 const std::size_t piece = static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), size - offset));
                 in.readAt(offset, std::span<std::byte>(buffer.data(), piece));
+                if (offset == 0) {
+                    firstBytes.assign(reinterpret_cast<const char *>(buffer.data()), std::min<std::size_t>(piece, 16));
+                }
                 out.append(std::span<const std::byte>(buffer.data(), piece));
                 hasher.update(std::span<const std::byte>(buffer.data(), piece));
                 offset += piece;
@@ -192,6 +198,12 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
             }
             if (!cancelled) {
                 out.barrier();
+#if !defined(_WIN32)
+                // Flushed: the close may come later and on another thread
+                // (closeLater() says why on a FAT stick that is worth it).
+                // The read-back below opens its own descriptor.
+                closeLater(out.releaseFd(), pathToUtf8(destination), firstBytes);
+#endif
             }
         }
         if (cancelled) {

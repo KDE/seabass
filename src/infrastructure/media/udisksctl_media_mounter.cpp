@@ -4,6 +4,7 @@
 
 #include "infrastructure/media/udisksctl_media_mounter.hpp"
 
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/process/run_command.hpp"
 
 namespace seabass::infrastructure::media
@@ -31,6 +32,8 @@ std::optional<std::string> UdisksctlMediaMounter::mount(const std::string &devic
 
 bool UdisksctlMediaMounter::unmount(const std::string &devicePath, std::string &errorMessage)
 {
+    // A file still being closed (closeLater()) would refuse the unmount.
+    drainDeferredCloses();
     auto result = runCommand({"udisksctl", "unmount", "-b", devicePath, "--no-user-interaction"});
     if (result.exitCode != 0) {
         errorMessage = result.output.empty() ? "udisksctl unmount failed" : result.output;

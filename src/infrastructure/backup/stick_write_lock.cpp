@@ -8,6 +8,7 @@
 #include <mutex>
 #include <set>
 
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #if defined(__linux__) || defined(__APPLE__)
@@ -112,6 +113,11 @@ StickWriteLock::StickWriteLock(const fs::path &lockFilePath) : m_fd(-1), m_path(
 
 StickWriteLock::~StickWriteLock()
 {
+    // Every file the holder wrote is closed before the next one may write
+    // or unmount the stick: a durable write closes later and elsewhere
+    // (closeLater() in durable_file_write.hpp), and an open file keeps
+    // the stick from being unmounted.
+    drainDeferredCloses();
     noteReleased(this);
     if (m_fd >= 0) {
         ::flock(m_fd, LOCK_UN);
@@ -121,6 +127,7 @@ StickWriteLock::~StickWriteLock()
 
 void StickWriteLock::releaseAndRemoveFile()
 {
+    drainDeferredCloses();
     noteReleased(this);
     if (m_fd < 0) {
         return;

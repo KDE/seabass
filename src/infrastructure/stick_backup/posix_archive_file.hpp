@@ -48,6 +48,13 @@ public:
     void truncate(std::uint64_t newSize) override;
     void barrier() override;
 
+#if !defined(_WIN32)
+    // Lets go of the descriptor without closing it, for a caller that
+    // closes it somewhere else (closeLater() in durable_file_write.hpp).
+    // The object holds nothing afterwards; any further call on it throws.
+    int releaseFd();
+#endif
+
 private:
     std::filesystem::path m_path;
     OpenMode m_mode;
