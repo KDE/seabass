@@ -79,6 +79,9 @@ TestCase {
                         fn();
                     }
                     fakeController.pendingChanged();
+                    if (fakeController.queued.length > 0) {
+                        stager.restart();
+                    }
                 }
             }
             function stageLater(fn) {
@@ -117,13 +120,21 @@ TestCase {
             // Staged a moment later, with pendingChanged alone to say so
             // (as the real controller does): the add and its removal both.
             property bool lateStaging: false
+            // The page's own refusal: the call answers false.
+            property bool refuseNextAdd: false
             function addToPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom) {
+                if (refuseNextAdd) {
+                    refuseNextAdd = false;
+                    return false;
+                }
                 if (lateStaging && missingForNextAdd.length === 0 && foldersForNextAdd.length === 0) {
                     calls.push(["add", rekordboxPath, enginePath, playlist, filePath, title]);
+                    // The add first; its removal a tick later, with a signal
+                    // of its own, as the real controller's second lookup.
                     queued.push(() => {
                         staged["a:" + playlist + "|" + filePath] = true;
                         if (moveFrom !== undefined && moveFrom.length > 0) {
-                            staged["r:" + moveFrom + "|" + filePath] = true;
+                            queued.push(() => { staged["r:" + moveFrom + "|" + filePath] = true; });
                         }
                     });
                     stager.restart();
@@ -3079,7 +3090,6 @@ TestCase {
         tryCompare(t.page, "playlistPopupCount", 0);
 
         // The real controller says it with pendingChanged alone.
-        delete t.fake.pendingRenames["Held Reversed"];
         t.fake.pendingRenames = {};
         openTestPopup(t, "Held Playlist");
         compare(t.page.playlistPopupCount, 1);
@@ -3925,8 +3935,40 @@ TestCase {
         tryCompare(t.card, "visible", false, 3000);
         const note = findChild(t.page, "dropNote");
         compare(note.visible, false, "not before it is staged");
+        // The add is staged and signalled; its removal comes a tick later.
+        tryVerify(() => t.fake.isAdditionStaged("Held Reversed", "/nonexistent/c.mp3"), 3000);
+        compare(t.fake.isRemovalStaged("Held Playlist", "/nonexistent/c.mp3"), false);
+        wait(50);
+        compare(note.visible, false, "not between the add and its removal");
         tryCompare(note, "visible", true, 3000);
+        compare(t.fake.isRemovalStaged("Held Playlist", "/nonexistent/c.mp3"), true);
         compare(note.text, "\"Carried\" moved to \"Held Reversed\"");
+        cleanupExperimental();
+    }
+
+    // The controller refuses with a message before it stages (here it
+    // stages anyway): no note.
+    function test_noNoteAfterTheControllerRefuses() {
+        const t = makeDragPage();
+        t.fake.lateStaging = true;
+        dropCarriedWithModifiers(t, Qt.ShiftModifier);
+        t.fake.errorMessage = "Refused for the test";
+        tryCompare(t.card, "visible", false, 3000);
+        tryVerify(() => t.fake.isAdditionStaged("Held Reversed", "/nonexistent/c.mp3"), 3000);
+        wait(100);
+        compare(findChild(t.page, "dropNote").visible, false);
+        cleanupExperimental();
+    }
+
+    // The page's own refusal (the call answers false): no note.
+    function test_noNoteWhenThePageRefuses() {
+        const t = makeDragPage();
+        t.fake.refuseNextAdd = true;
+        dropCarriedWithModifiers(t, Qt.ShiftModifier);
+        tryCompare(t.card, "visible", false, 3000);
+        wait(100);
+        compare(t.fake.calls.length, 0);
+        compare(findChild(t.page, "dropNote").visible, false);
         cleanupExperimental();
     }
 

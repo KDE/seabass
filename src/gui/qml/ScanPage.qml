@@ -2823,8 +2823,9 @@ Page {
     // fades. An overlay, so nothing moves, and it takes no click.
     property int dropNoteHold: 1200
     // The note waiting for its add to be staged: text, playlist, filePath,
-    // and the drop point `at`. Dropped after a few seconds: an add that was
-    // refused, or asked about and not confirmed, says nothing.
+    // and the drop point `at`. The controller's signals are the answer: it
+    // shows when the add is staged, and is forgotten on a question, a
+    // refusal or a new drag. The timer is only a 10 s backstop.
     property var awaitedDropNote: null
     Timer {
         id: dropNoteWait
@@ -2853,6 +2854,14 @@ Page {
         }
         function onErrorMessageChanged() {
             if (root.playlistEditController.errorMessage.length > 0) {
+                root.forgetAwaitedDropNote();
+            }
+        }
+    }
+    Connections {
+        target: trackDrag
+        function onDraggingChanged() {
+            if (trackDrag.dragging) {
                 root.forgetAwaitedDropNote();
             }
         }
@@ -5241,6 +5250,8 @@ Page {
         }
         if (!root.addTrackToPlaylist(playlist, trackDrag.filePath, trackDrag.title, trackDrag.targetIndex,
                                      moveFrom ?? "")) {
+            // Refused at once: nothing was staged, nothing to say.
+            root.forgetAwaitedDropNote();
             root.settled();
         }
     }
