@@ -2044,9 +2044,13 @@ public:
         namespace rb = seabass::infrastructure::rekordbox;
         try {
             rb::PdbRowWriter rows((stickRoot + QStringLiteral("/PIONEER/rekordbox/export.pdb")).toStdString());
-            // The file as export.pdb spells it, from the stick's root.
-            const std::string path = file.startsWith(stickRoot) ? file.mid(stickRoot.size()).toStdString()
-                                                                : file.toStdString();
+            // The file as export.pdb spells it, from the stick's root. The
+            // reader hands native separators ("\\" on Windows), the root
+            // comes with "/".
+            const QString filePath = QDir::fromNativeSeparators(file);
+            const QString root = QDir::fromNativeSeparators(stickRoot);
+            const std::string path = filePath.startsWith(root) ? filePath.mid(root.size()).toStdString()
+                                                               : filePath.toStdString();
             uint32_t first = 0;
             for (const auto &row : rows.trackPathRows()) {
                 if (row.filePath == path) {
