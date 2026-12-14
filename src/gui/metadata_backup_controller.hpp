@@ -283,7 +283,7 @@ class MetadataBackupController : public QObject
     // stick, and what beat grids and waveforms take in the backup now.
     // Not offered where no stick is shown, or the analyses are off.
     Q_PROPERTY(bool detailedWaveformsOffered READ detailedWaveformsOffered NOTIFY analysisChanged)
-    Q_PROPERTY(bool detailedWaveforms READ detailedWaveforms WRITE setDetailedWaveforms NOTIFY detailedWaveformsChanged)
+    Q_PROPERTY(bool beatGridsAndWaveforms READ beatGridsAndWaveforms WRITE setBeatGridsAndWaveforms NOTIFY beatGridsAndWaveformsChanged)
     Q_PROPERTY(qint64 detailedWaveformBytes READ detailedWaveformBytes NOTIFY analysisChanged)
     Q_PROPERTY(qint64 analysisBytes READ analysisBytes NOTIFY analysisChanged)
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY selectionChanged)
@@ -359,10 +359,10 @@ public:
     // The tracks of either, each counted once.
     int analysisTracksToKeep() const;
     bool detailedWaveformsOffered() const { return m_hasScanned && !m_browsingStore && m_backsUpAnalyses; }
-    bool detailedWaveforms() const;
+    bool beatGridsAndWaveforms() const;
     // Refused while busy. Counts again what there is to keep; the ticks
     // stay as they are.
-    void setDetailedWaveforms(bool on);
+    void setBeatGridsAndWaveforms(bool on);
     qint64 detailedWaveformBytes() const { return m_detailedWaveformBytes; }
     qint64 analysisBytes() const { return m_analysisBytes; }
     // What a Save would do: the picked playlist's, each track once.
@@ -464,7 +464,7 @@ public:
 
 signals:
     void busyChanged();
-    void detailedWaveformsChanged();
+    void beatGridsAndWaveformsChanged();
     void selectionChanged();
     void progressChanged();
     void currentPhaseChanged();

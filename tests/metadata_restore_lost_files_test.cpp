@@ -348,7 +348,7 @@ struct Case
     // As Metadata Backup makes it; `cueMore`: the store has a cue more of
     // every track, so the cues are offered; `engineCues`: its cues of that
     // track are the ones Engine has.
-    void backUp(bool cueMore, bool detailed = true, const std::string &engineCues = {})
+    void backUp(bool cueMore, bool detailed = true, const std::string &engineCues = {}, bool analyses = true)
     {
         auto then = tracks;
         for (auto &track : then) {
@@ -381,9 +381,11 @@ struct Case
         options.libraryId = "library-149";
         options.stickLabel = "FIX149";
         options.detailedWaveforms = detailed;
+        options.analyses = analyses;
         const auto kept =
             local::backUpAnalyses(store, tracks, store.rowIdsFor(tracks, source), root, options, quiet, cancel);
-        check(kept.analysesAdded > 0, name + ": the analyses are backed up");
+        check(analyses ? kept.analysesAdded > 0 : kept.analysesAdded == 0 && kept.analysesRead == 0,
+              name + ": the analyses are " + (analyses ? "backed up" : "left out"));
     }
     // The cues of this track as the backup has them, whatever it had.
     void storeCues(const std::string &file, const std::vector<domain::CuePoint> &cues)
@@ -498,6 +500,23 @@ void detailedWaveformsOff()
     check(hasCueMore(now, lost.file, Engine), "2: Engine has its cues");
     check(hasCueMore(now, c.picked[1].file, Rekordbox),
           "2: the rest is saved");
+}
+
+// A backup made with the one box off (or by a Seabass before #149) holds the
+// rows and cues but no analysis part: restoring it still brings the cues back.
+void backupWithoutTheAnalysisPart()
+{
+    Case c("no-analysis-part");
+    c.backUp(true, true, {}, false);
+    const Picked lost = c.picked[0];
+    c.scan();
+    c.controller->stageAll();
+    check(c.model->isMetadataStaged(c.indexOf(lost)), "9: the cues of the track are ticked");
+    check(!c.model->isAnalysisStaged(c.indexOf(lost)), "9: and no analysis file comes with them");
+    c.save();
+    const auto now = tracksOf(c.root);
+    check(hasCueMore(now, lost.file, Engine), "9: Engine has its cues");
+    check(hasCueMore(now, lost.file, Rekordbox), "9: rekordbox has its cues");
 }
 
 void withoutTheChoice()
@@ -1473,7 +1492,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
 
     const std::vector<std::function<void()>> cases{
-        everythingTicked, detailedWaveformsOff,   withoutTheChoice,     goneDuringTheSave,
+        everythingTicked, detailedWaveformsOff, backupWithoutTheAnalysisPart,   withoutTheChoice,     goneDuringTheSave,
         cuesEngineStillHas, fullerRecord,         replaceWithoutTheExt, oneLibraryRefused,
         copiesThatCannotBeTold, twoBackupsOfOneSet, refusedStaging,
         noOriginsFromFilesPutBack, gridTickedAfterTheRating, cuesBehindAReplace, whatTheRowSays,

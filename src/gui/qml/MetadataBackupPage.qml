@@ -264,13 +264,16 @@ Page {
         return line.charAt(0).toUpperCase() + line.slice(1) + ". Nothing has happened yet.";
     }
 
-    // What the detailed waveforms cost, under their tick box.
+    // What the beat grids and waveforms cost, under their tick box: the
+    // whole part, in or out together. The detailed waveforms are nearly all
+    // of it.
     function detailedWaveformsCost(stick, bytesOnStick, bytesInBackup) {
         return (bytesOnStick > 0
-                ? "They take up to " + root.formatBytes(bytesOnStick) + " of this computer's disk for " + stick + ". "
-                : stick + " has none. ")
-            + "Beat grids and overview waveforms are backed up either way. All of it takes "
-            + root.formatBytes(bytesInBackup) + " in the backup now.";
+                ? "Beat grids and waveforms take up to " + root.formatBytes(bytesOnStick)
+                  + " of this computer's disk for " + stick + ", nearly all of it detailed waveforms. "
+                : "The beat grids and waveforms of " + stick + " take little room. ")
+            + "The backup holds " + root.formatBytes(bytesInBackup) + " of them now. "
+            + "Without this box a backup keeps only the cue points, ratings and other metadata.";
     }
 
     // What a run kept of the beat grids and waveforms (#149), a line each.
@@ -773,8 +776,9 @@ Page {
             }
         }
 
-        // rekordbox's detailed waveforms are most of what a backup of beat
-        // grids and waveforms takes, so they are a choice, its cost beside it.
+        // The beat grids and waveforms are one part, in a backup whole or not
+        // at all (the detailed waveforms are most of what it takes), its cost
+        // beside the box.
         ColumnLayout {
             objectName: "detailedWaveformsChoice"
             Layout.fillWidth: true
@@ -785,13 +789,13 @@ Page {
                 id: detailedWaveformsBox
                 objectName: "detailedWaveformsBox"
                 leftPadding: 0
-                text: "Back up detailed waveforms"
+                text: "Also back up waveforms and beat grids"
                 enabled: !controller.busy
-                checked: controller.detailedWaveforms
+                checked: controller.beatGridsAndWaveforms
                 onToggled: {
-                    controller.detailedWaveforms = checked;
+                    controller.beatGridsAndWaveforms = checked;
                     // The controller's, whether it took the click or not.
-                    checked = Qt.binding(() => controller.detailedWaveforms);
+                    checked = Qt.binding(() => controller.beatGridsAndWaveforms);
                 }
             }
             Label {

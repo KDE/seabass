@@ -57,18 +57,15 @@ std::function<void()> &storeGate()
 }
 
 
-// What a backup keeps of the analyses (#149): the preference, defaulting
-// to everything (BackUpDetailedWaveformsByDefault). Read on the GUI thread.
+// What a backup keeps of the analyses (#149): the one all-or-nothing
+// preference, on by default. On, a backup keeps the whole analysis part (beat
+// grids, overview and detailed waveforms, where the cue points were first);
+// off, none of it. Read on the GUI thread.
 infrastructure::local::AnalysisBackupOptions analysisBackupOptions()
 {
     infrastructure::local::AnalysisBackupOptions options;
     const QSettings settings = openSeabassSettings();
     options.analyses = settings.value(QStringLiteral("metadataBackup/beatGridsAndWaveforms"), true).toBool();
-    options.detailedWaveforms =
-        settings
-            .value(QStringLiteral("metadataBackup/detailedWaveforms"),
-                   infrastructure::local::BackUpDetailedWaveformsByDefault)
-            .toBool();
     return options;
 }
 
@@ -187,7 +184,11 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
         // again, Copy Beat Grids or a player, with nothing else changed,
         // is still something a Save keeps. Reads the stick's analysis
         // files and Engine's rows; writes nothing.
-        if (analysisOptions.analyses) {
+        // Counted with the box off too, for the cost line and to know the
+        // box is offered; what it finds to keep is then dropped.
+        {
+            const bool analysesOn = analysisOptions.analyses;
+            analysisOptions.analyses = true;
             progress.start("Comparing beat grids and waveforms", 0);
             MetadataSource source;
             source.stickRoot = pathFromQString(libraryPath).parent_path();
@@ -197,10 +198,12 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
             const auto count = infrastructure::local::backUpAnalyses(
                 store, stickTracks, store.rowIdsFor(stickTracks, source), source.stickRoot, analysisOptions, quiet,
                 cancel);
-            result.analysesToKeep = count.tracksToKeep;
-            result.cueOriginsToKeep = count.cueOriginsKept;
-            result.analysesAt = count.analysesAt;
-            result.cueOriginsAt = count.cueOriginsAt;
+            if (analysesOn) {
+                result.analysesToKeep = count.tracksToKeep;
+                result.cueOriginsToKeep = count.cueOriginsKept;
+                result.analysesAt = count.analysesAt;
+                result.cueOriginsAt = count.cueOriginsAt;
+            }
             result.backsUpAnalyses = !store.analysisTablesFromNewerBuild();
             result.detailedWaveformBytes = static_cast<qint64>(count.detailedBytesOnStick);
             result.analysisBytes = static_cast<qint64>(store.analysisBytesOnDisk());
@@ -866,23 +869,35 @@ infrastructure::local::AnalysisBackupOptions MetadataBackupController::stickAnal
     return options;
 }
 
-bool MetadataBackupController::detailedWaveforms() const
+bool MetadataBackupController::beatGridsAndWaveforms() const
 {
-    return analysisBackupOptions().detailedWaveforms;
+    return analysisBackupOptions().analyses;
 }
 
-void MetadataBackupController::setDetailedWaveforms(bool on)
+void MetadataBackupController::setBeatGridsAndWaveforms(bool on)
 {
-    if (busy() || on == detailedWaveforms()) {
+    if (busy() || on == beatGridsAndWaveforms()) {
         return;
     }
     {
         QSettings settings = openSeabassSettings();
-        settings.setValue(QStringLiteral("metadataBackup/detailedWaveforms"), on);
+        settings.setValue(QStringLiteral("metadataBackup/beatGridsAndWaveforms"), on);
         settings.sync();
     }
-    emit detailedWaveformsChanged();
+    emit beatGridsAndWaveformsChanged();
     if (!detailedWaveformsOffered()) {
+        return;
+    }
+    if (!on) {
+        // Nothing of the analysis part is kept any more: no count, no
+        // pending change. The ticks on the list stay.
+        m_analysesToKeep = 0;
+        m_cueOriginsToKeep = 0;
+        m_analysesAt.clear();
+        m_cueOriginsAt.clear();
+        m_analysisKeys.clear();
+        m_analysesStaged = false;
+        emit selectionChanged();
         return;
     }
     // Only the count of what there is to keep turns on it: not a scan,

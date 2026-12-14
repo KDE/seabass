@@ -1016,11 +1016,14 @@ TestCase {
         const choice = findChild(page, "detailedWaveformsChoice");
         verify(choice, "the choice must exist");
         verify(!choice.visible, "and not be offered for a stick that cannot be read");
-        compare(findChild(page, "detailedWaveformsBox").checked, true, "on by default");
+        const box = findChild(page, "detailedWaveformsBox");
+        compare(box.checked, true, "on by default");
+        compare(box.text, "Also back up waveforms and beat grids");
         const cost = page.detailedWaveformsCost("RV2", 1.5 * 1024 * 1024 * 1024, 300 * 1024 * 1024);
         verify(cost.indexOf("up to 1.50 GB") >= 0 && cost.indexOf("RV2") >= 0, cost);
-        verify(cost.indexOf("300.0 MB in the backup now") > 0, cost);
-        verify(page.detailedWaveformsCost("RV2", 0, 0).indexOf("RV2 has none.") === 0);
+        verify(cost.indexOf("holds 300.0 MB of them now") > 0, cost);
+        verify(cost.indexOf("only the cue points") > 0, cost);
+        verify(page.detailedWaveformsCost("RV2", 0, 0).indexOf("of RV2 take little room.") > 0);
         verify(cost.indexOf("--") < 0 && cost.indexOf("\u2014") < 0, "no dashes on screen");
     }
 

@@ -400,7 +400,7 @@ int main(int argc, char **argv)
             store.removeTracks({std::stoll(stored.front().sourceId)});
         }
         run.scan();
-        check(controller.detailedWaveforms() && controller.detailedWaveformsOffered()
+        check(controller.beatGridsAndWaveforms() && controller.detailedWaveformsOffered()
                   && controller.detailedWaveformBytes() > 0 && controller.analysisBytes() > 0,
               "6: on by default, its cost known");
         const auto recounted = [&] { return !controller.busy(); };
@@ -410,24 +410,41 @@ int main(int argc, char **argv)
         const int ticked = controller.stagedAddCount();
         check(ticked > 0, "6: something is ticked");
         check(controller.analysesToKeep() == 0, "6: nothing to keep before");
-        controller.setDetailedWaveforms(false);
-        waitFor(recounted, 300, "the count with the switch off");
-        check(!MetadataBackupController().detailedWaveforms(), "6: off is remembered");
-        check(controller.analysesToKeep() == 0 && controller.stagedAddCount() == ticked,
-              "6: off makes nothing to keep again, and the ticks stay");
-        // A grid changed and kept with the switch off has no detailed
-        // waveforms: turned on, there is one to keep.
+        // A grid changed on the stick: one analysis to keep, on.
         check(shiftOneBeat(dats[1]), "6: a grid shifted");
         controller.unstageAllForAdd();
         run.scan();
+        controller.stageAllForAdd();
+        check(controller.analysesToKeep() == 1 && controller.pendingCount() == ticked + 1,
+              "6: on, the changed grid is there to keep (" + std::to_string(controller.analysesToKeep()) + ")");
+        // The one box off: none of the analysis part is kept or counted.
+        controller.setBeatGridsAndWaveforms(false);
+        waitFor(recounted, 300, "the count with the box off");
+        check(!MetadataBackupController().beatGridsAndWaveforms(), "6: off is remembered");
+        check(controller.analysesToKeep() == 0 && controller.cueOriginsToKeep() == 0
+                  && controller.stagedAddCount() == ticked && controller.pendingCount() == ticked
+                  && !controller.pendingDescriptions().join(QStringLiteral("\n")).contains(QStringLiteral("beat grids")),
+              "6: off, nothing of it is pending or described, and the ticks stay");
+        // A scan with the box off finds none to keep either, still offers
+        // the box and knows its cost.
+        controller.unstageAllForAdd();
+        run.scan();
+        check(controller.detailedWaveformsOffered() && controller.analysesToKeep() == 0 && !controller.dirty()
+                  && controller.detailedWaveformBytes() > 0,
+              "6: a scan with the box off keeps nothing pending, the box and its cost stay");
+        // A backup of the ticked rows with the box off stores no analysis.
+        const int recordsBefore = records();
+        const auto plan = controller.stagedAddCount();
+        controller.stageAllForAdd();
         run.save();
+        check(plan == 0 && records() == recordsBefore,
+              "6: a backup with the box off adds no analysis record (" + std::to_string(records()) + ")");
         run.scan();
         controller.stageAllForAdd();
-        controller.setDetailedWaveforms(true);
-        waitFor(recounted, 300, "the count with the switch on");
-        check(controller.detailedWaveforms() && controller.analysesToKeep() == 1 && controller.dirty()
-                  && controller.stagedAddCount() == ticked,
-              "6: on again, the one kept without them is there to keep, and the ticks stay ("
+        controller.setBeatGridsAndWaveforms(true);
+        waitFor(recounted, 300, "the count with the box on");
+        check(controller.beatGridsAndWaveforms() && controller.analysesToKeep() >= 1 && controller.dirty(),
+              "6: on again, the changed grid and the rows stored meanwhile are there to keep ("
                   + std::to_string(controller.analysesToKeep()) + ")");
 
         // 6b. A playlist picked: the Save count, the list and the backup are
