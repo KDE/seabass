@@ -281,7 +281,8 @@ class MetadataBackupController : public QObject
     // The switch for rekordbox's detailed waveforms (the .EXT and .2EX),
     // a setting, on by default; read with its cost: what they take on the
     // stick, and what beat grids and waveforms take in the backup now.
-    // Not offered where no stick is shown, or the analyses are off.
+    // Not offered where no stick is shown or the store is browsed; it stays
+    // offered with the analyses off, so that they can be turned on again.
     Q_PROPERTY(bool detailedWaveformsOffered READ detailedWaveformsOffered NOTIFY analysisChanged)
     Q_PROPERTY(bool beatGridsAndWaveforms READ beatGridsAndWaveforms WRITE setBeatGridsAndWaveforms NOTIFY beatGridsAndWaveformsChanged)
     Q_PROPERTY(qint64 detailedWaveformBytes READ detailedWaveformBytes NOTIFY analysisChanged)
@@ -551,6 +552,9 @@ private:
     std::vector<std::size_t> m_analysesAt;
     std::vector<std::size_t> m_cueOriginsAt;
     bool m_analysesStaged = false;
+    // The person unstaged the analyses (Unstage all); kept through the box
+    // turned off and on, cleared by staging again, a scan, a Save or a Clear.
+    bool m_analysesUnstagedByHand = false;
     bool m_backsUpAnalyses = false;
     // The settings, for the stick shown.
     infrastructure::local::AnalysisBackupOptions stickAnalysisOptions() const;

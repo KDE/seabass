@@ -789,6 +789,7 @@ void MetadataBackupController::startScan(const QString &libraryPath, const QStri
     m_cueOriginsAt.clear();
     m_analysisKeys.clear();
     m_analysesStaged = false;
+    m_analysesUnstagedByHand = false;
     emit sourceChanged();
     emit filterChanged();
     emit analysisChanged();
@@ -855,6 +856,7 @@ void MetadataBackupController::discardStagingAndBrowseStore()
     m_cueOriginsAt.clear();
     m_analysisKeys.clear();
     m_analysesStaged = false;
+    m_analysesUnstagedByHand = false;
     emit sourceChanged();
     emit filterChanged();
     emit analysisChanged();
@@ -923,8 +925,9 @@ void MetadataBackupController::setBeatGridsAndWaveforms(bool on)
                 if (count.cancelled) {
                     return;
                 }
-                // Unstaged by hand, they stay so.
-                const bool unstaged = !m_analysesStaged && m_analysesToKeep + m_cueOriginsToKeep > 0;
+                // Unstaged by hand, they stay so, through the box turned off
+                // and on again.
+                const bool unstaged = m_analysesUnstagedByHand;
                 m_analysesToKeep = count.tracksToKeep;
                 m_cueOriginsToKeep = count.cueOriginsKept;
                 m_analysesAt = count.analysesAt;
@@ -1004,6 +1007,7 @@ void MetadataBackupController::onScanFinished(MetadataBackupScanResult &&result)
     m_cueOriginsAt = std::move(result.cueOriginsAt);
     rememberAnalysisKeys();
     m_analysesStaged = m_analysesToKeep + m_cueOriginsToKeep > 0;
+    m_analysesUnstagedByHand = false;
     m_backsUpAnalyses = result.backsUpAnalyses;
     m_detailedWaveformBytes = result.detailedWaveformBytes;
     m_analysisBytes = result.analysisBytes;
@@ -1033,6 +1037,7 @@ void MetadataBackupController::stageAllForAdd()
 {
     m_proposalModel.stageAll();
     m_analysesStaged = m_analysesToKeep + m_cueOriginsToKeep > 0;
+    m_analysesUnstagedByHand = false;
     emit selectionChanged();
 }
 
@@ -1040,6 +1045,7 @@ void MetadataBackupController::unstageAllForAdd()
 {
     m_proposalModel.unstageAll();
     m_analysesStaged = false;
+    m_analysesUnstagedByHand = true;
     emit selectionChanged();
 }
 
@@ -1072,6 +1078,7 @@ void MetadataBackupController::clearAllStaging()
     // and Discard, not the toolbar's Unstage all.
     m_proposalModel.unstageEverything();
     m_analysesStaged = false;
+    m_analysesUnstagedByHand = false;
     emit selectionChanged();
 }
 
@@ -1236,6 +1243,7 @@ void MetadataBackupController::onSaveFinished()
     m_proposalModel.unstageAll();
     const std::set<std::string> keptStaging = m_proposalModel.stagedKeys();
     m_analysesStaged = false;
+    m_analysesUnstagedByHand = false;
     // Deletions ride along in the same Save, after the write, so a run
     // that fails to store does not also forget things.
     const bool deletionsDone = applyStagedDeletions();

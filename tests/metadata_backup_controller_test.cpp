@@ -443,9 +443,22 @@ int main(int argc, char **argv)
         controller.stageAllForAdd();
         controller.setBeatGridsAndWaveforms(true);
         waitFor(recounted, 300, "the count with the box on");
-        check(controller.beatGridsAndWaveforms() && controller.analysesToKeep() >= 1 && controller.dirty(),
+        check(controller.beatGridsAndWaveforms() && controller.analysesToKeep() == 2 && controller.dirty(),
               "6: on again, the changed grid and the rows stored meanwhile are there to keep ("
                   + std::to_string(controller.analysesToKeep()) + ")");
+        // Unstage all, the box off and on again: what the person unstaged
+        // stays unstaged, and the Save count does not grow back.
+        controller.unstageAllForAdd();
+        const int pendingUnstaged = controller.pendingCount();
+        controller.setBeatGridsAndWaveforms(false);
+        waitFor(recounted, 300, "the count with the box off, unstaged");
+        controller.setBeatGridsAndWaveforms(true);
+        waitFor(recounted, 300, "the count with the box on, unstaged");
+        check(controller.analysesToKeep() == 0 && controller.pendingCount() == pendingUnstaged,
+              "6: unstaged by hand, off and on again keeps the analyses unstaged ("
+                  + std::to_string(controller.pendingCount()) + " of " + std::to_string(pendingUnstaged) + ")");
+        controller.stageAllForAdd();
+        check(controller.analysesToKeep() > 0, "6: staging again brings them back");
 
         // 6b. A playlist picked: the Save count, the list and the backup are
         //     of its tracks only, a track counted once.
