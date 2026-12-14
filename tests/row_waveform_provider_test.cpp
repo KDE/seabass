@@ -504,6 +504,12 @@ void aPdbSeabassRewroteIsReadAgain()
     CHECK(seabass::infrastructure::copyFileDurablyAtomic(seabass::pathToUtf8(scratch), seabass::pathToUtf8(pdb)));
     fs::last_write_time(pdb, stamp);
     CHECK(fs::file_size(pdb) == size);
+    {
+        // Still a pdb that parses, with the track in it under the new name.
+        const seabass::infrastructure::rekordbox::AnlzPathIndex rewritten(seabass::pathToUtf8(stick));
+        const auto path = rewritten.pathFor(sourceId.toUInt());
+        CHECK(path && path->find("USBANLX") != std::string::npos);
+    }
 
     QString error;
     CHECK(service.strip(r, notCancelled, error).isNull() && "the new pdb has no analysis for the track");

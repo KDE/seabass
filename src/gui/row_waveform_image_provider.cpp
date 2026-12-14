@@ -386,8 +386,10 @@ QImage RowWaveformService::strip(const RowStripRequest &request, const std::atom
     std::uint64_t writesBefore = 0;
     QString key;
     for (int attempt = 0; attempt < 3; ++attempt) {
-        forgetWrittenFolders();
+        // The serial first: a write noted while the forget runs is not
+        // taken by it, and must show as a change below.
         writesBefore = infrastructure::analysisFileWriteSerial();
+        forgetWrittenFolders();
         key = m_cache ? keyFor(request) : QString();
         if (key.isEmpty() || m_lookupDisabled.load()) {
             break;
