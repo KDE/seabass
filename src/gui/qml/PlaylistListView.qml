@@ -179,7 +179,10 @@ ListView {
         objectName: "springLoadTimer"
         interval: root.springLoadDelay
         onTriggered: {
-            if (root.hoveredDropTarget.length > 0 && root.hoveredDropTarget !== root.shownPlaylist) {
+            // Not once the drop is made: the card asks what to do with it,
+            // and the list stays as it was under the question.
+            if (root.hoveredDropTarget.length > 0 && root.heldDropTarget.length === 0
+                    && root.hoveredDropTarget !== root.shownPlaylist) {
                 root.springLoaded(root.hoveredDropTarget);
             }
         }

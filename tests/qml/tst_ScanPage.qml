@@ -3277,6 +3277,30 @@ TestCase {
         cleanupExperimental();
     }
 
+    // The drag held over the playlist that is asked about is over: the
+    // card waits for the answer, and the list does not switch to that
+    // playlist under it once the spring-load delay has run out (a slow
+    // machine got there between the drop and the next step of a test).
+    function test_aDropAskingDoesNotSpringLoadThePlaylist() {
+        const t = makeDragPage();
+        t.sidebar.springLoadDelay = 300;
+        const target = playlistRow(t, "Held Reversed");
+        const row = trackRow(t, 0);
+        compare(row.title, "Held Track 1000");
+        dragOnto(row, target);
+        tryCompare(target, "dropTarget", true);
+        dropOnto(row, target);
+        compare(t.card.confirming, true);
+        wait(t.sidebar.springLoadDelay * 3);
+        compare(t.card.confirming, true);
+        compare(t.page.shownPlaylist, "", "the list stays where it was");
+        compare(trackRow(t, 0).title, "Held Track 1000");
+        compare(t.page.springOpened, "");
+        keyClick(Qt.Key_Escape);
+        tryCompare(t.card, "visible", false);
+        cleanupExperimental();
+    }
+
     // The card asking goes away, staging nothing, on Escape, on a click
     // anywhere else (which does nothing else), and on a press on the row
     // it came from.
