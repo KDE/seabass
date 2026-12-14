@@ -267,18 +267,42 @@ void pulledOrDjSoftware(bool pulled)
         const Files now = filesIn(f.stick);
         int reports = 0;
         bool stopped = false;
-        f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
+        // Windows does not rename a folder while a file in it is open, and
+        // a report comes while the backup reads one. There the stick goes
+        // at the backup's next look at it, when no file is open: the probe
+        // before the next file, or the check that it is still there.
+        bool pullWaits = false;
+        bool renamed = false;
+        const auto pull = [&] {
+            std::error_code ec;
+            fs::rename(f.stick, f.root / "pulled", ec);
+            renamed = !ec;
+            pullWaits = !renamed;
+        };
+        f.options.stickStillThere = [&] {
+            if (pullWaits) {
+                pull();
+            }
+            return fs::exists(f.stick / "Contents");
+        };
         f.options.onProgress = [&](const BackupProgress &progress) {
             const bool reading = progress.phase == BackupProgress::Phase::Reading || progress.phase == BackupProgress::Phase::Database;
             if (reading && ++reports == at) {
                 stopped = true;
                 if (pulled) {
-                    fs::rename(f.stick, f.root / "pulled");
+                    pull();
                 }
             }
         };
-        if (!pulled) {
-            f.options.probeInterval = std::chrono::milliseconds(0);
+        f.options.probeInterval = std::chrono::milliseconds(0);
+        if (pulled) {
+            f.options.conflictingProcessProbe = [&] {
+                if (pullWaits) {
+                    pull();
+                }
+                return false;
+            };
+        } else {
             f.options.conflictingProcessProbe = [&stopped] { return stopped; };
         }
         const BackupStickOutcome outcome = BackupStick::execute(f.options);
@@ -301,11 +325,13 @@ void pulledOrDjSoftware(bool pulled)
                                        : BackupOutcomeStatus::Failed),
                what + "said");
         expect(BackupStick::verify(f.archive, CancellationToken::none()).ok, what + "it verifies");
-        if (pulled) {
+        expect(!pulled || renamed, what + "the stick was pulled");
+        if (renamed) {
             fs::rename(f.root / "pulled", f.stick);
         }
         f.options.onProgress = {};
         f.options.conflictingProcessProbe = {};
+        f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
         expect(BackupStick::execute(f.options).status == BackupOutcomeStatus::Complete && f.restored() == now,
                what + "the next run completes it");
     }
