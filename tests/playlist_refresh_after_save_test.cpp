@@ -37,7 +37,14 @@
 //     catalog pass at all, not one the refresh then throws away.
 // 11. A change that edits a playlist and says it writes other rows too
 //     (PendingChange::writesRows()) has its catalogs read again whole, not
-//     only their playlists.
+//     only their playlists, and its save does not take the path a save of
+//     playlist edits alone takes (SaveContext::playlistEditsOnly()).
+// 12. A follow-up of the cache that throws once the changes landed leaves
+//     the save reported as done, every claim released before the reads go,
+//     and the catalogs read again whole.
+// 13. One that throws with its claims taken and the reads still held off
+//     lets the claims go before the reads, so no prefetch run again then
+//     finds one.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -54,6 +61,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -61,11 +69,13 @@
 
 #include <sqlite3.h>
 
+#include "application/prefetch_registry.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
+#include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -266,8 +276,9 @@ private:
 class EditsPlaylistAndRows final : public PendingChange
 {
 public:
-    explicit EditsPlaylistAndRows(QString owner)
+    EditsPlaylistAndRows(QString owner, std::map<std::string, bool> &playlistEditsOnly)
         : m_owner(std::move(owner))
+        , m_playlistEditsOnly(playlistEditsOnly)
     {
     }
     QString id() const override { return QStringLiteral("test:edits-playlist-and-rows"); }
@@ -280,10 +291,17 @@ public:
     {
         return {QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
     }
-    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        for (const QString &format : formatsTouched()) {
+            m_playlistEditsOnly[format.toStdString()] = ctx.playlistEditsOnly(format.toStdString());
+        }
+        return ChangeOutcome::success();
+    }
 
 private:
     QString m_owner;
+    std::map<std::string, bool> &m_playlistEditsOnly;
 };
 
 }  // namespace
@@ -750,7 +768,21 @@ int main(int argc, char **argv)
         assert(session->stage(
             std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
         std::atomic<bool> askedMidSave{false};
+        // A prefetch of the test's own, kept out like the cache's: its rerun
+        // is called on the save's worker as the save lets the reads go
+        // (PrefetchRegistry::leaveWrite()), the very moment the cache's runs
+        // owed are queued, and looks whether the catalog is claimed by
+        // then. Without racing a thread, unlike the parked check below.
+        const int testOwner = 0;
+        std::map<std::string, bool> claimedAtRerun;
+        std::vector<application::PrefetchRegistry::Ticket> keptOut;
         assert(session->stage(std::make_unique<PrefetchesMidSave>(owner, [&] {
+            for (const auto &format : Formats) {
+                keptOut.push_back(application::PrefetchRegistry::instance().begin(
+                    pathOf.at(format), application::CancellationToken::none(), &testOwner, "test\n" + format,
+                    [&, format] { claimedAtRerun[format] = counted.refreshClaimedForTesting(format, pathOf.at(format)); }));
+                assert(!keptOut.back().admitted());
+            }
             for (const auto &format : Formats) {
                 counted.prefetch(format, pathOf.at(format));
             }
@@ -764,16 +796,25 @@ int main(int argc, char **argv)
         // race to the refresh. A run that reads the catalog whole instead
         // never parks, and is caught by the pass count below (2 s cap).
         bool parked = false;
-        LibraryEditSession::setAfterReadsLeftForTesting([&] {
+        LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
+            if (point != LibraryEditSession::FollowUpPoint::ReadsLeft) {
+                return;
+            }
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
             while (!(parked = counted.waitingCallers() > 0) && std::chrono::steady_clock::now() < deadline) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
         });
         saveNow(session);
-        LibraryEditSession::setAfterReadsLeftForTesting({});
+        LibraryEditSession::setFollowUpHookForTesting({});
         assert(askedMidSave);
         assert(parked && "a prefetch run again during the save's follow-up waits on the claimed catalog");
+        application::PrefetchRegistry::instance().forgetOwner(&testOwner);
+        keptOut.clear();
+        for (const auto &format : Formats) {
+            assert(claimedAtRerun.count(format) && "the save ran the prefetch it kept out again");
+            assert(claimedAtRerun.at(format) && "claimed before the save lets the reads go");
+        }
         // The runs owed start as the save lets go; then wait for all of it.
         counted.waitUntilRefreshesIdle();
         counted.waitUntilPrefetchIdle();
@@ -806,8 +847,13 @@ int main(int argc, char **argv)
         assert(session->stage(std::move(create)));
         assert(session->stage(
             std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
-        assert(session->stage(std::make_unique<EditsPlaylistAndRows>(owner)));
+        std::map<std::string, bool> playlistEditsOnly;
+        assert(session->stage(std::make_unique<EditsPlaylistAndRows>(owner, playlistEditsOnly)));
         saveNow(session);
+        for (const auto &format : Formats) {
+            assert(playlistEditsOnly.count(format));
+            assert(!playlistEditsOnly.at(format) && "a save with a change that writes rows is not playlist edits alone");
+        }
         counted.waitUntilRefreshesIdle();
         counted.waitUntilPrefetchIdle();
         assert(membershipReads == readsBefore && "a change that wrote rows refreshes nothing");
@@ -819,6 +865,104 @@ int main(int argc, char **argv)
             expectPlaylistsAsWhole(format, after, playlist);
         }
         std::cout << "case 11 (a playlist edit that also writes rows is read again whole) OK\n";
+    }
+
+    // 12.
+    {
+        holdEverything();
+        counted.waitUntilPrefetchIdle();
+        const Before before = snapshot();
+        const int readsBefore = membershipReads;
+        const std::string playlist = "Refresh Thrown";
+        assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
+        // Thrown after the claims and after the reads went: what was
+        // claimed has to be let go, or every reader of it waits for good.
+        std::map<std::string, bool> claimedWhenThrown;
+        LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
+            if (point != LibraryEditSession::FollowUpPoint::ReadsLeft) {
+                return;
+            }
+            for (const auto &format : Formats) {
+                claimedWhenThrown[format] = counted.refreshClaimedForTesting(format, pathOf.at(format));
+            }
+            throw std::runtime_error("follow-up failed");
+        });
+        // Reported done: the changes landed (saveNow() asserts no error).
+        saveNow(session);
+        LibraryEditSession::setFollowUpHookForTesting({});
+        assert(session->pendingCount() == 0 && "every change landed and left the list");
+        counted.waitUntilRefreshesIdle();
+        counted.waitUntilPrefetchIdle();
+        assert(membershipReads == readsBefore && "nothing refreshed");
+        assert(counted.waitingCallers() == 0 && "no reader left parked");
+        for (const auto &format : Formats) {
+            assert(claimedWhenThrown.at(format) && "the follow-up got as far as its claims");
+            assert(!counted.refreshClaimedForTesting(format, pathOf.at(format)) && "the claim released");
+            assert(counted.invalidationCount(format, pathOf.at(format)) > before.invalidations.at(format)
+                   && "and the catalog invalidated");
+            const auto after = counted.tracksFor(format, pathOf.at(format), Detail::Full);
+            assert(passCount(format) > before.passes.at(format) && "read again whole");
+            expectPlaylistsAsWhole(format, after, playlist);
+        }
+        std::cout << "case 12 (a follow-up that throws leaves the save done, the claims released) OK\n";
+    }
+
+    // 13.
+    {
+        holdEverything();
+        counted.waitUntilPrefetchIdle();
+        const Before before = snapshot();
+        const std::string playlist = "Refresh Thrown Early";
+        auto create = std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all);
+        const QString owner = create->owner();
+        assert(session->stage(std::move(create)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
+        // A prefetch kept out by the save, as in case 10: its rerun sees
+        // the cache at the moment the save lets the reads go.
+        const int testOwner = 0;
+        std::map<std::string, bool> claimedAtRerun;
+        std::vector<application::PrefetchRegistry::Ticket> keptOut;
+        assert(session->stage(std::make_unique<PrefetchesMidSave>(owner, [&] {
+            for (const auto &format : Formats) {
+                keptOut.push_back(application::PrefetchRegistry::instance().begin(
+                    pathOf.at(format), application::CancellationToken::none(), &testOwner, "test\n" + format,
+                    [&, format] { claimedAtRerun[format] = counted.refreshClaimedForTesting(format, pathOf.at(format)); }));
+                assert(!keptOut.back().admitted());
+            }
+        })));
+        // Thrown with the claims taken and the reads still held off: they
+        // are let go first, then the reads, so no reader finds one.
+        bool claimedWhenThrown = true;
+        LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
+            if (point != LibraryEditSession::FollowUpPoint::ClaimsTaken) {
+                return;
+            }
+            for (const auto &format : Formats) {
+                claimedWhenThrown = claimedWhenThrown && counted.refreshClaimedForTesting(format, pathOf.at(format));
+            }
+            throw std::runtime_error("follow-up failed");
+        });
+        saveNow(session);
+        LibraryEditSession::setFollowUpHookForTesting({});
+        application::PrefetchRegistry::instance().forgetOwner(&testOwner);
+        keptOut.clear();
+        assert(session->pendingCount() == 0);
+        assert(claimedWhenThrown && "the follow-up got as far as its claims");
+        counted.waitUntilRefreshesIdle();
+        counted.waitUntilPrefetchIdle();
+        assert(counted.waitingCallers() == 0);
+        for (const auto &format : Formats) {
+            assert(claimedAtRerun.count(format) && "the save let the reads go");
+            assert(!claimedAtRerun.at(format) && "every claim let go before the reads");
+            assert(counted.invalidationCount(format, pathOf.at(format)) > before.invalidations.at(format));
+            const auto after = counted.tracksFor(format, pathOf.at(format), Detail::Full);
+            assert(passCount(format) > before.passes.at(format));
+            expectPlaylistsAsWhole(format, after, playlist);
+        }
+        std::cout << "case 13 (a follow-up that throws before the reads go lets its claims go first) OK\n";
     }
     counted.setMembershipsFnForTesting(nullptr);
     LibraryCatalogCache::setInstanceForTesting(nullptr);

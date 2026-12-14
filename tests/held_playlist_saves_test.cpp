@@ -523,6 +523,7 @@ public:
     QString unit() const override { return QStringLiteral("edits"); }
     QStringList formatsTouched() const override { return {QStringLiteral("onelibrary"), QStringLiteral("engine")}; }
     QString playlistEdited() const override { return QStringLiteral("Ghost"); }
+    bool writesRows() const override { return false; }  // playlist tables only, like the real playlist edits
     std::vector<BackupTarget> filesToBackup(SaveContext &) const override
     {
         return {{infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(m_pioneer), "test-fails"},

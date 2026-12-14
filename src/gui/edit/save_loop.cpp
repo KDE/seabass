@@ -274,7 +274,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         std::map<std::string, int> writing;
         std::map<std::string, int> playlistEdits;
         for (const auto &change : changes) {
-            const bool playlistEdit = !change->playlistEdited().isEmpty();
+            // A playlist edit that writes nothing but playlist tables:
+            // one that also writes rows needs the database as any other.
+            const bool playlistEdit = !change->playlistEdited().isEmpty() && !change->writesRows();
             for (const QString &format : change->formatsTouched()) {
                 ++writing[format.toStdString()];
                 if (playlistEdit) {

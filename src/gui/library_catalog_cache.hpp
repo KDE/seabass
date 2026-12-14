@@ -284,6 +284,10 @@ public:
     // thread is running. For tests, to prove a caller waits rather than
     // reads, without sleeping.
     int waitingCallers();
+    // Whether a refresh of this catalog is claimed or running right now
+    // (claimRefresh()), so a reader would wait for it. For tests, to see
+    // the claim is in place at a given moment without becoming a reader.
+    bool refreshClaimedForTesting(const std::string &format, const std::string &path);
 
     // Bumped by every invalidation of this catalog. For tests, to see
     // that an event invalidated a catalog without reading one first.

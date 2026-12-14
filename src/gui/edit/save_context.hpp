@@ -387,7 +387,8 @@ public:
         return it == m_changesWriting.end() ? 0 : it->second;
     }
     // Whether every change of this save that writes `format` is a playlist
-    // edit (PendingChange::playlistEdited() names one), set by the save
+    // edit that writes playlist tables alone (PendingChange::playlistEdited()
+    // names one and writesRows() is false), set by the save
     // loop with the counts above. Such a save writes that database through
     // a scratch copy whatever its count (sharedFormatWriteSession()): a
     // playlist edit is a handful of rows each, every change costs the

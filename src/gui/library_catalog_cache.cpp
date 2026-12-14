@@ -1026,6 +1026,14 @@ int LibraryCatalogCache::waitingCallers()
     return m_waiting;
 }
 
+bool LibraryCatalogCache::refreshClaimedForTesting(const std::string &format, const std::string &path)
+{
+    const std::string key = keyFor(format, path);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_entries.find(key);
+    return it != m_entries.end() && it->second.refreshing;
+}
+
 std::uint64_t LibraryCatalogCache::invalidationCount(const std::string &format, const std::string &path)
 {
     std::lock_guard<std::mutex> lock(m_mutex);

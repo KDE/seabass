@@ -51,9 +51,9 @@ LibraryEditSession::StickSpaceMeasure &stickSpaceMeasureForTesting()
 }
 
 // Set and cleared by a test while no save runs; read on the save's worker.
-std::function<void()> &afterReadsLeftForTesting()
+std::function<void(LibraryEditSession::FollowUpPoint)> &followUpHookForTesting()
 {
-    static std::function<void()> hook;
+    static std::function<void(LibraryEditSession::FollowUpPoint)> hook;
     return hook;
 }
 }  // namespace
@@ -63,9 +63,9 @@ void LibraryEditSession::setStickSpaceMeasureForTesting(StickSpaceMeasure measur
     stickSpaceMeasureForTesting() = std::move(measure);
 }
 
-void LibraryEditSession::setAfterReadsLeftForTesting(std::function<void()> hook)
+void LibraryEditSession::setFollowUpHookForTesting(std::function<void(FollowUpPoint)> hook)
 {
-    afterReadsLeftForTesting() = std::move(hook);
+    followUpHookForTesting() = std::move(hook);
 }
 
 namespace
@@ -637,29 +637,37 @@ void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordbo
     };
     std::vector<Refresh> refreshes;
     refreshes.reserve(followUp.formats.size());
-    for (const QString &format : followUp.formats) {
-        const QString path = format == "engine" ? enginePath : rekordboxPath;
-        if (path.isEmpty()) {
-            continue;
-        }
-        if (followUp.rowsWritten.count(format)) {
-            cache.invalidateWithOneLibraryMirror(format.toStdString(), path.toStdString());
-            continue;
-        }
-        Refresh refresh{format.toStdString(), path.toStdString(), {}};
-        const auto found = heldBefore.find(refresh.format);
-        if (found != heldBefore.end()) {
-            refresh.stamp = found->second;
-        }
-        // Unclaimed, refreshPlaylists() below invalidates it and says why.
-        cache.claimRefresh(refresh.format, refresh.path, refresh.stamp);
-        refreshes.push_back(std::move(refresh));
-    }
-    reads.leave();
     size_t handed = 0;
+    bool readsLeft = false;
     try {
-        if (const auto &hook = afterReadsLeftForTesting()) {
-            hook();
+        for (const QString &format : followUp.formats) {
+            const QString path = format == "engine" ? enginePath : rekordboxPath;
+            if (path.isEmpty()) {
+                continue;
+            }
+            if (followUp.rowsWritten.count(format)) {
+                cache.invalidateWithOneLibraryMirror(format.toStdString(), path.toStdString());
+                continue;
+            }
+            Refresh refresh{format.toStdString(), path.toStdString(), {}};
+            const auto found = heldBefore.find(refresh.format);
+            if (found != heldBefore.end()) {
+                refresh.stamp = found->second;
+            }
+            // Listed before it is claimed, so a throw from here on finds
+            // every claim in the list (releaseClaim() lets an unclaimed
+            // stamp be). Unclaimed, refreshPlaylists() below invalidates
+            // it and says why.
+            refreshes.push_back(std::move(refresh));
+            cache.claimRefresh(refreshes.back().format, refreshes.back().path, refreshes.back().stamp);
+        }
+        if (const auto &hook = followUpHookForTesting()) {
+            hook(LibraryEditSession::FollowUpPoint::ClaimsTaken);
+        }
+        reads.leave();
+        readsLeft = true;
+        if (const auto &hook = followUpHookForTesting()) {
+            hook(LibraryEditSession::FollowUpPoint::ReadsLeft);
         }
         for (; handed < refreshes.size(); ++handed) {
             const Refresh &refresh = refreshes[handed];
@@ -675,9 +683,13 @@ void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordbo
         }
     } catch (...) {
         // A claim left standing would keep every reader of it waiting.
+        // Released before the reads go, so none of them parks on it.
         for (; handed < refreshes.size(); ++handed) {
             cache.releaseClaim(refreshes[handed].format, refreshes[handed].path, refreshes[handed].stamp);
             cache.invalidate(refreshes[handed].format, refreshes[handed].path);
+        }
+        if (!readsLeft) {
+            reads.leave();
         }
         throw;
     }
@@ -923,8 +935,17 @@ void LibraryEditSession::save()
             // Here, not in onSaveFinished(): the prefetches this save kept
             // out run again as soon as `reads` lets go, and must find the
             // cache already told (followUpCatalogCache()).
-            followUpCatalogCache(cacheFollowUpOf(changes, result), rekordboxPath, enginePath, *heldBefore, reads);
-            result.catalogCacheFollowedUp = true;
+            // Its own try: the changes landed by now, and a cache that
+            // could not be told is no reason to report the save failed.
+            // onSaveFinished() then invalidates every catalog it touched.
+            try {
+                followUpCatalogCache(cacheFollowUpOf(changes, result), rekordboxPath, enginePath, *heldBefore, reads);
+                result.catalogCacheFollowedUp = true;
+            } catch (const std::exception &e) {
+                qCWarning(lcSave) << "worker: catalog cache not followed up, read again in full:" << e.what();
+            } catch (...) {
+                qCWarning(lcSave) << "worker: catalog cache not followed up, read again in full";
+            }
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());
         }

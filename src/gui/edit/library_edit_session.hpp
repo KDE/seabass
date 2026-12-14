@@ -173,12 +173,14 @@ public:
     // under test, swallowing their clicks.
     using StickSpaceMeasure = std::function<infrastructure::backup::StickSpace(const std::filesystem::path &)>;
     static void setStickSpaceMeasureForTesting(StickSpaceMeasure measure);
-    // Test seam: run on the save's worker right after it lets the stick's
-    // background reads go again and before the playlist refreshes start,
-    // so a test can hold the worker until a prefetch kept out by the save
-    // has run again against the claimed catalog. Set and cleared while no
-    // save runs; empty by default.
-    static void setAfterReadsLeftForTesting(std::function<void()> hook);
+    // Test seam: called on the save's worker as it follows up the catalog
+    // cache after the changes landed, once its claims are taken
+    // (ClaimsTaken, the reads still held off) and once it has let the
+    // stick's background reads go, before the refreshes start (ReadsLeft).
+    // A test holds the worker there, or throws to take the follow-up's
+    // failure path. Set and cleared while no save runs; empty by default.
+    enum class FollowUpPoint { ClaimsTaken, ReadsLeft };
+    static void setFollowUpHookForTesting(std::function<void(FollowUpPoint)> hook);
     // double, not qint64: QML numbers are doubles anyway, and a stick's
     // byte counts are far inside the 2^53 a double holds exactly.
     double stickBytesFree() const { return static_cast<double>(m_stickSpace.freeBytes); }
