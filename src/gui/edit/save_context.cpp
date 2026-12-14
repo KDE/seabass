@@ -55,8 +55,13 @@ SaveContext::~SaveContext() = default;
 
 SaveContext::EngineDbNotes::~EngineDbNotes()
 {
-    for (const std::string &path : paths) {
-        infrastructure::noteAnalysisFileWritten(path);
+    // Runs after the data landed: nothing may escape. A note lost to a
+    // failed allocation or lock only costs a stale strip.
+    try {
+        for (const std::string &path : paths) {
+            infrastructure::noteAnalysisFileWritten(path);
+        }
+    } catch (...) {
     }
 }
 
@@ -671,7 +676,7 @@ void SaveContext::beginChange(const std::vector<BackupTarget> &declared)
 
 void SaveContext::protectForThisChange(const std::string &file)
 {
-    if (infrastructure::isEngineDbPath(file)) {
+    if (infrastructure::isEngineDbPath(file) && !isScratchCopy(file)) {
         m_engineDbNotes.paths.insert(file);
     }
     if (!m_inChange || file.empty()) {

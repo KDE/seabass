@@ -495,8 +495,8 @@ private:
     std::map<std::string, std::string> m_recordByLabel;  // label -> this save's record for it
     std::vector<UndoableBackup> m_backups;
     // Engine databases this save may write in place. Noted when the save
-    // is gone (declared first, so after every writer closed and any roll
-    // back), whether it succeeded or not.
+    // is gone (declared before m_wholeSaveShared and m_shared, so after
+    // every writer closed and any roll back), whether it succeeded or not.
     struct EngineDbNotes {
         std::set<std::string> paths;
         ~EngineDbNotes();

@@ -10,8 +10,10 @@
 //    of m.db, and every cue is in the stick's own m.db afterwards;
 // 2. one Add Cue change: no scratch copy, and the cue is in m.db too.
 // Either way the save notes the stick's m.db as written (the row
-// waveform cache drops its strips by it); in case 2 only the save's own
-// note at its end tells it, as nothing replaced the file whole.
+// waveform cache drops its strips by it), and after its after-commit
+// hooks ran, so after every writer wrote. In case 2 nothing notes it
+// before then, as nothing replaced the file whole; in case 1 the scratch
+// copy's commit has noted it already.
 // What says whether a copy was used is a change of the test's own at the
 // head of the save, which asks the write session as the first change
 // writing Engine (hint 0, as a cue change asks).
@@ -41,12 +43,14 @@ namespace
 {
 
 // Asks the save's Engine write session first, and says whether it put
-// m.db behind a scratch copy.
+// m.db behind a scratch copy. Takes `writes` in the save's after-commit
+// hook, once every change and commit is done.
 class WriteSessionProbe : public PendingChange
 {
 public:
-    explicit WriteSessionProbe(QString engine)
+    WriteSessionProbe(QString engine, infrastructure::AnalysisFileWriteReader &writes)
         : m_engine(std::move(engine))
+        , m_writes(writes)
     {
     }
     QString id() const override { return QStringLiteral("test:write-session-probe"); }
@@ -57,14 +61,33 @@ public:
     {
         usedScratch = sharedFormatWriteSession(ctx, "engine", m_engine.toStdString(), 0, "probe").usesScratch();
         asked = true;
+        ctx.onAfterCommit([this](const SaveContext::AfterCommit &) {
+            atAfterCommit = m_writes.take();
+            afterCommitRan = true;
+        });
         return ChangeOutcome::skip();
     }
     bool asked = false;
     bool usedScratch = false;
+    bool afterCommitRan = false;
+    infrastructure::AnalysisFileWriteReader::Writes atAfterCommit;
 
 private:
     QString m_engine;
+    infrastructure::AnalysisFileWriteReader &m_writes;
 };
+
+// Whether `writes` names the stick's m.db.
+bool notesDb(const infrastructure::AnalysisFileWriteReader::Writes &writes, const std::string &db)
+{
+    for (const std::string &path : writes.paths) {
+        std::error_code ec;
+        if (fs::equivalent(pathFromUtf8(path), pathFromUtf8(db), ec)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 constexpr int Pad = 8;
 constexpr double PositionMs = 30000.0;
@@ -100,13 +123,13 @@ void run(const fs::path &fixture, const std::string &name, int cues, bool scratc
     const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, name);
     const auto rows = testing::sqlRows(stick.db, "SELECT id FROM Track ORDER BY id LIMIT " + std::to_string(cues) + ";");
     assert(static_cast<int>(rows.size()) == cues);
-    auto probe = std::make_shared<WriteSessionProbe>(stick.enginePath());
+    infrastructure::AnalysisFileWriteReader writes;
+    auto probe = std::make_shared<WriteSessionProbe>(stick.enginePath(), writes);
     std::vector<std::shared_ptr<PendingChange>> changes{probe};
     for (const auto &row : rows) {
         assert(!cueLanded(stick, row[0]) && "the fixture's track has no such cue yet");
         changes.push_back(addCue(stick, row[0]));
     }
-    infrastructure::AnalysisFileWriteReader writes;
     writes.take();
     const SaveLoopResult saved = testing::saveChanges(changes, QString(), stick.enginePath());
     const infrastructure::AnalysisFileWriteReader::Writes noted = writes.take();
@@ -121,13 +144,12 @@ void run(const fs::path &fixture, const std::string &name, int cues, bool scratc
     for (const auto &row : rows) {
         assert(cueLanded(stick, row[0]) && "the cue is in the stick's own m.db");
     }
-    bool dbNoted = false;
-    for (const std::string &path : noted.paths) {
-        std::error_code ec;
-        dbNoted = dbNoted || fs::equivalent(pathFromUtf8(path), pathFromUtf8(stick.db), ec);
+    assert(probe->afterCommitRan);
+    assert(!probe->atAfterCommit.everything && !noted.everything);
+    if (!scratchExpected) {
+        assert(!notesDb(probe->atAfterCommit, stick.db) && "m.db written in place is not noted before the save ends");
     }
-    assert(!noted.everything);
-    assert(dbNoted && "the save noted the stick's m.db as written");
+    assert(notesDb(noted, stick.db) && "the save noted the stick's m.db as written, after its writers");
 }
 
 }  // namespace
