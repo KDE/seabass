@@ -41,7 +41,8 @@ struct AnalysisBackupOptions
     // (AnalysisBackupSummary::detailedBytesOnStick), plain file sizes. Reads
     // no analysis file, Engine row or cue origins and compares nothing, so
     // every other count of the summary stays 0. What a scan asks with the
-    // box off, which has no use for the rest.
+    // box off, which has no use for the rest. Only read with countOnly: a
+    // call that writes ignores it.
     bool sizesOnly = false;
     // Called after a rekordbox or OneLibrary set (with its analysis path)
     // or an Engine row (with its id) is read and before it is checked

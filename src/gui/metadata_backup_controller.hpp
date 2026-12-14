@@ -282,9 +282,9 @@ class MetadataBackupController : public QObject
     // offered, with its cost: what the detailed waveforms (the .EXT and
     // .2EX) take on the stick, and what beat grids and waveforms take in the
     // backup now. All or nothing, a setting, on by default. Not offered
-    // where no stick is shown, the store is browsed, the store's analysis
-    // tables are a newer build's, or the stick has nothing to back up; it
-    // stays offered with the box off, so that it can be turned on again.
+    // where no stick is shown, the store is browsed, or the store's
+    // analysis tables are a newer build's; it stays offered with the box
+    // off, so that it can be turned on again.
     Q_PROPERTY(bool detailedWaveformsOffered READ detailedWaveformsOffered NOTIFY analysisChanged)
     Q_PROPERTY(bool beatGridsAndWaveforms READ beatGridsAndWaveforms WRITE setBeatGridsAndWaveforms NOTIFY beatGridsAndWaveformsChanged)
     Q_PROPERTY(qint64 detailedWaveformBytes READ detailedWaveformBytes NOTIFY analysisChanged)
