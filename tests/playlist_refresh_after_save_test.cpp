@@ -40,8 +40,10 @@
 //     only their playlists, and its save does not take the path a save of
 //     playlist edits alone takes (SaveContext::playlistEditsOnly()).
 // 12. A follow-up of the cache that throws once the changes landed leaves
-//     the save reported as done, every claim released before the reads go,
-//     and the catalogs read again whole.
+//     the save reported as done, and with a prefetch parked on a claimed
+//     catalog, the worker itself releases every claim and wakes it: both
+//     are looked at as onSaveFinished() takes the result, before its own
+//     invalidation could do it. Then the catalogs are read again whole.
 // 13. One that throws with its claims taken and the reads still held off
 //     lets the claims go before the reads, so no prefetch run again then
 //     finds one.
@@ -794,13 +796,14 @@ int main(int argc, char **argv)
         // refreshes until a run owed has parked on a claimed catalog, so the
         // run always gets there first rather than only when it loses the
         // race to the refresh. A run that reads the catalog whole instead
-        // never parks, and is caught by the pass count below (2 s cap).
+        // never parks, and is caught by the pass count below (10 s cap, for
+        // a loaded runner; it parks in milliseconds).
         bool parked = false;
         LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
             if (point != LibraryEditSession::FollowUpPoint::ReadsLeft) {
                 return;
             }
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
             while (!(parked = counted.waitingCallers() > 0) && std::chrono::steady_clock::now() < deadline) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
@@ -874,31 +877,68 @@ int main(int argc, char **argv)
         const Before before = snapshot();
         const int readsBefore = membershipReads;
         const std::string playlist = "Refresh Thrown";
-        assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all)));
+        auto create = std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all);
+        const QString owner = create->owner();
+        assert(session->stage(std::move(create)));
         assert(session->stage(
             std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
-        // Thrown after the claims and after the reads went: what was
-        // claimed has to be let go, or every reader of it waits for good.
-        std::map<std::string, bool> claimedWhenThrown;
-        LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
-            if (point != LibraryEditSession::FollowUpPoint::ReadsLeft) {
-                return;
-            }
+        // Prefetches kept out by the save, as in case 10: one of them parks
+        // on a claimed catalog once the reads go.
+        assert(session->stage(std::make_unique<PrefetchesMidSave>(owner, [&] {
             for (const auto &format : Formats) {
-                claimedWhenThrown[format] = counted.refreshClaimedForTesting(format, pathOf.at(format));
+                counted.prefetch(format, pathOf.at(format));
             }
-            throw std::runtime_error("follow-up failed");
+            counted.waitUntilPrefetchIdle();
+        })));
+        // Thrown after the claims and after the reads went, with a reader
+        // parked: what was claimed has to be let go, or it waits for good.
+        // Looked at again as onSaveFinished() takes the result, before it
+        // invalidates anything itself: by then the worker alone must have
+        // released every claim and woken the reader. (Its wake is waited
+        // for there, 10 s cap; left parked, it stays parked until
+        // onSaveFinished() goes on, so the cap runs out.)
+        bool parked = false;
+        std::map<std::string, bool> claimedWhenThrown;
+        std::map<std::string, bool> claimedAtFinish;
+        bool wokeBeforeFinish = false;
+        LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
+            const auto waitUntil = [](const std::function<bool()> &done) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                while (!done() && std::chrono::steady_clock::now() < deadline) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                return done();
+            };
+            if (point == LibraryEditSession::FollowUpPoint::ReadsLeft) {
+                parked = waitUntil([&] { return counted.waitingCallers() > 0; });
+                for (const auto &format : Formats) {
+                    claimedWhenThrown[format] = counted.refreshClaimedForTesting(format, pathOf.at(format));
+                }
+                throw std::runtime_error("follow-up failed");
+            }
+            if (point == LibraryEditSession::FollowUpPoint::SaveFinished) {
+                for (const auto &format : Formats) {
+                    claimedAtFinish[format] = counted.refreshClaimedForTesting(format, pathOf.at(format));
+                }
+                wokeBeforeFinish = waitUntil([&] { return counted.waitingCallers() == 0; });
+            }
         });
         // Reported done: the changes landed (saveNow() asserts no error).
         saveNow(session);
         LibraryEditSession::setFollowUpHookForTesting({});
         assert(session->pendingCount() == 0 && "every change landed and left the list");
+        assert(parked && "a prefetch run again parked on a claimed catalog before the throw");
+        assert(wokeBeforeFinish && "the worker woke the parked reader, not onSaveFinished()");
+        for (const auto &format : Formats) {
+            assert(claimedWhenThrown.at(format) && "the follow-up got as far as its claims");
+            assert(claimedAtFinish.count(format) && !claimedAtFinish.at(format)
+                   && "the worker released the claim before onSaveFinished()");
+        }
         counted.waitUntilRefreshesIdle();
         counted.waitUntilPrefetchIdle();
         assert(membershipReads == readsBefore && "nothing refreshed");
         assert(counted.waitingCallers() == 0 && "no reader left parked");
         for (const auto &format : Formats) {
-            assert(claimedWhenThrown.at(format) && "the follow-up got as far as its claims");
             assert(!counted.refreshClaimedForTesting(format, pathOf.at(format)) && "the claim released");
             assert(counted.invalidationCount(format, pathOf.at(format)) > before.invalidations.at(format)
                    && "and the catalog invalidated");
@@ -906,7 +946,8 @@ int main(int argc, char **argv)
             assert(passCount(format) > before.passes.at(format) && "read again whole");
             expectPlaylistsAsWhole(format, after, playlist);
         }
-        std::cout << "case 12 (a follow-up that throws leaves the save done, the claims released) OK\n";
+        std::cout << "case 12 (a follow-up that throws leaves the save done, the worker releases the claims and wakes "
+                     "the parked reader) OK\n";
     }
 
     // 13.

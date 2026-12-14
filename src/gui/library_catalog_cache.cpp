@@ -1177,6 +1177,10 @@ bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std:
     reapRefreshThreads(false);
     const std::string key = keyFor(format, path);
     const int readSettings = readSettingsOf(format);
+    // Made before ++m_refreshesRunning below: a throw between that and the
+    // try would leave the count up, and waitUntilRefreshesIdle() waiting
+    // for good.
+    auto done = std::make_shared<std::atomic<bool>>(false);
     std::uint64_t generation = 0;
     std::uint64_t revision = 0;
     {
@@ -1224,7 +1228,6 @@ bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std:
         ++m_refreshesRunning;
     }
 
-    auto done = std::make_shared<std::atomic<bool>>(false);
     try {
         // Room for the thread first, so nothing can throw between starting
         // it and holding it: a std::thread dropped while joinable ends the

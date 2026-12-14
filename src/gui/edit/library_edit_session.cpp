@@ -622,8 +622,8 @@ CacheFollowUp cacheFollowUpOf(const std::vector<std::shared_ptr<PendingChange>> 
 // alone were edited are claimed for a refresh (claimRefresh()) before
 // `reads` lets go, so a prefetch the save kept out, which runs again
 // then, waits for the refresh instead of reading the catalog whole for the
-// refresh to throw away. Then the refreshes start. Invalidates whatever it
-// claimed and could not hand over.
+// refresh to throw away. Then the refreshes start. On a throw, invalidates
+// every format the save touched before the reads go, and throws on.
 void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordboxPath, const QString &enginePath,
                           const std::map<std::string, LibraryCatalogCache::HeldStamp> &heldBefore,
                           application::PrefetchRegistry::WriteScope &reads)
@@ -637,7 +637,6 @@ void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordbo
     };
     std::vector<Refresh> refreshes;
     refreshes.reserve(followUp.formats.size());
-    size_t handed = 0;
     bool readsLeft = false;
     try {
         for (const QString &format : followUp.formats) {
@@ -655,11 +654,12 @@ void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordbo
                 refresh.stamp = found->second;
             }
             // Listed before it is claimed, so a throw from here on finds
-            // every claim in the list (releaseClaim() lets an unclaimed
-            // stamp be). Unclaimed, refreshPlaylists() below invalidates
-            // it and says why.
+            // every claim in the list. The claim's answer is not needed:
+            // refused, it leaves stamp.claimed false, and refreshPlaylists()
+            // below checks the entry again in full for an unclaimed stamp,
+            // invalidating it and saying why when it does not match.
             refreshes.push_back(std::move(refresh));
-            cache.claimRefresh(refreshes.back().format, refreshes.back().path, refreshes.back().stamp);
+            (void)cache.claimRefresh(refreshes.back().format, refreshes.back().path, refreshes.back().stamp);
         }
         if (const auto &hook = followUpHookForTesting()) {
             hook(LibraryEditSession::FollowUpPoint::ClaimsTaken);
@@ -669,8 +669,7 @@ void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordbo
         if (const auto &hook = followUpHookForTesting()) {
             hook(LibraryEditSession::FollowUpPoint::ReadsLeft);
         }
-        for (; handed < refreshes.size(); ++handed) {
-            const Refresh &refresh = refreshes[handed];
+        for (const Refresh &refresh : refreshes) {
             // Only playlists edited: their memberships re-read onto the
             // tracks held, not the whole catalog (most of a second on a
             // stick), on the cache's own thread. Falls back to a whole
@@ -682,11 +681,16 @@ void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordbo
             }
         }
     } catch (...) {
-        // A claim left standing would keep every reader of it waiting.
-        // Released before the reads go, so none of them parks on it.
-        for (; handed < refreshes.size(); ++handed) {
-            cache.releaseClaim(refreshes[handed].format, refreshes[handed].path, refreshes[handed].stamp);
-            cache.invalidate(refreshes[handed].format, refreshes[handed].path);
+        // A claim left standing would keep every reader of it waiting, and
+        // a throw partway through the claim loop leaves the later formats
+        // untold. So every format the save touched is invalidated, which
+        // drops its claim with its entry, before the reads go, so no reader
+        // parks on a claim or reads an entry the save left stale.
+        for (const QString &format : followUp.formats) {
+            const QString path = format == "engine" ? enginePath : rekordboxPath;
+            if (!path.isEmpty()) {
+                cache.invalidateWithOneLibraryMirror(format.toStdString(), path.toStdString());
+            }
         }
         if (!readsLeft) {
             reads.leave();
@@ -957,6 +961,9 @@ void LibraryEditSession::save()
 void LibraryEditSession::onSaveFinished()
 {
     qCInfo(lcSave) << "session: result taken";
+    if (const auto &hook = followUpHookForTesting()) {
+        hook(FollowUpPoint::SaveFinished);
+    }
     QString thrown;
     SaveLoopResult result = takeResult(m_watcher, &thrown);
     if (!thrown.isEmpty()) {

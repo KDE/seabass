@@ -178,8 +178,11 @@ public:
     // (ClaimsTaken, the reads still held off) and once it has let the
     // stick's background reads go, before the refreshes start (ReadsLeft).
     // A test holds the worker there, or throws to take the follow-up's
-    // failure path. Set and cleared while no save runs; empty by default.
-    enum class FollowUpPoint { ClaimsTaken, ReadsLeft };
+    // failure path. Also called on the session's thread as onSaveFinished()
+    // takes the result, before it tells the cache anything (SaveFinished;
+    // not to throw from), so a test can look at what the worker alone left.
+    // Set and cleared while no save runs; empty by default.
+    enum class FollowUpPoint { ClaimsTaken, ReadsLeft, SaveFinished };
     static void setFollowUpHookForTesting(std::function<void(FollowUpPoint)> hook);
     // double, not qint64: QML numbers are doubles anyway, and a stick's
     // byte counts are far inside the 2^53 a double holds exactly.
