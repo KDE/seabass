@@ -275,7 +275,7 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
     if (directorySync == DirectorySync::Now) {
         fsyncDirectoryContaining(path);
     }
-    if (isAnalysisFilePath(path) || isExportPdbPath(path)) {
+    if (isAnalysisFilePath(path) || isExportPdbPath(path) || isEngineDbPath(path)) {
         noteAnalysisFileWritten(path);
     }
     return true;
@@ -446,6 +446,25 @@ bool isExportPdbPath(const std::string &path)
     }
     for (std::size_t i = 0; i < name.size(); ++i) {
         if (std::tolower(static_cast<unsigned char>(path[at + i])) != name[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isEngineDbPath(const std::string &path)
+{
+    constexpr std::string_view name = "database2/m.db";
+    if (path.size() < name.size()) {
+        return false;
+    }
+    const std::size_t at = path.size() - name.size();
+    if (at > 0 && path[at - 1] != '/' && path[at - 1] != '\\') {
+        return false;
+    }
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(path[at + i])));
+        if (c != name[i] && !(name[i] == '/' && c == '\\')) {
             return false;
         }
     }

@@ -110,6 +110,9 @@ bool isAnalysisFilePath(const std::string &path);
 // writes are noted too, for what is kept by the pdb's time and size (gui::
 // RowWaveformService's index), though it is not an analysis file.
 bool isExportPdbPath(const std::string &path);
+// Whether `path` names an Engine library's Database2/m.db (either slash, any
+// case). Noted like an export.pdb, for what is kept by its time and size.
+bool isEngineDbPath(const std::string &path);
 // The one place every write of an analysis file in this process is told,
 // so that what is kept of an analysis on the computer (gui::
 // TrackAnalysisCache) never outlives the file. writeFileDurablyAtomic()

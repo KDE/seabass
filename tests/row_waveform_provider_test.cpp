@@ -10,6 +10,7 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QByteArray>
 #include <QImage>
 #include <QTemporaryDir>
 
@@ -23,6 +24,8 @@
 #include <string>
 #include <vector>
 #include <thread>
+
+#include <sqlite3.h>
 
 #include "gui/cover_cache.hpp"
 #include "gui/qt_path.hpp"
@@ -518,6 +521,82 @@ void aPdbSeabassRewroteIsReadAgain()
     CHECK(service.indexParseCount() == 3 && "another stick's index is kept");
 }
 
+// An Engine library's Database2/m.db Seabass rewrote with the same size inside
+// the same 2 s (FAT's clock), no -wal beside it: the durable write notes it,
+// and that stick's strips, not another's, are drawn again from the new
+// waveform.
+void anEngineDbSeabassRewroteIsDrawnAgain()
+{
+    const fs::path source = fs::path(SEABASS_FIXTURES_DIR) / "cue-offsets" / "stick" / "Engine Library";
+    const auto makeStick = [&](const char *name) {
+        const fs::path lib = g_scratch / name / "Engine Library";
+        fs::create_directories(lib / "Database2");
+        fs::copy_file(source / "Database2" / "m.db", lib / "Database2" / "m.db");
+        return lib;
+    };
+    const fs::path lib = makeStick("eng-a");
+    const fs::path other = makeStick("eng-b");
+    const fs::path mdb = lib / "Database2" / "m.db";
+    CHECK(!fs::exists(lib / "Database2" / "m.db-wal"));
+
+    RowWaveformService service(db("eng-write"));
+    RowStripRequest r = request("91");
+    r.format = "engine";
+    r.libraryPath = pathToQString(lib);
+    RowStripRequest rOther = r;
+    rOther.libraryPath = pathToQString(other);
+    const QImage first = get(service, r);
+    CHECK(!first.isNull());
+    CHECK(!get(service, rOther).isNull());
+    CHECK(service.renderCount() == 2);
+    CHECK(get(service, r) == first);
+    CHECK(service.renderCount() == 2 && "the second request is served from the cache");
+
+    // Another valid m.db of the same size: the track's overview waveform
+    // inverted, in a copy; written by the write path Seabass uses, then the
+    // old time put back.
+    const fs::path scratch = g_scratch / "eng-a" / "new-m.db";
+    fs::copy_file(mdb, scratch, fs::copy_options::overwrite_existing);
+    {
+        sqlite3 *handle = nullptr;
+        CHECK(sqlite3_open(seabass::pathToUtf8(scratch).c_str(), &handle) == SQLITE_OK);
+        sqlite3_stmt *select = nullptr;
+        CHECK(sqlite3_prepare_v2(handle, "SELECT overviewWaveFormData FROM PerformanceData WHERE trackId = 91", -1,
+                                 &select, nullptr) == SQLITE_OK);
+        CHECK(sqlite3_step(select) == SQLITE_ROW);
+        QByteArray plain = qUncompress(QByteArray(static_cast<const char *>(sqlite3_column_blob(select, 0)),
+                                                  sqlite3_column_bytes(select, 0)));
+        sqlite3_finalize(select);
+        CHECK(plain.size() > 24);
+        for (qsizetype i = 24; i < plain.size(); ++i) {
+            plain[i] = static_cast<char>(~plain[i]);
+        }
+        const QByteArray packed = qCompress(plain);
+        sqlite3_stmt *update = nullptr;
+        CHECK(sqlite3_prepare_v2(handle, "UPDATE PerformanceData SET overviewWaveFormData = ?1 WHERE trackId = 91", -1,
+                                 &update, nullptr) == SQLITE_OK);
+        sqlite3_bind_blob(update, 1, packed.constData(), static_cast<int>(packed.size()), SQLITE_TRANSIENT);
+        CHECK(sqlite3_step(update) == SQLITE_DONE);
+        sqlite3_finalize(update);
+        CHECK(sqlite3_close(handle) == SQLITE_OK);
+    }
+    const auto stamp = fs::last_write_time(mdb);
+    const auto size = fs::file_size(mdb);
+    CHECK(fs::file_size(scratch) == size && "the new m.db has the old one's size");
+    CHECK(seabass::infrastructure::copyFileDurablyAtomic(seabass::pathToUtf8(scratch), seabass::pathToUtf8(mdb)));
+    fs::last_write_time(mdb, stamp);
+    CHECK(fs::file_size(mdb) == size);
+    CHECK(fs::last_write_time(mdb) == stamp);
+    CHECK(!fs::exists(lib / "Database2" / "m.db-wal"));
+
+    const QImage again = get(service, r);
+    CHECK(!again.isNull());
+    CHECK(service.renderCount() == 3 && "the rewritten m.db's strip is drawn again");
+    CHECK(again != first && "and from the new waveform");
+    CHECK(!get(service, rOther).isNull());
+    CHECK(service.renderCount() == 3 && "another stick's strip is kept");
+}
+
 void aRequestCancelledBeforeItStartsRendersNothing()
 {
     RowWaveformService service(db("cancel"));
@@ -570,6 +649,7 @@ int main(int argc, char **argv)
     theIndexIsParsedOnceAtATime();
     aPdbThatFailedToParseIsReadAgainAfterItsLife();
     aPdbSeabassRewroteIsReadAgain();
+    anEngineDbSeabassRewroteIsDrawnAgain();
     aRequestCancelledBeforeItStartsRendersNothing();
     anIdSurvivesTheTrip();
     std::cout << "row_waveform_provider_test: all cases passed\n";

@@ -120,7 +120,6 @@ public:
     // shows meanwhile, with no clock to race.
     void hold();
     void release();
-    void setLookupDisabled(bool disabled) { m_lookupDisabled.store(disabled); }
     // Called on the pool thread once a strip is drawn, before it is kept
     // (after the delay): a test writes an analysis file there, at exactly
     // the moment that matters.
@@ -177,7 +176,6 @@ private:
     std::mutex m_gateLock;
     std::condition_variable m_gate;
     bool m_held = false;
-    std::atomic<bool> m_lookupDisabled{false};
     // The export.pdb indexes, one a PIONEER folder. The lock covers the
     // maps only: a pdb is parsed outside it, under its folder's own lock.
     std::mutex m_indexLock;
@@ -189,6 +187,9 @@ private:
     std::map<QString, std::uint64_t> m_indexGenerations;
     std::uint64_t m_indexEpoch = 0;
     static QString rootKey(const QString &pioneerRoot);
+    // The key folder of a file's path, as the forget side spells a noted
+    // path's folder: cleaned, absolute, lowered, ending in '/'.
+    static QString folderKey(const QString &filePath);
     std::mutex m_hookLock;
     std::function<void()> m_renderHook;
     std::function<void()> m_keepHook;

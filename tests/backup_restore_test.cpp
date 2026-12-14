@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -21,6 +22,7 @@
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "application/prefetch_registry.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
@@ -201,9 +203,24 @@ int main()
         assert(preview.filesToWrite == 6 && preview.filesUnchanged == 0 && preview.rejected.empty());
         assert(preview.extras == 0 && !preview.targetHasEngineLibrary);
 
+        // What is kept by an export.pdb's or an Engine m.db's time and size is
+        // told of the restore's rename placing them.
+        seabass::infrastructure::AnalysisFileWriteReader writeReader;
+        writeReader.take();
         RestoreSummary summary = RestoreStickBackup::execute(f.restore);
         assert(summary.status == RestoreSummary::Status::Restored);
         assert(summary.filesWritten == 6 && summary.writeErrors.empty() && summary.rejected.empty());
+        {
+            const auto noted = writeReader.take();
+            const auto sawPath = [&noted](const char *suffix) {
+                return std::any_of(noted.paths.begin(), noted.paths.end(), [suffix](const std::string &path) {
+                    return path.size() >= std::strlen(suffix)
+                        && path.compare(path.size() - std::strlen(suffix), std::string::npos, suffix) == 0;
+                });
+            };
+            assert(!noted.everything && sawPath("rekordbox/export.pdb") && "the restored export.pdb was noted");
+            assert(!noted.everything && sawPath("Database2/m.db") && "the restored m.db was noted");
+        }
         assert(snapshot(f.target) == expected);
         for (const TreeEntry &e : walkStickTree(f.stick, CancellationToken::none()).entries) {
             if (!e.isDirectory) {

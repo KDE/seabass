@@ -227,6 +227,11 @@ QString RowWaveformService::rootKey(const QString &pioneerRoot)
     return key;
 }
 
+QString RowWaveformService::folderKey(const QString &filePath)
+{
+    return (QFileInfo(QDir::cleanPath(filePath)).absolutePath() + QLatin1Char('/')).toLower();
+}
+
 QString RowWaveformService::keyFor(const RowStripRequest &request)
 {
     QString who;
@@ -252,12 +257,14 @@ QString RowWaveformService::keyFor(const RowStripRequest &request)
         }
         who = QString::fromStdString(identity) + QLatin1Char('|') + request.sourceId;
         // The .DAT's folder, spelled as the write hook's: lowered, ending in '/'.
-        const QString dat = who.left(who.indexOf(QLatin1Char('|')));
-        folder = dat.left(dat.lastIndexOf(QLatin1Char('/')) + 1).toLower();
+        folder = folderKey(who.left(who.indexOf(QLatin1Char('|'))));
     } else if (who.isEmpty() && request.format == QLatin1String("engine")) {
-        // m.db's stamp moves with every write (an Engine library has no
-        // analysis files), so nothing else is needed.
+        // m.db's stamp moves with most writes (an Engine library has no
+        // analysis files); one that keeps size inside a FAT tick is told by
+        // the noted write.
         const QString db = QDir(request.libraryPath).filePath(QStringLiteral("Database2/m.db"));
+        // The database's own folder: a noted write of m.db drops these strips.
+        folder = folderKey(db);
         const QString stamp = stampOf(db);
         if (stamp == QLatin1String("-")) {
             return {};
@@ -318,8 +325,7 @@ void RowWaveformService::forgetWrittenFolders()
     }
     QSet<QString> folders;
     for (const std::string &path : written.paths) {
-        folders.insert((QFileInfo(QDir::cleanPath(pathToQString(pathFromUtf8(path)))).absolutePath() + QLatin1Char('/'))
-                           .toLower());
+        folders.insert(folderKey(pathToQString(pathFromUtf8(path))));
     }
     for (const QString &folder : folders) {
         m_cache->forgetKeysWithPrefix(QString::fromLatin1(KeyPrefix) + folder);
@@ -391,7 +397,7 @@ QImage RowWaveformService::strip(const RowStripRequest &request, const std::atom
         writesBefore = infrastructure::analysisFileWriteSerial();
         forgetWrittenFolders();
         key = m_cache ? keyFor(request) : QString();
-        if (key.isEmpty() || m_lookupDisabled.load()) {
+        if (key.isEmpty()) {
             break;
         }
         const QImage kept = m_cache->storedImage(key);
