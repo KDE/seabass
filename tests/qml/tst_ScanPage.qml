@@ -3044,9 +3044,7 @@ TestCase {
         cleanupExperimental();
     }
 
-    // The popup shows what is staged in its playlist, as Browse would:
-    // a staged move in its new place, italic; a staged removal struck
-    // through.
+    // A popup playlist has the same zoom slider, on the same setting.
     function test_thePopupZoomsAsBrowseDoes() {
         realAppSettings.trackRowSize = 2;
         const t = makeDragPage();
@@ -3087,6 +3085,9 @@ TestCase {
         cleanupExperimental();
     }
 
+    // The popup shows what is staged in its playlist, as Browse would:
+    // a staged move in its new place, italic; a staged removal struck
+    // through.
     function test_thePopupShowsTheStagedState() {
         const t = makeDragPage();
         const p = openTestPopup(t, "Held Playlist");

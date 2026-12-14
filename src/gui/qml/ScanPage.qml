@@ -2036,7 +2036,8 @@ Page {
             // The menu says nothing of what merging is for.
             hoverEnabled: true
             ToolTip.visible: hovered
-            ToolTip.text: qsTr("For a track that is on the stick twice: joins the two entries into one, keeping the cues and playlists of both.")
+            ToolTip.delay: 400
+            ToolTip.text: qsTr("For a track that is on the stick twice: keeps the better copy and moves the other copy's cues and playlists onto it, then removes the other copy.")
         }
         MenuItem {
             objectName: "findMatchingItem"
@@ -4785,7 +4786,8 @@ Page {
                                     visible: trackDelegate.rating > 0
                                     Layout.alignment: Qt.AlignVCenter
                                     Repeater {
-                                        model: 5
+                                        // No star items at all for a row without a rating.
+                                        model: trackDelegate.rating > 0 ? 5 : 0
                                         delegate: Label {
                                             required property int index
                                             text: "\u2605"
