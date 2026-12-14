@@ -317,6 +317,9 @@ Page {
             if (root.settleGap >= 0) {
                 Qt.callLater(root.settled);
             }
+            // The real controller has no signal for its revision: this is
+            // the one it sends.
+            Qt.callLater(root.reviewPlaylistPopups);
         }
         // A staged delete or rename may leave a popup listing the wrong
         // playlist.

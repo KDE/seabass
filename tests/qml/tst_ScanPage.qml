@@ -3078,6 +3078,16 @@ TestCase {
         t.fake.pendingRevision++;
         tryCompare(t.page, "playlistPopupCount", 0);
 
+        // The real controller says it with pendingChanged alone.
+        delete t.fake.pendingRenames["Held Reversed"];
+        t.fake.pendingRenames = {};
+        openTestPopup(t, "Held Playlist");
+        compare(t.page.playlistPopupCount, 1);
+        t.fake.staged["p:Held Playlist"] = true;
+        t.fake.pendingChanged();
+        tryCompare(t.page, "playlistPopupCount", 0);
+        delete t.fake.staged["p:Held Playlist"];
+
         openTestPopup(t, "Held Playlist");
         compare(t.page.playlistPopupCount, 1);
         t.fake.pendingRevision++;
