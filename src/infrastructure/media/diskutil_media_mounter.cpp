@@ -110,7 +110,14 @@ bool DiskutilMediaMounter::release(const std::string &devicePath, std::string &e
     // Only this volume, and the drive stays attached -- unlike eject above,
     // which would leave nothing for a following format to write to.
     auto bsdName = checkedDevice(devicePath, errorMessage);
-    return bsdName && runDiskutil({"diskutil", "unmount", "/dev/" + *bsdName}, "unmount", errorMessage);
+    if (!bsdName) {
+        return false;
+    }
+    // As for the eject: a file still being closed (closeLater()) would
+    // make the unmount "resource busy", and a format or clone after it
+    // would find the volume still mounted.
+    drainDeferredCloses();
+    return runDiskutil({"diskutil", "unmount", "/dev/" + *bsdName}, "unmount", errorMessage);
 }
 
 }  // namespace seabass::infrastructure::media
