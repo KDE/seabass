@@ -1343,6 +1343,9 @@ int main(int argc, char **argv)
                 const PreparedReanalysis unlisted = oneTrack(onStick / "never listed.wav");
                 std::cerr << "  unlisted: " << unlisted.refusal << std::endl;
                 assert(!unlisted.refusal.empty() && unlisted.changes.empty() && unlisted.tracks == 0);
+                // A path of blanks names no track: refused, never read as "All tracks".
+                const PreparedReanalysis blank = oneTrack(fs::path("   "));
+                assert(!blank.refusal.empty() && blank.changes.empty() && blank.tracks == 0);
 
                 assert(!controller.analyseTrackAgain(pioneer, engine, QString()));
                 assert(!controller.busy() && !controller.errorMessage().isEmpty());

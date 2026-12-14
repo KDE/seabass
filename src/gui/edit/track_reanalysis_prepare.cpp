@@ -308,15 +308,18 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         {"rekordbox", &read.catalogs.rekordbox}, {"onelibrary", &read.catalogs.oneLibrary}, {"engine", &read.catalogs.engine}};
     std::vector<std::string> order;
     std::map<std::string, PlaylistFile> files;
-    const std::string oneFile = request.filePath.empty() ? std::string() : application::normalizedPathKey(request.filePath);
+    // One track asked for: decided by the request, never by its key, so a
+    // path that normalises to nothing is refused and never read as "All tracks".
+    const bool oneTrack = !request.filePath.empty();
+    const std::string oneFile = oneTrack ? application::normalizedPathKey(request.filePath) : std::string();
     for (const auto &[library, catalog] : byLibrary) {
         if (!*catalog) {
             continue;
         }
         std::multimap<int, const domain::Track *> listed;
         for (const domain::Track &row : **catalog) {
-            if (!oneFile.empty()) {
-                if (!row.filePath.empty() && application::normalizedPathKey(row.filePath) == oneFile) {
+            if (oneTrack) {
+                if (!oneFile.empty() && !row.filePath.empty() && application::normalizedPathKey(row.filePath) == oneFile) {
                     listed.emplace(0, &row);
                 }
                 continue;
@@ -340,7 +343,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             }
         }
     }
-    if (!oneFile.empty() && order.empty()) {
+    if (oneTrack && order.empty()) {
         prepared.refusal = "This track is in no library on the stick, so there is nothing of it to analyse again.";
         return prepared;
     }
