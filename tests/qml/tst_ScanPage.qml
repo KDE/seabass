@@ -3968,6 +3968,11 @@ TestCase {
         tryCompare(t.card, "visible", false, 3000);
         wait(100);
         compare(t.fake.calls.length, 0);
+        // Staged by hand all the same, and signalled: still no note.
+        t.fake.staged["a:Held Reversed|/nonexistent/c.mp3"] = true;
+        t.fake.staged["r:Held Playlist|/nonexistent/c.mp3"] = true;
+        t.fake.pendingChanged();
+        wait(100);
         compare(findChild(t.page, "dropNote").visible, false);
         cleanupExperimental();
     }
