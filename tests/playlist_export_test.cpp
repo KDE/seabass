@@ -47,6 +47,13 @@
 //     path that reads the same: the overview says so.
 // 16. A ";" title that the folder question asks about first: the name
 //     offered has no ";" either.
+//     Not covered end to end: a new name refused because B's playlists
+//     cannot be read (newNameUnreadable). Prepare reads B for the
+//     export's own titles first and refuses an unreadable B there (case
+//     17), so only a stick pulled between that read and the new name's
+//     gets that far; the words are checked in playlist_export_rules_test.
+// 17. B's playlists unreadable after its catalogs read: refused, the
+//     library named as the page names it.
 
 #include <QString>
 #include <QStringList>
@@ -1380,6 +1387,30 @@ int main(int argc, char **argv)
         require(asked.staged && asked.openQuestions == 0, "and it answers the question");
     }
     std::cout << "case 16 (a \";\" title asked about by the folder question: the name offered has none) OK\n";
+
+    // 17. B's catalogs read, then its playlists unreadable in Engine: the
+    //     export is refused, the library named as the page names it. The
+    //     catalogs come from the cache (warmed by a first prepare); m.db
+    //     then gives way to a folder of the same mtime, so only the
+    //     playlist read meets it. Put back after.
+    {
+        PlaylistExportRequest request = requestFor(a, b, seed, probe, tags);
+        PreparedPlaylistExport warm = prepare(request, b);
+        require(warm.refusal.empty(), "B reads at first: " + warm.refusal);
+        const fs::path db = b.engine / "Database2" / "m.db";
+        const fs::path away = b.engine / "Database2" / "m.db away";
+        const fs::file_time_type stamp = fs::last_write_time(db);
+        fs::rename(db, away);
+        fs::create_directory(db);
+        fs::last_write_time(db, stamp);
+        const PreparedPlaylistExport unread = preparePlaylistExport(request, application::CancellationToken::none());
+        fs::remove(db);
+        fs::rename(away, db);
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+        require(unread.refusal == "The other stick's playlists could not be read in Engine.",
+                "refused, Engine named as the page names it: " + unread.refusal);
+    }
+    std::cout << "case 17 (B's playlists unreadable after its catalogs read: refused, the library named) OK\n";
 
     return 0;
 }

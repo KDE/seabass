@@ -273,6 +273,25 @@ void newNameUnreadableSaysWhy()
     std::cout << "a new name with B's playlists unreadable: says which library and what to do OK\n";
 }
 
+void librariesAsThePageNamesThem()
+{
+    require(librariesNamed({"engine"}) == "Engine", "Engine, not its id");
+    require(librariesNamed({"rekordbox", "onelibrary", "engine"}) == "rekordbox, OneLibrary, Engine",
+            "three libraries: " + librariesNamed({"rekordbox", "onelibrary", "engine"}));
+    std::cout << "libraries named as the page names them OK\n";
+}
+
+void semicolonsOffered()
+{
+    require(nameWithoutSemicolon("Semi;colon") == "Semi, colon", "a ';' inside becomes \", \"");
+    require(nameWithoutSemicolon(";colon") == "colon", "a leading ';' leaves no comma: " + nameWithoutSemicolon(";colon"));
+    require(nameWithoutSemicolon("Peak; ") == "Peak", "a trailing ';' leaves no comma: " + nameWithoutSemicolon("Peak; "));
+    require(nameWithoutSemicolon(" ;;Lid ;") == "Lid", "commas and spaces at both ends go");
+    require(nameWithoutSemicolon(";") == ", ", "nothing else: the replaced text as it is");
+    require(nameWithoutSemicolon("Peak") == "Peak", "no ';': the title");
+    std::cout << "the name offered for a ';' title: no ';', no comma at either end OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -288,5 +307,7 @@ int main()
     otherTitlesLeftAside();
     entriesOfOnePosition();
     newNameUnreadableSaysWhy();
+    librariesAsThePageNamesThem();
+    semicolonsOffered();
     return 0;
 }

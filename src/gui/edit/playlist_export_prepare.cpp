@@ -198,20 +198,54 @@ bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const Pl
     return true;
 }
 
-std::string newNameUnreadable(const std::vector<std::string> &formats)
+std::string librariesNamed(const std::vector<std::string> &formats)
 {
     std::string libraries;
     for (const std::string &format : formats) {
         libraries += (libraries.empty() ? "" : ", ") + domain::catalogDisplayName(format);
     }
-    return "The other stick's playlists could not be read in " + libraries
+    return libraries;
+}
+
+std::string newNameUnreadable(const std::vector<std::string> &formats)
+{
+    return "The other stick's playlists could not be read in " + librariesNamed(formats)
            + ", so whether that name is free cannot be told. Check the stick and try again.";
+}
+
+std::string nameWithoutSemicolon(const std::string &title)
+{
+    std::string replaced;
+    for (const char c : title) {
+        replaced += c == ';' ? std::string(", ") : std::string(1, c);
+    }
+    const QString name = QString::fromStdString(replaced);
+    const auto edge = [](const QChar c) { return c == u',' || c.isSpace(); };
+    qsizetype from = 0;
+    qsizetype to = name.size();
+    while (from < to && edge(name[from])) {
+        ++from;
+    }
+    while (to > from && edge(name[to - 1])) {
+        --to;
+    }
+    return from == to ? replaced : name.mid(from, to - from).toStdString();
 }
 
 }  // namespace playlist_export_rules
 
 namespace
 {
+
+// The format ids of a whereabouts list, for playlist_export_rules.
+std::vector<std::string> formatsOf(const QStringList &libraries)
+{
+    std::vector<std::string> formats;
+    for (const QString &library : libraries) {
+        formats.push_back(library.toStdString());
+    }
+    return formats;
+}
 
 using playlist_export_rules::placeUnder;
 using playlist_export_rules::underRoot;
@@ -664,15 +698,11 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     // ";" made ", ", whichever question asks for a new name, so taking it
     // as it is never meets the ";" refusal.
     if (formats.count("engine") > 0) {
-        std::string suggested;
-        for (const char c : prepared.playlistTitles.back()) {
-            suggested += c == ';' ? std::string(", ") : std::string(1, c);
-        }
-        prepared.suggestedName = QString::fromStdString(suggested).trimmed().toStdString();
+        prepared.suggestedName = playlist_export_rules::nameWithoutSemicolon(prepared.playlistTitles.back());
     }
     if (!where.unreadable.isEmpty()) {
         prepared.refusal = "The other stick's playlists could not be read in "
-                           + where.unreadable.join(QStringLiteral(", ")).toStdString() + ".";
+                           + playlist_export_rules::librariesNamed(formatsOf(where.unreadable)) + ".";
         return prepared;
     }
     prepared.playlistExists = !where.having.isEmpty();
@@ -743,13 +773,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 break;
             }
             if (!named.unreadable.isEmpty()) {
-                // B was read a moment ago for the export's own name, so
-                // this is a stick gone or failing in between.
-                std::vector<std::string> formats;
-                for (const QString &format : named.unreadable) {
-                    formats.push_back(format.toStdString());
-                }
-                prepared.newNameRefused = playlist_export_rules::newNameUnreadable(formats);
+                // B was read a moment ago for the export's own name, and
+                // an unreadable B is refused right after that read, so
+                // the only way here is a stick gone or failing in between.
+                prepared.newNameRefused = playlist_export_rules::newNameUnreadable(formatsOf(named.unreadable));
                 playlistAnswered = false;
                 break;
             }
