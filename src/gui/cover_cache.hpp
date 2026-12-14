@@ -77,7 +77,17 @@ public:
     // the cap and its eviction with the covers. storedImage() is null when
     // nothing is kept under the key.
     QImage storedImage(const QString &key);
-    void keepImage(const QString &key, const QImage &image);
+    // `quality` is Qt's save quality for a large one (a PNG's is how little
+    // it is compressed: 0 the most, a drawn strip with flat colours wants it).
+    void keepImage(const QString &key, const QImage &image, int quality = 90);
+
+    // Drops every kept image whose key starts with `prefix`, from the
+    // memory layer and the database (a range over the primary key's
+    // index, no scan), before the call returns: what a key made of a
+    // folder and a hash needs when the folder's files change under it. A
+    // database that cannot drop them is closed, so what is left is never
+    // served.
+    void forgetKeysWithPrefix(const QString &prefix);
 
     // Where the app keeps it: the platform's cache directory
     // (~/.cache/seabass/covers.db on Linux), or under SEABASS_HOME when
@@ -117,7 +127,7 @@ private:
     bool lookup(const QString &key, QImage &image);
     // `original` is the file's bytes, kept as they are when the image
     // was not scaled.
-    void store(const QString &key, const QImage &image, const QByteArray &original, bool scaled);
+    void store(const QString &key, const QImage &image, const QByteArray &original, bool scaled, int quality = 90);
     void evictIfNeeded();
 
     QString m_file;

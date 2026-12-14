@@ -2180,6 +2180,8 @@ TestCase {
         // The Plays column is off by default; a test that showed it puts
         // the setting back.
         realAppSettings.showPlayCount = false;
+        realAppSettings.trackRowSize = 2;
+        realAppSettings.experimentalFeaturesEnabled = false;
         browseFixture.restore();
         // The pointer off every page's rows. QtTest leaves it where the
         // last case put it, and the next case's page is built under it:
@@ -3517,6 +3519,40 @@ TestCase {
             tryCompare(t.list.itemAtIndex(i).transform[0], "y", 0, 2000);
         }
         cleanupExperimental();
+    }
+
+    // The drop gap measures rows with the size they have now.
+    function reorderAtRowSize(stop) {
+        const t = makeDragPage();
+        realAppSettings.hideStreamingTracks = false;
+        t.page.selectPlaylist(t.controller.playlistNames.indexOf("Held Playlist") + 1, "Held Playlist", false);
+        zoomTo(t, stop);
+        const gap = findChild(t.page, "playlistDropGap");
+        compare(gap.rowHeight, t.page.rowHeight, "the gap measures the rows' height");
+        gap.hoverDelay = 400;
+        const row = trackRow(t, 0);
+        const target = playlistRow(t, "Held Reversed");
+        dragOnto(row, target);
+        compare(t.page.dragging, true);
+        const line = trackRow(t, 3);
+        const at = line.mapToItem(row, grabPoint(line).x, 0);
+        for (let i = 1; i <= 3; ++i) {
+            mouseMove(row, at.x - 40 * (3 - i), at.y, 0, Qt.LeftButton);
+        }
+        mouseMove(row, at.x, at.y + 1, 0, Qt.LeftButton);
+        tryCompare(gap, "gapIndex", 3, 3000, "the gap opens before the fourth row");
+        mouseRelease(row, at.x, at.y + 1, Qt.LeftButton);
+        compare(t.fake.calls.length, 1);
+        compare(t.fake.calls[0][6], 2, "third place, counted without its own row");
+        cleanupExperimental();
+    }
+
+    function test_theRealDragReordersAtCompact() {
+        reorderAtRowSize(0);
+    }
+
+    function test_theRealDragReordersAtLarge() {
+        reorderAtRowSize(3);
     }
 
     // ---- Spring-loaded playlists, and a track from elsewhere put in place ----
@@ -5777,5 +5813,385 @@ TestCase {
         wait(100);
         compare(stack.depth, 2, "the page stays");
         compare(stack.currentItem, page);
+    }
+
+    // ---- The track rows' zoom: five stops, a slider above the list ----
+
+    readonly property var zoomRowHeights: [28, 40, 56, 80, 112]
+    function zoomCover(stop) {
+        return stop === 2 ? Theme.iconSizeNormal : Theme.scaled([20, 32, 40, 64, 96][stop]);
+    }
+
+    // The page at a stop, settled: the size animation done.
+    function zoomTo(t, stop) {
+        realAppSettings.trackRowSize = stop;
+        tryCompare(t.page, "rowHeight", zoomRowHeights[stop], 3000);
+        tryCompare(t.page, "coverSize", zoomCover(stop), 3000);
+        verify(waitForPolish(t.page));
+        waitForRendering(t.page);
+    }
+
+    // Extra large is behind the experimental setting for now.
+    function makeZoomPage(count, withExtraLarge) {
+        realAppSettings.experimentalFeaturesEnabled = withExtraLarge !== false;
+        const t = makeHeldPage(count);
+        browseFixture.releaseCues();
+        tryCompare(t.controller, "cuesPending", false);
+        t.page.width = 1000;
+        t.page.height = 700;
+        waitForRendering(t.page);
+        return t;
+    }
+
+    function test_theRowsAndCoversHaveTheirSizePerStop() {
+        const t = makeZoomPage(30);
+        compare(realAppSettings.trackRowSize, 2, "Normal is the default");
+        compare(trackRow(t, 0).height, 56, "Normal is the 56 it always was");
+        compare(findChild(trackRow(t, 0), "rowCell_artwork").width, Theme.iconSizeNormal, "and its cover the icon size");
+        for (let stop = 0; stop < 5; ++stop) {
+            zoomTo(t, stop);
+            const row = trackRow(t, 0);
+            compare(row.height, zoomRowHeights[stop], "row height at stop " + stop);
+            const cover = findChild(row, "rowCell_artwork");
+            compare(cover.width, zoomCover(stop), "cover width at stop " + stop);
+            compare(cover.height, zoomCover(stop), "cover height at stop " + stop);
+            compare(findChild(t.page, "headerCell_artwork").width, cover.width, "the header's artwork cell follows");
+        }
+    }
+
+    function test_theHeaderStaysOverItsColumnsAtEveryStop() {
+        const t = makeZoomPage(12);
+        for (let stop = 0; stop < 5; ++stop) {
+            zoomTo(t, stop);
+            compare(compareColumnGeometry(t.page, t.list, "stop " + stop), 7, "every column but Plays at stop " + stop);
+        }
+        t.page.width = 520;
+        waitForRendering(t.page);
+        zoomTo(t, 4);
+        compare(t.page.browseTier, 1);
+        compare(compareColumnGeometry(t.page, t.list, "narrow, stop 4"), 3, "artwork, title and actions");
+    }
+
+    function test_theSliderSetsTheStopAndNamesItself() {
+        const t = makeZoomPage(6);
+        const slider = findChild(t.page, "rowSizeSlider");
+        verify(slider !== null, "a slider above the list");
+        compare(slider.Accessible.name, "Track row size: Normal", "the name carries the size");
+        compare(slider.value, 2);
+        t.page.setRowSizeStop(4);
+        compare(realAppSettings.trackRowSize, 4);
+        tryCompare(slider, "value", 4);
+        compare(slider.Accessible.name, "Track row size: Extra large");
+        compare(slider.ToolTip.text.indexOf("--"), -1);
+        verify(slider.ToolTip.text.indexOf("Extra large") >= 0, "the tooltip names the size");
+        // Keyed by hand: a stop each key press.
+        slider.forceActiveFocus();
+        keyClick(Qt.Key_Left);
+        compare(realAppSettings.trackRowSize, 3);
+    }
+
+    function test_theWheelOverTheSliderMovesOneStopANotch() {
+        const t = makeZoomPage(40);
+        const slider = findChild(t.page, "rowSizeSlider");
+        const at = slider.mapToItem(testCase, slider.width / 2, slider.height / 2);
+        const before = t.list.contentY;
+        mouseWheel(testCase, at.x, at.y, 0, 120);
+        compare(realAppSettings.trackRowSize, 3, "wheel up is larger");
+        mouseWheel(testCase, at.x, at.y, 0, -120);
+        mouseWheel(testCase, at.x, at.y, 0, -120);
+        compare(realAppSettings.trackRowSize, 1, "wheel down is smaller");
+        // A touchpad's small steps add up to a notch, not a stop each.
+        for (let i = 0; i < 5; ++i) {
+            mouseWheel(testCase, at.x, at.y, 0, 20);
+        }
+        compare(realAppSettings.trackRowSize, 1, "five twentieths of a notch move nothing");
+        mouseWheel(testCase, at.x, at.y, 0, 20);
+        compare(realAppSettings.trackRowSize, 2, "the sixth makes a notch");
+        for (let i = 0; i < 12; ++i) {
+            mouseWheel(testCase, at.x, at.y, 0, 120);
+        }
+        compare(realAppSettings.trackRowSize, 4, "stops at the last");
+        compare(t.list.contentY, before, "the list behind did not scroll");
+    }
+
+    // Half a notch is forgotten when the wheel rests or turns the other way.
+    function test_theSliderWheelForgetsAHalfNotch() {
+        const t = makeZoomPage(10);
+        const slider = findChild(t.page, "rowSizeSlider");
+        const at = slider.mapToItem(testCase, slider.width / 2, slider.height / 2);
+        for (let i = 0; i < 3; ++i) {
+            mouseWheel(testCase, at.x, at.y, 0, 20);
+        }
+        wait(600);
+        for (let i = 0; i < 4; ++i) {
+            mouseWheel(testCase, at.x, at.y, 0, 20);
+        }
+        compare(realAppSettings.trackRowSize, 2, "the rest dropped the first three: 80 units are no notch");
+        mouseWheel(testCase, at.x, at.y, 0, -20);
+        for (let i = 0; i < 5; ++i) {
+            mouseWheel(testCase, at.x, at.y, 0, 20);
+        }
+        compare(realAppSettings.trackRowSize, 2, "the flip dropped what was added up");
+    }
+
+    function test_aPlainWheelOverTheListScrollsAndCtrlWheelZoomsIt() {
+        const t = makeZoomPage(80);
+        zoomTo(t, 2);
+        const at = t.list.mapToItem(testCase, t.list.width / 2, 200);
+        mouseWheel(testCase, at.x, at.y, 0, -120);
+        tryVerify(() => t.list.contentY > 0, 3000, "a plain wheel scrolls the list");
+        compare(realAppSettings.trackRowSize, 2, "and leaves the size alone");
+        t.list.contentY = 10 * 56 + 20;
+        t.list.cancelFlick();
+        const y = t.list.contentY;
+        const underPointer = t.list.indexAt(0, y + 200);
+        mouseWheel(testCase, at.x, at.y, 0, 120, Qt.NoButton, Qt.ControlModifier);
+        compare(realAppSettings.trackRowSize, 3, "Ctrl + wheel up is one stop larger");
+        tryCompare(t.page, "rowHeight", 80, 3000);
+        tryCompare(t.page, "zoomAnchorIndex", -1, 3000);
+        compare(t.list.indexAt(0, t.list.contentY + 200), underPointer, "the row under the pointer stayed under it");
+        mouseWheel(testCase, at.x, at.y, 0, -120, Qt.NoButton, Qt.ControlModifier);
+        compare(realAppSettings.trackRowSize, 2, "down is smaller");
+        // A touchpad's small steps add up; a flip of direction starts over.
+        tryCompare(t.page, "rowHeight", 56, 3000);
+        for (let i = 0; i < 5; ++i) {
+            mouseWheel(testCase, at.x, at.y, 0, 20, Qt.NoButton, Qt.ControlModifier);
+        }
+        compare(realAppSettings.trackRowSize, 2);
+        mouseWheel(testCase, at.x, at.y, 0, -20, Qt.NoButton, Qt.ControlModifier);
+        compare(realAppSettings.trackRowSize, 2, "the flip dropped what was added up");
+        // The ends do not wrap.
+        for (let i = 0; i < 8; ++i) {
+            mouseWheel(testCase, at.x, at.y, 0, 120, Qt.NoButton, Qt.ControlModifier);
+        }
+        compare(realAppSettings.trackRowSize, 4);
+        for (let i = 0; i < 8; ++i) {
+            mouseWheel(testCase, at.x, at.y, 0, -120, Qt.NoButton, Qt.ControlModifier);
+        }
+        compare(realAppSettings.trackRowSize, 0);
+    }
+
+    function test_theFirstVisibleRowStaysPutWhileZooming() {
+        const t = makeZoomPage(80);
+        zoomTo(t, 2);
+        t.list.contentY = 10 * 56;
+        waitForRendering(t.page);
+        const first = t.list.indexAt(0, t.list.contentY + 1);
+        compare(first, 10);
+        for (const stop of [3, 4, 1, 0, 2]) {
+            t.page.setRowSizeStop(stop);
+            tryCompare(t.page, "rowHeight", zoomRowHeights[stop], 3000);
+            tryCompare(t.page, "zoomAnchorIndex", -1, 3000);
+            compare(t.list.indexAt(0, t.list.contentY + 1), first, "first visible row at stop " + stop + ", contentY " + t.list.contentY + " of " + (first * zoomRowHeights[stop]) + ", originY " + t.list.originY + ", height " + t.page.rowHeight);
+        }
+    }
+
+    function test_aRowStartingToPlayKeepsItsHeightAndTheListInPlace() {
+        const t = makeZoomPage(30);
+        for (const stop of [0, 2, 4]) {
+            zoomTo(t, stop);
+            const row = trackRow(t, 3);
+            const height = row.height;
+            const y = t.list.contentY;
+            const next = trackRow(t, 4).y;
+            realPlayback.setCurrentTrackForTest(t.page.format, row.sourceId);
+            verify(row.isPlaying, "the row is the playing one");
+            waitForRendering(t.page);
+            compare(row.height, height, "same height playing at stop " + stop);
+            compare(trackRow(t, 4).y, next, "the next row did not move at stop " + stop);
+            compare(t.list.contentY, y);
+            realPlayback.setCurrentTrackForTest("", "");
+        }
+    }
+
+    function test_largeShowsTheThirdLineAndTheCueStrip() {
+        const t = makeZoomPage(8);
+        zoomTo(t, 2);
+        compare(findChild(trackRow(t, 0), "rowMetaLine").visible, false, "no third line at Normal");
+        zoomTo(t, 3);
+        const row = trackRow(t, 0);
+        const meta = findChild(row, "rowMetaLine");
+        tryCompare(meta, "opacity", 1);
+        verify(meta.text.indexOf("Even Side") >= 0, "the album is in it: " + meta.text);
+        compare(meta.text.indexOf("--"), -1);
+        const lane = findChild(row, "rowCueLane");
+        tryCompare(lane, "opacity", 1);
+        verify(findChild(row, "rowCueStrip") !== null);
+        verify(meta.y + meta.height <= row.height, "all three lines fit the row");
+        zoomTo(t, 1);
+        tryCompare(findChild(trackRow(t, 0), "rowMetaLine"), "visible", false);
+    }
+
+    function wavePoints(seed) {
+        const points = [];
+        for (let i = 0; i < 200; ++i) {
+            points.push({low: 0.3 + (seed || 0) * 0.001, mid: 0.5, high: 0.2});
+        }
+        return points;
+    }
+
+    // The fixture's rows are numbered 1 up (their sourceId). Serves each a
+    // waveform from the provider's test hook, no analysis files being there.
+    function serveWaveforms(count, seed) {
+        rowStripHooks.clear();
+        for (let n = 1; n <= count; ++n) {
+            rowStripHooks.inject(String(n), wavePoints(seed), "rekordbox-3band");
+        }
+    }
+
+    function test_extraLargeFadesInALateWaveformAndShowsAReadyOneAtOnce() {
+        const t = makeZoomPage(60);
+        // Every strip takes 700 ms to be drawn: row 1's arrives late.
+        serveWaveforms(60, 1);
+        rowStripHooks.setDelay(700);
+        zoomTo(t, 4);
+        const row = trackRow(t, 1);
+        const strip = findChild(row, "rowWaveformLane");
+        verify(strip !== null);
+        compare(strip.shown, 0, "nothing yet");
+        const lane = findChild(row, "rowCueLane");
+        const laneHeight = lane.height;
+        verify(laneHeight > Theme.scaled(6), "the lane's space is there from the start");
+        const titleY = findChild(row, "rowTitle").y;
+        tryVerify(() => strip.shown > 0 && strip.shown < 1, 4000, "it fades in, not at once");
+        tryCompare(strip, "shown", 1, 3000);
+        compare(lane.height, laneHeight, "the lane did not change");
+        compare(findChild(row, "rowTitle").y, titleY, "the text did not move");
+        compare(findChild(row, "rowCueStrip").opacity, 0, "the cue strip gives way to it");
+
+        // A strip the image cache has is there at once when its row is made:
+        // a second one asked for while this one is held by the first.
+        rowStripHooks.setDelay(0);
+        const again = createTemporaryObject(rowStripComponent, testCase, {
+            width: strip.width, height: strip.height, wanted: true, format: strip.format,
+            libraryPath: strip.libraryPath, sourceId: strip.sourceId, durationMs: strip.durationMs,
+            revision: strip.revision, cues: strip.cues});
+        verify(again !== null);
+        compare(again.shown, 1, "ready on entry, no fade");
+        rowStripHooks.clear();
+    }
+
+    Component {
+        id: rowStripComponent
+        RowWaveformStrip {}
+    }
+
+    function test_extraLargeHasItsNextRowsWaveformReadyBeforeItScrollsIn() {
+        const t = makeZoomPage(60);
+        t.page.height = 900;
+        serveWaveforms(60, 2);
+        zoomTo(t, 4);
+        // More than the default 320 px cacheBuffer below the view, and still
+        // inside one more view height (what the Extra large buffer covers).
+        const below = t.list.contentY + t.list.height;
+        const index = Math.ceil((below + 330 - t.list.originY) / 112);
+        verify(index * 112 > below + 320, "the row starts beyond the default buffer");
+        verify((index + 1) * 112 < below + t.list.height, "and ends inside one more view height");
+        // The list makes rows ahead of the view while idle, and each asks.
+        tryVerify(() => t.list.itemAtIndex(index) !== null && t.list.itemAtIndex(index) !== undefined,
+                  5000, "the row below is made ahead of the view");
+        const row = t.list.itemAtIndex(index);
+        tryCompare(findChild(row, "rowWaveformLane"), "shown", 1, 5000);
+        t.list.contentY += t.list.height;  // scrolls in: already there
+        compare(findChild(row, "rowWaveformLane").shown, 1);
+        rowStripHooks.clear();
+    }
+
+    function test_extraLargeIsOnlyThereWithTheExperimentalSetting() {
+        const t = makeZoomPage(6, false);
+        const slider = findChild(t.page, "rowSizeSlider");
+        compare(slider.to, 3);
+        realAppSettings.trackRowSize = 4;
+        compare(t.page.rowSizeStop, 3, "a stored Extra large reads as Large");
+        t.page.setRowSizeStop(4);
+        compare(t.page.rowSizeStop, 3);
+        realAppSettings.experimentalFeaturesEnabled = true;
+        compare(slider.to, 4);
+        compare(t.page.rowSizeStop, 4);
+    }
+
+    function test_noWaveformWorkBelowExtraLarge() {
+        const t = makeZoomPage(30);
+        serveWaveforms(30, 3);
+        zoomTo(t, 3);
+        const before = rowStripHooks.renderCount();
+        for (let stop = 0; stop < 4; ++stop) {
+            zoomTo(t, stop);
+            compare(findChild(trackRow(t, 0), "rowWaveformLane").wantedSource, "", "no strip asked for at stop " + stop);
+        }
+        wait(300);
+        compare(rowStripHooks.renderCount(), before, "none drawn");
+        rowStripHooks.clear();
+    }
+
+    function listBoundsOk(t) {
+        const top = t.list.originY;
+        const bottom = top + Math.max(0, t.list.contentHeight + t.list.bottomMargin - t.list.height);
+        return t.list.contentY >= top - 0.5 && t.list.contentY <= bottom + 0.5;
+    }
+
+    function rowVisible(t, index) {
+        const row = t.list.itemAtIndex(index);
+        return row !== null && row !== undefined && row.y + row.height > t.list.contentY
+            && row.y < t.list.contentY + t.list.height;
+    }
+
+    function test_zoomingOutAtTheEndStaysInsideTheList() {
+        const t = makeZoomPage(60);
+        zoomTo(t, 4);
+        t.list.positionViewAtEnd();
+        t.list.cancelFlick();
+        waitForRendering(t.page);
+        t.page.setRowSizeStop(0);
+        for (let i = 0; i < 12; ++i) {
+            wait(30);
+            verify(listBoundsOk(t), "inside the list while it animates: " + t.list.contentY);
+        }
+        tryCompare(t.page, "rowHeight", 28, 3000);
+        tryCompare(t.page, "zoomAnchorIndex", -1, 3000);
+        verify(waitForPolish(t.page));
+        verify(listBoundsOk(t), "inside the list at the end: " + t.list.contentY);
+        verify(rowVisible(t, 59), "the last row is on screen, not a blank view");
+    }
+
+    function test_ctrlWheelNearTheTopNeverScrollsAboveTheList() {
+        const t = makeZoomPage(60);
+        zoomTo(t, 2);
+        t.list.contentY = 100;
+        t.list.cancelFlick();
+        const at = t.list.mapToItem(testCase, t.list.width / 2, 400);
+        mouseWheel(testCase, at.x, at.y, 0, -120, Qt.NoButton, Qt.ControlModifier);
+        compare(realAppSettings.trackRowSize, 1);
+        for (let i = 0; i < 12; ++i) {
+            wait(30);
+            verify(t.list.contentY >= t.list.originY - 0.5, "not above the first row: " + t.list.contentY);
+        }
+        tryCompare(t.page, "rowHeight", 40, 3000);
+        tryCompare(t.page, "zoomAnchorIndex", -1, 3000);
+        verify(listBoundsOk(t), "inside the list: " + t.list.contentY);
+        verify(rowVisible(t, 0), "the first row is on screen");
+    }
+
+    // The handler sits on the list's contentItem: the pointer's place in it
+    // is not its place in the view once the list is scrolled.
+    function test_ctrlWheelKeepsTheRowUnderThePointerOnAScrolledList() {
+        const t = makeZoomPage(80);
+        zoomTo(t, 2);
+        t.list.contentY = 30 * 56 + 10;
+        t.list.cancelFlick();
+        waitForRendering(t.page);
+        const viewY = 150;
+        const at = t.list.mapToItem(testCase, t.list.width / 2, viewY);
+        const under = t.list.indexAt(0, t.list.contentY + viewY);
+        const frac = (t.list.contentY + viewY) / 56 - Math.floor((t.list.contentY + viewY) / 56);
+        mouseWheel(testCase, at.x, at.y, 0, 120, Qt.NoButton, Qt.ControlModifier);
+        tryCompare(t.page, "rowHeight", 80, 3000);
+        tryCompare(t.page, "zoomAnchorIndex", -1, 3000);
+        tryVerify(() => t.list.itemAtIndex(under) !== null && t.list.itemAtIndex(under) !== undefined,
+                  3000, "the row is still made");
+        const row = t.list.itemAtIndex(under);
+        const y = row.mapToItem(t.list, 0, 0).y;
+        verify(y <= viewY && viewY < y + row.height, "the row under the pointer stayed under it: " + y);
+        fuzzyCompare((viewY - y) / 80, frac, 0.02, "at the same place in it");
     }
 }

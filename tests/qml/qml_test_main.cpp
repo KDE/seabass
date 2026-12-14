@@ -48,6 +48,8 @@
 #include "gui/app_color_scheme.hpp"
 #include "gui/controls_style.hpp"
 #include "gui/cover_image_provider.hpp"
+#include "gui/cover_cache.hpp"
+#include "gui/row_waveform_image_provider.hpp"
 #include "gui/interface_font.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -4753,6 +4755,42 @@ public:
     }
 };
 
+// What the QML tests of the row waveform strips (RowWaveformStrip.qml, the
+// extra large row) reach into the provider through: a waveform served for a
+// source id with no analysis file, a delay before a strip is drawn, and how
+// many were drawn.
+class RowStripHooks : public QObject
+{
+    Q_OBJECT
+public:
+    explicit RowStripHooks(std::shared_ptr<seabass::gui::RowWaveformService> service) : m_service(std::move(service)) {}
+
+    // `columns`: [{low, mid, high}, ...].
+    Q_INVOKABLE void inject(const QString &sourceId, const QVariantList &columns, const QString &look)
+    {
+        std::vector<seabass::domain::WaveformColumn> out;
+        for (const QVariant &c : columns) {
+            const QVariantMap m = c.toMap();
+            out.push_back({m.value("low").toDouble(), m.value("mid").toDouble(), m.value("high").toDouble()});
+        }
+        m_service->injectAnalysis(sourceId, std::move(out), look);
+    }
+    Q_INVOKABLE void clear() { m_service->clearInjected(); }
+    Q_INVOKABLE void setDelay(int ms) { m_service->setRenderDelayMs(ms); }
+    Q_INVOKABLE int renderCount() const { return m_service->renderCount(); }
+    // For measuring: "stores memoryHits diskHits storedBytes persistent".
+    Q_INVOKABLE QString cacheInfo() const
+    {
+        const auto c = m_service->cache()->counters();
+        return QString("stores %1 memoryHits %2 diskHits %3 storedBytes %4 persistent %5 reads %6")
+            .arg(c.stores).arg(c.memoryHits).arg(c.diskHits).arg(m_service->cache()->storedBytes())
+            .arg(m_service->cache()->persistent()).arg(m_service->readCount());
+    }
+
+private:
+    std::shared_ptr<seabass::gui::RowWaveformService> m_service;
+};
+
 class Setup : public QObject
 {
     Q_OBJECT
@@ -5043,6 +5081,15 @@ void seedMetadataStoreForTests()
         // As the app does: ArtworkImage loads every local cover through
         // it. Its file lands under the sandboxed SEABASS_HOME.
         seabass::gui::registerCoverImageProvider(engine);
+        // The row waveform strips, over a cache of their own in the tests'
+        // scratch folder, never the real one.
+        static QTemporaryDir rowStripDir(
+            QString::fromStdString(seabass::pathToUtf8(seabass::testing::scratchRoot() / "seabass_rowwave_XXXXXX")));
+        static const auto rowStripService = std::make_shared<seabass::gui::RowWaveformService>(
+            rowStripDir.filePath(QStringLiteral("row-waveforms.db")));
+        seabass::gui::registerRowWaveformImageProvider(engine, rowStripService);
+        static RowStripHooks rowStripHooks(rowStripService);
+        engine->rootContext()->setContextProperty(QStringLiteral("rowStripHooks"), &rowStripHooks);
         engine->rootContext()->setContextProperty(QStringLiteral("screenshotDir"),
                                                   qEnvironmentVariable("SEABASS_SCREENSHOT_DIR"));
         // Whether this run ended up under a Qt Quick Controls style other

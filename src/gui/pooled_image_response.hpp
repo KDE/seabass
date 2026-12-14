@@ -46,10 +46,13 @@ public:
     // gives the image, or a null one with `error` saying why.
     using Work = std::function<QImage(const std::atomic<bool> &cancelled, QString &error)>;
 
-    static PooledImageResponse *start(QThreadPool &pool, Work work)
+    // `priority` orders the pool's queue, higher first, equal ones in the
+    // order they came: a caller that wants the newest request first gives
+    // each a higher one.
+    static PooledImageResponse *start(QThreadPool &pool, Work work, int priority = 0)
     {
         auto *response = new PooledImageResponse;
-        pool.start(new Job(response->m_link, std::move(work)));
+        pool.start(new Job(response->m_link, std::move(work)), priority);
         return response;
     }
 

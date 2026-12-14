@@ -290,6 +290,9 @@ public:
     // id, and another stick at the same path has other tracks under the
     // same small Engine ids. The loaded track's own grid is not touched.
     Q_INVOKABLE void forgetAnalyses();
+    // Makes a row the current track without playing anything (format "" and
+    // sourceId "" clear it), for tests of the rows' playing look.
+    Q_INVOKABLE void setCurrentTrackForTest(const QString &format, const QString &sourceId);
     // The same track's beat grid, as WaveformView.beatData takes it
     // (beat_grid_display.hpp), from the same read and the same cache
     // entry as waveformFor(): a

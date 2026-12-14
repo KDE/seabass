@@ -27,6 +27,7 @@
 #include "gui/style_color_scheme.hpp"
 #include "gui/controls_style.hpp"
 #include "gui/cover_image_provider.hpp"
+#include "gui/row_waveform_image_provider.hpp"
 #include "gui/interface_font.hpp"
 #include "gui/linux_desktop.hpp"
 #include "gui/metronome_arguments.hpp"
@@ -253,6 +254,9 @@ int main(int argc, char **argv)
         []() { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
     // Cover art through the cache on the computer: ArtworkImage.qml.
     seabass::gui::registerCoverImageProvider(engine.get());
+    // The largest zoom stop's row waveforms, drawn off the GUI thread and
+    // kept on the computer: qml/common/RowWaveformUrl.js.
+    seabass::gui::registerRowWaveformImageProvider(engine.get());
     // `seabass --metronome [file]`: the robot that jumps to a track's
     // beat, in place of the app's own window. It reads the one file and
     // opens no stick. The file is a path, from here if it is a relative

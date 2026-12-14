@@ -458,6 +458,33 @@ domain::TrackAnalysis TrackAnalysisCache::rekordboxAnalysis(const std::string &p
     return analysis;
 }
 
+std::string TrackAnalysisCache::rekordboxAnalysisIdentity(const std::string &pioneerRoot,
+                                                          const std::string &trackSourceId,
+                                                          const infrastructure::rekordbox::AnlzPathIndex *pathIndex)
+{
+    namespace rb = infrastructure::rekordbox;
+    std::optional<std::string> analyzePath;
+    try {
+        const auto trackId = static_cast<std::uint32_t>(std::stoul(trackSourceId));
+        analyzePath = pathIndex != nullptr ? pathIndex->pathFor(trackId) : rb::findAnlzPathForTrackId(pioneerRoot, trackId);
+    } catch (const std::exception &) {
+        return {};
+    }
+    if (!analyzePath) {
+        return {};
+    }
+    const auto onDisk = [&](const std::string &extension) {
+        return QFileInfo(pathToQString(pathFromUtf8(pioneerRoot)
+                                       / pathFromUtf8(rb::anlzSiblingRelativePath(*analyzePath, extension))));
+    };
+    const QFileInfo dat = onDisk(".DAT");
+    if (!dat.isFile()) {
+        return {};
+    }
+    return (dat.absoluteFilePath() + QLatin1Char('|') + fileStamp(dat) + QLatin1Char('|') + fileStamp(onDisk(".2EX")))
+        .toStdString();
+}
+
 TrackAnalysisCache::Counters TrackAnalysisCache::counters() const
 {
     const std::lock_guard<std::mutex> guard(m_lock);

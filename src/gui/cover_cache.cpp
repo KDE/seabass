@@ -245,7 +245,8 @@ bool CoverCache::lookup(const QString &key, QImage &image)
     return found;
 }
 
-void CoverCache::store(const QString &key, const QImage &image, const QByteArray &original, bool scaled)
+void CoverCache::store(const QString &key, const QImage &image, const QByteArray &original, bool scaled,
+                       int quality)
 {
     QByteArray encoded;
     int kind = Pixels;
@@ -261,7 +262,7 @@ void CoverCache::store(const QString &key, const QImage &image, const QByteArray
         } else {
             QBuffer buffer(&encoded);
             buffer.open(QIODevice::WriteOnly);
-            if (!image.save(&buffer, image.hasAlphaChannel() ? "PNG" : "JPG", 90)) {
+            if (!image.save(&buffer, image.hasAlphaChannel() ? "PNG" : "JPG", quality)) {
                 return;
             }
         }
@@ -399,7 +400,7 @@ QImage CoverCache::storedImage(const QString &key)
     return {};
 }
 
-void CoverCache::keepImage(const QString &key, const QImage &image)
+void CoverCache::keepImage(const QString &key, const QImage &image, int quality)
 {
     if (image.isNull()) {
         return;
@@ -409,7 +410,34 @@ void CoverCache::keepImage(const QString &key, const QImage &image)
     m_memory.insert(key, new QImage(pixels), static_cast<qsizetype>(pixels.sizeInBytes() / 1024 + 1));
     // No file behind it: a large one is encoded (scaled says so), a small
     // one kept as pixels like a row's cover.
-    store(key, pixels, QByteArray(), true);
+    store(key, pixels, QByteArray(), true, quality);
+}
+
+void CoverCache::forgetKeysWithPrefix(const QString &prefix)
+{
+    if (prefix.isEmpty()) {
+        return;
+    }
+    const std::lock_guard<std::mutex> guard(m_lock);
+    for (const QString &key : m_memory.keys()) {
+        if (key.startsWith(prefix)) {
+            m_memory.remove(key);
+        }
+    }
+    // The first key past every key with the prefix: its last character one up.
+    QString end = prefix;
+    end.back() = QChar(end.back().unicode() + 1);
+    const bool forgotten = withDatabase([&] {
+        Statement forget(m_db, "DELETE FROM covers WHERE key >= ? AND key < ?;", Context);
+        forget.bind(1, prefix.toStdString());
+        forget.bind(2, end.toStdString());
+        forget.run();
+        Statement sum(m_db, "SELECT coalesce(sum(bytes), 0) FROM covers;", Context);
+        m_storedBytes = sum.step() ? sum.columnInt64(0) : 0;
+    });
+    if (!forgotten) {
+        closeDatabase();
+    }
 }
 
 CoverCache::Counters CoverCache::counters() const

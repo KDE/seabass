@@ -29,6 +29,7 @@ class AppSettingsController : public QObject
     Q_PROPERTY(bool hideStreamingTracks READ hideStreamingTracks WRITE setHideStreamingTracks NOTIFY
                    hideStreamingTracksChanged)
     Q_PROPERTY(bool showPlayCount READ showPlayCount WRITE setShowPlayCount NOTIFY showPlayCountChanged)
+    Q_PROPERTY(int trackRowSize READ trackRowSize WRITE setTrackRowSize NOTIFY trackRowSizeChanged)
     Q_PROPERTY(double waveformZoomBars READ waveformZoomBars WRITE setWaveformZoomBars NOTIFY waveformZoomBarsChanged)
     Q_PROPERTY(bool showRemainingTime READ showRemainingTime WRITE setShowRemainingTime NOTIFY
                    showRemainingTimeChanged)
@@ -131,6 +132,12 @@ public:
     // never brought in step. The track panel keeps its own "Plays" line.
     bool showPlayCount() const { return m_showPlayCount; }
     void setShowPlayCount(bool value);
+
+    // Browse Library's track row size, the zoom slider's stop: 0 Compact,
+    // 1 Small, 2 Normal (the default), 3 Large, 4 Extra large. One for
+    // every playlist. A stored or set value outside 0..4 is clamped.
+    int trackRowSize() const { return m_trackRowSize; }
+    void setTrackRowSize(int value);
 
     // How many bars the zoomed waveform popup shows across its width, as
     // last zoomed (#104): bars, not milliseconds, so it carries between
@@ -275,6 +282,7 @@ signals:
     void preferredFormatChanged();
     void hideStreamingTracksChanged();
     void showPlayCountChanged();
+    void trackRowSizeChanged();
     void waveformZoomBarsChanged();
     void showRemainingTimeChanged();
     void keyNotationChanged();
@@ -301,6 +309,7 @@ private:
     QString m_preferredFormat = QStringLiteral("rekordbox");
     bool m_hideStreamingTracks = false;
     bool m_showPlayCount = false;
+    int m_trackRowSize = 2;
     double m_waveformZoomBars = 0.0;
     bool m_showRemainingTime = false;
     QString m_keyNotation = QStringLiteral("camelot");

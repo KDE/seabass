@@ -4313,6 +4313,17 @@ if(TARGET seabass_edit)
     target_include_directories(cover_cache_test PRIVATE src)
     target_link_libraries(cover_cache_test PRIVATE seabass_core Qt6::Core Qt6::Gui)
     add_test(NAME cover_cache_test COMMAND cover_cache_test)
+    # The Extra large row's waveform strip: drawn once, kept in its own
+    # cache file, a cancelled request drawn never.
+    add_executable(row_waveform_provider_test
+        src/gui/cover_cache.cpp
+        src/gui/row_waveform_image_provider.cpp
+        src/gui/track_analysis_cache.cpp
+        tests/row_waveform_provider_test.cpp
+    )
+    target_include_directories(row_waveform_provider_test PRIVATE src tests)
+    target_link_libraries(row_waveform_provider_test PRIVATE seabass_core Qt6::Core Qt6::Gui Qt6::Quick)
+    add_test(NAME row_waveform_provider_test COMMAND row_waveform_provider_test)
     # A rekordbox row's analysis kept on the computer (TrackAnalysisCache):
     # read once, kept across runs, read again when its files change.
     add_executable(track_analysis_cache_test

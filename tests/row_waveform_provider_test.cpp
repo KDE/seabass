@@ -1,0 +1,305 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The row waveform strips (Extra large rows): a strip asked for twice is
+// drawn once and comes back identical, the cache's cap evicts the least
+// recently used, a cache that cannot be made costs nothing but the cache,
+// changed cues are another strip, a request cancelled before it starts
+// draws nothing, and an id survives the trip through the provider.
+
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QImage>
+
+#include <atomic>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
+#include <iostream>
+#include <thread>
+
+#include "gui/cover_cache.hpp"
+#include "gui/qt_path.hpp"
+#include "gui/row_waveform_image_provider.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "scratch_path.hpp"
+
+namespace fs = std::filesystem;
+using namespace seabass::gui;
+
+#define CHECK(cond)                                                                           \
+    do {                                                                                      \
+        if (!(cond)) {                                                                        \
+            std::cerr << __FILE__ << ":" << __LINE__ << ": FAILED: " #cond << std::endl;      \
+            std::exit(1);                                                                     \
+        }                                                                                     \
+    } while (0)
+
+namespace
+{
+
+fs::path g_scratch;
+
+QString db(const char *name)
+{
+    return pathToQString(g_scratch / name / "row-waveforms.db");
+}
+
+std::vector<seabass::domain::WaveformColumn> columns(double seed = 0)
+{
+    std::vector<seabass::domain::WaveformColumn> c;
+    for (int i = 0; i < 300; ++i) {
+        c.push_back({0.2 + 0.001 * ((i + int(seed * 100)) % 200), 0.4, 0.1 + 0.002 * (i % 50)});
+    }
+    return c;
+}
+
+RowStripRequest request(const QString &sourceId = "1", int width = 320, int height = 48)
+{
+    RowStripRequest r;
+    r.format = "rekordbox";
+    r.sourceId = sourceId;
+    r.durationMs = 240000;
+    r.size = QSize(width, height);
+    RowStripCue cue;
+    cue.positionMs = 30000;
+    cue.hot = true;
+    cue.number = 1;
+    cue.color = QColor("#ff0000");
+    r.cues.push_back(cue);
+    return r;
+}
+
+const std::atomic<bool> notCancelled{false};
+
+QImage get(RowWaveformService &service, const RowStripRequest &r)
+{
+    QString error;
+    const QImage image = service.strip(r, notCancelled, error);
+    CHECK(error.isEmpty());
+    return image;
+}
+
+void aSecondRequestIsServedFromTheCacheAndRendersNothing()
+{
+    RowWaveformService service(db("hit"));
+    service.injectAnalysis("1", columns(), "rekordbox-3band");
+    const QImage first = get(service, request());
+    CHECK(!first.isNull());
+    CHECK(first.size() == QSize(320, 48));
+    CHECK(service.renderCount() == 1);
+    const QImage second = get(service, request());
+    CHECK(service.renderCount() == 1 && "the second request drew nothing");
+    CHECK(second.convertToFormat(QImage::Format_ARGB32) == first.convertToFormat(QImage::Format_ARGB32));
+
+    // And a second run of the app: the memory layer gone, the file stays.
+    service.cache()->dropMemory();
+    const QImage third = get(service, request());
+    CHECK(service.renderCount() == 1);
+    CHECK(third.convertToFormat(QImage::Format_ARGB32) == first.convertToFormat(QImage::Format_ARGB32));
+    // Another size is another strip.
+    CHECK(!get(service, request("1", 200, 48)).isNull());
+    CHECK(service.renderCount() == 2);
+}
+
+void theCapEvictsTheLeastRecentlyUsed()
+{
+    // A cap of about five strips, however large one is stored.
+    std::int64_t one = 0;
+    {
+        RowWaveformService probe(db("evict-probe"));
+        probe.injectAnalysis("1", columns(0), "rekordbox-3band");
+        get(probe, request("1"));
+        one = probe.cache()->storedBytes();
+    }
+    CHECK(one > 0);
+    const std::int64_t cap = one * 5 + one / 2;
+    RowWaveformService service(db("evict"), cap, 1024 * 1024);
+    for (int i = 0; i < 20; ++i) {
+        service.injectAnalysis(QString::number(i + 1), columns(i), "rekordbox-3band");
+    }
+    for (int i = 0; i < 20; ++i) {
+        CHECK(!get(service, request(QString::number(i + 1))).isNull());
+        CHECK(service.cache()->storedBytes() <= cap);
+    }
+    CHECK(service.renderCount() == 20);
+    service.cache()->dropMemory();
+    get(service, request("20"));
+    CHECK(service.renderCount() == 20 && "the newest is kept");
+    get(service, request("1"));
+    CHECK(service.renderCount() == 21 && "the oldest went first");
+}
+
+void aLongListsStripsAllStay()
+{
+    // 600 rows at a wide row's size, once through and once again: the cap
+    // is for a real library, so the second pass draws nothing.
+    RowWaveformService service(db("long"));
+    for (int i = 0; i < 600; ++i) {
+        service.injectAnalysis(QString::number(i + 1), columns(i), "rekordbox-3band");
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < 600; ++i) {
+            CHECK(!get(service, request(QString::number(i + 1), 640, 112)).isNull());
+        }
+    }
+    std::cout << "long list: bytes " << service.cache()->storedBytes() << " renders " << service.renderCount()
+              << std::endl;
+    CHECK(service.renderCount() == 600);
+}
+
+void aFolderInTheWayFallsBackToRenderingWithoutAnError()
+{
+    const fs::path file = g_scratch / "blocked" / "row-waveforms.db";
+    fs::create_directories(file);  // a folder where the file should be
+    RowWaveformService service(pathToQString(file));
+    service.injectAnalysis("1", columns(), "rekordbox-3band");
+    CHECK(!get(service, request()).isNull());
+    CHECK(!get(service, request()).isNull());
+    CHECK(service.renderCount() >= 1);
+    CHECK(fs::is_directory(file));
+}
+
+void aDamagedFileIsMadeAgain()
+{
+    const fs::path file = g_scratch / "damaged" / "row-waveforms.db";
+    fs::create_directories(file.parent_path());
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "this is not a database, not at all, not even close to one........";
+    }
+    RowWaveformService service(pathToQString(file));
+    service.injectAnalysis("1", columns(), "rekordbox-3band");
+    CHECK(!get(service, request()).isNull());
+    get(service, request());
+    CHECK(service.renderCount() == 1 && "the remade cache keeps it");
+}
+
+void changedCuesAreAnotherKeyAndANewStrip()
+{
+    RowWaveformService service(db("cues"));
+    service.injectAnalysis("1", columns(), "rekordbox-3band");
+    RowStripRequest a = request();
+    RowStripRequest b = request();
+    b.cues[0].positionMs = 60000;
+    RowStripRequest c = request();
+    c.cues[0].color = QColor("#00ff00");
+    const QString ka = service.cacheKey(a);
+    CHECK(!ka.isEmpty());
+    CHECK(ka == service.cacheKey(request()));
+    CHECK(ka != service.cacheKey(b));
+    CHECK(ka != service.cacheKey(c));
+    const QImage ia = get(service, a);
+    const QImage ib = get(service, b);
+    CHECK(service.renderCount() == 2);
+    CHECK(ia != ib);
+    get(service, c);
+    CHECK(service.renderCount() == 3);
+}
+
+// An analysis file Seabass rewrites in place keeps its key (path, size, and
+// on FAT a time that is 2 s): the write hook drops the folder's strips, and
+// only that folder's.
+void aWriteInAFolderDropsItsStripsAndOnlyThose()
+{
+    RowWaveformService service(db("written"));
+    service.injectAnalysis("1", columns(0), "rekordbox-3band", "/t/f1/");
+    service.injectAnalysis("2", columns(0.3), "rekordbox-3band", "/t/f2/");
+    const QImage before = get(service, request("1"));
+    get(service, request("2"));
+    CHECK(service.renderCount() == 2);
+    const int lookups = service.analysisLookups();
+    get(service, request("1"));
+    get(service, request("2"));
+    CHECK(service.renderCount() == 2 && "both kept");
+    CHECK(service.analysisLookups() == lookups && "a hit looks at no analysis");
+    // Rewritten in place: the same file key, other data.
+    service.injectAnalysis("1", columns(0.7), "rekordbox-3band", "/t/f1/");
+    seabass::infrastructure::noteAnalysisFileWritten("/t/f1/ANLZ0000.DAT");
+    const QImage after = get(service, request("1"));
+    CHECK(service.renderCount() == 3 && "drawn again");
+    CHECK(before != after && "shows the new data");
+    get(service, request("2"));
+    CHECK(service.renderCount() == 3 && "another folder's strip is still kept");
+    // Also from the database, not only the memory layer.
+    service.cache()->dropMemory();
+    get(service, request("2"));
+    CHECK(service.renderCount() == 3);
+    seabass::infrastructure::noteAnalysisFileWritten("/t/f2/ANLZ0001.EXT");
+    service.cache()->dropMemory();
+    get(service, request("2"));
+    CHECK(service.renderCount() == 4 && "the database's copy went too");
+}
+
+// A strip drawn while an analysis file of its folder was being written may
+// come from the old file under the same key: it is shown, not kept.
+void aStripDrawnDuringAWriteIsNotKept()
+{
+    RowWaveformService service(db("during"));
+    service.injectAnalysis("1", columns(0), "rekordbox-3band", "/t/f3/");
+    service.setRenderDelayMs(200);
+    std::thread writer([] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        seabass::infrastructure::noteAnalysisFileWritten("/t/f3/ANLZ0002.DAT");
+    });
+    get(service, request("1"));
+    writer.join();
+    service.setRenderDelayMs(0);
+    get(service, request("1"));
+    CHECK(service.renderCount() == 2 && "the first was not kept");
+    get(service, request("1"));
+    CHECK(service.renderCount() == 2);
+}
+
+void aRequestCancelledBeforeItStartsRendersNothing()
+{
+    RowWaveformService service(db("cancel"));
+    service.injectAnalysis("1", columns(), "rekordbox-3band");
+    const std::atomic<bool> cancelled{true};
+    QString error;
+    const QImage image = service.strip(request(), cancelled, error);
+    CHECK(image.isNull());
+    CHECK(service.renderCount() == 0);
+    CHECK(service.readCount() == 0);
+}
+
+void anIdSurvivesTheTrip()
+{
+    RowStripRequest r = request("a b/ü?#%1");
+    r.libraryPath = "/media/x y/PIONEER";
+    r.revision = 3;
+    r.cues.push_back({1000, false, 5000, QColor(), 0});
+    const QString id = RowWaveformImageProvider::idFor(r);
+    RowStripRequest back;
+    CHECK(RowWaveformImageProvider::requestFromId(id, back));
+    CHECK(back.format == r.format && back.libraryPath == r.libraryPath && back.sourceId == r.sourceId);
+    CHECK(back.revision == 3 && back.cues.size() == 2 && back.cues[1].loopEndMs == 5000);
+    CHECK(back.cues[0] == r.cues[0]);
+    CHECK(!RowWaveformImageProvider::requestFromId("zz", back));
+}
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
+    g_scratch = seabass::testing::scratchRoot() / "row-waveform-provider-test";
+    fs::remove_all(g_scratch);
+    fs::create_directories(g_scratch);
+
+    aSecondRequestIsServedFromTheCacheAndRendersNothing();
+    theCapEvictsTheLeastRecentlyUsed();
+    aLongListsStripsAllStay();
+    aFolderInTheWayFallsBackToRenderingWithoutAnError();
+    aDamagedFileIsMadeAgain();
+    changedCuesAreAnotherKeyAndANewStrip();
+    aWriteInAFolderDropsItsStripsAndOnlyThose();
+    aStripDrawnDuringAWriteIsNotKept();
+    aRequestCancelledBeforeItStartsRendersNothing();
+    anIdSurvivesTheTrip();
+    std::cout << "row_waveform_provider_test: all cases passed\n";
+    return 0;
+}

@@ -96,6 +96,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/HealthCheckPage.qml
     qml/common/HomeIcon.qml
     qml/common/CoverUrl.js
+    qml/common/RowWaveformUrl.js
     qml/common/HomeModel.js
     qml/common/SaveSummary.js
     qml/common/HomeRail.qml
@@ -209,6 +210,7 @@ set(SEABASS_GUI_QML_FILES
     qml/DonationPage.qml
     qml/PlayerBar.qml
     qml/WaveformView.qml
+    qml/RowWaveformStrip.qml
     qml/ReanalysisCueStrip.qml
     qml/RestoreOriginalAnalysisMenuItem.qml
     qml/RestoreTrackAnalysisMenuItem.qml
@@ -387,6 +389,8 @@ set(SEABASS_GUI_SOURCES
     drag_carrier.cpp
     cover_image_provider.hpp
     cover_image_provider.cpp
+    row_waveform_image_provider.hpp
+    row_waveform_image_provider.cpp
     playlist_thumbnail_provider.hpp
     playlist_thumbnail_provider.cpp
     pooled_image_response.hpp

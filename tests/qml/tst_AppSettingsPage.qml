@@ -99,6 +99,23 @@ TestCase {
         AppSettingsController {}
     }
 
+    // Browse's track row size, Normal by default, kept across starts, and a
+    // stored value out of range is brought back to a stop.
+    function test_track_row_size_is_normal_by_default_and_persists() {
+        const before = controllerFixture.storeRawSetting("trackRowSize", undefined);
+        const fresh = createTemporaryObject(freshSettingsComponent, testCase);
+        compare(fresh.trackRowSize, 2, "Normal when nothing is stored");
+        fresh.trackRowSize = 4;
+        const again = createTemporaryObject(freshSettingsComponent, testCase);
+        compare(again.trackRowSize, 4, "a new controller reads it back");
+        compare(controllerFixture.storeRawSetting("trackRowSize", 9), 4, "the 4 was stored as trackRowSize");
+        const out = createTemporaryObject(freshSettingsComponent, testCase);
+        compare(out.trackRowSize, 4, "a stored 9 reads as the last stop");
+        fresh.trackRowSize = -3;
+        compare(fresh.trackRowSize, 0, "set below the first stop, kept on it");
+        controllerFixture.storeRawSetting("trackRowSize", before);
+    }
+
     // The theme choice is hidden until it works: no radio button offers
     // "Match System Theme", and a value someone stored while it was
     // offered is not applied.
@@ -843,7 +860,7 @@ TestCase {
     ]
     // What AppSettingsController keeps that is no business of Preferences.
     readonly property var keptElsewhere: ["preferredFormat", "waveformZoomBars", "showRemainingTime",
-        "lastPlaylistName", "homeGroup"]
+        "lastPlaylistName", "homeGroup", "trackRowSize"]
     readonly property var readOnlyFacts: ["objectName", "analysisTempoRanges", "analysisTempoLowBpm",
         "analysisTempoHighBpm", "audioComparisonSupported", "exactMatchMaxSeconds", "compareAudioMaxSeconds",
         "homeGroupKeys", "experimentalBuildSupported"]

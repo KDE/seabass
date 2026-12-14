@@ -978,6 +978,14 @@ void PlaybackController::prepareReadCopy(const QString &engineLibraryPath) const
     });
 }
 
+void PlaybackController::setCurrentTrackForTest(const QString &format, const QString &sourceId)
+{
+    m_hasTrack = !sourceId.isEmpty();
+    m_currentFormat = format;
+    m_currentSourceId = sourceId;
+    Q_EMIT trackChanged();
+}
+
 void PlaybackController::forgetAnalyses()
 {
     // A library whose read copy could not be made is tried again: the

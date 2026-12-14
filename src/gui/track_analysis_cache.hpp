@@ -83,6 +83,14 @@ public:
     domain::TrackAnalysis rekordboxAnalysis(const std::string &pioneerRoot, const std::string &trackSourceId,
                                             const infrastructure::rekordbox::AnlzPathIndex *pathIndex);
 
+    // What the cache keys a track's analysis by: its .DAT's path with the
+    // .DAT's and .2EX's size and time. Empty when the track has no
+    // analysis file on disk (none, or a browsed backup's archive). Reads
+    // no analysis, only two stats; for anything derived from the analysis
+    // (the rows' waveform strips) that is keyed the same way.
+    static std::string rekordboxAnalysisIdentity(const std::string &pioneerRoot, const std::string &trackSourceId,
+                                                 const infrastructure::rekordbox::AnlzPathIndex *pathIndex);
+
     struct Counters
     {
         int hits = 0;

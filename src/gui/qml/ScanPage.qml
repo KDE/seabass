@@ -3375,7 +3375,94 @@ Page {
     // header from Title on stood 40 px left of its column.
     readonly property real trackRowInset: Theme.tightSpacing
     readonly property real trackColumnSpacing: Theme.rowSpacing
-    readonly property real artworkColumnWidth: Theme.iconSizeNormal
+    // The track rows' zoom (the slider above the list): five stops, the
+    // setting is the app's, one for every playlist. Compact, Small, Normal,
+    // Large, Extra large.
+    // Extra large reads waveforms and is still Experimental: until the strip
+    // is rendered off the GUI thread and cached on disk (see the notes), the
+    // last stop is there only with the experimental features on.
+    readonly property int lastRowSizeStop: root.appSettingsController.experimentalFeaturesEnabled === true ? 4 : 3
+    readonly property int rowSizeStop: Math.max(0, Math.min(root.lastRowSizeStop, root.appSettingsController.trackRowSize))
+    readonly property var rowSizeNames: [qsTr("Compact"), qsTr("Small"), qsTr("Normal"), qsTr("Large"), qsTr("Extra large")]
+    readonly property var rowHeights: [28, 40, 56, 80, 112]
+    // Row heights are plain numbers (Normal's 56 always was); Normal's cover
+    // is the icon size it always had.
+    readonly property var coverSizes: [Theme.scaled(20), Theme.scaled(32), Theme.iconSizeNormal, Theme.scaled(64), Theme.scaled(96)]
+    // The size shown. It moves to the stop's own over a short animation
+    // (this one number, not a transition on the list: see the note at
+    // trackListView), and every row and the header read it.
+    property real rowHeight: root.rowHeights[root.rowSizeStop]
+    property real coverSize: root.coverSizes[root.rowSizeStop]
+    Behavior on rowHeight { NumberAnimation { id: rowHeightAnimation; duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic } }
+    Behavior on coverSize { NumberAnimation { duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic } }
+    // The first visible row stays where it is while the size changes: its
+    // index and how far into it the view was, kept while the animation runs.
+    property int zoomAnchorIndex: -1
+    property real zoomAnchorFraction: 0
+    // Where in the view the anchored row point sits: 0 for the first visible
+    // row (the slider), the pointer's y for a Ctrl + wheel over the list.
+    property real zoomAnchorOffset: 0
+    function setRowSizeStop(stop, viewY) {
+        const next = Math.max(0, Math.min(root.lastRowSizeStop, stop));
+        if (next === root.rowSizeStop) {
+            return;
+        }
+        const view = trackListView;
+        const h = root.rowHeight;
+        if (h > 0 && view.count > 0) {
+            const offset = viewY === undefined ? 0 : Math.max(0, Math.min(view.height, viewY));
+            root.zoomAnchorOffset = offset;
+            const at = Math.max(0, view.contentY - view.originY + offset) / h;
+            root.zoomAnchorIndex = Math.min(view.count - 1, Math.floor(at));
+            root.zoomAnchorFraction = at - Math.floor(at);
+        }
+        root.appSettingsController.trackRowSize = next;
+    }
+    // A scroll position the list can have: from its top to where its last
+    // row ends above the bottom margin (a short list: the top).
+    function clampListY(y) {
+        const view = trackListView;
+        const top = view.originY;
+        const bottom = top + Math.max(0, view.contentHeight + view.bottomMargin - view.height);
+        return Math.max(top, Math.min(bottom, y));
+    }
+    onRowHeightChanged: {
+        if (root.zoomAnchorIndex >= 0) {
+            trackListView.contentY = root.clampListY(trackListView.originY
+                + (root.zoomAnchorIndex + root.zoomAnchorFraction) * root.rowHeight - root.zoomAnchorOffset);
+        }
+    }
+    // The wheel's notches, for the slider and the list: what a wheel event
+    // adds up to, in whole notches (120 units). `handler.remainder` keeps
+    // the part of a notch; it is forgotten when the wheel rests (idle timer)
+    // or turns the other way. Momentum after a touchpad lifts is not the
+    // user turning anything: 0.
+    function wheelNotches(handler, idle, event) {
+        const dy = event.angleDelta.y;
+        if (event.phase === Qt.ScrollMomentum || dy === 0) {
+            return 0;
+        }
+        if (handler.remainder !== 0 && (handler.remainder > 0) !== (dy > 0)) {
+            handler.remainder = 0;
+        }
+        handler.remainder += dy;
+        idle.restart();
+        const notches = Math.trunc(handler.remainder / 120);
+        handler.remainder -= notches * 120;
+        return notches;
+    }
+    Connections {
+        target: rowHeightAnimation
+        function onRunningChanged() {
+            if (!rowHeightAnimation.running) {
+                root.zoomAnchorIndex = -1;
+                // The last frames may leave the estimate of the list's end
+                // behind: end inside it.
+                trackListView.contentY = root.clampListY(trackListView.contentY);
+            }
+        }
+    }
+    readonly property real artworkColumnWidth: root.coverSize
     // The row's one trailing button, the track actions menu.
     readonly property real actionsColumnWidth: Theme.iconSizeSmall
 
@@ -3704,6 +3791,44 @@ Page {
                             elide: Text.ElideRight
                             leftPadding: 8
                         }
+                    }
+                }
+                // The track rows' size: Compact to Extra large. The wheel over
+                // it moves it one stop a notch (a touchpad adds up to a
+                // notch), and takes the event, so nothing behind it scrolls.
+                Slider {
+                    id: rowSizeSlider
+                    objectName: "rowSizeSlider"
+                    from: 0
+                    to: root.lastRowSizeStop
+                    stepSize: 1
+                    snapMode: Slider.SnapAlways
+                    implicitWidth: Theme.scaled(120)
+                    value: root.rowSizeStop
+                    focusPolicy: Qt.TabFocus
+                    Accessible.name: qsTr("Track row size: %1").arg(root.rowSizeNames[root.rowSizeStop])
+                    ToolTip.visible: hovered || pressed
+                    ToolTip.text: qsTr("Track size: %1").arg(root.rowSizeNames[root.rowSizeStop])
+                    onMoved: root.setRowSizeStop(Math.round(value))
+                    // Accepted whole: a wheel over the slider never reaches
+                    // the page or the list, momentum included (it does nothing).
+                    WheelHandler {
+                        id: sliderWheel
+                        objectName: "sliderWheel"
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        property real remainder: 0
+                        onWheel: event => {
+                            const notches = root.wheelNotches(sliderWheel, sliderWheelIdle, event);
+                            if (notches !== 0) {
+                                root.setRowSizeStop(root.rowSizeStop + notches);
+                            }
+                            event.accepted = true;
+                        }
+                    }
+                    Timer {
+                        id: sliderWheelIdle
+                        interval: 400
+                        onTriggered: sliderWheel.remainder = 0
                     }
                 }
             }
@@ -4180,8 +4305,47 @@ Page {
                 bottomMargin: 80
                 id: trackListView
                 objectName: "trackListView"
+                // Extra large: rows are made about a screen ahead, below and
+                // above, while the view is idle (Qt does it asynchronously),
+                // and each asks for its own waveform, so a short scroll
+                // lands on rows that have theirs. The other stops keep the
+                // default (320 px).
+                cacheBuffer: root.rowSizeStop === 4 ? height : 320
                 // Not draggable when everything already fits.
                 interactive: contentHeight > height
+                // Ctrl + wheel zooms the rows, one stop per 120 units, and the
+                // row under the pointer stays under it. A plain wheel is not
+                // taken (acceptedModifiers), so the list flicks as always.
+                // Not momentum, and not a touchpad gesture that began without
+                // Ctrl: those keep scrolling.
+                WheelHandler {
+                    id: ctrlWheelZoom
+                    objectName: "ctrlWheelZoom"
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    acceptedModifiers: Qt.ControlModifier
+                    property real remainder: 0
+                    onWheel: event => {
+                        if (event.phase === Qt.ScrollMomentum) {
+                            event.accepted = false;
+                            return;
+                        }
+                        const notches = root.wheelNotches(ctrlWheelZoom, ctrlWheelIdle, event);
+                        if (notches !== 0) {
+                            // A handler declared in a Flickable sits on its
+                            // contentItem: event.y is in that, not in the view.
+                            root.setRowSizeStop(root.rowSizeStop + notches,
+                                                ctrlWheelZoom.parent.mapToItem(trackListView, event.x, event.y).y);
+                        }
+                        event.accepted = true;
+                    }
+                }
+                // A half-turned notch is forgotten once the wheel rests. Beside
+                // the handler: a WheelHandler takes no children.
+                Timer {
+                    id: ctrlWheelIdle
+                    interval: 400
+                    onTriggered: ctrlWheelZoom.remainder = 0
+                }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
@@ -4206,10 +4370,9 @@ Page {
                 delegate: Rectangle {
                     id: trackDelegate
                     width: ListView.view.width
-                    // Taller only for the currently playing row, gives
-                    // its inline waveform (below) room to actually be
-                    // legible instead of a sliver.
-                    height: trackDelegate.isPlaying ? 64 : 56
+                    // The same for every row, the playing one too: a row
+                    // that grew when it started playing moved the list.
+                    height: root.rowHeight
                     // Down a row while a dragged track's gap is open above it.
                     transform: Translate {
                         y: dropGap.shiftFor(trackDelegate.index)
@@ -4256,6 +4419,29 @@ Page {
                     // The title of its FLAC in Own Recordings' playlist, ""
                     // for a recording no library has.
                     required property string recordingInLibraryAs
+
+                    // Rating, album and comment, joined with a dot, the empty
+                    // ones left out (the third line, Large and up).
+                    readonly property string metaText: {
+                        const parts = [];
+                        if (trackDelegate.rating > 0) {
+                            parts.push("\u2605".repeat(Math.min(5, trackDelegate.rating)));
+                        }
+                        if (trackDelegate.album.length > 0) {
+                            parts.push(trackDelegate.album);
+                        }
+                        if (trackDelegate.comment.length > 0) {
+                            parts.push(trackDelegate.comment);
+                        }
+                        return parts.join(" \u00b7 ");
+                    }
+
+                    // The overview waveform at Extra large is an image drawn off
+                    // the GUI thread (RowWaveformStrip); not for a row with
+                    // nothing to read it from.
+                    readonly property bool wantsWaveform: root.rowSizeStop === 4 && !trackDelegate.recording
+                        && trackDelegate.streamingSource.length === 0 && !trackDelegate.pendingImport
+                        && !trackDelegate.awaitingRead && !trackDelegate.unreadable
 
                     readonly property bool isPlaying: playbackController.hasTrack
                         && playbackController.currentFormat === root.format
@@ -4386,7 +4572,7 @@ Page {
                             id: artworkRect
                             objectName: "rowCell_artwork"
                             Layout.preferredWidth: root.artworkColumnWidth
-                            Layout.preferredHeight: Theme.iconSizeNormal
+                            Layout.preferredHeight: root.coverSize
                             // An Engine row's own art first, the same song's
                             // rekordbox art when that does not load.
                             source: trackDelegate.artworkPath
@@ -4453,13 +4639,20 @@ Page {
                             }
                         }
 
-                        ColumnLayout {
+                        GridLayout {
+                            id: titleCell
                             objectName: "rowCell_title"
                             visible: root.browseTier >= 1
                             Layout.fillWidth: true
-                            spacing: 1
+                            clip: true
+                            // Compact: title and artist on one line. Small up:
+                            // title over artist, then the extra lines.
+                            columns: root.rowSizeStop === 0 ? 2 : 1
+                            columnSpacing: 8
+                            rowSpacing: root.rowSizeStop === 1 ? 0 : 1
                             RowLayout {
-                                Layout.fillWidth: true
+                                Layout.fillWidth: root.rowSizeStop !== 0
+                                Layout.maximumWidth: root.rowSizeStop === 0 ? Math.round(titleCell.width * 0.65) : -1
                                 spacing: 6
                                 Label {
                                     objectName: "rowTitle"
@@ -4583,6 +4776,79 @@ Page {
                                         stickRoot: scanController.recordingsRoot
                                         path: trackDelegate.filePath
                                     }
+                                }
+                            }
+                            // Large and up: the third line, rating, album and
+                            // comment, the parts it has joined with a dot.
+                            Label {
+                                id: metaLine
+                                objectName: "rowMetaLine"
+                                Layout.fillWidth: true
+                                visible: opacity > 0
+                                opacity: root.rowSizeStop >= 3 ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.shortTransitionDuration } }
+                                text: trackDelegate.metaText
+                                color: Theme.textMuted
+                                font.pointSize: Theme.fontSmall
+                                elide: Text.ElideRight
+                            }
+                            // Large and up: where the cues sit along the track, in
+                            // their own colours. At Extra large the lane also
+                            // takes the rest of the row from the start, so the
+                            // text does not move when the waveform arrives; the
+                            // strip stays under it until then and a row with no
+                            // waveform keeps it.
+                            Item {
+                                id: laneItem
+                                objectName: "rowCueLane"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: root.rowSizeStop === 4
+                                Layout.preferredHeight: Theme.scaled(6)
+                                Layout.minimumHeight: Theme.scaled(6)
+                                visible: opacity > 0
+                                opacity: root.rowSizeStop >= 3 ? 1 : 0
+                                Behavior on opacity { NumberAnimation { duration: Theme.shortTransitionDuration } }
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: 2
+                                    color: Theme.groupBackground
+                                }
+                                Item {
+                                    id: cueStrip
+                                    objectName: "rowCueStrip"
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: Theme.scaled(6)
+                                    opacity: 1 - waveStrip.shown
+                                    Repeater {
+                                        model: laneItem.visible && trackDelegate.durationSeconds > 0 ? trackDelegate.cues : []
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            readonly property bool memory: modelData.kind !== "hot"
+                                            x: Math.min(cueStrip.width - width,
+                                                        modelData.positionMs / (trackDelegate.durationSeconds * 1000) * cueStrip.width)
+                                            width: Theme.scaled(3)
+                                            height: cueStrip.height
+                                            color: memory ? Theme.memoryCue
+                                                : (modelData.color && modelData.color.length > 0 && modelData.color.charAt(0) === "#")
+                                                    ? modelData.color : "#ffcc00"
+                                        }
+                                    }
+                                }
+                                // Extra large: the overview waveform with the cues on
+                                // it, an image from the C++ provider.
+                                RowWaveformStrip {
+                                    id: waveStrip
+                                    objectName: "rowWaveformLane"
+                                    anchors.fill: parent
+                                    wanted: trackDelegate.wantsWaveform
+                                    format: root.format
+                                    libraryPath: root.currentPath()
+                                    sourceId: trackDelegate.sourceId
+                                    durationMs: trackDelegate.durationSeconds * 1000
+                                    revision: playbackController.analysisRevision
+                                    cues: trackDelegate.cues
                                 }
                             }
                         }
@@ -4754,6 +5020,7 @@ Page {
                     objectName: "playlistDropGap"
                     parent: trackListView
                     anchors.fill: parent
+                    rowHeight: root.rowHeight
                     draggedTrack: trackDropArea.containsDrag ? trackDropArea.drag.source : null
                     draggedIndex: draggedTrack && draggedTrack.sourceId !== undefined
                         ? scanController.tracks.indexOfSourceId(draggedTrack.sourceId) : -1
