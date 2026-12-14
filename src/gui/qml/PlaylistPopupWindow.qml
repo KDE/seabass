@@ -40,6 +40,25 @@ Window {
     // change.
     property string renamesWhenOpened: ""
     property string keyNotation: "camelot"
+    // The app's AppSettingsController: the rows' zoom (trackRowSize) is its
+    // setting, the one Browse uses too.
+    property var appSettings: null
+    // The zoom stops, as Browse has them (RowSizes): Extra large only with
+    // the experimental features on. The pop-up's rows carry no rating,
+    // album, comment or cues, so Large and Extra large are taller rows with
+    // a larger cover, not the third line and the cue lane.
+    readonly property int lastRowSizeStop: root.appSettings && root.appSettings.experimentalFeaturesEnabled === true ? 4 : 3
+    readonly property int rowSizeStop: root.appSettings
+        ? Math.max(0, Math.min(root.lastRowSizeStop, root.appSettings.trackRowSize)) : 2
+    property real rowHeight: RowSizes.heights[root.rowSizeStop]
+    property real coverSize: RowSizes.coverSizes[root.rowSizeStop]
+    Behavior on rowHeight { NumberAnimation { duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic } }
+    Behavior on coverSize { NumberAnimation { duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic } }
+    function setRowSizeStop(stop) {
+        if (root.appSettings) {
+            root.appSettings.trackRowSize = Math.max(0, Math.min(root.lastRowSizeStop, stop));
+        }
+    }
     // A track is dragged out of here right now (the window system's drag
     // runs until it is let go).
     property bool dragRunning: false
@@ -130,14 +149,63 @@ Window {
         return Math.floor(total / 60) + ":" + (s < 10 ? "0" : "") + s;
     }
 
+    // The zoom, in a thin bar above the list.
+    Rectangle {
+        id: zoomBar
+        objectName: "playlistPopupZoomBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: zoomSlider.implicitHeight + 2 * Theme.tightSpacing
+        color: Theme.surface
+        RowSizeSlider {
+            id: zoomSlider
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.tightSpacing
+            anchors.verticalCenter: parent.verticalCenter
+            stop: root.rowSizeStop
+            lastStop: root.lastRowSizeStop
+            onStopWanted: wanted => root.setRowSizeStop(wanted)
+        }
+    }
+
     ListView {
         id: list
         objectName: "playlistPopupList"
-        anchors.fill: parent
+        anchors.top: zoomBar.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
         clip: true
         model: root.tracks
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
+
+        // Ctrl + wheel over the list zooms, as in Browse; a plain wheel
+        // still scrolls.
+        WheelHandler {
+            id: ctrlWheelZoom
+            objectName: "popupCtrlWheelZoom"
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            acceptedModifiers: Qt.ControlModifier
+            property real remainder: 0
+            onWheel: event => {
+                if (event.phase === Qt.ScrollMomentum) {
+                    event.accepted = false;
+                    return;
+                }
+                const notches = RowSizes.wheelNotches(ctrlWheelZoom, ctrlWheelIdle, event);
+                if (notches !== 0) {
+                    root.setRowSizeStop(root.rowSizeStop + notches);
+                }
+                event.accepted = true;
+            }
+        }
+        Timer {
+            id: ctrlWheelIdle
+            interval: 400
+            onTriggered: ctrlWheelZoom.remainder = 0
+        }
 
         Label {
             anchors.centerIn: parent
@@ -154,7 +222,7 @@ Window {
             readonly property bool removalStaged: root.removalStaged(row.modelData.filePath)
             objectName: "playlistPopupRow"
             width: ListView.view.width
-            height: Theme.iconSizeNormal + 2 * Theme.tightSpacing
+            height: root.rowHeight
             color: area.pressed ? Theme.rowPressed : area.containsMouse ? Theme.rowHover
                 : index % 2 === 0 ? Theme.rowEven : Theme.rowOdd
 
@@ -164,8 +232,8 @@ Window {
                 anchors.rightMargin: Theme.tightSpacing
                 spacing: Theme.rowSpacing
                 Rectangle {
-                    Layout.preferredWidth: Theme.iconSizeNormal
-                    Layout.preferredHeight: Theme.iconSizeNormal
+                    Layout.preferredWidth: root.coverSize
+                    Layout.preferredHeight: root.coverSize
                     color: Theme.surface
                     radius: Theme.coverRadius(Math.min(width, height))
                     ArtworkImage {
@@ -174,22 +242,27 @@ Window {
                         fallbackSource: row.modelData.fallbackArtworkPath
                     }
                 }
-                ColumnLayout {
+                // Compact: title and artist on one line; otherwise two.
+                GridLayout {
                     Layout.fillWidth: true
-                    spacing: 1
+                    columns: root.rowSizeStop === 0 ? 2 : 1
+                    columnSpacing: 8
+                    rowSpacing: 1
                     Label {
                         objectName: "playlistPopupTitle"
                         text: row.modelData.title
-                        font.bold: true
+                        font.bold: root.rowSizeStop !== 0
                         // As Browse shows it: staged in or moved, italic
                         // and muted; staged out, struck through.
                         font.italic: row.staged
                         font.strikeout: row.removalStaged
                         color: row.staged ? Theme.textMuted : Theme.text
                         elide: Text.ElideRight
-                        Layout.fillWidth: true
+                        Layout.fillWidth: root.rowSizeStop !== 0
+                        Layout.maximumWidth: root.rowSizeStop === 0 ? Math.round(row.width * 0.5) : -1
                     }
                     Label {
+                        objectName: "playlistPopupArtist"
                         text: row.modelData.artist
                         color: Theme.textMuted
                         elide: Text.ElideRight

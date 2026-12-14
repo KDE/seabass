@@ -2033,6 +2033,10 @@ Page {
                 : root.format === "onelibrary" ? qsTr("Merge with another track... (not on OneLibrary yet)")
                 : qsTr("Merge with another track...")
             onTriggered: mergePickerPopup.showFor(trackMenu.row)
+            // The menu says nothing of what merging is for.
+            hoverEnabled: true
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("For a track that is on the stick twice: joins the two entries into one, keeping the cues and playlists of both.")
         }
         MenuItem {
             objectName: "findMatchingItem"
@@ -2657,7 +2661,8 @@ Page {
         const popup = playlistPopupComponent.createObject(root, {
             playlist: name, host: root, controller: scanController, editController: root.playlistEditController,
             dragToken: root.popupDragToken, renamesWhenOpened: root.renamesInvolving(name),
-            keyNotation: root.appSettingsController.keyNotation, transientParent: root.Window.window});
+            keyNotation: root.appSettingsController.keyNotation, appSettings: root.appSettingsController,
+            transientParent: root.Window.window});
         if (popup === null) {
             return null;
         }
@@ -3383,11 +3388,11 @@ Page {
     // last stop is there only with the experimental features on.
     readonly property int lastRowSizeStop: root.appSettingsController.experimentalFeaturesEnabled === true ? 4 : 3
     readonly property int rowSizeStop: Math.max(0, Math.min(root.lastRowSizeStop, root.appSettingsController.trackRowSize))
-    readonly property var rowSizeNames: [qsTr("Compact"), qsTr("Small"), qsTr("Normal"), qsTr("Large"), qsTr("Extra large")]
-    readonly property var rowHeights: [28, 40, 56, 80, 112]
-    // Row heights are plain numbers (Normal's 56 always was); Normal's cover
-    // is the icon size it always had.
-    readonly property var coverSizes: [Theme.scaled(20), Theme.scaled(32), Theme.iconSizeNormal, Theme.scaled(64), Theme.scaled(96)]
+    // The stops' names, heights and covers are RowSizes', shared with the
+    // pop-up playlists.
+    readonly property var rowSizeNames: RowSizes.names
+    readonly property var rowHeights: RowSizes.heights
+    readonly property var coverSizes: RowSizes.coverSizes
     // The size shown. It moves to the stop's own over a short animation
     // (this one number, not a transition on the list: see the note at
     // trackListView), and every row and the header read it.
@@ -3458,18 +3463,7 @@ Page {
     // or turns the other way. Momentum after a touchpad lifts is not the
     // user turning anything: 0.
     function wheelNotches(handler, idle, event) {
-        const dy = event.angleDelta.y;
-        if (event.phase === Qt.ScrollMomentum || dy === 0) {
-            return 0;
-        }
-        if (handler.remainder !== 0 && (handler.remainder > 0) !== (dy > 0)) {
-            handler.remainder = 0;
-        }
-        handler.remainder += dy;
-        idle.restart();
-        const notches = Math.trunc(handler.remainder / 120);
-        handler.remainder -= notches * 120;
-        return notches;
+        return RowSizes.wheelNotches(handler, idle, event);
     }
     Connections {
         target: rowHeightAnimation
@@ -3817,43 +3811,11 @@ Page {
                         }
                     }
                 }
-                // The track rows' size: Compact to Extra large. The wheel over
-                // it moves it one stop a notch (a touchpad adds up to a
-                // notch), and takes the event, so nothing behind it scrolls.
-                Slider {
-                    id: rowSizeSlider
-                    objectName: "rowSizeSlider"
-                    from: 0
-                    to: root.lastRowSizeStop
-                    stepSize: 1
-                    snapMode: Slider.SnapAlways
-                    implicitWidth: Theme.scaled(120)
-                    value: root.rowSizeStop
-                    focusPolicy: Qt.TabFocus
-                    Accessible.name: qsTr("Track row size: %1").arg(root.rowSizeNames[root.rowSizeStop])
-                    ToolTip.visible: hovered || pressed
-                    ToolTip.text: qsTr("Track row size: %1").arg(root.rowSizeNames[root.rowSizeStop])
-                    onMoved: root.setRowSizeStop(Math.round(value))
-                    // Accepted whole: a wheel over the slider never reaches
-                    // the page or the list, momentum included (it does nothing).
-                    WheelHandler {
-                        id: sliderWheel
-                        objectName: "sliderWheel"
-                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                        property real remainder: 0
-                        onWheel: event => {
-                            const notches = root.wheelNotches(sliderWheel, sliderWheelIdle, event);
-                            if (notches !== 0) {
-                                root.setRowSizeStop(root.rowSizeStop + notches);
-                            }
-                            event.accepted = true;
-                        }
-                    }
-                    Timer {
-                        id: sliderWheelIdle
-                        interval: 400
-                        onTriggered: sliderWheel.remainder = 0
-                    }
+                // The track rows' size: "Zoom:" and the slider (RowSizeSlider).
+                RowSizeSlider {
+                    stop: root.rowSizeStop
+                    lastStop: root.lastRowSizeStop
+                    onStopWanted: wanted => root.setRowSizeStop(wanted)
                 }
             }
         }
@@ -4444,13 +4406,11 @@ Page {
                     // for a recording no library has.
                     required property string recordingInLibraryAs
 
-                    // Rating, album and comment, joined with a dot, the empty
-                    // ones left out (the third line, Large and up).
+                    // Album and comment, joined with a dot, the empty ones
+                    // left out (the third line, Large and up, after the
+                    // rating's stars).
                     readonly property string metaText: {
                         const parts = [];
-                        if (trackDelegate.rating > 0) {
-                            parts.push("\u2605".repeat(Math.min(5, trackDelegate.rating)));
-                        }
                         if (trackDelegate.album.length > 0) {
                             parts.push(trackDelegate.album);
                         }
@@ -4684,7 +4644,7 @@ Page {
                                 Label {
                                     objectName: "rowTitle"
                                     text: title
-                                    font.bold: true
+                                    font.bold: root.rowSizeStop !== 0
                                     // Staged to be added to the playlist shown,
                                     // or moved within it, or imported.
                                     font.italic: trackDelegate.pendingAddition || trackDelegate.pendingMove
@@ -4807,17 +4767,45 @@ Page {
                             }
                             // Large and up: the third line, rating, album and
                             // comment, the parts it has joined with a dot.
-                            Label {
+                            RowLayout {
                                 id: metaLine
                                 objectName: "rowMetaLine"
                                 Layout.fillWidth: true
+                                spacing: Theme.scaled(4)
                                 visible: opacity > 0
                                 opacity: root.rowSizeStop >= 3 ? 1 : 0
                                 Behavior on opacity { NumberAnimation { duration: Theme.shortTransitionDuration } }
-                                text: trackDelegate.metaText
-                                color: Theme.textMuted
-                                font.pointSize: Theme.fontSmall
-                                elide: Text.ElideRight
+                                // The text of the line, for the tests and the
+                                // eye: the stars are their own item.
+                                readonly property string text: metaText.text
+                                // Five stars, as many yellow as the rating,
+                                // the rest dimmed. No rating: none at all.
+                                Row {
+                                    objectName: "rowStars"
+                                    visible: trackDelegate.rating > 0
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Repeater {
+                                        model: 5
+                                        delegate: Label {
+                                            required property int index
+                                            text: "\u2605"
+                                            font.pointSize: Theme.fontSmall
+                                            color: index < Math.min(5, trackDelegate.rating) ? Theme.warnIcon : Theme.textMuted
+                                            opacity: index < Math.min(5, trackDelegate.rating) ? 1 : 0.35
+                                        }
+                                    }
+                                }
+                                Label {
+                                    id: metaText
+                                    objectName: "rowMetaText"
+                                    Layout.fillWidth: true
+                                    visible: trackDelegate.rating <= 0 || text.length > 0
+                                    text: (trackDelegate.rating > 0 && trackDelegate.metaText.length > 0 ? "\u00b7 " : "")
+                                        + trackDelegate.metaText
+                                    color: Theme.textMuted
+                                    font.pointSize: Theme.fontSmall
+                                    elide: Text.ElideRight
+                                }
                             }
                             // Large and up: where the cues sit along the track, in
                             // their own colours. At Extra large the lane also
@@ -4835,10 +4823,18 @@ Page {
                                 visible: opacity > 0
                                 opacity: root.rowSizeStop >= 3 ? 1 : 0
                                 Behavior on opacity { NumberAnimation { duration: Theme.shortTransitionDuration } }
+                                // As tall as the cue strip, and gone with it:
+                                // a waveform sits straight on the row, and a row
+                                // at Extra large with none has no tall dark box.
                                 Rectangle {
-                                    anchors.fill: parent
+                                    objectName: "rowCueLaneBackground"
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: Theme.scaled(6)
                                     radius: 2
                                     color: Theme.groupBackground
+                                    opacity: 1 - waveStrip.shown
                                 }
                                 Item {
                                     id: cueStrip

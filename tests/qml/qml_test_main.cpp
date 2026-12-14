@@ -2618,6 +2618,10 @@ public:
                     // without narrowing it to one row.
                     track.album = i % 2 == 0 ? "Even Side" : "Odd Side";
                     track.durationSeconds = 200 + i;
+                    // Every third row is rated three stars.
+                    if (i % 3 == 0) {
+                        track.rating = 3;
+                    }
                     if (withFiles) {
                         track.filePath = "/nonexistent/HELD/Contents/held-" + std::to_string(1000 + i) + ".mp3";
                     }

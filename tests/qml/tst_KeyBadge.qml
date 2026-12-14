@@ -33,6 +33,33 @@ TestCase {
         mouseClick(badge, badge.width / 2, badge.height / 2);
     }
 
+    // The tooltip is worked out when the pointer enters, follows what changes
+    // under it, and is never up, or fading out, with nothing in it.
+    function test_theTooltipIsNeverEmpty() {
+        const badge = createTemporaryObject(badgeComponent, testCase, {keyName: "Am", x: 20, y: 80});
+        verify(badge !== null);
+        waitForRendering(badge);
+        const hover = findChild(badge, "keyHover");
+        verify(hover !== null);
+        compare(hover.ToolTip.visible, false);
+        mouseMove(badge, badge.width / 2, badge.height / 2);
+        tryCompare(hover, "containsMouse", true);
+        verify(hover.ToolTip.text.indexOf("Key: ") === 0, "the text is there: " + hover.ToolTip.text);
+        tryVerify(() => hover.ToolTip.visible, 2000, "the tooltip comes up");
+        badge.additionalText = "Energy Boost";
+        verify(hover.ToolTip.text.indexOf("Energy Boost") > 0, "follows the extra text while hovered");
+        badge.notation = "traditional";
+        verify(hover.ToolTip.text.indexOf("(") > 0, "follows the notation while hovered");
+        mouseMove(testCase, 400, 400);
+        tryCompare(hover, "containsMouse", false);
+        verify(hover.ToolTip.text.length > 0, "kept while it fades out");
+        verify(!hover.ToolTip.visible || hover.ToolTip.text.length > 0, "never visible and empty");
+        // It goes in its own time (a style may fade it), and never empties
+        // on the way.
+        tryVerify(() => !hover.ToolTip.visible, 3000, "the tooltip goes");
+        verify(hover.ToolTip.text.length > 0, "still not emptied once gone");
+    }
+
     function test_badgesShareOneWheelMadeOnTheFirstClick() {
         const first = createTemporaryObject(badgeComponent, testCase, {keyName: "Am", x: 20, y: 20});
         const second = createTemporaryObject(badgeComponent, testCase, {keyName: "C", x: 120, y: 20});

@@ -89,19 +89,42 @@ Item {
 
         MouseArea {
             id: keyHover
+            objectName: "keyHover"
             anchors.fill: parent
             hoverEnabled: true
-            ToolTip.visible: containsMouse
+            // Worked out when the pointer enters (and when the key, the
+            // notation or the extra text change while it is over the badge),
+            // kept once it leaves so the tooltip fading out never shows an
+            // empty one, and never shown while it is empty.
+            property string tip: ""
+            function refreshTip() {
+                keyHover.tip = "Key: " + Theme.traditionalSpokenLabel(root.keyName)
+                    + (root.notation === "traditional" ? " (" + root.camelot + ")" : "")
+                    + (root.additionalText.length > 0 ? "\n" + root.additionalText : "");
+            }
+            onContainsMouseChanged: {
+                if (containsMouse) {
+                    keyHover.refreshTip();
+                }
+            }
+            ToolTip.visible: containsMouse && keyHover.tip.length > 0
             // Always the full spoken form regardless of notation -- the
             // whole point of hovering is "how do I actually say this,"
             // which the short badge label (either "6A" or "F♯m") doesn't
-            // spell out on its own. Worked out only while it is shown: it
-            // is one more parse of the key, for a tooltip most rows never
-            // show.
-            ToolTip.text: !containsMouse ? "" : "Key: " + Theme.traditionalSpokenLabel(root.keyName)
-                + (root.notation === "traditional" ? " (" + root.camelot + ")" : "")
-                + (root.additionalText.length > 0 ? "\n" + root.additionalText : "")
+            // spell out on its own.
+            ToolTip.text: keyHover.tip
             onClicked: root.openWheel(root.camelot)
+        }
+    }
+
+    // The tooltip's text follows what changes under a pointer resting on the
+    // badge (no object per badge for it).
+    onKeyNameChanged: root.refreshTipIfHovered()
+    onNotationChanged: root.refreshTipIfHovered()
+    onAdditionalTextChanged: root.refreshTipIfHovered()
+    function refreshTipIfHovered() {
+        if (keyHover.containsMouse) {
+            keyHover.refreshTip();
         }
     }
 

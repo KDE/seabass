@@ -971,6 +971,8 @@ TestCase {
         const merge = findChild(page, "mergeTrackItem");
         compare(merge.enabled, false);
         verify(merge.text.indexOf("streaming track") > 0, merge.text);
+        verify(merge.ToolTip.text.indexOf("on the stick twice") >= 0, "says what merging is for: " + merge.ToolTip.text);
+        compare(merge.ToolTip.text.indexOf("--"), -1);
         menu.close();
         cleanupExperimental();
     }
@@ -3045,6 +3047,46 @@ TestCase {
     // The popup shows what is staged in its playlist, as Browse would:
     // a staged move in its new place, italic; a staged removal struck
     // through.
+    function test_thePopupZoomsAsBrowseDoes() {
+        realAppSettings.trackRowSize = 2;
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        const slider = findChild(p.popup, "rowSizeSlider");
+        verify(slider !== null, "the slider is in the popup");
+        verify(findChild(p.popup, "rowZoomLabel") !== null);
+        compare(slider.to, 3, "no Extra large without the experimental features");
+        const row = () => p.list.itemAtIndex(0);
+        compare(row().height, 56);
+        compare(findChild(row(), "playlistPopupTitle").font.bold, true);
+        // The slider sets the one setting.
+        mouseWheel(slider, slider.width / 2, slider.height / 2, 0, 120);
+        compare(realAppSettings.trackRowSize, 3);
+        tryCompare(row(), "height", 80, 3000);
+        // Ctrl + wheel over the list, a plain wheel scrolls (nothing to scroll here).
+        realAppSettings.experimentalFeaturesEnabled = true;
+        compare(slider.to, 4, "Extra large with them");
+        mouseWheel(p.list, p.list.width / 2, 100, 0, -120, Qt.NoButton, Qt.ControlModifier);
+        compare(realAppSettings.trackRowSize, 2, "Ctrl + wheel down is smaller");
+        mouseWheel(slider, slider.width / 2, slider.height / 2, 0, -120);
+        compare(realAppSettings.trackRowSize, 1, "the wheel over the slider too");
+        tryCompare(row(), "height", 40, 3000);
+        mouseWheel(slider, slider.width / 2, slider.height / 2, 0, -120);
+        tryCompare(row(), "height", 28, 3000);
+        const title = findChild(row(), "playlistPopupTitle");
+        const artist = findChild(row(), "playlistPopupArtist");
+        compare(title.font.bold, false, "Compact: title not bold");
+        compare(title.y, artist.y, "title and artist on one line");
+        realAppSettings.trackRowSize = 1;
+        tryCompare(row(), "height", 40, 3000);
+        verify(findChild(row(), "playlistPopupArtist").y > findChild(row(), "playlistPopupTitle").y, "two lines");
+        realAppSettings.trackRowSize = 4;
+        tryCompare(row(), "height", 112, 3000);
+        compare(p.popup.coverSize, RowSizes.coverSizes[4]);
+        realAppSettings.trackRowSize = 2;
+        p.popup.close();
+        cleanupExperimental();
+    }
+
     function test_thePopupShowsTheStagedState() {
         const t = makeDragPage();
         const p = openTestPopup(t, "Held Playlist");
@@ -6128,12 +6170,52 @@ TestCase {
         tryCompare(meta, "opacity", 1);
         verify(meta.text.indexOf("Even Side") >= 0, "the album is in it: " + meta.text);
         compare(meta.text.indexOf("--"), -1);
+        compare(meta.text.indexOf("\u2605"), -1, "the stars are their own item, not in the text");
+        // Row 0 is rated three: five stars, three yellow, two dimmed.
+        const stars = findChild(row, "rowStars");
+        verify(stars !== null && stars.visible, "a rated row shows its stars");
+        let yellow = 0;
+        let dim = 0;
+        let all = 0;
+        for (let i = 0; i < stars.children.length; ++i) {
+            const star = stars.children[i];
+            if (star.text !== "\u2605") {
+                continue;
+            }
+            all += 1;
+            if (Qt.colorEqual(star.color, Theme.warnIcon) && star.opacity === 1) {
+                yellow += 1;
+            } else if (star.opacity < 1) {
+                dim += 1;
+            }
+        }
+        compare(all, 5, "five stars");
+        compare(yellow, 3, "as many yellow as the rating");
+        compare(dim, 2, "the rest dimmed");
+        // Row 1 has no rating: no stars at all.
+        const unrated = trackRow(t, 1);
+        compare(findChild(unrated, "rowStars").visible, false, "an unrated row shows no stars");
+        verify(findChild(unrated, "rowMetaLine").text.indexOf("Odd Side") === 0, "its line starts with the album");
         const lane = findChild(row, "rowCueLane");
         tryCompare(lane, "opacity", 1);
         verify(findChild(row, "rowCueStrip") !== null);
         verify(meta.y + meta.height <= row.height, "all three lines fit the row");
         zoomTo(t, 1);
         tryCompare(findChild(trackRow(t, 0), "rowMetaLine"), "visible", false);
+    }
+
+    function test_theSliderHasAZoomLabelAndOnlyCompactIsNotBold() {
+        const t = makeZoomPage(6);
+        const label = findChild(t.page, "rowZoomLabel");
+        verify(label !== null, "a label by the slider");
+        compare(label.text, "Zoom:");
+        const slider = findChild(t.page, "rowSizeSlider");
+        compare(label.parent, slider.parent, "in the same row");
+        for (let stop = 0; stop < 5; ++stop) {
+            zoomTo(t, stop);
+            compare(findChild(trackRow(t, 0), "rowTitle").font.bold, stop !== 0, "bold at stop " + stop);
+        }
+        zoomTo(t, 2);
     }
 
     function wavePoints(seed) {
@@ -6171,6 +6253,9 @@ TestCase {
         const lane = findChild(row, "rowCueLane");
         const laneHeight = lane.height;
         verify(laneHeight > Theme.scaled(6), "the lane's space is there from the start");
+        const ground = findChild(row, "rowCueLaneBackground");
+        compare(ground.height, Theme.scaled(6), "the dark ground is only as tall as the cue strip");
+        compare(ground.opacity, 1, "and there while no waveform is");
         const titleY = findChild(row, "rowTitle").y;
         compare(strip.animate, true, "a late strip fades in (the fade is on)");
         rowStripHooks.release();
@@ -6178,6 +6263,7 @@ TestCase {
         compare(lane.height, laneHeight, "the lane did not change");
         compare(findChild(row, "rowTitle").y, titleY, "the text did not move");
         compare(findChild(row, "rowCueStrip").opacity, 0, "the cue strip gives way to it");
+        compare(findChild(row, "rowCueLaneBackground").opacity, 0, "and so does its dark ground");
 
         // A strip the image cache has is there at once when its row is made:
         // a second one asked for while this one is held by the first.

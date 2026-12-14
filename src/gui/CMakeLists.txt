@@ -61,6 +61,7 @@ set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/FormatLabels.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # The app's one Camelot wheel, which every key badge opens.
 set_source_files_properties(qml/CamelotWheelHost.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/RowSizes.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/CamelotWheelPosition.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # Where progress is showing, which a toast stays clear of (#122).
 set_source_files_properties(qml/ProgressAreas.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -211,6 +212,8 @@ set(SEABASS_GUI_QML_FILES
     qml/PlayerBar.qml
     qml/WaveformView.qml
     qml/RowWaveformStrip.qml
+    qml/RowSizes.qml
+    qml/RowSizeSlider.qml
     qml/ReanalysisCueStrip.qml
     qml/RestoreOriginalAnalysisMenuItem.qml
     qml/RestoreTrackAnalysisMenuItem.qml
