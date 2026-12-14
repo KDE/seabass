@@ -609,17 +609,46 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 where.unreadable << QString::fromStdString(format);
                 continue;
             }
+            // How many nodes B has of each folder's titles: two of one
+            // (one name twice in a folder) leave the save no folder to
+            // pick, and it would refuse.
+            std::vector<int> nodesOfFolder(prepared.targetTitles.size() - 1, 0);
             for (const PlaylistPathsRead::Node &node : read.nodes) {
-                const bool above = !node.folder && !node.titles.empty()
-                                   && node.titles.size() < prepared.targetTitles.size()
-                                   && std::equal(node.titles.begin(), node.titles.end(), prepared.targetTitles.begin());
-                if (above && !prepared.nameNeeded) {
+                const bool inPath = !node.titles.empty() && node.titles.size() < prepared.targetTitles.size()
+                                    && std::equal(node.titles.begin(), node.titles.end(), prepared.targetTitles.begin());
+                if (!inPath) {
+                    continue;
+                }
+                ++nodesOfFolder[node.titles.size() - 1];
+                if (!node.folder && !prepared.nameNeeded) {
                     prepared.nameNeeded = true;
                     prepared.nameNeededWhy = "The other stick has a playlist \"" + spelled(node.titles)
                                              + "\" where a folder of it would go. Give it a new name there.";
                 }
             }
+            for (std::size_t i = 0; i < nodesOfFolder.size() && !prepared.nameNeeded; ++i) {
+                if (nodesOfFolder[i] > 1) {
+                    const std::vector<std::string> folder(prepared.targetTitles.begin(),
+                                                          prepared.targetTitles.begin() + static_cast<std::ptrdiff_t>(i + 1));
+                    prepared.nameNeeded = true;
+                    prepared.nameNeededWhy = "The other stick has \"" + spelled(folder)
+                                             + "\" more than once where a folder of it would go. Give it a new name "
+                                               "there.";
+                }
+            }
         }
+    }
+    // Engine takes no ';' in a title (it joins titles with one), so with
+    // an Engine library on B a title holding one asks for a new name.
+    const auto engineRefuses = [&formats](const std::vector<std::string> &titles) {
+        return formats.count("engine") > 0 && std::any_of(titles.begin(), titles.end(), [](const std::string &title) {
+                   return title.find(';') != std::string::npos;
+               });
+    };
+    if (where.unreadable.isEmpty() && !prepared.nameNeeded && engineRefuses(prepared.targetTitles)) {
+        prepared.nameNeeded = true;
+        prepared.nameNeededWhy = "Engine takes no \";\" in a playlist or folder name, and the other stick has an Engine "
+                                 "library. Give it a new name there.";
     }
     if (!where.unreadable.isEmpty()) {
         prepared.refusal = "The other stick's playlists could not be read in "
@@ -682,6 +711,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 playlistAnswered = false;
                 break;
             }
+            if (engineRefuses({name})) {
+                playlistAnswered = false;
+                break;
+            }
             const PlaylistTitlesWhereabouts named = playlistWhereaboutsByTitles(targetPioneer, targetEngine, {name});
             if (!named.having.isEmpty() || !named.unreadable.isEmpty()) {
                 playlistAnswered = false;
@@ -697,6 +730,14 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
     if (!playlistAnswered) {
         ++prepared.openQuestions;
+    }
+    // A playlist made new beside another node that reads the same: the
+    // save makes it (it finds each by its titles), yet Browse lists the
+    // two under one name until one is renamed.
+    if (playlist && playlist->create && !where.spellingShared.isEmpty()) {
+        prepared.warnings.push_back("The other stick already has a playlist or folder that reads \""
+                                    + prepared.targetPlaylist
+                                    + "\". Browse lists both under that name until one is renamed.");
     }
 
     // The rows, and the files to copy.

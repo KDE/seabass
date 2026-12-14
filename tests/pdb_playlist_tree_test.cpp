@@ -282,6 +282,26 @@ int main(int argc, char **argv)
     }
     std::cout << "case 7 (no reused ids; a long ASCII name) OK\n";
 
+    // 8. The default guard stays (#347): a name holding a "/" is refused
+    //    unless the caller asks for it by titleMayHoldSlash, and then the
+    //    title goes in whole.
+    {
+        PdbRowWriter w(path);
+        bool refused = false;
+        try {
+            w.createPlaylist(0, "a/b", false);
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        assert(refused && "a '/' in a name is refused by default");
+        const uint32_t whole = w.createPlaylist(0, "a/b", false, std::nullopt, /*titleMayHoldSlash=*/true);
+        assert(whole == 6);
+        assert(w.commit());
+        const auto ids = seabass::infrastructure::rekordbox::rekordboxPlaylistIdsByPath(seabass::pathToUtf8(dir));
+        assert(ids.count("a/b") && ids.at("a/b") == 6);
+    }
+    std::cout << "case 8 (a '/' refused by default, taken whole when asked for) OK\n";
+
     fs::remove_all(dir);
     std::cout << "pdb_playlist_tree_test: all cases passed\n";
     return 0;

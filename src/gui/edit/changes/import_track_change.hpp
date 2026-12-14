@@ -27,6 +27,9 @@
 namespace seabass::gui
 {
 
+// Whether `titles` (none empty; a title may hold a "/") spell `path`.
+bool importTitlesSpell(const std::vector<std::string> &titles, const std::string &path);
+
 // The track import: one audio file from the computer put onto the stick
 // and given a row in every library the stick has. In order, inside one
 // save step:

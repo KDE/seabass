@@ -206,6 +206,26 @@ int main(int argc, char **argv)
     }
     std::cout << "a rename to a name holding a '/' stays refused OK\n";
 
+    // 7. The default guard stays (#347): createPlaylist by a parent path
+    // refuses a title holding a "/", and nothing is made; only
+    // createPlaylistUnder, which finds the parent by its id, takes one.
+    {
+        const auto before = w.playlistTree().size();
+        bool refused = false;
+        try {
+            w.createPlaylist("", "a/b", false);
+        } catch (const std::invalid_argument &) {
+            refused = true;
+        }
+        assert(refused);
+        assert(w.playlistTree().size() == before);
+        const int64_t whole = w.createPlaylistUnder(0, "a/b", false);
+        const auto tree = w.playlistTree();
+        const auto *n = nodeWithId(tree, whole);
+        assert(n && n->name == "a/b" && n->parentId == 0);
+    }
+    std::cout << "createPlaylist by path refuses a '/', createPlaylistUnder takes it OK\n";
+
     writer.reset();
     std::error_code ignored;
     fs::remove_all(stick, ignored);

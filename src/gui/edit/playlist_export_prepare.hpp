@@ -35,7 +35,7 @@ struct PlaylistExportChoices
         // has.
         AddMissing,
         // A new playlist, at the top level, named `newName` (a "/" in it
-    // is part of the name).
+        // is part of the name).
         NewName,
     };
     Existing existing = Existing::Ask;

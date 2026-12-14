@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QString>
+#include <QtGlobal>
 #include <QStringList>
 
 #include <algorithm>
@@ -371,7 +372,11 @@ public:
     // level down, spelling the path) rather than by the path: a title may
     // hold a "/", and another playlist may read as the same path (#347).
     // Not with a toIndex: placing goes by path.
-    void findByTitles(std::vector<std::string> titles) { m_titles = std::move(titles); }
+    void findByTitles(std::vector<std::string> titles)
+    {
+        Q_ASSERT_X(!m_toIndex, "AddToPlaylistChange::findByTitles", "placing at a toIndex goes by path");
+        m_titles = std::move(titles);
+    }
 
 private:
     QString m_pioneerRoot;

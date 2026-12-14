@@ -32,7 +32,16 @@
 // 9. A playlist inside a folder, B without the folder: B gains the folder
 //    in every library, the playlist inside it; a playlist of B where the
 //    folder would go asks for a new name.
-// 10. A title holding a "/": a new name is asked for and checked.
+// 10. A playlist title holding a "/": B gets that very title in every
+//     library, no folder made of it.
+// 11. A folder title holding a "/": B gets that folder, the playlist
+//     inside it.
+// 12. A playlist "AC/DC" and B with a folder AC holding DC: two things on
+//     B, the overview says so, B's DC keeps what it held.
+// 13. A title holding a ";" with Engine on B: a new name asked for on the
+//     page.
+// 14. Two folders of one title on B where a folder would go: a new name
+//     asked for; a new name B reads otherwise is said in the overview.
 
 #include <QString>
 #include <QStringList>
@@ -64,7 +73,9 @@
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "engine_change_fixture.hpp"
@@ -1170,6 +1181,11 @@ int main(int argc, char **argv)
         require(membersByTitles(b, two, seedPlaces) == bOwn, "B's DC holds its one track:" + shown(membersByTitles(b, two, seedPlaces)));
         const auto bBytes = databaseBytes(b);
         const PreparedPlaylistExport prepared = exportByTitles(one);
+        require(std::any_of(prepared.warnings.begin(), prepared.warnings.end(),
+                            [](const std::string &w) {
+                                return w.find("already has a playlist or folder that reads \"AC/DC\"") != std::string::npos;
+                            }),
+                "the overview says B already has something that reads AC/DC");
         const auto saved = testing::saveChanges(prepared.staging.changes, b.pioneerPath(), b.enginePath());
         require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "the export saves: " + saved.error.toStdString());
         require(nodeKinds(b, one) == std::vector<std::optional<bool>>{false, false, false},
@@ -1183,6 +1199,87 @@ int main(int argc, char **argv)
         require(undone.error.isEmpty() && databaseBytes(b) == bBytes, "Undo takes AC/DC away again");
     }
     std::cout << "case 12 (a playlist AC/DC and a folder AC holding DC: two things on B) OK\n";
+
+    // Whether one of an overview's lines holds `text`.
+    const auto warned = [](const PreparedPlaylistExport &prepared, const std::string &text) {
+        return std::any_of(prepared.warnings.begin(), prepared.warnings.end(),
+                           [&](const std::string &w) { return w.find(text) != std::string::npos; });
+    };
+
+    // 13. A title holding a ";" on A, in its rekordbox libraries, and B
+    //     with an Engine library, which takes no ";": a new name is asked
+    //     for on the page, not refused by the save. A new name holding
+    //     one leaves it open; one without answers it.
+    {
+        const std::string semi = "Semi;colon";
+        std::vector<std::shared_ptr<PendingChange>> changes{
+            std::make_shared<CreatePlaylistChange>(a.pioneerPath(), a.enginePath(), semi, rekordboxOnes,
+                                                   static_cast<int>(seedPlaces.size()) + 1)};
+        for (const std::string &place : seedPlaces) {
+            changes.push_back(std::make_shared<AddToPlaylistChange>(a.pioneerPath(), a.enginePath(), semi,
+                                                                    pathToUtf8(a.root / pathFromUtf8(place)), QString(),
+                                                                    rekordboxOnes));
+        }
+        const auto onA = testing::saveChanges(changes, a.pioneerPath(), a.enginePath());
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets the playlist: " + onA.error.toStdString());
+        PlaylistExportRequest request = requestFor(a, b, semi, probe, tags);
+        PreparedPlaylistExport asked = prepare(request, b);
+        require(asked.refusal.empty() && asked.nameNeeded && !asked.staged && asked.openQuestions >= 1,
+                "a \";\" with Engine on B asks for a new name: " + asked.refusal);
+        require(asked.nameNeededWhy.find("\";\"") != std::string::npos, "and says why: " + asked.nameNeededWhy);
+        request.choices.existing = PlaylistExportChoices::Existing::NewName;
+        request.choices.newName = "Semi;other";
+        asked = prepare(request, b);
+        require(!asked.staged && asked.openQuestions >= 1, "a new name holding a \";\" does not answer it");
+        request.choices.newName = "Semi colon";
+        asked = prepare(request, b);
+        copyTheUnsure(request, asked, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(asked.staged && asked.openQuestions == 0 && asked.targetTitles == std::vector<std::string>{"Semi colon"},
+                "a new name without one answers it");
+        const auto saved = testing::saveChanges(asked.staging.changes, b.pioneerPath(), b.enginePath());
+        require(saved.error.isEmpty() && saved.skippedIds.isEmpty(), "and it saves: " + saved.error.toStdString());
+        const auto undone = testing::undoSave(saved, b.pioneerPath(), b.enginePath());
+        require(undone.error.isEmpty(), "Undo runs: " + undone.error.toStdString());
+    }
+    std::cout << "case 13 (a \";\" in a title with Engine on B: a new name asked for on the page) OK\n";
+
+    // 14. A playlist in a folder "Twice" on A, and B's OneLibrary with two
+    //     folders "Twice" at the top level (rekordbox allows it; Seabass's
+    //     writers never make one): the save would have no folder to pick,
+    //     so the page asks for a new name. Then a new name that B already
+    //     reads otherwise ("AC/DC", case 12's folder AC holding DC) is
+    //     made, with a line in the overview.
+    {
+        const std::vector<std::string> titles{"Twice", "Peak"};
+        const auto onA = makeByTitles(a, titles, seedPlaces, rekordboxOnes);
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets Twice/Peak: " + onA.error.toStdString());
+        {
+            const std::string db = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(b.pioneer));
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(infrastructure::onelibrary::oneLibraryKeyPragma(db));
+            for (int i = 0; i < 2; ++i) {
+                conn.exec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) "
+                          "SELECT max(playlist_id) + 1, (SELECT count(*) FROM playlist WHERE playlist_id_parent = 0), "
+                          "'Twice', NULL, 1, 0 FROM playlist");
+            }
+        }
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+        PlaylistExportRequest request = requestFor(a, b, spell(titles), probe, tags);  // path-ok: Browse's name
+        PreparedPlaylistExport asked = prepare(request, b);
+        require(asked.refusal.empty() && asked.nameNeeded && !asked.staged && asked.openQuestions >= 1,
+                "two folders where one would go ask for a new name: " + asked.refusal);
+        require(asked.nameNeededWhy.find("\"Twice\" more than once") != std::string::npos,
+                "and say which: " + asked.nameNeededWhy);
+        request.choices.existing = PlaylistExportChoices::Existing::NewName;
+        request.choices.newName = "AC/DC";  // path-ok: one title
+        asked = prepare(request, b);
+        copyTheUnsure(request, asked, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(asked.staged && asked.openQuestions == 0, "a new name answers it");
+        require(warned(asked, "already has a playlist or folder that reads \"AC/DC\""),
+                "the overview says B already reads AC/DC otherwise");
+    }
+    std::cout << "case 14 (two folders where one would go: asked on the page; a new name B reads otherwise: said) OK\n";
 
     return 0;
 }

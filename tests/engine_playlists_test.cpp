@@ -1065,6 +1065,21 @@ int main(int argc, char **argv)
                       "rename by id: sibling has the title"));
         assert(deleteEnginePlaylistById(lib, twinFlat) == 1);
         assert(enginePlaylistIdsAtPath(lib, "Twin/Part").size() == 1);
+
+        // The default guard stays (#347): without spellingMayRepeat a
+        // playlist whose spelling another node already reads as is
+        // refused ("Pin / Twin" at the top beside a folder "Pin " holding
+        // " Twin"); with it, it is made, yet ';' and the same title twice
+        // in one folder are still refused.
+        const std::int64_t pinFlat = createEnginePlaylist(lib, Titles{"Pin / Twin"});
+        assert(throws([&] { createEnginePlaylist(lib, Titles{"Pin ", " Twin"}); }, "default: a spelling twice"));
+        assert(rows(idb, "SELECT id FROM Playlist WHERE title = 'Pin ';").empty() && "the refusal made nothing");
+        const std::int64_t pinKid = createEnginePlaylist(lib, Titles{"Pin ", " Twin"}, /*spellingMayRepeat=*/true);
+        assert(pinKid != pinFlat && pinKid == playlistId(idb, " Twin", playlistId(idb, "Pin ", 0)));
+        assert(enginePlaylistIdsAtPath(lib, "Pin / Twin").size() == 2);
+        assert(throws([&] { createEnginePlaylist(lib, Titles{"Pin ", " Twin"}, true); }, "flag: same title twice"));
+        assert(throws([&] { createEnginePlaylist(lib, Titles{"Semi;colon"}, true); }, "flag: a ';'"));
+        assert(throws([&] { createEnginePlaylist(lib, Titles{"Pin ", "Semi;colon"}, true); }, "flag: a ';' inside"));
     }
 
     std::cout << "engine_playlists_test: all passed\n";

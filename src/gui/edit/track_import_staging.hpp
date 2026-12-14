@@ -73,9 +73,6 @@ struct ImportPlaylist
     std::vector<std::string> titles;
 };
 
-// Whether `titles` (none empty; a title may hold a "/") spell `path`.
-bool importTitlesSpell(const std::vector<std::string> &titles, const std::string &path);
-
 // A file the plan would import that is left out of the save, and why, in
 // words for the person who offered it.
 struct LeftOut

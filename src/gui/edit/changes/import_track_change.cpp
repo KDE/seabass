@@ -382,10 +382,7 @@ std::vector<std::uint32_t> ImportRehearsal::enteredForTesting() const
     return m_rows ? m_rows->entered : std::vector<std::uint32_t>();
 }
 
-namespace
-{
-// Whether `titles` (none empty; a title may hold a "/") spell `path`.
-bool titlesSpell(const std::vector<std::string> &titles, const std::string &path)
+bool importTitlesSpell(const std::vector<std::string> &titles, const std::string &path)
 {
     std::string spelled;
     for (const std::string &title : titles) {
@@ -396,7 +393,6 @@ bool titlesSpell(const std::vector<std::string> &titles, const std::string &path
     }
     return !titles.empty() && spelled == path;
 }
-} // namespace
 
 std::string ImportRehearsal::usePlaylist(const std::string &path, bool create, const std::vector<std::string> &titles)
 {
@@ -404,7 +400,7 @@ std::string ImportRehearsal::usePlaylist(const std::string &path, bool create, c
         return {};
     }
     try {
-        if (titlesSpell(titles, path)) {
+        if (importTitlesSpell(titles, path)) {
             // By its titles, never by the path: a title may hold a "/",
             // and another node may read as the same path (#347).
             const auto nodes = playlistNodesByTitles(m_rows->writer.playlistTree(), titles);

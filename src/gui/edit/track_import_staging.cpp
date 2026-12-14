@@ -43,18 +43,6 @@ std::string firstCharacters(const std::string &text, size_t characters)
 
 }  // namespace
 
-bool importTitlesSpell(const std::vector<std::string> &titles, const std::string &path)
-{
-    std::string spelled;
-    for (const std::string &title : titles) {
-        if (title.empty()) {
-            return false;
-        }
-        spelled += (spelled.empty() ? "" : "/") + title;
-    }
-    return !titles.empty() && spelled == path;
-}
-
 StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget &target,
                               application::TrackTagReader &tags, application::TrackMetadataProbe &probe,
                               const std::string &date, const std::optional<ImportPlaylist> &playlist,
