@@ -56,7 +56,7 @@ Page {
         return (bytes / (1000 * 1000 * 1000)).toFixed(2) + " GB";
     }
     function fileName(path) {
-        const at = path.lastIndexOf("/");
+        const at = path.lastIndexOf("/"); // path-ok: file path
         return at < 0 ? path : path.substring(at + 1);
     }
     function trackText(row) {
@@ -315,7 +315,7 @@ Page {
                         Layout.preferredWidth: 260
                         placeholderText: "New playlist name"
                         text: (root.overview.newName ?? "").length > 0 ? root.overview.newName
-                            : root.fileName(root.playlist) + " (" + root.sourceLabel + ")"
+                            : (root.overview.playlistName ?? "") + " (" + root.sourceLabel + ")"
                     }
                     ToolButton {
                         objectName: "existingUndoButton"

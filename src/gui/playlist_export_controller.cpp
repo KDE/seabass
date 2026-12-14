@@ -260,7 +260,14 @@ bool PlaylistExportController::start()
 
 void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
 {
-
+    // start()'s guard again, as the run lands: an edit of the other stick
+    // staged while it ran (start() refused a newer run for it, and this
+    // one was not stopped) must not be saved together with the export.
+    if (prepared.staged && m_session && m_session->pendingCount() > static_cast<int>(m_staged.size())) {
+        prepared.staged = false;
+        setErrorMessage(tr("The other stick has edits waiting to be saved. Save or discard them first: the export "
+                           "is checked against the stick as it is."));
+    }
     // The batch that waits makes way for the new one.
     if (m_session && !m_staged.empty()) {
         QStringList ids;
@@ -294,6 +301,10 @@ void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
     }
     overview[QStringLiteral("warnings")] = warnings;
     overview[QStringLiteral("playlist")] = QString::fromStdString(m_request.playlist);
+    // The playlist's own title, the last of its titles: what a new name
+    // on the other stick starts from.
+    overview[QStringLiteral("playlistName")] =
+        prepared.playlistTitles.empty() ? QString() : QString::fromStdString(prepared.playlistTitles.back());
     overview[QStringLiteral("targetPlaylist")] = QString::fromStdString(prepared.targetPlaylist);
     overview[QStringLiteral("playlistExists")] = prepared.playlistExists;
     overview[QStringLiteral("existingChoice")] = existingName(m_request.choices.existing);

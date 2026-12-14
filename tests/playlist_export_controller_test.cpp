@@ -10,10 +10,12 @@
 // published once, from the second run: B's playlist under the new name.
 // The first run's answer (the playlist as it is, nothing chosen) is never
 // served. Both calls are made on this thread before the event loop runs,
-// so the first run's answer cannot come in between.
+// so the first run's answer cannot come in between. Then an edit of B is
+// staged while a run is in hand: that run, landing, stages nothing.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QJsonDocument>
 #include <QSignalSpy>
 #include <QString>
 #include <QStringList>
@@ -37,6 +39,7 @@
 #include "gui/playlist_export_controller.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "engine_change_fixture.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -119,6 +122,7 @@ bool waitUntil(const std::function<bool()> &done, int milliseconds = 120000)
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
         std::cerr << "usage: playlist_export_controller_test <tests/fixtures/anonymized_library>\n";
         return 2;
@@ -140,6 +144,12 @@ int main(int argc, char **argv)
     makePlaylist(a, playlist, place);
     makePlaylist(b, playlist, place);
 
+    // B keeps its rekordbox libraries only. The fixture's Engine library
+    // lists its files at other places, so with it no track of A's would be
+    // in every library of B, and no run would stage anything.
+    fs::remove_all(b.engine);
+    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+
     auto *registry = EditSessionRegistry::instance();
     LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(b.pioneerPath()));
     require(session != nullptr, "B has an edit session");
@@ -153,7 +163,7 @@ int main(int argc, char **argv)
     });
 
     // 1. Prepared, then answered before the first run's answer is in.
-    require(controller.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), b.enginePath(),
+    require(controller.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(),
                                QString::fromStdString(playlist)),
             "the export is prepared: " + controller.errorMessage().toStdString());
     require(controller.busy(), "the export is being prepared");
@@ -182,10 +192,39 @@ int main(int argc, char **argv)
     require(readyOverviews == 2, "a run after the first is in: its overview, one more");
     require(controller.overview().value(QStringLiteral("targetPlaylist")).toString() == QStringLiteral("Superseded Check Third"),
             "the overview names the newest name");
+    require(controller.overview().value(QStringLiteral("staged")).toBool() && session->pendingCount() > 0,
+            "an answered run stages the export: "
+                + QString::fromUtf8(QJsonDocument::fromVariant(controller.overview()).toJson(QJsonDocument::Compact)).toStdString());
     std::cout << "case 2 (an answer once the first run is in: an overview of its own) OK\n";
 
     controller.dropStaged();
     require(session->pendingCount() == 0, "nothing of the export is left in B's session");
+
+    // 3. An edit of B staged while a run is in hand: the answer's own run
+    //    is refused, and the run in hand, landing later, stages nothing, so
+    //    the export is never saved together with the other edit.
+    require(controller.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(),
+                               QString::fromStdString(playlist)),
+            "the export is prepared again: " + controller.errorMessage().toStdString());
+    require(controller.setExistingPlaylist(QStringLiteral("rename"), QStringLiteral("Superseded Check Fourth")),
+            "the answer starts a run that will stage");
+    require(controller.busy(), "the export is being prepared");
+    const QStringList all{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+    auto unrelated = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "Unrelated Check", all, 2);
+    const QString unrelatedId = unrelated->id();
+    require(session->stageAll(std::vector<std::shared_ptr<PendingChange>>{unrelated}), "an unrelated edit of B is staged");
+    require(session->pendingCount() == 1, "B's session holds the unrelated edit");
+    require(!controller.setExistingPlaylist(QStringLiteral("rename"), QStringLiteral("Superseded Check Fifth")),
+            "the answer's run is refused while B has another edit waiting");
+    require(waitUntil([&] { return !controller.busy(); }), "the run in hand lands in time");
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+    require(session->pendingCount() == 1, "the run in hand staged nothing: " + std::to_string(session->pendingCount()));
+    require(!controller.overview().value(QStringLiteral("staged")).toBool(), "the overview says nothing is staged");
+    require(!controller.errorMessage().isEmpty(), "the page is told why");
+    session->unstageAll(QStringList{unrelatedId});
+    require(session->pendingCount() == 0, "the unrelated edit is taken back");
+    std::cout << "case 3 (an edit staged while a run is in hand: the run stages nothing) OK\n";
+
     std::cout << "playlist_export_controller_test: all cases passed\n";
     return 0;
 }

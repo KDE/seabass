@@ -548,6 +548,8 @@ Page {
             objectName: "exportTargetRepeater"
             model: exportTargetDialog.targets
             delegate: RadioButton {
+                Accessible.onToggleAction: click()
+                Accessible.onPressAction: click()
                 required property var modelData
                 required property int index
                 objectName: "exportTarget_" + index

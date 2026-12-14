@@ -44,7 +44,8 @@ class PlaylistExportController : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     // What the last preparing came to: {ready (false until the first
-    // one is done), refusal, warnings (a list of words), playlist (A's), targetPlaylist, playlistExists,
+    // one is done), refusal, warnings (a list of words), playlist (A's, as Browse lists it),
+    // playlistName (its own title, the last of its titles), targetPlaylist, playlistExists,
     // existingChoice ("ask", "add", "rename"), newName, toCopy, onTarget,
     // unsure, differing, leftOut, bytesToCopy, freeBytes, fits,
     // openQuestions, staged, note, rows: [{sourceFile, title, artist,

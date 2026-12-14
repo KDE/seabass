@@ -88,11 +88,16 @@ std::string underRoot(const std::string &root, const std::string &place)
 std::string libraryDisagreement(const std::vector<std::pair<std::string, std::vector<std::string>>> &filesBy,
                                 const std::string &followed)
 {
+    // In the playlist's order, a repeat kept: two libraries agree only
+    // when they list the same entries in the same order.
     const auto keysOf = [](const std::vector<std::string> &files) {
         std::vector<std::string> keys;
         for (const std::string &file : files) {
             keys.push_back(application::normalizedPathKey(file));
         }
+        return keys;
+    };
+    const auto sorted = [](std::vector<std::string> keys) {
         std::sort(keys.begin(), keys.end());
         return keys;
     };
@@ -103,16 +108,22 @@ std::string libraryDisagreement(const std::vector<std::pair<std::string, std::ve
         }
     }
     bool disagree = false;
+    bool sameEntries = true;
     std::string counts;
     for (const auto &[format, files] : filesBy) {
-        disagree = disagree || keysOf(files) != followedKeys;
+        const std::vector<std::string> keys = keysOf(files);
+        if (keys != followedKeys) {
+            disagree = true;
+            sameEntries = sameEntries && sorted(keys) == sorted(followedKeys);
+        }
         counts += (counts.empty() ? "" : ", ") + domain::catalogDisplayName(format) + " " + std::to_string(files.size());
     }
     if (!disagree) {
         return {};
     }
-    return "This stick's libraries hold other tracks in the playlist (" + counts + "). The export follows "
-           + domain::catalogDisplayName(followed) + ".";
+    return (sameEntries ? "This stick's libraries hold the playlist's tracks in another order ("
+                        : "This stick's libraries hold other tracks in the playlist (")
+           + counts + "). The export follows " + domain::catalogDisplayName(followed) + ".";
 }
 
 bool importAnyway(double knownSeconds, const std::string *unsureChoice)
@@ -123,8 +134,15 @@ bool importAnyway(double knownSeconds, const std::string *unsureChoice)
 bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const PlaylistExportChoices &choices)
 {
     row.status = PlaylistExportRow::Status::Unsure;
-    row.reason = "the other stick has a track of the same title and artist and a length alike";
-    row.candidates = {{alikeOnB, "another name, but the same title, artist and length"}};
+    if (alikeOnB.empty()) {
+        // B lists the song, but its file is gone: nothing of B's to put
+        // into the playlist. Copy it, or leave it out.
+        row.reason = "the other stick lists a track of the same title, artist and length, but its file is not there";
+        row.candidates.clear();
+    } else {
+        row.reason = "the other stick has a track of the same title and artist and a length alike";
+        row.candidates = {{alikeOnB, "another name, but the same title, artist and length"}};
+    }
     row.answered = false;
     row.choice.clear();
     const auto chosen = choices.unsure.find(row.sourceFile);
@@ -188,6 +206,24 @@ bool sameBytes(const std::string &a, const std::string &b, const application::Ca
 std::string libraryPathOf(const QString &rekordbox, const QString &engine)
 {
     return rekordbox.isEmpty() ? engine.toStdString() : rekordbox.toStdString();
+}
+
+// Whether one title of a playlist holds the "/" that B's libraries join
+// a spelled path with. It is a title looked into, not a path cut.
+bool holdsSeparator(const std::string &title)
+{
+    return title.find('/') != std::string::npos;  // path-ok: one title checked for the separator, never cut
+}
+
+// A playlist's titles spelled as one path, the form B's libraries take
+// it in (ImportPlaylist, playlistWhereabouts), and the page shows.
+std::string spelled(const std::vector<std::string> &titles)
+{
+    std::string text;
+    for (std::size_t i = 0; i < titles.size(); ++i) {
+        text += (i == 0 ? "" : "/") + titles[i];
+    }
+    return text;
 }
 
 std::string joined(const std::vector<std::string> &names)
@@ -398,8 +434,59 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         return prepared;
     }
 
+    // The playlist on A: the node Browse lists under request.playlist,
+    // found in each library by that whole name (never cut at a "/"), and
+    // from here on known by its titles (#324). A library with two nodes of
+    // that name cannot say which one is meant; one whose node has other
+    // titles (a "/" inside a title) holds another playlist.
+    std::set<std::string> holding;
+    for (const std::string &format : source.catalogs.present()) {
+        const PlaylistPathsRead read = playlistPathsIn(format, catalogPathForFormat(sourceLibrary, format));
+        if (!read.error.empty()) {
+            prepared.refusal = "This stick's playlists could not be read in " + domain::catalogDisplayName(format)
+                               + " (" + read.error + "), so its playlist cannot be exported with any confidence.";
+            return prepared;
+        }
+        std::vector<const std::vector<std::string> *> named;
+        for (const PlaylistPathsRead::Node &node : read.nodes) {
+            if (node.path == request.playlist) {
+                named.push_back(&node.titles);
+            }
+        }
+        if (named.size() > 1) {
+            prepared.refusal = "This stick has two playlists listed as \"" + request.playlist + "\" in "
+                               + domain::catalogDisplayName(format)
+                               + ", and which one to export cannot be told. Rename one of them first.";
+            return prepared;
+        }
+        if (named.empty()) {
+            continue;
+        }
+        if (prepared.playlistTitles.empty()) {
+            prepared.playlistTitles = *named.front();
+        }
+        if (*named.front() == prepared.playlistTitles) {
+            holding.insert(format);
+        }
+    }
+    if (prepared.playlistTitles.empty()) {
+        prepared.refusal = "The playlist \"" + request.playlist + "\" holds no track on this stick.";
+        return prepared;
+    }
+    // B's libraries take a playlist by its spelled path, joined at "/":
+    // a title holding one would come out as a folder there.
+    for (const std::string &title : prepared.playlistTitles) {
+        if (holdsSeparator(title)) {
+            prepared.refusal = "The name \"" + title + "\" holds a \"/\", which the other stick's libraries would "
+                               "take for a folder. Rename it on this stick first.";
+            return prepared;
+        }
+    }
+
     // The playlist on A in its order: from the first library that has it.
-    // Where A's libraries hold other tracks in it, the overview says so.
+    // Where A's libraries hold other entries in it, the overview says so.
+    // Its name is unique in each library holding it (above), so a
+    // membership of that name is of this node.
     const std::pair<const char *, const std::optional<std::vector<domain::Track>> *> sourceLibraries[] = {
         {"rekordbox", &source.catalogs.rekordbox}, {"onelibrary", &source.catalogs.oneLibrary}, {"engine", &source.catalogs.engine}};
     std::vector<std::pair<std::string, std::vector<std::pair<int, std::string>>>> entriesBy;
@@ -408,13 +495,17 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             continue;
         }
         std::vector<std::pair<int, std::string>> entries;
-        for (const domain::Track &row : **catalog) {
-            for (const domain::PlaylistMembership &membership : row.playlists) {
-                if (membership.name == request.playlist) {
-                    entries.emplace_back(membership.position, row.filePath);
+        if (holding.count(format)) {
+            for (const domain::Track &row : **catalog) {
+                for (const domain::PlaylistMembership &membership : row.playlists) {
+                    if (membership.name == request.playlist) {
+                        entries.emplace_back(membership.position, row.filePath);
+                    }
                 }
             }
         }
+        std::stable_sort(entries.begin(), entries.end(),
+                         [](const auto &a, const auto &b) { return a.first < b.first; });
         entriesBy.emplace_back(format, std::move(entries));
     }
     std::vector<std::pair<int, std::string>> ordered;
@@ -443,8 +534,6 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         prepared.refusal = "The playlist \"" + request.playlist + "\" holds no track on this stick.";
         return prepared;
     }
-    std::stable_sort(ordered.begin(), ordered.end(),
-                     [](const auto &a, const auto &b) { return a.first < b.first; });
 
     const std::vector<domain::Track> sourceTracks = application::collapseCatalogRows(allRows(source.catalogs));
     const std::vector<domain::Track> targetTracks = application::collapseCatalogRows(allRows(target.catalogs));
@@ -479,15 +568,15 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         const QString path = QString::fromStdString(catalogPathForFormat(targetLibrary, format));
         (format == "engine" ? targetEngine : targetPioneer) = path;
     }
-    PlaylistWhereabouts where = playlistWhereabouts(targetPioneer, targetEngine, request.playlist);
-    prepared.targetPlaylist = request.playlist;
-    if (where.having.isEmpty() && where.unreadable.isEmpty()) {
-        const std::size_t slash = request.playlist.rfind('/');
-        if (slash != std::string::npos) {
-            prepared.targetPlaylist = request.playlist.substr(slash + 1);
-            where = playlistWhereabouts(targetPioneer, targetEngine, prepared.targetPlaylist);
-        }
+    // A's titles where B has a playlist there, else A's playlist's own
+    // title at the top level.
+    prepared.targetTitles = prepared.playlistTitles;
+    PlaylistWhereabouts where = playlistWhereabouts(targetPioneer, targetEngine, spelled(prepared.targetTitles));
+    if (where.having.isEmpty() && where.unreadable.isEmpty() && prepared.playlistTitles.size() > 1) {
+        prepared.targetTitles = {prepared.playlistTitles.back()};
+        where = playlistWhereabouts(targetPioneer, targetEngine, spelled(prepared.targetTitles));
     }
+    prepared.targetPlaylist = spelled(prepared.targetTitles);
     if (!where.unreadable.isEmpty()) {
         prepared.refusal = "The other stick's playlists could not be read in "
                            + where.unreadable.join(QStringLiteral(", ")).toStdString() + ".";
@@ -506,7 +595,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         case PlaylistExportChoices::Existing::AddMissing: {
             ImportPlaylist into{prepared.targetPlaylist, false, std::nullopt, false};
             if (where.having.size() < where.onStick.size()) {
-                if (prepared.targetPlaylist.find('/') != std::string::npos) {
+                if (prepared.targetTitles.size() > 1) {
                     prepared.refusal = "The other stick has \"" + prepared.targetPlaylist + "\" in "
                                        + where.having.join(QStringLiteral(", ")).toStdString()
                                        + " only, inside a folder, so the tracks cannot be added to it in every "
@@ -520,7 +609,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         case PlaylistExportChoices::Existing::NewName: {
             const std::string &name = request.choices.newName;
-            if (name.empty() || name.find('/') != std::string::npos) {
+            // One title, at the top level.
+            if (name.empty() || holdsSeparator(name)) {
                 playlistAnswered = false;
                 break;
             }
@@ -529,6 +619,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 playlistAnswered = false;
                 break;
             }
+            prepared.targetTitles = {name};
             prepared.targetPlaylist = name;
             playlist = ImportPlaylist{name, true, std::nullopt, false};
             break;
@@ -715,8 +806,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         if (entry.verdict == domain::ImportVerdict::DoesNotFit) {
             prepared.fits = false;
         }
-        if (entry.verdict == domain::ImportVerdict::PossibleDuplicate && copyAnyway.count(file) == 0
-            && !entry.existingPath.empty()) {
+        // Asked about, B's file named or not: one whose file is gone can
+        // still be copied or left out, never dropped unasked.
+        if (entry.verdict == domain::ImportVerdict::PossibleDuplicate && copyAnyway.count(file) == 0) {
             alikeOnB.emplace(file, entry.existingPath);
             continue;
         }
@@ -743,8 +835,14 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         // What neither the walk nor a library knows of may be there all
         // the same: in a folder the walk could not read, or not audio.
         // The save would refuse the copy, and with it the whole batch.
-        if (std::error_code ec;
-            fs::symlink_status(longPathSafe(pathFromUtf8(onB)), ec).type() != fs::file_type::not_found) {
+        std::error_code ec;
+        const fs::file_type there = fs::symlink_status(longPathSafe(pathFromUtf8(onB)), ec).type();
+        if (ec && there != fs::file_type::not_found) {
+            notCopied[file] = "whether the other stick has a file at /" + place + " could not be checked (" + ec.message()
+                              + ")";
+            continue;
+        }
+        if (there != fs::file_type::not_found) {
             notCopied[file] = "the other stick has another file at /" + place;
             continue;
         }
@@ -771,6 +869,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         } else if (const auto why = notCopied.find(row.sourceFile); why != notCopied.end()) {
             row.status = Row::Status::LeftOut;
             row.reason = why->second;
+            // Nothing left to answer: an Unsure row's "copy" does not
+            // stay on as a choice the page would show.
+            row.answered = false;
+            row.choice.clear();
         } else if (const auto entry = planned.find(row.sourceFile); entry != planned.end()) {
             if (entry->second.verdict == domain::ImportVerdict::AlreadyOnStick) {
                 row.status = Row::Status::OnTarget;

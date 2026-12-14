@@ -144,7 +144,7 @@ TestCase {
                 ready: true, refusal: "", note: "",
                 toCopy: 3, onTarget: 2, unsure: 0, differing: 1, leftOut: 0,
                 bytesToCopy: 24 * 1000 * 1000, freeBytes: 3 * 1000 * 1000 * 1000, fits: true,
-                targetPlaylist: "Peak", playlistExists: true, existingChoice: "ask", newName: "",
+                playlistName: "Peak", targetPlaylist: "Peak", playlistExists: true, existingChoice: "ask", newName: "",
                 openQuestions: 2, staged: false,
                 rows: [
                     {sourceFile: "/a/Contents/one.mp3", title: "One", artist: "", status: "copy", reason: "",

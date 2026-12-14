@@ -57,7 +57,10 @@ struct PlaylistExportRequest
     QString sourceEnginePath;
     QString targetRekordboxPath;
     QString targetEnginePath;
-    // The playlist on A, by its full path ("Folder/List").
+    // The playlist on A, by the name Browse lists it under (the one its
+    // menu was opened on). Only looked up whole in A's libraries, never
+    // cut at a "/": preparing finds the one node of that name and goes on
+    // by its titles (PreparedPlaylistExport::playlistTitles).
     std::string playlist;
     // The day of the export, "YYYY-MM-DD".
     std::string date;
@@ -137,8 +140,13 @@ struct PreparedPlaylistExport
     std::uint64_t freeBytes = 0;
     // The tracks to copy fit on B, with the room its libraries need.
     bool fits = true;
-    // The playlist the tracks go into on B: A's full path when B has a
-    // playlist there, else A's playlist's own name at the top level.
+    // The playlist on A, by its titles from the top level down (a
+    // stopgap for #324's playlist path type, as PlaylistInfo::titles).
+    std::vector<std::string> playlistTitles;
+    // The playlist the tracks go into on B, by its titles: A's when B has
+    // a playlist there, else A's playlist's own title at the top level,
+    // or the new name asked for. targetPlaylist spells them, for the page.
+    std::vector<std::string> targetTitles;
     std::string targetPlaylist;
     // B has a playlist by that name: a question, unless answered.
     bool playlistExists = false;
@@ -178,9 +186,11 @@ std::string placeUnder(const std::string &file, const std::string &root);
 // slash or not.
 std::string underRoot(const std::string &root, const std::string &place);
 
-// The warning when A's libraries hold other tracks in the playlist: each
-// library present with the files it has in it, and the library the
-// export follows. Empty when they all hold the same tracks.
+// The warning when A's libraries hold other entries in the playlist:
+// each library present with the files it has in it in the playlist's
+// order (a repeat listed again), and the library the export follows.
+// Empty when they all list the same files in the same order; the
+// warning says when only the order differs.
 std::string libraryDisagreement(const std::vector<std::pair<std::string, std::vector<std::string>>> &filesBy,
                                 const std::string &followed);
 

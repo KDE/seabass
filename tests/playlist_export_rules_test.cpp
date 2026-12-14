@@ -67,8 +67,17 @@ void disagreement()
     const std::vector<std::string> four{"/s/Contents/1.mp3", "/s/Contents/2.mp3", "/s/Contents/3.mp3",
                                         "/s/Contents/4.mp3"};
     const std::vector<std::string> shuffled{four[2], four[0], four[3], four[1]};
-    require(libraryDisagreement({{"rekordbox", four}, {"onelibrary", shuffled}}, "rekordbox").empty(),
-            "the same tracks in another order: no warning");
+    const std::string reordered = libraryDisagreement({{"rekordbox", four}, {"onelibrary", shuffled}}, "rekordbox");
+    require(reordered == "This stick's libraries hold the playlist's tracks in another order (rekordbox 4, OneLibrary 4). "
+                         "The export follows rekordbox.",
+            "the same tracks in another order: warned as an order: " + reordered);
+    require(libraryDisagreement({{"rekordbox", four}, {"onelibrary", four}}, "rekordbox").empty(),
+            "the same tracks in the same order: no warning");
+    std::vector<std::string> repeated = four;
+    repeated.push_back(four[0]);
+    const std::string twice = libraryDisagreement({{"rekordbox", four}, {"onelibrary", repeated}}, "rekordbox");
+    require(twice.find("hold other tracks") != std::string::npos && twice.find("OneLibrary 5") != std::string::npos,
+            "a track listed twice in one library is another entry, not the same tracks: " + twice);
     require(libraryDisagreement({{"rekordbox", four}}, "rekordbox").empty(), "one library: no warning");
 
     std::vector<std::string> five = four;
@@ -141,6 +150,30 @@ void alikeBecomesAQuestion()
     std::cout << "a song alike on B: the copy becomes a question OK\n";
 }
 
+void alikeWithoutAFile()
+{
+    // B lists a song alike whose file is gone: no candidate to choose, but
+    // still a question (copy or leave out), never a row dropped silently.
+    PlaylistExportChoices choices;
+    PlaylistExportRow row;
+    row.sourceFile = "/a/Contents/x.mp3";
+    require(askAboutAlike(row, "", choices), "B's song alike without a file: the question is open");
+    require(row.status == PlaylistExportRow::Status::Unsure && !row.answered && row.candidates.empty(),
+            "the row is Unsure, unanswered, with no candidate");
+    require(row.reason.find("file is not there") != std::string::npos, "the reason says B's file is gone");
+
+    choices.unsure["/a/Contents/x.mp3"] = "";
+    row = PlaylistExportRow{};
+    row.sourceFile = "/a/Contents/x.mp3";
+    require(!askAboutAlike(row, "", choices) && row.answered && row.choice.empty(), "left out: answered");
+
+    // "copy" never reaches this question: the copy asked for is imported
+    // without the import's look at B's songs.
+    const std::string copy = "copy";
+    require(importAnyway(0.0, &copy), "copy asked for: copied without asking again");
+    std::cout << "a song alike on B without its file: asked, not dropped OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -149,5 +182,6 @@ int main()
     disagreement();
     copyWithoutAsking();
     alikeBecomesAQuestion();
+    alikeWithoutAFile();
     return 0;
 }
