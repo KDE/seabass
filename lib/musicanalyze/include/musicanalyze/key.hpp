@@ -56,7 +56,7 @@ struct KeyAnalysis
     std::string error;
 };
 
-/// \brief The musical key of a track, a first version.
+/// \brief The musical key of a track.
 /// \param samples Mono audio, full scale 1.0; read once and not kept. No
 /// samples is an error.
 /// \param sampleRateHz The rate of `samples`, in Hz; under
@@ -66,22 +66,37 @@ struct KeyAnalysis
 /// fill one frame, or with no pitch in it, is no error: `key` is empty.
 /// \since 0.1
 /// \details
-/// What it listens to: the track at about 11 kHz, a second and a half at a
-/// time, a third of a second apart. In each such frame the peaks of the
-/// spectrum between C2 and C7 are found, each put at its true frequency
-/// (a parabola through the peak and its neighbors) and gathered into
-/// thirds of a semitone. Every frame counts the same, loud or quiet. Over
-/// the track that gives how much of each third of a semitone there is in
-/// each of five octaves; the third that the track's tuning sits on is
-/// taken as the center of the notes.
+/// What it listens to: the track at about 11 kHz, with the drums taken
+/// out first. Below 2.4 kHz, in short frames (1024 samples, 256 apart),
+/// what holds still in time (a median over 17 frames) is told from what
+/// holds still across frequency (a median over 17 bins); each bin keeps
+/// the held share of itself, and the audio is put back together from
+/// that. This harmonic part is then read a second and a half at a time, a
+/// third of a second apart. In each such frame the peaks of the spectrum
+/// between C2 and C7 are found, each put at its true frequency (a parabola
+/// through the peak and its neighbors) and gathered into fifteenths of a
+/// semitone. Every frame counts the same, loud or quiet. Over the track
+/// that gives how much of each fifteenth there is in each of five octaves.
+/// The track's tuning is where in the semitone that weight sits, on
+/// average around the circle of fifteen; each note takes the five
+/// fifteenths at its tuned center whole and the five on either side by
+/// half.
 ///
 /// How it decides: for each of the 24 keys the picture is turned so that
 /// the key's tonic comes first, and scored with one weight per octave and
 /// note for major and one set for minor. The weights are learned: fitted
 /// to rekordbox's keys on the tuning halves of four private collections
-/// (1,300 tracks). On the other halves, which the fit never saw, it has
-/// rekordbox's key on 68 percent of 1,245 tracks, where Mixxx's detector
-/// has it on 54 and Engine DJ on 64 to 69 percent of the same tracks.
+/// (1,300 tracks), for the first version of the key (KeyRevision 1),
+/// which read the whole audio in thirds of a semitone. On the other
+/// halves, which the fit never saw, that version had rekordbox's key on
+/// 68 percent of 1,245 tracks, where Mixxx's detector has it on 54 and
+/// Engine DJ on 64 to 69 percent of the same tracks. This version keeps
+/// those weights. Against keys set by people, on the held-back halves of
+/// two public sets of electronic music (the GiantSteps key set, 302
+/// clips, and the sure keys of the GiantSteps MTG key set, 575 clips), it
+/// has the key on 65.2 and 64.7 percent, where the first version had it
+/// on 63.9 and 57.2, rekordbox 7 on 60.6 and 59.0 and Engine DJ on 60.3
+/// and 53.4 percent of the same clips.
 ///
 /// `samples` are mono, full scale 1.0, read once and not kept. The
 /// weights were fitted at 11025 Hz, which is what 44.1 kHz comes down to
@@ -94,8 +109,9 @@ KeyAnalysis keyFromSamples(std::span<const float> samples, int sampleRateHz);
 ///
 /// feed() the pieces in order, of any length, then finish(). The key is the
 /// one keyFromSamples() reads from the pieces joined (which is this, fed
-/// once), and what is held meanwhile is a second and a half of audio and
-/// the sums.
+/// once), and what is held meanwhile is bounded, whatever the length:
+/// some 1.2 MB, 1.3 MB at 8 kHz (a second and a half of audio, the drum
+/// separation's last 18 short frames, and the sums).
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are

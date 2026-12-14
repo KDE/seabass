@@ -24,7 +24,9 @@ Known limits:
 - It does not say which beat starts the bar (`beatInBar` is 0).
 - Whether a track is at a tempo or at its double is a choice more than a
   fact; a tempo range steers it, and in doubt the double is taken.
-- The key is a first version.
+- The key is right on about two tracks in three: on keys set by people
+  for two public sets of electronic music, 65 percent exact (see the
+  details of `keyFromSamples()` in `key.hpp`).
 - A result comes when the track has ended: this is analysis of a file,
   not beat tracking while music plays.
 
@@ -87,7 +89,7 @@ about 2 s on one core.
 ## What it costs
 
 Measured on one core of a desktop machine of 2024, optimized build: a
-track of four minutes takes about 0.65 s for the grid, 0.25 s for the
+track of four minutes takes about 0.65 s for the grid, 0.45 s for the
 key and 0.1 s for the waveform.
 
 Memory, fed in pieces (the peak of a process that does nothing else, at

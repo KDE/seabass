@@ -55,7 +55,9 @@ inline constexpr int GridRevision = 7;
 /// Key 2: the pitch picture is read from the harmonic part of the audio
 /// (Separator in key.cpp), and the tuning is a circular mean over
 /// fifteenths of a semitone (pictureOf() in key.cpp): another key on
-/// some tracks, another margin on most.
+/// some tracks, another margin on most. Exact on 65.2 percent of the
+/// held-back GiantSteps clips (302) and 64.7 of the held-back GiantSteps
+/// MTG clips with sure keys (575), against 63.9 and 57.2 with Key 1.
 inline constexpr int KeyRevision = 2;
 /// The waveform part's revision, under the same rule as GridRevision.
 inline constexpr int WaveformRevision = 1;
