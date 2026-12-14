@@ -419,7 +419,10 @@ int main()
             };
             ExtractWatch watch;
             BackupArtworkLookup lookup({root / "A.zip"});
-            assert(lookup.findForTrack("Contents/a.mp3").empty() == (watch.pieces == 0));
+            // Its own statement: the two sides of == may be evaluated in
+            // either order, and MSVC reads the count before the search.
+            const bool found = !lookup.findForTrack("Contents/a.mp3").empty();
+            assert(found == (watch.pieces > 0));
             problem = lookup.notSearched().empty() ? std::string() : lookup.notSearched().at("A.zip");
             spaceMeterForTesting() = {};
             return watch.pieces;
