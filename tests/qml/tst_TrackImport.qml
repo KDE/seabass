@@ -51,6 +51,13 @@ TestCase {
             property real progressFraction: 0
             property bool progressPlanned: false
             function cancel() { calls.push(["cancel"]); }
+            // An import's Save copying in the background.
+            property bool savesInBackground: false
+            property bool copying: false
+            property string copyText: ""
+            property int copyTrackCount: 0
+            property string copyRefusal: ""
+            function cancelCopy() { calls.push(["cancelCopy"]); }
             function releaseLanded() {
                 calls.push(["releaseLanded"]);
                 if ((stagedImport.landed ?? []).length > 0) {
@@ -386,6 +393,71 @@ TestCase {
     // While an offer is prepared a strip under the playlists says how
     // far it is; it opens to the steps and the file in hand, and Cancel
     // there stops the preparing. Idle, it takes no room.
+    // An import's Save copies in the background: no modal dialog, the
+    // copy in the import panel, with its Cancel, and a moment of "Imported
+    // 12 tracks" once it landed whole.
+    function test_theBackgroundCopyShowsInThePanel() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        compare(strip.visible, false);
+        fake.savesInBackground = true;
+        compare(findChild(page, "editHost").savesInBackground, true, "the page's Save copies in the background");
+        fake.copyTrackCount = 12;
+        fake.stagedCount = 12;
+        fake.copyText = "Copying track 3 of 12 to USB Stick TESTSTICK";
+        fake.copying = true;
+        tryCompare(strip, "visible", true);
+        compare(findChild(strip, "passiveProgressSummary").text, "Copying track 3 of 12 to USB Stick TESTSTICK");
+        compare(strip.steps.length, 0, "no preparing steps for the copy");
+        if (!strip.expanded) {
+            mouseClick(strip, 20, 8);
+        }
+        const cancel = findChild(strip, "passiveProgressCancel");
+        tryCompare(cancel, "visible", true);
+        mouseClick(cancel);
+        compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["cancelCopy"]]),
+                "Cancel stops the copy, not the preparing");
+        fake.copying = false;
+        page.showSaved({passive: true, written: 13, total: 13, unit: "changes", verb: "written",
+                        cancelled: false, error: ""});
+        compare(strip.visible, true, "the end shows for a moment");
+        compare(findChild(strip, "passiveProgressSummary").text, "Imported 12 tracks");
+        compare(findChild(strip, "passiveProgressCancel").visible, false, "nothing to cancel once it is done");
+        compare(findChild(page, "savedToast").visible, false, "said in the panel, not over the list");
+        findChild(page, "copyDoneTimer").interval = 10;
+        findChild(page, "copyDoneTimer").restart();
+        tryCompare(strip, "visible", false);
+    }
+
+    // While the tracks are copied the session takes no edit: the items that
+    // would stage one are greyed out, and each edit menu says why.
+    function test_editItemsAreGreyedOutWhileCopying() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const names = ["renamePlaylistItem", "deletePlaylistItem", "removeFromPlaylistItem",
+                       "keepPositionItem", "addToLastPlaylistItem", "dontImportItem"];
+        for (const name of names) {
+            compare(findChild(page, name).enabled, true, name + " before");
+        }
+        const refusal = "Not changed: Seabass is copying tracks to USB Stick TESTSTICK and writes one change at a time. "
+            + "Try again when the copy is done, or cancel the copy.";
+        fake.copyRefusal = refusal;
+        fake.copying = true;
+        for (const name of names) {
+            compare(findChild(page, name).enabled, false, name + " while copying");
+        }
+        const menu = findChild(page, "playlistMenu");
+        const note = findChild(menu, "copyingNote");
+        verify(note !== null, "the menu says why");
+        compare(note.contentItem.text, refusal);
+        fake.copying = false;
+        fake.copyRefusal = "";
+        for (const name of names) {
+            compare(findChild(page, name).enabled, true, name + " after");
+        }
+    }
+
     function test_theProgressStripShowsThePreparing() {
         const page = makePage(true);
         const fake = page.trackImportController;

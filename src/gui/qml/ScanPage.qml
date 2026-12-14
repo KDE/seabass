@@ -365,6 +365,46 @@ Page {
     // Switched off, it stages nothing new; what waits stays staged.
     property var originalAnalysisController: OriginalAnalysisController {}
     property var trackImportController: TrackImportController {}
+    // An import's (or Analyse again's) Save copying in the background
+    // (saveInBackground): the page stays usable, its progress is in the
+    // import panel, and the edits wait. The session writes one change at a
+    // time, so every item that would stage one is greyed out meanwhile and
+    // says why (copyRefusal).
+    readonly property bool copyingToStick: root.trackImportController.copying === true
+    readonly property string copyRefusal: root.trackImportController.copyRefusal ?? ""
+    // What the panel says for a moment once such a save landed whole:
+    // "Imported 12 tracks". A save that did not shows its summary instead.
+    property string copyDoneText: ""
+    property int copiedTracks: 0
+    property bool copiedAnalyses: false
+    onCopyingToStickChanged: {
+        if (root.copyingToStick) {
+            root.copyDoneText = "";
+            root.copiedTracks = root.trackImportController.copyTrackCount ?? 0;
+            root.copiedAnalyses = !((root.trackImportController.stagedCount ?? 0) > 0);
+        }
+    }
+    Timer {
+        id: copyDoneTimer
+        objectName: "copyDoneTimer"
+        interval: 4000
+        onTriggered: root.copyDoneText = ""
+    }
+    // The items greyed out while tracks are copied: one line at the top of
+    // each edit menu says why (a disabled item takes no hover, so a
+    // tooltip on it would never show).
+    component CopyingNote: MenuItem {
+        objectName: "copyingNote"
+        visible: root.copyingToStick
+        enabled: false
+        height: visible ? implicitHeight : 0
+        contentItem: Label {
+            text: root.copyRefusal
+            wrapMode: Text.WordWrap
+            color: Theme.textMuted
+        }
+        implicitWidth: Theme.scaled(320)
+    }
     // The switch, for whichever controller the page has: one that is not
     // told stages nothing.
     Binding {
@@ -1402,6 +1442,7 @@ Page {
         // Each of the items up to the separator is enabled only while it
         // is shown: the keys of a menu pass over a disabled item, not over
         // one that is merely hidden, and Return would trigger it.
+        CopyingNote {}
         MenuItem {
             id: openPopupItem
             objectName: "openPlaylistPopupItem"
@@ -1420,7 +1461,7 @@ Page {
             id: importTracksItem
             objectName: "importTracksItem"
             visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: qsTr("Import tracks...")
             onTriggered: {
@@ -1432,7 +1473,7 @@ Page {
             id: importFolderItem
             objectName: "importFolderItem"
             visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: qsTr("Import a folder...")
             onTriggered: {
@@ -1458,7 +1499,7 @@ Page {
             id: takeBackImportItem
             objectName: "takeBackImportItem"
             visible: playlistMenu.importing > 0
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: playlistMenu.importing === 1 ? qsTr("Don't import the 1 track")
                 : qsTr("Don't import the %n tracks", "", playlistMenu.importing)
@@ -1469,7 +1510,7 @@ Page {
             objectName: "playlistAnalyseAgainItem"
             visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
             height: visible ? implicitHeight : 0
-            enabled: visible && root.trackImportController.busy !== true
+            enabled: visible && root.trackImportController.busy !== true && !root.copyingToStick
             text: qsTr("Analyse again")
             onTriggered: root.trackImportController.analyseAgain(root.rekordboxPath, root.enginePath, playlistMenu.playlist)
         }
@@ -1477,7 +1518,7 @@ Page {
             id: takeBackReanalysisItem
             objectName: "takeBackReanalysisItem"
             visible: playlistMenu.reanalysing > 0
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: playlistMenu.reanalysing === 1 ? qsTr("Don't analyse the 1 track again")
                 : qsTr("Don't analyse the %n tracks again", "", playlistMenu.reanalysing)
@@ -1507,6 +1548,7 @@ Page {
         }
         MenuItem {
             objectName: "renamePlaylistItem"
+            enabled: !root.copyingToStick
             text: qsTr("Rename playlist...")
             onTriggered: {
                 renamePlaylistDialog.playlist = playlistMenu.playlist;
@@ -1515,6 +1557,7 @@ Page {
         }
         MenuItem {
             objectName: "keepPlaylistNameItem"
+            enabled: !root.copyingToStick
             visible: playlistMenu.oldName.length > 0
             height: visible ? implicitHeight : 0
             text: qsTr("Keep the name \"%1\"").arg(playlistMenu.oldName)
@@ -1525,6 +1568,7 @@ Page {
         // (with its tracks, when it was to take those along).
         MenuItem {
             objectName: "deletePlaylistItem"
+            enabled: !root.copyingToStick
             text: playlistMenu.isNew ? qsTr("Don't create this playlist")
                 : playlistMenu.staged ? (playlistMenu.tracksStaged ? qsTr("Keep this playlist and its tracks")
                                                                    : qsTr("Keep this playlist"))
@@ -1544,6 +1588,7 @@ Page {
         // first (deleteWithTracksDialog).
         MenuItem {
             objectName: "deletePlaylistWithTracksItem"
+            enabled: !root.copyingToStick
             visible: !playlistMenu.isNew && !playlistMenu.staged
                 && ("planDeleteWithTracks" in root.playlistEditController)
             height: visible ? implicitHeight : 0
@@ -2054,6 +2099,7 @@ Page {
             }
             return -1;
         }
+        CopyingNote {}
         MenuItem {
             objectName: "mergeTrackItem"
             enabled: root.format !== "onelibrary" && !trackMenu.streaming && !trackMenu.pendingImport
@@ -2093,6 +2139,7 @@ Page {
         MenuItem {
             id: dontImportItem
             objectName: "dontImportItem"
+            enabled: !root.copyingToStick
             // Not for a row the last save wrote, shown until the stick is
             // read again: nothing of it waits any more.
             visible: trackMenu.importChangeId.length > 0
@@ -2103,6 +2150,7 @@ Page {
         }
         MenuItem {
             objectName: "removeFromPlaylistItem"
+            enabled: !root.copyingToStick
             visible: trackMenu.canRemove
             height: visible ? implicitHeight : 0
             text: trackMenu.pendingAddition ? qsTr("Don't add to \"%1\"").arg(root.shownPlaylist)
@@ -2121,6 +2169,7 @@ Page {
         }
         MenuItem {
             objectName: "keepPositionItem"
+            enabled: !root.copyingToStick
             visible: trackMenu.pendingMove
             height: visible ? implicitHeight : 0
             text: qsTr("Keep at its place in \"%1\"").arg(root.shownPlaylist)
@@ -2132,6 +2181,7 @@ Page {
         }
         MenuItem {
             objectName: "addToLastPlaylistItem"
+            enabled: !root.copyingToStick
             visible: trackMenu.lastAdd.length > 0
             height: visible ? implicitHeight : 0
             text: trackMenu.addedTo(trackMenu.lastAdd) ? qsTr("Don't add to \"%1\"").arg(trackMenu.lastAdd)
@@ -2216,6 +2266,7 @@ Page {
             MenuItem {
                 property string playlist: ""
                 objectName: "addTo_" + playlist
+                enabled: !root.copyingToStick
                 text: playlist
                 checkable: true
                 checked: trackMenu.filePath.length > 0 && trackMenu.addedTo(playlist)
@@ -2423,10 +2474,11 @@ Page {
         // Read when it opens, and while open as the staging changes.
         readonly property int importing: root.trackImportController.pendingRevision >= 0
             ? root.trackImportController.trackCountChange(root.ownRecordingsPlaylist) : 0
+        CopyingNote {}
         MenuItem {
             objectName: "ownRecordingsDontCreateItem"
             visible: root.ownRecordingsMadeByDrag
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: qsTr("Don't create this playlist")
             onTriggered: root.playlistEditController.dropNewPlaylist(root.ownRecordingsPlaylist)
@@ -2434,7 +2486,7 @@ Page {
         MenuItem {
             objectName: "ownRecordingsDontImportItem"
             visible: ownRecordingsMenu.importing > 0
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: ownRecordingsMenu.importing === 1 ? qsTr("Don't import the 1 track")
                 : qsTr("Don't import the %n tracks", "", ownRecordingsMenu.importing)
@@ -2443,7 +2495,7 @@ Page {
         MenuItem {
             objectName: "ownRecordingsKeepItem"
             visible: root.ownRecordingsPendingDelete
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: root.ownRecordingsPendingTracksDelete ? qsTr("Keep this playlist and its tracks")
                                                         : qsTr("Keep this playlist")
@@ -2453,7 +2505,7 @@ Page {
         MenuItem {
             objectName: "ownRecordingsKeepNameItem"
             visible: root.ownRecordingsRename !== null
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: root.ownRecordingsRename !== null ? qsTr("Keep the name \"%1\"").arg(root.ownRecordingsRename.from) : ""
             onTriggered: root.playlistEditController.keepPlaylistName(root.ownRecordingsPlaylist)
@@ -2471,11 +2523,12 @@ Page {
         readonly property int reanalysing: root.trackImportController.pendingRevision >= 0
             && ("reanalysisCount" in root.trackImportController)
             ? root.trackImportController.reanalysisCount("") : 0
+        CopyingNote {}
         MenuItem {
             id: allTracksAnalyseAgainItem
             objectName: "allTracksAnalyseAgainItem"
             visible: root.trackImportEnabled
-            enabled: visible && root.trackImportController.busy !== true
+            enabled: visible && root.trackImportController.busy !== true && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: qsTr("Analyse again")
             onTriggered: allTracksAnalyseAgainDialog.open()
@@ -2484,7 +2537,7 @@ Page {
             id: allTracksTakeBackReanalysisItem
             objectName: "allTracksTakeBackReanalysisItem"
             visible: allTracksMenu.reanalysing > 0
-            enabled: visible
+            enabled: visible && !root.copyingToStick
             height: visible ? implicitHeight : 0
             text: allTracksMenu.reanalysing === 1 ? qsTr("Don't analyse the 1 track again")
                 : qsTr("Don't analyse the %n tracks again", "", allTracksMenu.reanalysing)
@@ -2862,6 +2915,9 @@ Page {
         // A save that landed whole is said over the list (savedToast
         // below), so it opens no summary; anything short of that still does.
         quietCleanSaves: true
+        // An import or new analyses alone copy in the background, shown in
+        // the import panel; anything staged with them keeps the dialog.
+        savesInBackground: root.trackImportController.savesInBackground === true
         anchors.fill: parent
         libraryId: typeof EditSessionRegistry !== "undefined"
             ? EditSessionRegistry.libraryIdForPath(root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath) : ""
@@ -2989,6 +3045,18 @@ Page {
         const whole = summary && !(summary.error && summary.error.length > 0)
             && !(summary.warning && summary.warning.length > 0) && summary.cancelled !== true
             && !(summary.skipped > 0) && summary.written !== undefined && summary.written === summary.total;
+        // A background copy ends in its panel. One that fell short has the
+        // summary dialog (EditSessionHost), and the panel just goes.
+        if (summary && summary.passive === true) {
+            if (whole) {
+                const n = root.copiedTracks;
+                root.copyDoneText = root.copiedAnalyses
+                    ? (n === 1 ? qsTr("Wrote the new analysis of 1 track") : qsTr("Wrote the new analyses of %1 tracks").arg(n))
+                    : (n === 1 ? qsTr("Imported 1 track") : qsTr("Imported %1 tracks").arg(n));
+                copyDoneTimer.restart();
+            }
+            return;
+        }
         if (!whole || !(summary.written > 0)) {
             return;
         }
@@ -4068,6 +4136,20 @@ Page {
                     }
                 }
                 opensOnStart: true
+                // The copy of a background save, then its end for a moment.
+                readonly property bool copying: root.copyingToStick
+                readonly property bool copyDone: !copying && root.copyDoneText.length > 0
+                readonly property var writeSession: editHost.session
+                // A pulled stick (#229) or a warning while copying is news:
+                // the panel opens to say it.
+                readonly property bool copyNeedsLook: copying && writeSession !== null
+                    && writeSession.stickPresent === false
+                onCopyNeedsLookChanged: {
+                    if (copyNeedsLook) {
+                        importProgress.open();
+                    }
+                }
+                cancellable: !copyDone
                 readonly property string step: root.trackImportController.progressStep ?? ""
                 // Analyse again reads the stick and analyses; it has no files
                 // to read in or plan to check. For a playlist, or for the
@@ -4080,13 +4162,17 @@ Page {
                 readonly property var stepKeys: reanalysis ? ["stick", "analysis"]
                                                            : ["stick", "files", "check", "analysis"]
                 readonly property int stepIndex: stepKeys.indexOf(step)
-                running: root.trackImportController.busy === true
+                running: root.trackImportController.busy === true || copying || copyDone
                 // One bar for the whole run (progressFraction); the steps'
                 // own counts are in the panel. Until the work is counted
                 // (the stick read, the folders walked) how far it is cannot
-                // be told: the busy look.
-                done: root.trackImportController.progressFraction ?? 0
-                total: root.trackImportController.progressPlanned === true ? 1 : 0
+                // be told: the busy look. A copy's bar is the save's own.
+                done: copyDone ? 1
+                    : copying ? (writeSession !== null ? writeSession.writeCurrent : 0)
+                    : root.trackImportController.progressFraction ?? 0
+                total: copyDone ? 1
+                    : copying ? (writeSession !== null ? writeSession.writeTotal : 0)
+                    : root.trackImportController.progressPlanned === true ? 1 : 0
                 // The keyboard back where it was when the run ends on it.
                 focusFallback: root
                 readonly property int stepDone: root.trackImportController.progressDone ?? 0
@@ -4110,11 +4196,15 @@ Page {
                     }
                 }
                 readonly property string lastFile: root.trackImportController.progressFile ?? ""
-                detail: step === "analysis" && lastFile.length > 0 ? qsTr("Last done: %1").arg(lastFile) : ""
-                activity: (root.trackImportController.progressFiles ?? []).map(
+                detail: copying || copyDone ? ""
+                    : step === "analysis" && lastFile.length > 0 ? qsTr("Last done: %1").arg(lastFile) : ""
+                activity: copying || copyDone ? [] : (root.trackImportController.progressFiles ?? []).map(
                     file => step === "analysis" ? qsTr("Analysing %1").arg(file) : qsTr("Reading %1").arg(file))
-                note: qsTr("Nothing is written until you save.")
-                summary: reanalysis
+                note: copying ? qsTr("Do not remove the stick until the copy is done. Edits wait until then.")
+                    : copyDone ? "" : qsTr("Nothing is written until you save.")
+                summary: copying ? root.trackImportController.copyText ?? ""
+                    : copyDone ? root.copyDoneText
+                    : reanalysis
                     ? (reanalysingTrack.length > 0 ? qsTr("Analysing \"%1\" again").arg(reanalysingTrack)
                     : reanalysing.length > 0
                         ? (step === "analysis" && stepTotal > 0
@@ -4132,7 +4222,7 @@ Page {
                         ? qsTr("Import: reading cover %1 of %2").arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
                     : step === "check" ? qsTr("Import: checking against the stick")
                     : qsTr("Import: reading the stick")
-                steps: (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
+                steps: copying || copyDone ? [] : (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
                         : [qsTr("Read the stick"), qsTr("Read the files"), qsTr("Check against the stick"),
                            qsTr("Analyse the tracks")]).map((label, index) => ({
                             label: label,
@@ -4144,7 +4234,13 @@ Page {
                                 : "",
                             state: index < importProgress.stepIndex ? "done" : index === importProgress.stepIndex ? "now" : "later"
                         }))
-                onCancelRequested: root.trackImportController.cancel()
+                onCancelRequested: {
+                    if (copying) {
+                        root.trackImportController.cancelCopy();
+                    } else {
+                        root.trackImportController.cancel();
+                    }
+                }
             }
             ColumnLayout {
                 anchors.top: parent.top

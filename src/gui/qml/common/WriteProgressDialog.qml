@@ -15,7 +15,10 @@ SeabassDialog {
     required property var session
 
     readonly property bool hasSession: dialog.session !== null && dialog.session !== undefined
+    // Not for a save in the background (saveInBackground): its page shows
+    // the progress, and the person carries on meanwhile.
     readonly property bool writing: dialog.hasSession && dialog.session.writing === true
+        && dialog.session.writingPassively !== true
 
     showBadge: false   // progress, not a severity
     closePolicy: Popup.NoAutoClose

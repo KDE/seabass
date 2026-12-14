@@ -26,6 +26,7 @@ TestCase {
             property string state: "idle"
             property bool dirty: false
             property bool writing: false
+            property bool writingPassively: false
             property int pendingCount: 0
             property var pendingDescriptions: []
             property int playlistsEdited: 0
@@ -41,6 +42,8 @@ TestCase {
             signal lockRefused(var holder)
             property bool interruptedSave: false
             function save() { calls.push("save"); }
+            function saveInBackground() { calls.push("saveInBackground"); }
+            signal writeRefused(string message)
             function discard() { calls.push("discard"); dirty = false; pendingCount = 0; state = "idle"; }
             function undoLastSave() { calls.push("undoLastSave"); }
             function cancelWrite() { calls.push("cancelWrite"); }
@@ -237,6 +240,66 @@ TestCase {
         const during = t.session.calls.length;
         keySequence(StandardKey.Save);
         compare(t.session.calls.length, during, "mid-write the key does nothing");
+    }
+
+    // An import alone (the page says savesInBackground) is saved in the
+    // background: Save and Ctrl+S call saveInBackground(), and the write
+    // opens no modal dialog, so the person carries on while the tracks are
+    // copied. The page shows the progress itself (ScanPage's panel).
+    function test_aBackgroundSaveOpensNoDialog() {
+        const t = makeHost();
+        t.host.savesInBackground = true;
+        t.session.dirty = true;
+        t.session.state = "editing";
+        t.session.pendingCount = 3;
+        findByObjectName(t.host, "saveButton").clicked();
+        compare(t.session.calls[t.session.calls.length - 1], "saveInBackground");
+        t.host.forceActiveFocus();
+        keySequence(StandardKey.Save);
+        compare(t.session.calls[t.session.calls.length - 1], "saveInBackground", "Ctrl+S too");
+        t.session.writingPassively = true;
+        t.session.writing = true;
+        t.session.state = "writing";
+        const dialog = findByObjectName(t.host, "writeProgressDialog");
+        wait(400);
+        compare(dialog.opened, false, "no modal dialog over the page while the tracks are copied");
+        t.session.writing = false;
+        t.session.writingPassively = false;
+        t.session.state = "idle";
+    }
+
+    // Anything else staged beside the import (the page's savesInBackground
+    // is false then) saves as ever: save(), and the modal dialog.
+    function test_aMixedSaveStaysModal() {
+        const t = makeHost();
+        t.host.savesInBackground = false;
+        t.session.dirty = true;
+        t.session.state = "editing";
+        t.session.pendingCount = 4;
+        findByObjectName(t.host, "saveButton").clicked();
+        compare(t.session.calls[t.session.calls.length - 1], "save");
+        t.session.writing = true;
+        t.session.state = "writing";
+        const dialog = findByObjectName(t.host, "writeProgressDialog");
+        tryCompare(dialog, "opened", true);
+        t.session.writing = false;
+        t.session.state = "idle";
+        tryCompare(dialog, "opened", false);
+    }
+
+    // An edit asked for while a save writes is refused by the session, and
+    // the refusal is said: what, why, and what to do.
+    function test_anEditRefusedWhileWritingIsSaid() {
+        const t = makeHost();
+        const text = "Not changed: Seabass is copying tracks to USB Stick A3 and writes one change at a time. "
+            + "Try again when the copy is done, or cancel the copy.";
+        t.session.writeRefused(text);
+        const dialog = findByObjectName(t.host, "writingRefusedDialog");
+        verify(dialog !== null, "a dialog says the refusal");
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, text);
+        dialog.close();
+        tryCompare(dialog, "opened", false);
     }
 
     // Only playlist edits staged: the button names playlists, one or

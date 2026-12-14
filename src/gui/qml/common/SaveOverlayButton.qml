@@ -24,6 +24,17 @@ Item {
     // computer and never touches a stick, and its tooltip was the one
     // string on the page still saying otherwise.
     property string destinationPhrase: "written to the stick"
+    // The page shows this save's progress itself, so it runs in the
+    // background (LibraryEditSession::saveInBackground) with no modal
+    // dialog over the page. See EditSessionHost.savesInBackground.
+    property bool savesInBackground: false
+    function save() {
+        if (root.savesInBackground) {
+            root.session.saveInBackground();
+        } else {
+            root.session.save();
+        }
+    }
 
     readonly property bool hasSession: root.session !== null && root.session !== undefined
     readonly property int pendingCount: root.hasSession ? root.session.pendingCount : 0
@@ -47,7 +58,7 @@ Item {
         sequences: [StandardKey.Save]
         enabled: root.visible && root.canSave
         context: Qt.WindowShortcut
-        onActivated: root.session.save()
+        onActivated: root.save()
     }
 
     Button {
@@ -60,7 +71,7 @@ Item {
         rightPadding: 28
         topPadding: 14
         bottomPadding: 14
-        onClicked: root.session.save()
+        onClicked: root.save()
 
         background: Rectangle {
             radius: height / 2

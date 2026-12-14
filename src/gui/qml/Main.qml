@@ -114,9 +114,17 @@ ApplicationWindow {
         }
         if (EditSessionRegistry.anyWriting) {
             close.accepted = false;
-            // Matching listening to a stick asks whether to stop; every
-            // other write keeps the window open without a word.
-            listenCloseGuard.askIfListening();
+            // Matching listening to a stick asks whether to stop. Tracks
+            // copied in the background (an import's Save, which leaves the
+            // window free) say why the window stays open: nothing else on
+            // screen does. Every other write has its modal dialog up.
+            if (!listenCloseGuard.askIfListening()) {
+                const copying = EditSessionRegistry.passiveWriteCloseText();
+                if (copying.length > 0) {
+                    copyCloseDialog.headline = copying;
+                    copyCloseDialog.open();
+                }
+            }
             return;
         }
         if (EditSessionRegistry.anyDirty) {
@@ -175,6 +183,17 @@ ApplicationWindow {
     ListenCloseGuard {
         id: listenCloseGuard
         onCloseRequested: window.close()
+    }
+
+    // Closing while an import's tracks are copied in the background.
+    MessageDialog {
+        id: copyCloseDialog
+        objectName: "copyCloseDialog"
+        severity: SeabassDialog.Warning
+        title: "Still copying"
+        headline: ""
+        showReject: false
+        acceptText: "Understood"
     }
 
     OperationSummaryDialog {

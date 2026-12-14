@@ -126,6 +126,13 @@ Item {
     // them (SaveSummary.wholeSaveText). landsQuietly(summary) says which it
     // is, for a page that shows its own toast only when the dialog stays shut.
     property bool quietCleanSaves: false
+    // The page's Save copies in the background: what is staged is only
+    // an import or new analyses, whose progress the page shows itself
+    // (ScanPage's import panel). Save and Ctrl+S then call
+    // saveInBackground(), and no modal dialog covers the page while the
+    // tracks are copied. Anything else staged with them, and the
+    // unsaved-changes dialog's Save, keep the modal one.
+    property bool savesInBackground: false
     // A count with its noun in English, singular or plural.
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
@@ -340,6 +347,7 @@ Item {
         objectName: "saveOverlay"
         session: host.session
         label: host.shownSaveLabel
+        savesInBackground: host.savesInBackground
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 24
@@ -517,9 +525,25 @@ Item {
         acceptObjectName: "understoodButton"
     }
 
+    // An edit asked for while a save writes: the session writes one
+    // change at a time and took nothing. Said, not dropped.
+    MessageDialog {
+        id: writingRefusedDialog
+        objectName: "writingRefusedDialog"
+        severity: SeabassDialog.Warning
+        title: "Not changed"
+        headline: ""
+        showReject: false
+        acceptText: "Understood"
+    }
+
     Connections {
         target: host.session
         ignoreUnknownSignals: true
+        function onWriteRefused(message) {
+            writingRefusedDialog.headline = message;
+            writingRefusedDialog.open();
+        }
         function onSaveFinished(summary) {
             // On quit the window shows its own summary (see Main.qml).
             if (host.registry && host.registry.quitAfterSave === true) {
