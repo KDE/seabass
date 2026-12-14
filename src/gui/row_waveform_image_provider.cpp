@@ -261,7 +261,8 @@ QString RowWaveformService::keyFor(const RowStripRequest &request)
     } else if (who.isEmpty() && request.format == QLatin1String("engine")) {
         // m.db's stamp moves with most writes (an Engine library has no
         // analysis files); one that keeps size inside a FAT tick is told by
-        // the noted write.
+        // the noted write: the durable replace notes it, and a save notes an
+        // m.db it wrote in place once it ends (SaveContext).
         const QString db = QDir(request.libraryPath).filePath(QStringLiteral("Database2/m.db"));
         // The database's own folder: a noted write of m.db drops these strips.
         folder = folderKey(db);

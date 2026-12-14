@@ -9,6 +9,9 @@
 // 1. twenty Add Cue changes on Engine: the save works on a scratch copy
 //    of m.db, and every cue is in the stick's own m.db afterwards;
 // 2. one Add Cue change: no scratch copy, and the cue is in m.db too.
+// Either way the save notes the stick's m.db as written (the row
+// waveform cache drops its strips by it); in case 2 only the save's own
+// note at its end tells it, as nothing replaced the file whole.
 // What says whether a copy was used is a change of the test's own at the
 // head of the save, which asks the write session as the first change
 // writing Engine (hint 0, as a cue change asks).
@@ -19,12 +22,14 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "domain/track.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "engine_change_fixture.hpp"
 
@@ -101,7 +106,10 @@ void run(const fs::path &fixture, const std::string &name, int cues, bool scratc
         assert(!cueLanded(stick, row[0]) && "the fixture's track has no such cue yet");
         changes.push_back(addCue(stick, row[0]));
     }
+    infrastructure::AnalysisFileWriteReader writes;
+    writes.take();
     const SaveLoopResult saved = testing::saveChanges(changes, QString(), stick.enginePath());
+    const infrastructure::AnalysisFileWriteReader::Writes noted = writes.take();
     if (!saved.error.isEmpty()) {
         std::cerr << name << ": " << saved.error.toStdString() << "\n";
     }
@@ -113,6 +121,13 @@ void run(const fs::path &fixture, const std::string &name, int cues, bool scratc
     for (const auto &row : rows) {
         assert(cueLanded(stick, row[0]) && "the cue is in the stick's own m.db");
     }
+    bool dbNoted = false;
+    for (const std::string &path : noted.paths) {
+        std::error_code ec;
+        dbNoted = dbNoted || fs::equivalent(pathFromUtf8(path), pathFromUtf8(stick.db), ec);
+    }
+    assert(!noted.everything);
+    assert(dbNoted && "the save noted the stick's m.db as written");
 }
 
 }  // namespace

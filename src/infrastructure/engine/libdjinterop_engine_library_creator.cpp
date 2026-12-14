@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
@@ -946,6 +947,9 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
     }
     for (const fs::path &relative : databases) {
         fs::copy_file(scratch / relative, destination / relative);
+        if (const std::string copied = pathToUtf8(destination / relative); isEngineDbPath(copied)) {
+            noteAnalysisFileWritten(copied);
+        }
     }
 }
 

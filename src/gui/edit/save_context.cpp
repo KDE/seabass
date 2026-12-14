@@ -53,6 +53,13 @@ SaveContext::SaveContext(application::CancellationToken cancel, application::Pro
 // only once its commit hook has had its chance.
 SaveContext::~SaveContext() = default;
 
+SaveContext::EngineDbNotes::~EngineDbNotes()
+{
+    for (const std::string &path : paths) {
+        infrastructure::noteAnalysisFileWritten(path);
+    }
+}
+
 void SaveContext::status(const QString &text)
 {
     if (m_status) {
@@ -664,6 +671,9 @@ void SaveContext::beginChange(const std::vector<BackupTarget> &declared)
 
 void SaveContext::protectForThisChange(const std::string &file)
 {
+    if (infrastructure::isEngineDbPath(file)) {
+        m_engineDbNotes.paths.insert(file);
+    }
     if (!m_inChange || file.empty()) {
         return;
     }

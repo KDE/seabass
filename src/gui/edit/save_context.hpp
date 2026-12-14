@@ -494,6 +494,14 @@ private:
     std::map<std::string, std::string> m_backedUp;  // normalizedPathKey(file) -> backup id
     std::map<std::string, std::string> m_recordByLabel;  // label -> this save's record for it
     std::vector<UndoableBackup> m_backups;
+    // Engine databases this save may write in place. Noted when the save
+    // is gone (declared first, so after every writer closed and any roll
+    // back), whether it succeeded or not.
+    struct EngineDbNotes {
+        std::set<std::string> paths;
+        ~EngineDbNotes();
+    };
+    EngineDbNotes m_engineDbNotes;
     // Declared before m_shared so it is destroyed after it: writers close
     // before the sessions whose scratch copies they may hold open.
     std::map<std::string, std::shared_ptr<void>> m_wholeSaveShared;
