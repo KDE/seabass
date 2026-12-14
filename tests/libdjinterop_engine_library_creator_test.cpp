@@ -1075,6 +1075,11 @@ int main()
             seabass::application::CancellationToken::none(), std::nullopt, {},
             [&](const std::string &scratch, const auto &) {
                 {
+                    // Copied whole before filler.bin is begun.
+                    std::ofstream earlier(seabass::pathFromUtf8(scratch) / "earlier.bin", std::ios::binary);
+                    earlier << "copied before the write that fails";
+                }
+                {
                     std::ofstream filler(seabass::pathFromUtf8(scratch) / "filler.bin", std::ios::binary);
                     const std::string mebibyte(1 << 20, 'x');
                     for (int i = 0; i < 5; ++i) {
@@ -1093,6 +1098,9 @@ int main()
         assert(said.find("plug it in again") != std::string::npos && said.find("try again") != std::string::npos
                && "and what to do next");
         assert(!fs::exists(fs::symlink_status(target / "filler.bin")) && "the partial file is removed");
+        assert(!fs::exists(fs::symlink_status(target / "earlier.bin"))
+               && "and so is the file copied whole before it: nothing is in the way of a retry");
+        assert(said.find("earlier.bin") == std::string::npos && said.c_str());
         assert(!fs::exists(target / "Database2" / "m.db") && "no database names a file that is not there");
         std::cout << "case (a failed write onto the stick keeps its reason and leaves no partial file) OK\n";
     }
