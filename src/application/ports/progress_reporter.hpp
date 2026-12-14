@@ -28,6 +28,11 @@ public:
     // count. PhasedProgress (phased_progress.hpp) sends one per phase it
     // folds; a reporter that shows one bar per start() can ignore it.
     virtual void phase(const std::string &) {}
+    // How fast the stretch under way writes to its device, in bytes a
+    // second: what the device has taken, measured after a flush of it
+    // returned, never what only reached the page cache. Sent only by a
+    // stretch that counts bytes, and only where such a flush exists.
+    virtual void throughput(double) {}
 
     // Prints a warning without corrupting an in-progress bar (safe to call
     // between start() and finish()). Adapters must route warnings through

@@ -41,6 +41,7 @@ public:
     void finish() override { emit finishedScanning(); }
     void phase(const std::string &label) override { emit phaseChanged(QString::fromStdString(label)); }
     void warn(const std::string &message) override { emit warningRaised(QString::fromStdString(message)); }
+    void throughput(double bytesPerSecond) override { emit throughputMeasured(bytesPerSecond); }
 
 signals:
     void started(const QString &label, int total);
@@ -50,6 +51,9 @@ signals:
     // changes, the count and total do not.
     void phaseChanged(const QString &label);
     void warningRaised(const QString &message);
+    // Bytes a second the stretch under way wrote to its device, measured
+    // after a flush (ProgressReporter::throughput()).
+    void throughputMeasured(double bytesPerSecond);
 };
 
 }  // namespace seabass::gui

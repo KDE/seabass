@@ -155,20 +155,21 @@ Page {
                     anchors.fill: parent
                     spacing: 4
                     Label {
+                        objectName: "includedText"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: "Title, artist, BPM, key, duration, bitrate, rating, comment, hot cues, memory "
-                            + "cue, and a simple approximate beatgrid computed from BPM and duration (assumes "
-                            + "the track starts exactly on a beat, not always true, but a reasonable "
-                            + "stand-in absent a real per-beat grid)."
+                        text: "Title, artist, BPM, key, duration, bitrate, rating, comment, cover art, hot "
+                            + "cues and loops, and your playlists and folders in their order. The first "
+                            + "memory cue of a track becomes its cue point."
                     }
                     Label {
+                        objectName: "includedNote"
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
-                        text: "Not included yet: cover art, a real per-beat grid, waveform data, and "
-                            + "playlists. Tracks with no resolved local file (including streaming tracks) "
-                            + "are skipped."
+                        text: "The player analyses every track that comes without rekordbox's beat grid and "
+                            + "waveform the first time it loads it. Tracks with no audio file, such as "
+                            + "streaming tracks, are left out."
                     }
                 }
             }
@@ -253,6 +254,17 @@ Page {
         label: (controller.currentPhase.length > 0 ? controller.currentPhase + "..." : "Working...")
             + (controller.currentPhase === "Copying to stick" ? " Do not remove your USB stick." : "")
         cancellable: controller.cancellable
+        note: root.speedNote(controller.currentPhase, controller.writeSpeed)
         onCancelRequested: controller.cancelWrite()
+    }
+
+    // The copy to the stick's speed, once the stick has taken some of it
+    // (the controller's writeSpeed is measured after a flush); nothing in
+    // any other phase or where it could not be measured.
+    function speedNote(phase, bytesPerSecond) {
+        if (phase !== "Copying to stick" || !(bytesPerSecond > 0)) {
+            return "";
+        }
+        return "Writing to the stick at " + (bytesPerSecond / (1024 * 1024)).toFixed(1) + " MiB/s";
     }
 }

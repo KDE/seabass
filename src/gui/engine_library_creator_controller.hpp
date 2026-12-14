@@ -44,6 +44,10 @@ class EngineLibraryCreatorController : public QObject
     // a hang (see EngineLibraryCreator::create()'s own progress-reporter
     // parameter for why the write side in particular needs this).
     Q_PROPERTY(QString currentPhase READ currentPhase NOTIFY currentPhaseChanged)
+    // Bytes a second the copy to the stick has written, measured after a
+    // flush of the stick; 0 in every other phase and before the first
+    // flush, and always 0 where the stick cannot be flushed.
+    Q_PROPERTY(double writeSpeed READ writeSpeed NOTIFY writeSpeedChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
 
@@ -57,6 +61,7 @@ public:
     int scanCurrent() const { return m_scanCurrent; }
     int scanTotal() const { return m_scanTotal; }
     QString currentPhase() const { return m_currentPhase; }
+    double writeSpeed() const { return m_writeSpeed; }
     QString errorMessage() const { return m_errorMessage; }
     QString statusMessage() const { return m_statusMessage; }
 
@@ -83,6 +88,7 @@ signals:
     void lockRefused(const QVariantMap &holder);
     void scanProgressChanged();
     void currentPhaseChanged();
+    void writeSpeedChanged();
     void errorMessageChanged();
     void statusMessageChanged();
 
@@ -91,6 +97,7 @@ private:
     void setBusy(bool busy);
     void setScanProgress(int current, int total);
     void setCurrentPhase(const QString &phase);
+    void setWriteSpeed(double bytesPerSecond);
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
     std::shared_ptr<QtProgressReporter> makeReporter();
@@ -114,6 +121,7 @@ private:
     // rather than each restarting from 0 -- see makeReporter()'s own
     // comment. Reset to 0 at the start of create(), not per phase.
     QString m_currentPhase;
+    double m_writeSpeed = 0.0;
     QString m_errorMessage;
     QString m_statusMessage;
 };

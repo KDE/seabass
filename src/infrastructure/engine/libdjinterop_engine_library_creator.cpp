@@ -930,27 +930,87 @@ double resolveSampleRate(const std::string &filePath, const std::optional<domain
 // that names it. A copy that fails part way then leaves, at worst, files
 // no database names yet, never a row flagged analysed whose overview file
 // is missing.
-void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destination)
+//
+// Reported as "Copying to stick" in bytes, ticked as they are written. The
+// target is flushed every CopyFlushWindow bytes and once at the end, so the
+// bar runs at most one window ahead of what the stick holds, it reaches
+// its count only once all of it is there, and the speed it sends is of
+// bytes the stick took, not of bytes the page cache took in a moment.
+// Where no flush is offered (Windows) no speed is sent.
+constexpr std::uintmax_t CopyFlushWindow = std::uintmax_t{16} << 20;
+constexpr std::size_t CopyChunk = std::size_t{1} << 20;
+
+void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destination,
+                             application::ProgressReporter &reporter)
 {
+    std::vector<fs::path> files;
     std::vector<fs::path> databases;
+    std::uintmax_t total = 0;
     fs::create_directories(destination);
     for (auto it = fs::recursive_directory_iterator(scratch); it != fs::recursive_directory_iterator(); ++it) {
         const fs::path relative = fs::relative(it->path(), scratch);
         if (it->is_directory()) {
             fs::create_directories(destination / relative);
-        } else if (it->path().extension() == ".db" || it->path().extension() == ".db-journal"
-                   || it->path().extension() == ".db-wal") {
-            databases.push_back(relative);
-        } else {
-            fs::copy_file(it->path(), destination / relative);
+            continue;
+        }
+        const fs::path extension = it->path().extension();
+        (extension == ".db" || extension == ".db-journal" || extension == ".db-wal" ? databases : files)
+            .push_back(relative);
+        total += it->file_size();
+    }
+    files.insert(files.end(), databases.begin(), databases.end());
+
+    reporter.start("Copying to stick", total);
+    const auto began = std::chrono::steady_clock::now();
+    const std::string target = pathToUtf8(destination);
+    std::uintmax_t copied = 0;
+    std::uintmax_t flushedAt = 0;
+    std::uintmax_t ticked = 0;
+    const auto flush = [&] {
+        flushedAt = copied;
+        if (flushFilesystemOf(target)) {
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+            if (seconds > 0.0 && copied > 0) {
+                reporter.throughput(static_cast<double>(copied) / seconds);
+            }
+        }
+    };
+    std::vector<char> chunk(CopyChunk);
+    for (const fs::path &relative : files) {
+        const fs::path to = destination / relative;
+        if (fs::exists(to)) {
+            throw std::runtime_error("already on the stick: " + pathToUtf8(to));
+        }
+        std::ifstream in(scratch / relative, std::ios::binary);
+        std::ofstream out(to, std::ios::binary);
+        if (!in || !out) {
+            throw std::runtime_error("could not copy onto the stick: " + pathToUtf8(to));
+        }
+        while (in.read(chunk.data(), static_cast<std::streamsize>(chunk.size())) || in.gcount() > 0) {
+            if (!out.write(chunk.data(), in.gcount())) {
+                throw std::runtime_error("could not write onto the stick: " + pathToUtf8(to));
+            }
+            copied += static_cast<std::uintmax_t>(in.gcount());
+            if (copied - flushedAt >= CopyFlushWindow) {
+                out.flush();
+                flush();
+            }
+            // Its count only once the last flush is done.
+            if (const std::uintmax_t at = std::min(copied, total - 1); at > ticked) {
+                ticked = at;
+                reporter.tick(at);
+            }
+        }
+        out.close();
+        if (in.bad() || !out) {
+            throw std::runtime_error("could not copy onto the stick: " + pathToUtf8(to));
+        }
+        if (const std::string written = pathToUtf8(to); isEngineDbPath(written)) {
+            noteAnalysisFileWritten(written);
         }
     }
-    for (const fs::path &relative : databases) {
-        fs::copy_file(scratch / relative, destination / relative);
-        if (const std::string copied = pathToUtf8(destination / relative); isEngineDbPath(copied)) {
-            noteAnalysisFileWritten(copied);
-        }
-    }
+    flush();
+    reporter.tick(total);
 }
 
 }  // namespace
@@ -1285,9 +1345,7 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
         // One pass of large sequential writes onto the real target, instead
         // of the many small fsync'd writes the per-track loop above would
         // otherwise have done directly against it.
-        reporter.start("Copying to stick", 1);
-        copyLibraryDatabaseLast(scratchDir, pathFromUtf8(directory));
-        reporter.tick(1);
+        copyLibraryDatabaseLast(scratchDir, pathFromUtf8(directory), reporter);
         reporter.finish();
     } catch (const application::OperationCancelled &) {
         // From beforeCopy: before the copy, so the stick is untouched and

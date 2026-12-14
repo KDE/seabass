@@ -74,6 +74,8 @@ std::shared_ptr<QtProgressReporter> EngineLibraryCreatorController::makeReporter
     });
     connect(reporter.get(), &QtProgressReporter::progressed, this,
             [this](int current) { setScanProgress(current, m_scanTotal); });
+    connect(reporter.get(), &QtProgressReporter::throughputMeasured, this,
+            [this](double bytesPerSecond) { setWriteSpeed(bytesPerSecond); });
     // Warnings from the create (a track a playlist refused, with the
     // library's own text) go through qWarning to stderr, where std::cerr
     // output used to land; the summary dialog says it in calm words.
@@ -114,6 +116,7 @@ void EngineLibraryCreatorController::create(const QString &rekordboxPath, int sc
     setErrorMessage({});
     setStatusMessage({});
     setScanProgress(0, 0);
+    setWriteSpeed(0.0);
     m_cancel = application::CancellationToken();
     setBusy(true);
     emit cancellableChanged();
@@ -262,6 +265,17 @@ void EngineLibraryCreatorController::setCurrentPhase(const QString &phase)
     }
     m_currentPhase = phase;
     emit currentPhaseChanged();
+    // A speed is of the phase that measured it.
+    setWriteSpeed(0.0);
+}
+
+void EngineLibraryCreatorController::setWriteSpeed(double bytesPerSecond)
+{
+    if (m_writeSpeed == bytesPerSecond) {
+        return;
+    }
+    m_writeSpeed = bytesPerSecond;
+    emit writeSpeedChanged();
 }
 
 void EngineLibraryCreatorController::setErrorMessage(const QString &message)

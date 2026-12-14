@@ -155,8 +155,8 @@ TestCase {
         dialog.close();
     }
 
-    // A failure is not a cancel. The copy onto the stick is one recursive
-    // copy, so a full stick or an I/O error part way leaves a partial
+    // A failure is not a cancel. The copy onto the stick goes file by
+    // file, so a full stick or an I/O error part way leaves a partial
     // Engine Library folder there. Skip the re-detect and the list keeps
     // offering to create one, while the retry is refused by the creator's
     // own "already exists" check.
@@ -166,5 +166,26 @@ TestCase {
                                        error: "filesystem error: No space left on device"});
         verify(page.mediaController.calls.indexOf("detect") >= 0,
                "a failed run may have left a partial library on the stick");
+    }
+
+    // What the page says the library will hold is what the creator writes:
+    // cover art and playlists are in, and nothing is called "not included".
+    function test_theIncludedTextSaysWhatIsWritten() {
+        const page = makePage();
+        const included = findChild(page, "includedText").text;
+        const note = findChild(page, "includedNote").text;
+        verify(included.indexOf("cover art") >= 0, included);
+        verify(included.indexOf("playlists") >= 0, included);
+        verify(included.indexOf("hot cues") >= 0, included);
+        verify(note.indexOf("Not included") < 0 && included.indexOf("Not included") < 0, note);
+    }
+
+    // The overlay shows the stick's write speed only while the copy to it
+    // runs and a speed was measured.
+    function test_theSpeedShowsOnlyWhileCopying() {
+        const page = makePage();
+        compare(page.speedNote("Copying to stick", 2 * 1048576), "Writing to the stick at 2.0 MiB/s");
+        compare(page.speedNote("Copying to stick", 0), "");
+        compare(page.speedNote("Creating playlists", 2 * 1048576), "");
     }
 }

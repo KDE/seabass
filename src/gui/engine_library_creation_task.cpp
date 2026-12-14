@@ -149,11 +149,14 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
 {
     EngineLibraryCreationTaskResult result;
     const bool copyAnalysis = analysisOptions.grids && analysisOptions.waveforms;
-    // One bar (#58): the rekordbox read the cache still has to make, one
-    // unit per track created, one per track given rekordbox's analysis
-    // when that is asked for, and the copy to the stick. The playlists
-    // stretch is a few dozen units nobody can count before the read and
-    // is left out of the plan; it runs the bar a moment early.
+    // One bar (#58): the rekordbox read the cache still has to make, then
+    // the stretches of the create, each with its own share: one unit per
+    // track created, one per track given rekordbox's analysis when that
+    // is asked for, one per playlist and folder, and as much again as the
+    // tracks for the copy to the stick, which counts bytes and moves
+    // through its share as they land. Before, the playlists were left out
+    // of the plan and the copy was one unit: the bar was full before the
+    // copy began and sat there while it ran.
     // The plan counts rekordbox once (the cache remembers the count for
     // the countTracks() after plannedUnits()) and looks at the token
     // first, so a stop before the read ends here as cancelled.
@@ -162,10 +165,26 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         const auto readUnits =
             cache.plannedUnits("rekordbox", rekordboxPath.toStdString(), LibraryCatalogCache::Detail::Full, cancel);
         const auto rows = cache.countTracks("rekordbox", rekordboxPath.toStdString(), cancel);
-        application::PhasedProgress progress(
-            reporter, "Creating the Engine library",
-            readUnits && rows ? *readUnits + *rows + (copyAnalysis ? *rows : 0) + 1 : 0);
+        // The source's own playlist tree, by id and parent id: the new
+        // library's tree is built from these nodes, never from the joined
+        // paths in the tracks' memberships (#326).
+        const auto playlistTree = infrastructure::rekordbox::rekordboxPlaylistTree(rekordboxPath.toStdString());
+        application::BarPlan plan;
+        if (rows) {
+            plan.add("Creating Engine Library", *rows);
+            if (copyAnalysis) {
+                plan.add("Copying rekordbox's analysis", *rows);
+            }
+            plan.add("Creating playlists", playlistTree.size());
+            plan.add("Copying to stick", *rows);
+        }
+        application::PhasedProgress progress(reporter, "Creating the Engine library",
+                                             readUnits && rows ? *readUnits + plan.total() : 0);
         auto tracks = cache.tracksFor("rekordbox", rekordboxPath.toStdString(), progress, cancel);
+        // The create's stretches on their shares. Without a plan each is
+        // named on a sweeping bar, so the copy's byte count never reaches
+        // a bar that counts in int.
+        application::WeightedStretches stretches(progress, std::move(plan));
 
         std::string engineLibraryPath =
             pathToUtf8(pathFromQString(rekordboxPath).parent_path() / "Engine Library");
@@ -179,10 +198,6 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         // the new library so a player does not offer to import it all
         // over again on first insert (issue #42).
         const auto rekordbox = infrastructure::engine::readRekordboxImportState({}, rekordboxPath.toStdString());
-        // The source's own playlist tree, by id and parent id: the new
-        // library's tree is built from these nodes, never from the joined
-        // paths in the tracks' memberships (#326).
-        const auto playlistTree = infrastructure::rekordbox::rekordboxPlaylistTree(rekordboxPath.toStdString());
         // Engine counts cues in the file's own samples. The creator reads
         // an MP3's rate from its header; any other file's comes from the
         // stick's metadata cache, probed once and cached when it is not
@@ -204,14 +219,14 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
         if (copyAnalysis) {
             step = [&](const std::string &scratchLibrary, const std::vector<EngineLibraryCreator::CreatedRow> &made) {
                 copyAnalysisIntoNewLibrary(scratchLibrary, engineLibraryPath, pioneer, analysisStickRoot, tracks, made,
-                                           analysisOptions, rates, progress, cancel, analysis);
+                                           analysisOptions, rates, stretches, cancel, analysis);
             };
         }
 
         infrastructure::engine::EngineLibraryCreationResult creation;
         try {
             creation = EngineLibraryCreator::create(
-                engineLibraryPath, tracks, schemaFromInt(schemaGeneration), playlistTree, progress, cancel,
+                engineLibraryPath, tracks, schemaFromInt(schemaGeneration), playlistTree, stretches, cancel,
                 rekordbox.hasRekordboxLibrary ? std::optional<std::uint64_t>(rekordbox.librarySequence)
                                               : std::nullopt,
                 [&rates](const std::string &file) { return rates.rateOf(file); }, step);

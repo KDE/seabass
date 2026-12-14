@@ -4,11 +4,14 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <filesystem>
 #include <iostream>
 #include <map>
 #include <set>
+#include <string>
+#include <vector>
 
 #include <sqlite3.h>
 
@@ -53,6 +56,40 @@ public:
 
 private:
     seabass::application::CancellationToken m_token;
+};
+
+// What the copy onto the target reports: its count, its ticks and the
+// speeds sent while it runs.
+class RecordsTheCopy : public seabass::application::ProgressReporter
+{
+public:
+    void start(const std::string &label, size_t total) override
+    {
+        inCopy = label == "Copying to stick";
+        if (inCopy) {
+            ++copyStarts;
+            copyTotal = total;
+        }
+    }
+    void tick(size_t current) override
+    {
+        if (inCopy) {
+            ticks.push_back(current);
+        }
+    }
+    void finish() override { inCopy = false; }
+    void warn(const std::string &) override {}
+    void throughput(double bytesPerSecond) override
+    {
+        if (inCopy) {
+            speeds.push_back(bytesPerSecond);
+        }
+    }
+    bool inCopy = false;
+    int copyStarts = 0;
+    size_t copyTotal = 0;
+    std::vector<size_t> ticks;
+    std::vector<double> speeds;
 };
 
 }  // namespace
@@ -949,6 +986,49 @@ int main()
         assert(result.errorMessage.empty());
         assert(builtIn.find(own) != std::string::npos);
         std::cout << "case (the library is built in a folder of its own) OK\n";
+    }
+
+    // The copy onto the target counts bytes and ticks as they land: the
+    // bar sat full for the whole copy, one unit for the lot (a library of
+    // 841 tracks showed 841 / 841 for two minutes). A file of a few MiB
+    // put into the scratch library makes a copy long enough to tick more
+    // than once. Where the device can be flushed it is, and the speed
+    // sent is of what it took.
+    {
+        const fs::path target = root / "copy progress" / "Engine Library";
+        const std::vector<Track> tracks = {makeTrack("c1", "Copied", "Artist", pathToUtf8(root / "song1.mp3"))};
+        RecordsTheCopy reporter;
+        const auto result = EngineLibraryCreator::create(
+            pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {}, reporter,
+            seabass::application::CancellationToken::none(), std::nullopt, {},
+            [](const std::string &scratch, const auto &) {
+                std::ofstream filler(seabass::pathFromUtf8(scratch) / "filler.bin", std::ios::binary);
+                const std::string mebibyte(1 << 20, 'x');
+                for (int i = 0; i < 5; ++i) {
+                    filler << mebibyte;
+                }
+            });
+        assert(result.errorMessage.empty());
+        std::uintmax_t landed = 0;
+        for (const auto &entry : fs::recursive_directory_iterator(target)) {
+            if (entry.is_regular_file()) {
+                landed += entry.file_size();
+            }
+        }
+        assert(reporter.copyStarts == 1 && "the copy keeps its one label");
+        assert(reporter.copyTotal == landed && "the copy counts the bytes that land");
+        assert(reporter.ticks.size() > 1 && "and ticks while it runs");
+        for (size_t i = 1; i < reporter.ticks.size(); ++i) {
+            assert(reporter.ticks[i] > reporter.ticks[i - 1] && "forward only");
+        }
+        assert(reporter.ticks.back() == landed && "ending on its count");
+#ifndef _WIN32
+        assert(!reporter.speeds.empty() && "a flushed copy says how fast it went");
+#endif
+        for (double speed : reporter.speeds) {
+            assert(speed > 0.0);
+        }
+        std::cout << "case (the copy to the target ticks by bytes, with the speed the device took them at) OK\n";
     }
 
     fs::remove_all(root);

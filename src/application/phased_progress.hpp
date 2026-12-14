@@ -68,6 +68,7 @@ public:
     void finish() override;
     void warn(const std::string &message) override;
     void phase(const std::string &label) override;
+    void throughput(double bytesPerSecond) override { m_underlying.throughput(bytesPerSecond); }
 
     // Ends this reporter's part: the current stretch ends, the bar goes
     // to its planned total when this part ends the operation, and the
@@ -204,6 +205,7 @@ public:
     void finish() override { m_bar.finish(); }
     void warn(const std::string &message) override { m_bar.warn(message); }
     void phase(const std::string &label) override { m_bar.phase(label); }
+    void throughput(double bytesPerSecond) override { m_bar.throughput(bytesPerSecond); }
 
     // The plan's work done: every span no stretch took is paid now, so
     // the bar stands where the plan said this part ends. For a read whose

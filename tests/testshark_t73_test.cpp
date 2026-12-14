@@ -3386,21 +3386,26 @@ struct PhaseReporter : seabass::application::ProgressReporter
     std::function<void(const std::string &)> onPhase;
     std::vector<std::string> phases;
     std::size_t planned = 0;
+    // Where the bar stands, and where it stood as each phase began.
+    std::size_t at = 0;
+    std::map<std::string, std::size_t> atStartOf;
     void start(const std::string &label, std::size_t total) override
     {
         if (phases.empty()) {
             planned = total;
         }
         phases.push_back(label);
+        atStartOf.emplace(label, at);
         if (onPhase) {
             onPhase(label);
         }
     }
-    void tick(std::size_t) override {}
+    void tick(std::size_t current) override { at = current; }
     void finish() override {}
     void phase(const std::string &label) override
     {
         phases.push_back(label);
+        atStartOf.emplace(label, at);
         if (onPhase) {
             onPhase(label);
         }
@@ -3503,6 +3508,12 @@ void testCreateBoth()
     // One bar: the plan counts the tracks to give rekordbox's analysis.
     assert(std::find(reporter.phases.begin(), reporter.phases.end(), "Copying rekordbox's analysis")
            != reporter.phases.end());
+    // The playlists ran the bar to its end before the copy to the stick,
+    // which then sat full for as long as it took: the copy has its share
+    // of the bar, and the bar ends where the plan said.
+    assert(reporter.atStartOf.count("Copying to stick"));
+    assert(reporter.atStartOf.at("Copying to stick") < reporter.planned && "the copy to the stick still has bar to go");
+    assert(reporter.at == reporter.planned && "and the bar ends on its plan");
     const std::string db = createdDb(root);
     const auto rows = analysisRows(db);
     assert(static_cast<int>(rows.size()) == result.tracksCreated);
