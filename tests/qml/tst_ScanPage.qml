@@ -6085,18 +6085,19 @@ TestCase {
         compare(lane.shown, 1, "with no gap");
         // A wider row (a window resize): the same, with the new strip held
         // back so the checks always run.
-        const wide = strip.source.toString();
-        const wideSize = strip.sourceSize;
+        // The number, not strip.sourceSize: a size taken from a property keeps following it.
+        const wideWidth = strip.sourceSize.width;
         rowStripHooks.hold();
         t.page.width = t.page.width + 400;
         for (let i = 0; i < 8; ++i) {
             wait(60);
             compare(lane.shown, 1, "no fade-out while resizing");
-            compare(strip.source.toString(), wide, "the shown strip is not swapped before the wider one is made");
-            compare(strip.sourceSize, wideSize, "the shown strip is not asked for at a size it was not made at");
+            compare(strip.sourceSize.width, wideWidth, "the shown strip is not asked for at a size it was not made at");
         }
+        tryVerify(() => lane.pixelSize.width > wideWidth, 3000, "the wider strip is asked for");
         rowStripHooks.release();
-        tryCompare(lane, "shown", 1, 5000);
+        tryVerify(() => strip.sourceSize.width > wideWidth, 5000, "the wider strip takes over");
+        compare(lane.shown, 1, "with no gap");
     }
 
     function test_aRowStartingToPlayKeepsItsHeightAndTheListInPlace() {

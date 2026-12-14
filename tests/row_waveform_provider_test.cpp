@@ -425,7 +425,8 @@ void aPdbThatFailedToParseIsReadAgainAfterItsLife()
     fs::last_write_time(pdb, stamp);
 
     RowWaveformService service(db("pdb-retry"));
-    service.setFailedIndexLifeMs(1000);
+    // A long life for the first half, so a slow machine cannot end it early.
+    service.setFailedIndexLifeMs(60000);
     RowStripRequest r = request(sourceId);
     r.libraryPath = pathToQString(stick);
     QString error;
@@ -441,7 +442,8 @@ void aPdbThatFailedToParseIsReadAgainAfterItsLife()
     CHECK(service.strip(r, notCancelled, error).isNull() && "inside its life the failure stands");
     CHECK(service.indexParseCount() == 1 && "a failed parse is not repeated inside its life");
     // After it: parsed again, and the whole pdb gives strips.
-    std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+    // (The life is read at the lookup: none, so the entry has expired.)
+    service.setFailedIndexLifeMs(0);
     const QImage strip = get(service, r);
     CHECK(!strip.isNull() && "after its life the pdb is read again, the same size and time");
     CHECK(service.indexParseCount() == 2);

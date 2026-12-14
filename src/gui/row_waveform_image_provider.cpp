@@ -202,7 +202,8 @@ std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformServi
         }
     }
     const std::lock_guard<std::mutex> guard(m_indexLock);
-    m_indexes[pioneerRoot] = IndexEntry{modified, size, index, std::chrono::steady_clock::now()};
+    m_indexes[pioneerRoot] = IndexEntry{modified, size, index,
+                                   index == nullptr ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
     failed = index == nullptr;
     return index;
 }

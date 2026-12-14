@@ -156,6 +156,7 @@ private:
         // stamp for m_failedIndexLife, so a damaged one is not parsed again
         // for every row).
         std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> index;
+        // When the parse failed; unset for a parsed index.
         std::chrono::steady_clock::time_point failedAt;
     };
     // `failed` is set when the pdb is there and cannot be parsed. One
