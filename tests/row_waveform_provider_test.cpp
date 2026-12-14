@@ -267,16 +267,24 @@ void aWriteJustBeforeKeepingStillDropsTheStrip()
     service.injectAnalysis("2", columns(0.4), "rekordbox-3band", "/t/f5/");
     std::thread other;
     std::atomic<bool> once{false};
+    // Set by the other thread once its write is noted, just before it asks
+    // for a strip (which forgets the folder's strips first).
+    std::atomic<bool> aboutToForget{false};
     service.setKeepHook([&] {
         if (once.exchange(true)) {
             return;
         }
         other = std::thread([&] {
             seabass::infrastructure::noteAnalysisFileWritten("/t/f5/ANLZ0005.DAT");
+            aboutToForget.store(true);
             get(service, request("2"));  // forgets the folder's strips first
         });
-        // Long enough for the other thread to be at its forgetting.
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        // Until the other thread is at its forgetting, then a moment for it
+        // to be inside (blocked on the lock held here, or past it).
+        while (!aboutToForget.load()) {
+            std::this_thread::yield();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
     });
     get(service, request("1"));
     other.join();
@@ -381,6 +389,56 @@ void theIndexIsParsedOnceAtATime()
     }
 }
 
+// A pdb read while it is being written fails to parse; once it is whole again,
+// with the same size and time (a FAT stick's clock is 2 s), and the write is
+// noted, its strips come back: the failure is not kept for good.
+void aPdbThatFailedToParseIsReadAgainAfterAWrite()
+{
+    const fs::path stick = g_scratch / "pdb-retry" / "PIONEER";
+    fs::create_directories(stick.parent_path());
+    fs::copy(fs::path(SEABASS_FIXTURES_DIR) / "cue-offsets" / "stick" / "PIONEER", stick,
+             fs::copy_options::recursive);
+    const fs::path pdb = stick / "rekordbox" / "export.pdb";
+    const seabass::infrastructure::rekordbox::AnlzPathIndex index(seabass::pathToUtf8(stick));
+    QString sourceId;
+    fs::path dat;
+    for (std::uint32_t id = 1; id < 400000 && sourceId.isEmpty(); ++id) {
+        if (const auto path = index.pathFor(id)) {
+            const fs::path candidate = stick / seabass::infrastructure::rekordbox::anlzSiblingRelativePath(*path, ".DAT");
+            if (fs::is_regular_file(candidate)) {
+                sourceId = QString::number(id);
+                dat = candidate;
+            }
+        }
+    }
+    CHECK(!sourceId.isEmpty());
+    const auto stamp = fs::last_write_time(pdb);
+    const auto size = fs::file_size(pdb);
+    const fs::path whole = pdb.parent_path() / "export.pdb.whole";
+    fs::copy_file(pdb, whole);
+    {
+        // The same size and time as the good one, but not a pdb.
+        std::ofstream out(pdb, std::ios::binary | std::ios::trunc);
+        out << std::string(size, 'x');
+    }
+    fs::last_write_time(pdb, stamp);
+
+    RowWaveformService service(db("pdb-retry"));
+    RowStripRequest r = request(sourceId);
+    r.libraryPath = pathToQString(stick);
+    QString error;
+    CHECK(service.strip(r, notCancelled, error).isNull() && "no strip from a pdb that cannot be read");
+    CHECK(service.indexParseCount() == 1);
+
+    fs::copy_file(whole, pdb, fs::copy_options::overwrite_existing);
+    fs::last_write_time(pdb, stamp);
+    CHECK(fs::file_size(pdb) == size);
+    seabass::infrastructure::noteAnalysisFileWritten(seabass::pathToUtf8(dat));
+    const QImage strip = get(service, r);
+    CHECK(!strip.isNull() && "the pdb is read again after a write, the same size and time or not");
+    CHECK(service.indexParseCount() == 2);
+}
+
 void aRequestCancelledBeforeItStartsRendersNothing()
 {
     RowWaveformService service(db("cancel"));
@@ -431,6 +489,7 @@ int main(int argc, char **argv)
     aWriteJustBeforeKeepingStillDropsTheStrip();
     aRealRekordboxStripIsKeptAndDroppedByAWrite();
     theIndexIsParsedOnceAtATime();
+    aPdbThatFailedToParseIsReadAgainAfterAWrite();
     aRequestCancelledBeforeItStartsRendersNothing();
     anIdSurvivesTheTrip();
     std::cout << "row_waveform_provider_test: all cases passed\n";

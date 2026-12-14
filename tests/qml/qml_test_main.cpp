@@ -4766,6 +4766,8 @@ struct seabass::gui::PlaybackTestAccess
     {
         c->setCurrentTrackForTest(format, sourceId);
     }
+    // A new analysis revision: no strip URL of an earlier test matches.
+    static void forgetAnalyses(seabass::gui::PlaybackController *c) { c->forgetAnalyses(); }
 };
 
 // Makes a row the current track without playing anything ("" and "" clear).
@@ -4800,13 +4802,23 @@ public:
     }
     Q_INVOKABLE void clear() { m_service->clearInjected(); }
     // Back to a cold start: nothing injected, no delay, no strip kept.
-    Q_INVOKABLE void reset()
+    // `playback` (optional) also gets a new analysis revision, so that no
+    // image the QML engine kept from an earlier test is asked for again.
+    Q_INVOKABLE void reset() { reset(nullptr); }
+    Q_INVOKABLE void reset(QObject *playback)
     {
+        m_service->release();
+        if (auto *c = qobject_cast<seabass::gui::PlaybackController *>(playback)) {
+            seabass::gui::PlaybackTestAccess::forgetAnalyses(c);
+        }
         m_service->clearInjected();
         m_service->setRenderDelayMs(0);
         m_service->cache()->forgetKeysWithPrefix(QString::fromLatin1(seabass::gui::RowWaveformService::KeyPrefix));
     }
     Q_INVOKABLE void setDelay(int ms) { m_service->setRenderDelayMs(ms); }
+    // No strip is drawn until release() (or reset(), or the end of the run).
+    Q_INVOKABLE void hold() { m_service->hold(); }
+    Q_INVOKABLE void release() { m_service->release(); }
     Q_INVOKABLE int renderCount() const { return m_service->renderCount(); }
     // For measuring: "stores memoryHits diskHits storedBytes persistent".
     Q_INVOKABLE QString cacheInfo() const

@@ -114,6 +114,11 @@ public:
     // Analyses asked for (read, or injected): none for a strip that was kept.
     int analysisLookups() const { return m_analysisLookups.load(); }
     void setRenderDelayMs(int ms) { m_delayMs.store(ms); }
+    // A gate before a strip is drawn: while held, a render waits (a
+    // cancelled one gives up) until release(). A test checks what the page
+    // shows meanwhile, with no clock to race.
+    void hold();
+    void release();
     void setLookupDisabled(bool disabled) { m_lookupDisabled.store(disabled); }
     // Called on the pool thread once a strip is drawn, before it is kept
     // (after the delay): a test writes an analysis file there, at exactly
@@ -163,6 +168,9 @@ private:
     std::mutex m_writesLock;
     infrastructure::AnalysisFileWriteReader m_writes;
     std::atomic<int> m_delayMs{0};
+    std::mutex m_gateLock;
+    std::condition_variable m_gate;
+    bool m_held = false;
     std::atomic<bool> m_lookupDisabled{false};
     // The export.pdb indexes, one a PIONEER folder. The lock covers the
     // maps only: a pdb is parsed outside it, under its folder's own lock.

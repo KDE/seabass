@@ -458,8 +458,10 @@ void CoverCache::forgetKeysWithPrefix(const QString &prefix)
             m_memory.remove(key);
         }
     }
-    // The first key past every key with the prefix: the prefix and U+FFFF
-    // (no key has a character past it, and it is no surrogate's half).
+    // The first key past every key with the prefix: the prefix and U+FFFF,
+    // which is EF BF BF in UTF-8. Keys are compared as UTF-8 bytes, so a
+    // character past U+FFFF (lead byte F0 to F4) would sort above it: the
+    // keys here carry a path or hex digits after the prefix, never one.
     const QString end = prefix + QChar(0xffff);
     const bool forgotten = withDatabase([&] {
         Statement forget(m_db, "DELETE FROM covers WHERE key >= ? AND key < ?;", Context);

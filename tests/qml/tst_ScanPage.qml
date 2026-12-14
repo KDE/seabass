@@ -2182,7 +2182,7 @@ TestCase {
         realAppSettings.showPlayCount = false;
         realAppSettings.trackRowSize = 2;
         realAppSettings.experimentalFeaturesEnabled = false;
-        rowStripHooks.reset();
+        rowStripHooks.reset(realPlayback);
         browseFixture.restore();
         // The pointer off every page's rows. QtTest leaves it where the
         // last case put it, and the next case's page is built under it:
@@ -5998,9 +5998,22 @@ TestCase {
         zoomTo(t, 2);
         t.list.contentY = 10 * 56;
         waitForRendering(t.page);
+        // The second notch is sent from the first animation's own tick, once
+        // the height is strictly between the two stops: it is inside the
+        // animation by construction, with no wait to be late under load.
+        let second = -1;
+        const sendSecond = function () {
+            if (second < 0 && t.page.rowHeight > zoomRowHeights[2] && t.page.rowHeight < zoomRowHeights[3]) {
+                second = t.page.rowHeight;
+                t.page.setRowSizeStop(4);
+            }
+        };
+        t.page.rowHeightChanged.connect(sendSecond);
         t.page.setRowSizeStop(3);
-        wait(40);
-        t.page.setRowSizeStop(4);
+        tryVerify(() => second >= 0, 3000, "the height never was between stops 2 and 3, so the first animation was not seen running (rowHeight "
+                  + t.page.rowHeight + ")");
+        t.page.rowHeightChanged.disconnect(sendSecond);
+        verify(second > zoomRowHeights[2] && second < zoomRowHeights[3], "second notch sent mid-animation at " + second);
         tryCompare(t.page, "rowHeight", zoomRowHeights[4], 3000);
         tryCompare(t.page, "zoomAnchorIndex", -1, 3000);
         verify(waitForPolish(t.page));
@@ -6058,8 +6071,8 @@ TestCase {
         tryCompare(lane, "shown", 1, 5000);
         const strip = findChild(lane, "rowWaveformStrip");
         const oldSource = strip.source.toString();
-        rowStripHooks.setDelay(700);
-        // Other cues are another strip: drawn slowly, the old one stays.
+        // Other cues are another strip: held back, the old one stays.
+        rowStripHooks.hold();
         lane.revision = lane.revision + 1;
         lane.cues = [];
         for (let i = 0; i < 6; ++i) {
@@ -6067,6 +6080,7 @@ TestCase {
             compare(lane.shown, 1, "the strip shown stays shown while the new one is made");
             compare(strip.source.toString(), oldSource, "and is not swapped early");
         }
+        rowStripHooks.release();
         tryVerify(() => strip.source.toString() !== oldSource, 5000, "the new one takes over");
         compare(lane.shown, 1, "with no gap");
         // A wider row (a window resize): the same.
@@ -6080,7 +6094,6 @@ TestCase {
                 compare(strip.sourceSize, wideSize, "the shown strip is not asked for at a size it was not made at");
             }
         }
-        rowStripHooks.setDelay(0);
         tryCompare(lane, "shown", 1, 5000);
     }
 
@@ -6131,36 +6144,40 @@ TestCase {
     // The fixture's rows are numbered 1 up (their sourceId). Serves each a
     // waveform from the provider's test hook, no analysis files being there.
     function serveWaveforms(count, seed) {
-        rowStripHooks.reset();
+        rowStripHooks.reset(realPlayback);
         for (let n = 1; n <= count; ++n) {
             rowStripHooks.inject(String(n), wavePoints(seed), "rekordbox-3band");
         }
     }
 
     function test_extraLargeFadesInALateWaveformAndShowsAReadyOneAtOnce() {
-        const t = makeZoomPage(60);
-        // Every strip takes 700 ms to be drawn: row 1's arrives late.
-        serveWaveforms(60, 1);
-        rowStripHooks.setDelay(700);
+        // Three rows only: the newest request is drawn first, so in a long
+        // list row 1 waits behind every other row's 700 ms.
+        const t = makeZoomPage(3);
+        // No strip is drawn until released: row 1's arrives late.
+        serveWaveforms(3, 1);
+        rowStripHooks.hold();
         zoomTo(t, 4);
         const row = trackRow(t, 1);
         const strip = findChild(row, "rowWaveformLane");
         verify(strip !== null);
         compare(strip.shown, 0, "nothing yet");
+        // Let it be seen waiting for a while: the fade belongs to a late one.
+        tryCompare(strip, "armed", true, 3000);
+        compare(strip.shown, 0, "still nothing while held");
         const lane = findChild(row, "rowCueLane");
         const laneHeight = lane.height;
         verify(laneHeight > Theme.scaled(6), "the lane's space is there from the start");
         const titleY = findChild(row, "rowTitle").y;
-        tryCompare(strip, "armed", true, 3000);
         compare(strip.animate, true, "a late strip fades in (the fade is on)");
-        tryCompare(strip, "shown", 1, 3000);
+        rowStripHooks.release();
+        tryCompare(strip, "shown", 1, 10000);
         compare(lane.height, laneHeight, "the lane did not change");
         compare(findChild(row, "rowTitle").y, titleY, "the text did not move");
         compare(findChild(row, "rowCueStrip").opacity, 0, "the cue strip gives way to it");
 
         // A strip the image cache has is there at once when its row is made:
         // a second one asked for while this one is held by the first.
-        rowStripHooks.setDelay(0);
         const again = createTemporaryObject(rowStripComponent, testCase, {
             width: strip.width, height: strip.height, wanted: true, format: strip.format,
             libraryPath: strip.libraryPath, sourceId: strip.sourceId, durationMs: strip.durationMs,

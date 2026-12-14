@@ -18,6 +18,7 @@
 #include <QThread>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 #include "domain/track_analysis.hpp"
@@ -102,6 +103,21 @@ void RowWaveformService::clearInjected()
     m_injected.clear();
 }
 
+void RowWaveformService::hold()
+{
+    const std::lock_guard<std::mutex> guard(m_gateLock);
+    m_held = true;
+}
+
+void RowWaveformService::release()
+{
+    {
+        const std::lock_guard<std::mutex> guard(m_gateLock);
+        m_held = false;
+    }
+    m_gate.notify_all();
+}
+
 void RowWaveformService::setRenderHook(std::function<void()> hook)
 {
     const std::lock_guard<std::mutex> guard(m_hookLock);
@@ -165,6 +181,18 @@ std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformServi
         index = std::make_shared<const infrastructure::rekordbox::AnlzPathIndex>(pioneerRoot.toStdString());
     } catch (const std::exception &) {
         index = nullptr;
+    }
+    if (index == nullptr) {
+        // A pdb that failed to parse may have been caught while it was
+        // being written: kept as failed only if it is the file that was
+        // looked at before, not one that changed under the parse.
+        std::error_code again;
+        const auto modifiedAfter = infrastructure::lastWriteTime(pdb, again);
+        const auto sizeAfter = again ? std::uintmax_t{0} : fs::file_size(pdb, again);
+        if (again || modifiedAfter != modified || sizeAfter != size) {
+            failed = true;
+            return nullptr;
+        }
     }
     const std::lock_guard<std::mutex> guard(m_indexLock);
     m_indexes[pioneerRoot] = IndexEntry{modified, size, index};
@@ -230,6 +258,14 @@ void RowWaveformService::forgetWrittenFolders()
         return;
     }
     const infrastructure::AnalysisFileWriteReader::Writes written = m_writes.take();
+    {
+        // A pdb that failed to parse is looked at again: what was written
+        // may be the file that parses now, with the stamp restored.
+        const std::lock_guard<std::mutex> indexGuard(m_indexLock);
+        for (auto it = m_indexes.begin(); it != m_indexes.end();) {
+            it = it->second.index == nullptr ? m_indexes.erase(it) : std::next(it);
+        }
+    }
     if (!m_cache) {
         return;
     }
@@ -335,6 +371,17 @@ QImage RowWaveformService::strip(const RowStripRequest &request, const std::atom
     }
     if (const int delay = m_delayMs.load(); delay > 0) {
         QThread::msleep(static_cast<unsigned long>(delay));
+    }
+    {
+        // Held by a test: waits for release(), or for the cancel.
+        std::unique_lock<std::mutex> lock(m_gateLock);
+        while (m_held && !cancelled.load()) {
+            m_gate.wait_for(lock, std::chrono::milliseconds(20));
+        }
+    }
+    if (cancelled.load()) {
+        error = QStringLiteral("cancelled");
+        return {};
     }
     const QImage image = render(analysis.waveform, look, request.durationMs, request.cues, request.size);
     m_renders.fetch_add(1);
@@ -510,6 +557,8 @@ RowWaveformImageProvider::~RowWaveformImageProvider()
     // (PooledImageResponse), so nothing a task uses dies under it, at quit
     // or when a page goes.
     std::deque<QRunnable *> dropped;
+    // A render held by a test must not keep the workers from ending.
+    m_service->release();
     {
         const std::lock_guard<std::mutex> guard(m_queueLock);
         m_stopping = true;
