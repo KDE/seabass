@@ -1444,6 +1444,18 @@ to the keys given by people has not been tried. Flattening each frame's
 spectrum first, the one change that had gained against rekordbox, gains
 2.5 points on one set and loses 1 on the other: not taken.
 
+That was Key 1. Key 2 (library 0.7.0) reads the picture from the
+harmonic part of the audio (the drums taken out by median filters over
+a short transform below 2.4 kHz) and the tuning to a fifteenth of a
+semitone, with the same weights. Each set was halved once, the changes
+chosen on one half and scored once on the other: exact on 65.2 percent
+of the held-back GiantSteps clips (302) and 64.7 of the held-back MTG
+clips (575), where Key 1 has 63.9 and 57.2, rekordbox 7 60.6 and 59.0,
+Engine DJ 60.3 and 53.4. It takes about twice as long. Three generated
+minor tracks (chords i VI III VII, which are also the relative major's
+vi IV I V) now read as their relative major, where Key 1 had the minor
+by a hair.
+
 The margin, against the same 1,763 keys (ours wrong on 41 %): wrong on
 65 % of the least sure fifth of the clips and on 16 % of the surest
 fifth; the least sure half holds 70 % of the wrong keys. Worth a list,
