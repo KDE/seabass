@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QDir>
 #include <QStorageInfo>
 #include <QString>
 
@@ -239,8 +240,11 @@ int main(int argc, char **argv)
         CHECK(shallow == r->libraryIdForPath(QStorageInfo(stick).rootPath()));
         CHECK(shallow == deep);
         CHECK(r->libraryIdOfDriveHolding(seabass::gui::pathToQString(root / "no" / "such")).isEmpty());
-        // A folder not there yet below a root: one slash, not two.
-        CHECK(seabass::gui::resolvedPathOf(QStringLiteral("/no_such_dir_287/a/b")) == QLatin1String("/no_such_dir_287/a/b"));
+        // A folder not there yet below a root: one slash, not two. The root
+        // is the platform's own: "/", or a drive such as "C:/" on Windows,
+        // where a bare "/..." names a folder on the current drive.
+        const QString underRoot = QDir::rootPath() + QStringLiteral("no_such_dir_287/a/b");
+        CHECK(seabass::gui::resolvedPathOf(underRoot) == underRoot);
         // Not there yet, under a link onto the stick.
         std::error_code ec;
         fs::create_directory_symlink(root / "stick", root / "link", ec);
