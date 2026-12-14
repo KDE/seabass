@@ -71,7 +71,7 @@ MouseArea {
             // Carried by the card since it started: the card lets go when
             // the button does, not when this area loses the grab to it.
             if (!area.trackDrag.carried) {
-                area.trackDrag.release();
+                area.trackDrag.release(area.trackDrag.heldModifiers());
             }
         }
     }

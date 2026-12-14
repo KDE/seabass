@@ -37,20 +37,18 @@ public:
     Q_INVOKABLE bool carry();
     // Lets go of the grab without a signal: the drag ended some other way.
     Q_INVOKABLE void putDown();
-    // The keyboard modifiers held as the button was let go (Qt::Keyboard
-    // Modifiers as an int; Cmd on macOS is Qt::ControlModifier): the drag
-    // card reads them at the drop, so a held Shift or Ctrl skips its
-    // popup. Those of the last mouse event this item took, and those the
-    // application knows of now (a drag begun in the playlist popup has no
-    // event here). Read once per drop: the event's are forgotten.
-    Q_INVOKABLE int keyboardModifiers() const;
+    // The keyboard modifiers held right now (Qt::KeyboardModifiers as an
+    // int; Cmd on macOS is Qt::ControlModifier), for a drop that comes with
+    // no mouse event of this item's (a drag begun in the playlist popup).
+    Q_INVOKABLE int heldModifiers() const;
 
 signals:
     void carryingChanged();
     // Where the pointer is, in scene coordinates.
     void moved(qreal sceneX, qreal sceneY);
     // The button was let go there.
-    void released(qreal sceneX, qreal sceneY);
+    // `modifiers` are the event's (Qt::KeyboardModifiers as an int).
+    void released(qreal sceneX, qreal sceneY, int modifiers);
     // The grab was taken away (the window lost the pointer): no drop.
     void canceled();
 
@@ -65,7 +63,6 @@ private:
 
     bool m_carrying = false;
     bool m_puttingDown = false;
-    mutable Qt::KeyboardModifiers m_released;
 };
 
 }  // namespace seabass::gui

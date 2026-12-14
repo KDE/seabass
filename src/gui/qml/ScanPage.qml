@@ -2757,18 +2757,17 @@ Page {
         }
     }
     // Let go at `x`, `y` of popupDropArea: whether something takes the
-    // drop (the card then asks, in this window).
-    function popupDropRelease(x, y) {
+    // drop (the card then asks, in this window, or chooses at once with
+    // Shift or Ctrl held: `modifiers`, the keys held now when not given).
+    function popupDropRelease(x, y, modifiers) {
         if (root.popupDragFrom.length === 0 || !trackDrag.dragging) {
             root.popupDragFrom = "";
             return false;
         }
         root.popupDragFrom = "";
         trackDrag.follow(popupDropArea, x, y);
-        trackDrag.release();
-        // Dropped with Shift or Ctrl held, the card has chosen already and
-        // is gone: the drop was taken all the same.
-        if (!trackDrag.confirming && trackDrag.targetPlaylist.length === 0) {
+        const taken = trackDrag.release(modifiers === undefined ? trackDrag.heldModifiers() : modifiers);
+        if (!taken) {
             return false;
         }
         if (root.Window.window) {
@@ -2815,6 +2814,46 @@ Page {
         objectName: "savedToast"
         parent: trackListView
         anchors.centerIn: parent
+    }
+    // A drop that Shift or Ctrl chose at once, said where it landed: a
+    // small note above the drop point that holds for dropNoteHold and
+    // fades. An overlay, so nothing moves, and it takes no click.
+    property int dropNoteHold: 1200
+    function showDropNote(text) {
+        dropNote.text = text;
+        const at = trackDrag.mapToItem(root, trackDrag.Drag.hotSpot.x, trackDrag.Drag.hotSpot.y);
+        dropNote.x = Math.max(Theme.tightSpacing, Math.min(at.x - dropNote.width / 2,
+                                                          root.width - dropNote.width - Theme.tightSpacing));
+        dropNote.y = Math.max(Theme.tightSpacing, at.y - dropNote.height - Theme.tightSpacing);
+        dropNoteFade.restart();
+    }
+    Rectangle {
+        id: dropNote
+        objectName: "dropNote"
+        property alias text: dropNoteLabel.text
+        z: 960
+        opacity: 0
+        visible: opacity > 0
+        enabled: false
+        width: dropNoteLabel.implicitWidth + 2 * Theme.tightSpacing
+        height: dropNoteLabel.implicitHeight + Theme.tightSpacing
+        color: Theme.rowEven
+        radius: Theme.cornerRadius
+        border.color: Theme.accent
+        border.width: 1
+        Label {
+            id: dropNoteLabel
+            objectName: "dropNoteLabel"
+            anchors.centerIn: parent
+            color: Theme.text
+            font.pointSize: Theme.fontSmall
+        }
+        SequentialAnimation {
+            id: dropNoteFade
+            PropertyAction { target: dropNote; property: "opacity"; value: 1 }
+            PauseAnimation { duration: root.dropNoteHold }
+            NumberAnimation { target: dropNote; property: "opacity"; to: 0; duration: 4 * Theme.shortTransitionDuration }
+        }
     }
     Connections {
         target: editHost.session
@@ -5051,13 +5090,13 @@ Page {
                 drag.accepted = false;
                 return;
             }
-            drag.accept(Qt.CopyAction);
+            drag.accept(drag.proposedAction);
         }
         onPositionChanged: drag => root.popupDropMove(drag.x, drag.y)
         onExited: root.popupDropExit()
         onDropped: drop => {
             if (root.popupDropRelease(drop.x, drop.y)) {
-                drop.accept(Qt.CopyAction);
+                drop.accept(drop.proposedAction);
             } else {
                 drop.accepted = false;
             }
@@ -5093,6 +5132,14 @@ Page {
         // Staged like an "Add to" from the row menu; Save writes it. Let go
         // at a place in the list, the add carries that place.
         onAddChosen: playlist => root.addDraggedTrack(playlist)
+        // Shift or Ctrl at the drop skipped the question: say what it did,
+        // when it staged anything.
+        onChosenAtDrop: (moved, playlist) => {
+            if (root.lastDraggedAddStaged) {
+                root.showDropNote(moved ? qsTr("\"%1\" moved to \"%2\"").arg(trackDrag.title).arg(playlist)
+                                        : qsTr("\"%1\" added to \"%2\"").arg(trackDrag.title).arg(playlist));
+            }
+        }
         // The halves staged in this order: the add is looked up first.
         // The removal from the source is staged with the add, after it,
         // or not at all when the add is not (see missingLibrariesDialog).
@@ -5137,12 +5184,15 @@ Page {
 
     // One add, at the place the track was let go when it was (-1: at the
     // end): one change on the Save button, not an add and a move.
+    // Whether the last addDraggedTrack staged the add.
+    property bool lastDraggedAddStaged: false
     function addDraggedTrack(playlist, moveFrom) {
         if (trackDrag.targetIndex >= 0) {
             root.settle(trackDrag.targetIndex);
         }
-        if (!root.addTrackToPlaylist(playlist, trackDrag.filePath, trackDrag.title, trackDrag.targetIndex,
-                                     moveFrom ?? "")) {
+        root.lastDraggedAddStaged = root.addTrackToPlaylist(playlist, trackDrag.filePath, trackDrag.title,
+                                                            trackDrag.targetIndex, moveFrom ?? "");
+        if (!root.lastDraggedAddStaged) {
             root.settled();
         }
     }

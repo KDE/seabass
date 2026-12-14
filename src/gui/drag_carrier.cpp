@@ -54,11 +54,9 @@ void DragCarrier::putDown()
     m_puttingDown = false;
 }
 
-int DragCarrier::keyboardModifiers() const
+int DragCarrier::heldModifiers() const
 {
-    const Qt::KeyboardModifiers held = m_released | QGuiApplication::queryKeyboardModifiers();
-    m_released = Qt::NoModifier;
-    return int(held);
+    return int(QGuiApplication::queryKeyboardModifiers());
 }
 
 void DragCarrier::mousePressEvent(QMouseEvent *event)
@@ -73,7 +71,6 @@ void DragCarrier::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     event->accept();
-    m_released = Qt::NoModifier;
     emit moved(event->scenePosition().x(), event->scenePosition().y());
 }
 
@@ -85,9 +82,8 @@ void DragCarrier::mouseReleaseEvent(QMouseEvent *event)
     }
     event->accept();
     const QPointF at = event->scenePosition();
-    m_released = event->modifiers();
     putDown();
-    emit released(at.x(), at.y());
+    emit released(at.x(), at.y(), int(event->modifiers()));
 }
 
 void DragCarrier::mouseUngrabEvent()

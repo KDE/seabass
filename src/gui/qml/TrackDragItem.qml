@@ -20,9 +20,10 @@ import SeabassGui
 // in, it says so and offers to move it to the end, Cancel the default: a
 // playlist holds a track once (Engine allows no second entry), so a
 // second Add would only have moved it. Only a button stages anything,
-// and Save writes it, as for every other playlist edit: the user knows
-// what will happen before it does. Escape or a click anywhere else lets
-// it go.
+// unless Shift (add) or Ctrl (move) is held at the drop, which chooses at
+// once, as the buttons' tooltips say; and Save writes it, as for every
+// other playlist edit: the user knows what will happen before it does.
+// Escape or a click anywhere else lets it go.
 //
 // The drag contract, which every drop target relies on (the playlist rows
 // here, and reordering within a playlist): Drag.keys is
@@ -78,6 +79,9 @@ Rectangle {
     signal moveChosen(string playlist, string fromPlaylist)
     // Moved to the end of the playlist it is already in.
     signal moveToEndChosen(string playlist)
+    // Chosen at the drop by Shift or Ctrl, with no asking: sent after
+    // addChosen or moveChosen, so the page can say what it did.
+    signal chosenAtDrop(bool moved, string playlist)
 
     // A track with a file on this stick: a streaming track has none, and
     // nothing can be put into a playlist without one.
@@ -162,18 +166,28 @@ Rectangle {
         internal.pendingIndex = atIndex === undefined ? -1 : atIndex;
     }
 
-    // The button was let go. Over a playlist the card stays and asks;
-    // anywhere else it goes.
-    function release() {
+    // The keyboard modifiers held now, for a release with no event of the
+    // carrier's (release() below).
+    function heldModifiers() {
+        return carrier.heldModifiers();
+    }
+
+    // The button was let go with `modifiers` held (Qt.ShiftModifier and
+    // friends). Over a playlist the card stays and asks, unless Shift (add)
+    // or Ctrl (move) was held alone: then it chooses at once. Not for a
+    // track already in the playlist, nor Ctrl with nothing to move out of;
+    // those ask. Anywhere else it goes. True when a playlist took the
+    // drop, asked or chosen.
+    function release(modifiers) {
         if (internal.phase !== "dragging") {
-            return;
+            return false;
         }
         internal.droppedOn = "";
         carrier.putDown();
         card.Drag.drop();
         if (internal.droppedOn.length === 0) {
             card.close();
-            return;
+            return false;
         }
         internal.targetPlaylist = internal.droppedOn;
         internal.moveFrom = internal.pendingMoveFrom;
@@ -181,24 +195,26 @@ Rectangle {
         internal.phase = "confirming";
         // Shift held at the drop adds, Ctrl held moves, with no asking
         // (the buttons' tooltips say so); both, or neither, ask.
-        const held = carrier.keyboardModifiers();
-        const shift = (held & Qt.ShiftModifier) !== 0;
-        const ctrl = (held & Qt.ControlModifier) !== 0;
+        const shift = (modifiers & Qt.ShiftModifier) !== 0;
+        const ctrl = (modifiers & Qt.ControlModifier) !== 0;
         if (!card.alreadyInTarget && shift !== ctrl) {
             if (shift) {
                 card.addChosen(internal.targetPlaylist);
+                card.chosenAtDrop(false, internal.targetPlaylist);
                 card.close();
-                return;
+                return true;
             }
             if (card.moveFrom.length > 0) {
                 card.moveChosen(internal.targetPlaylist, card.moveFrom);
+                card.chosenAtDrop(true, internal.targetPlaylist);
                 card.close();
-                return;
+                return true;
             }
         }
         // Grown by its buttons, it may reach past the page's edge.
         Qt.callLater(card.keepInside);
         card.forceActiveFocus();
+        return true;
     }
 
     // Lets it go: Escape, a click elsewhere, a choice made, a drag
@@ -352,7 +368,7 @@ Rectangle {
             card.x = at.x - card.Drag.hotSpot.x;
             card.y = at.y - card.Drag.hotSpot.y;
         }
-        onReleased: card.release()
+        onReleased: (sceneX, sceneY, modifiers) => card.release(modifiers)
         onCanceled: {
             if (card.dragging) {
                 card.close();
@@ -470,7 +486,8 @@ Rectangle {
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
                 ToolTip.text: qsTr("Add to \"%1\" and take it out of \"%2\"").arg(card.targetPlaylist).arg(card.moveFrom)
-                    + "\n" + qsTr("Hold Ctrl to move without popup")
+                    + "\n" + (Qt.platform.os === "osx" ? qsTr("Hold \u2318 to move without popup")
+                                                         : qsTr("Hold Ctrl to move without popup"))
                 onClicked: {
                     const playlist = card.targetPlaylist;
                     const from = card.moveFrom;

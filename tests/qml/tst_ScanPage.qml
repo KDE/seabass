@@ -3849,6 +3849,10 @@ TestCase {
         compare(JSON.stringify(t.fake.calls), JSON.stringify([
             ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Reversed",
              "/nonexistent/c.mp3", "Carried", 1]]), "added at the place, and not moved");
+        const note = findChild(t.page, "dropNote");
+        compare(note.visible, true);
+        compare(note.text, "\"Carried\" added to \"Held Reversed\"");
+        tryCompare(note, "visible", false, 5000, "fades out by itself");
         cleanupExperimental();
     }
 
@@ -3861,6 +3865,11 @@ TestCase {
             ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Reversed",
              "/nonexistent/c.mp3", "Carried", 1],
             ["remove", "Held Playlist", "/nonexistent/c.mp3", "Carried"]]), "added there, taken out of the source");
+        const note = findChild(t.page, "dropNote");
+        compare(note.visible, true);
+        compare(note.text, "\"Carried\" moved to \"Held Reversed\"");
+        verify(note.y >= 0 && note.x >= 0 && note.x + note.width <= t.page.width, "inside the page");
+        tryCompare(note, "visible", false, 5000, "fades out by itself");
         cleanupExperimental();
     }
 
@@ -3869,10 +3878,12 @@ TestCase {
         dropCarriedWithModifiers(t, Qt.NoModifier);
         compare(t.card.confirming, true, "the popup");
         compare(t.fake.calls.length, 0, "nothing staged");
+        compare(findChild(t.page, "dropNote").visible, false, "no note on a plain drop");
         const add = findChild(t.card, "dropAddButton");
         const move = findChild(t.card, "dropMoveButton");
         compare(add.ToolTip.text, "Hold Shift to add without popup");
-        verify(move.ToolTip.text.indexOf("Hold Ctrl to move without popup") >= 0, move.ToolTip.text);
+        verify(move.ToolTip.text.indexOf(Qt.platform.os === "osx" ? "Hold \u2318 to move without popup"
+                                         : "Hold Ctrl to move without popup") >= 0, move.ToolTip.text);
         keyClick(Qt.Key_Escape);
         cleanupExperimental();
     }
@@ -3907,6 +3918,101 @@ TestCase {
                 compare(t.fake.calls[0][0], "add");
             }
         }
+        cleanupExperimental();
+    }
+
+    // Shift or Ctrl on a track already in the playlist: still the question
+    // (Move to the end, Cancel), nothing staged.
+    function test_modifiersOnATrackAlreadyInThePlaylistStillAsk() {
+        const t = makeDragPage();
+        for (const modifiers of [Qt.ShiftModifier, Qt.ControlModifier]) {
+            const row = trackRow(t, 0);
+            const target = playlistRow(t, "Held Playlist");
+            dragOnto(row, target);
+            tryCompare(target, "dropTarget", true);
+            const p = target.mapToItem(row, target.width / 2, target.height / 2);
+            mouseRelease(row, p.x + 1, p.y, Qt.LeftButton, modifiers);
+            compare(t.card.confirming, true, "asks");
+            compare(findChild(t.card, "dropMoveToEndButton").visible, true);
+            compare(findChild(t.card, "dropAddButton").visible, false);
+            compare(t.fake.calls.length, 0, "nothing staged");
+            keyClick(Qt.Key_Escape);
+            tryCompare(t.card, "visible", false);
+        }
+        cleanupExperimental();
+    }
+
+    // Shift and Ctrl together are neither: the popup asks.
+    function test_shiftAndCtrlTogetherAsk() {
+        const t = makeDragPage();
+        dropCarriedWithModifiers(t, Qt.ShiftModifier | Qt.ControlModifier);
+        compare(t.card.confirming, true);
+        compare(t.fake.calls.length, 0);
+        keyClick(Qt.Key_Escape);
+        cleanupExperimental();
+    }
+
+    // Shift on a playlist row of the sidebar adds there, no popup.
+    function test_shiftOnASidebarPlaylistRowAdds() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const row = trackRow(t, 0);
+        const target = playlistRow(t, "Fresh");
+        dragOnto(row, target);
+        tryCompare(target, "dropTarget", true);
+        const p = target.mapToItem(row, target.width / 2, target.height / 2);
+        mouseRelease(row, p.x + 1, p.y, Qt.LeftButton, Qt.ShiftModifier);
+        tryCompare(t.card, "visible", false, 3000);
+        compare(t.fake.calls.length, 1);
+        compare(t.fake.calls[0][0], "add");
+        compare(t.fake.calls[0][3], "Fresh");
+        compare(findChild(t.page, "dropNote").text.indexOf("added to \"Fresh\"") > 0, true, "said at the sidebar row");
+        cleanupExperimental();
+    }
+
+    // A Shift release over nothing must not linger into a later drag:
+    // the next, a plain one from a popup, asks.
+    function test_aShiftReleaseOnNothingDoesNotLeakIntoALaterDrag() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const row = trackRow(t, 0);
+        const start = grabPoint(row);
+        mousePress(row, start.x, start.y, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
+        }
+        mouseRelease(row, start.x - 30, start.y + 10, Qt.LeftButton, Qt.ShiftModifier);
+        tryCompare(t.card, "visible", false, 3000);
+        compare(t.fake.calls.length, 0);
+
+        const p = openTestPopup(t, "Held Playlist");
+        const fresh = playlistRow(t, "Fresh");
+        verify(dropEnterOver(t, fresh, popupPayload(p, 0)));
+        verify(dropReleaseOver(t, fresh));
+        compare(t.card.confirming, true, "asks");
+        compare(t.fake.calls.length, 0);
+        keyClick(Qt.Key_Escape);
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // A drag from a popup let go with Shift or Ctrl chooses at once.
+    function test_aPopupDropWithModifiersChoosesAtOnce() {
+        const t = makeDragPage();
+        t.fake.newPlaylists = ["Fresh"];
+        const p = openTestPopup(t, "Held Playlist");
+        const fresh = playlistRow(t, "Fresh");
+        verify(dropEnterOver(t, fresh, popupPayload(p, 0)));
+        const at = dropPoint(t, fresh, fresh.width / 2, fresh.height / 2);
+        verify(t.page.popupDropRelease(at.x, at.y, Qt.ShiftModifier), "taken");
+        tryCompare(t.card, "visible", false, 3000);
+        compare(t.fake.calls.length, 1, "one add");
+        compare(t.fake.calls[0][0], "add");
+        verify(dropEnterOver(t, fresh, popupPayload(p, 1)));
+        verify(t.page.popupDropRelease(at.x, at.y, Qt.ControlModifier), "taken");
+        tryCompare(t.card, "visible", false, 3000);
+        verify(t.fake.calls.some(c => c[0] === "remove"), "Ctrl moved: a remove from the source");
+        p.popup.close();
         cleanupExperimental();
     }
 
