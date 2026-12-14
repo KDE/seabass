@@ -335,7 +335,54 @@ TestCase {
         const row = makeRow(makeStick({mounted: false, mountPoint: ""}), {slowEjectMs: 10,
             mediaController: fakeMediaController({busy: true, busyDevicePath: "/dev/sdb1", busyIsUnmount: false})});
         compare(row.ejecting, false);
+        // Well past the delay: a label that ignored which task is running
+        // would be showing by now.
+        wait(50);
         compare(named(row, "slowEjectLabel").visible, false);
+    }
+
+    // A narrow window: the name and the badges keep their room, and the
+    // text shortens into what is left instead of running over them.
+    function test_aSlowEjectInANarrowRowShortensInsteadOfOverlapping() {
+        const media = fakeMediaController({busy: true, busyDevicePath: "/dev/sdb1", busyIsUnmount: true});
+        const row = makeRow(makeStick({label: "A-LONGER-STICK-NAME"}),
+                            {mediaController: media, slowEjectMs: 10}, 560);
+        const label = named(row, "slowEjectLabel");
+        tryCompare(label, "visible", true);
+        waitForPolish(row);
+        compare(label.elide, Text.ElideRight);
+        verify(label.width > 0, "this row has room for part of the text");
+        verify(label.width < label.implicitWidth,
+               "the text must shorten (width " + label.width + " vs implicit " + label.implicitWidth + ")");
+        const labelLeft = label.mapToItem(row, 0, 0).x;
+        const name = named(row, "stickLabel");
+        const state = named(row, "stickStateRow");
+        verify(name.mapToItem(row, name.implicitWidth, 0).x <= labelLeft,
+               "the name ends before the text starts (" + name.mapToItem(row, name.implicitWidth, 0).x
+               + " vs " + labelLeft + ")");
+        verify(state.mapToItem(row, state.implicitWidth, 0).x <= labelLeft, "the badges end before the text starts");
+        const spinner = named(row, "stickBusyIndicator");
+        verify(labelLeft + label.width <= spinner.mapToItem(row, 0, 0).x, "the text ends before the spinner");
+        verify(spinner.mapToItem(row, spinner.width, 0).x <= row.width, "the spinner stays on the row");
+        saveScreenshot(row, "stick-header-slow-eject-narrow");
+    }
+
+    // With room, the text is whole.
+    function test_aSlowEjectWithRoomIsNotShortened() {
+        const row = makeRow(makeStick({}), {slowEjectMs: 10,
+            mediaController: fakeMediaController({busy: true, busyDevicePath: "/dev/sdb1", busyIsUnmount: true})});
+        const label = named(row, "slowEjectLabel");
+        tryCompare(label, "visible", true);
+        waitForPolish(row);
+        verify(!label.truncated, "width " + label.width + " vs implicit " + label.implicitWidth);
+    }
+
+    function test_aSlowEjectOfAnSdCardCallsItACard() {
+        const row = makeRow(makeStick({isSdCard: true}), {slowEjectMs: 10,
+            mediaController: fakeMediaController({busy: true, busyDevicePath: "/dev/sdb1", busyIsUnmount: true})});
+        const label = named(row, "slowEjectLabel");
+        tryCompare(label, "visible", true);
+        compare(label.text, "Still writing data to the card\u2026");
     }
 
     // A folder has nothing to eject: its button removes it from the list,

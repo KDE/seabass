@@ -173,6 +173,7 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true
                             Subtitle {
+                                id: stickNameLabel
                                 objectName: "stickLabel"
                                 text: root.label
                                 color: Theme.text
@@ -220,6 +221,7 @@ Rectangle {
                         // one height, so pressing eject changes what the
                         // row says without moving it under the pointer.
                         RowLayout {
+                            id: stickStateRow
                             objectName: "stickStateRow"
                             spacing: Theme.tightSpacing
                             Layout.preferredHeight: Math.max(unmountedLabel.implicitHeight,
@@ -296,17 +298,35 @@ Rectangle {
                 }
             }
 
+            // An eject that runs long says why, next to the spinner. The
+            // stick's name and its badges come first: in a narrow window
+            // this text shortens into what they leave over, and is gone
+            // when they leave nothing.
+            Label {
+                id: slowEjectLabel
+                objectName: "slowEjectLabel"
+                // What the name and the badges need, from implicit sizes
+                // only, so the layout is not asked about itself.
+                readonly property real roomLeft: contentColumn.width - stickIcon.width
+                    - Math.max(stickNameLabel.implicitWidth, stickStateRow.implicitWidth)
+                    - Theme.iconSizeLarge - 3 * Theme.rowSpacing
+                visible: root.ejecting && root.ejectIsSlow
+                text: root.isSdCard ? "Still writing data to the card\u2026"
+                                    : "Still writing data to the USB stick\u2026"
+                color: Theme.textMuted
+                font.pointSize: Theme.baseFontPointSize * 0.9
+                elide: Text.ElideRight
+                // Same shape as stickPathLabel: a Text's minimum width is
+                // its implicit width unless told otherwise, and whole
+                // pixels with one to spare keep a text with room whole.
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: Math.ceil(implicitWidth) + 1
+                Layout.maximumWidth: Math.max(0, Math.min(Math.ceil(implicitWidth) + 1, Math.floor(roomLeft)))
+                Layout.alignment: Qt.AlignVCenter
+            }
             // Mount and unmount run on a background thread and can take
             // a moment: while this row's own operation is in flight, a
             // spinner stands in the eject button's place.
-            Label {
-                objectName: "slowEjectLabel"
-                visible: root.ejecting && root.ejectIsSlow
-                text: "Still writing data to the USB stick\u2026"
-                color: Theme.textMuted
-                font.pointSize: Theme.baseFontPointSize * 0.9
-                Layout.alignment: Qt.AlignVCenter
-            }
             SeabassBusyIndicator {
                 objectName: "stickBusyIndicator"
                 visible: root.thisRowBusy
