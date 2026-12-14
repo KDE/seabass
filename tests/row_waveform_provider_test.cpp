@@ -449,6 +449,69 @@ void aPdbThatFailedToParseIsReadAgainAfterItsLife()
     CHECK(service.indexParseCount() == 2);
 }
 
+// A stick's export.pdb Seabass rewrote with the same size inside the same 2 s
+// (FAT's clock): its write is noted, and the index of that stick, not of
+// another, is read again.
+void aPdbSeabassRewroteIsReadAgain()
+{
+    QString sourceId;
+    const auto makeStick = [&](const char *name) {
+        const fs::path stick = g_scratch / name / "PIONEER";
+        fs::create_directories(stick.parent_path());
+        fs::copy(fs::path(SEABASS_FIXTURES_DIR) / "cue-offsets" / "stick" / "PIONEER", stick,
+                 fs::copy_options::recursive);
+        return stick;
+    };
+    const fs::path stick = makeStick("pdb-write-a");
+    const fs::path other = makeStick("pdb-write-b");
+    const seabass::infrastructure::rekordbox::AnlzPathIndex index(seabass::pathToUtf8(stick));
+    for (std::uint32_t id = 1; id < 400000 && sourceId.isEmpty(); ++id) {
+        if (const auto path = index.pathFor(id)) {
+            if (fs::is_regular_file(stick / seabass::infrastructure::rekordbox::anlzSiblingRelativePath(*path, ".DAT"))) {
+                sourceId = QString::number(id);
+            }
+        }
+    }
+    CHECK(!sourceId.isEmpty());
+    RowWaveformService service(db("pdb-write"));
+    RowStripRequest r = request(sourceId);
+    r.libraryPath = pathToQString(stick);
+    RowStripRequest rOther = request(sourceId);
+    rOther.libraryPath = pathToQString(other);
+    CHECK(!get(service, r).isNull());
+    CHECK(!get(service, rOther).isNull());
+    CHECK(service.indexParseCount() == 2);
+
+    // Another valid pdb of the same size: the analysis folders' name changed
+    // in place, so no .DAT is found. Written by the write path Seabass uses,
+    // then the old time put back.
+    const fs::path pdb = stick / "rekordbox" / "export.pdb";
+    const auto stamp = fs::last_write_time(pdb);
+    const auto size = fs::file_size(pdb);
+    std::string bytes;
+    {
+        std::ifstream in(pdb, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    for (std::size_t at = bytes.find("USBANLZ"); at != std::string::npos; at = bytes.find("USBANLZ", at)) {
+        bytes[at + 6] = 'X';
+    }
+    const fs::path scratch = g_scratch / "pdb-write-a" / "new-export.pdb";
+    {
+        std::ofstream out(scratch, std::ios::binary | std::ios::trunc);
+        out << bytes;
+    }
+    CHECK(seabass::infrastructure::copyFileDurablyAtomic(seabass::pathToUtf8(scratch), seabass::pathToUtf8(pdb)));
+    fs::last_write_time(pdb, stamp);
+    CHECK(fs::file_size(pdb) == size);
+
+    QString error;
+    CHECK(service.strip(r, notCancelled, error).isNull() && "the new pdb has no analysis for the track");
+    CHECK(service.indexParseCount() == 3 && "the rewritten pdb is parsed again");
+    CHECK(!get(service, rOther).isNull());
+    CHECK(service.indexParseCount() == 3 && "another stick's index is kept");
+}
+
 void aRequestCancelledBeforeItStartsRendersNothing()
 {
     RowWaveformService service(db("cancel"));
@@ -500,6 +563,7 @@ int main(int argc, char **argv)
     aRealRekordboxStripIsKeptAndDroppedByAWrite();
     theIndexIsParsedOnceAtATime();
     aPdbThatFailedToParseIsReadAgainAfterItsLife();
+    aPdbSeabassRewroteIsReadAgain();
     aRequestCancelledBeforeItStartsRendersNothing();
     anIdSurvivesTheTrip();
     std::cout << "row_waveform_provider_test: all cases passed\n";

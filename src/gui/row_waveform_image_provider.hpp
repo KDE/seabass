@@ -183,6 +183,12 @@ private:
     std::mutex m_indexLock;
     std::map<QString, IndexEntry> m_indexes;
     std::map<QString, std::shared_ptr<std::mutex>> m_parseLocks;
+    // Bumped (under m_indexLock) when a noted write of a root's export.pdb
+    // drops its index, per root (see rootKey()) and for all at once: a parse
+    // that began before is not kept, it may have read the old file.
+    std::map<QString, std::uint64_t> m_indexGenerations;
+    std::uint64_t m_indexEpoch = 0;
+    static QString rootKey(const QString &pioneerRoot);
     std::mutex m_hookLock;
     std::function<void()> m_renderHook;
     std::function<void()> m_keepHook;

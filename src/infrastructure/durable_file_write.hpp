@@ -106,6 +106,10 @@ bool flushFilesystemOf(const std::string &path);
 // .DAT, .EXT or .2EX, in any case. Where they sit is not asked: a false
 // match only costs a cached analysis being read again.
 bool isAnalysisFilePath(const std::string &path);
+// Whether `path` names an export.pdb (the last name, in any case). Its
+// writes are noted too, for what is kept by the pdb's time and size (gui::
+// RowWaveformService's index), though it is not an analysis file.
+bool isExportPdbPath(const std::string &path);
 // The one place every write of an analysis file in this process is told,
 // so that what is kept of an analysis on the computer (gui::
 // TrackAnalysisCache) never outlives the file. writeFileDurablyAtomic()

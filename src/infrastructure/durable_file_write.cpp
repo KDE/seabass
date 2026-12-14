@@ -21,6 +21,7 @@
 #include <map>
 #include <mutex>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -274,7 +275,7 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
     if (directorySync == DirectorySync::Now) {
         fsyncDirectoryContaining(path);
     }
-    if (isAnalysisFilePath(path)) {
+    if (isAnalysisFilePath(path) || isExportPdbPath(path)) {
         noteAnalysisFileWritten(path);
     }
     return true;
@@ -431,6 +432,24 @@ bool isAnalysisFilePath(const std::string &path)
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
     return extension == ".DAT" || extension == ".EXT" || extension == ".2EX";
+}
+
+bool isExportPdbPath(const std::string &path)
+{
+    constexpr std::string_view name = "export.pdb";
+    if (path.size() < name.size()) {
+        return false;
+    }
+    const std::size_t at = path.size() - name.size();
+    if (at > 0 && path[at - 1] != '/' && path[at - 1] != '\\') {
+        return false;
+    }
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(path[at + i])) != name[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void noteAnalysisFileWritten(const std::string &path)

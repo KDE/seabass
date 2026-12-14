@@ -175,12 +175,16 @@ std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformServi
     // result. A pdb that cannot be parsed is kept as that, under its stamp, for
     // m_failedIndexLife (then it is parsed again).
     const std::lock_guard<std::mutex> parse(*parsing);
+    std::uint64_t epoch = 0;
+    std::uint64_t generation = 0;
     {
         const std::lock_guard<std::mutex> guard(m_indexLock);
         if (const IndexEntry *entry = kept()) {
             failed = entry->index == nullptr;
             return entry->index;
         }
+        epoch = m_indexEpoch;
+        generation = m_indexGenerations[rootKey(pioneerRoot)];
     }
     m_parses.fetch_add(1);
     std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> index;
@@ -202,10 +206,25 @@ std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformServi
         }
     }
     const std::lock_guard<std::mutex> guard(m_indexLock);
-    m_indexes[pioneerRoot] = IndexEntry{modified, size, index,
-                                   index == nullptr ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
     failed = index == nullptr;
+    if (epoch != m_indexEpoch || generation != m_indexGenerations[rootKey(pioneerRoot)]) {
+        // A write of this export.pdb was noted since the parse began: what
+        // it read may be the old file, so it is used this once, not kept.
+        return index;
+    }
+    m_indexes[pioneerRoot] = IndexEntry{modified, size, index,
+                                        index == nullptr ? std::chrono::steady_clock::now()
+                                                         : std::chrono::steady_clock::time_point{}};
     return index;
+}
+
+QString RowWaveformService::rootKey(const QString &pioneerRoot)
+{
+    QString key = QDir::cleanPath(pioneerRoot).toLower();
+    while (key.size() > 1 && key.endsWith(QLatin1Char('/'))) {
+        key.chop(1);
+    }
+    return key;
 }
 
 QString RowWaveformService::keyFor(const RowStripRequest &request)
@@ -266,6 +285,30 @@ void RowWaveformService::forgetWrittenFolders()
         return;
     }
     const infrastructure::AnalysisFileWriteReader::Writes written = m_writes.take();
+    {
+        // The export.pdb indexes of the roots written (all, if some writes
+        // were forgotten): their stamp may not show a rewrite inside FAT's
+        // two seconds at the same size. m_indexLock briefly, never a parse
+        // lock; a parse in flight finds the generation moved and keeps
+        // nothing.
+        const std::lock_guard<std::mutex> indexGuard(m_indexLock);
+        if (written.everything) {
+            ++m_indexEpoch;
+            m_indexes.clear();
+        }
+        for (const std::string &path : written.paths) {
+            if (!infrastructure::isExportPdbPath(path)) {
+                continue;
+            }
+            // <root>/rekordbox/export.pdb
+            const QString root = QFileInfo(QFileInfo(pathToQString(pathFromUtf8(path))).absolutePath()).absolutePath();
+            const QString wanted = rootKey(root);
+            ++m_indexGenerations[wanted];
+            for (auto it = m_indexes.begin(); it != m_indexes.end();) {
+                it = rootKey(it->first) == wanted ? m_indexes.erase(it) : std::next(it);
+            }
+        }
+    }
     if (!m_cache) {
         return;
     }
@@ -321,6 +364,8 @@ bool RowWaveformService::analyse(const RowStripRequest &request, domain::TrackAn
 
 QString RowWaveformService::cacheKey(const RowStripRequest &request)
 {
+    // Writes noted are taken first, as strip() does: keyFor() reads the index.
+    forgetWrittenFolders();
     return keyFor(request);
 }
 
