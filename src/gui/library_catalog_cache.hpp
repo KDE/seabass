@@ -317,10 +317,27 @@ public:
         std::uint64_t generation = 0;
         std::uint64_t revision = 0;
         int readSettings = 0;
+        // Set by claimRefresh(): the entry waits for the refresh.
+        bool claimed = false;
     };
     // Taken by a save just before it writes anything: the catalog file's
     // time now, and the entry's.
     HeldStamp heldStamp(const std::string &format, const std::string &path);
+
+    // Called by the save after its last write and before it lets the
+    // background reads of the stick go again: marks the entry `before`
+    // stamped as about to be refreshed, so a read from then on (a
+    // prefetch the save kept out and that runs again as the save lets
+    // go, among them) waits for the refresh rather than read the catalog
+    // whole, only for the refresh to throw that read away. Checks what
+    // refreshPlaylists() checks; false, and `before` left unclaimed, when
+    // the entry would not be refreshed. Never invalidates: the save does
+    // that, or refreshPlaylists() does when handed the stamp. A claimed
+    // stamp must go to refreshPlaylists() or releaseClaim().
+    bool claimRefresh(const std::string &format, const std::string &path, HeldStamp &before);
+    // Lets a claimed entry be read again as it is, unrefreshed. For a save
+    // that claimed and then did not refresh.
+    void releaseClaim(const std::string &format, const std::string &path, const HeldStamp &claimed);
 
     // After a save whose every change to this catalog was a playlist edit:
     // re-reads only the playlist memberships and puts them on the tracks
@@ -345,6 +362,9 @@ public:
     // dropped. A read that fails invalidates. The read holds a prefetch
     // ticket (application::PrefetchRegistry), so a save that starts
     // meanwhile waits for it to let go of the files.
+    //
+    // `before` may be claimed (claimRefresh()); the refresh then starts on
+    // the claim, which nothing but an invalidation can have ended.
     //
     // Returns whether the refresh was started; when not, the catalog was
     // invalidated instead and `whyNot`, when given, says why. No mirror:
@@ -416,9 +436,11 @@ private:
         // that waits for it to show on its own bar (#67). Null when no
         // pass runs.
         std::shared_ptr<PassProgress> passProgress;
-        // A refreshPlaylists() read is running for this entry: tracksFor()
-        // waits for it as for a pass.
+        // A refresh is claimed (claimRefresh()) or its read is running
+        // (refreshPlaylists()) for this entry: tracksFor() waits for it as
+        // for a pass. `refreshRunning` tells the second from the first.
         bool refreshing = false;
+        bool refreshRunning = false;
         // Bumped by everything that changes the entry once read (a pass
         // committing, a refresh going in), so a HeldStamp can tell the
         // entry it saw from one that changed since.

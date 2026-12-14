@@ -57,6 +57,7 @@ public:
     int unitsSkipped() const override;
     QString verb() const override;
     QString playlistEdited() const override;
+    bool writesRows() const override { return m_inner->writesRows(); }
     QStringList unitKeys() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return m_inner->targetPaths(); }

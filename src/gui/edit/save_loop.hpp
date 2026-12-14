@@ -64,6 +64,10 @@ struct SaveLoopResult
     // is as it was before it, and every change is still pending. A save
     // lands whole or not at all; see SaveContext::rollBackSave().
     bool rolledBack = false;
+    // The save worker brought the catalog cache up to what it wrote, before
+    // it let the background reads go again; LibraryEditSession only does
+    // it after the worker when this is false.
+    bool catalogCacheFollowedUp = false;
     std::vector<UndoableBackup> backups;
     // Bytes freed by releasing old automatic backups after this save,
     // which only happens when the stick was below its headroom. Worth

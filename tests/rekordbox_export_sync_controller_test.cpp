@@ -1299,6 +1299,7 @@ public:
     int unitsSkipped() const override { return m_staged->unitsSkipped(); }
     QString verb() const override { return m_staged->verb(); }
     QString playlistEdited() const override { return m_staged->playlistEdited(); }
+    bool writesRows() const override { return m_staged->writesRows(); }
     QStringList unitKeys() const override { return m_staged->unitKeys(); }
     QStringList formatsTouched() const override { return m_staged->formatsTouched(); }
     QString owner() const override { return m_staged->owner(); }
@@ -1820,6 +1821,7 @@ public:
     int unitsSkipped() const override { return m_staged->unitsSkipped(); }
     QString verb() const override { return m_staged->verb(); }
     QString playlistEdited() const override { return m_staged->playlistEdited(); }
+    bool writesRows() const override { return m_staged->writesRows(); }
     QStringList unitKeys() const override { return m_staged->unitKeys(); }
     QStringList formatsTouched() const override { return m_staged->formatsTouched(); }
     QString owner() const override { return m_staged->owner(); }

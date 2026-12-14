@@ -4718,8 +4718,10 @@ if(TARGET seabass_edit)
         Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test SQLite::SQLite3)
     add_test(NAME playlist_refresh_after_save_test COMMAND playlist_refresh_after_save_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    # A refresh or prefetch that never ends would hang it: bounded like the
+    # other prefetch tests (it takes seconds).
     set_tests_properties(playlist_refresh_after_save_test PROPERTIES
-        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
 
     # AddCueController's staged cues keyed by format, library and id.
     add_executable(add_cue_pending_test

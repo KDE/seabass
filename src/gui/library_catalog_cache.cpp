@@ -605,9 +605,13 @@ std::optional<size_t> LibraryCatalogCache::plannedUnits(const std::string &forma
         // An entry a refresh is bringing up to the catalog file the save
         // left is planned as held: tracksFor() waits for the refresh and
         // is served from it, though its time is still the file's before.
-        if (it != m_entries.end()
-            && (it->second.refreshing
-                || (it->second.mtime == currentMtime && it->second.readSettings == readSettings))) {
+        // Its read settings still have to be today's: tracksFor() reads
+        // it all again when they are not, refresh or no refresh. A refresh
+        // that fails ends in an invalidation, and the pass that follows is
+        // one the plan did not count; the bar then runs on past it, as for
+        // a catalog file that changes between plan and read.
+        if (it != m_entries.end() && it->second.readSettings == readSettings
+            && (it->second.refreshing || it->second.mtime == currentMtime)) {
             // A pass another thread is in is planned like one still to run:
             // tracksFor() waits for it and shows its progress on the
             // caller's bar as it goes (#67), so the bar neither stalls
@@ -675,6 +679,13 @@ LibraryCatalogCache::~LibraryCatalogCache()
     if (m_prefetchThread.joinable()) {
         m_prefetchThread.join();
     }
+    // Waits for the refreshes without a bound, as for the prefetch thread
+    // above. A refresh is one query of the memberships over the catalog
+    // file, not a pass: it ends on its own in about the time a playlist
+    // view takes to open (a save that begins meanwhile cancels its ticket,
+    // and the result is dropped as soon as the query returns). The end of the process does not get here with one running
+    // unbounded either: a refresh is a RunningReads read, and endProcess()
+    // bounds those.
     reapRefreshThreads(true);
 }
 
@@ -1174,13 +1185,17 @@ bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std:
             // A pass started during the save or after it: it may hold rows
             // from either side of the save, and commits them over whatever
             // a refresh put in (it checks the generation, which a refresh
-            // leaves alone). Read it all again rather than race it.
+            // leaves alone). Read it all again rather than race it. Cannot
+            // be on a claimed entry: a pass waits for the claim.
             reason = "a read of it is running";
-        } else if (it->second.refreshing) {
-            // Cannot be, with the stamp taken while it was not refreshing
-            // and the revision checked below; kept so a second refresh can
-            // never run beside the first.
-            reason = "a refresh of it is running";
+        } else if (before.claimed ? (!it->second.refreshing || it->second.refreshRunning)
+                                  : it->second.refreshing) {
+            // Unclaimed, cannot be, with the stamp taken while it was not
+            // refreshing and the revision checked below; kept so a second
+            // refresh can never run beside the first. Claimed, the claim
+            // is what holds `refreshing`, and only one refresh may run on
+            // it.
+            reason = before.claimed ? "its claim was lost" : "a refresh of it is running";
         } else if (it->second.revision != before.revision || it->second.mtime != before.mtime
                    || it->second.readSettings != before.readSettings || readSettings != before.readSettings) {
             reason = "what the cache holds changed during the save";
@@ -1195,6 +1210,7 @@ bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std:
             return false;
         }
         it->second.refreshing = true;
+        it->second.refreshRunning = true;
         generation = m_generation[key];
         revision = it->second.revision;
         ++m_refreshesRunning;
@@ -1202,13 +1218,17 @@ bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std:
 
     auto done = std::make_shared<std::atomic<bool>>(false);
     try {
+        // Room for the thread first, so nothing can throw between starting
+        // it and holding it: a std::thread dropped while joinable ends the
+        // process. The thread itself never takes m_refreshThreadsMutex.
+        std::lock_guard<std::mutex> threadsLock(m_refreshThreadsMutex);
+        m_refreshThreads.reserve(m_refreshThreads.size() + 1);
         std::thread thread([this, format, path, generation, revision, done] {
             runRefresh(format, path, generation, revision);
             done->store(true);
         });
-        std::lock_guard<std::mutex> threadsLock(m_refreshThreadsMutex);
         m_refreshThreads.push_back({std::move(thread), done});
-    } catch (const std::system_error &e) {
+    } catch (const std::exception &e) {
         std::lock_guard<std::mutex> lock(m_mutex);
         --m_refreshesRunning;
         const auto it = m_entries.find(key);
@@ -1222,6 +1242,43 @@ bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std:
         return false;
     }
     return true;
+}
+
+bool LibraryCatalogCache::claimRefresh(const std::string &format, const std::string &path, HeldStamp &before)
+{
+    before.claimed = false;
+    if (!before.held) {
+        return false;
+    }
+    const std::string key = keyFor(format, path);
+    const int readSettings = readSettingsOf(format);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_entries.find(key);
+    if (m_stopping || it == m_entries.end() || it->second.stage == 0 || m_generation[key] != before.generation
+        || it->second.passInFlight != 0 || it->second.refreshing || it->second.revision != before.revision
+        || it->second.mtime != before.mtime || it->second.readSettings != before.readSettings
+        || readSettings != before.readSettings) {
+        return false;
+    }
+    it->second.refreshing = true;
+    it->second.refreshRunning = false;
+    before.claimed = true;
+    return true;
+}
+
+void LibraryCatalogCache::releaseClaim(const std::string &format, const std::string &path, const HeldStamp &claimed)
+{
+    if (!claimed.claimed) {
+        return;
+    }
+    const std::string key = keyFor(format, path);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_entries.find(key);
+    if (it != m_entries.end() && m_generation[key] == claimed.generation && it->second.refreshing
+        && !it->second.refreshRunning) {
+        it->second.refreshing = false;
+        m_cv.notify_all();
+    }
 }
 
 void LibraryCatalogCache::runRefresh(std::string format, std::string path, std::uint64_t generation,
@@ -1287,6 +1344,7 @@ void LibraryCatalogCache::runRefresh(std::string format, std::string path, std::
         }
         entry.mtime = mtime;
         entry.refreshing = false;
+        entry.refreshRunning = false;
         ++entry.revision;
         // The row count is the same: date it by the new file too.
         const auto count = m_counts.find(key);

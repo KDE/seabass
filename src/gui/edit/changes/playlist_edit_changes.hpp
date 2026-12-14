@@ -238,6 +238,7 @@ public:
     QString unit() const override;
     QString verb() const override;
     QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
@@ -285,6 +286,7 @@ public:
     QString unit() const override;
     QString verb() const override;
     QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
@@ -343,6 +345,7 @@ public:
     QString unit() const override;
     QString verb() const override;
     QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
@@ -411,6 +414,7 @@ public:
     QString unit() const override;
     QString verb() const override;
     QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
@@ -451,6 +455,7 @@ public:
     QString unit() const override;
     QString verb() const override;
     QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
@@ -510,6 +515,7 @@ public:
     QString unit() const override;
     QString verb() const override;
     QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
     QStringList formatsTouched() const override;
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
@@ -592,6 +598,7 @@ public:
     QString verb() const override;
     // The playlist by the path it has before the save: one playlist edit.
     QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;

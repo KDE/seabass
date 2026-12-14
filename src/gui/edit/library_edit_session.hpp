@@ -173,6 +173,12 @@ public:
     // under test, swallowing their clicks.
     using StickSpaceMeasure = std::function<infrastructure::backup::StickSpace(const std::filesystem::path &)>;
     static void setStickSpaceMeasureForTesting(StickSpaceMeasure measure);
+    // Test seam: run on the save's worker right after it lets the stick's
+    // background reads go again and before the playlist refreshes start,
+    // so a test can hold the worker until a prefetch kept out by the save
+    // has run again against the claimed catalog. Set and cleared while no
+    // save runs; empty by default.
+    static void setAfterReadsLeftForTesting(std::function<void()> hook);
     // double, not qint64: QML numbers are doubles anyway, and a stick's
     // byte counts are far inside the 2^53 a double holds exactly.
     double stickBytesFree() const { return static_cast<double>(m_stickSpace.freeBytes); }
@@ -330,9 +336,6 @@ private:
     // The save running now waited for its stick to come back (#229): set
     // by its worker when the stick went.
     std::shared_ptr<std::atomic<bool>> m_waitedForStick;
-    // The catalog cache's stamps the save worker took just before its
-    // first write, by format; read by onSaveFinished().
-    std::shared_ptr<std::map<std::string, LibraryCatalogCache::HeldStamp>> m_heldBefore;
     // Set by the same worker once its wait is over, whatever ended it:
     // from then on the save may be writing, and Discard Changes no longer
     // stops it.

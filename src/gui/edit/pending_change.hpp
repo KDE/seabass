@@ -144,6 +144,15 @@ public:
     // names one (LibraryEditSession::playlistsEdited), so a user who only
     // moved tracks between playlists is told what Save writes.
     virtual QString playlistEdited() const { return {}; }
+    // Whether apply() may write anything but the playlist tables of the
+    // catalogs it touches: tracks, cues, artwork, any other row. After a
+    // save the catalog cache re-reads a catalog whole when any change
+    // that landed in it says so, and only re-reads its playlists onto the
+    // tracks held when every one is a playlist edit that does not
+    // (LibraryEditSession). True unless a change knows better, so a change
+    // that forgets to say leaves the cache reading too much, never
+    // serving rows the save replaced.
+    virtual bool writesRows() const { return true; }
     // The units a cancel must not split. Changes that share a key are one
     // edit written in pieces -- a track's restore in each catalog, a
     // track added to Engine and put into its playlists -- and so are

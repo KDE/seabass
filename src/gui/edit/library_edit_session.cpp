@@ -49,11 +49,23 @@ LibraryEditSession::StickSpaceMeasure &stickSpaceMeasureForTesting()
     static LibraryEditSession::StickSpaceMeasure measure;
     return measure;
 }
+
+// Set and cleared by a test while no save runs; read on the save's worker.
+std::function<void()> &afterReadsLeftForTesting()
+{
+    static std::function<void()> hook;
+    return hook;
+}
 }  // namespace
 
 void LibraryEditSession::setStickSpaceMeasureForTesting(StickSpaceMeasure measure)
 {
     stickSpaceMeasureForTesting() = std::move(measure);
+}
+
+void LibraryEditSession::setAfterReadsLeftForTesting(std::function<void()> hook)
+{
+    afterReadsLeftForTesting() = std::move(hook);
 }
 
 namespace
@@ -553,6 +565,124 @@ std::vector<std::string> analysisFilesWrittenBy(const std::vector<std::shared_pt
     return files;
 }
 
+// What a save leaves for the catalog cache to do.
+struct CacheFollowUp
+{
+    // Every format a change wrote, or may have.
+    std::set<QString> formats;
+    // The part some change other than a playlist edit wrote: re-read
+    // whole. The rest only had playlists edited, and get their playlists
+    // re-read onto the tracks already held (refreshPlaylists()).
+    std::set<QString> rowsWritten;
+};
+
+CacheFollowUp cacheFollowUpOf(const std::vector<std::shared_ptr<PendingChange>> &changes,
+                              const SaveLoopResult &result)
+{
+    CacheFollowUp followUp;
+    const std::set<QString> applied(result.appliedIds.begin(), result.appliedIds.end());
+    for (const auto &change : changes) {
+        // A skip still counts: it counts no repair, but a track deleted
+        // since the scan has had its image copied in and an AlbumArt row
+        // written before the missing row was noticed. And a failed save
+        // reports none of its changes in appliedIds: one that could not go
+        // back whole left part of them on the stick, and one that did go
+        // back put files back in place, so whatever they touched counts.
+        if (!applied.count(change->id()) && result.error.isEmpty()) {
+            continue;
+        }
+        // Only a playlist edit that says it wrote no other row: one that
+        // edited a playlist AND wrote rows is read whole like any other.
+        const bool playlistOnly = !change->playlistEdited().isEmpty() && !change->writesRows();
+        for (const QString &format : change->formatsTouched()) {
+            followUp.formats.insert(format);
+            if (!playlistOnly) {
+                followUp.rowsWritten.insert(format);
+            }
+        }
+    }
+    // A save that did not finish is re-read whole, whatever it held. And
+    // rekordbox and OneLibrary go together, as the mirror invalidates.
+    if (!result.error.isEmpty()) {
+        followUp.rowsWritten = followUp.formats;
+    }
+    if (followUp.rowsWritten.count(QStringLiteral("rekordbox")) || followUp.rowsWritten.count(QStringLiteral("onelibrary"))) {
+        for (const char *mirrored : {"rekordbox", "onelibrary"}) {
+            if (followUp.formats.count(QString::fromLatin1(mirrored))) {
+                followUp.rowsWritten.insert(QString::fromLatin1(mirrored));
+            }
+        }
+    }
+    return followUp;
+}
+
+// Brings the catalog cache up to what the save wrote. Called by the save
+// worker with the background reads of the stick still held off: the
+// formats written whole are invalidated and the ones whose playlists
+// alone were edited are claimed for a refresh (claimRefresh()) before
+// `reads` lets go, so a prefetch the save kept out, which runs again
+// then, waits for the refresh instead of reading the catalog whole for the
+// refresh to throw away. Then the refreshes start. Invalidates whatever it
+// claimed and could not hand over.
+void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordboxPath, const QString &enginePath,
+                          const std::map<std::string, LibraryCatalogCache::HeldStamp> &heldBefore,
+                          application::PrefetchRegistry::WriteScope &reads)
+{
+    LibraryCatalogCache &cache = LibraryCatalogCache::instance();
+    struct Refresh
+    {
+        std::string format;
+        std::string path;
+        LibraryCatalogCache::HeldStamp stamp;
+    };
+    std::vector<Refresh> refreshes;
+    refreshes.reserve(followUp.formats.size());
+    for (const QString &format : followUp.formats) {
+        const QString path = format == "engine" ? enginePath : rekordboxPath;
+        if (path.isEmpty()) {
+            continue;
+        }
+        if (followUp.rowsWritten.count(format)) {
+            cache.invalidateWithOneLibraryMirror(format.toStdString(), path.toStdString());
+            continue;
+        }
+        Refresh refresh{format.toStdString(), path.toStdString(), {}};
+        const auto found = heldBefore.find(refresh.format);
+        if (found != heldBefore.end()) {
+            refresh.stamp = found->second;
+        }
+        // Unclaimed, refreshPlaylists() below invalidates it and says why.
+        cache.claimRefresh(refresh.format, refresh.path, refresh.stamp);
+        refreshes.push_back(std::move(refresh));
+    }
+    reads.leave();
+    size_t handed = 0;
+    try {
+        if (const auto &hook = afterReadsLeftForTesting()) {
+            hook();
+        }
+        for (; handed < refreshes.size(); ++handed) {
+            const Refresh &refresh = refreshes[handed];
+            // Only playlists edited: their memberships re-read onto the
+            // tracks held, not the whole catalog (most of a second on a
+            // stick), on the cache's own thread. Falls back to a whole
+            // re-read by itself, and says why here.
+            std::string whyNot;
+            if (!cache.refreshPlaylists(refresh.format, refresh.path, refresh.stamp, &whyNot)) {
+                qCDebug(lcSave) << "worker:" << QString::fromStdString(refresh.format)
+                                << "playlists not refreshed, read again in full:" << QString::fromStdString(whyNot);
+            }
+        }
+    } catch (...) {
+        // A claim left standing would keep every reader of it waiting.
+        for (; handed < refreshes.size(); ++handed) {
+            cache.releaseClaim(refreshes[handed].format, refreshes[handed].path, refreshes[handed].stamp);
+            cache.invalidate(refreshes[handed].format, refreshes[handed].path);
+        }
+        throw;
+    }
+}
+
 }  // namespace
 
 void LibraryEditSession::save()
@@ -655,7 +785,6 @@ void LibraryEditSession::save()
     auto waitOver = std::make_shared<std::atomic<bool>>(false);
     m_waitOver = waitOver;
     auto heldBefore = std::make_shared<std::map<std::string, LibraryCatalogCache::HeldStamp>>();
-    m_heldBefore = heldBefore;
     m_pulledWhileWriting = false;
     m_discardAfterWrite = false;
     // The stick this save writes, as it was when the session first knew
@@ -710,7 +839,7 @@ void LibraryEditSession::save()
             // Discard from then on leaves it alone.
             wait.onClear = [waitOver] { waitOver->store(true); };
             // normal: the root of ".../PIONEER/" is the stick, not PIONEER.
-            const application::PrefetchRegistry::WriteScope reads = application::PrefetchRegistry::instance().beginWrite(
+            application::PrefetchRegistry::WriteScope reads = application::PrefetchRegistry::instance().beginWrite(
                 infrastructure::paths::normalStickRootForCatalogPath(any.toStdString()), wait);
             waitOver->store(true);
             switch (reads.entered()) {
@@ -782,7 +911,7 @@ void LibraryEditSession::save()
             // stick, as the last thing before the first write: a format
             // the save edits only playlists of is refreshed afterwards
             // only from an entry that matched here (refreshPlaylists()).
-            // Read by onSaveFinished(), after this worker has returned.
+            // Read below.
             for (const auto &[format, path] : {std::pair{"rekordbox", rekordboxPath},
                                                std::pair{"onelibrary", rekordboxPath},
                                                std::pair{"engine", enginePath}}) {
@@ -791,6 +920,11 @@ void LibraryEditSession::save()
                 }
             }
             result = runSaveLoop(changes, ctx);
+            // Here, not in onSaveFinished(): the prefetches this save kept
+            // out run again as soon as `reads` lets go, and must find the
+            // cache already told (followUpCatalogCache()).
+            followUpCatalogCache(cacheFollowUpOf(changes, result), rekordboxPath, enginePath, *heldBefore, reads);
+            result.catalogCacheFollowedUp = true;
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());
         }
@@ -812,20 +946,10 @@ void LibraryEditSession::onSaveFinished()
     const std::set<QString> skipped(result.skippedIds.begin(), result.skippedIds.end());
     const std::set<QString> leftAlone(result.leftAloneIds.begin(), result.leftAloneIds.end());
     const std::set<QString> damagedRow(result.damagedRowIds.begin(), result.damagedRowIds.end());
-    std::set<QString> formats;
-    // The formats some change other than a playlist edit wrote: re-read
-    // whole. The rest only had playlists edited, and get their playlists
-    // re-read onto the tracks already held (refreshPlaylists below).
-    std::set<QString> rowsWritten;
-    const auto noteFormats = [&](const PendingChange &change) {
-        const bool playlistOnly = !change.playlistEdited().isEmpty();
-        for (const QString &format : change.formatsTouched()) {
-            formats.insert(format);
-            if (!playlistOnly) {
-                rowsWritten.insert(format);
-            }
-        }
-    };
+    // What the catalog cache has to be told, while the changes still exist:
+    // the erase below takes the applied ones with it. Only used when the
+    // worker did not tell it itself.
+    const CacheFollowUp followUp = cacheFollowUpOf(m_changes, result);
     // Counted here, while the changes still exist: the erase below takes
     // the applied ones with it. In units, not in changes -- see
     // PendingChange::unitsWritten(). A skip leaves the pending list with
@@ -855,20 +979,8 @@ void LibraryEditSession::onSaveFinished()
                 writtenUnits += change->unitsWritten() - change->unitsSkipped();
                 skippedUnits += change->unitsSkipped();
             }
-            // A skip still invalidates: it counts no repair, but a track
-            // deleted since the scan has had its image copied in and an
-            // AlbumArt row written before the missing row was noticed.
-            noteFormats(*change);
         } else {
             stillPendingUnits += change->unitsWritten();
-            // A failed save reports none of its changes in appliedIds. One
-            // that could not go back whole left part of them on the stick,
-            // and one that did go back put files back in place: whatever
-            // they touched is re-read rather than shown as it was, and
-            // never refreshed (below, a failed save re-reads whole).
-            if (!result.error.isEmpty()) {
-                noteFormats(*change);
-            }
         }
     }
     m_changes.erase(std::remove_if(m_changes.begin(), m_changes.end(),
@@ -876,42 +988,16 @@ void LibraryEditSession::onSaveFinished()
                     m_changes.end());
     clearOwnerIfClean();
 
-    // A save that did not finish is re-read whole, whatever it held. And
-    // rekordbox and OneLibrary go together, as the mirror invalidates.
-    if (!result.error.isEmpty()) {
-        rowsWritten = formats;
-    }
-    if (rowsWritten.count(QStringLiteral("rekordbox")) || rowsWritten.count(QStringLiteral("onelibrary"))) {
-        for (const char *mirrored : {"rekordbox", "onelibrary"}) {
-            if (formats.count(QString::fromLatin1(mirrored))) {
-                rowsWritten.insert(QString::fromLatin1(mirrored));
-            }
-        }
-    }
-    for (const QString &format : formats) {
-        const QString path = format == "engine" ? m_enginePath : m_rekordboxPath;
-        if (path.isEmpty()) {
-            continue;
-        }
-        if (rowsWritten.count(format)) {
-            LibraryCatalogCache::instance().invalidateWithOneLibraryMirror(format.toStdString(), path.toStdString());
-        } else {
-            // Only playlists edited: their memberships re-read onto the
-            // tracks held, not the whole catalog (most of a second on a
-            // stick), on the cache's own thread. Falls back to a whole
-            // re-read by itself, and says why here.
-            LibraryCatalogCache::HeldStamp before;
-            if (m_heldBefore) {
-                const auto found = m_heldBefore->find(format.toStdString());
-                if (found != m_heldBefore->end()) {
-                    before = found->second;
-                }
-            }
-            std::string whyNot;
-            if (!LibraryCatalogCache::instance().refreshPlaylists(format.toStdString(), path.toStdString(), before,
-                                                                  &whyNot)) {
-                qCDebug(lcSave) << "session:" << format << "playlists not refreshed, read again in full:"
-                                << QString::fromStdString(whyNot);
+    // The worker tells the catalog cache what it wrote unless it stopped
+    // before it got there: it then wrote nothing, or failed, and whatever
+    // a failed save touched is read again whole (cacheFollowUpOf()). With
+    // the background reads already going again, nothing is refreshed here.
+    if (!result.catalogCacheFollowedUp) {
+        for (const QString &format : followUp.formats) {
+            const QString path = format == "engine" ? m_enginePath : m_rekordboxPath;
+            if (!path.isEmpty()) {
+                LibraryCatalogCache::instance().invalidateWithOneLibraryMirror(format.toStdString(),
+                                                                               path.toStdString());
             }
         }
     }

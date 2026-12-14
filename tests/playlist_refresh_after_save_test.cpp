@@ -32,6 +32,12 @@
 //    whole with both saves' playlists.
 // 9. A save that fails halfway invalidates every catalog it touched, a
 //    playlist-only one too, and refreshes none.
+// 10. A prefetch the save kept out, which runs again as the save lets go
+//     of the stick, waits for the refresh: a playlist-only save causes no
+//     catalog pass at all, not one the refresh then throws away.
+// 11. A change that edits a playlist and says it writes other rows too
+//     (PendingChange::writesRows()) has its catalogs read again whole, not
+//     only their playlists.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -210,11 +216,71 @@ public:
     QString description() const override { return QStringLiteral("fails halfway"); }
     QString unit() const override { return QStringLiteral("playlists"); }
     QString playlistEdited() const override { return QStringLiteral("Refresh Failing"); }
+    bool writesRows() const override { return false; }
     QStringList formatsTouched() const override
     {
         return {QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
     }
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::failure(QStringLiteral("made to fail")); }
+
+private:
+    QString m_owner;
+};
+
+// A playlist-only change of all three catalogs that writes nothing and,
+// while the save holds the stick, has `during` ask for prefetches: the
+// save keeps them out, and they run again once it lets go.
+class PrefetchesMidSave final : public PendingChange
+{
+public:
+    PrefetchesMidSave(QString owner, std::function<void()> during)
+        : m_owner(std::move(owner))
+        , m_during(std::move(during))
+    {
+    }
+    QString id() const override { return QStringLiteral("test:prefetches-mid-save"); }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("prefetches mid save"); }
+    QString unit() const override { return QStringLiteral("playlists"); }
+    QString playlistEdited() const override { return QStringLiteral("Refresh Rerun"); }
+    bool writesRows() const override { return false; }
+    QStringList formatsTouched() const override
+    {
+        return {QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+    }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        m_during();
+        return ChangeOutcome::success();
+    }
+
+private:
+    QString m_owner;
+    std::function<void()> m_during;
+};
+
+// A change of all three catalogs that edits a playlist and says it
+// writes other rows too (it writes nothing at all here): it must be read
+// whole after the save like any track edit, not only have its playlists
+// re-read.
+class EditsPlaylistAndRows final : public PendingChange
+{
+public:
+    explicit EditsPlaylistAndRows(QString owner)
+        : m_owner(std::move(owner))
+    {
+    }
+    QString id() const override { return QStringLiteral("test:edits-playlist-and-rows"); }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("edits a playlist and rows"); }
+    QString unit() const override { return QStringLiteral("playlists"); }
+    QString playlistEdited() const override { return QStringLiteral("Refresh Rows"); }
+    bool writesRows() const override { return true; }
+    QStringList formatsTouched() const override
+    {
+        return {QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+    }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
 
 private:
     QString m_owner;
@@ -258,8 +324,13 @@ int main(int argc, char **argv)
     std::map<std::string, int> passes;
     std::mutex counting;
     const auto real = LibraryCatalogCache::realStageForTesting();
-    // A date pinned per format stands in for a FAT stick's two-second
-    // clock: a save landing in the same tick leaves the date as it was.
+    // A date pinned per format stands in for a FAT stick's clock. FAT
+    // keeps a file's modification time in two-second steps, so a save that
+    // lands in the same step as the read before it leaves the catalog's
+    // date exactly as the cache holds it: the date cannot tell a reader the
+    // file changed. Pinning makes that happen on every run, not only when
+    // the timing falls that way, and on ext4 or tmpfs scratch too, whose
+    // dates move by the nanosecond.
     const auto realMtime = LibraryCatalogCache::realMtimeForTesting();
     std::map<std::string, std::chrono::system_clock::time_point> pinnedMtime;
     std::mutex pinning;
@@ -664,6 +735,90 @@ int main(int argc, char **argv)
         }
         session->discard();
         std::cout << "case 9 (a save failing halfway invalidates every catalog it touched, refreshes none) OK\n";
+    }
+
+    // 10.
+    {
+        holdEverything();
+        counted.waitUntilPrefetchIdle();
+        const Before before = snapshot();
+        const int readsBefore = membershipReads;
+        const std::string playlist = "Refresh Rerun";
+        auto create = std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all);
+        const QString owner = create->owner();
+        assert(session->stage(std::move(create)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
+        std::atomic<bool> askedMidSave{false};
+        assert(session->stage(std::make_unique<PrefetchesMidSave>(owner, [&] {
+            for (const auto &format : Formats) {
+                counted.prefetch(format, pathOf.at(format));
+            }
+            // Taken up and kept out: no pass, a run owed for later.
+            counted.waitUntilPrefetchIdle();
+            askedMidSave = true;
+        })));
+        // Hold the worker between letting the reads go and starting the
+        // refreshes until a run owed has parked on a claimed catalog, so the
+        // run always gets there first rather than only when it loses the
+        // race to the refresh. A run that reads the catalog whole instead
+        // never parks, and is caught by the pass count below (2 s cap).
+        bool parked = false;
+        LibraryEditSession::setAfterReadsLeftForTesting([&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!(parked = counted.waitingCallers() > 0) && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        });
+        saveNow(session);
+        LibraryEditSession::setAfterReadsLeftForTesting({});
+        assert(askedMidSave);
+        assert(parked && "a prefetch run again during the save's follow-up waits on the claimed catalog");
+        // The runs owed start as the save lets go; then wait for all of it.
+        counted.waitUntilRefreshesIdle();
+        counted.waitUntilPrefetchIdle();
+        counted.waitUntilRefreshesIdle();
+        assert(membershipReads == readsBefore + 3 && "a refresh per catalog");
+        for (const auto &format : Formats) {
+            if (passCount(format) != before.passes.at(format)) {
+                std::cerr << format << ": " << passCount(format) - before.passes.at(format)
+                          << " catalog pass(es) after a playlist-only save\n";
+            }
+            assert(passCount(format) == before.passes.at(format)
+                   && "the prefetch run again after the save waits for the refresh, no full read");
+            assert(counted.invalidationCount(format, pathOf.at(format)) == before.invalidations.at(format));
+            const auto after = counted.tracksFor(format, pathOf.at(format), Detail::Full);
+            assert(passCount(format) == before.passes.at(format));
+            expectPlaylistsAsWhole(format, after, playlist);
+        }
+        std::cout << "case 10 (a prefetch run again after a playlist-only save waits for the refresh, no full read) OK\n";
+    }
+
+    // 11.
+    {
+        holdEverything();
+        counted.waitUntilPrefetchIdle();
+        const Before before = snapshot();
+        const int readsBefore = membershipReads;
+        const std::string playlist = "Refresh Rows";
+        auto create = std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all);
+        const QString owner = create->owner();
+        assert(session->stage(std::move(create)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
+        assert(session->stage(std::make_unique<EditsPlaylistAndRows>(owner)));
+        saveNow(session);
+        counted.waitUntilRefreshesIdle();
+        counted.waitUntilPrefetchIdle();
+        assert(membershipReads == readsBefore && "a change that wrote rows refreshes nothing");
+        for (const auto &format : Formats) {
+            assert(counted.invalidationCount(format, pathOf.at(format)) > before.invalidations.at(format)
+                   && "a playlist edit that wrote rows invalidates the catalog");
+            const auto after = counted.tracksFor(format, pathOf.at(format), Detail::Full);
+            assert(passCount(format) > before.passes.at(format) && "and it is read again whole");
+            expectPlaylistsAsWhole(format, after, playlist);
+        }
+        std::cout << "case 11 (a playlist edit that also writes rows is read again whole) OK\n";
     }
     counted.setMembershipsFnForTesting(nullptr);
     LibraryCatalogCache::setInstanceForTesting(nullptr);

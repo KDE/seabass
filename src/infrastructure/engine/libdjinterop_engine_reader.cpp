@@ -1543,6 +1543,13 @@ std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> enginePlayl
     // the full read's ten-second wait for a database another connection is
     // writing: the refresh holds a prefetch ticket, and a save would wait
     // that long behind it. Busy, it gives way to the full read, which waits.
+    // Right after a save that committed there is no journal to find, and
+    // this costs one listing of Database2. Should it find one, the rollback
+    // writes the stick: that is safe here for the same reason as in a full
+    // read, the ticket, which a save's beginWrite() waits for, so no save
+    // writes beside it. A journal it cannot roll back throws
+    // (EngineJournalNotRecovered); the refresh then gives way to the full
+    // read, which meets it too and says so.
     const std::string busy = recoverEnginePendingJournals(engineLibraryPath);
     if (!busy.empty()) {
         throw std::runtime_error("the Engine Library is being written right now (" + busy + " is locked)");
