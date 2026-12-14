@@ -1456,9 +1456,10 @@ minor tracks (chords i VI III VII, which are also the relative major's
 vi IV I V) now read as their relative major, where Key 1 had the minor
 by a hair.
 
-The margin, against the same 1,763 keys (ours wrong on 41 %): wrong on
-65 % of the least sure fifth of the clips and on 16 % of the surest
-fifth; the least sure half holds 70 % of the wrong keys. Worth a list,
+Key 1's margin, against the same 1,763 keys (Key 1 wrong on 41 %, Key 2
+on 36 %): wrong on 65 % of the least sure fifth of the clips and on
+16 % of the surest fifth; the least sure half holds 70 % of the wrong
+keys. Key 2's margin has not been scored this way. Worth a list,
 and no more exact than that. (Clips of two minutes at a low bit rate,
 and electronic music only.)
 

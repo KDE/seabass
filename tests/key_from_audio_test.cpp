@@ -290,14 +290,13 @@ void nothingToReadAKeyFrom()
 // The benchmark's generated tracks each state their key.
 void generatedTracks()
 {
-    // The kind of miss the detector makes, kept in sight: a major key
-    // taken for its relative minor, which has the same notes. The
-    // drummer's track is in E major and came out as D flat minor until
-    // Key 2, which has it right.
+    // A major key taken for its relative minor, which has the same notes:
+    // the drummer's track is in E major and came out as D flat minor until
+    // Key 2, which has it right. Pinned, so a step back shows.
     {
         const synth::SynthTrack track = synth::renderSynthTrack(*synth::synthPreset("live-drummer-96"));
         const std::string got = found(track.samples, track.sampleRate);
-        check(got == "E" || got == "Dbm", "live-drummer-96: E major or its relative minor, found " + got);
+        check(got == "E", "live-drummer-96: E major, found " + got);
     }
     // Since Key 2 these minor presets come out as their relative major.
     // Their chords, i VI III VII (A minor's Am F C G), are also the
