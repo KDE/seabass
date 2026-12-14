@@ -179,7 +179,7 @@ bool StickSpace::backupGoesLocal() const
     return freeBytes - worstCaseBackupBytes < headroomBytes();
 }
 
-StickSpace measureStickSpace(const fs::path &stickRoot)
+StickSpace measureStickFreeSpace(const fs::path &stickRoot)
 {
     StickSpace measured;
     std::error_code ec;
@@ -195,6 +195,16 @@ StickSpace measureStickSpace(const fs::path &stickRoot)
     // `available` rather than `free`: the latter counts space only root
     // may use, which nobody here can.
     measured.freeBytes = space.available;
+    return measured;
+}
+
+StickSpace measureStickSpace(const fs::path &stickRoot)
+{
+    StickSpace measured = measureStickFreeSpace(stickRoot);
+    if (measured.capacityBytes == 0) {
+        return measured;
+    }
+    std::error_code ec;
 
     // Only the analysis tree is walked. It holds thousands of files on a
     // real stick and the whole point of measuring here is that it happens

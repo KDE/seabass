@@ -141,13 +141,16 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight()
     if (defaultSpaceForTesting()) {
         return releaseAutomaticBackupsIfTight(*defaultSpaceForTesting());
     }
-    return releaseAutomaticBackupsIfTight(infrastructure::backup::measureStickSpace(pathFromUtf8(stickRoot())));
+    // Free space only: the decision below goes by capacity and free bytes,
+    // and walking PIONEER/USBANLZ for the worst-case backup size took up to
+    // seconds on a cold stick for a figure this never reads.
+    return releaseAutomaticBackupsIfTight(infrastructure::backup::measureStickFreeSpace(pathFromUtf8(stickRoot())));
 }
 
 std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::backup::StickSpace &space)
 {
     if (space.capacityBytes == 0) {
-        // measureStickSpace() returns zeros for a stick it could not read
+        // measureStickFreeSpace() returns zeros for a stick it could not read
         // rather than throwing. Nothing measured means nothing deleted:
         // "I could not tell how full it is" is not a reason to start
         // removing the user's undo history.

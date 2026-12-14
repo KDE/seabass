@@ -54,6 +54,12 @@ struct StickSpace
 // warning nobody can act on.
 StickSpace measureStickSpace(const std::filesystem::path &stickRoot);
 
+// The same capacity and free space, without walking the analysis tree:
+// worstCaseBackupBytes stays 0. For a caller that decides on free space
+// alone (a save's tidy-up after it wrote), where the walk is the slow half
+// of the measurement on a stick and its result goes unused.
+StickSpace measureStickFreeSpace(const std::filesystem::path &stickRoot);
+
 // What availableBytes() goes by.
 struct SpaceFigures
 {

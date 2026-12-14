@@ -120,6 +120,17 @@ int main()
         assert(measured.worstCaseBackupBytes == 3000 + 5000 + 7000 + 1000);
         std::cout << "case 4 (analysis files of both kinds and catalogs counted, audio not) OK\n";
 
+        // Free space alone: the same capacity and free figures, no walk, so
+        // no backup size. What a save's tidy-up decides by.
+        StickSpace freeOnly = measureStickFreeSpace(root);
+        assert(freeOnly.capacityBytes == measured.capacityBytes);
+        assert(freeOnly.worstCaseBackupBytes == 0);
+        assert(freeOnly.freeBytes > 0);
+        assert(freeOnly.headroomBytes() == measured.headroomBytes());
+        StickSpace freeMissing = measureStickFreeSpace(root / "not-there");
+        assert(freeMissing.capacityBytes == 0 && freeMissing.freeBytes == 0);
+        std::cout << "case 4b (free space alone, no analysis walk) OK\n";
+
         fs::remove_all(root);
     }
 
