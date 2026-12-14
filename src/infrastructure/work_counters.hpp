@@ -37,6 +37,7 @@ struct WorkCountersSnapshot
     std::uint64_t pdbWriterOpens = 0;
     std::uint64_t pdbWriterCommits = 0;
     std::uint64_t backupManifestWrites = 0;
+    std::uint64_t failedDeferredCloses = 0;
 
     std::string describe() const;
 };
@@ -81,6 +82,11 @@ public:
     // its close. Once per record and once per call that adds to it, so a
     // save that notes created files one by one pays it per file.
     void noteBackupManifestWrite() { m_backupManifestWrites.fetch_add(1, std::memory_order_relaxed); }
+    // A close handed to the pool behind closeLater() that failed. The
+    // file was flushed and checked before, so its bytes are not in doubt,
+    // but a close that fails is never passed over in silence either: the
+    // pool says so on stderr and counts it here.
+    void noteFailedDeferredClose() { m_failedDeferredCloses.fetch_add(1, std::memory_order_relaxed); }
 
     WorkCountersSnapshot snapshot() const;
     void reset();
@@ -95,6 +101,7 @@ private:
     std::atomic<std::uint64_t> m_pdbWriterOpens{0};
     std::atomic<std::uint64_t> m_pdbWriterCommits{0};
     std::atomic<std::uint64_t> m_backupManifestWrites{0};
+    std::atomic<std::uint64_t> m_failedDeferredCloses{0};
 };
 
 }  // namespace seabass::infrastructure

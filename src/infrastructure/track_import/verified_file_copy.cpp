@@ -201,8 +201,12 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
 #if !defined(_WIN32)
                 // Flushed: the close may come later and on another thread
                 // (closeLater() says why on a FAT stick that is worth it).
-                // The read-back below opens its own descriptor.
-                closeLater(out.releaseFd(), pathToUtf8(destination), firstBytes);
+                // The read-back below opens its own descriptor. The name
+                // is made first: the order a call's arguments are worked
+                // out in is not fixed, and a name that throws after the
+                // release would lose the descriptor.
+                const std::string destinationName = pathToUtf8(destination);
+                closeLater(out.releaseFd(), destinationName, firstBytes);
 #endif
             }
         }

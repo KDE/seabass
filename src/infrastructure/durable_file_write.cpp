@@ -20,6 +20,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <ios>
 #include <map>
 #include <mutex>
@@ -189,8 +190,15 @@ private:
                 std::this_thread::sleep_for(std::chrono::milliseconds(delay));
             }
             // The file was flushed before it came here, so what close()
-            // says about the data has been said by fsync() already.
-            ::close(fd);
+            // says about the data has been said by fsync() already. A
+            // failure is still counted and said (never retried: on Linux
+            // the descriptor is gone whatever close() returned).
+            if (::close(fd) != 0) {
+                const int error = errno;
+                WorkCounters::instance().noteFailedDeferredClose();
+                std::cerr << "durable write: a deferred close failed (" << std::generic_category().message(error)
+                          << ")\n";
+            }
             {
                 const std::lock_guard<std::mutex> guard(m_lock);
                 --m_busy;
@@ -226,7 +234,8 @@ bool mayCloseLater(const std::string &name, std::string_view firstBytes)
     std::string lower = name;
     std::transform(lower.begin(), lower.end(), lower.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    for (const std::string_view end : {std::string_view(".db"), std::string_view(".sqlite"), std::string_view("-journal"),
+    for (const std::string_view end : {std::string_view(".db"), std::string_view(".db3"), std::string_view(".sqlite"),
+                                       std::string_view(".sqlite3"), std::string_view("-journal"),
                                        std::string_view("-wal"), std::string_view("-shm")}) {
         if (lower.size() >= end.size() && std::string_view(lower).substr(lower.size() - end.size()) == end) {
             return false;
@@ -517,10 +526,15 @@ void setDeferredCloseDelayForTesting(unsigned) {}
 void closeLater(int fd, const std::string &name, std::string_view firstBytes)
 {
     if (mayCloseLater(name, firstBytes)) {
-        DeferredCloses::instance().add(fd);
-    } else {
-        ::close(fd);
+        try {
+            DeferredCloses::instance().add(fd);
+            return;
+        } catch (...) {
+            // No room for it in the pool (an allocation, a lock): closed
+            // here instead, so the descriptor is never lost.
+        }
     }
+    ::close(fd);
 }
 
 void drainDeferredCloses() noexcept

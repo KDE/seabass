@@ -284,7 +284,7 @@ int main()
         const std::string catalog = seabass::pathToUtf8(root / "catalog.bin");
         assert(writeFileDurablyAtomic(catalog, std::string("SQLite format 3\0rest of a database", 35)));
         assert(deferredClosesPending() == 0 && "an SQLite file by its bytes is closed at once");
-        for (const char *name : {"m.db", "m.db-journal", "exportLibrary.db-wal", "x.db-shm"}) {
+        for (const char *name : {"m.db", "m.db-journal", "exportLibrary.db-wal", "x.db-shm", "Library.SQLITE3", "store.db3"}) {
             assert(writeFileDurablyAtomic(seabass::pathToUtf8(root / name), "not a header"));
             assert(deferredClosesPending() == 0 && "an SQLite file by its name is closed at once");
         }
@@ -302,6 +302,19 @@ int main()
         std::cout << "case 9 (Windows closes where it writes) OK\n";
 #endif
     }
+
+#if !defined(_WIN32)
+    // A close the pool could not make is counted and said, never lost:
+    // here a descriptor number nothing has open.
+    {
+        drainDeferredCloses();
+        const auto failedBefore = WorkCounters::instance().snapshot().failedDeferredCloses;
+        closeLater(1'000'000, seabass::pathToUtf8(root / "never.DAT"), "not a header");
+        drainDeferredCloses();
+        assert(WorkCounters::instance().snapshot().failedDeferredCloses == failedBefore + 1);
+        std::cout << "case 10 (a failed deferred close is counted) OK\n";
+    }
+#endif
 
     fs::remove_all(root);
     std::cout << "all cases passed\n";

@@ -10,11 +10,13 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <string>
 #include <vector>
 
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 #include "scratch_path.hpp"
@@ -294,6 +296,81 @@ int main()
 #endif
         std::cout << "case 9 (leftovers swept from the folder named, and nothing else) OK\n";
     }
+
+#if !defined(_WIN32)
+    // 10. The copy's descriptor goes to the close pool once the file is
+    //     flushed, and the call can still fail after that: a cancel during
+    //     the read-back, a read-back that does not match, a place taken
+    //     meanwhile. Each leaves no temporary file, and the pool has the
+    //     descriptor (still pending, since every close waits) until it is
+    //     drained.
+    {
+        using seabass::infrastructure::deferredClosesPending;
+        using seabass::infrastructure::drainDeferredCloses;
+        using seabass::infrastructure::setDeferredCloseDelayForTesting;
+        const std::string bytes = pattern(20'000);
+        write(computer / "late.mp3", bytes);
+        // The last progress call comes after the last piece and before the
+        // flush and the hand-over: what is done there lands after the
+        // copy's own loop.
+        const auto lastPiece = [&](FileCopyOptions &options, std::function<void()> action) {
+            options.chunkSize = 4096;
+            options.progress = [&bytes, action](std::uint64_t soFar) {
+                if (soFar == bytes.size()) {
+                    action();
+                }
+            };
+        };
+        const auto leftNothing = [&](const fs::path &folder, const std::vector<std::string> &expected) {
+            assert(filesUnder(folder) == expected);
+            assert(deferredClosesPending() > 0 && "the descriptor went to the pool");
+            drainDeferredCloses();
+            assert(deferredClosesPending() == 0);
+        };
+        drainDeferredCloses();
+        setDeferredCloseDelayForTesting(400);
+
+        {
+            FileCopyOptions options;
+            lastPiece(options, [&] { options.cancel.cancel(); });
+            const FileCopyResult result = copyFileVerified(computer / "late.mp3", stick / "Late" / "a" / "late.mp3", options);
+            assert(result.cancelled && !result.copied && result.error.empty());
+            leftNothing(stick / "Late", {});
+        }
+        {
+            const fs::path destination = stick / "Late" / "b" / "late.mp3";
+            fs::path temp = destination;
+            temp += ImportTempSuffix;
+            FileCopyOptions options;
+            lastPiece(options, [&] {
+                // Another byte where the copy wrote: what is read back is
+                // not what was read.
+                std::fstream out(temp, std::ios::binary | std::ios::in | std::ios::out);
+                out.seekp(100);
+                out.put(static_cast<char>(bytes[100] ^ 0x5a));
+                out.close();
+                assert(out.good());
+            });
+            const FileCopyResult result = copyFileVerified(computer / "late.mp3", destination, options);
+            assert(!result.copied && !result.cancelled);
+            assert(result.error.find("did not arrive") != std::string::npos);
+            leftNothing(stick / "Late", {});
+        }
+        {
+            const fs::path destination = stick / "Late" / "c" / "late.mp3";
+            FileCopyOptions options;
+            lastPiece(options, [&] { write(destination, "someone else's"); });
+            const FileCopyResult result = copyFileVerified(computer / "late.mp3", destination, options);
+            assert(!result.copied && !result.cancelled);
+            assert(result.error.find("already") != std::string::npos);
+            assert(read(destination) == "someone else's");
+            leftNothing(stick / "Late", {"c/late.mp3"});
+        }
+        setDeferredCloseDelayForTesting(0);
+        std::cout << "case 10 (cancel, mismatch and a taken place after the hand-over to the close pool leave "
+                     "nothing, and the pool drains) OK\n";
+    }
+#endif
 
     fs::remove_all(root);
     std::cout << "ALL VERIFIED FILE COPY CASES PASSED\n";
