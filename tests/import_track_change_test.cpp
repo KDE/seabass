@@ -43,6 +43,7 @@
 #include "gui/edit/changes/analysis_ledger_record.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/format_write_session.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -791,6 +792,43 @@ int main(int argc, char **argv)
         assert(after == before && "the stick holds what it held, byte for byte");
         std::cout << "case 11 (one manifest write per track for the files it makes; a failed save and Undo take "
                      "every one away) OK\n";
+    }
+
+    // 12. The import tells the Engine session how many files one track
+    //     closes on the stick (nine), which the session weighs on a FAT
+    //     stick with "flush". rekordbox's and OneLibrary's sessions are
+    //     told none: their choice stays as it was.
+    {
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_closes");
+        testing::levelImportCounter(stick);
+        std::vector<std::pair<std::string, int>> sessions;
+        formatWriteSessionObserverForTesting() = [&sessions](const std::string &format, int closesPerItem) {
+            sessions.emplace_back(format, closesPerItem);
+        };
+        std::vector<std::shared_ptr<PendingChange>> changes;
+        for (int i = 0; i < 2; ++i) {
+            const std::string name = "closes " + std::to_string(i) + ".flac";
+            domain::ImportedTrack t = description("/Contents/Closes/" + name);
+            t.title = "Closes " + std::to_string(i);
+            changes.push_back(std::make_shared<ImportTrackChange>(pathToUtf8(makeSource(computer, name)),
+                                                                  pathToQString(stick.root), stick.pioneerPath(),
+                                                                  stick.enginePath(), t, AllThree, 2));
+        }
+        const SaveLoopResult saved = testing::saveChanges(changes, stick.pioneerPath(), stick.enginePath());
+        formatWriteSessionObserverForTesting() = {};
+        assert(saved.error.isEmpty() && saved.appliedIds.size() == 2);
+        bool engine = false;
+        for (const auto &[format, closes] : sessions) {
+            std::cout << "  session " << format << " closes per item " << closes << "\n";
+            if (format == "engine") {
+                engine = true;
+                assert(closes == 9);
+            } else {
+                assert(closes == 0);
+            }
+        }
+        assert(engine && "the import opened an Engine session");
+        std::cout << "case 12 (the import's nine closes per track reach the Engine session, and only it) OK\n";
     }
 
     std::cout << "import_track_change_test: all cases passed\n";

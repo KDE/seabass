@@ -345,10 +345,10 @@ QString quotedPath(const std::string &path);
 //
 // closesPerItem, like the hint, comes from whichever change asks first:
 // how many files one of its items closes on the stick when written
-// directly (FormatWriteSession).
+// directly (FormatWriteSession); zero for none counted.
 FormatWriteSession &sharedFormatWriteSession(SaveContext &ctx, const std::string &format,
                                               const std::string &catalogPath, int itemCountHint,
-                                              const std::string &label, int closesPerItem = 1);
+                                              const std::string &label, int closesPerItem = 0);
 
 // The session sharedFormatWriteSession() made for this catalog in this
 // save, or nullptr when no change wrote it. Where that save's writes to

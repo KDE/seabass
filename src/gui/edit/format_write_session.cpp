@@ -19,6 +19,12 @@ namespace seabass::gui
 
 namespace fs = std::filesystem;
 
+std::function<void(const std::string &format, int closesPerItem)> &formatWriteSessionObserverForTesting()
+{
+    static std::function<void(const std::string &, int)> observer;
+    return observer;
+}
+
 std::string FormatWriteSession::databaseFileFor(const std::string &format, const std::string &catalogPath)
 {
     if (format == "engine") {
@@ -61,7 +67,12 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
     inputs.existingFileBytes = sizeEc ? 0 : m_existingBytes;
     inputs.anyItemCount = anyItemCount;
     inputs.closesPerItem = closesPerItem;
-    inputs.closeSeconds = infrastructure::closeSecondsOnFilesystemOf(pathFromUtf8(m_dbFile).parent_path());
+    if (closesPerItem > 0) {
+        inputs.closeSeconds = infrastructure::closeSecondsOnFilesystemOf(pathFromUtf8(m_dbFile).parent_path());
+    }
+    if (const auto &observer = formatWriteSessionObserverForTesting()) {
+        observer(m_format, closesPerItem);
+    }
     // Empty when there is no temporary folder: no room there, so direct.
     std::error_code tempEc;
     const fs::path scratchParent = fs::temp_directory_path(tempEc);

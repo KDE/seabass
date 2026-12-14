@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -50,9 +51,12 @@ public:
     // closesPerItem: how many files one item closes on the stick when it is
     // written directly (infrastructure::BulkWriteStrategyInputs). What a
     // close costs is asked of the stick's mount: on a FAT stick mounted
-    // with "flush" it is most of what a direct write costs.
+    // with "flush" it is most of what a direct write costs. Zero, the
+    // default, counts no close cost: only a caller that measured its
+    // closes passes a number (the track import, for Engine), so the
+    // other saves decide as they always did.
     FormatWriteSession(std::string format, std::string catalogPath, int itemCountHint, std::string label,
-                       SaveContext &ctx, bool anyItemCount = false, int closesPerItem = 1);
+                       SaveContext &ctx, bool anyItemCount = false, int closesPerItem = 0);
 
     const std::string &format() const { return m_format; }
     // Where writers should be pointed: the scratch copy's root (same
@@ -101,5 +105,9 @@ private:
     std::string m_writerElsewhere;  // OneLibrary: a writer made on another file
     SaveContext &m_ctx;
 };
+
+// For tests: called by every session made, with its format and the
+// closes per item it was given. Set only while nothing else saves.
+std::function<void(const std::string &format, int closesPerItem)> &formatWriteSessionObserverForTesting();
 
 }  // namespace seabass::gui
