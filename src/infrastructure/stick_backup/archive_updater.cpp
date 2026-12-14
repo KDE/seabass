@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "infrastructure/stick_backup/backup_bench_hooks.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
 
@@ -57,7 +58,9 @@ std::optional<ArchiveUpdater::AppendedEntry> ArchiveUpdater::appendFile(const st
     Zip64Writer::EntrySink sink = m_writer.beginFile(name, mtimeUnix);
     std::vector<std::byte> buffer(m_chunkSize);
     while (true) {
+        const auto readStart = benchStart();
         std::size_t got = source.read(buffer);
+        benchAdd(&BackupStepTimes::read, readStart);
         if (got == 0) {
             break;
         }
@@ -72,6 +75,14 @@ std::optional<ArchiveUpdater::AppendedEntry> ArchiveUpdater::appendFile(const st
     AppendedEntry result;
     result.entry = sink.finish();
     result.sha256 = sink.sha256();
+    if (BackupStepTimes *times = backupStepTimesForBench) {
+        ++times->entries;
+        times->bytes += result.entry.size;
+        if (result.entry.size >= (1u << 20)) {
+            ++times->bigEntries;
+            times->bigBytes += result.entry.size;
+        }
+    }
     return result;
 }
 
@@ -122,16 +133,25 @@ ArchiveUpdater::CommitResult ArchiveUpdater::commit(const BackupManifest &manife
     requireBegun();
     // Barrier 1: every entry's bytes are on the medium before anything
     // that could make a reader look at them exists.
+    auto step = benchStart();
     m_archive.barrier();
+    benchAdd(&BackupStepTimes::commitBarriers, step);
 
     CommitResult result;
+    step = benchStart();
     result.boundaries = m_writer.finish(manifest.serialize(), std::string(ManifestEntryName), manifest.createdAtUnix);
+    benchAdd(&BackupStepTimes::commitCentralDirectory, step);
     // Barrier 2: the new trailer is durable; from here on the file reads
     // as the new archive.
+    step = benchStart();
     m_archive.barrier();
+    benchAdd(&BackupStepTimes::commitBarriers, step);
 
     std::string error;
-    if (!verifyArchiveTail(m_archive, m_record.preLength, &error)) {
+    step = benchStart();
+    const bool verified = verifyArchiveTail(m_archive, m_record.preLength, &error);
+    benchAdd(&BackupStepTimes::commitVerify, step);
+    if (!verified) {
         // Journal stays: the next open rolls this generation back.
         throw ArchiveFormatError("archive did not verify after commit: " + error);
     }

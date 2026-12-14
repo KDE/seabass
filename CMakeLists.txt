@@ -1409,6 +1409,14 @@ if(UNIX)
     target_link_libraries(restore_bench PRIVATE seabass_core Threads::Threads ZLIB::ZLIB)
 endif()
 
+# Benchmark for a full stick backup (BackupStick::execute), driven by
+# tools/backup-bench.sh on a loop-mounted exFAT image. Not part of ctest.
+if(UNIX)
+    add_executable(backup_bench EXCLUDE_FROM_ALL tools/backup_bench.cpp)
+    target_include_directories(backup_bench PRIVATE src)
+    target_link_libraries(backup_bench PRIVATE seabass_core Threads::Threads ZLIB::ZLIB)
+endif()
+
 if(SEABASS_GUI AND Qt6_FOUND)
     qt_standard_project_setup(REQUIRES 6.8)
     if(WIN32)

@@ -4,6 +4,7 @@
 
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 
+#include "infrastructure/stick_backup/backup_bench_hooks.hpp"
 #include "infrastructure/stick_backup/file_entry_source.hpp"
 #include "infrastructure/paths/file_times.hpp"
 
@@ -556,6 +557,7 @@ DbSetCapture captureDbSet(const fs::path &stickRoot, const std::string &relative
         capture.bytesRead += attemptBytes;
 
         if (!readError && !torn && !refused) {
+            const auto secondPass = benchStart();
             // Second pass: re-hash every member on the stick. Any difference
             // from what was streamed means a writer was active.
             for (std::size_t i = 0; i < members.size() && !torn; ++i) {
@@ -565,6 +567,7 @@ DbSetCapture captureDbSet(const fs::path &stickRoot, const std::string &relative
             }
             std::optional<DbSetFingerprint> afterFp = fingerprintDbSet(mainDb);
             torn = torn || !before || !afterFp || !(*before == *afterFp) || dbSetMembers(mainDb).size() != members.size();
+            benchAdd(&BackupStepTimes::dbSecondPass, secondPass);
         }
         // Read with a sidecar out of reach, which only a salvage run's last
         // attempt does: never a clean capture, whatever the passes say.

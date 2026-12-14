@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "infrastructure/stick_backup/backup_bench_hooks.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
 
 namespace seabass::infrastructure::stick_backup
@@ -135,16 +136,22 @@ void Zip64Writer::EntrySink::write(std::span<const std::byte> bytes)
     // CRC and SHA-256 are over the uncompressed bytes: the ZIP format
     // defines the CRC that way, and the manifest digest has to describe
     // the real content whatever it was stored as.
+    auto step = benchStart();
     m_crc = crcUpdate(m_crc, bytes);
+    benchAdd(&BackupStepTimes::crc, step);
+    step = benchStart();
     m_hasher.update(bytes);
+    benchAdd(&BackupStepTimes::sha, step);
     m_bytesWritten += bytes.size();
 
+    step = benchStart();
     if (m_deflater) {
         deflateChunk(bytes, false);
     } else {
         m_writer->m_file.append(bytes);
         m_compressedBytes += bytes.size();
     }
+    benchAdd(&BackupStepTimes::append, step);
 }
 
 void Zip64Writer::EntrySink::deflateChunk(std::span<const std::byte> bytes, bool finishStream)
