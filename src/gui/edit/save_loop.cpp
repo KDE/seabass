@@ -8,6 +8,7 @@
 #include <QSet>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "application/path_key.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/mark_rekordbox_imported_change.hpp"
 #include "gui/edit/format_write_session.hpp"
@@ -212,6 +213,25 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     const std::string baselineLabel = upfront.empty() ? std::string("rekordbox-baseline") : upfront.front().label;
     if (baselineAtStart.exists && !upfront.empty()) {
         upfront.push_back({baselineAtStart.file, baselineLabel});
+    }
+    // The Engine database keepImportLevel() writes after the changes, when
+    // this save declares export.pdb: a write there moves its sequence on, so
+    // the import record is no longer level and the step runs. Backed up here
+    // under the same first label, it is one undo copy with the rest, and the
+    // step's own backup finds it done instead of opening a second record.
+    // A save that writes export.pdb without declaring it still gets the
+    // step's own backup.
+    if (importLevelWanted && !upfront.empty()) {
+        const std::string pdbKey = application::normalizedPathKey(
+            FormatWriteSession::databaseFileFor("rekordbox", ctx.rekordboxPath().toStdString()));
+        const bool writesExportPdb = std::any_of(upfront.begin(), upfront.end(), [&](const BackupTarget &target) {
+            return application::normalizedPathKey(target.file) == pdbKey;
+        });
+        if (writesExportPdb) {
+            for (const BackupTarget &target : MarkRekordboxImportedChange(ctx.enginePath(), 0).filesToBackup(ctx)) {
+                upfront.push_back({target.file, baselineLabel});
+            }
+        }
     }
 
     // One save, one bar (#58): announced once, with everything it will

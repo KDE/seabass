@@ -1001,7 +1001,9 @@ int main(int argc, char **argv)
         // Information's import counter, because export.pdb changed and
         // Engine must be told the change was Seabass's (save_loop.cpp's
         // settleImportLevel; every save that writes export.pdb does it),
-        // so the file itself changes and is backed up under that step.
+        // so the file itself changes. It is backed up once, with the save's
+        // first backup (save_loop.cpp backs it up upfront when the save
+        // declares export.pdb), so one Undo puts back both.
         const auto engineDiffs =
             seabass::testing::differences(engineDump, seabass::testing::dumpDatabase(pathToUtf8(s.mdb())));
         for (const auto &d : engineDiffs) {
@@ -1010,17 +1012,19 @@ int main(int argc, char **argv)
                 assert(false && "only Engine's import counter changed");
             }
         }
+        int engineCopies = 0;
         for (const auto &backup : result.backups) {
             infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
             for (const auto &record : store.list()) {
                 for (const auto &path : record.filePaths) {
                     assert(key(path) != key(s.oneLibraryDb()) && "no backup of OneLibrary, which nothing wrote");
-                    if (record.label == "track-edit") {
-                        assert(key(path) != key(pathToUtf8(s.mdb())) && "this change backed up no Engine database");
+                    if (key(path) == key(pathToUtf8(s.mdb()))) {
+                        ++engineCopies;
                     }
                 }
             }
         }
+        assert(engineCopies == 1 && "the Engine database is backed up once, for its import counter");
         {
             std::map<std::string, std::optional<int>> pdbRating;
             for (const auto &t : s.readAll()) {

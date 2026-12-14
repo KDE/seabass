@@ -16,7 +16,9 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
@@ -25,6 +27,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/mark_rekordbox_imported_change.hpp"
 #include "gui/edit/changes/repair_artwork_change.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
@@ -584,6 +587,44 @@ int main()
         assert(engineBackedUp && "and it is backed up with the save, so Undo Last Save puts it back too");
     }
     std::cout << "case 9 (a save that moves the pdb sequence carries it into Engine, scratch and direct) OK\n";
+
+    // 9b. A save that declares export.pdb backs m.db up with it, before any
+    //     change runs, under the save's first label: one undo record, not
+    //     a second one opened by the import step after the changes. Undo
+    //     Last Save puts m.db back the bytes it was.
+    {
+        const TwoCatalogs stick = makeTwoCatalogStick(root / "import-upfront", 500, 500);
+        const fs::path mdb = stick.engine / "Database2" / "m.db";
+        const auto bytesOf = [](const fs::path &file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        const std::string mdbBefore = bytesOf(mdb);
+        const std::string pdbBefore = bytesOf(stick.pioneer / "rekordbox" / "export.pdb");
+        const QString rbPath = pathToQString(stick.pioneer);
+        const QString enginePath = pathToQString(stick.engine);
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, nullptr, rbPath, enginePath);
+        auto result = runSaveLoop(
+            {std::make_shared<BacksUpFiles>("declares-pdb", std::vector<std::string>{pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb")}),
+             std::make_shared<MovesPdbSequence>(stick.pioneer, 501, 1)},
+            ctx);
+        assert(result.error.isEmpty() && result.warning.isEmpty());
+        assert(engineCounter(stick.engine) == 501);
+        assert(result.backups.size() == 1 && "m.db joins the save's one record");
+        assert(!result.backups.front().id.endsWith(QStringLiteral("-engine-import-counter"))
+               && "the import step found m.db already backed up");
+        assert(bytesOf(mdb) != mdbBefore);
+
+        CancellationToken undoToken;
+        SaveContext undoCtx(undoToken, noProgress, nullptr, rbPath, enginePath);
+        auto undone = runSaveLoop({std::make_shared<RestoreBackupsChange>(result.backups)}, undoCtx);
+        assert(undone.error.isEmpty());
+        assert(bytesOf(mdb) == mdbBefore && "Undo Last Save puts m.db back the bytes it was");
+        assert(bytesOf(stick.pioneer / "rekordbox" / "export.pdb") == pdbBefore);
+        assert(engineCounter(stick.engine) == 500);
+        std::cout << "case 9b (m.db is backed up up front with a save that declares export.pdb, and Undo restores it) OK\n";
+    }
 
     // Apart before: the stick already had an import offer pending. It used
     // to be left pending, on the thought that the rekordbox library had
