@@ -12,6 +12,7 @@
 
 #include "infrastructure/scratch_dir_guard.hpp"
 
+#include <chrono>
 #include <cstdint>
 
 #include <QString>
@@ -30,6 +31,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/operation_log.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "domain/stick_write_speed.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/undo_tracking.hpp"
 
@@ -154,6 +156,56 @@ public:
     // LibraryEditSession, which makes its own SaveContext out of the
     // test's reach. nullopt (the default) measures, as production does.
     static void setDefaultMeasuredSpaceForTesting(const std::optional<infrastructure::backup::StickSpace> &space);
+
+    // What earlier saves measured of this stick's writing in this port,
+    // and the Performance page's read speed, for FormatWriteSession's
+    // choice between writing a database directly and through a scratch
+    // copy. Empty (the default) leaves every figure to the estimates.
+    struct StickWriteCosts
+    {
+        domain::MeasuredWriteCosts measured;
+        std::optional<double> readBytesPerSec;
+    };
+    void setStickWriteCosts(const StickWriteCosts &costs) { m_writeCosts = costs; }
+    const StickWriteCosts &stickWriteCosts() const;
+    // Test seam, process-wide, as setDefaultMeasuredSpaceForTesting():
+    // the costs every SaveContext reads instead of its own.
+    static void setDefaultStickWriteCostsForTesting(const std::optional<StickWriteCosts> &costs);
+
+    // What this save measured of the stick's writing, recorded after it
+    // (stick_write_costs.hpp). Only what crossed the stick counts: a
+    // write of at least kMeasuredWriteMinBytes (an Undo archive, a
+    // scratch copy's commit), a playlist edit written straight into the
+    // stick's database, OneLibrary's fold after such edits.
+    static constexpr std::uintmax_t kMeasuredWriteMinBytes = 1024 * 1024;
+    struct WriteMeasurements
+    {
+        std::uintmax_t writeBytes = 0;
+        double writeSeconds = 0.0;
+        double engineEditSeconds = 0.0;
+        int engineEdits = 0;
+        double oneLibraryEditSeconds = 0.0;
+        int oneLibraryEdits = 0;
+        double foldSeconds = 0.0;
+        int folds = 0;
+    };
+    const WriteMeasurements &writeMeasurements() const { return m_measured; }
+    // `bytes` written to the stick in `seconds`; smaller writes are left
+    // out, their time is mostly the filesystem's own bookkeeping.
+    void noteWriteMeasured(std::uintmax_t bytes, double seconds);
+    void noteFoldMeasured(double seconds);
+    // An Engine playlist edit written straight into the stick's m.db:
+    // started when the change takes the save's Engine session
+    // (sharedFormatWriteSession()), done when it counts its item.
+    void noteEngineEditStarted();
+    void noteEngineEditDone();
+    // The change running wrote a playlist edit straight into the stick's
+    // exportLibrary.db.
+    void noteOneLibraryEditDirect() { m_changeOneLibraryDirect = true; }
+    // The save loop, after a change that landed: `seconds` it took,
+    // checkpoints included. What of it was neither an Engine edit nor a
+    // big write counts as its OneLibrary edit, when it made one.
+    void noteChangeMeasured(double seconds);
 
     // Backs `file` up under `label` unless this save already did; records
     // the backup for undo. Returns true when a backup was made now.
@@ -467,6 +519,15 @@ public:
 
 private:
     std::optional<infrastructure::backup::StickSpace> m_spaceForTesting;
+    StickWriteCosts m_writeCosts;
+    WriteMeasurements m_measured;
+    // The change running: its Engine edits, its big writes, whether it
+    // wrote exportLibrary.db directly. Reset by beginChange().
+    std::optional<std::chrono::steady_clock::time_point> m_engineEditStart;
+    double m_changeEngineSeconds = 0.0;
+    int m_changeEngineEdits = 0;
+    double m_changeWriteSeconds = 0.0;
+    bool m_changeOneLibraryDirect = false;
 
     // The -wal / -journal beside a SQLite database, when they exist and
     // hold bytes: backed up with the main file so a restore cannot go

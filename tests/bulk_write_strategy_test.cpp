@@ -191,6 +191,63 @@ int main()
         std::cout << "case 8 (vfat with flush is told from mountinfo) OK\n";
     }
 
+    // What saves measured of the stick decides, with the figures the WS2
+    // library on a USB 2 stick gave on 2026-12-14: m.db 3.58 MB, written
+    // at 9.2 MB/s, an Engine playlist edit 0.33 s; exportLibrary.db about
+    // 1.7 MB, a OneLibrary edit 0.29 s and its fold 0.43 s.
+    {
+        constexpr double MB = 1024.0 * 1024.0;
+        const auto mb = [](double v) { return static_cast<std::uintmax_t>(v * 1024 * 1024); };
+        BulkWriteStrategyInputs engine;
+        engine.anyItemCount = true;
+        engine.existingFileBytes = mb(3.58);
+        engine.itemCount = 10;
+        // Unmeasured: 10 x 0.2 s against a copy at 5 MB/s, direct.
+        assert(!shouldUseWholeFileReplace(engine));
+        engine.measuredWriteBytesPerSec = 9.2 * MB;
+        engine.measuredEditSeconds = 0.33;
+        // 10 x 0.33 = 3.3 s against (0.05 + 2 x 0.39) x 1.5 = 1.24 s: the copy.
+        assert(shouldUseWholeFileReplace(engine));
+        // One edit, 0.33 s, is still cheaper written straight in.
+        engine.itemCount = 1;
+        assert(!shouldUseWholeFileReplace(engine));
+
+        BulkWriteStrategyInputs oneLibrary;
+        oneLibrary.anyItemCount = true;
+        oneLibrary.existingFileBytes = mb(1.7);
+        oneLibrary.itemCount = 1;
+        assert(!shouldUseWholeFileReplace(oneLibrary));
+        oneLibrary.measuredWriteBytesPerSec = 9.2 * MB;
+        oneLibrary.measuredEditSeconds = 0.29;
+        // Without the fold, 0.29 s against 0.63 s: direct.
+        assert(!shouldUseWholeFileReplace(oneLibrary));
+        oneLibrary.measuredFoldSeconds = 0.43;
+        // 0.29 + 0.43 = 0.72 s against 0.63 s: the copy.
+        assert(shouldUseWholeFileReplace(oneLibrary));
+
+        // A measured write speed comes before the Performance page's read
+        // speed: a stick that reads fast and writes slowly keeps writing
+        // directly.
+        BulkWriteStrategyInputs slowWriter = engine;
+        slowWriter.itemCount = 10;
+        slowWriter.knownSequentialBytesPerSec = 50.0 * MB;
+        slowWriter.measuredWriteBytesPerSec.reset();
+        assert(shouldUseWholeFileReplace(slowWriter));
+        slowWriter.measuredWriteBytesPerSec = 1.0 * MB;
+        assert(!shouldUseWholeFileReplace(slowWriter));
+
+        // A playlist edit's measured time is not a sync item's: outside a
+        // save of playlist edits alone, items cost the conservative 0.2 s.
+        BulkWriteStrategyInputs sync;
+        sync.itemCount = 20;
+        sync.existingFileBytes = mb(10);
+        sync.measuredWriteBytesPerSec = 10.0 * MB;
+        sync.measuredEditSeconds = 0.01;
+        // 20 x 0.2 = 4 s against (0.05 + 2) x 1.5 = 3.08 s.
+        assert(shouldUseWholeFileReplace(sync));
+        std::cout << "case 9 (measured write speed, edit cost and fold decide) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

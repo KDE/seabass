@@ -163,12 +163,16 @@ struct RestoreWriterContext
             useSaveLeadIns(ctx, *engineWriter, realRoot);
             writer = std::move(engineWriter);
         } else {
-            // OneLibrary writes go to the REAL root, never to a scratch
-            // copy, for the WAL reason spelled out on the mirror above:
-            // a scratch copy commits the .db file alone and leaves the
-            // rows behind in the -wal file. Engine's m.db is a
-            // rollback-journal database and has no such problem, which
-            // is why only this branch differs.
+            // OneLibrary writes are asked for on the REAL root, never on
+            // a scratch copy of this change's own, for the WAL reason
+            // spelled out on the mirror above: a scratch copy commits the
+            // .db file alone and leaves the rows behind in the -wal file.
+            // Engine's m.db is a rollback-journal database and has no such
+            // problem, which is why only this branch differs. A save of
+            // playlist edits that opened the writer on its own copy
+            // before this change hands that one out instead
+            // (sharedOneLibraryWriter()), and the copy it commits holds
+            // what this change wrote.
             //
             // Empty map: each change registers its own track through
             // notePath() as it applies, so one adapter serves the save,

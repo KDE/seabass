@@ -1,0 +1,221 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The write speeds saves measure of a stick: which figures a save plans
+// with, when a port's baseline moves, when "Writes slowly" shows, and the
+// file they are kept in.
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "domain/stick_write_speed.hpp"
+#include "infrastructure/local/stick_write_speed_history.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass::domain;
+namespace fs = std::filesystem;
+
+namespace
+{
+
+constexpr double MB = 1024.0 * 1024.0;
+
+bool near(double a, double b)
+{
+    return std::fabs(a - b) < 1e-9 * std::max(1.0, std::fabs(b));
+}
+
+WriteSpeedSample sample(const std::string &day, const std::string &port, const char *kind, double value,
+                        double mbps = 480.0)
+{
+    return WriteSpeedSample{day + "T12:00:00Z", port, mbps, kind, value};
+}
+
+// `count` write samples of `bytesPerSec` in `port`, one a day from `firstDay` of December.
+void addWrites(std::vector<WriteSpeedSample> &out, const std::string &port, int count, double bytesPerSec,
+               int firstDay = 1, double mbps = 480.0)
+{
+    for (int i = 0; i < count; ++i) {
+        char day[16];
+        std::snprintf(day, sizeof day, "2026-12-%02d", firstDay + i);
+        out.push_back(sample(day, port, WriteSpeedSample::kWrite, bytesPerSec, mbps));
+    }
+}
+
+void testMeasuredCostsPreferThisPort()
+{
+    const StickPort here{"2-1", 480.0};
+    std::vector<WriteSpeedSample> s;
+    addWrites(s, "2-1", 3, 9 * MB);
+    addWrites(s, "3-2", 3, 30 * MB);
+    s.push_back(sample("2026-12-05", "3-2", WriteSpeedSample::kEngineEdit, 0.5));
+    s.push_back(sample("2026-12-05", "2-1", WriteSpeedSample::kFold, 0.43));
+    const MeasuredWriteCosts c = measuredWriteCostsFor(s, here);
+    assert(c.writeBytesPerSec && near(*c.writeBytesPerSec, 9 * MB));
+    // None in this port: another port's figure beats none at all.
+    assert(c.engineEditSeconds && near(*c.engineEditSeconds, 0.5));
+    assert(c.foldSeconds && near(*c.foldSeconds, 0.43));
+    assert(!c.oneLibraryEditSeconds);
+
+    // The same port at another link speed is another place.
+    const MeasuredWriteCosts other = measuredWriteCostsFor(s, StickPort{"2-1", 5000.0});
+    assert(other.writeBytesPerSec);
+    const double all = *other.writeBytesPerSec;
+    assert(all > 9 * MB && all < 30 * MB);
+}
+
+void testMedianOfTheNewestTen()
+{
+    const StickPort here{"2-1", 480.0};
+    std::vector<WriteSpeedSample> s;
+    addWrites(s, "2-1", 10, 1 * MB, 1);   // old and slow
+    addWrites(s, "2-1", 10, 20 * MB, 11); // the newest ten
+    int found = 0;
+    const auto median = recentMedian(s, here, WriteSpeedSample::kWrite, kWriteSpeedMedianOf, &found);
+    assert(found == 10 && median && near(*median, 20 * MB));
+
+    std::vector<WriteSpeedSample> even;
+    even.push_back(sample("2026-12-01", "2-1", WriteSpeedSample::kWrite, 2 * MB));
+    even.push_back(sample("2026-12-02", "2-1", WriteSpeedSample::kWrite, 4 * MB));
+    assert(near(*recentMedian(even, here, WriteSpeedSample::kWrite, 10), 3 * MB));
+    // A zero is never a measurement.
+    even.push_back(sample("2026-12-03", "2-1", WriteSpeedSample::kWrite, 0.0));
+    assert(near(*recentMedian(even, here, WriteSpeedSample::kWrite, 10), 3 * MB));
+}
+
+void testBaseline()
+{
+    const StickPort here{"2-1", 480.0};
+    std::vector<WriteSpeedSample> s;
+    addWrites(s, "2-1", 9, 10 * MB);
+    assert(!nextBaseline(s, here, "2026-12-10T00:00:00Z"));  // fewer than ten
+    addWrites(s, "2-1", 1, 10 * MB, 10);
+    auto b = nextBaseline(s, here, "2026-12-10T00:00:00Z");
+    assert(b && b->kind == WriteSpeedSample::kBaseline && near(b->value, 10 * MB));
+    s.push_back(*b);
+
+    // Somewhat slower: the baseline holds, dated today.
+    addWrites(s, "2-1", 10, 8 * MB, 11);
+    b = nextBaseline(s, here, "2026-12-20T00:00:00Z");
+    assert(b && near(b->value, 10 * MB) && b->measuredAtUtc == "2026-12-20T00:00:00Z");
+    s.push_back(*b);
+
+    // Much slower: no new date, so "until <month>" keeps saying when it was last fast.
+    std::vector<WriteSpeedSample> slow = s;
+    addWrites(slow, "2-1", 10, 3 * MB, 21);
+    assert(!nextBaseline(slow, here, "2026-12-30T00:00:00Z"));
+
+    // Faster: the baseline rises.
+    addWrites(s, "2-1", 10, 12 * MB, 21);
+    b = nextBaseline(s, here, "2026-12-30T00:00:00Z");
+    assert(b && near(b->value, 12 * MB));
+}
+
+void testSlowWriteWarning()
+{
+    const StickPort here{"2-1", 480.0};
+    std::vector<WriteSpeedSample> s;
+    s.push_back(WriteSpeedSample{"2026-11-20T12:00:00Z", "2-1", 480.0, WriteSpeedSample::kBaseline, 10 * MB});
+    addWrites(s, "2-1", 10, 5.5 * MB);
+    assert(!slowWriteWarningFor(s, here, "2026-12-12T00:00:00Z"));  // above half
+
+    std::vector<WriteSpeedSample> half = s;
+    addWrites(half, "2-1", 10, 5 * MB, 11);  // exactly half: warned
+    auto w = slowWriteWarningFor(half, here, "2026-12-22T00:00:00Z");
+    assert(w && near(w->nowBytesPerSec, 5 * MB) && near(w->baselineBytesPerSec, 10 * MB));
+    assert(w->baselineUntilUtc == "2026-11-20T12:00:00Z");
+    assert(!w->otherPortBytesPerSec);
+
+    // Nine slow saves are not ten.
+    std::vector<WriteSpeedSample> nine;
+    nine.push_back(s.front());
+    addWrites(nine, "2-1", 9, 2 * MB);
+    assert(!slowWriteWarningFor(nine, here, "2026-12-12T00:00:00Z"));
+
+    // No baseline, no warning: slow from the start is the stick, not a change.
+    std::vector<WriteSpeedSample> none;
+    addWrites(none, "2-1", 10, 1 * MB);
+    assert(!slowWriteWarningFor(none, here, "2026-12-12T00:00:00Z"));
+
+    // Another port still fast lately: named. One measured long ago: not.
+    std::vector<WriteSpeedSample> other = half;
+    addWrites(other, "3-2", 3, 11 * MB, 18);
+    w = slowWriteWarningFor(other, here, "2026-12-22T00:00:00Z");
+    assert(w && w->otherPortBytesPerSec && near(*w->otherPortBytesPerSec, 11 * MB));
+
+    std::vector<WriteSpeedSample> stale = half;
+    for (int i = 0; i < 3; ++i) {
+        stale.push_back(WriteSpeedSample{"2026-10-01T12:00:00Z", "3-2", 480.0, WriteSpeedSample::kWrite, 11 * MB});
+    }
+    w = slowWriteWarningFor(stale, here, "2026-12-22T00:00:00Z");
+    assert(w && !w->otherPortBytesPerSec);
+
+    // Another port as slow as this one says nothing about the port.
+    std::vector<WriteSpeedSample> alike = half;
+    addWrites(alike, "3-2", 3, 6 * MB, 18);
+    w = slowWriteWarningFor(alike, here, "2026-12-22T00:00:00Z");
+    assert(w && !w->otherPortBytesPerSec);
+}
+
+void testHistoryFile(const fs::path &root)
+{
+    using seabass::infrastructure::local::StickWriteSpeedHistory;
+    const fs::path file = root / "write-speed" / "history.tsv";
+    StickWriteSpeedHistory history(file);
+    assert(history.forStick("A").empty());
+
+    std::vector<WriteSpeedSample> many;
+    addWrites(many, "2-1", StickWriteSpeedHistory::kKeep + 5, 1 * MB);
+    many.back().value = 7 * MB;
+    history.append("A", many);
+    history.append("B", {sample("2026-12-01", "2-1", WriteSpeedSample::kFold, 0.4)});
+    history.append("A", {WriteSpeedSample{"2026-12-01T00:00:00Z", "2-1", 480.0, WriteSpeedSample::kBaseline, 1 * MB}});
+    history.append("A", {WriteSpeedSample{"2026-12-02T00:00:00Z", "2-1", 480.0, WriteSpeedSample::kBaseline, 2 * MB}});
+
+    // Read back by a fresh object: from the file, not memory.
+    const auto a = StickWriteSpeedHistory(file).forStick("A");
+    int writes = 0;
+    int baselines = 0;
+    for (const auto &s : a) {
+        writes += s.kind == WriteSpeedSample::kWrite ? 1 : 0;
+        if (s.kind == WriteSpeedSample::kBaseline) {
+            ++baselines;
+            assert(near(s.value, 2 * MB) && s.measuredAtUtc == "2026-12-02T00:00:00Z");
+        }
+        assert(s.port == "2-1" && near(s.usbSpeedMbps, 480.0));
+    }
+    assert(writes == StickWriteSpeedHistory::kKeep && baselines == 1);
+    // The oldest went, the newest stayed, in order.
+    assert(near(a[writes - 1].value, 7 * MB));
+    const auto b = StickWriteSpeedHistory(file).forStick("B");
+    assert(b.size() == 1 && b[0].kind == WriteSpeedSample::kFold);
+
+    // A line this code never wrote is skipped, not fatal.
+    {
+        std::ofstream out(file, std::ios::app);
+        out << "garbage\n2026-12-03T00:00:00Z\tA\t2-1\tnot-a-number\twrite\t1\n";
+    }
+    assert(StickWriteSpeedHistory(file).forStick("A").size() == a.size());
+}
+
+}  // namespace
+
+int main()
+{
+    const fs::path root = seabass::testing::scratchRoot() / "stick_write_speed_test";
+    testMeasuredCostsPreferThisPort();
+    testMedianOfTheNewestTen();
+    testBaseline();
+    testSlowWriteWarning();
+    testHistoryFile(root);
+    std::cout << "stick_write_speed_test: ok\n";
+    return 0;
+}

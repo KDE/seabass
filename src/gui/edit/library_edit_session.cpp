@@ -25,6 +25,7 @@
 #include "application/prefetch_registry.hpp"
 #include "gui/edit/carry_on_check.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/stick_write_costs.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_progress_reporter.hpp"
@@ -857,9 +858,14 @@ void LibraryEditSession::save()
     const std::string stickIdentity =
         (m_stickIdentity.isEmpty() ? m_registry->strongStickIdentityAt(stickRoot()) : m_stickIdentity).toStdString();
 
+    // Where the save measures the stick's writing (stick_write_costs.hpp).
+    const std::string speedRoot = stickRoot().toStdString();
+    const std::string speedLabel = m_stickLabel.toStdString();
+
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
     m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
-                                           waitedForStick, waitOver, stickIdentity, heldBefore]() {
+                                           waitedForStick, waitOver, stickIdentity, heldBefore, speedRoot,
+                                           speedLabel]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -887,6 +893,12 @@ void LibraryEditSession::save()
             // those without touching export.pdb. The context is the one
             // the save then runs in, so the lookup is not made twice.
             SaveContext ctx(cancel, *bridge, status, rekordboxPath, enginePath);
+            // What earlier saves measured of this stick in this port: the
+            // routes FormatWriteSession picks are costed with it.
+            const std::optional<StickWriteKey> writeKey = stickWriteKeyFor(speedRoot, speedLabel);
+            if (writeKey) {
+                ctx.setStickWriteCosts(loadStickWriteCosts(*writeKey));
+            }
             const std::vector<std::string> analysisFiles = analysisFilesWrittenBy(changes, ctx, rekordboxPath);
             const infrastructure::StickCatalogStamps catalogsBefore = infrastructure::stampStickCatalogs(
                 rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles);
@@ -997,6 +1009,11 @@ void LibraryEditSession::save()
                 qCWarning(lcSave) << "worker: catalog cache not followed up, read again in full:" << e.what();
             } catch (...) {
                 qCWarning(lcSave) << "worker: catalog cache not followed up, read again in full";
+            }
+            // Only a save that landed: one that went back wrote its
+            // rollback too, and that is not what the next save will do.
+            if (writeKey && result.error.isEmpty() && !result.cancelled) {
+                recordStickWriteMeasurements(*writeKey, ctx.writeMeasurements());
             }
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());

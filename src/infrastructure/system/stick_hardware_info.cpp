@@ -183,6 +183,9 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
                 }
                 if (udev_device *usbDev =
                         udev_device_get_parent_with_subsystem_devtype(dev.get(), "usb", "usb_device")) {
+                    if (const char *port = udev_device_get_sysname(usbDev)) {
+                        info.usbPort = port;
+                    }
                     if (const char *speed = udev_device_get_sysattr_value(usbDev, "speed")) {
                         double mbps = 0.0;
                         try {

@@ -145,6 +145,97 @@ void SaveContext::setDefaultMeasuredSpaceForTesting(const std::optional<infrastr
     defaultSpaceForTesting() = space;
 }
 
+namespace {
+std::optional<SaveContext::StickWriteCosts> &defaultWriteCostsForTesting()
+{
+    static std::optional<SaveContext::StickWriteCosts> costs;
+    return costs;
+}
+
+double secondsSince(std::chrono::steady_clock::time_point start)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+// What an archive call was handed to copy, for its write speed: the
+// files' sizes before deflating, the bytes the stick had to take in
+// (read, deflated, written) in that time.
+std::uintmax_t bytesOf(const std::vector<std::string> &files)
+{
+    std::uintmax_t total = 0;
+    for (const std::string &file : files) {
+        std::error_code ec;
+        const auto size = fs::file_size(pathFromUtf8(file), ec);
+        total += ec ? 0 : size;
+    }
+    return total;
+}
+}  // namespace
+
+void SaveContext::setDefaultStickWriteCostsForTesting(const std::optional<StickWriteCosts> &costs)
+{
+    defaultWriteCostsForTesting() = costs;
+}
+
+const SaveContext::StickWriteCosts &SaveContext::stickWriteCosts() const
+{
+    if (defaultWriteCostsForTesting()) {
+        return *defaultWriteCostsForTesting();
+    }
+    return m_writeCosts;
+}
+
+void SaveContext::noteWriteMeasured(std::uintmax_t bytes, double seconds)
+{
+    if (bytes < kMeasuredWriteMinBytes || seconds <= 0.0) {
+        return;
+    }
+    m_measured.writeBytes += bytes;
+    m_measured.writeSeconds += seconds;
+    if (m_inChange) {
+        m_changeWriteSeconds += seconds;
+    }
+}
+
+void SaveContext::noteFoldMeasured(double seconds)
+{
+    if (seconds <= 0.0) {
+        return;
+    }
+    m_measured.foldSeconds += seconds;
+    ++m_measured.folds;
+}
+
+void SaveContext::noteEngineEditStarted()
+{
+    if (m_inChange) {
+        m_engineEditStart = std::chrono::steady_clock::now();
+    }
+}
+
+void SaveContext::noteEngineEditDone()
+{
+    if (!m_inChange || !m_engineEditStart) {
+        return;
+    }
+    m_changeEngineSeconds += secondsSince(*m_engineEditStart);
+    ++m_changeEngineEdits;
+    m_engineEditStart.reset();
+}
+
+void SaveContext::noteChangeMeasured(double seconds)
+{
+    m_measured.engineEditSeconds += m_changeEngineSeconds;
+    m_measured.engineEdits += m_changeEngineEdits;
+    if (m_changeOneLibraryDirect) {
+        const double rest = seconds - m_changeEngineSeconds - m_changeWriteSeconds;
+        if (rest > 0.0) {
+            m_measured.oneLibraryEditSeconds += rest;
+            ++m_measured.oneLibraryEdits;
+        }
+    }
+}
+
 std::uint64_t SaveContext::releaseAutomaticBackupsIfTight()
 {
     if (m_spaceForTesting) {
@@ -346,6 +437,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
             const std::vector<std::string> &absent = plan.absentByLabel[label];
             auto existing = m_recordByLabel.find(label);
             application::BackupRecord record;
+            const auto started = std::chrono::steady_clock::now();
             if (existing == m_recordByLabel.end()) {
                 // A label with only absent files still gets its record:
                 // backup() leaves an empty archive, and the absent lines
@@ -354,6 +446,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
                 // durable rewrite of it is a writable close the kernel
                 // waits a tenth of a second at.
                 record = archiveStore().backup(files, label, absent);
+                noteWriteMeasured(bytesOf(files), secondsSince(started));
                 madeHere.push_back(record.id);
                 m_recordByLabel[label] = record.id;
                 m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
@@ -361,6 +454,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
                 noteSaveInProgress();
             } else if (!files.empty()) {
                 record = archiveStore().addToArchive(existing->second, files, absent);
+                noteWriteMeasured(bytesOf(files), secondsSince(started));
             } else {
                 // Nothing to copy into the record this save already has;
                 // only absent files to note in it. Logged by its id.
@@ -522,14 +616,17 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     // after every file, so the record stays complete and readable at
     // every point a crash could happen, exactly as the loose layout was.
     // See docs/write-path-performance.md, rounds 9-16.
+    const auto started = std::chrono::steady_clock::now();
     if (existing == m_recordByLabel.end()) {
         record = archiveStore().backup({file}, label);
+        noteWriteMeasured(bytesOf({file}), secondsSince(started));
         m_recordByLabel[label] = record.id;
         m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                              QString::fromStdString(record.id)});
         noteSaveInProgress();
     } else {
         record = archiveStore().addToArchive(existing->second, {file});
+        noteWriteMeasured(bytesOf({file}), secondsSince(started));
     }
     log().record(label + ": backed up " + pathToUtf8(pathFromUtf8(file).filename()) + " -> " + record.path);
     m_backedUp[application::normalizedPathKey(file)] = record.id;
@@ -672,6 +769,11 @@ bool sameBytes(const std::string &a, const std::string &b)
 void SaveContext::beginChange(const std::vector<BackupTarget> &declared)
 {
     m_inChange = true;
+    m_engineEditStart.reset();
+    m_changeEngineSeconds = 0.0;
+    m_changeEngineEdits = 0;
+    m_changeWriteSeconds = 0.0;
+    m_changeOneLibraryDirect = false;
     for (const BackupTarget &target : declared) {
         protectForThisChange(target.file);
     }

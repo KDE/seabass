@@ -11,6 +11,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -536,12 +537,20 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
         if (session.usesScratch()) {
             scratch = &session;
             session.requireOneLibraryWriterUnder(key);
-            // Counted per change that asks, so a cancelled save still
-            // commits what the changes that landed wrote; one that is
-            // rolled back takes its count back with it.
+            // Counted once, by the change that opens the writer on the
+            // copy: so a cancelled save still commits what landed, and a
+            // change that is rolled back takes its count back with it. The
+            // writer goes with that rollback, so the next change to ask
+            // opens one again and counts again.
             session.noteItemApplied();
         }
     }
+    // A playlist edit written straight into the stick's exportLibrary.db:
+    // the save measures this change's time as OneLibrary's per-edit cost.
+    if (!scratch && !realStickRoot && ctx.playlistEditsOnly("onelibrary")) {
+        ctx.noteOneLibraryEditDirect();
+    }
+    const bool onLiveFile = scratch == nullptr;
     const std::string writtenDb = scratch ? infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(scratch->writeRoot())
                                           : infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot);
     // On the copy, the stick the analysis files are on is still the real
@@ -594,14 +603,22 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
         // rollBackChange) before the hooks run, so on that path there is
         // nothing to fold and sharedIfPresent() says so; a captured
         // reference would dangle instead.
-        ctx.onFinish([&ctx, key](bool ok) {
+        ctx.onFinish([&ctx, key, onLiveFile](bool ok) {
             if (auto *live = ctx.sharedIfPresent<infrastructure::onelibrary::OneLibraryCueWriter>(key)) {
                 // Folded on every path, cancelled or not: rows that landed
                 // belong in the database rather than in a log, and a fold
                 // that did not happen is a warning the save carries either
                 // way. ok is unused now -- the answer does not depend on it.
                 (void)ok;
+                // On the stick's own file the fold is a cost of writing
+                // edits one by one, which the next save plans with.
+                const bool measure = onLiveFile && live->hasWritten();
+                const auto started = std::chrono::steady_clock::now();
                 live->finishWriting();
+                if (measure) {
+                    ctx.noteFoldMeasured(
+                        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+                }
             }
         });
     }
@@ -774,10 +791,17 @@ FormatWriteSession &sharedFormatWriteSession(SaveContext &ctx, const std::string
     const bool anyItemCount = playlistsOnly && (format == "onelibrary" || format == "engine");
     // For the whole save: a failed change is rolled back, and the session
     // still has to commit what the changes before it wrote.
-    return ctx.sharedForWholeSave<FormatWriteSession>(key, [&]() {
+    FormatWriteSession &session = ctx.sharedForWholeSave<FormatWriteSession>(key, [&]() {
         return std::make_unique<FormatWriteSession>(format, catalogPath, hint, label, ctx, anyItemCount,
                                                     closesPerItem);
     });
+    // A playlist edit about to go straight into the stick's m.db: its time
+    // until noteItemApplied() is what the next save plans with as the
+    // per-edit cost (SaveContext::writeMeasurements()).
+    if (format == "engine" && session.writesPlaylistEditsDirectly()) {
+        ctx.noteEngineEditStarted();
+    }
+    return session;
 }
 
 FormatWriteSession *existingFormatWriteSession(SaveContext &ctx, const std::string &format,

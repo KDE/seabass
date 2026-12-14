@@ -43,9 +43,9 @@ public:
     // SaveContext::playlistEditsOnly()), so the scratch copy is not held
     // back by the minimum item count, only by its cost.
     //
-    // OneLibrary gets a scratch copy only that way, and only while the live
-    // exportLibrary.db is one file (no -wal with frames in it): the copy is
-    // of the .db alone. Its commit runs after every other finish hook, so
+    // OneLibrary gets a scratch copy only that way. OneLibrary and Engine
+    // get one only while the live database is one file (isOneFile()): the
+    // copy is of the .db alone. Its commit runs after every other finish hook, so
     // after the writer's own fold (OneLibraryCueWriter::finishWriting()),
     // and refuses a copy that is not one file either.
     //
@@ -69,7 +69,11 @@ public:
     int itemsApplied() const { return m_itemsApplied; }
 
     // Call after each item that wrote through writeRoot().
-    void noteItemApplied() { ++m_itemsApplied; }
+    void noteItemApplied();
+
+    // A playlist edit written straight into the stick's database: what
+    // SaveContext measures as the per-edit cost (noteEngineEditStarted()).
+    bool writesPlaylistEditsDirectly() const { return m_anyItemCount && !m_scratch; }
 
     // OneLibrary: the save's one writer for this database lives under
     // `key` (sharedOneLibraryWriter()), and at the commit it has to be on
@@ -88,6 +92,13 @@ public:
     // cannot be told.
     static std::optional<std::uintmax_t> walBytesOf(const std::string &dbFile);
 
+    // Whether a format's database is all in its one file, so a copy of that
+    // file is the whole library: for OneLibrary no -wal with frames in it;
+    // for Engine no -journal (a write left half done, which SQLite puts
+    // back from it on the next open) and no -wal with frames in it. Not
+    // known counts as not. export.pdb is always one file.
+    static bool isOneFile(const std::string &format, const std::string &dbFile);
+
 private:
     void commit(bool ok);
 
@@ -99,11 +110,15 @@ private:
     std::string m_writeRoot;
     std::string m_label;
     std::uintmax_t m_existingBytes = 0;
+    // The live file's last change when the copy was taken: one since means
+    // something wrote it outside the copy (commit()).
+    std::optional<std::filesystem::file_time_type> m_liveWrittenAt;
     std::optional<infrastructure::ScratchDirGuard> m_scratch;
     // Its databases are never flushed by SQLite; let go before the folder.
     std::optional<infrastructure::ScratchDatabaseFolder> m_scratchDb;
     int m_itemsApplied = 0;
     int m_itemsLanded = 0;  // by changes that completed
+    bool m_anyItemCount = false;
     std::string m_writerKey;        // OneLibrary: where the save's writer lives
     std::string m_writerElsewhere;  // OneLibrary: a writer made on another file
     SaveContext &m_ctx;

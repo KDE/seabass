@@ -16,12 +16,16 @@ struct BulkWriteStrategyInputs
 {
     int itemCount = 0;
     std::uintmax_t existingFileBytes = 0;
-    // Real measured sequential throughput for this exact stick, when
-    // available (see infrastructure::local::StickPerformanceHistory). Left unset by every caller
-    // in this codebase today -- wiring that lookup in needs a mount
-    // point/stick label these callers don't currently carry -- so a
-    // conservative fallback below is used instead.
+    // The stick's read speed as the USB Stick Performance page measured
+    // it (infrastructure::local::StickPerformanceHistory), when it has.
     std::optional<double> knownSequentialBytesPerSec;
+    // What earlier saves measured of this stick in this port
+    // (domain::measuredWriteCostsFor): write speed over writes of a
+    // megabyte or more, seconds per playlist edit written directly, and
+    // seconds OneLibrary's WAL fold took. Each unset when not measured.
+    std::optional<double> measuredWriteBytesPerSec;
+    std::optional<double> measuredEditSeconds;
+    std::optional<double> measuredFoldSeconds;
     // Skip the minimum item count and decide on the estimate alone. For a
     // save made only of playlist edits: each one is its own commit and
     // round of fsyncs against the stick, and the scratch route's extra

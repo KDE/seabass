@@ -403,6 +403,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             applyTimer.start();
             ctx.beginChange(declaredByChange[index]);
             outcome = change->apply(ctx);
+            if (outcome.ok) {
+                ctx.noteChangeMeasured(static_cast<double>(applyTimer.nsecsElapsed()) / 1e9);
+            }
             if (index % 200 == 0 || index + 1 == changes.size() || applyTimer.elapsed() > 2000) {
                 qCInfo(lcSave) << "loop: applied" << index + 1 << "of" << changes.size() << change->id() << "in"
                                << applyTimer.elapsed() << "ms";

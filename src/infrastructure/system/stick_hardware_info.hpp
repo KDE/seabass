@@ -47,6 +47,11 @@ struct StickHardwareInfo
     // used as the practical stand-in for "which USB generation/port."
     std::string usbSpeedLabel;  // e.g. "480 Mbps (USB 2.0 High-Speed)"; empty if not detected as a USB device
     double usbSpeedMbps = 0.0;  // 0 if unknown
+    // Which port of this computer the stick is in: on Linux the USB
+    // device's sysfs name, bus and port path ("2-1.3"), which stays the
+    // same for the same socket. Empty where it is not read (macOS,
+    // Windows) or not a USB device.
+    std::string usbPort;
     // Best-effort stable identifier for this specific physical stick
     // (filesystem UUID when available), so benchmark history can tell
     // "same stick, different session" apart from "different stick."

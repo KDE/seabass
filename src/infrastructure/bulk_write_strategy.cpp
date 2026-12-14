@@ -35,26 +35,31 @@ constexpr double MinDirectSecondsForWholeFileReplace = 15 * 0.2;
 constexpr double SafetyMargin = 1.5;
 
 // A conservative order-of-magnitude estimate of one direct reopen+write
-// +fsync round trip against removable media, confirmed this session to
-// be roughly this shape (a full database reopen plus a commit) for both
-// LibdjinteropEngineCueWriter and OneLibraryCueWriter. Unlike sequential
-// throughput (see knownSequentialBytesPerSec), this isn't measured per-
-// stick anywhere yet -- a natural follow-up would be recording real
-// observed per-item latency the same way the USB Stick Performance page already
-// does for sequential speed, rather than guessing indefinitely.
+// +fsync round trip against removable media, confirmed to be roughly this
+// shape (a full database reopen plus a commit) for both
+// LibdjinteropEngineCueWriter and OneLibraryCueWriter. Used for an item
+// that is not a playlist edit, and for those too until a save has
+// measured them on this stick (measuredEditSeconds): a sync writes many
+// tracks inside one change, so a playlist edit's measured time says
+// nothing about one of its items.
 constexpr double ConservativePerItemWriteSeconds = 0.2;
 
 // The kernel's sleep in fat_file_release() at the last close of a file
 // written on a vfat mount with "flush" (fs/fat/file.c: msleep(100)).
 constexpr double FatFlushCloseSeconds = 0.1;
 
-// Used only when the caller has no real measured throughput for this
-// stick. Deliberately pessimistic: guessing a stick is slower than it
-// really is just costs a few direct writes' worth of time by not taking
-// the whole-file route; guessing it's faster than it really is could
-// make the whole-file route -- which moves 2x the file's bytes -- the
-// slower choice without our knowing it.
+// Used only when nothing measured this stick's speed. Deliberately
+// pessimistic: guessing a stick is slower than it really is just costs a
+// few direct writes' worth of time by not taking the whole-file route;
+// guessing it's faster than it really is could make the whole-file route
+// the slower choice without our knowing it.
 constexpr double FallbackSequentialBytesPerSec = 5.0 * 1024 * 1024;
+
+// The whole-file route's own work besides moving the file: its folder,
+// the local copy and the per-change checkpoints of it on fast scratch
+// storage. Measured at a few milliseconds for a 3.6 MB m.db on a USB 2
+// stick (bench of 2026-12-14); counted generously.
+constexpr double WholeFileFixedSeconds = 0.05;
 
 }  // namespace
 
@@ -64,20 +69,31 @@ bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs)
         return false;
     }
 
-    double throughput = inputs.knownSequentialBytesPerSec.value_or(FallbackSequentialBytesPerSec);
-    if (throughput <= 0.0) {
+    // Write: what saves measured, else the Performance page's read speed
+    // (a stick rarely writes faster than it reads), else the fallback.
+    // Read: the Performance page's figure, else the write estimate.
+    const double write = inputs.measuredWriteBytesPerSec.value_or(
+        inputs.knownSequentialBytesPerSec.value_or(FallbackSequentialBytesPerSec));
+    const double read = inputs.knownSequentialBytesPerSec.value_or(write);
+    if (write <= 0.0 || read <= 0.0) {
         return false;
     }
 
-    const double perItemSeconds =
-        ConservativePerItemWriteSeconds + std::max(inputs.closesPerItem, 0) * std::max(inputs.closeSeconds, 0.0);
-    double directSeconds = inputs.itemCount * perItemSeconds;
+    // A playlist edit this stick has been measured at is timed whole,
+    // its closes included; anything else costs the conservative estimate
+    // plus what closing its files costs on the target.
+    const bool measuredEdit = inputs.anyItemCount && inputs.measuredEditSeconds && *inputs.measuredEditSeconds > 0.0;
+    const double perItem = measuredEdit ? *inputs.measuredEditSeconds
+                                        : ConservativePerItemWriteSeconds
+                                              + std::max(inputs.closesPerItem, 0) * std::max(inputs.closeSeconds, 0.0);
+    const double directSeconds = inputs.itemCount * perItem + inputs.measuredFoldSeconds.value_or(0.0);
     if (!inputs.anyItemCount && directSeconds < MinDirectSecondsForWholeFileReplace) {
         return false;
     }
     // The whole-file route crosses the slow medium twice: once reading
     // the existing file into scratch, once writing the patched copy back.
-    double wholeFileSeconds = 2.0 * static_cast<double>(inputs.existingFileBytes) / throughput;
+    const double bytes = static_cast<double>(inputs.existingFileBytes);
+    const double wholeFileSeconds = WholeFileFixedSeconds + bytes / read + bytes / write;
 
     return wholeFileSeconds * SafetyMargin < directSeconds;
 }
@@ -110,7 +126,7 @@ bool isUnder(std::string_view path, std::string_view mountPoint)
         return !path.empty() && path.front() == '/';
     }
     return path.substr(0, mountPoint.size()) == mountPoint
-        && (path.size() == mountPoint.size() || path[mountPoint.size()] == '/');
+        && (path.size() == mountPoint.size() || path[mountPoint.size()] == '/'); // path-ok: mount point of a file path
 }
 
 }  // namespace

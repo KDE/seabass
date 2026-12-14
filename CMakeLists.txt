@@ -608,6 +608,7 @@ add_library(seabass_core STATIC
     src/domain/track_import_plan.cpp
     src/domain/library_statistics.cpp
     src/domain/stick_performance.cpp
+    src/domain/stick_write_speed.cpp
     src/domain/local_restore.cpp
     src/domain/metadata_backup_plan.cpp
     src/domain/metadata_merge.cpp
@@ -626,6 +627,7 @@ add_library(seabass_core STATIC
     src/infrastructure/benchmark/stick_surface_check.cpp
     src/infrastructure/benchmark/stick_write_probe.cpp
     src/infrastructure/local/stick_performance_history.cpp
+    src/infrastructure/local/stick_write_speed_history.cpp
     src/infrastructure/bulk_write_strategy.cpp
     src/infrastructure/durable_file_write.cpp
     src/infrastructure/track_import/verified_file_copy.cpp
@@ -849,6 +851,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/audio/playback_timeline.cpp
     src/domain/metadata_merge.cpp
     src/domain/stick_performance.cpp
+    src/domain/stick_write_speed.cpp
     src/domain/engine_cue_translation.cpp
     src/domain/hidden_engine_cues.cpp
     src/domain/playlist_sync.cpp
@@ -1460,6 +1463,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/pending_change.hpp
         src/gui/edit/save_context.hpp
         src/gui/edit/save_context.cpp
+        src/gui/edit/stick_write_costs.cpp
         src/gui/edit/save_loop.hpp
         src/gui/edit/save_loop.cpp
         src/gui/edit/carry_on_check.hpp
@@ -6025,6 +6029,14 @@ target_link_libraries(stick_performance_probe_test PRIVATE seabass_core_testing)
 target_include_directories(stick_performance_probe_test PRIVATE src)
 target_link_libraries(stick_performance_probe_test PRIVATE storageprobe)
 add_test(NAME stick_performance_probe_test COMMAND stick_performance_probe_test)
+
+add_executable(stick_write_speed_test
+    src/infrastructure/local/stick_write_speed_history.cpp
+    tests/stick_write_speed_test.cpp
+)
+target_link_libraries(stick_write_speed_test PRIVATE seabass_core_testing)
+target_include_directories(stick_write_speed_test PRIVATE src)
+add_test(NAME stick_write_speed_test COMMAND stick_write_speed_test)
 
 # Both probes against a real stick; skips itself unless SEABASS_LIVE_STICK
 # (and, for the write half, SEABASS_LIVE_WRITE=1) is set.
