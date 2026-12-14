@@ -179,6 +179,23 @@ Rectangle {
         internal.moveFrom = internal.pendingMoveFrom;
         internal.targetIndex = internal.pendingIndex;
         internal.phase = "confirming";
+        // Shift held at the drop adds, Ctrl held moves, with no asking
+        // (the buttons' tooltips say so); both, or neither, ask.
+        const held = carrier.keyboardModifiers();
+        const shift = (held & Qt.ShiftModifier) !== 0;
+        const ctrl = (held & Qt.ControlModifier) !== 0;
+        if (!card.alreadyInTarget && shift !== ctrl) {
+            if (shift) {
+                card.addChosen(internal.targetPlaylist);
+                card.close();
+                return;
+            }
+            if (card.moveFrom.length > 0) {
+                card.moveChosen(internal.targetPlaylist, card.moveFrom);
+                card.close();
+                return;
+            }
+        }
         // Grown by its buttons, it may reach past the page's edge.
         Qt.callLater(card.keepInside);
         card.forceActiveFocus();
@@ -435,6 +452,9 @@ Rectangle {
                 visible: !card.alreadyInTarget
                 text: qsTr("Add to \"%1\"").arg(card.targetPlaylist)
                 highlighted: true
+                ToolTip.visible: hovered
+                ToolTip.delay: 400
+                ToolTip.text: qsTr("Hold Shift to add without popup")
                 onClicked: {
                     // Asked for before the card lets go, so the page can
                     // hold the place open until the add is shown there.
@@ -450,6 +470,7 @@ Rectangle {
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
                 ToolTip.text: qsTr("Add to \"%1\" and take it out of \"%2\"").arg(card.targetPlaylist).arg(card.moveFrom)
+                    + "\n" + qsTr("Hold Ctrl to move without popup")
                 onClicked: {
                     const playlist = card.targetPlaylist;
                     const from = card.moveFrom;

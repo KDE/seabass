@@ -2766,7 +2766,9 @@ Page {
         root.popupDragFrom = "";
         trackDrag.follow(popupDropArea, x, y);
         trackDrag.release();
-        if (!trackDrag.confirming) {
+        // Dropped with Shift or Ctrl held, the card has chosen already and
+        // is gone: the drop was taken all the same.
+        if (!trackDrag.confirming && trackDrag.targetPlaylist.length === 0) {
             return false;
         }
         if (root.Window.window) {

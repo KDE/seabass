@@ -37,6 +37,13 @@ public:
     Q_INVOKABLE bool carry();
     // Lets go of the grab without a signal: the drag ended some other way.
     Q_INVOKABLE void putDown();
+    // The keyboard modifiers held as the button was let go (Qt::Keyboard
+    // Modifiers as an int; Cmd on macOS is Qt::ControlModifier): the drag
+    // card reads them at the drop, so a held Shift or Ctrl skips its
+    // popup. Those of the last mouse event this item took, and those the
+    // application knows of now (a drag begun in the playlist popup has no
+    // event here). Read once per drop: the event's are forgotten.
+    Q_INVOKABLE int keyboardModifiers() const;
 
 signals:
     void carryingChanged();
@@ -58,6 +65,7 @@ private:
 
     bool m_carrying = false;
     bool m_puttingDown = false;
+    mutable Qt::KeyboardModifiers m_released;
 };
 
 }  // namespace seabass::gui

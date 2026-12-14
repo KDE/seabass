@@ -3820,6 +3820,96 @@ TestCase {
         cleanupExperimental();
     }
 
+    // ---- Shift and Ctrl at the drop: no popup ----
+
+    // A result from "Held Playlist" carried into "Held Reversed", let go
+    // at a place there with `modifiers` held; the card is left as it is.
+    function dropCarriedWithModifiers(t, modifiers) {
+        realAppSettings.hideStreamingTracks = false;
+        showPlaylist(t, "Held Playlist");
+        t.sidebar.springLoadDelay = 300;
+        const matching = showResults(t, [{title: "Carried", filePath: "/nonexistent/c.mp3",
+                                          playlistNames: ["Held Playlist"]}]);
+        const area = resultDragArea(matching, "Carried");
+        const gap = findChild(t.page, "playlistDropGap");
+        dragOnto(area, playlistRow(t, "Held Reversed"));
+        tryCompare(t.page, "shownPlaylist", "Held Reversed", 3000);
+        tryCompare(t.list, "count", 6);
+        waitForRendering(t.page);
+        const at = moveOntoLine(area, trackRow(t, 1));
+        tryCompare(gap, "gapIndex", 1, 3000);
+        mouseRelease(area, at.x, at.y + 1, Qt.LeftButton, modifiers);
+    }
+
+    function test_shiftAtTheDropAddsWithoutThePopup() {
+        const t = makeDragPage();
+        dropCarriedWithModifiers(t, Qt.ShiftModifier);
+        tryCompare(t.card, "visible", false, 3000);
+        compare(t.card.confirming, false, "no popup");
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Reversed",
+             "/nonexistent/c.mp3", "Carried", 1]]), "added at the place, and not moved");
+        cleanupExperimental();
+    }
+
+    function test_ctrlAtTheDropMovesWithoutThePopup() {
+        const t = makeDragPage();
+        dropCarriedWithModifiers(t, Qt.ControlModifier);
+        tryCompare(t.card, "visible", false, 3000);
+        compare(t.card.confirming, false, "no popup");
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Reversed",
+             "/nonexistent/c.mp3", "Carried", 1],
+            ["remove", "Held Playlist", "/nonexistent/c.mp3", "Carried"]]), "added there, taken out of the source");
+        cleanupExperimental();
+    }
+
+    function test_noModifierAtTheDropStillAsks() {
+        const t = makeDragPage();
+        dropCarriedWithModifiers(t, Qt.NoModifier);
+        compare(t.card.confirming, true, "the popup");
+        compare(t.fake.calls.length, 0, "nothing staged");
+        const add = findChild(t.card, "dropAddButton");
+        const move = findChild(t.card, "dropMoveButton");
+        compare(add.ToolTip.text, "Hold Shift to add without popup");
+        verify(move.ToolTip.text.indexOf("Hold Ctrl to move without popup") >= 0, move.ToolTip.text);
+        keyClick(Qt.Key_Escape);
+        cleanupExperimental();
+    }
+
+    // Ctrl where there is nothing to move out of (a track from no
+    // playlist shown) is no Move: the popup asks as it always did; Shift
+    // adds there.
+    function test_ctrlWithNothingToMoveOutOfStillAsksAndShiftAdds() {
+        const t = makeDragPage();
+        realAppSettings.hideStreamingTracks = false;
+        showPlaylist(t, "Held Playlist");
+        const matching = showResults(t, [{title: "Stranger", filePath: "/nonexistent/x.mp3", playlistNames: ["Other"]}]);
+        const area = resultDragArea(matching, "Stranger");
+        const gap = findChild(t.page, "playlistDropGap");
+        const start = Qt.point(area.width / 2, area.height / 2);
+        for (const modifiers of [Qt.ControlModifier, Qt.ShiftModifier]) {
+            mousePress(area, start.x, start.y, Qt.LeftButton);
+            for (let i = 1; i <= 4; ++i) {
+                mouseMove(area, start.x - 8 * i, start.y, 0, Qt.LeftButton);
+            }
+            const at = moveOntoLine(area, trackRow(t, 2));
+            tryCompare(gap, "gapIndex", 2, 3000);
+            mouseRelease(area, at.x, at.y + 1, Qt.LeftButton, modifiers);
+            if (modifiers === Qt.ControlModifier) {
+                compare(t.card.confirming, true, "Ctrl: nothing to move, the popup asks");
+                compare(t.fake.calls.length, 0);
+                keyClick(Qt.Key_Escape);
+                tryCompare(t.card, "visible", false);
+            } else {
+                tryCompare(t.card, "visible", false, 3000);
+                compare(t.fake.calls.length, 1, "Shift: one add");
+                compare(t.fake.calls[0][0], "add");
+            }
+        }
+        cleanupExperimental();
+    }
+
     // ---- Scrolling while dragging ----
 
     // Held at the bottom edge of the track list, longer than it is tall,
