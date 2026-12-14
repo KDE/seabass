@@ -350,8 +350,9 @@ int main(int argc, char **argv)
             assert(n.name != "Fresh" || (!n.isFolder && n.parentId == 0));
         }
         assert(last == "Fresh" && "export.pdb: last at the top level");
-        infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
-        assert(w.playlistContent("Fresh").empty());
+        // Each reader of the stick's database closes before the next save:
+        // Windows does not let the save replace a file that is open.
+        assert(infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistContent("Fresh").empty());
         assert(engineMembers(library, "Fresh").empty());
         const auto again = save(std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, "Fresh", all));
         assert(again.skippedIds.size() == 1 && "every library has it: a skip");
@@ -372,8 +373,7 @@ int main(int argc, char **argv)
             q1 = n.name == "Q1" ? n.id : q1;
         }
         assert(!rows.reorderPlaylist(q1, {1, 2, 4, 5, 3}) && "export.pdb's Q1 is a01, a02, a04, a05, a03");
-        infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
-        const auto content = w.playlistContent("Q1");
+        const auto content = infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistContent("Q1");
         assert(content.size() == 5 && content.back().second == 5 && "OneLibrary: last");
         assert((engineMembers(library, "Q1")
                 == std::vector<std::int64_t>{engineId[A01.relative], engineId[A02.relative], engineId[A04.relative],
@@ -381,7 +381,8 @@ int main(int argc, char **argv)
         const auto again = save(std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A03),
                                                                       QStringLiteral("Tone A03"), all));
         assert(again.skippedIds.size() == 1 && "already there: a skip");
-        assert(engineMembers(library, "Q1").size() == 5 && w.playlistContent("Q1").size() == 5);
+        assert(engineMembers(library, "Q1").size() == 5
+               && infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistContent("Q1").size() == 5);
 
         SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
         const SaveLoopResult both = runSaveLoop(
