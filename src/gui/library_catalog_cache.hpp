@@ -305,6 +305,19 @@ public:
     // invalidation for Engine.
     void invalidateWithOneLibraryMirror(const std::string &format, const std::string &path);
 
+    // After a save whose every change to this catalog was a playlist edit:
+    // re-reads only the playlist memberships and puts them on the tracks
+    // the entry already holds, keeping their rows, cues and analysis
+    // state, and dates the entry by the catalog file as it is now. A
+    // playlist edit changes no track row, so the full re-read (most of a
+    // second on a stick) would read the same rows back. Falls back to
+    // invalidate() and returns false when there is nothing to refresh (no
+    // entry, a pass in flight), when the memberships cannot be read, or
+    // when an invalidation lands while they are read. No mirror: a
+    // playlist edit in one of rekordbox and OneLibrary does not touch the
+    // other.
+    bool refreshPlaylists(const std::string &format, const std::string &path);
+
     // Every catalog on one stick at once, for a write that replaced files
     // wholesale rather than editing one catalog (a backup restore, a
     // stick clone, a format) and for a stick that was pulled: a

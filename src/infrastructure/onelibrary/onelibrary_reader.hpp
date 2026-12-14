@@ -4,8 +4,11 @@
 
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "infrastructure/database_read_copy.hpp"
 #include "application/ports/library_reader.hpp"
@@ -82,5 +85,12 @@ private:
     std::string m_pioneerRoot;
     ReadFor m_purpose = ReadFor::Reading;
 };
+
+// Every content row's playlist memberships by content_id, exactly as the
+// reader fills Track::playlists, read from a copy of exportLibrary.db
+// (#110): a refresh of the playlists alone after a save that only edited
+// playlists. Throws when the database cannot be read.
+std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> oneLibraryPlaylistMemberships(
+    const std::string &pioneerRoot);
 
 }  // namespace seabass::infrastructure::onelibrary

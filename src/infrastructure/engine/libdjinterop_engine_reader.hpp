@@ -8,6 +8,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -199,5 +200,12 @@ private:
     SampleRateSource m_sampleRateSource;
     LeadInSource m_leadInSource;
 };
+
+// Every track's playlist memberships in the Engine Library by track id,
+// exactly as the reader fills Track::playlists: a refresh of the
+// playlists alone after a save that only edited playlists. Throws when
+// the library cannot be read.
+std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> enginePlaylistMemberships(
+    const std::string &engineLibraryPath);
 
 }  // namespace seabass::infrastructure::engine

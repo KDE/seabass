@@ -1064,4 +1064,89 @@ void LibraryCatalogCache::invalidateWithOneLibraryMirror(const std::string &form
     }
 }
 
+namespace
+{
+
+// Memberships keyed as Track::sourceId spells the reader's track id.
+template <typename Id>
+std::unordered_map<std::string, std::vector<domain::PlaylistMembership>> bySourceId(
+    std::unordered_map<Id, std::vector<domain::PlaylistMembership>> memberships)
+{
+    std::unordered_map<std::string, std::vector<domain::PlaylistMembership>> keyed;
+    keyed.reserve(memberships.size());
+    for (auto &[id, playlists] : memberships) {
+        keyed.emplace(std::to_string(id), std::move(playlists));
+    }
+    return keyed;
+}
+
+std::unordered_map<std::string, std::vector<domain::PlaylistMembership>> playlistMembershipsOf(
+    const std::string &format, const std::string &path)
+{
+    if (format == "rekordbox") {
+        return bySourceId(infrastructure::rekordbox::rekordboxPlaylistMemberships(path));
+    }
+    if (format == "onelibrary") {
+        return bySourceId(infrastructure::onelibrary::oneLibraryPlaylistMemberships(path));
+    }
+    if (format == "engine") {
+        return bySourceId(infrastructure::engine::enginePlaylistMemberships(path));
+    }
+    throw std::runtime_error("no playlist memberships for catalog format " + format);
+}
+
+}  // namespace
+
+bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std::string &path)
+{
+    const std::string key = keyFor(format, path);
+    std::uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        const auto it = m_entries.find(key);
+        if (it == m_entries.end() || it->second.stage == 0 || it->second.passInFlight != 0) {
+            invalidateLocked(key);
+            return false;
+        }
+        generation = m_generation[key];
+    }
+
+    // The date first, as a pass takes it: a write landing while the
+    // memberships are read leaves the entry stale rather than fresh with
+    // the old ones.
+    std::chrono::system_clock::time_point mtime;
+    std::unordered_map<std::string, std::vector<domain::PlaylistMembership>> memberships;
+    try {
+        mtime = m_mtimeFn(format, path);
+        memberships = playlistMembershipsOf(format, path);
+    } catch (const std::exception &) {
+        invalidate(format, path);
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_entries.find(key);
+    if (it == m_entries.end() || m_generation[key] != generation || it->second.stage == 0
+        || it->second.passInFlight != 0) {
+        invalidateLocked(key);
+        return false;
+    }
+    Entry &entry = it->second;
+    for (domain::Track &track : entry.tracks) {
+        const auto found = memberships.find(track.sourceId);
+        if (found == memberships.end()) {
+            track.playlists.clear();
+        } else {
+            track.playlists = found->second;
+        }
+    }
+    entry.mtime = mtime;
+    // The row count is the same: date it by the new file too.
+    const auto count = m_counts.find(key);
+    if (count != m_counts.end() && count->second.generation == generation) {
+        count->second.mtime = mtime;
+    }
+    return true;
+}
+
 }  // namespace seabass::gui

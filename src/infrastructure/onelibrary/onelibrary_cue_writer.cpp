@@ -2018,6 +2018,19 @@ std::vector<std::string> oneLibraryPlaylistPaths(const std::string &pioneerRoot)
     return spelledPlaylistPaths(playlistRows(opened));
 }
 
+std::vector<OneLibraryCueWriter::PlaylistNode> oneLibraryPlaylistTree(const std::string &pioneerRoot)
+{
+    const StickDatabaseRead read = oneLibraryDatabaseRead(pioneerRoot);
+    SqlCipherLibrary lib;
+    SqlCipherDb opened(lib, read.pathUtf8(), /*readOnly=*/true);
+    opened.exec(oneLibraryKeyPragma(read.pathUtf8()));
+    std::vector<OneLibraryCueWriter::PlaylistNode> nodes;
+    for (const auto &r : playlistRows(opened)) {
+        nodes.push_back({r.id, r.parentId, r.sequenceNo, r.isFolder, r.name});
+    }
+    return nodes;
+}
+
 std::vector<std::pair<int64_t, int64_t>> OneLibraryCueWriter::playlistContent(const std::string &playlistPath)
 {
     SqlCipherDb &db = verifyConnection();

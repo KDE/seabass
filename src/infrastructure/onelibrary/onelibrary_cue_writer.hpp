@@ -907,6 +907,13 @@ private:
     std::function<void(const std::string &detail)> m_unmadeReadBackHandler;
 };
 
+// The playlist tree as OneLibraryCueWriter::playlistTree() gives it, read
+// from a copy of exportLibrary.db as oneLibraryPlaylistPaths() reads, so
+// the stick is left byte for byte as it was: no writer opened on the
+// live file, no -wal or -shm left beside it. Throws when the database
+// cannot be read.
+std::vector<OneLibraryCueWriter::PlaylistNode> oneLibraryPlaylistTree(const std::string &pioneerRoot);
+
 // setNamesNewCues() on while it lives: a save shares its writer. Nothing for
 // a null one.
 class NamesForNewCues

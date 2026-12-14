@@ -4696,6 +4696,19 @@ if(TARGET seabass_edit)
     set_tests_properties(track_edit_controller_test PROPERTIES
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+    # After a playlist-only save only the playlists are re-read into the
+    # catalog cache; a save with a track edit re-reads whole.
+    add_executable(playlist_refresh_after_save_test
+        tests/playlist_refresh_after_save_test.cpp
+    )
+    target_include_directories(playlist_refresh_after_save_test PRIVATE src tests)
+    target_link_libraries(playlist_refresh_after_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME playlist_refresh_after_save_test COMMAND playlist_refresh_after_save_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
+    set_tests_properties(playlist_refresh_after_save_test PROPERTIES
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
     # AddCueController's staged cues keyed by format, library and id.
     add_executable(add_cue_pending_test
         src/gui/add_cue_controller.hpp

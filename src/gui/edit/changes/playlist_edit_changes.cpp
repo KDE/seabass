@@ -575,8 +575,10 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
             const infrastructure::rekordbox::PdbRowWriter rows(exportPdbOf(path));
             take(titleChains(rows.playlistTree()));
         } else if (catalog == "onelibrary") {
-            infrastructure::onelibrary::OneLibraryCueWriter w(path);
-            take(titleChains(w.playlistTree()));
+            // From a read copy, not a writer on the live file: a writer's
+            // open costs a fifth of a second on a stick, and this runs
+            // after every save that edited a playlist.
+            take(titleChains(infrastructure::onelibrary::oneLibraryPlaylistTree(path)));
         } else if (catalog == "engine") {
             for (const auto &info : infrastructure::engine::listEnginePlaylists(path)) {
                 if (!info.folder) {

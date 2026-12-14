@@ -1535,4 +1535,24 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
     return tracks;
 }
 
+std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> enginePlaylistMemberships(
+    const std::string &engineLibraryPath)
+{
+    // As readTracksOnce() reads them: from a copy of m.db when a read of
+    // the stick's own would write beside it (#110).
+    const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
+    if (!engineExistsForReading(read)) {
+        throw std::runtime_error("no Engine Library found at " + engineLibraryPath);
+    }
+    auto db = openEngineForReading(read);
+    // Not caught, unlike the reader's: a refresh that cannot read the ids
+    // gives way to a whole read, which warns.
+    const PlaylistIdByParentAndTitle playlistIds = readPlaylistIds(read.rootUtf8());
+    std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> membership;
+    for (const auto &root : db.root_playlists()) {
+        collectPlaylistMemberships(root, "", 0, playlistIds, membership);
+    }
+    return membership;
+}
+
 }  // namespace seabass::infrastructure::engine

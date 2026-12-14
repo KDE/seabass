@@ -799,6 +799,19 @@ void LibraryEditSession::onSaveFinished()
     const std::set<QString> leftAlone(result.leftAloneIds.begin(), result.leftAloneIds.end());
     const std::set<QString> damagedRow(result.damagedRowIds.begin(), result.damagedRowIds.end());
     std::set<QString> formats;
+    // The formats some change other than a playlist edit wrote: re-read
+    // whole. The rest only had playlists edited, and get their playlists
+    // re-read onto the tracks already held (refreshPlaylists below).
+    std::set<QString> rowsWritten;
+    const auto noteFormats = [&](const PendingChange &change) {
+        const bool playlistOnly = !change.playlistEdited().isEmpty();
+        for (const QString &format : change.formatsTouched()) {
+            formats.insert(format);
+            if (!playlistOnly) {
+                rowsWritten.insert(format);
+            }
+        }
+    };
     // Counted here, while the changes still exist: the erase below takes
     // the applied ones with it. In units, not in changes -- see
     // PendingChange::unitsWritten(). A skip leaves the pending list with
@@ -831,18 +844,14 @@ void LibraryEditSession::onSaveFinished()
             // A skip still invalidates: it counts no repair, but a track
             // deleted since the scan has had its image copied in and an
             // AlbumArt row written before the missing row was noticed.
-            for (const QString &format : change->formatsTouched()) {
-                formats.insert(format);
-            }
+            noteFormats(*change);
         } else {
             stillPendingUnits += change->unitsWritten();
             // A failed save that could not go back whole left part of its
             // changes on the stick, none of them in appliedIds: whatever
             // they touched is re-read rather than shown as it was.
             if (!result.error.isEmpty() && !result.rolledBack) {
-                for (const QString &format : change->formatsTouched()) {
-                    formats.insert(format);
-                }
+                noteFormats(*change);
             }
         }
     }
@@ -851,10 +860,30 @@ void LibraryEditSession::onSaveFinished()
                     m_changes.end());
     clearOwnerIfClean();
 
+    // A save that did not finish is re-read whole, whatever it held. And
+    // rekordbox and OneLibrary go together, as the mirror invalidates.
+    if (!result.error.isEmpty()) {
+        rowsWritten = formats;
+    }
+    if (rowsWritten.count(QStringLiteral("rekordbox")) || rowsWritten.count(QStringLiteral("onelibrary"))) {
+        for (const char *mirrored : {"rekordbox", "onelibrary"}) {
+            if (formats.count(QString::fromLatin1(mirrored))) {
+                rowsWritten.insert(QString::fromLatin1(mirrored));
+            }
+        }
+    }
     for (const QString &format : formats) {
         const QString path = format == "engine" ? m_enginePath : m_rekordboxPath;
-        if (!path.isEmpty()) {
+        if (path.isEmpty()) {
+            continue;
+        }
+        if (rowsWritten.count(format)) {
             LibraryCatalogCache::instance().invalidateWithOneLibraryMirror(format.toStdString(), path.toStdString());
+        } else {
+            // Only playlists edited: their memberships re-read onto the
+            // tracks held, not the whole catalog (most of a second on a
+            // stick). Falls back to a whole re-read by itself.
+            LibraryCatalogCache::instance().refreshPlaylists(format.toStdString(), path.toStdString());
         }
     }
 

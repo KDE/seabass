@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <unordered_map>
@@ -62,6 +63,36 @@ std::string playlistPath(int64_t id, const std::unordered_map<int64_t, PlaylistI
         path += *it;
     }
     return path;
+}
+
+// Every content row's playlist memberships by content_id. The playlist
+// tree is built once up front -- same shape as every other reader in this
+// codebase (id -> {name, parent}, then a second pass resolves each
+// track's memberships to full paths, the position from playlist_content's
+// own sequenceNo). `checkCancel` runs per membership row.
+std::unordered_map<int64_t, std::vector<PlaylistMembership>> playlistMembershipsIn(
+    SqlCipherDb &db, const std::function<void()> &checkCancel)
+{
+    std::unordered_map<int64_t, PlaylistInfo> playlistTree;
+    {
+        SqlCipherStatement stmt(db, "SELECT playlist_id, name, playlist_id_parent FROM playlist");
+        while (stmt.step()) {
+            playlistTree[stmt.columnInt64(0)] = PlaylistInfo{stmt.columnText(1), stmt.columnInt64(2)};
+        }
+    }
+    std::unordered_map<int64_t, std::vector<PlaylistMembership>> playlistsByContentId;
+    SqlCipherStatement stmt(db, "SELECT content_id, playlist_id, sequenceNo FROM playlist_content");
+    while (stmt.step()) {
+        checkCancel();
+        int64_t contentId = stmt.columnInt64(0);
+        std::string path = playlistPath(stmt.columnInt64(1), playlistTree);
+        if (path.empty()) {
+            continue;
+        }
+        playlistsByContentId[contentId].push_back(PlaylistMembership{
+            path, static_cast<int>(stmt.columnInt64(2)), static_cast<std::uint32_t>(stmt.columnInt64(1))});
+    }
+    return playlistsByContentId;
 }
 
 }  // namespace
@@ -209,36 +240,11 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
     db.exec(oneLibraryKeyPragma(read.pathUtf8()));
 
-    // Playlist tree, built once up front -- same shape as every other
-    // reader in this codebase (id -> {name, parent}, then a second pass
-    // resolves each track's memberships to full paths).
-    std::unordered_map<int64_t, PlaylistInfo> playlistTree;
-    {
-        SqlCipherStatement stmt(db, "SELECT playlist_id, name, playlist_id_parent FROM playlist");
-        while (stmt.step()) {
-            playlistTree[stmt.columnInt64(0)] = PlaylistInfo{stmt.columnText(1), stmt.columnInt64(2)};
-        }
-    }
-
-    // content_id -> playlist memberships (name resolved via playlistTree,
-    // position from playlist_content's own sequenceNo).
-    std::unordered_map<int64_t, std::vector<PlaylistMembership>> playlistsByContentId;
-    {
-        SqlCipherStatement stmt(db, "SELECT content_id, playlist_id, sequenceNo FROM playlist_content");
-        while (stmt.step()) {
-            // The two passes before the track loop check the token too:
-            // together they are as long as the loop on a library with
-            // many cues, and a stop must not wait them out.
-            m_cancel.throwIfCancelled();
-            int64_t contentId = stmt.columnInt64(0);
-            std::string path = playlistPath(stmt.columnInt64(1), playlistTree);
-            if (path.empty()) {
-                continue;
-            }
-            playlistsByContentId[contentId].push_back(PlaylistMembership{
-                path, static_cast<int>(stmt.columnInt64(2)), static_cast<std::uint32_t>(stmt.columnInt64(1))});
-        }
-    }
+    // The two passes check the token too: together they are as long as
+    // the track loop on a library with many cues, and a stop must not
+    // wait them out.
+    const std::unordered_map<int64_t, std::vector<PlaylistMembership>> playlistsByContentId =
+        playlistMembershipsIn(db, [this] { m_cancel.throwIfCancelled(); });
 
     size_t total = 0;
     {
@@ -393,6 +399,18 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     progress.finish();
 
     return tracks;
+}
+
+std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> oneLibraryPlaylistMemberships(
+    const std::string &pioneerRoot)
+{
+    // From a copy (#110), as readCatalog() reads: a read-only open of the
+    // stick's own WAL-mode database writes its -shm.
+    const StickDatabaseRead read = oneLibraryDatabaseRead(pioneerRoot);
+    SqlCipherLibrary lib;
+    SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
+    db.exec(oneLibraryKeyPragma(read.pathUtf8()));
+    return playlistMembershipsIn(db, [] {});
 }
 
 }  // namespace seabass::infrastructure::onelibrary

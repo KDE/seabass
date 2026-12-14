@@ -133,4 +133,11 @@ std::vector<domain::PlaylistInfo> rekordboxPlaylistTree(const std::string &pione
 // left out. Throws when export.pdb cannot be opened.
 std::map<std::string, uint32_t> rekordboxPlaylistIdsByPath(const std::string &pioneerRoot);
 
+// Every track's playlist memberships in export.pdb by track id, exactly
+// as the reader fills Track::playlists: a refresh of the playlists alone
+// after a save that only edited playlists. Throws when export.pdb cannot
+// be opened.
+std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> rekordboxPlaylistMemberships(
+    const std::string &pioneerRoot);
+
 }  // namespace seabass::infrastructure::rekordbox

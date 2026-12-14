@@ -64,8 +64,6 @@ const std::vector<Allowed> &allowed()
          "read only: counts the playlists at a path and reads the playlist tree"},
         {"src/gui/edit/changes/playlist_edit_changes.cpp", "OneLibraryCueWriter(pioneer).contentIdsForFile(",
          "read only: asks whether a file has a row"},
-        {"src/gui/edit/changes/playlist_edit_changes.cpp", "OneLibraryCueWriter w(path)",
-         "read only: lists the playlist tree's paths"},
         {"src/gui/onelibrary_cue_writer_adapter.hpp", "std::make_unique<infrastructure::onelibrary::OneLibraryCueWriter>(",
          "the adapter's fallback when no shared writer was given; the adapter rule below makes every src/ caller "
          "give it one, so only tests reach it"},

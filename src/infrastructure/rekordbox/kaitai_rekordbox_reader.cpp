@@ -359,6 +359,70 @@ std::string playlistPath(uint32_t id, const std::unordered_map<uint32_t, Playlis
     return path;
 }
 
+// Every track's playlist memberships in export.pdb, by track id: id ->
+// {name, parent, isFolder} from PLAYLIST_TREE, then track id -> playlist
+// path(s) from PLAYLIST_ENTRIES. Both tables are small, so this is done
+// fully upfront rather than per-track. readCatalog() fills each track's
+// playlists from it, and rekordboxPlaylistMemberships() hands it out for
+// a refresh of the playlists alone.
+std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistMembershipsOf(Pdb &pdb)
+{
+    std::unordered_map<uint32_t, PlaylistTreeInfo> playlistTreeById;
+    for (const auto &table : *pdb.tables()) {
+        if (table->type() != Pdb::PAGE_TYPE_PLAYLIST_TREE) {
+            continue;
+        }
+        forEachDataPage(*table, [&](Pdb::page_t *page) {
+            for (const auto &group : *page->row_groups()) {
+                for (const auto &row : *group->rows()) {
+                    if (!row->present()) {
+                        continue;
+                    }
+                    auto *rowPlaylist = dynamic_cast<Pdb::playlist_tree_row_t *>(row->body());
+                    if (!rowPlaylist) {
+                        continue;
+                    }
+                    playlistTreeById[rowPlaylist->id()] = PlaylistTreeInfo{
+                        sqlText(rowPlaylist->name()),
+                        rowPlaylist->parent_id(),
+                        rowPlaylist->raw_is_folder() != 0,
+                    };
+                }
+            }
+        });
+    }
+
+    std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistsByTrackId;
+    for (const auto &table : *pdb.tables()) {
+        if (table->type() != Pdb::PAGE_TYPE_PLAYLIST_ENTRIES) {
+            continue;
+        }
+        forEachDataPage(*table, [&](Pdb::page_t *page) {
+            for (const auto &group : *page->row_groups()) {
+                for (const auto &row : *group->rows()) {
+                    if (!row->present()) {
+                        continue;
+                    }
+                    auto *rowEntry = dynamic_cast<Pdb::playlist_entry_row_t *>(row->body());
+                    if (!rowEntry) {
+                        continue;
+                    }
+                    auto it = playlistTreeById.find(rowEntry->playlist_id());
+                    if (it == playlistTreeById.end() || it->second.isFolder) {
+                        continue;
+                    }
+                    playlistsByTrackId[rowEntry->track_id()].push_back(domain::PlaylistMembership{
+                        playlistPath(rowEntry->playlist_id(), playlistTreeById),
+                        static_cast<int>(rowEntry->entry_index()),
+                        rowEntry->playlist_id(),
+                    });
+                }
+            }
+        });
+    }
+    return playlistsByTrackId;
+}
+
 }  // namespace
 
 std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource &source,
@@ -624,62 +688,9 @@ std::vector<domain::Track> KaitaiRekordboxReader::readCatalog(application::Progr
         });
     }
 
-    // Playlists: build id -> {name, parent, isFolder} from PLAYLIST_TREE,
-    // then track id -> playlist path(s) from PLAYLIST_ENTRIES. Both tables
-    // are small, so this is done fully upfront rather than per-track.
-    std::unordered_map<uint32_t, PlaylistTreeInfo> playlistTreeById;
-    for (const auto &table : *pdb.tables()) {
-        if (table->type() != Pdb::PAGE_TYPE_PLAYLIST_TREE) {
-            continue;
-        }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
-                    }
-                    auto *rowPlaylist = dynamic_cast<Pdb::playlist_tree_row_t *>(row->body());
-                    if (!rowPlaylist) {
-                        continue;
-                    }
-                    playlistTreeById[rowPlaylist->id()] = PlaylistTreeInfo{
-                        sqlText(rowPlaylist->name()),
-                        rowPlaylist->parent_id(),
-                        rowPlaylist->raw_is_folder() != 0,
-                    };
-                }
-            }
-        });
-    }
-
-    std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistsByTrackId;
-    for (const auto &table : *pdb.tables()) {
-        if (table->type() != Pdb::PAGE_TYPE_PLAYLIST_ENTRIES) {
-            continue;
-        }
-        forEachDataPage(*table, [&](Pdb::page_t *page) {
-            for (const auto &group : *page->row_groups()) {
-                for (const auto &row : *group->rows()) {
-                    if (!row->present()) {
-                        continue;
-                    }
-                    auto *rowEntry = dynamic_cast<Pdb::playlist_entry_row_t *>(row->body());
-                    if (!rowEntry) {
-                        continue;
-                    }
-                    auto it = playlistTreeById.find(rowEntry->playlist_id());
-                    if (it == playlistTreeById.end() || it->second.isFolder) {
-                        continue;
-                    }
-                    playlistsByTrackId[rowEntry->track_id()].push_back(domain::PlaylistMembership{
-                        playlistPath(rowEntry->playlist_id(), playlistTreeById),
-                        static_cast<int>(rowEntry->entry_index()),
-                        rowEntry->playlist_id(),
-                    });
-                }
-            }
-        });
-    }
+    // Playlists: track id -> playlist path(s), see playlistMembershipsOf.
+    const std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistsByTrackId =
+        playlistMembershipsOf(pdb);
 
     // Pre-pass: count rows across the tracks table's pages (cheap -- just
     // reads page headers, no per-row parsing) so progress can show a real
@@ -957,6 +968,19 @@ std::map<std::string, uint32_t> rekordboxPlaylistIdsByPath(const std::string &pi
         }
     }
     return ids;
+}
+
+std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> rekordboxPlaylistMemberships(
+    const std::string &pioneerRoot)
+{
+    const std::filesystem::path pdbPath = pathFromUtf8(pioneerRoot) / "rekordbox" / "export.pdb";
+    std::ifstream ifs(pdbPath, std::ifstream::binary);
+    if (!ifs.is_open()) {
+        throw std::runtime_error("could not open " + pathToUtf8(pdbPath));
+    }
+    kaitai::kstream ks(&ifs);
+    Pdb pdb(false, &ks);
+    return playlistMembershipsOf(pdb);
 }
 
 }  // namespace seabass::infrastructure::rekordbox
