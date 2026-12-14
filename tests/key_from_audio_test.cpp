@@ -299,13 +299,14 @@ void generatedTracks()
         const std::string got = found(track.samples, track.sampleRate);
         check(got == "E" || got == "Dbm", "live-drummer-96: E major or its relative minor, found " + got);
     }
-    // Since Key 2 these minor presets come out as their relative major:
-    // the drums are taken out, but the tail of the presets' kick (a sine
-    // that sweeps down to 45 Hz and holds some 160 ms, on every beat) is
-    // held sound and stays in, as a C at the bottom of the lowest octave
-    // in each of the three whatever its key; with the kick's noise gone
-    // from that octave, it weighs more. On real tracks, against keys set
-    // by people, Key 2 is right more often than Key 1 (version.hpp).
+    // Since Key 2 these minor presets come out as their relative major.
+    // Their chords, i VI III VII (A minor's Am F C G), are also the
+    // relative major's vi IV I V, and Key 1 read the minor by a hair (a
+    // margin of 0.2 to 0.5). The bass plays short notes, which the
+    // separation partly takes for drums (with the audio under 150 Hz left
+    // whole, two of the three read minor again); taking the kick's low
+    // tail out changes none of them. On real tracks, against keys set by
+    // people, Key 2 is right more often than Key 1 (version.hpp).
     for (const char *name : {"house-124", "trance-137.98", "drift-122"}) {
         const synth::SynthTrackSpec spec = *synth::synthPreset(name);
         const synth::SynthTrack track = synth::renderSynthTrack(spec);
