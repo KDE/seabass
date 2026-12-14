@@ -347,11 +347,12 @@ Page {
                     }
                     Item { Layout.fillWidth: true }
                 }
-                // Why the new name given does not answer it, under the field.
+                // Why the new name given does not answer it, under the field;
+                // gone once the field reads another name.
                 Label {
                     objectName: "newNameRefused"
                     Layout.fillWidth: true
-                    visible: text.length > 0
+                    visible: text.length > 0 && newNameField.text.trim() === (root.overview.newName ?? "")
                     text: root.overview.newNameRefused ?? ""
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap

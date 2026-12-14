@@ -303,6 +303,25 @@ TestCase {
         compare(refused.visible, false);
     }
 
+    // The reason goes once the field reads another name than the one
+    // refused, and comes back with that name.
+    function test_aRefusedReasonGoesWhenTheNameChanges() {
+        const made = makeExportPage();
+        const page = made.page;
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistName: "Peak", targetPlaylist: "Peak", playlistExists: true, nameNeeded: false,
+            existingChoice: "rename", newName: "Peak", newNameRefused: "Why the name is not taken."});
+        tryCompare(findChild(page, "existingSection"), "visible", true);
+        const refused = findChild(page, "newNameRefused");
+        const field = findChild(page, "newNameField");
+        compare(field.text, "Peak");
+        compare(refused.visible, true);
+        field.text = "Peak Two";
+        compare(refused.visible, false);
+        field.text = "Peak ";
+        compare(refused.visible, true);
+    }
+
     // The Ready line names the playlist on the other stick by its whole
     // path, so a folder it goes into is named too.
     function test_readyNamesTheWholeTargetPath() {

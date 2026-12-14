@@ -261,6 +261,18 @@ void entriesOfOnePosition()
     std::cout << "entries of one position: in the order of their files OK\n";
 }
 
+void newNameUnreadableSaysWhy()
+{
+    require(newNameUnreadable({"engine"})
+                == "The other stick's playlists could not be read in Engine, so whether that name is free cannot be "
+                   "told. Check the stick and try again.",
+            "one library, named as the page names it");
+    const std::string two = newNameUnreadable({"rekordbox", "onelibrary"});
+    require(two.find("could not be read in rekordbox, OneLibrary, ") != std::string::npos, "two libraries: " + two);
+    require(two.find("--") == std::string::npos && two.find("\xe2\x80\x94") == std::string::npos, "no dash stand-in");
+    std::cout << "a new name with B's playlists unreadable: says which library and what to do OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -275,5 +287,6 @@ int main()
     aFolderIsNoTwin();
     otherTitlesLeftAside();
     entriesOfOnePosition();
+    newNameUnreadableSaysWhy();
     return 0;
 }

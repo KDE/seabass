@@ -45,6 +45,8 @@
 //     asked for; a new name B reads otherwise is said in the overview.
 // 15. Adding to B's playlist, made where it is missing beside a folder
 //     path that reads the same: the overview says so.
+// 16. A ";" title that the folder question asks about first: the name
+//     offered has no ";" either.
 
 #include <QString>
 #include <QStringList>
@@ -1258,7 +1260,7 @@ int main(int argc, char **argv)
         request.choices.newName = seed;
         asked = prepare(request, b);
         require(!asked.staged && asked.openQuestions >= 1
-                    && asked.newNameRefused == "The other stick already has a playlist of that name. Pick another.",
+                    && asked.newNameRefused == "The other stick already has a playlist or folder of that name. Pick another.",
                 "a name B has already is refused, and says so: " + asked.newNameRefused);
         request.choices.newName = suggested;
         asked = prepare(request, b);
@@ -1339,6 +1341,45 @@ int main(int argc, char **argv)
                 "the overview says B already reads Mix/Up otherwise");
     }
     std::cout << "case 15 (added to where it is missing, beside a node that reads the same: said) OK\n";
+
+    // 16. A playlist "Semi;colon" in a folder "Lid" on A, and B with a
+    //     playlist "Lid" where the folder would go: that question asks
+    //     first, and with Engine on B the name offered has no ";" either.
+    {
+        const std::vector<std::string> titles{"Lid", "Semi;colon"};
+        // A's rekordbox libraries only: its Engine library takes no ";".
+        const std::string label = spell(titles);  // path-ok: the change's label, the titles go with it
+        auto made = std::make_shared<CreatePlaylistChange>(a.pioneerPath(), a.enginePath(), label, rekordboxOnes,
+                                                           static_cast<int>(seedPlaces.size()) + 1);
+        made->makeFoldersFrom(titles);
+        std::vector<std::shared_ptr<PendingChange>> changes{made};
+        for (const std::string &place : seedPlaces) {
+            auto add = std::make_shared<AddToPlaylistChange>(a.pioneerPath(), a.enginePath(), label,
+                                                             pathToUtf8(a.root / pathFromUtf8(place)), QString(),
+                                                             rekordboxOnes);
+            add->findByTitles(titles);
+            changes.push_back(add);
+        }
+        const auto onA = testing::saveChanges(changes, a.pioneerPath(), a.enginePath());
+        require(onA.error.isEmpty() && onA.skippedIds.isEmpty(), "A gets the playlist: " + onA.error.toStdString());
+        const auto onB = testing::saveChanges(
+            {std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "Lid", rekordboxOnes, 1)},
+            b.pioneerPath(), b.enginePath());
+        require(onB.error.isEmpty() && onB.skippedIds.isEmpty(), "B gets the playlist Lid: " + onB.error.toStdString());
+        PlaylistExportRequest request = requestFor(a, b, spell(titles), probe, tags);  // path-ok: Browse's name
+        PreparedPlaylistExport asked = prepare(request, b);
+        require(asked.refusal.empty() && asked.nameNeeded && !asked.staged, "a new name is asked for: " + asked.refusal);
+        require(asked.nameNeededWhy.find("playlist \"Lid\" where a folder") != std::string::npos,
+                "by the folder question: " + asked.nameNeededWhy);
+        require(asked.suggestedName == "Semi, colon", "the name offered has no \";\": " + asked.suggestedName);
+        request.choices.existing = PlaylistExportChoices::Existing::NewName;
+        request.choices.newName = asked.suggestedName;
+        asked = prepare(request, b);
+        require(asked.newNameRefused.empty(), "the name offered is not refused: " + asked.newNameRefused);
+        copyTheUnsure(request, asked, {}, static_cast<int>(seedPlaces.size()), 0);
+        require(asked.staged && asked.openQuestions == 0, "and it answers the question");
+    }
+    std::cout << "case 16 (a \";\" title asked about by the folder question: the name offered has none) OK\n";
 
     return 0;
 }

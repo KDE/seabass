@@ -251,6 +251,11 @@ bool importAnyway(double knownSeconds, const std::string *unsureChoice);
 // Returns whether the question is still open.
 bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const PlaylistExportChoices &choices);
 
+// Why a new name cannot be taken when B's playlists could not be read in
+// `formats` ("rekordbox", "onelibrary", "engine"), the libraries named as
+// the page names them.
+std::string newNameUnreadable(const std::vector<std::string> &formats);
+
 }  // namespace playlist_export_rules
 
 }  // namespace seabass::gui

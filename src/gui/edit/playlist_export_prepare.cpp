@@ -198,6 +198,16 @@ bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const Pl
     return true;
 }
 
+std::string newNameUnreadable(const std::vector<std::string> &formats)
+{
+    std::string libraries;
+    for (const std::string &format : formats) {
+        libraries += (libraries.empty() ? "" : ", ") + domain::catalogDisplayName(format);
+    }
+    return "The other stick's playlists could not be read in " + libraries
+           + ", so whether that name is free cannot be told. Check the stick and try again.";
+}
+
 }  // namespace playlist_export_rules
 
 namespace
@@ -649,8 +659,11 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         prepared.nameNeeded = true;
         prepared.nameNeededWhy = "Engine takes no \";\" in a playlist or folder name, and the other stick has an Engine "
                                  "library. Give it a new name there.";
-        // The name offered then is the title with each ";" made ", ",
-        // so taking it as it is answers the question.
+    }
+    // With an Engine library on B the name offered is the title with each
+    // ";" made ", ", whichever question asks for a new name, so taking it
+    // as it is never meets the ";" refusal.
+    if (formats.count("engine") > 0) {
         std::string suggested;
         for (const char c : prepared.playlistTitles.back()) {
             suggested += c == ';' ? std::string(", ") : std::string(1, c);
@@ -725,11 +738,18 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             }
             const PlaylistTitlesWhereabouts named = playlistWhereaboutsByTitles(targetPioneer, targetEngine, {name});
             if (!named.having.isEmpty()) {
-                prepared.newNameRefused = "The other stick already has a playlist of that name. Pick another.";
+                prepared.newNameRefused = "The other stick already has a playlist or folder of that name. Pick another.";
                 playlistAnswered = false;
                 break;
             }
             if (!named.unreadable.isEmpty()) {
+                // B was read a moment ago for the export's own name, so
+                // this is a stick gone or failing in between.
+                std::vector<std::string> formats;
+                for (const QString &format : named.unreadable) {
+                    formats.push_back(format.toStdString());
+                }
+                prepared.newNameRefused = playlist_export_rules::newNameUnreadable(formats);
                 playlistAnswered = false;
                 break;
             }
