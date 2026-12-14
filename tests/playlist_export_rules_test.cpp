@@ -286,10 +286,15 @@ void semicolonsOffered()
     require(nameWithoutSemicolon("Semi;colon") == "Semi, colon", "a ';' inside becomes \", \"");
     require(nameWithoutSemicolon(";colon") == "colon", "a leading ';' leaves no comma: " + nameWithoutSemicolon(";colon"));
     require(nameWithoutSemicolon("Peak; ") == "Peak", "a trailing ';' leaves no comma: " + nameWithoutSemicolon("Peak; "));
-    require(nameWithoutSemicolon(" ;;Lid ;") == "Lid", "commas and spaces at both ends go");
-    require(nameWithoutSemicolon(";") == ", ", "nothing else: the replaced text as it is");
+    require(nameWithoutSemicolon(" ;;Lid ;") == "Lid", "';' and spaces at both ends go");
+    require(nameWithoutSemicolon("Peak,") == "Peak,", "a ',' of the title's own stays: " + nameWithoutSemicolon("Peak,"));
+    require(nameWithoutSemicolon("A ; B") == "A, B", "' ; ' becomes one \", \": " + nameWithoutSemicolon("A ; B"));
+    require(nameWithoutSemicolon("A;; B") == "A, B", "a run of ';' becomes one \", \": " + nameWithoutSemicolon("A;; B"));
+    require(nameWithoutSemicolon("A  B") == "A  B", "spaces without a ';' stay as they are");
+    require(nameWithoutSemicolon(";").empty(), "a ';' alone offers no name: " + nameWithoutSemicolon(";"));
+    require(nameWithoutSemicolon(" ; ").empty(), "';' and spaces alone offer no name");
     require(nameWithoutSemicolon("Peak") == "Peak", "no ';': the title");
-    std::cout << "the name offered for a ';' title: no ';', no comma at either end OK\n";
+    std::cout << "the name offered for a ';' title: no ';', none at either end OK\n";
 }
 
 }  // namespace

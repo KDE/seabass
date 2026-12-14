@@ -215,12 +215,10 @@ std::string newNameUnreadable(const std::vector<std::string> &formats)
 
 std::string nameWithoutSemicolon(const std::string &title)
 {
-    std::string replaced;
-    for (const char c : title) {
-        replaced += c == ';' ? std::string(", ") : std::string(1, c);
-    }
-    const QString name = QString::fromStdString(replaced);
-    const auto edge = [](const QChar c) { return c == u',' || c.isSpace(); };
+    // ';' and spaces off the ends of the title first, so a ',' of the
+    // title's own stays where it is.
+    const QString name = QString::fromStdString(title);
+    const auto edge = [](const QChar c) { return c == u';' || c.isSpace(); };
     qsizetype from = 0;
     qsizetype to = name.size();
     while (from < to && edge(name[from])) {
@@ -229,7 +227,22 @@ std::string nameWithoutSemicolon(const std::string &title)
     while (to > from && edge(name[to - 1])) {
         --to;
     }
-    return from == to ? replaced : name.mid(from, to - from).toStdString();
+    // Then each run of ';' inside, with the spaces around it, made ", ".
+    QString offered;
+    for (qsizetype at = from; at < to;) {
+        if (!edge(name[at])) {
+            offered += name[at++];
+            continue;
+        }
+        const qsizetype run = at;
+        bool semicolon = false;
+        while (at < to && edge(name[at])) {
+            semicolon = semicolon || name[at] == u';';
+            ++at;
+        }
+        offered += semicolon ? QStringLiteral(", ") : name.mid(run, at - run);
+    }
+    return offered.toStdString();
 }
 
 }  // namespace playlist_export_rules
@@ -702,7 +715,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
     if (!where.unreadable.isEmpty()) {
         prepared.refusal = "The other stick's playlists could not be read in "
-                           + playlist_export_rules::librariesNamed(formatsOf(where.unreadable)) + ".";
+                           + playlist_export_rules::librariesNamed(formatsOf(where.unreadable))
+                           + ", so nothing is exported. Check the stick and try again.";
         return prepared;
     }
     prepared.playlistExists = !where.having.isEmpty();

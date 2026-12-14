@@ -55,6 +55,7 @@
 // 17. B's playlists unreadable after its catalogs read: refused, the
 //     library named as the page names it.
 
+#include <QScopeGuard>
 #include <QString>
 #include <QStringList>
 
@@ -1401,13 +1402,19 @@ int main(int argc, char **argv)
         const fs::path away = b.engine / "Database2" / "m.db away";
         const fs::file_time_type stamp = fs::last_write_time(db);
         fs::rename(db, away);
+        // m.db put back however this block is left.
+        const auto putBack = qScopeGuard([&] {
+            std::error_code ec;
+            fs::remove(db, ec);
+            fs::rename(away, db, ec);
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+        });
         fs::create_directory(db);
         fs::last_write_time(db, stamp);
         const PreparedPlaylistExport unread = preparePlaylistExport(request, application::CancellationToken::none());
-        fs::remove(db);
-        fs::rename(away, db);
-        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
-        require(unread.refusal == "The other stick's playlists could not be read in Engine.",
+        require(unread.refusal
+                    == "The other stick's playlists could not be read in Engine, so nothing is exported. Check the "
+                       "stick and try again.",
                 "refused, Engine named as the page names it: " + unread.refusal);
     }
     std::cout << "case 17 (B's playlists unreadable after its catalogs read: refused, the library named) OK\n";

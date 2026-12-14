@@ -157,9 +157,11 @@ struct PreparedPlaylistExport
     // where one of its folders would go. A question only a new name
     // answers; nameNeededWhy says why, in words for the page. A title
     // holding a "/" goes to B as it is, and asks nothing.
-    // suggestedName is the name offered when a new one is asked for,
-    // always filled: the playlist's own title, or with an Engine library
-    // on B that title with each ";" made ", " (nameWithoutSemicolon()).
+    // suggestedName is the name offered when a new one is asked for:
+    // the playlist's own title, or with an Engine library on B that
+    // title as nameWithoutSemicolon() offers it (";" and spaces off the
+    // ends, each ";" inside with its spaces made ", ", "" when nothing
+    // else is left).
     bool nameNeeded = false;
     std::string nameNeededWhy;
     std::string suggestedName;
@@ -260,9 +262,11 @@ std::string librariesNamed(const std::vector<std::string> &formats);
 // `formats`, the libraries named as librariesNamed() names them.
 std::string newNameUnreadable(const std::vector<std::string> &formats);
 
-// The name offered for `title` when B has an Engine library: each ";"
-// made ", ", then any "," or space at either end taken off. A title of
-// nothing else keeps the replaced text as it is.
+// The name offered for `title` when B has an Engine library: any ";" or
+// space at either end taken off, then each ";" inside, with the spaces
+// around it, made ", " ("A ; B" is offered as "A, B"). A "," of the
+// title's own stays. A title of ";" and spaces alone offers "", and the
+// page's field then waits for a name.
 std::string nameWithoutSemicolon(const std::string &title);
 
 }  // namespace playlist_export_rules

@@ -322,6 +322,23 @@ TestCase {
         compare(refused.visible, true);
     }
 
+    // A title of ";" alone offers no name with Engine on the other stick:
+    // the field is empty and Make a New Playlist waits for one.
+    function test_anEmptySuggestionWaitsForAName() {
+        const made = makeExportPage();
+        const page = made.page;
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistName: ";", targetPlaylist: ";", playlistExists: false, nameNeeded: true,
+            nameNeededWhy: "Why the name is needed, as the export says it.", suggestedName: ""});
+        tryCompare(findChild(page, "existingSection"), "visible", true);
+        const field = findChild(page, "newNameField");
+        const button = findChild(page, "newNameButton");
+        compare(field.text, "");
+        compare(button.enabled, false);
+        field.text = "Peak";
+        compare(button.enabled, true);
+    }
+
     // The Ready line names the playlist on the other stick by its whole
     // path, so a folder it goes into is named too.
     function test_readyNamesTheWholeTargetPath() {
