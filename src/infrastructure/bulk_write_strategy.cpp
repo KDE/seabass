@@ -6,17 +6,27 @@
 
 #include "infrastructure/backup/stick_space.hpp"
 
+#include <algorithm>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
 namespace seabass::infrastructure
 {
 
 namespace
 {
 
-// Below this many items, the difference between the two approaches is
-// small in absolute terms regardless of what the formula below says, and
-// the direct path's simplicity (no scratch copy, no atomic swap) is worth
-// more than a saving of a couple of seconds.
-constexpr int MinItemCountForWholeFileReplace = 15;
+// Below this many seconds of direct writing, the difference between the
+// two approaches is small in absolute terms regardless of what the
+// formula below says, and the direct path's simplicity (no scratch copy,
+// no atomic swap) is worth more than a saving of a couple of seconds. It
+// was a count of 15 items when every item was taken to cost the same
+// 0.2 s; 15 x 0.2 s is the same floor where closing a file is free, and
+// it lets an item that costs more (a FAT stick mounted with "flush")
+// reach it sooner.
+constexpr double MinDirectSecondsForWholeFileReplace = 15 * 0.2;
 
 // The whole-file route has to look CLEARLY better, not just marginally,
 // before it's worth the extra moving parts -- avoids flip-flopping
@@ -33,6 +43,10 @@ constexpr double SafetyMargin = 1.5;
 // does for sequential speed, rather than guessing indefinitely.
 constexpr double ConservativePerItemWriteSeconds = 0.2;
 
+// The kernel's sleep in fat_file_release() at the last close of a file
+// written on a vfat mount with "flush" (fs/fat/file.c: msleep(100)).
+constexpr double FatFlushCloseSeconds = 0.1;
+
 // Used only when the caller has no real measured throughput for this
 // stick. Deliberately pessimistic: guessing a stick is slower than it
 // really is just costs a few direct writes' worth of time by not taking
@@ -45,7 +59,7 @@ constexpr double FallbackSequentialBytesPerSec = 5.0 * 1024 * 1024;
 
 bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs)
 {
-    if (inputs.itemCount < 1 || (!inputs.anyItemCount && inputs.itemCount < MinItemCountForWholeFileReplace)) {
+    if (inputs.itemCount < 1) {
         return false;
     }
 
@@ -54,12 +68,115 @@ bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs)
         return false;
     }
 
-    double directSeconds = inputs.itemCount * ConservativePerItemWriteSeconds;
+    const double perItemSeconds =
+        ConservativePerItemWriteSeconds + std::max(inputs.closesPerItem, 0) * std::max(inputs.closeSeconds, 0.0);
+    double directSeconds = inputs.itemCount * perItemSeconds;
+    if (!inputs.anyItemCount && directSeconds < MinDirectSecondsForWholeFileReplace) {
+        return false;
+    }
     // The whole-file route crosses the slow medium twice: once reading
     // the existing file into scratch, once writing the patched copy back.
     double wholeFileSeconds = 2.0 * static_cast<double>(inputs.existingFileBytes) / throughput;
 
     return wholeFileSeconds * SafetyMargin < directSeconds;
+}
+
+namespace
+{
+
+// A mount point as mountinfo writes it: space, tab, newline and backslash
+// as three octal digits after a backslash.
+std::string unescapeMountField(std::string_view field)
+{
+    std::string out;
+    for (std::size_t i = 0; i < field.size(); ++i) {
+        if (field[i] == '\\' && i + 3 < field.size()) {
+            const std::string_view digits = field.substr(i + 1, 3);
+            if (digits.find_first_not_of("01234567") == std::string_view::npos) {
+                out += static_cast<char>((digits[0] - '0') * 64 + (digits[1] - '0') * 8 + (digits[2] - '0'));
+                i += 3;
+                continue;
+            }
+        }
+        out += field[i];
+    }
+    return out;
+}
+
+bool isUnder(std::string_view path, std::string_view mountPoint)
+{
+    if (mountPoint == "/") {
+        return !path.empty() && path.front() == '/';
+    }
+    return path.substr(0, mountPoint.size()) == mountPoint
+        && (path.size() == mountPoint.size() || path[mountPoint.size()] == '/');
+}
+
+}  // namespace
+
+double closeSecondsFromMountInfo(std::string_view mountInfo, std::string_view absolutePath)
+{
+    std::size_t bestLength = 0;
+    bool found = false;
+    double best = 0.0;
+    std::istringstream lines{std::string(mountInfo)};
+    std::string line;
+    while (std::getline(lines, line)) {
+        // id parent major:minor root mount-point options [optional...] - fstype source super-options
+        std::istringstream words(line);
+        std::vector<std::string> fields;
+        for (std::string word; words >> word;) {
+            fields.push_back(word);
+        }
+        std::size_t dash = 0;
+        for (std::size_t i = 6; i < fields.size(); ++i) {
+            if (fields[i] == "-") {
+                dash = i;
+                break;
+            }
+        }
+        if (dash == 0 || dash + 3 >= fields.size()) {
+            continue;
+        }
+        const std::string mountPoint = unescapeMountField(fields[4]);
+        if (!isUnder(absolutePath, mountPoint) || (found && mountPoint.size() < bestLength)) {
+            continue;
+        }
+        // The last of several mounts on one point is the one that is seen.
+        found = true;
+        bestLength = mountPoint.size();
+        best = 0.0;
+        if (fields[dash + 1] == "vfat") {
+            std::istringstream options(fields[dash + 3]);
+            for (std::string option; std::getline(options, option, ',');) {
+                if (option == "flush") {
+                    best = FatFlushCloseSeconds;
+                }
+            }
+        }
+    }
+    return best;
+}
+
+double closeSecondsOnFilesystemOf(const std::filesystem::path &path)
+{
+#if defined(__linux__)
+    std::error_code ec;
+    const std::filesystem::path real = std::filesystem::weakly_canonical(std::filesystem::absolute(path, ec), ec);
+    if (ec) {
+        return 0.0;
+    }
+    std::ifstream in("/proc/self/mountinfo");
+    if (!in) {
+        return 0.0;
+    }
+    std::ostringstream text;
+    text << in.rdbuf();
+    return closeSecondsFromMountInfo(text.str(), real.generic_string());
+#else
+    (void)path;
+    return 0.0;
+#endif
 }
 
 bool hasRoomForWholeFileReplace(const std::filesystem::path &targetDir, const std::filesystem::path &scratchParent,

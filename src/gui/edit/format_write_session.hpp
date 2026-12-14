@@ -46,8 +46,13 @@ public:
     // of the .db alone. Its commit runs after every other finish hook, so
     // after the writer's own fold (OneLibraryCueWriter::finishWriting()),
     // and refuses a copy that is not one file either.
+    //
+    // closesPerItem: how many files one item closes on the stick when it is
+    // written directly (infrastructure::BulkWriteStrategyInputs). What a
+    // close costs is asked of the stick's mount: on a FAT stick mounted
+    // with "flush" it is most of what a direct write costs.
     FormatWriteSession(std::string format, std::string catalogPath, int itemCountHint, std::string label,
-                       SaveContext &ctx, bool anyItemCount = false);
+                       SaveContext &ctx, bool anyItemCount = false, int closesPerItem = 1);
 
     const std::string &format() const { return m_format; }
     // Where writers should be pointed: the scratch copy's root (same

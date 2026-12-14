@@ -1151,8 +1151,14 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
             }
         }
         if (toEngine) {
-            FormatWriteSession &session =
-                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, Label);
+            // One imported track closes m.db-journal nine times on the
+            // stick when m.db is written directly, once per transaction
+            // (measured with strace on a 1- and a 3-track import). On a FAT
+            // stick mounted with "flush" that is most of what the track
+            // costs, which the session weighs against copying m.db.
+            constexpr int EngineClosesPerTrack = 9;
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(),
+                                                                   m_itemCountHint, Label, EngineClosesPerTrack);
             infrastructure::engine::NewEngineTrack row;
             row.source.title = track.title;
             row.source.artist = track.artist;

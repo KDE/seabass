@@ -342,9 +342,13 @@ QString quotedPath(const std::string &path);
 // session plans for at least the save's count of changes writing m.db
 // (SaveContext::changesWriting()), so a cue change that asks first with
 // hint 0 does not decide for a bulk write behind it.
+//
+// closesPerItem, like the hint, comes from whichever change asks first:
+// how many files one of its items closes on the stick when written
+// directly (FormatWriteSession).
 FormatWriteSession &sharedFormatWriteSession(SaveContext &ctx, const std::string &format,
                                               const std::string &catalogPath, int itemCountHint,
-                                              const std::string &label);
+                                              const std::string &label, int closesPerItem = 1);
 
 // The session sharedFormatWriteSession() made for this catalog in this
 // save, or nullptr when no change wrote it. Where that save's writes to

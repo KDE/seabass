@@ -31,7 +31,7 @@ std::string FormatWriteSession::databaseFileFor(const std::string &format, const
 }
 
 FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPath, int itemCountHint,
-                                       std::string label, SaveContext &ctx, bool anyItemCount)
+                                       std::string label, SaveContext &ctx, bool anyItemCount, int closesPerItem)
     : m_format(std::move(format)),
       m_catalogPath(std::move(catalogPath)),
       m_label(std::move(label)),
@@ -60,6 +60,8 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
     inputs.itemCount = itemCountHint;
     inputs.existingFileBytes = sizeEc ? 0 : m_existingBytes;
     inputs.anyItemCount = anyItemCount;
+    inputs.closesPerItem = closesPerItem;
+    inputs.closeSeconds = infrastructure::closeSecondsOnFilesystemOf(pathFromUtf8(m_dbFile).parent_path());
     // Empty when there is no temporary folder: no room there, so direct.
     std::error_code tempEc;
     const fs::path scratchParent = fs::temp_directory_path(tempEc);

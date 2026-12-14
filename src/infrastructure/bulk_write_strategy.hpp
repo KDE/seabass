@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <string_view>
 
 namespace seabass::infrastructure
 {
@@ -29,6 +30,17 @@ struct BulkWriteStrategyInputs
     // still applies: a database large enough to cost more to copy twice
     // than to write directly stays direct.
     bool anyItemCount = false;
+    // What closing one written file costs on the target, on top of the
+    // write itself (closeSecondsOnFilesystemOf()): a tenth of a second on a
+    // FAT stick mounted with "flush", nothing elsewhere. A direct write
+    // pays it closesPerItem times per item; the whole-file route closes
+    // its files on local scratch, and the stick's few at the commit.
+    double closeSeconds = 0.0;
+    // How many files one item closes on the target when written directly.
+    // An SQLite commit in rollback-journal mode creates, writes and closes
+    // its -journal, so one at least; an imported track was measured at
+    // nine on an Engine m.db (one per transaction).
+    int closesPerItem = 1;
 };
 
 // True if copying the whole existing file to fast local scratch, applying
@@ -39,6 +51,17 @@ struct BulkWriteStrategyInputs
 // the extra moving parts (scratch copy, atomic swap) the whole-file
 // route needs. See the .cpp for the constants and reasoning behind them.
 bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs);
+
+// What one close of a written file costs on the filesystem `path` is on,
+// for BulkWriteStrategyInputs::closeSeconds: 0.1 on Linux for a vfat
+// mount with "flush", the 100 ms the kernel sleeps at the last close of a
+// writable file there, which is how desktops mount a FAT32 stick. Zero
+// for anything else, on any other platform, and for a path whose mount
+// cannot be told.
+double closeSecondsOnFilesystemOf(const std::filesystem::path &path);
+// The same, from the text of a /proc/self/mountinfo, for a path already
+// made absolute and free of symlinks. For the test.
+double closeSecondsFromMountInfo(std::string_view mountInfo, std::string_view absolutePath);
 
 // Soft preflight only for the whole-file-replace route above: false just
 // means "use the direct per-item writes instead", never an error.

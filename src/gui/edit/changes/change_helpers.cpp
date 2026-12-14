@@ -726,7 +726,7 @@ std::string writeSessionKey(const std::string &format, const std::string &catalo
 
 FormatWriteSession &sharedFormatWriteSession(SaveContext &ctx, const std::string &format,
                                               const std::string &catalogPath, int itemCountHint,
-                                              const std::string &label)
+                                              const std::string &label, int closesPerItem)
 {
     // The database, not the feature -- see the header for what went
     // wrong while this was keyed the other way.
@@ -775,7 +775,8 @@ FormatWriteSession &sharedFormatWriteSession(SaveContext &ctx, const std::string
     // For the whole save: a failed change is rolled back, and the session
     // still has to commit what the changes before it wrote.
     return ctx.sharedForWholeSave<FormatWriteSession>(key, [&]() {
-        return std::make_unique<FormatWriteSession>(format, catalogPath, hint, label, ctx, anyItemCount);
+        return std::make_unique<FormatWriteSession>(format, catalogPath, hint, label, ctx, anyItemCount,
+                                                    closesPerItem);
     });
 }
 
