@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
 
@@ -196,6 +197,24 @@ int main()
         std::cout << "case 7 (the filesystem a path is on can be flushed, and a missing path says no) OK\n";
     }
 #endif
+
+    // The checked flush tells "failed" from "not offered": a failed final
+    // flush fails Create Engine Library's copy, Windows having none does not.
+    {
+        using seabass::infrastructure::FilesystemFlush;
+        std::error_code error;
+        const FilesystemFlush missing =
+            seabass::infrastructure::flushFilesystemOfChecked(seabass::pathToUtf8(root / "no" / "such" / "place"), error);
+#if defined(_WIN32)
+        assert(missing == FilesystemFlush::Unsupported && !error);
+#else
+        assert(missing == FilesystemFlush::Failed && error && "a failed flush says so, and why");
+        assert(seabass::infrastructure::flushFilesystemOfChecked(seabass::pathToUtf8(root), error)
+                   == FilesystemFlush::Done
+               && !error);
+#endif
+        std::cout << "case 7b (a failed flush is told apart from one the platform does not offer) OK\n";
+    }
 
     // 8. A write whose directory flush is left for later: the file is in
     //    place at once, the directory is flushed exactly once, either by

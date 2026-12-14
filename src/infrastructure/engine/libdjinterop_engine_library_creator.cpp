@@ -14,6 +14,7 @@
 #include "infrastructure/engine/engine_track_rows.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -28,6 +29,7 @@
 #include <stdexcept>
 #include <span>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <djinterop/djinterop.hpp>
@@ -940,6 +942,33 @@ double resolveSampleRate(const std::string &filePath, const std::optional<domain
 constexpr std::uintmax_t CopyFlushWindow = std::uintmax_t{16} << 20;
 constexpr std::size_t CopyChunk = std::size_t{1} << 20;
 
+// What the system said about a failed call, as " (...)", or nothing when
+// it said nothing.
+std::string systemSaid(int error)
+{
+    return error == 0 ? std::string() : " (" + std::generic_category().message(error) + ")";
+}
+
+// Why a write onto the stick failed, and what to do about it, from what
+// the system said (`error`, 0 when it said nothing). `earlierFiles`: files
+// this copy already put there, which a retry is refused over.
+[[noreturn]] void throwCopyFailed(const fs::path &to, int error, const fs::path &destination, bool earlierFiles)
+{
+    std::string message = "Could not copy the new library onto the stick: writing " + pathToUtf8(to) + " failed";
+    if (error == ENOSPC) {
+        message += ", because the stick is full. Free some space on it, then try again.";
+    } else {
+        message += systemSaid(error)
+                   + ". The stick may be full or unplugged. Free some space on it or plug it in again, then try "
+                     "again.";
+    }
+    if (earlierFiles) {
+        message += " The files copied before it are still in " + pathToUtf8(destination)
+                   + ", and a new library is not written over them: remove them before you try again.";
+    }
+    throw std::runtime_error(message);
+}
+
 void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destination,
                              application::ProgressReporter &reporter)
 {
@@ -966,50 +995,99 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
     std::uintmax_t copied = 0;
     std::uintmax_t flushedAt = 0;
     std::uintmax_t ticked = 0;
-    const auto flush = [&] {
+    // The periodic flushes are only for the bar and the speed; the last
+    // one is what says all of it reached the stick, so it failing fails
+    // the copy. Where no flush is offered (Windows) neither is an error.
+    const auto flush = [&](bool last) {
         flushedAt = copied;
-        if (flushFilesystemOf(target)) {
+        std::error_code error;
+        const FilesystemFlush flushed = flushFilesystemOfChecked(target, error);
+        if (flushed == FilesystemFlush::Done) {
             const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
             if (seconds > 0.0 && copied > 0) {
                 reporter.throughput(static_cast<double>(copied) / seconds);
             }
+        } else if (flushed == FilesystemFlush::Failed && last) {
+            throw std::runtime_error(
+                "The new library was copied, but the last data may not have reached the stick: making sure of it "
+                "failed (" + error.message() + "). The stick may have been unplugged. Plug it in again and check "
+                "that the player reads the library; if it does not, remove " + target + " and create it again.");
         }
     };
     std::vector<char> chunk(CopyChunk);
+    std::size_t finished = 0;
     for (const fs::path &relative : files) {
         const fs::path to = destination / relative;
-        if (fs::exists(to)) {
-            throw std::runtime_error("already on the stick: " + pathToUtf8(to));
+        // Refused before anything is written, so the clean up below only
+        // ever removes a file this call made.
+        if (fs::exists(fs::symlink_status(to))) {
+            throw std::runtime_error(
+                "Could not copy the new library onto the stick: " + pathToUtf8(to)
+                + " is already there, and Seabass does not write over it. It may be left from an earlier try: "
+                  "remove it, or pick a stick without it, then try again.");
         }
+        errno = 0;
         std::ifstream in(scratch / relative, std::ios::binary);
+        if (!in) {
+            const int error = errno;
+            throw std::runtime_error("Could not copy the new library onto the stick: its own copy "
+                                     + pathToUtf8(scratch / relative) + " could not be opened"
+                                     + systemSaid(error) + ". Try again.");
+        }
+        errno = 0;
         std::ofstream out(to, std::ios::binary);
-        if (!in || !out) {
-            throw std::runtime_error("could not copy onto the stick: " + pathToUtf8(to));
+        if (!out) {
+            throwCopyFailed(to, errno, destination, finished > 0);
         }
-        while (in.read(chunk.data(), static_cast<std::streamsize>(chunk.size())) || in.gcount() > 0) {
-            if (!out.write(chunk.data(), in.gcount())) {
-                throw std::runtime_error("could not write onto the stick: " + pathToUtf8(to));
+        // Whatever goes wrong from here, the partial file goes: a cut off
+        // m.db is not left for the player, nor in the way of a retry.
+        try {
+            for (;;) {
+                errno = 0;
+                in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+                if (in.bad()) {
+                    throw std::runtime_error("Could not copy the new library onto the stick: reading its own copy "
+                                             + pathToUtf8(scratch / relative) + " failed" + systemSaid(errno)
+                                             + ". Try again.");
+                }
+                if (in.gcount() <= 0) {
+                    break;
+                }
+                errno = 0;
+                if (!out.write(chunk.data(), in.gcount())) {
+                    throwCopyFailed(to, errno, destination, finished > 0);
+                }
+                copied += static_cast<std::uintmax_t>(in.gcount());
+                if (copied - flushedAt >= CopyFlushWindow) {
+                    errno = 0;
+                    if (!out.flush()) {
+                        throwCopyFailed(to, errno, destination, finished > 0);
+                    }
+                    flush(false);
+                }
+                // Its count only once the last flush is done.
+                if (const std::uintmax_t at = std::min(copied, total - 1); at > ticked) {
+                    ticked = at;
+                    reporter.tick(at);
+                }
             }
-            copied += static_cast<std::uintmax_t>(in.gcount());
-            if (copied - flushedAt >= CopyFlushWindow) {
-                out.flush();
-                flush();
+            errno = 0;
+            out.close();
+            if (!out) {
+                throwCopyFailed(to, errno, destination, finished > 0);
             }
-            // Its count only once the last flush is done.
-            if (const std::uintmax_t at = std::min(copied, total - 1); at > ticked) {
-                ticked = at;
-                reporter.tick(at);
-            }
+        } catch (...) {
+            out.close();
+            std::error_code ignored;
+            fs::remove(to, ignored);
+            throw;
         }
-        out.close();
-        if (in.bad() || !out) {
-            throw std::runtime_error("could not copy onto the stick: " + pathToUtf8(to));
-        }
+        ++finished;
         if (const std::string written = pathToUtf8(to); isEngineDbPath(written)) {
             noteAnalysisFileWritten(written);
         }
     }
-    flush();
+    flush(true);
     reporter.tick(total);
 }
 

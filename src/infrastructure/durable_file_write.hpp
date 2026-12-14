@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace seabass::infrastructure
@@ -101,6 +102,13 @@ void fsyncDirectoryContaining(const std::string &filePath);
 // platform offers no such call (Windows without elevation) or it failed;
 // nothing depends on the answer.
 bool flushFilesystemOf(const std::string &path);
+
+// The same flush, for a caller that must tell "this platform offers no
+// such call" (Windows: nothing was asked, nothing failed) from "the call
+// failed" (the data may not be on the device). On Failed, `error` holds
+// what the system said.
+enum class FilesystemFlush { Done, Unsupported, Failed };
+FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error);
 
 // Whether `path` names one of rekordbox's analysis files: a name ending in
 // .DAT, .EXT or .2EX, in any case. Where they sit is not asked: a false

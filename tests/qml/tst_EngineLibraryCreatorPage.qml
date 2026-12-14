@@ -176,7 +176,10 @@ TestCase {
         const note = findChild(page, "includedNote").text;
         verify(included.indexOf("cover art") >= 0, included);
         verify(included.indexOf("playlists") >= 0, included);
-        verify(included.indexOf("hot cues") >= 0, included);
+        // Only hot loops are written; memory loops are not.
+        verify(included.indexOf("hot cues and hot loops") >= 0, included);
+        // Only a streaming track or one with no file path is skipped.
+        verify(note.indexOf("Streaming tracks and tracks without a file path are left out.") >= 0, note);
         verify(note.indexOf("Not included") < 0 && included.indexOf("Not included") < 0, note);
     }
 

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -11,9 +12,14 @@
 #include <map>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include <sqlite3.h>
+#ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
+#endif
 
 #include "application/use_cases/scan_library.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
@@ -1030,6 +1036,67 @@ int main()
         }
         std::cout << "case (the copy to the target ticks by bytes, with the speed the device took them at) OK\n";
     }
+
+    // A file already where the copy must write one is refused before
+    // anything is written over it, and the refusal says why and what to
+    // do. The thing in the way stays as it was.
+    {
+        const fs::path target = root / "copy refused" / "Engine Library";
+        fs::create_directories(target / "filler.bin");
+        const std::vector<Track> tracks = {makeTrack("r1", "Refused", "Artist", pathToUtf8(root / "song1.mp3"))};
+        const auto result = EngineLibraryCreator::create(
+            pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {}, seabass::application::NullProgressReporter::instance(),
+            seabass::application::CancellationToken::none(), std::nullopt, {},
+            [](const std::string &scratch, const auto &) {
+                std::ofstream(seabass::pathFromUtf8(scratch) / "filler.bin", std::ios::binary) << "filler";
+            });
+        const std::string &said = result.errorMessage;
+        assert(said.find("filler.bin is already there") != std::string::npos && said.c_str());
+        assert(said.find("remove it") != std::string::npos && said.find("try again") != std::string::npos
+               && "the refusal says what to do next");
+        assert(fs::is_directory(target / "filler.bin") && "what was in the way is left alone");
+        std::cout << "case (a file in the way of the copy is refused, with why and what next) OK\n";
+    }
+
+#ifndef _WIN32
+    // A write onto the stick that fails part way says what the system
+    // said and what to do next, and the file it was writing goes: a cut
+    // off file is not left for the player, nor in the way of a retry. The
+    // failure is the system's own, a file size limit of 1 MiB set once the
+    // scratch library is built, against a file of 5 MiB.
+    {
+        const fs::path target = root / "copy fails" / "Engine Library";
+        const std::vector<Track> tracks = {makeTrack("f1", "Failed", "Artist", pathToUtf8(root / "song1.mp3"))};
+        rlimit before{};
+        assert(::getrlimit(RLIMIT_FSIZE, &before) == 0);
+        const auto previousSignal = std::signal(SIGXFSZ, SIG_IGN);
+        const auto result = EngineLibraryCreator::create(
+            pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {}, seabass::application::NullProgressReporter::instance(),
+            seabass::application::CancellationToken::none(), std::nullopt, {},
+            [&](const std::string &scratch, const auto &) {
+                {
+                    std::ofstream filler(seabass::pathFromUtf8(scratch) / "filler.bin", std::ios::binary);
+                    const std::string mebibyte(1 << 20, 'x');
+                    for (int i = 0; i < 5; ++i) {
+                        filler << mebibyte;
+                    }
+                }
+                rlimit capped = before;
+                capped.rlim_cur = rlim_t{1} << 20;
+                assert(::setrlimit(RLIMIT_FSIZE, &capped) == 0);
+            });
+        assert(::setrlimit(RLIMIT_FSIZE, &before) == 0);
+        std::signal(SIGXFSZ, previousSignal);
+        const std::string &said = result.errorMessage;
+        assert(said.find("filler.bin") != std::string::npos && said.c_str());
+        assert(said.find(std::generic_category().message(EFBIG)) != std::string::npos && "the reason is kept");
+        assert(said.find("plug it in again") != std::string::npos && said.find("try again") != std::string::npos
+               && "and what to do next");
+        assert(!fs::exists(fs::symlink_status(target / "filler.bin")) && "the partial file is removed");
+        assert(!fs::exists(target / "Database2" / "m.db") && "no database names a file that is not there");
+        std::cout << "case (a failed write onto the stick keeps its reason and leaves no partial file) OK\n";
+    }
+#endif
 
     fs::remove_all(root);
     std::cout << "All libdjinterop_engine_library_creator tests passed.\n";

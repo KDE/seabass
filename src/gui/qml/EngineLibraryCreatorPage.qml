@@ -159,7 +159,7 @@ Page {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         text: "Title, artist, BPM, key, duration, bitrate, rating, comment, cover art, hot "
-                            + "cues and loops, and your playlists and folders in their order. The first "
+                            + "cues and hot loops, and your playlists and folders in their order. The first "
                             + "memory cue of a track becomes its cue point."
                     }
                     Label {
@@ -168,8 +168,8 @@ Page {
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
                         text: "The player analyses every track that comes without rekordbox's beat grid and "
-                            + "waveform the first time it loads it. Tracks with no audio file, such as "
-                            + "streaming tracks, are left out."
+                            + "waveform the first time it loads it. Streaming tracks and tracks without a "
+                            + "file path are left out."
                     }
                 }
             }

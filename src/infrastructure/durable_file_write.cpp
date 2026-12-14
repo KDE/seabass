@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -367,19 +368,38 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
 
 bool flushFilesystemOf(const std::string &path)
 {
+    std::error_code error;
+    return flushFilesystemOfChecked(path, error) == FilesystemFlush::Done;
+}
+
+FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error)
+{
+    error.clear();
 #if defined(_WIN32)
     (void)path;
-    return false;
+    return FilesystemFlush::Unsupported;
 #elif defined(__APPLE__)
-    return ::sync_volume_np(path.c_str(), SYNC_VOLUME_FULLSYNC | SYNC_VOLUME_WAIT) == 0;
+    // Answers the error number itself, not -1 with errno; errno covers an
+    // older system that does it the other way.
+    const int answer = ::sync_volume_np(path.c_str(), SYNC_VOLUME_FULLSYNC | SYNC_VOLUME_WAIT);
+    if (answer == 0) {
+        return FilesystemFlush::Done;
+    }
+    error = std::error_code(answer > 0 ? answer : errno, std::generic_category());
+    return FilesystemFlush::Failed;
 #else
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        return false;
+        error = std::error_code(errno, std::generic_category());
+        return FilesystemFlush::Failed;
     }
-    const bool ok = ::syncfs(fd) == 0;
+    if (::syncfs(fd) != 0) {
+        error = std::error_code(errno, std::generic_category());
+        ::close(fd);
+        return FilesystemFlush::Failed;
+    }
     ::close(fd);
-    return ok;
+    return FilesystemFlush::Done;
 #endif
 }
 
