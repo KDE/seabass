@@ -8,16 +8,20 @@
 #include <QImage>
 #include <QMap>
 #include <QQuickAsyncImageProvider>
+#include <QRunnable>
 #include <QSize>
 #include <QString>
-#include <QThreadPool>
 
 #include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "domain/track_analysis.hpp"
@@ -111,6 +115,17 @@ public:
     int analysisLookups() const { return m_analysisLookups.load(); }
     void setRenderDelayMs(int ms) { m_delayMs.store(ms); }
     void setLookupDisabled(bool disabled) { m_lookupDisabled.store(disabled); }
+    // Called on the pool thread once a strip is drawn, before it is kept
+    // (after the delay): a test writes an analysis file there, at exactly
+    // the moment that matters.
+    void setRenderHook(std::function<void()> hook);
+    // Called with the lock the written folders are forgotten under held,
+    // after the check that no analysis file was written and before the
+    // strip is kept: where a write and a forget can no longer get in.
+    void setKeepHook(std::function<void()> hook);
+    // Parses of an export.pdb, successful or not.
+    int indexParseCount() const { return m_parses.load(); }
+
     // A waveform served for a source id instead of reading any file, as if
     // its analysis files were in `folder` (ends in '/') with a file key
     // that does not change when this is called again.
@@ -129,9 +144,14 @@ private:
     {
         std::filesystem::file_time_type modified;
         std::uintmax_t size = 0;
+        // Null: the pdb is there and could not be parsed (kept under its
+        // stamp, so a damaged one is not parsed again for every row).
         std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> index;
     };
-    std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> indexFor(const QString &pioneerRoot);
+    // `failed` is set when the pdb is there and cannot be parsed. One
+    // thread at a time parses a folder's; the others wait for its result.
+    std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> indexFor(const QString &pioneerRoot,
+                                                                              bool &failed);
     bool analyse(const RowStripRequest &request, domain::TrackAnalysis &analysis, QString &look);
     QString keyFor(const RowStripRequest &request);
     void forgetWrittenFolders();
@@ -145,25 +165,30 @@ private:
     std::atomic<int> m_delayMs{0};
     std::atomic<bool> m_lookupDisabled{false};
     // The export.pdb indexes, one a PIONEER folder. The lock covers the
-    // map only: a pdb is parsed outside it.
+    // maps only: a pdb is parsed outside it, under its folder's own lock.
     std::mutex m_indexLock;
     std::map<QString, IndexEntry> m_indexes;
+    std::map<QString, std::shared_ptr<std::mutex>> m_parseLocks;
+    std::mutex m_hookLock;
+    std::function<void()> m_renderHook;
+    std::function<void()> m_keepHook;
+    std::atomic<int> m_parses{0};
     std::mutex m_injectLock;
     QMap<QString, Injected> m_injected;
 };
 
 // "image://rowwave/<id>", sourceSize = the size to draw at.
 //
-// On its own few threads, the newest request first (each request has a
-// higher pool priority than the last, so the row just scrolled to is not
-// behind the ones scrolled past), and a request the Image dropped
-// (cancel(), when its delegate goes or its source changes) is not read or
-// drawn once it has not started, nor once it is between steps.
+// Two worker threads of its own over one queue, the newest request first
+// (the row just scrolled to is not behind the ones scrolled past), and a
+// request the Image dropped (cancel(), when its delegate goes or its
+// source changes) does no reading or drawing when its turn comes, nor once
+// it is between steps.
 class RowWaveformImageProvider : public QQuickAsyncImageProvider
 {
 public:
     explicit RowWaveformImageProvider(std::shared_ptr<RowWaveformService> service);
-    // Stops the pool and waits for the tasks running: they hold the
+    // Stops the workers and waits for the tasks running: they hold the
     // service by shared_ptr and nothing else, so what is left is theirs.
     ~RowWaveformImageProvider() override;
 
@@ -176,9 +201,14 @@ public:
     static bool requestFromId(const QString &id, RowStripRequest &request);
 
 private:
+    void work();
+
     std::shared_ptr<RowWaveformService> m_service;
-    std::atomic<int> m_nextPriority{0};
-    QThreadPool m_pool;
+    std::mutex m_queueLock;
+    std::condition_variable m_wake;
+    std::deque<QRunnable *> m_queue;  // the newest at the back, taken first
+    bool m_stopping = false;
+    std::vector<std::thread> m_workers;
 };
 
 // Registers it as "rowwave" on `engine`, over a cache in `cacheFile` (the

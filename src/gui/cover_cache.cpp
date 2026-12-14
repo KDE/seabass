@@ -246,7 +246,7 @@ bool CoverCache::lookup(const QString &key, QImage &image)
 }
 
 void CoverCache::store(const QString &key, const QImage &image, const QByteArray &original, bool scaled,
-                       int quality)
+                       int quality, const QByteArray *encodedAlready)
 {
     QByteArray encoded;
     int kind = Pixels;
@@ -259,6 +259,12 @@ void CoverCache::store(const QString &key, const QImage &image, const QByteArray
             // pixels, and at pane size WHALESHARK2's 3,161 of them came to
             // 730 MB, evicting each other in a single pass.
             encoded = original;
+        } else if (encodedAlready != nullptr) {
+            // Encoded by the caller, outside the lock.
+            if (encodedAlready->isEmpty()) {
+                return;
+            }
+            encoded = *encodedAlready;
         } else {
             QBuffer buffer(&encoded);
             buffer.open(QIODevice::WriteOnly);
@@ -400,6 +406,36 @@ QImage CoverCache::storedImage(const QString &key)
     return {};
 }
 
+CoverCache::KeptImage CoverCache::prepareImage(const QImage &image, int quality)
+{
+    KeptImage kept;
+    if (image.isNull()) {
+        return kept;
+    }
+    kept.pixels = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    // A large one is encoded (the slow part, so before any lock is taken).
+    if (std::max(kept.pixels.width(), kept.pixels.height()) > MaxPixelSide) {
+        QBuffer buffer(&kept.encoded);
+        buffer.open(QIODevice::WriteOnly);
+        if (!kept.pixels.save(&buffer, "PNG", quality)) {
+            kept.encoded.clear();
+        }
+    }
+    return kept;
+}
+
+void CoverCache::keepImage(const QString &key, const KeptImage &kept)
+{
+    if (kept.pixels.isNull()) {
+        return;
+    }
+    const std::lock_guard<std::mutex> guard(m_lock);
+    m_memory.insert(key, new QImage(kept.pixels), static_cast<qsizetype>(kept.pixels.sizeInBytes() / 1024 + 1));
+    // No file behind it: a large one is encoded (scaled says so), a small
+    // one kept as pixels like a row's cover.
+    store(key, kept.pixels, QByteArray(), true, 90, &kept.encoded);
+}
+
 void CoverCache::keepImage(const QString &key, const QImage &image, int quality)
 {
     if (image.isNull()) {
@@ -408,8 +444,6 @@ void CoverCache::keepImage(const QString &key, const QImage &image, int quality)
     const QImage pixels = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     const std::lock_guard<std::mutex> guard(m_lock);
     m_memory.insert(key, new QImage(pixels), static_cast<qsizetype>(pixels.sizeInBytes() / 1024 + 1));
-    // No file behind it: a large one is encoded (scaled says so), a small
-    // one kept as pixels like a row's cover.
     store(key, pixels, QByteArray(), true, quality);
 }
 
@@ -424,9 +458,9 @@ void CoverCache::forgetKeysWithPrefix(const QString &prefix)
             m_memory.remove(key);
         }
     }
-    // The first key past every key with the prefix: its last character one up.
-    QString end = prefix;
-    end.back() = QChar(end.back().unicode() + 1);
+    // The first key past every key with the prefix: the prefix and U+FFFF
+    // (no key has a character past it, and it is no surrogate's half).
+    const QString end = prefix + QChar(0xffff);
     const bool forgotten = withDatabase([&] {
         Statement forget(m_db, "DELETE FROM covers WHERE key >= ? AND key < ?;", Context);
         forget.bind(1, prefix.toStdString());

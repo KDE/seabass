@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QImage>
+#include <QTemporaryDir>
 
 #include <atomic>
 #include <cstdlib>
@@ -18,12 +19,18 @@
 #include <fstream>
 #include <chrono>
 #include <iostream>
+#include <iterator>
+#include <string>
+#include <vector>
 #include <thread>
 
 #include "gui/cover_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/row_waveform_image_provider.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_path_index.hpp"
+#include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -234,23 +241,144 @@ void aWriteInAFolderDropsItsStripsAndOnlyThose()
 }
 
 // A strip drawn while an analysis file of its folder was being written may
-// come from the old file under the same key: it is shown, not kept.
+// come from the old file under the same key: it is shown, not kept. The
+// write lands from inside the drawing, not on a timer.
 void aStripDrawnDuringAWriteIsNotKept()
 {
     RowWaveformService service(db("during"));
     service.injectAnalysis("1", columns(0), "rekordbox-3band", "/t/f3/");
-    service.setRenderDelayMs(200);
-    std::thread writer([] {
-        std::this_thread::sleep_for(std::chrono::milliseconds(60));
-        seabass::infrastructure::noteAnalysisFileWritten("/t/f3/ANLZ0002.DAT");
-    });
+    service.setRenderHook([] { seabass::infrastructure::noteAnalysisFileWritten("/t/f3/ANLZ0002.DAT"); });
     get(service, request("1"));
-    writer.join();
-    service.setRenderDelayMs(0);
+    service.setRenderHook({});
     get(service, request("1"));
     CHECK(service.renderCount() == 2 && "the first was not kept");
     get(service, request("1"));
     CHECK(service.renderCount() == 2);
+}
+
+// A write that lands after the strip passed the check that none had, but
+// before it is kept, has its folder forgotten by the next lookup: the check
+// and the keeping are one step under the lock the forgetting takes. The
+// hook is that moment; a second thread writes and looks up there.
+void aWriteJustBeforeKeepingStillDropsTheStrip()
+{
+    RowWaveformService service(db("keep-race"));
+    service.injectAnalysis("1", columns(0), "rekordbox-3band", "/t/f5/");
+    service.injectAnalysis("2", columns(0.4), "rekordbox-3band", "/t/f5/");
+    std::thread other;
+    std::atomic<bool> once{false};
+    service.setKeepHook([&] {
+        if (once.exchange(true)) {
+            return;
+        }
+        other = std::thread([&] {
+            seabass::infrastructure::noteAnalysisFileWritten("/t/f5/ANLZ0005.DAT");
+            get(service, request("2"));  // forgets the folder's strips first
+        });
+        // Long enough for the other thread to be at its forgetting.
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    });
+    get(service, request("1"));
+    other.join();
+    CHECK(service.renderCount() == 2);
+    get(service, request("1"));
+    CHECK(service.renderCount() == 3 && "the strip kept before the folder was forgotten is gone");
+}
+
+// The real key path (no injected analysis) over a copy of a fixture stick:
+// the export.pdb index, the analysis files' stamps; and a hit reads no
+// analysis.
+void aRealRekordboxStripIsKeptAndDroppedByAWrite()
+{
+    const fs::path stick = g_scratch / "real" / "PIONEER";
+    fs::create_directories(stick.parent_path());
+    fs::copy(fs::path(SEABASS_FIXTURES_DIR) / "cue-offsets" / "stick" / "PIONEER", stick,
+             fs::copy_options::recursive);
+    const seabass::infrastructure::rekordbox::AnlzPathIndex index(seabass::pathToUtf8(stick));
+    QString sourceId;
+    fs::path dat;
+    for (std::uint32_t id = 1; id < 400000 && sourceId.isEmpty(); ++id) {
+        if (const auto path = index.pathFor(id)) {
+            const fs::path candidate = stick / seabass::infrastructure::rekordbox::anlzSiblingRelativePath(*path, ".DAT");
+            if (fs::is_regular_file(candidate)) {
+                sourceId = QString::number(id);
+                dat = candidate;
+            }
+        }
+    }
+    CHECK(!sourceId.isEmpty());
+    RowWaveformService service(db("real"));
+    RowStripRequest r = request(sourceId);
+    r.libraryPath = pathToQString(stick);
+    CHECK(!service.cacheKey(r).isEmpty());
+    const QImage first = get(service, r);
+    CHECK(!first.isNull());
+    CHECK(service.renderCount() == 1 && service.readCount() == 1);
+    const int lookups = service.analysisLookups();
+    const QImage hit = get(service, r);
+    CHECK(service.renderCount() == 1 && service.analysisLookups() == lookups && "a hit reads no analysis");
+    CHECK(hit.convertToFormat(QImage::Format_ARGB32) == first.convertToFormat(QImage::Format_ARGB32));
+    CHECK(service.indexParseCount() == 1);
+
+    // Rewritten in place with the same size and time: only the write's note
+    // tells. Not noted, still the kept strip; noted, drawn again.
+    const auto time = fs::last_write_time(dat);
+    {
+        std::ifstream in(dat, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        std::ofstream out(dat, std::ios::binary | std::ios::trunc);
+        out << bytes;
+    }
+    fs::last_write_time(dat, time);
+    get(service, r);
+    CHECK(service.renderCount() == 1 && "an unnoted rewrite with the same key is not seen");
+    seabass::infrastructure::noteAnalysisFileWritten(seabass::pathToUtf8(dat));
+    get(service, r);
+    CHECK(service.renderCount() == 2 && "a noted write drops it");
+}
+
+// Rows asked for together on a stick whose export.pdb is read once, and a pdb
+// that cannot be read once too: not once per row.
+void theIndexIsParsedOnceAtATime()
+{
+    const fs::path stick = g_scratch / "parse" / "PIONEER";
+    fs::create_directories(stick.parent_path());
+    fs::copy(fs::path(SEABASS_FIXTURES_DIR) / "cue-offsets" / "stick" / "PIONEER", stick,
+             fs::copy_options::recursive);
+    {
+        RowWaveformService service(db("parse"));
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 4; ++i) {
+            threads.emplace_back([&, i] {
+                RowStripRequest r = request(QString::number(100 + i));
+                r.libraryPath = pathToQString(stick);
+                QString error;
+                service.strip(r, notCancelled, error);
+            });
+        }
+        for (std::thread &t : threads) {
+            t.join();
+        }
+        CHECK(service.indexParseCount() == 1 && "four rows at once parsed the pdb once");
+    }
+    {
+        // Junk where the pdb should be.
+        const fs::path pdb = stick / "rekordbox" / "export.pdb";
+        {
+            std::ofstream out(pdb, std::ios::binary | std::ios::trunc);
+            out << "not a pdb";
+        }
+        RowWaveformService service(db("parse-junk"));
+        for (int i = 0; i < 5; ++i) {
+            RowStripRequest r = request(QString::number(100 + i));
+            r.libraryPath = pathToQString(stick);
+            QString error;
+            CHECK(service.strip(r, notCancelled, error).isNull());
+            CHECK(!error.isEmpty());
+        }
+        CHECK(service.indexParseCount() == 1 && "a pdb that cannot be read is parsed once");
+    }
 }
 
 void aRequestCancelledBeforeItStartsRendersNothing()
@@ -286,9 +414,11 @@ int main(int argc, char **argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
-    g_scratch = seabass::testing::scratchRoot() / "row-waveform-provider-test";
-    fs::remove_all(g_scratch);
-    fs::create_directories(g_scratch);
+    // A folder of this run's own: two runs at once do not share one.
+    fs::create_directories(seabass::testing::scratchRoot());
+    QTemporaryDir scratchDir(pathToQString(seabass::testing::scratchRoot() / "row-waveform-provider-test-XXXXXX"));
+    CHECK(scratchDir.isValid());
+    g_scratch = pathFromQString(scratchDir.path());
 
     aSecondRequestIsServedFromTheCacheAndRendersNothing();
     theCapEvictsTheLeastRecentlyUsed();
@@ -298,6 +428,9 @@ int main(int argc, char **argv)
     changedCuesAreAnotherKeyAndANewStrip();
     aWriteInAFolderDropsItsStripsAndOnlyThose();
     aStripDrawnDuringAWriteIsNotKept();
+    aWriteJustBeforeKeepingStillDropsTheStrip();
+    aRealRekordboxStripIsKeptAndDroppedByAWrite();
+    theIndexIsParsedOnceAtATime();
     aRequestCancelledBeforeItStartsRendersNothing();
     anIdSurvivesTheTrip();
     std::cout << "row_waveform_provider_test: all cases passed\n";

@@ -46,13 +46,21 @@ public:
     // gives the image, or a null one with `error` saying why.
     using Work = std::function<QImage(const std::atomic<bool> &cancelled, QString &error)>;
 
-    // `priority` orders the pool's queue, higher first, equal ones in the
-    // order they came: a caller that wants the newest request first gives
-    // each a higher one.
-    static PooledImageResponse *start(QThreadPool &pool, Work work, int priority = 0)
+    static PooledImageResponse *start(QThreadPool &pool, Work work)
     {
         auto *response = new PooledImageResponse;
-        pool.start(new Job(response->m_link, std::move(work)), priority);
+        pool.start(new Job(response->m_link, std::move(work)));
+        return response;
+    }
+
+    // The same for a caller that runs its jobs itself (a queue of its own):
+    // `submit` takes the job, which it must run once (run() then delete),
+    // or delete unrun when it drops the queue. A job run after its
+    // response is cancelled does no work and only reports it.
+    static PooledImageResponse *startOn(const std::function<void(QRunnable *)> &submit, Work work)
+    {
+        auto *response = new PooledImageResponse;
+        submit(new Job(response->m_link, std::move(work)));
         return response;
     }
 

@@ -2182,6 +2182,7 @@ TestCase {
         realAppSettings.showPlayCount = false;
         realAppSettings.trackRowSize = 2;
         realAppSettings.experimentalFeaturesEnabled = false;
+        rowStripHooks.reset();
         browseFixture.restore();
         // The pointer off every page's rows. QtTest leaves it where the
         // last case put it, and the next case's page is built under it:
@@ -5883,6 +5884,8 @@ TestCase {
         tryCompare(slider, "value", 4);
         compare(slider.Accessible.name, "Track row size: Extra large");
         compare(slider.ToolTip.text.indexOf("--"), -1);
+        compare(slider.ToolTip.text.indexOf("\u2014"), -1, "no em-dash");
+        compare(slider.ToolTip.text, "Track row size: Extra large", "one wording for the tooltip and the name");
         verify(slider.ToolTip.text.indexOf("Extra large") >= 0, "the tooltip names the size");
         // Keyed by hand: a stop each key press.
         slider.forceActiveFocus();
@@ -5982,8 +5985,103 @@ TestCase {
             t.page.setRowSizeStop(stop);
             tryCompare(t.page, "rowHeight", zoomRowHeights[stop], 3000);
             tryCompare(t.page, "zoomAnchorIndex", -1, 3000);
-            compare(t.list.indexAt(0, t.list.contentY + 1), first, "first visible row at stop " + stop + ", contentY " + t.list.contentY + " of " + (first * zoomRowHeights[stop]) + ", originY " + t.list.originY + ", height " + t.page.rowHeight);
+            verify(waitForPolish(t.page));
+            const row = t.list.itemAtIndex(first);
+            verify(row !== null && row !== undefined, "the anchored row exists at stop " + stop);
+            verify(Math.abs(row.y - t.list.contentY) <= 1, "the anchored row's top is the view's top at stop " + stop
+                   + ": row.y " + row.y + ", contentY " + t.list.contentY);
         }
+    }
+
+    function test_aSecondNotchInsideTheAnimationKeepsTheAnchor() {
+        const t = makeZoomPage(80);
+        zoomTo(t, 2);
+        t.list.contentY = 10 * 56;
+        waitForRendering(t.page);
+        t.page.setRowSizeStop(3);
+        wait(40);
+        t.page.setRowSizeStop(4);
+        tryCompare(t.page, "rowHeight", zoomRowHeights[4], 3000);
+        tryCompare(t.page, "zoomAnchorIndex", -1, 3000);
+        verify(waitForPolish(t.page));
+        const row = t.list.itemAtIndex(10);
+        verify(row !== null && row !== undefined);
+        verify(Math.abs(row.y - t.list.contentY) <= 1, "still anchored on row 10: row.y " + row.y + ", contentY " + t.list.contentY);
+    }
+
+    function test_stopTwoIsPlainAndUnclipped() {
+        const t = makeZoomPage(6);
+        zoomTo(t, 2);
+        compare(findChild(trackRow(t, 0), "rowCell_title").clip, false, "stop 2 is as it was before the feature");
+        compare(trackRow(t, 0).height, 56);
+        zoomTo(t, 3);
+        compare(findChild(trackRow(t, 0), "rowCell_title").clip, true);
+    }
+
+    function test_extraLargeDrawsEachRowOnceFromCold() {
+        const t = makeZoomPage(60);
+        t.page.height = 900;
+        serveWaveforms(60, 4);
+        zoomTo(t, 3);
+        wait(300);
+        const before = rowStripHooks.renderCount();
+        zoomTo(t, 4);
+        let alive = 0;
+        tryVerify(() => {
+            alive = 0;
+            for (let i = 0; i < 60; ++i) {
+                const row = t.list.itemAtIndex(i);
+                if (row !== null && row !== undefined) {
+                    const lane = findChild(row, "rowWaveformLane");
+                    if (lane !== null && lane.shown === 1) {
+                        ++alive;
+                    }
+                }
+            }
+            return alive > 0 && rowStripHooks.renderCount() - before >= alive;
+        }, 8000, "the rows' strips arrive");
+        wait(600);
+        let rows = 0;
+        for (let i = 0; i < 60; ++i) {
+            const row = t.list.itemAtIndex(i);
+            rows += row !== null && row !== undefined ? 1 : 0;
+        }
+        verify(rowStripHooks.renderCount() - before <= rows, "at most one drawing per row made: "
+               + (rowStripHooks.renderCount() - before) + " for " + rows + " rows");
+    }
+
+    function test_aNewRevisionOrWidthKeepsTheShownStripInPlace() {
+        const t = makeZoomPage(20);
+        serveWaveforms(20, 5);
+        zoomTo(t, 4);
+        const lane = findChild(trackRow(t, 1), "rowWaveformLane");
+        tryCompare(lane, "shown", 1, 5000);
+        const strip = findChild(lane, "rowWaveformStrip");
+        const oldSource = strip.source.toString();
+        rowStripHooks.setDelay(700);
+        // Other cues are another strip: drawn slowly, the old one stays.
+        lane.revision = lane.revision + 1;
+        lane.cues = [];
+        for (let i = 0; i < 6; ++i) {
+            wait(60);
+            compare(lane.shown, 1, "the strip shown stays shown while the new one is made");
+            compare(strip.source.toString(), oldSource, "and is not swapped early");
+        }
+        tryVerify(() => strip.source.toString() !== oldSource, 5000, "the new one takes over");
+        compare(lane.shown, 1, "with no gap");
+        // A wider row (a window resize): the same.
+        const wide = strip.source.toString();
+        const wideSize = strip.sourceSize;
+        t.page.width = t.page.width + 400;
+        for (let i = 0; i < 8; ++i) {
+            wait(60);
+            compare(lane.shown, 1, "no fade-out while resizing");
+            if (strip.source.toString() === wide) {
+                compare(strip.sourceSize, wideSize, "the shown strip is not asked for at a size it was not made at");
+            }
+        }
+        rowStripHooks.setDelay(0);
+        tryCompare(lane, "shown", 1, 5000);
     }
 
     function test_aRowStartingToPlayKeepsItsHeightAndTheListInPlace() {
@@ -5994,13 +6092,13 @@ TestCase {
             const height = row.height;
             const y = t.list.contentY;
             const next = trackRow(t, 4).y;
-            realPlayback.setCurrentTrackForTest(t.page.format, row.sourceId);
+            playbackHooks.setCurrentTrack(realPlayback, t.page.format, row.sourceId);
             verify(row.isPlaying, "the row is the playing one");
             waitForRendering(t.page);
             compare(row.height, height, "same height playing at stop " + stop);
             compare(trackRow(t, 4).y, next, "the next row did not move at stop " + stop);
             compare(t.list.contentY, y);
-            realPlayback.setCurrentTrackForTest("", "");
+            playbackHooks.setCurrentTrack(realPlayback, "", "");
         }
     }
 
@@ -6033,7 +6131,7 @@ TestCase {
     // The fixture's rows are numbered 1 up (their sourceId). Serves each a
     // waveform from the provider's test hook, no analysis files being there.
     function serveWaveforms(count, seed) {
-        rowStripHooks.clear();
+        rowStripHooks.reset();
         for (let n = 1; n <= count; ++n) {
             rowStripHooks.inject(String(n), wavePoints(seed), "rekordbox-3band");
         }
@@ -6053,7 +6151,8 @@ TestCase {
         const laneHeight = lane.height;
         verify(laneHeight > Theme.scaled(6), "the lane's space is there from the start");
         const titleY = findChild(row, "rowTitle").y;
-        tryVerify(() => strip.shown > 0 && strip.shown < 1, 4000, "it fades in, not at once");
+        tryCompare(strip, "armed", true, 3000);
+        compare(strip.animate, true, "a late strip fades in (the fade is on)");
         tryCompare(strip, "shown", 1, 3000);
         compare(lane.height, laneHeight, "the lane did not change");
         compare(findChild(row, "rowTitle").y, titleY, "the text did not move");
@@ -6067,7 +6166,11 @@ TestCase {
             libraryPath: strip.libraryPath, sourceId: strip.sourceId, durationMs: strip.durationMs,
             revision: strip.revision, cues: strip.cues});
         verify(again !== null);
-        compare(again.shown, 1, "ready on entry, no fade");
+        const drawn = rowStripHooks.renderCount();
+        // Taken from the image cache: shown without a new drawing (how soon
+        // depends on the style's image loading, so it is waited for).
+        tryCompare(again, "shown", 1, 3000);
+        compare(rowStripHooks.renderCount(), drawn, "ready from the cache, not drawn again");
         rowStripHooks.clear();
     }
 
@@ -6152,6 +6255,11 @@ TestCase {
         verify(waitForPolish(t.page));
         verify(listBoundsOk(t), "inside the list at the end: " + t.list.contentY);
         verify(rowVisible(t, 59), "the last row is on screen, not a blank view");
+        const last = t.list.itemAtIndex(59);
+        verify(last.y + last.height <= t.list.contentY + t.list.height - t.list.bottomMargin + 1,
+               "the last row ends inside the view");
+        verify(last.y + last.height >= t.list.contentY + t.list.height - t.list.bottomMargin - 100,
+               "and the list is not scrolled past it");
     }
 
     function test_ctrlWheelNearTheTopNeverScrollsAboveTheList() {

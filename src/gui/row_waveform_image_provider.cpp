@@ -102,9 +102,23 @@ void RowWaveformService::clearInjected()
     m_injected.clear();
 }
 
-std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformService::indexFor(const QString &pioneerRoot)
+void RowWaveformService::setRenderHook(std::function<void()> hook)
+{
+    const std::lock_guard<std::mutex> guard(m_hookLock);
+    m_renderHook = std::move(hook);
+}
+
+void RowWaveformService::setKeepHook(std::function<void()> hook)
+{
+    const std::lock_guard<std::mutex> guard(m_hookLock);
+    m_keepHook = std::move(hook);
+}
+
+std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformService::indexFor(const QString &pioneerRoot,
+                                                                                              bool &failed)
 {
     namespace fs = std::filesystem;
+    failed = false;
     std::error_code ec;
     const fs::path pdb = pathFromUtf8(pioneerRoot.toStdString()) / "rekordbox" / "export.pdb";
     const auto modified = infrastructure::lastWriteTime(pdb, ec);
@@ -115,24 +129,47 @@ std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> RowWaveformServi
     if (ec) {
         return nullptr;
     }
+    const auto kept = [&]() -> const IndexEntry * {
+        const auto found = m_indexes.find(pioneerRoot);
+        return found != m_indexes.end() && found->second.modified == modified && found->second.size == size
+            ? &found->second : nullptr;
+    };
+    std::shared_ptr<std::mutex> parsing;
     {
         const std::lock_guard<std::mutex> guard(m_indexLock);
-        if (auto found = m_indexes.find(pioneerRoot);
-            found != m_indexes.end() && found->second.modified == modified && found->second.size == size) {
-            return found->second.index;
+        if (const IndexEntry *entry = kept()) {
+            failed = entry->index == nullptr;
+            return entry->index;
+        }
+        auto &slot = m_parseLocks[pioneerRoot];
+        if (!slot) {
+            slot = std::make_shared<std::mutex>();
+        }
+        parsing = slot;
+    }
+    // Parsed outside the map's lock (a pdb takes a while, and the others'
+    // lookups, other sticks or this one's hits, do not wait for it), by one
+    // thread at a time for this folder: the others wait here and take its
+    // result. A pdb that cannot be parsed is kept as that, under its stamp.
+    const std::lock_guard<std::mutex> parse(*parsing);
+    {
+        const std::lock_guard<std::mutex> guard(m_indexLock);
+        if (const IndexEntry *entry = kept()) {
+            failed = entry->index == nullptr;
+            return entry->index;
         }
     }
-    // Parsed outside the lock: a pdb takes a while, and the others' lookups
-    // (other sticks, or this one's hits) do not wait for it. Two threads
-    // that miss together parse twice, and the later insert wins.
+    m_parses.fetch_add(1);
+    std::shared_ptr<const infrastructure::rekordbox::AnlzPathIndex> index;
     try {
-        auto index = std::make_shared<const infrastructure::rekordbox::AnlzPathIndex>(pioneerRoot.toStdString());
-        const std::lock_guard<std::mutex> guard(m_indexLock);
-        m_indexes[pioneerRoot] = IndexEntry{modified, size, index};
-        return index;
+        index = std::make_shared<const infrastructure::rekordbox::AnlzPathIndex>(pioneerRoot.toStdString());
     } catch (const std::exception &) {
-        return nullptr;
+        index = nullptr;
     }
+    const std::lock_guard<std::mutex> guard(m_indexLock);
+    m_indexes[pioneerRoot] = IndexEntry{modified, size, index};
+    failed = index == nullptr;
+    return index;
 }
 
 QString RowWaveformService::keyFor(const RowStripRequest &request)
@@ -148,7 +185,11 @@ QString RowWaveformService::keyFor(const RowStripRequest &request)
         }
     }
     if (who.isEmpty() && request.format == QLatin1String("rekordbox")) {
-        const auto index = indexFor(request.libraryPath);
+        bool failed = false;
+        const auto index = indexFor(request.libraryPath, failed);
+        if (failed) {
+            return {};
+        }
         const std::string identity = TrackAnalysisCache::rekordboxAnalysisIdentity(
             request.libraryPath.toStdString(), request.sourceId.toStdString(), index.get());
         if (identity.empty()) {
@@ -219,7 +260,12 @@ bool RowWaveformService::analyse(const RowStripRequest &request, domain::TrackAn
     }
     try {
         if (request.format == QLatin1String("rekordbox")) {
-            const auto index = indexFor(request.libraryPath);
+            bool failed = false;
+            const auto index = indexFor(request.libraryPath, failed);
+            if (failed) {
+                // A pdb that cannot be read: no per-row search of it either.
+                return false;
+            }
             analysis = TrackAnalysisCache::shared().rekordboxAnalysis(request.libraryPath.toStdString(),
                                                                       request.sourceId.toStdString(), index.get());
         } else if (request.format == QLatin1String("engine")) {
@@ -253,13 +299,23 @@ QImage RowWaveformService::strip(const RowStripRequest &request, const std::atom
         return {};
     }
     // Strips of a folder an analysis file was written in since are gone
-    // before the lookup, as the analysis cache drops its entries.
-    forgetWrittenFolders();
-    const std::uint64_t writesBefore = infrastructure::analysisFileWriteSerial();
-    const QString key = m_cache ? keyFor(request) : QString();
-    if (!key.isEmpty() && !m_lookupDisabled.load()) {
+    // before the lookup, as the analysis cache drops its entries. A write
+    // that lands between that and the hit may have left a stale strip
+    // behind: the lookup is made again after dropping it.
+    std::uint64_t writesBefore = 0;
+    QString key;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        forgetWrittenFolders();
+        writesBefore = infrastructure::analysisFileWriteSerial();
+        key = m_cache ? keyFor(request) : QString();
+        if (key.isEmpty() || m_lookupDisabled.load()) {
+            break;
+        }
         const QImage kept = m_cache->storedImage(key);
-        if (!kept.isNull()) {
+        if (kept.isNull()) {
+            break;
+        }
+        if (infrastructure::analysisFileWriteSerial() == writesBefore) {
             return kept;
         }
     }
@@ -282,10 +338,34 @@ QImage RowWaveformService::strip(const RowStripRequest &request, const std::atom
     }
     const QImage image = render(analysis.waveform, look, request.durationMs, request.cues, request.size);
     m_renders.fetch_add(1);
-    // Not kept when an analysis file was written meanwhile: what was read
-    // may be the old one, under the unchanged file key.
-    if (!key.isEmpty() && infrastructure::analysisFileWriteSerial() == writesBefore) {
-        m_cache->keepImage(key, image, 0);
+    std::function<void()> hook;
+    {
+        const std::lock_guard<std::mutex> guard(m_hookLock);
+        hook = m_renderHook;
+    }
+    if (hook) {
+        hook();
+    }
+    if (!key.isEmpty()) {
+        // The encode first, outside every lock.
+        const CoverCache::KeptImage kept = CoverCache::prepareImage(image, 0);
+        // Not kept when an analysis file was written meanwhile: what was
+        // read may be the old one, under the unchanged file key. The check
+        // and the keeping are one step under the lock the folders are
+        // forgotten under, so a write that lands after the check has its
+        // folder forgotten after the strip is in.
+        const std::lock_guard<std::mutex> guard(m_writesLock);
+        if (infrastructure::analysisFileWriteSerial() == writesBefore) {
+            std::function<void()> keepHook;
+            {
+                const std::lock_guard<std::mutex> hookGuard(m_hookLock);
+                keepHook = m_keepHook;
+            }
+            if (keepHook) {
+                keepHook();
+            }
+            m_cache->keepImage(key, kept);
+        }
     }
     return image;
 }
@@ -417,7 +497,9 @@ RowWaveformImageProvider::RowWaveformImageProvider(std::shared_ptr<RowWaveformSe
 {
     // Two: a stick read waiting does not hold up the cache hits, and a
     // stick is not asked for more in parallel than it answers.
-    m_pool.setMaxThreadCount(2);
+    for (int i = 0; i < 2; ++i) {
+        m_workers.emplace_back([this] { work(); });
+    }
 }
 
 RowWaveformImageProvider::~RowWaveformImageProvider()
@@ -427,8 +509,39 @@ RowWaveformImageProvider::~RowWaveformImageProvider()
     // the response it hands its image to is guarded by its link
     // (PooledImageResponse), so nothing a task uses dies under it, at quit
     // or when a page goes.
-    m_pool.clear();
-    m_pool.waitForDone();
+    std::deque<QRunnable *> dropped;
+    {
+        const std::lock_guard<std::mutex> guard(m_queueLock);
+        m_stopping = true;
+        dropped.swap(m_queue);
+    }
+    m_wake.notify_all();
+    for (std::thread &worker : m_workers) {
+        worker.join();
+    }
+    for (QRunnable *job : dropped) {
+        delete job;
+    }
+}
+
+void RowWaveformImageProvider::work()
+{
+    for (;;) {
+        QRunnable *job = nullptr;
+        {
+            std::unique_lock<std::mutex> lock(m_queueLock);
+            m_wake.wait(lock, [this] { return m_stopping || !m_queue.empty(); });
+            if (m_stopping) {
+                return;
+            }
+            // The newest first. One that was cancelled meanwhile only
+            // reports that when it is run (no reading, no drawing).
+            job = m_queue.back();
+            m_queue.pop_back();
+        }
+        job->run();
+        delete job;
+    }
 }
 
 QString RowWaveformImageProvider::idFor(const RowStripRequest &request)
@@ -494,18 +607,21 @@ QQuickImageResponse *RowWaveformImageProvider::requestImageResponse(const QStrin
     RowStripRequest request;
     const bool valid = requestFromId(id, request);
     request.size = requestedSize;
-    // Newest first: a row just scrolled to is not behind the ones passed.
-    const int priority = m_nextPriority.fetch_add(1) + 1;
-    return PooledImageResponse::start(
-        m_pool,
+    return PooledImageResponse::startOn(
+        [this](QRunnable *job) {
+            {
+                const std::lock_guard<std::mutex> guard(m_queueLock);
+                m_queue.push_back(job);
+            }
+            m_wake.notify_one();
+        },
         [service = m_service, request, valid](const std::atomic<bool> &cancelled, QString &error) {
             if (!valid) {
                 error = QStringLiteral("bad id");
                 return QImage();
             }
             return service->strip(request, cancelled, error);
-        },
-        priority);
+        });
 }
 
 std::shared_ptr<RowWaveformService> registerRowWaveformImageProvider(QQmlEngine *engine, const QString &cacheFile)

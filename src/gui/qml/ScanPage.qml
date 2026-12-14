@@ -3402,11 +3402,9 @@ Page {
     // Where in the view the anchored row point sits: 0 for the first visible
     // row (the slider), the pointer's y for a Ctrl + wheel over the list.
     property real zoomAnchorOffset: 0
-    function setRowSizeStop(stop, viewY) {
-        const next = Math.max(0, Math.min(root.lastRowSizeStop, stop));
-        if (next === root.rowSizeStop) {
-            return;
-        }
+    // Remembers the row point at `viewY` in the view (0: the first visible
+    // row) so it stays there while the rows change size.
+    function anchorAt(viewY) {
         const view = trackListView;
         const h = root.rowHeight;
         if (h > 0 && view.count > 0) {
@@ -3416,7 +3414,24 @@ Page {
             root.zoomAnchorIndex = Math.min(view.count - 1, Math.floor(at));
             root.zoomAnchorFraction = at - Math.floor(at);
         }
+    }
+    function setRowSizeStop(stop, viewY) {
+        const next = Math.max(0, Math.min(root.lastRowSizeStop, stop));
+        if (next === root.rowSizeStop) {
+            return;
+        }
+        // A second notch inside the animation keeps the first anchor.
+        if (root.zoomAnchorIndex < 0) {
+            root.anchorAt(viewY);
+        }
         root.appSettingsController.trackRowSize = next;
+    }
+    // A stop that changed some other way (Experimental turned off at Extra
+    // large) keeps the first visible row where it is too.
+    onRowSizeStopChanged: {
+        if (root.zoomAnchorIndex < 0) {
+            root.anchorAt(0);
+        }
     }
     // A scroll position the list can have: from its top to where its last
     // row ends above the bottom margin (a short list: the top).
@@ -3426,12 +3441,17 @@ Page {
         const bottom = top + Math.max(0, view.contentHeight + view.bottomMargin - view.height);
         return Math.max(top, Math.min(bottom, y));
     }
-    onRowHeightChanged: {
+    // Puts the anchored row point back where it was. The list lays its rows
+    // out in its next polish, so its origin and the rows' places are the
+    // last frame's until it is made to.
+    function applyZoomAnchor() {
         if (root.zoomAnchorIndex >= 0) {
+            trackListView.forceLayout();
             trackListView.contentY = root.clampListY(trackListView.originY
                 + (root.zoomAnchorIndex + root.zoomAnchorFraction) * root.rowHeight - root.zoomAnchorOffset);
         }
     }
+    onRowHeightChanged: root.applyZoomAnchor()
     // The wheel's notches, for the slider and the list: what a wheel event
     // adds up to, in whole notches (120 units). `handler.remainder` keeps
     // the part of a notch; it is forgotten when the wheel rests (idle timer)
@@ -3454,11 +3474,15 @@ Page {
     Connections {
         target: rowHeightAnimation
         function onRunningChanged() {
-            if (!rowHeightAnimation.running) {
-                root.zoomAnchorIndex = -1;
-                // The last frames may leave the estimate of the list's end
-                // behind: end inside it.
+            // Not while a newer notch has the size on its way elsewhere:
+            // a restarted animation passes through here, and that zoom is
+            // still anchored.
+            if (!rowHeightAnimation.running && root.rowHeight === root.rowHeights[root.rowSizeStop]) {
+                // The last frames may leave a pixel or the estimate of the
+                // list's end behind: anchor once more, then end inside it.
+                root.applyZoomAnchor();
                 trackListView.contentY = root.clampListY(trackListView.contentY);
+                root.zoomAnchorIndex = -1;
             }
         }
     }
@@ -3808,7 +3832,7 @@ Page {
                     focusPolicy: Qt.TabFocus
                     Accessible.name: qsTr("Track row size: %1").arg(root.rowSizeNames[root.rowSizeStop])
                     ToolTip.visible: hovered || pressed
-                    ToolTip.text: qsTr("Track size: %1").arg(root.rowSizeNames[root.rowSizeStop])
+                    ToolTip.text: qsTr("Track row size: %1").arg(root.rowSizeNames[root.rowSizeStop])
                     onMoved: root.setRowSizeStop(Math.round(value))
                     // Accepted whole: a wheel over the slider never reaches
                     // the page or the list, momentum included (it does nothing).
@@ -4439,7 +4463,8 @@ Page {
                     // The overview waveform at Extra large is an image drawn off
                     // the GUI thread (RowWaveformStrip); not for a row with
                     // nothing to read it from.
-                    readonly property bool wantsWaveform: root.rowSizeStop === 4 && !trackDelegate.recording
+                    readonly property bool wantsWaveform: root.rowSizeStop === 4 && (root.format === "rekordbox" || root.format === "engine")
+                        && !trackDelegate.recording
                         && trackDelegate.streamingSource.length === 0 && !trackDelegate.pendingImport
                         && !trackDelegate.awaitingRead && !trackDelegate.unreadable
 
@@ -4644,7 +4669,9 @@ Page {
                             objectName: "rowCell_title"
                             visible: root.browseTier >= 1
                             Layout.fillWidth: true
-                            clip: true
+                            // Not at Normal, which looks as it did before the
+                            // zoom (nothing there overflows).
+                            clip: root.rowSizeStop !== 2
                             // Compact: title and artist on one line. Small up:
                             // title over artist, then the extra lines.
                             columns: root.rowSizeStop === 0 ? 2 : 1
@@ -4843,6 +4870,7 @@ Page {
                                     objectName: "rowWaveformLane"
                                     anchors.fill: parent
                                     wanted: trackDelegate.wantsWaveform
+                                    layoutSettled: root.rowHeight === root.rowHeights[root.rowSizeStop]
                                     format: root.format
                                     libraryPath: root.currentPath()
                                     sourceId: trackDelegate.sourceId

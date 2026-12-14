@@ -49,6 +49,7 @@
 #include "gui/controls_style.hpp"
 #include "gui/cover_image_provider.hpp"
 #include "gui/cover_cache.hpp"
+#include "gui/playback_controller.hpp"
 #include "gui/row_waveform_image_provider.hpp"
 #include "gui/interface_font.hpp"
 #include "gui/qt_path.hpp"
@@ -4759,6 +4760,28 @@ public:
 // extra large row) reach into the provider through: a waveform served for a
 // source id with no analysis file, a delay before a strip is drawn, and how
 // many were drawn.
+struct seabass::gui::PlaybackTestAccess
+{
+    static void setCurrentTrack(seabass::gui::PlaybackController *c, const QString &format, const QString &sourceId)
+    {
+        c->setCurrentTrackForTest(format, sourceId);
+    }
+};
+
+// Makes a row the current track without playing anything ("" and "" clear).
+class PlaybackHooks : public QObject
+{
+    Q_OBJECT
+public:
+    Q_INVOKABLE void setCurrentTrack(QObject *controller, const QString &format, const QString &sourceId)
+    {
+        auto *c = qobject_cast<seabass::gui::PlaybackController *>(controller);
+        if (c != nullptr) {
+            seabass::gui::PlaybackTestAccess::setCurrentTrack(c, format, sourceId);
+        }
+    }
+};
+
 class RowStripHooks : public QObject
 {
     Q_OBJECT
@@ -4776,6 +4799,13 @@ public:
         m_service->injectAnalysis(sourceId, std::move(out), look);
     }
     Q_INVOKABLE void clear() { m_service->clearInjected(); }
+    // Back to a cold start: nothing injected, no delay, no strip kept.
+    Q_INVOKABLE void reset()
+    {
+        m_service->clearInjected();
+        m_service->setRenderDelayMs(0);
+        m_service->cache()->forgetKeysWithPrefix(QString::fromLatin1(seabass::gui::RowWaveformService::KeyPrefix));
+    }
     Q_INVOKABLE void setDelay(int ms) { m_service->setRenderDelayMs(ms); }
     Q_INVOKABLE int renderCount() const { return m_service->renderCount(); }
     // For measuring: "stores memoryHits diskHits storedBytes persistent".
@@ -5090,6 +5120,8 @@ void seedMetadataStoreForTests()
         seabass::gui::registerRowWaveformImageProvider(engine, rowStripService);
         static RowStripHooks rowStripHooks(rowStripService);
         engine->rootContext()->setContextProperty(QStringLiteral("rowStripHooks"), &rowStripHooks);
+        static PlaybackHooks playbackHooks;
+        engine->rootContext()->setContextProperty(QStringLiteral("playbackHooks"), &playbackHooks);
         engine->rootContext()->setContextProperty(QStringLiteral("screenshotDir"),
                                                   qEnvironmentVariable("SEABASS_SCREENSHOT_DIR"));
         // Whether this run ended up under a Qt Quick Controls style other

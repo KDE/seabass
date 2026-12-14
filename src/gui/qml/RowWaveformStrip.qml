@@ -27,45 +27,71 @@ Item {
     // 0 to 1: how much of the strip shows, for what is drawn under it.
     readonly property real shown: strip.opacity
     readonly property bool ready: strip.status === Image.Ready && root.shownSource.length > 0
-    // The pixels asked for, device pixels, in steps and once the lane has
-    // kept its size for a moment: the row grows and shrinks as the zoom
-    // slides, and a window is resized, without a strip drawn for each step.
-    readonly property real pixelRatio: Screen.devicePixelRatio
+    // The size asked for, logical pixels, in steps (Qt multiplies a sourceSize
+    // by the screen's ratio itself): taken once the lane has kept its size
+    // for a moment while a strip is wanted, so the row growing and shrinking
+    // as the zoom slides, a window being resized or the columns settling
+    // do not draw a strip for each step.
     property size pixelSize: Qt.size(0, 0)
+    // Set once the size is taken: nothing is asked for before.
+    property bool armed: false
+    // False while the row is still growing to its size (the zoom's animation).
+    property bool layoutSettled: true
     function settle() {
-        if (root.width <= 0 || root.height <= 0) {
+        if (!root.wanted || root.width <= 0 || root.height <= 0 || !root.layoutSettled) {
             return;
         }
-        const first = root.pixelSize.width === 0;
-        root.pixelSize = Qt.size(Math.max(32, Math.ceil(root.width * root.pixelRatio / 32) * 32),
-                                 Math.max(16, Math.ceil(root.height * root.pixelRatio / 16) * 16));
+        const first = !root.armed;
+        // The size first, then the source that is asked for at it.
+        root.pixelSize = Qt.size(Math.max(32, Math.ceil(root.width / 32) * 32),
+                                 Math.max(16, Math.ceil(root.height / 16) * 16));
+        root.armed = true;
         if (first) {
             // A strip the image cache has is there at once, with no fade;
             // only one that arrives later fades in.
             if (probe.status === Image.Ready) {
-                root.shownSource = probe.source;
+                root.show();
             }
             root.animate = true;
         }
     }
-    // The first size is taken at once.
     function resized() {
-        if (root.pixelSize.width === 0) {
-            root.settle();
-        } else {
+        if (root.wanted) {
             settleTimer.restart();
         }
     }
+    function show() {
+        // The size and the source change together (the one that did not
+        // change does nothing): the shown strip is never asked for again
+        // at a size it was not made at.
+        root.shownSize = probe.sourceSize;
+        root.shownSource = probe.source;
+    }
     onWidthChanged: root.resized()
     onHeightChanged: root.resized()
+    onLayoutSettledChanged: root.resized()
+    onWantedChanged: {
+        if (root.wanted) {
+            root.resized();
+        } else {
+            settleTimer.stop();
+            root.armed = false;
+            root.animate = false;
+            root.pixelSize = Qt.size(0, 0);
+        }
+    }
+    Component.onCompleted: root.resized()
     Timer {
         id: settleTimer
-        interval: 150
+        // A row that is new waits a little for its layout; a size that
+        // changes again later waits for the changes to stop.
+        interval: root.armed ? 150 : 50
         onTriggered: root.settle()
     }
-    readonly property string wantedSource: root.wanted && root.sourceId.length > 0 && root.pixelSize.width > 0
+    readonly property string wantedSource: root.wanted && root.armed && root.sourceId.length > 0 && root.pixelSize.width > 0
         ? RowWaveformUrl.url(root.format, root.libraryPath, root.sourceId, root.durationMs, root.revision, root.cues) : ""
     property string shownSource: ""
+    property size shownSize: Qt.size(0, 0)
     property bool animate: false
 
     onWantedSourceChanged: {
@@ -86,7 +112,7 @@ Item {
         sourceSize: root.pixelSize
         onStatusChanged: {
             if (probe.status === Image.Ready) {
-                root.shownSource = probe.source;
+                root.show();
             }
         }
     }
@@ -98,7 +124,7 @@ Item {
         cache: true
         fillMode: Image.Stretch
         source: root.shownSource
-        sourceSize: root.pixelSize
+        sourceSize: root.shownSize
         opacity: strip.status === Image.Ready && root.shownSource.length > 0 ? 1 : 0
         Behavior on opacity {
             enabled: root.animate

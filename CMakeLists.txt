@@ -4323,6 +4323,7 @@ if(TARGET seabass_edit)
     )
     target_include_directories(row_waveform_provider_test PRIVATE src tests)
     target_link_libraries(row_waveform_provider_test PRIVATE seabass_core Qt6::Core Qt6::Gui Qt6::Quick)
+    target_compile_definitions(row_waveform_provider_test PRIVATE SEABASS_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures")
     add_test(NAME row_waveform_provider_test COMMAND row_waveform_provider_test)
     # A rekordbox row's analysis kept on the computer (TrackAnalysisCache):
     # read once, kept across runs, read again when its files change.
