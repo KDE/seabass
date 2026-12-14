@@ -209,6 +209,17 @@ Page {
                 text: root.overview.refusal ?? ""
             }
 
+            // What the export goes ahead in spite of.
+            Repeater {
+                model: root.ready && (root.overview.refusal ?? "").length === 0 ? (root.overview.warnings ?? []) : []
+                delegate: WarningBanner {
+                    required property string modelData
+                    objectName: "exportWarning"
+                    Layout.fillWidth: true
+                    text: modelData
+                }
+            }
+
             // What the export comes to.
             Flow {
                 objectName: "exportFigures"

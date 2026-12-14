@@ -6,15 +6,12 @@
 
 #include <QDate>
 #include <QFile>
-#include <QThread>
 
-#include <chrono>
 #include <utility>
 
 #include "gui/async_request.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
-#include "gui/future_result.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/track_import_cover.hpp"
 
@@ -24,9 +21,12 @@ namespace seabass::gui
 namespace
 {
 
-// How long going away waits for a worker told to stop before letting it
-// go, as the import's does.
-constexpr std::chrono::milliseconds LetGoAfter{1000};
+// The stick a library folder (PIONEER or Engine Library) is on.
+QString stickRootOf(const QString &rekordbox, const QString &engine)
+{
+    const QString library = rekordbox.isEmpty() ? engine : rekordbox;
+    return library.isEmpty() ? QString() : pathToQString(pathFromQString(library).parent_path());
+}
 
 // A cover from the picture file A's library names, at the sizes an import
 // writes.
@@ -78,30 +78,19 @@ QString existingName(PlaylistExportChoices::Existing existing)
 PlaylistExportController::PlaylistExportController(QObject *parent)
     : QObject(parent)
 {
-    connect(&m_watcher, &QFutureWatcher<PreparedPlaylistExport>::finished, this, &PlaylistExportController::onPrepared);
 }
 
-PlaylistExportController::~PlaylistExportController()
-{
-    // As the import's controller: the worker is told to stop and waited
-    // for a moment, then let go. It writes nothing and holds its own
-    // copies of the request and the token.
-    m_cancel.cancel();
-    const auto deadline = std::chrono::steady_clock::now()
-                          + (AsyncWorkers::instance().shuttingDown() ? std::chrono::milliseconds(0) : LetGoAfter);
-    while (m_watcher.future().isValid() && !m_watcher.future().isFinished()
-           && std::chrono::steady_clock::now() < deadline) {
-        QThread::msleep(5);
-    }
-    disconnect(&m_watcher, nullptr, this, nullptr);
-}
+// m_prepare tells its worker to stop and waits a bounded moment for it,
+// then lets it go. The worker writes nothing and holds its own copies of
+// the request and the token.
+PlaylistExportController::~PlaylistExportController() = default;
 
 bool PlaylistExportController::prepare(const QString &sourceRekordbox, const QString &sourceEngine,
                                        const QString &targetRekordbox, const QString &targetEngine,
                                        const QString &playlist)
 {
     setErrorMessage({});
-    if (m_busy) {
+    if (busy()) {
         setErrorMessage(tr("The export is being prepared already."));
         return false;
     }
@@ -185,12 +174,8 @@ bool PlaylistExportController::refresh()
         setErrorMessage(tr("No playlist to export."));
         return false;
     }
-    if (m_busy) {
-        // The answer is kept; the run in hand is stopped and started
-        // again with it.
-        m_cancel.cancel();
-        m_watcher.waitForFinished();
-    }
+    // The answer is kept; a run in hand is superseded by the new one, its
+    // late answer swallowed (AsyncRequest), with no wait on this thread.
     return start();
 }
 
@@ -210,9 +195,8 @@ bool PlaylistExportController::attachSession()
             connect(m_session, &LibraryEditSession::stateChanged, this, [this]() {
                 // What was read may be half of a save: nothing is staged
                 // from it.
-                if (m_busy && m_session && m_session->writing()) {
-                    m_saveMetRead = true;
-                    m_cancel.cancel();
+                if (m_prepare.busy() && m_session && m_session->writing()) {
+                    m_prepare.fail(tr("A save began on the other stick while it was read. Prepare the export again."));
                 }
             });
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
@@ -259,32 +243,23 @@ bool PlaylistExportController::start()
     m_request.date = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")).toStdString();
     m_request.coverReader = readCoverPictures;
     m_request.pictureReader = readPictureFile;
-    m_cancel = application::CancellationToken();
-    m_saveMetRead = false;
-    setBusy(true);
-    m_watcher.setFuture(
-        runRead([request = m_request, cancel = m_cancel]() { return preparePlaylistExport(request, cancel); }));
+    // restart, not start: an answer changed, so a run for the same pair
+    // of sticks is out of date and must not serve this one.
+    m_prepare.restartOnSticks(
+        QString::fromStdString(m_request.playlist),
+        QStringList{stickRootOf(m_request.sourceRekordboxPath, m_request.sourceEnginePath),
+                    stickRootOf(m_request.targetRekordboxPath, m_request.targetEnginePath)},
+        [request = m_request](application::CancellationToken cancel) { return preparePlaylistExport(request, cancel); },
+        {
+            [this](PreparedPlaylistExport &&prepared) { onPrepared(std::move(prepared)); },
+            [this](const QString &message) { setErrorMessage(message); },
+            {},
+        });
     return true;
 }
 
-void PlaylistExportController::onPrepared()
+void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
 {
-    QString thrown;
-    PreparedPlaylistExport prepared = takeResult(m_watcher, &thrown);
-    const bool cancelled = m_cancel.cancelled();
-    setBusy(false);
-    if (m_saveMetRead) {
-        m_saveMetRead = false;
-        setErrorMessage(tr("A save began on the other stick while it was read. Prepare the export again."));
-        return;
-    }
-    if (cancelled) {
-        return;
-    }
-    if (!thrown.isEmpty()) {
-        setErrorMessage(thrown);
-        return;
-    }
 
     // The batch that waits makes way for the new one.
     if (m_session && !m_staged.empty()) {
@@ -313,6 +288,11 @@ void PlaylistExportController::onPrepared()
     QVariantMap overview;
     overview[QStringLiteral("ready")] = true;
     overview[QStringLiteral("refusal")] = QString::fromStdString(prepared.refusal);
+    QStringList warnings;
+    for (const std::string &warning : prepared.warnings) {
+        warnings << QString::fromStdString(warning);
+    }
+    overview[QStringLiteral("warnings")] = warnings;
     overview[QStringLiteral("playlist")] = QString::fromStdString(m_request.playlist);
     overview[QStringLiteral("targetPlaylist")] = QString::fromStdString(prepared.targetPlaylist);
     overview[QStringLiteral("playlistExists")] = prepared.playlistExists;
@@ -360,7 +340,7 @@ void PlaylistExportController::onPrepared()
 
 void PlaylistExportController::cancel()
 {
-    m_cancel.cancel();
+    m_prepare.cancel();
 }
 
 void PlaylistExportController::dropStaged()
@@ -381,14 +361,6 @@ void PlaylistExportController::forgetStaged()
 {
     m_staged.clear();
     m_applied = 0;
-}
-
-void PlaylistExportController::setBusy(bool busy)
-{
-    if (m_busy != busy) {
-        m_busy = busy;
-        emit busyChanged();
-    }
 }
 
 void PlaylistExportController::setErrorMessage(const QString &message)

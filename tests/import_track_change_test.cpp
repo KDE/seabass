@@ -614,6 +614,25 @@ int main(int argc, char **argv)
         std::string cut = datNaming(composed);
         cut.resize(cut.size() - 4);
         assert(!anlzNamesPlace(cut, composed) && "a section cut short is refused");
+        // A broken file whose PPTH names a header, or a path, longer than
+        // the bytes it has: refused, never read past the end.
+        const auto setField = [](std::string bytes, size_t offset, std::uint32_t value) {
+            const size_t at = bytes.find("PPTH") + offset;
+            for (int i = 3; i >= 0; --i) {
+                bytes[at + static_cast<size_t>(i)] = static_cast<char>(value & 0xFF);
+                value >>= 8;
+            }
+            return bytes;
+        };
+        const std::string named = datNaming(composed);
+        assert(!anlzNamesPlace(setField(named, 4, 0x7FFFFFF0u), composed) && "a header past the end is refused");
+        assert(!anlzNamesPlace(setField(named, 4, static_cast<std::uint32_t>(named.size())), composed)
+               && "a header just past the end is refused");
+        assert(!anlzNamesPlace(setField(named, 12, 0x7FFFFFF0u), composed) && "a path past the end is refused");
+        const std::uint32_t pathBytes = static_cast<std::uint32_t>(named.size() - named.find("PPTH") - 16);
+        assert(!anlzNamesPlace(setField(named, 12, pathBytes + 2), composed)
+               && "a path one character longer than what is left is refused");
+        assert(anlzNamesPlace(setField(named, 12, pathBytes), composed) && "the exact length still passes");
         std::cout << "case 10 (a padded or decomposed PPTH names its place; another name does not) OK\n";
     }
 

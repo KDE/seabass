@@ -117,6 +117,10 @@ struct PreparedPlaylistExport
     // Why nothing can be exported at all, in words for the person. Empty
     // otherwise.
     std::string refusal;
+    // What the export goes ahead in spite of, in words for the person:
+    // A's libraries holding other tracks in the playlist, part of B that
+    // could not be read.
+    std::vector<std::string> warnings;
     std::vector<PlaylistExportRow> rows;
     int toCopy = 0;
     int onTarget = 0;

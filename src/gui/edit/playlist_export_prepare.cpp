@@ -21,10 +21,12 @@
 #include "domain/stick_track_matching.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track_import_plan.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_catalogs.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -79,13 +81,25 @@ bool sameBytes(const std::string &a, const std::string &b, const application::Ca
 }
 
 // `file` relative to `root`, with forward slashes; empty when it is not
-// under it.
+// under it. A root may end in a slash (a drive's, "E:/"), as
+// domain::stickPlaceKey takes it.
 std::string placeUnder(const std::string &file, const std::string &root)
 {
-    if (file.size() <= root.size() + 1 || file.compare(0, root.size(), root) != 0 || file[root.size()] != '/') {
+    if (root.empty()) {
         return {};
     }
-    return file.substr(root.size() + 1);
+    const std::string base = root.back() == '/' ? root : root + "/";
+    if (file.size() <= base.size() || file.compare(0, base.size(), base) != 0) {
+        return {};
+    }
+    return file.substr(base.size());
+}
+
+// `place` (relative, forward slashes) under `root`, a root ending in a
+// slash or not.
+std::string underRoot(const std::string &root, const std::string &place)
+{
+    return (!root.empty() && root.back() == '/' ? root : root + "/") + place;
 }
 
 // The library path a page gives for a stick: its PIONEER folder, else its
@@ -200,6 +214,34 @@ StickTrackSource stickSourceOf(const domain::Track &track, const QString &pionee
     return source;
 }
 
+// Why A's analysis files of a track cannot go with it to `stickPath`
+// ("/Contents/..."), read and tested as the save reads and tests them
+// (ImportTrackChange, anlzNamesPlace): empty when they can, or when there
+// are none to take. The save would refuse the track, and with it the
+// whole batch, so the row says so now.
+std::string analysisRefusal(const StickTrackSource &source, const std::string &stickPath, std::uint64_t audioBytes)
+{
+    if (source.analysisFile.empty()) {
+        return {};
+    }
+    std::string error;
+    const auto read = infrastructure::local::readAnlzAnalysisForBackup(
+        pathFromUtf8(source.pioneerRoot), infrastructure::local::AnalysisLibraryRekordbox, source.analysisFile,
+        audioBytes, &error, true);
+    if (!error.empty()) {
+        return "its analysis file on this stick cannot be read (" + error + ")";
+    }
+    if (!read || !read->anlzFiles.contains("DAT")) {
+        return {};
+    }
+    for (const auto &[extension, bytes] : read->anlzFiles) {
+        if (!anlzNamesPlace(bytes, stickPath)) {
+            return "its analysis file (" + extension + ") on this stick is of another file than " + stickPath;
+        }
+    }
+    return {};
+}
+
 int cueCountOf(const domain::Track &track)
 {
     std::size_t most = track.cues.size();
@@ -276,17 +318,53 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
 
     // The playlist on A in its order: from the first library that has it.
-    std::vector<std::pair<int, std::string>> ordered;
-    for (const auto *catalog : {&source.catalogs.rekordbox, &source.catalogs.oneLibrary, &source.catalogs.engine}) {
-        if (!*catalog || !ordered.empty()) {
+    // Where A's libraries hold other tracks in it, the overview says so.
+    const std::pair<const char *, const std::optional<std::vector<domain::Track>> *> sourceLibraries[] = {
+        {"rekordbox", &source.catalogs.rekordbox}, {"onelibrary", &source.catalogs.oneLibrary}, {"engine", &source.catalogs.engine}};
+    std::vector<std::pair<std::string, std::vector<std::pair<int, std::string>>>> entriesBy;
+    for (const auto &[format, catalog] : sourceLibraries) {
+        if (!*catalog) {
             continue;
         }
+        std::vector<std::pair<int, std::string>> entries;
         for (const domain::Track &row : **catalog) {
             for (const domain::PlaylistMembership &membership : row.playlists) {
                 if (membership.name == request.playlist) {
-                    ordered.emplace_back(membership.position, row.filePath);
+                    entries.emplace_back(membership.position, row.filePath);
                 }
             }
+        }
+        entriesBy.emplace_back(format, std::move(entries));
+    }
+    std::vector<std::pair<int, std::string>> ordered;
+    std::string usedLibrary;
+    for (const auto &[format, entries] : entriesBy) {
+        if (!entries.empty()) {
+            ordered = entries;
+            usedLibrary = format;
+            break;
+        }
+    }
+    const auto keysOf = [](const std::vector<std::pair<int, std::string>> &entries) {
+        std::vector<std::string> keys;
+        for (const auto &entry : entries) {
+            keys.push_back(application::normalizedPathKey(entry.second));
+        }
+        std::sort(keys.begin(), keys.end());
+        return keys;
+    };
+    if (!ordered.empty()) {
+        const std::vector<std::string> usedKeys = keysOf(ordered);
+        bool disagree = false;
+        std::string counts;
+        for (const auto &[format, entries] : entriesBy) {
+            disagree = disagree || keysOf(entries) != usedKeys;
+            counts += (counts.empty() ? "" : ", ") + domain::catalogDisplayName(format) + " "
+                      + std::to_string(entries.size());
+        }
+        if (disagree) {
+            prepared.warnings.push_back("This stick's libraries hold other tracks in the playlist (" + counts
+                                        + "). The export follows " + domain::catalogDisplayName(usedLibrary) + ".");
         }
     }
     if (ordered.empty()) {
@@ -423,6 +501,14 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         } else if (match.kind == domain::StickTrackMatch::Kind::Missing) {
             row.status = Row::Status::Copy;
             toCopy.push_back(track.filePath);
+            // The matching compared titles only with a length known from
+            // A's libraries; without one, the import's own look at B's
+            // songs (with the file's length) still asks, unless the copy
+            // was asked for.
+            const auto chosen = request.choices.unsure.find(track.filePath);
+            if (track.durationSeconds > 0.0 || (chosen != request.choices.unsure.end() && chosen->second == "copy")) {
+                copyAnyway.insert(track.filePath);
+            }
         } else {
             row.status = Row::Status::Unsure;
             for (const auto &candidate : match.candidates) {
@@ -456,11 +542,20 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     domain::ImportStick stick;
     stick.root = targetRootText;
     stick.libraryTracks = allRows(target.catalogs);
-    for (const auto &file :
-         infrastructure::cleanup::walkAudioFiles(targetRootText, cancel, infrastructure::cleanup::LinkedRoot::Follow).files) {
+    const auto walk =
+        infrastructure::cleanup::walkAudioFiles(targetRootText, cancel, infrastructure::cleanup::LinkedRoot::Follow);
+    for (const auto &file : walk.files) {
         stick.files.push_back({file.filePath, file.fileSizeBytes});
     }
     cancel.throwIfCancelled();
+    if (walk.incomplete) {
+        // As Clean Up says of its own walk: what was not seen is not
+        // claimed. A file in a folder that could not be read is neither
+        // found as the same bytes nor as a place taken; a copy is never
+        // written over a file all the same.
+        prepared.warnings.push_back("Part of the other stick could not be read, so a track it has in a folder that "
+                                    "could not be read may be copied a second time.");
+    }
     const QStorageInfo storage(pathToQString(targetRoot));
     stick.freeBytes = storage.isValid() && storage.bytesAvailable() > 0 ? static_cast<std::uint64_t>(storage.bytesAvailable()) : 0;
     stick.clusterBytes = storage.isValid() && storage.blockSize() > 0 ? static_cast<std::uint64_t>(storage.blockSize()) : 0;
@@ -492,6 +587,12 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     for (const domain::Track &track : inPlaylist) {
         sourceTrackOf.emplace(track.filePath, &track);
     }
+    const QString sourcePioneer =
+        source.catalogs.rekordbox || source.catalogs.oneLibrary
+            ? QString::fromStdString(catalogPathForFormat(sourceLibrary, "rekordbox"))
+            : QString();
+    const QString sourceEngine =
+        source.catalogs.engine ? QString::fromStdString(catalogPathForFormat(sourceLibrary, "engine")) : QString();
     std::vector<domain::ImportFile> files;
     for (const std::string &file : toCopy) {
         cancel.throwIfCancelled();
@@ -515,9 +616,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     tools.pathKey = pathKey;
     tools.sameBytes = [&cancel](const std::string &a, const std::string &b) { return sameBytes(a, b, cancel); };
     domain::ImportChoices importChoices;
-    // The matching decided these are not on B; a title alike is not
-    // asked about a second time.
-    importChoices.importAnyway.insert(toCopy.begin(), toCopy.end());
+    // The matching decided these are not on B, or the copy was asked for:
+    // a title alike is not asked about a second time.
+    importChoices.importAnyway = copyAnyway;
     domain::ImportPlan plan = domain::planTrackImport(files, stick, tools, importChoices);
     cancel.throwIfCancelled();
 
@@ -532,10 +633,17 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
     std::map<std::string, domain::ImportPlanEntry> planned;
     std::map<std::string, std::string> notCopied;
+    // B's song alike, by the file's length where A's libraries knew none.
+    std::map<std::string, std::string> alikeOnB;
     for (domain::ImportPlanEntry &entry : plan.entries) {
         const std::string &file = entry.offered.file.filePath;
         if (entry.verdict == domain::ImportVerdict::DoesNotFit) {
             prepared.fits = false;
+        }
+        if (entry.verdict == domain::ImportVerdict::PossibleDuplicate && copyAnyway.count(file) == 0
+            && !entry.existingPath.empty()) {
+            alikeOnB.emplace(file, entry.existingPath);
+            continue;
         }
         if (entry.verdict == domain::ImportVerdict::AlreadyOnStick && entry.inLibrary) {
             // B lists these very bytes under another name: that track goes
@@ -552,9 +660,16 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             notCopied[file] = "it is not on the stick the playlist is on";
             continue;
         }
-        const std::string onB = targetRootText + "/" + place;
+        const std::string onB = underRoot(targetRootText, place);
         if (takenOnB.count(pathKey(onB)) > 0) {
             notCopied[file] = "the other stick has another file at /" + place;
+            continue;
+        }
+        cancel.throwIfCancelled();
+        if (const std::string refusal = analysisRefusal(stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine),
+                                                        "/" + place, entry.offered.file.fileSizeBytes);
+            !refusal.empty()) {
+            notCopied[file] = refusal;
             continue;
         }
         takenOnB.insert(pathKey(onB));
@@ -566,7 +681,21 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         if (!copying) {
             continue;
         }
-        if (const auto why = notCopied.find(row.sourceFile); why != notCopied.end()) {
+        if (const auto alike = alikeOnB.find(row.sourceFile); alike != alikeOnB.end()) {
+            row.status = Row::Status::Unsure;
+            row.reason = "the other stick has a track of the same title and artist and a length alike";
+            row.candidates = {{alike->second, "another name, but the same title, artist and length"}};
+            row.answered = false;
+            row.choice.clear();
+            const auto chosen = request.choices.unsure.find(row.sourceFile);
+            if (chosen != request.choices.unsure.end() && (chosen->second.empty() || chosen->second == alike->second)) {
+                row.answered = true;
+                row.choice = chosen->second;
+                row.targetFile = chosen->second;
+            } else {
+                ++prepared.openQuestions;
+            }
+        } else if (const auto why = notCopied.find(row.sourceFile); why != notCopied.end()) {
             row.status = Row::Status::LeftOut;
             row.reason = why->second;
         } else if (const auto entry = planned.find(row.sourceFile); entry != planned.end()) {
@@ -599,7 +728,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                     }
                 }
             } else {
-                row.targetFile = targetRootText + "/" + entry->second.destination;
+                row.targetFile = underRoot(targetRootText, entry->second.destination);
                 row.bytes = entry->second.offered.file.fileSizeBytes;
                 prepared.bytesToCopy += row.bytes;
             }
@@ -664,12 +793,6 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     into.libraries = libraries;
     into.coverReader = request.coverReader;
     into.pictureReader = request.pictureReader;
-    const QString sourcePioneer =
-        source.catalogs.rekordbox || source.catalogs.oneLibrary
-            ? QString::fromStdString(catalogPathForFormat(sourceLibrary, "rekordbox"))
-            : QString();
-    const QString sourceEngine =
-        source.catalogs.engine ? QString::fromStdString(catalogPathForFormat(sourceLibrary, "engine")) : QString();
     into.stickSource = [&](const std::string &file) -> std::optional<StickTrackSource> {
         const auto track = sourceTrackOf.find(file);
         if (track == sourceTrackOf.end()) {

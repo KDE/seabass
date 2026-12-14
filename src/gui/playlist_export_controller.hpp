@@ -4,7 +4,6 @@
 
 #pragma once
 
-#include <QFutureWatcher>
 #include <QObject>
 #include <QPointer>
 #include <QQmlEngine>
@@ -14,7 +13,7 @@
 
 #include <set>
 
-#include "application/ports/cancellation_token.hpp"
+#include "gui/async_request.hpp"
 #include "gui/edit/playlist_export_prepare.hpp"
 
 namespace seabass::gui
@@ -45,7 +44,7 @@ class PlaylistExportController : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     // What the last preparing came to: {ready (false until the first
-    // one is done), refusal, playlist (A's), targetPlaylist, playlistExists,
+    // one is done), refusal, warnings (a list of words), playlist (A's), targetPlaylist, playlistExists,
     // existingChoice ("ask", "add", "rename"), newName, toCopy, onTarget,
     // unsure, differing, leftOut, bytesToCopy, freeBytes, fits,
     // openQuestions, staged, note, rows: [{sourceFile, title, artist,
@@ -60,7 +59,7 @@ public:
     explicit PlaylistExportController(QObject *parent = nullptr);
     ~PlaylistExportController() override;
 
-    bool busy() const { return m_busy; }
+    bool busy() const { return m_prepare.busy(); }
     QString errorMessage() const { return m_errorMessage; }
     QVariantMap overview() const { return m_overview; }
     int stagedCount() const { return static_cast<int>(m_staged.size()); }
@@ -106,21 +105,20 @@ signals:
 private:
     bool attachSession();
     bool start();
-    void onPrepared();
-    void setBusy(bool busy);
+    void onPrepared(PreparedPlaylistExport prepared);
     void setErrorMessage(const QString &message);
     void forgetStaged();
 
     QPointer<LibraryEditSession> m_session;
-    QFutureWatcher<PreparedPlaylistExport> m_watcher;
-    application::CancellationToken m_cancel;
     PlaylistExportRequest m_request;
-    bool m_busy = false;
-    bool m_saveMetRead = false;
     QString m_errorMessage;
     QVariantMap m_overview;
     std::set<QString> m_staged;
     int m_applied = 0;
+    // Each preparing has a watcher of its own: a newer one supersedes it
+    // and its late answer is swallowed. Last, so it goes first, waiting
+    // a bounded moment for its worker.
+    AsyncRequest<PreparedPlaylistExport> m_prepare{this, [this]() { emit busyChanged(); }};
 };
 
 }  // namespace seabass::gui

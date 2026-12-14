@@ -275,6 +275,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             leave(e.what());
             continue;
         }
+        bool covered = false;
         if (fromStick) {
             change->setStickSource(*fromStick);
             // The other stick's picture for it, when it has one.
@@ -282,12 +283,14 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
                 change->setCover([reader = target.pictureReader, picture = fromStick->artworkFile](const std::string &) {
                     return reader(picture);
                 });
+                covered = true;
             }
         }
 #ifdef SEABASS_HAVE_TAGLIB
-        // Asked now, so that the rehearsal counts the artwork row; read
-        // and scaled at the save.
-        else if (target.coverReader && infrastructure::audio::hasEmbeddedArtwork(source)) {
+        // Else the file's own, as any import takes it. Asked now, so that
+        // the rehearsal counts the artwork row; read and scaled at the
+        // save.
+        if (!covered && target.coverReader && infrastructure::audio::hasEmbeddedArtwork(source)) {
             change->setCover(target.coverReader);
         }
 #endif

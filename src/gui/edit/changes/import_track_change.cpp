@@ -591,7 +591,10 @@ bool anlzNamesPlace(const std::string &datBytes, const std::string &stickPath)
     }
     const std::uint32_t header = u32(at + 4);
     const std::uint32_t length = u32(at + 12);
-    if (header < 16 || length < 2 || length % 2 != 0 || datBytes.size() - at - header < length) {
+    // Every subtraction below is guarded by the test before it: a broken
+    // file may name a header or a path longer than the bytes it has.
+    const size_t left = datBytes.size() - at;
+    if (header < 16 || length < 2 || length % 2 != 0 || header > left || length > left - header) {
         return false;
     }
     std::u16string units;

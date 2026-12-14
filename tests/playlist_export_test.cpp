@@ -724,5 +724,43 @@ int main(int argc, char **argv)
     }
     std::cout << "case 5 (the same bytes on B under another name, the tempo other: asked as differing) OK\n";
 
+    // 6. A track whose .DAT on A names another file: it is not copied,
+    //    and the row says why, before anything is saved.
+    {
+        const std::string going = plan.going.front().filePath;
+        const auto rowsOfA = byPlace(onABefore.rekordbox, a.root);
+        const domain::Track &ra = *rowsOfA.at(key(placeOf(going, a.root))).front();
+        const fs::path dat = fs::path(a.root / pathFromUtf8(ra.analysisFile).relative_path()).replace_extension(".DAT");
+        const std::string original = fileBytes(dat);
+        std::string bytes = original;
+        const size_t at = bytes.find("PPTH");
+        require(at != std::string::npos, "A's .DAT has a path");
+        // The first letter after the leading slash, another one.
+        const size_t letter = at + bigEndian32(bytes, at + 4) + 3;
+        require(letter < bytes.size(), "A's .DAT path has a letter");
+        bytes[letter] = bytes[letter] == 'X' ? 'Y' : 'X';
+        // New files put in place: A's analysis files are hard links to
+        // the committed fixture's.
+        const auto putInPlace = [&](const std::string &content) {
+            const fs::path rewritten = fs::path(dat).concat(".rewritten");
+            std::ofstream(rewritten, std::ios::binary | std::ios::trunc) << content;
+            fs::rename(rewritten, dat);
+        };
+        putInPlace(bytes);
+
+        PlaylistExportRequest foreign = requestFor(a, b, playlist, probe, tags);
+        PreparedPlaylistExport asked = prepare(foreign, b);
+        copyTheUnsure(foreign, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+        const auto row = std::find_if(asked.rows.begin(), asked.rows.end(),
+                                      [&](const PlaylistExportRow &one) { return key(one.sourceFile) == key(going); });
+        require(row != asked.rows.end() && row->status == PlaylistExportRow::Status::LeftOut
+                    && row->reason.find("analysis file") != std::string::npos,
+                "the track whose analysis names another file is left out, and says so");
+        require(asked.leftOut == 1 && asked.toCopy == static_cast<int>(plan.going.size()) - 1,
+                "the other copies go ahead");
+        putInPlace(original);
+    }
+    std::cout << "case 6 (A's analysis file naming another file: left out with the reason) OK\n";
+
     return 0;
 }
