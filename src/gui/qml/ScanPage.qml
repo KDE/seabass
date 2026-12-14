@@ -2825,19 +2825,40 @@ Page {
     property var awaitedDropNote: null
     Timer {
         id: dropNoteWait
-        interval: 3000
+        interval: 10000
         onTriggered: root.awaitedDropNote = null
     }
+    function forgetAwaitedDropNote() {
+        root.awaitedDropNote = null;
+        dropNoteWait.stop();
+    }
     Connections {
-        target: ("pendingRevision" in root.playlistEditController) ? root.playlistEditController : null
+        target: root.playlistEditController
         ignoreUnknownSignals: true
+        // The real controller says a staged edit with pendingChanged (the
+        // revision has no signal of its own); a stand-in may only bump it.
+        function onPendingChanged() {
+            root.showAwaitedDropNote();
+        }
         function onPendingRevisionChanged() {
             root.showAwaitedDropNote();
+        }
+        // The question or the refusal is the answer: no note after it,
+        // not even once an "Add anyway" stages the add.
+        function onAdditionNeedsLibraries() {
+            root.forgetAwaitedDropNote();
+        }
+        function onErrorMessageChanged() {
+            if (root.playlistEditController.errorMessage.length > 0) {
+                root.forgetAwaitedDropNote();
+            }
         }
     }
     function showAwaitedDropNote() {
         const note = root.awaitedDropNote;
-        if (note === null || root.playlistEditController.isAdditionStaged(note.playlist, note.filePath) !== true) {
+        if (note === null || root.playlistEditController.isAdditionStaged(note.playlist, note.filePath) !== true
+            || (note.moveFrom.length > 0
+                && root.playlistEditController.isRemovalStaged(note.moveFrom, note.filePath) !== true)) {
             return;
         }
         root.awaitedDropNote = null;
@@ -5163,10 +5184,9 @@ Page {
             root.awaitedDropNote = {
                 text: moved ? qsTr("\"%1\" moved to \"%2\"").arg(trackDrag.title).arg(playlist)
                             : qsTr("\"%1\" added to \"%2\"").arg(trackDrag.title).arg(playlist),
-                playlist: playlist, filePath: trackDrag.filePath,
+                playlist: playlist, filePath: trackDrag.filePath, moveFrom: moved ? trackDrag.moveFrom : "",
                 at: trackDrag.mapToItem(root, trackDrag.Drag.hotSpot.x, trackDrag.Drag.hotSpot.y)};
             dropNoteWait.restart();
-            root.showAwaitedDropNote();
         }
         // The halves staged in this order: the add is looked up first.
         // The removal from the source is staged with the add, after it,

@@ -114,7 +114,21 @@ TestCase {
             function dropAddition(playlist, filePath) { calls.push(["dropAddition", playlist, filePath]); }
             function dropWaitingAdditions() { calls.push(["dropWaiting"]); }
             signal waitingAdditionsDropped()
+            // Staged a moment later, with pendingChanged alone to say so
+            // (as the real controller does): the add and its removal both.
+            property bool lateStaging: false
             function addToPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom) {
+                if (lateStaging && missingForNextAdd.length === 0 && foldersForNextAdd.length === 0) {
+                    calls.push(["add", rekordboxPath, enginePath, playlist, filePath, title]);
+                    queued.push(() => {
+                        staged["a:" + playlist + "|" + filePath] = true;
+                        if (moveFrom !== undefined && moveFrom.length > 0) {
+                            staged["r:" + moveFrom + "|" + filePath] = true;
+                        }
+                    });
+                    stager.restart();
+                    return true;
+                }
                 if (missingForNextAdd.length > 0 || foldersForNextAdd.length > 0) {
                     const missing = missingForNextAdd;
                     const folders = foldersForNextAdd;
@@ -3889,6 +3903,37 @@ TestCase {
         tryCompare(dialog, "visible", false);
         wait(100);
         compare(findChild(t.page, "dropNote").visible, false, "none after Cancel either");
+        cleanupExperimental();
+    }
+
+    // Staged later, with only pendingChanged to say so: the note comes
+    // then, not before; for a move, once the removal is staged as well.
+    function test_theNoteWaitsForTheStagingAndItsSignal() {
+        const t = makeDragPage();
+        t.fake.lateStaging = true;
+        dropCarriedWithModifiers(t, Qt.ControlModifier);
+        tryCompare(t.card, "visible", false, 3000);
+        const note = findChild(t.page, "dropNote");
+        compare(note.visible, false, "not before it is staged");
+        tryCompare(note, "visible", true, 3000);
+        compare(note.text, "\"Carried\" moved to \"Held Reversed\"");
+        cleanupExperimental();
+    }
+
+    // "Add anyway" after the question: the dialog was the feedback, no
+    // note comes when the add stages afterwards.
+    function test_noNoteAfterAddAnyway() {
+        const t = makeDragPage();
+        t.fake.missingForNextAdd = ["Engine"];
+        dropCarriedWithModifiers(t, Qt.ShiftModifier);
+        const dialog = findChild(t.page, "missingLibrariesDialog");
+        tryCompare(dialog, "opened", true);
+        findChild(t.page, "addAnywayButton").clicked();
+        t.fake.staged["a:Held Reversed|/nonexistent/c.mp3"] = true;
+        t.fake.pendingRevision++;
+        t.fake.pendingChanged();
+        wait(100);
+        compare(findChild(t.page, "dropNote").visible, false);
         cleanupExperimental();
     }
 

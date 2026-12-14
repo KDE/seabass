@@ -79,8 +79,8 @@ Rectangle {
     signal moveChosen(string playlist, string fromPlaylist)
     // Moved to the end of the playlist it is already in.
     signal moveToEndChosen(string playlist)
-    // Chosen at the drop by Shift or Ctrl, with no asking: sent after
-    // addChosen or moveChosen, so the page can say what it did.
+    // Chosen at the drop by Shift or Ctrl, with no asking: sent just
+    // before addChosen or moveChosen, so the page can wait for what follows.
     signal chosenAtDrop(bool moved, string playlist)
 
     // A track with a file on this stick: a streaming track has none, and
@@ -199,14 +199,14 @@ Rectangle {
         const ctrl = (modifiers & Qt.ControlModifier) !== 0;
         if (!card.alreadyInTarget && shift !== ctrl) {
             if (shift) {
-                card.addChosen(internal.targetPlaylist);
                 card.chosenAtDrop(false, internal.targetPlaylist);
+                card.addChosen(internal.targetPlaylist);
                 card.close();
                 return true;
             }
             if (card.moveFrom.length > 0) {
-                card.moveChosen(internal.targetPlaylist, card.moveFrom);
                 card.chosenAtDrop(true, internal.targetPlaylist);
+                card.moveChosen(internal.targetPlaylist, card.moveFrom);
                 card.close();
                 return true;
             }
