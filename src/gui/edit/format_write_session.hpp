@@ -61,6 +61,16 @@ public:
     // Call after each item that wrote through writeRoot().
     void noteItemApplied() { ++m_itemsApplied; }
 
+    // OneLibrary: the save's one writer for this database lives under
+    // `key` (sharedOneLibraryWriter()), and at the commit it has to be on
+    // this copy. A writer on the stick's own file wrote rows the copy
+    // would bury, so commit() refuses then and the save goes back whole.
+    void requireOneLibraryWriterUnder(std::string key) { m_writerKey = std::move(key); }
+    // Every writer made under that key in this save, with the file it
+    // opened: one made on any file but this copy is refused the same way
+    // at the commit, even when it is gone by then.
+    void noteOneLibraryWriterMadeOn(const std::string &dbFile);
+
     // The database file a format keeps everything in, for any caller.
     static std::string databaseFileFor(const std::string &format, const std::string &catalogPath);
 
@@ -82,6 +92,8 @@ private:
     std::optional<infrastructure::ScratchDirGuard> m_scratch;
     int m_itemsApplied = 0;
     int m_itemsLanded = 0;  // by changes that completed
+    std::string m_writerKey;        // OneLibrary: where the save's writer lives
+    std::string m_writerElsewhere;  // OneLibrary: a writer made on another file
     SaveContext &m_ctx;
 };
 

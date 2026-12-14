@@ -726,6 +726,10 @@ public:
     // hasTrackAtPath() has nothing of its own in the log.
     bool hasWritten() const { return m_writeDb != nullptr; }
 
+    // The exportLibrary.db this writer opens: dbPathFor() of the root it
+    // was made with, so a scratch copy's when it was pointed at one.
+    const std::string &dbPath() const { return m_dbPath; }
+
     // For a database that was just put back from a backup together with
     // its -wal: open, checkpoint, close, and say how many bytes of log are
     // still beside it (0 when it is one file again). A rolled-back save

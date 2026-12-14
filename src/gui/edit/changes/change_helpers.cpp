@@ -524,13 +524,18 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
     // pointed at it -- still under the live key, so every change of the
     // save finds the same one. Only for a caller that names the live
     // database: one that passes realStickRoot has pointed it somewhere
-    // already.
+    // already. And only while no writer is open under the key yet: one
+    // made earlier in this save (RestoreMetadataChange makes it with
+    // realStickRoot, on the stick's own file) is the one every caller
+    // gets, so a copy taken now would never be written, and its commit
+    // would put the untouched copy over what that writer wrote.
     FormatWriteSession *scratch = nullptr;
-    if (!realStickRoot && ctx.playlistEditsOnly("onelibrary")) {
+    if (!realStickRoot && ctx.playlistEditsOnly("onelibrary") && existingOneLibraryWriter(ctx, pioneerRoot) == nullptr) {
         FormatWriteSession &session =
             sharedFormatWriteSession(ctx, "onelibrary", pioneerRoot, ctx.changesWriting("onelibrary"), "playlist");
         if (session.usesScratch()) {
             scratch = &session;
+            session.requireOneLibraryWriterUnder(key);
             // Counted per change that asks, so a cancelled save still
             // commits what the changes that landed wrote; one that is
             // rolled back takes its count back with it.
@@ -556,6 +561,11 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
         return std::make_unique<infrastructure::onelibrary::OneLibraryCueWriter>(writerRoot, writerStickRoot);
     });
     if (created) {
+        // A copy of this database being written is committed only if this
+        // writer is on it (FormatWriteSession::commit()).
+        if (auto *session = existingFormatWriteSession(ctx, "onelibrary", pioneerRoot)) {
+            session->noteOneLibraryWriterMadeOn(writtenDb);
+        }
         // Its cue writes land in the stick's analysis files as well as in
         // exportLibrary.db (#59), and those files are not the database a
         // caller backs up before it writes. Each is backed up here, once
@@ -721,7 +731,8 @@ FormatWriteSession &sharedFormatWriteSession(SaveContext &ctx, const std::string
     // The database, not the feature -- see the header for what went
     // wrong while this was keyed the other way.
     const std::string key = writeSessionKey(format, catalogPath);
-    // OneLibrary never gets a scratch copy, whatever it was asked for.
+    // OneLibrary gets no scratch copy, whatever it was asked for, except
+    // in a save of playlist edits alone (below).
     //
     // exportLibrary.db is a WAL database (PRAGMA journal_mode reports
     // "wal" on the committed fixture). A save holds its writers open

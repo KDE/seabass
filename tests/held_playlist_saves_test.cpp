@@ -46,7 +46,15 @@
 //    c. a change that wrote both copies and then fails: the save goes back
 //       whole, the three catalogs the bytes they were, nothing beside them;
 //    d. one add takes the copies too; a save that also holds a OneLibrary
-//       change that is not a playlist edit writes exportLibrary.db in place.
+//       change that is not a playlist edit writes exportLibrary.db in place;
+//    e. a change that opens the save's OneLibrary writer on the stick's own
+//       file without declaring OneLibrary (a rekordbox restore does), then
+//       a OneLibrary playlist add: no copy taken, the add in the live file;
+//    f. a log appearing beside the live exportLibrary.db during the save:
+//       the copy is not put over it, and the save goes back whole, m.db
+//       (whose copy was already committed) included;
+//    g. a copy that cannot be folded into one file (a reader holds a read
+//       transaction on it): refused, and the save goes back whole.
 
 #include <algorithm>
 #include <cassert>
@@ -75,6 +83,7 @@
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -544,6 +553,98 @@ public:
     QStringList formatsTouched() const override { return {QStringLiteral("onelibrary")}; }
     std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+};
+
+// What RestoreMetadataChange does with a rekordbox restore: declares only
+// rekordbox, and opens the save's OneLibrary writer on the stick's own
+// exportLibrary.db (realStickRoot given) to mirror into it.
+class OpensLiveWriter : public PendingChange
+{
+public:
+    explicit OpensLiveWriter(const ThreeStick &s) : m_pioneer(pathToUtf8(s.pioneer)), m_stick(pathToUtf8(s.root)) {}
+    QString id() const override { return QStringLiteral("test:opens-live-writer"); }
+    QString description() const override { return QStringLiteral("Opens the live OneLibrary writer"); }
+    QString unit() const override { return QStringLiteral("edits"); }
+    QStringList formatsTouched() const override { return {QStringLiteral("rekordbox")}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override
+    {
+        return {{infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(m_pioneer), "test-restore"}};
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(m_pioneer), "test-restore");
+        auto &writer = sharedOneLibraryWriter(ctx, m_pioneer, m_stick);
+        assert(writer.dbPath() == infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(m_pioneer));
+        (void)writer.contentPaths();
+        return ChangeOutcome::success();
+    }
+
+private:
+    std::string m_pioneer;
+    std::string m_stick;
+};
+
+// Something other than the save writing the stick's exportLibrary.db while
+// the save builds its copy: a log appears beside it. Not a log SQLite
+// would read -- what the commit looks at is that one is there.
+class PutsLogBesideLive : public PendingChange
+{
+public:
+    explicit PutsLogBesideLive(const ThreeStick &s) : m_db(pathToUtf8(oneLibraryDb(s))) {}
+    QString id() const override { return QStringLiteral("test:puts-log-beside-live"); }
+    QString description() const override { return QStringLiteral("Puts a log beside the live database"); }
+    QString unit() const override { return QStringLiteral("edits"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        std::ofstream(pathFromUtf8(m_db + "-wal"), std::ios::binary) << std::string(4096, 'x');
+        return ChangeOutcome::success();
+    }
+
+private:
+    std::string m_db;
+};
+
+// A reader holding a read transaction open on the save's scratch copy of
+// exportLibrary.db until the test lets it go: no checkpoint can empty the
+// copy's log while it does, so the copy never becomes one file. A lock on
+// the file, the way another program reading it would hold one.
+class HoldsScratchOpen : public PendingChange
+{
+public:
+    explicit HoldsScratchOpen(const ThreeStick &s) : m_pioneer(pathToUtf8(s.pioneer)) {}
+    QString id() const override { return QStringLiteral("test:holds-scratch-open"); }
+    QString description() const override { return QStringLiteral("Holds the scratch copy open"); }
+    QString unit() const override { return QStringLiteral("edits"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &) const override { return {}; }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        namespace ol = infrastructure::onelibrary;
+        FormatWriteSession *session = existingFormatWriteSession(ctx, "onelibrary", m_pioneer);
+        assert(session != nullptr && session->usesScratch() && "precondition: the copy was taken");
+        const std::string scratchDb = ol::OneLibraryCueWriter::dbPathFor(session->writeRoot());
+        assert(FormatWriteSession::walBytesOf(scratchDb).value_or(0) > 0 && "precondition: the copy has a log");
+        m_lib = std::make_unique<ol::SqlCipherLibrary>();
+        m_db = std::make_unique<ol::SqlCipherDb>(*m_lib, scratchDb, /*readOnly=*/true);
+        m_db->exec(ol::oneLibraryKeyPragma(scratchDb));
+        m_read = std::make_unique<ol::SqlCipherStatement>(*m_db, "SELECT name FROM sqlite_master;");
+        assert(m_read->step() && "the read transaction is open");
+        return ChangeOutcome::success();
+    }
+    void release()
+    {
+        m_read.reset();
+        m_db.reset();
+        m_lib.reset();
+    }
+
+private:
+    std::string m_pioneer;
+    std::unique_ptr<infrastructure::onelibrary::SqlCipherLibrary> m_lib;
+    std::unique_ptr<infrastructure::onelibrary::SqlCipherDb> m_db;
+    std::unique_ptr<infrastructure::onelibrary::SqlCipherStatement> m_read;
 };
 
 bool contains(const std::string &text, const std::string &part)
@@ -1082,6 +1183,88 @@ int main(int argc, char **argv)
             assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
         }
         std::cout << "case 3d (one add takes the copies; a save with another OneLibrary change writes it in place) OK\n";
+    }
+
+    // 3e. A change that opens the save's OneLibrary writer on the stick's
+    //     own file without declaring OneLibrary (a rekordbox restore does),
+    //     then a OneLibrary playlist add: no copy, the add in the live file.
+    if (wanted("3e")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_live_writer");
+        foldOneLibrary(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        requireSaved(save({std::make_shared<OpensLiveWriter>(s),
+                           std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All)},
+                          p, e));
+        const std::string log = logOf(s.root);
+        assert(!contains(log, oneLibraryCopy) && "the writer was open on the live file: no copy taken");
+        assert(contains(log, engineCopy) && "Engine's changes are still playlist edits alone");
+        for (const auto &f : sidecarsOf(s)) {
+            std::cerr << "left beside: " << f << "\n";
+        }
+        assert(sidecarsOf(s).empty());
+        const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}) && "the add is in the live exportLibrary.db");
+        std::cout << "case 3e (a writer already open on the live file: no copy, the add lands in it) OK\n";
+    }
+
+    // 3f. A log appears beside the stick's exportLibrary.db while the save
+    //     builds its copy: the copy is not put over it, the save goes back
+    //     whole -- m.db too, whose copy was committed before.
+    if (wanted("3f")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_live_log");
+        foldOneLibrary(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        const SaveLoopResult failed =
+            save({std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
+                  std::make_shared<PutsLogBesideLive>(s)},
+                 p, e);
+        const std::string log = logOf(s.root);
+        assert(contains(log, oneLibraryCopy) && "precondition: the copy was taken");
+        assert(contains(log, "has a log beside it; not committing") && "the commit refused");
+        assert(!contains(log, "committed the onelibrary scratch copy"));
+        assert(failed.error.contains(QStringLiteral("changed during the save")) && failed.rolledBack);
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && "export.pdb the bytes it was");
+        assert(after.oneLibrary == before.oneLibrary && "exportLibrary.db the bytes it was");
+        assert(after.engine == before.engine && "m.db the bytes it was, its committed copy put back");
+        for (const auto &f : sidecarsOf(s)) {
+            std::cerr << "3f left beside: " << f << "\n";
+        }
+        assert(sidecarsOf(s).empty() && "the log that appeared went with the rest of the save");
+        std::cout << "case 3f (a log beside the live database at the commit: the copy refused, the save back "
+                     "whole) OK\n";
+    }
+
+    // 3g. The scratch copy cannot be folded into one file -- a reader holds
+    //     a read transaction on it through the commit: the copy is refused
+    //     and the save goes back whole.
+    if (wanted("3g")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_unfolded");
+        foldOneLibrary(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        const auto holder = std::make_shared<HoldsScratchOpen>(s);
+        const SaveLoopResult failed =
+            save({std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All), holder},
+                 p, e);
+        holder->release();
+        const std::string log = logOf(s.root);
+        assert(contains(log, oneLibraryCopy) && "precondition: the copy was taken");
+        assert(contains(log, "the onelibrary scratch copy is not one file") && "the commit refused");
+        assert(!contains(log, "committed the onelibrary scratch copy"));
+        assert(failed.error.contains(QStringLiteral("could not be folded")) && failed.rolledBack);
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && after.oneLibrary == before.oneLibrary && after.engine == before.engine
+               && "the three catalogs the bytes they were");
+        for (const auto &f : sidecarsOf(s)) {
+            std::cerr << "3g left beside: " << f << "\n";
+        }
+        assert(sidecarsOf(s).empty());
+        std::cout << "case 3g (a scratch copy that cannot be folded: refused, the save back whole) OK\n";
     }
 
     std::cout << "held_playlist_saves_test: all cases passed\n";

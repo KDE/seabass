@@ -112,9 +112,11 @@ CleanupFormatContext makeContext(const QString &format, const QString &path, Sav
         // which pays a second SQLCipher key derivation, throws its
         // staleness guard the moment the shared writer writes, and -- since
         // nothing checkpoints it -- leaves the write-ahead log for SQLite
-        // to fold at close. pioneerRoot, never effectivePath: OneLibrary is
-        // pinned to hint = 0 and never gets a scratch copy, so the shared
-        // writer is always the one against the real stick.
+        // to fold at close. pioneerRoot, never effectivePath: OneLibrary
+        // gets a scratch copy only in a save of playlist edits alone, which
+        // a cleanup never is, so the shared writer is the one against the
+        // real stick (and with realStickRoot given, sharedOneLibraryWriter
+        // never points a new one at a copy).
         auto &shared = sharedOneLibraryWriter(saveCtx, pioneerRoot, realStickRoot);
         adapter->useSharedWriter(shared);
         adapter->setNamesNewCues(true);

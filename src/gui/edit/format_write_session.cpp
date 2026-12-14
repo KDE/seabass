@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <system_error>
 
+#include "application/path_key.hpp"
 #include "infrastructure/bulk_write_strategy.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -115,6 +116,17 @@ std::optional<std::uintmax_t> FormatWriteSession::walBytesOf(const std::string &
     return ec ? std::nullopt : std::optional<std::uintmax_t>(size);
 }
 
+void FormatWriteSession::noteOneLibraryWriterMadeOn(const std::string &dbFile)
+{
+    if (!m_scratch || !m_writerElsewhere.empty()) {
+        return;
+    }
+    const std::string scratchDb = pathToUtf8(m_scratch->path / m_scratchSubdir / m_scratchFilename);
+    if (application::normalizedPathKey(dbFile) != application::normalizedPathKey(scratchDb)) {
+        m_writerElsewhere = dbFile;
+    }
+}
+
 void FormatWriteSession::commit(bool ok)
 {
     if (!m_scratch) {
@@ -141,6 +153,25 @@ void FormatWriteSession::commit(bool ok)
         // did not get that far, and refuses what is still not folded, which
         // fails the save and puts it back whole.
         const std::string scratchDb = pathToUtf8(scratchFile);
+        // The writer the save's changes wrote through has to be the one on
+        // this copy. One on the stick's own file put rows there -- folded
+        // by now, so no log gives them away below -- and the copy would go
+        // over them.
+        std::string elsewhere = m_writerElsewhere;
+        if (elsewhere.empty() && !m_writerKey.empty()) {
+            if (const auto *writer =
+                    m_ctx.sharedIfPresent<infrastructure::onelibrary::OneLibraryCueWriter>(m_writerKey);
+                writer != nullptr
+                && application::normalizedPathKey(writer->dbPath()) != application::normalizedPathKey(scratchDb)) {
+                elsewhere = writer->dbPath();
+            }
+        }
+        if (!elsewhere.empty()) {
+            m_ctx.log().record(m_label + ": the save's OneLibrary writer is on " + elsewhere
+                               + ", not on the scratch copy; not committing the copy over it");
+            throw std::runtime_error(m_label + ": the OneLibrary database on the stick was written outside the "
+                                               "scratch-built copy, so the copy was not put over it");
+        }
         if (walBytesOf(scratchDb) != std::optional<std::uintmax_t>(0)) {
             infrastructure::onelibrary::OneLibraryCueWriter::foldLogOf(scratchDb);
         }
@@ -164,6 +195,20 @@ void FormatWriteSession::commit(bool ok)
         m_ctx.log().record(m_label + ": FAILED to commit the " + m_format + " scratch copy back onto the stick");
         throw std::runtime_error(m_label + ": failed to commit the scratch-built " + m_format
                                  + " database back onto the stick");
+    }
+    if (m_format == "onelibrary") {
+        // A 0-byte -wal and a -shm beside the live file index the database
+        // the copy just replaced. Nothing of this save has the live file
+        // open now -- its one writer is on the copy (checked above) and has
+        // closed, catalog reads close as they finish -- so they go, and
+        // the stick's library is the one file the copy was. A -wal with
+        // frames in it is left alone: the check above refused that before
+        // the copy went anywhere.
+        if (walBytesOf(m_dbFile) == std::optional<std::uintmax_t>(0)) {
+            std::error_code ec;
+            fs::remove(pathFromUtf8(m_dbFile + "-wal"), ec);
+            fs::remove(pathFromUtf8(m_dbFile + "-shm"), ec);
+        }
     }
     m_ctx.log().record(m_label + ": committed the " + m_format + " scratch copy ("
                        + std::to_string(m_itemsApplied) + " update(s)) back onto the stick");
