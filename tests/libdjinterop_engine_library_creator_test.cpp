@@ -1126,14 +1126,16 @@ int main()
                && "and so is the file copied whole before it: nothing is in the way of a retry");
         assert(said.find("earlier.bin") == std::string::npos && said.c_str());
         assert(!fs::exists(target / "Database2" / "m.db") && "no database names a file that is not there");
+        assert(!fs::exists(fs::symlink_status(target.parent_path())) && "and the folders the run made are gone");
         std::cout << "case (a failed write onto the stick keeps its reason and leaves no partial file) OK\n";
     }
 #endif
 
-    // Nothing of a copy that did not finish stays on the target: not a
-    // file, not a folder it made.
+    // Nothing of a copy that did not finish stays: not a file, not the
+    // target folder, not the folder above it, which the run made as well
+    // (each case's target is root / "<case>" / "Engine Library").
     const auto nothingLeft = [](const fs::path &target) {
-        return !fs::exists(fs::symlink_status(target)) || fs::is_empty(target);
+        return !fs::exists(fs::symlink_status(target.parent_path()));
     };
     using seabass::infrastructure::FilesystemFlush;
     using seabass::infrastructure::setFilesystemFlushForTests;
@@ -1202,6 +1204,31 @@ int main()
         assert(said.find("making sure it had reached the stick failed") != std::string::npos && said.c_str());
         assert(nothingLeft(target) && "a failed flush part way leaves nothing on the target");
         std::cout << "case (a failed flush part way stops the copy and takes it back) OK\n";
+    }
+
+    // The target folder was there already, empty: a copy that fails takes
+    // back its own files and folders and leaves that folder where it was.
+    {
+        const fs::path target = root / "the user's own empty folder" / "Engine Library";
+        fs::create_directories(target);
+        const std::vector<Track> tracks = {makeTrack("o1", "Own folder", "Artist", pathToUtf8(root / "song1.mp3"))};
+        bool foldersWereMade = false;
+        const auto result = EngineLibraryCreator::create(
+            pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {}, seabass::application::NullProgressReporter::instance(),
+            seabass::application::CancellationToken::none(), std::nullopt, {},
+            [&](const std::string &, const auto &) {
+                setFilesystemFlushForTests([&](const std::string &, std::error_code &error) {
+                    foldersWereMade = fs::is_directory(target / "Database2");
+                    error = std::make_error_code(std::errc::io_error);
+                    return FilesystemFlush::Failed;
+                });
+            });
+        setFilesystemFlushForTests({});
+        assert(!result.errorMessage.empty());
+        assert(foldersWereMade && "the copy had made folders in it");
+        assert(fs::is_directory(target) && "the folder that was there before stays");
+        assert(fs::is_empty(target) && "with nothing of the copy left in it");
+        std::cout << "case (a failed copy leaves a folder that was there before, empty as it was) OK\n";
     }
 
     // Two files in the way, both late in the order of the copy: both are

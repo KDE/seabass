@@ -965,6 +965,34 @@ std::string systemSaid(int error)
     throw std::runtime_error(message);
 }
 
+// Why a folder of the new library could not be made on the stick, and
+// what to do about it.
+[[noreturn]] void throwFolderFailed(const fs::path &folder, const std::error_code &error)
+{
+    std::string message = "Could not copy the new library onto the stick: making the folder " + pathToUtf8(folder)
+                          + " failed";
+    if (error == std::errc::no_space_on_device) {
+        message += ", because the stick is full. Free some space on it, then try again.";
+    } else if (error == std::errc::permission_denied || error == std::errc::read_only_file_system
+               || error == std::errc::operation_not_permitted) {
+        message += " (" + error.message()
+                   + "). The stick may be write protected. Check that it can be written to, then try again.";
+    } else {
+        message += (error ? " (" + error.message() + ")" : std::string())
+                   + ". The stick may be full or unplugged. Free some space on it or plug it in again, then try "
+                     "again.";
+    }
+    throw std::runtime_error(message);
+}
+
+// The refusal for one thing already where the copy must write.
+std::string alreadyThere(const fs::path &place)
+{
+    return "Could not copy the new library onto the stick: " + pathToUtf8(place)
+           + " is already there, and Seabass does not write over it. It may be left from an earlier try: "
+             "remove it, or pick a stick without it, then try again.";
+}
+
 // What is found where the copy wants to put something. Looking never
 // throws: a place that cannot be looked at gets its own words.
 fs::file_type foundAt(const fs::path &place, bool followLinks)
@@ -972,9 +1000,13 @@ fs::file_type foundAt(const fs::path &place, bool followLinks)
     std::error_code error;
     const fs::file_status found = followLinks ? fs::status(place, error) : fs::symlink_status(place, error);
     if (found.type() == fs::file_type::none || found.type() == fs::file_type::unknown) {
+        const std::string next = error == std::errc::permission_denied
+                                     ? ". Seabass is not allowed to look there. Check that the stick can be read, "
+                                       "then try again."
+                                     : ". The stick may have been unplugged. Plug it in again, then try again.";
         throw std::runtime_error("Could not copy the new library onto the stick: " + pathToUtf8(place)
                                  + " could not be looked at" + (error ? " (" + error.message() + ")" : std::string())
-                                 + ". The stick may have been unplugged. Plug it in again, then try again.");
+                                 + next);
     }
     return found.type();
 }
@@ -993,16 +1025,22 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
     std::vector<fs::path> files;
     std::vector<fs::path> databases;
     std::uintmax_t total = 0;
-    for (auto it = fs::recursive_directory_iterator(scratch); it != fs::recursive_directory_iterator(); ++it) {
-        const fs::path relative = fs::relative(it->path(), scratch);
-        if (it->is_directory()) {
-            folders.push_back(relative);
-            continue;
+    try {
+        for (auto it = fs::recursive_directory_iterator(scratch); it != fs::recursive_directory_iterator(); ++it) {
+            const fs::path relative = fs::relative(it->path(), scratch);
+            if (it->is_directory()) {
+                folders.push_back(relative);
+                continue;
+            }
+            const fs::path extension = it->path().extension();
+            (extension == ".db" || extension == ".db-journal" || extension == ".db-wal" ? databases : files)
+                .push_back(relative);
+            total += it->file_size();
         }
-        const fs::path extension = it->path().extension();
-        (extension == ".db" || extension == ".db-journal" || extension == ".db-wal" ? databases : files)
-            .push_back(relative);
-        total += it->file_size();
+    } catch (const fs::filesystem_error &e) {
+        throw std::runtime_error("Could not copy the new library onto the stick: its own copy in "
+                                 + pathToUtf8(scratch) + " could not be read (" + e.code().message()
+                                 + "). Nothing was written to the stick. Try again.");
     }
     // The same order every time, whatever order the folder is read in. A
     // folder sorts before what is in it.
@@ -1039,10 +1077,7 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
         }
     }
     if (inTheWay.size() == 1) {
-        throw std::runtime_error(
-            "Could not copy the new library onto the stick: " + pathToUtf8(inTheWay.front())
-            + " is already there, and Seabass does not write over it. It may be left from an earlier try: "
-              "remove it, or pick a stick without it, then try again.");
+        throw std::runtime_error(alreadyThere(inTheWay.front()));
     }
     if (!inTheWay.empty()) {
         std::string names;
@@ -1084,8 +1119,8 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
     };
     std::vector<fs::path> madeFolders;
     std::vector<fs::path> made;
-    // Removes what this run made, and answers the files that would not
-    // go. The streams are closed by then: they live inside the loop.
+    // Removes what this run made, and answers the files and folders that
+    // would not go. The streams are closed by then: they live inside the loop.
     const auto takeBack = [&]() -> std::string {
         std::string left;
         for (const fs::path &file : made) {
@@ -1102,33 +1137,37 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
             }
         }
         for (auto folder = madeFolders.rbegin(); folder != madeFolders.rend(); ++folder) {
-            std::error_code ignored;
-            fs::remove(*folder, ignored);  // not recursive: only while it is empty
+            std::error_code failed;
+            fs::remove(*folder, failed);  // not recursive: only while it is empty
+            if (failed) {
+                left += (left.empty() ? "" : ", ") + pathToUtf8(*folder);
+            }
         }
         return left;
+    };
+    const auto makeFolder = [&](const fs::path &folder) {
+        std::error_code error;
+        if (fs::create_directory(folder, error)) {
+            madeFolders.push_back(folder);
+        } else if (error) {
+            throwFolderFailed(folder, error);
+        }
     };
     std::vector<std::string> databasesWritten;
     std::vector<char> chunk(CopyChunk);
     try {
         for (auto folder = foldersToMake.rbegin(); folder != foldersToMake.rend(); ++folder) {
-            if (fs::create_directory(*folder)) {
-                madeFolders.push_back(*folder);
-            }
+            makeFolder(*folder);
         }
         for (const fs::path &relative : folders) {
-            if (fs::create_directory(destination / relative)) {
-                madeFolders.push_back(destination / relative);
-            }
+            makeFolder(destination / relative);
         }
         for (const fs::path &relative : files) {
             const fs::path to = destination / relative;
             // Once more, right before it is opened: nothing that was
             // there gets into `made`.
             if (foundAt(to, false) != fs::file_type::not_found) {
-                throw std::runtime_error(
-                    "Could not copy the new library onto the stick: " + pathToUtf8(to)
-                    + " is already there, and Seabass does not write over it. Remove it, or pick a stick without "
-                      "it, then try again.");
+                throw std::runtime_error(alreadyThere(to));
             }
             errno = 0;
             std::ifstream in(scratch / relative, std::ios::binary);
@@ -1186,20 +1225,24 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
                 databasesWritten.push_back(std::move(written));
             }
         }
+        // The last moment a Cancel can still stop it.
+        if (cancel.cancelled()) {
+            throw application::OperationCancelled();
+        }
         flush();
     } catch (const application::OperationCancelled &) {
         const std::string left = takeBack();
         if (left.empty()) {
             throw;
         }
-        throw std::runtime_error("The copy onto the stick was stopped, but these files of the new library could not "
+        throw std::runtime_error("The copy onto the stick was stopped, but these parts of the new library could not "
                                  "be removed again: " + left + ". Remove them before you create the library again.");
     } catch (const std::exception &e) {
         const std::string left = takeBack();
         if (left.empty()) {
             throw;
         }
-        throw std::runtime_error(std::string(e.what()) + " These files of the new library could not be removed "
+        throw std::runtime_error(std::string(e.what()) + " These parts of the new library could not be removed "
                                  "again: " + left + ". Remove them before you try again.");
     } catch (...) {
         takeBack();
