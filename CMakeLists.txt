@@ -4805,6 +4805,24 @@ if(TARGET seabass_edit)
                 ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT ${_seabass_import_test_timeout})
         endforeach()
 
+        # #347: the export's controller with the real session; an answer
+        # given while it is prepared supersedes the run in hand.
+        add_executable(playlist_export_controller_test
+            src/gui/playlist_export_controller.hpp
+            src/gui/playlist_export_controller.cpp
+            src/gui/track_import_cover.cpp
+            src/gui/edit/playlist_export_prepare.cpp
+            src/gui/stick_catalogs.cpp
+            tests/playlist_export_controller_test.cpp
+        )
+        target_include_directories(playlist_export_controller_test PRIVATE src tests)
+        target_link_libraries(playlist_export_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+        add_test(NAME playlist_export_controller_test COMMAND playlist_export_controller_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(playlist_export_controller_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # Analyse again keeps the analysis rekordbox and the player made, and
         # Restore original analysis and Free Up Space's kept originals, on a
         # copy of the fixture stick with the real edit session.
@@ -5747,6 +5765,16 @@ if(TARGET seabass_edit)
         ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(playlist_export_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
+    # #347: the rules the export decides by, without a stick.
+    add_executable(playlist_export_rules_test tests/playlist_export_rules_test.cpp
+        src/gui/edit/playlist_export_prepare.cpp src/gui/stick_catalogs.cpp)
+    target_include_directories(playlist_export_rules_test PRIVATE src tests)
+    target_link_libraries(playlist_export_rules_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(playlist_export_rules_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME playlist_export_rules_test COMMAND playlist_export_rules_test)
 
     # #152: every staged change finds a file's export.pdb and Engine rows
     # the way the readers list them, on a copy of a real stick.

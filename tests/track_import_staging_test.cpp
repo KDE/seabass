@@ -32,6 +32,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "audio_file_fixture.hpp"
 #include "engine_change_fixture.hpp"
 
 #include <djinterop/djinterop.hpp>
@@ -627,6 +628,68 @@ int main(int argc, char **argv)
     domain::ImportPlan loose;
     loose.entries.push_back(offer(computer, "loose.mp3", "Loose", "Contents/Stager/Staged/loose.mp3"));
     assert(stageTrackImport(loose, target, tags, probe, "2026-11-25", std::nullopt).changes.size() == 1);
+
+    // 6. A track of another stick (#347): the other stick's picture when
+    //    it names one, else the file's own embedded cover, as any import
+    //    takes it; no cover where neither has one.
+    {
+        namespace audio = seabass::test_fixture::audio;
+        // A 1x1 PNG, enough for a front cover TagLib finds.
+        const std::string png = std::string(
+            "\x89PNG\r\n\x1a\n"
+            "\x00\x00\x00\x0d" "IHDR" "\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00" "\x1f\x15\xc4\x89"
+            "\x00\x00\x00\x0a" "IDAT" "\x78\x9c\x63\x00\x01\x00\x00\x05\x00\x01" "\x0d\x0a\x2d\xb4"
+            "\x00\x00\x00\x00" "IEND" "\xae\x42\x60\x82",
+            67);
+        const auto stickFile = [&](const std::string &name, bool embedded) {
+            domain::ImportPlan one;
+            one.entries.push_back(offer(computer, name, "Covered", "Contents/Stager/Covers/" + name));
+            const fs::path file = pathFromUtf8(one.entries.back().offered.file.filePath);
+            audio::writeFile(file, (embedded ? audio::id3Tag({audio::apicFrame(3, png)}) : audio::id3Tag({}))
+                                       + audio::mp3Frames(8));
+            one.entries.back().offered.file.fileSizeBytes = fs::file_size(file);
+            return one;
+        };
+        int coverReads = 0;
+        int pictureReads = 0;
+        const auto coverOf = [&](const ImportTarget &where, const domain::ImportPlan &one) {
+            const StagedImport staged = stageTrackImport(one, where, tags, probe, "2026-11-25", std::nullopt);
+            assert(staged.changes.size() == 1 && staged.leftOut.empty());
+            const auto import = std::dynamic_pointer_cast<ImportTrackChange>(staged.changes.front());
+            assert(import);
+            return import->withCover();
+        };
+        ImportTarget fromStick = target;
+        std::string artwork;
+        fromStick.stickSource = [&](const std::string &) {
+            StickTrackSource source;
+            source.artworkFile = artwork;
+            return std::optional<StickTrackSource>(source);
+        };
+        fromStick.coverReader = [&](const std::string &) {
+            ++coverReads;
+            return std::optional<CoverPictures>();
+        };
+        fromStick.pictureReader = [&](const std::string &) {
+            ++pictureReads;
+            return std::optional<CoverPictures>();
+        };
+#ifdef SEABASS_HAVE_TAGLIB
+        assert(coverOf(fromStick, stickFile("embedded.mp3", true)) && "no picture on the other stick: the file's own cover");
+        assert(!coverOf(fromStick, stickFile("bare.mp3", false)) && "neither has a cover: none");
+        ImportTarget noReader = fromStick;
+        noReader.coverReader = nullptr;
+        assert(!coverOf(noReader, stickFile("unread.mp3", true)) && "no reader for the file's cover: none");
+#else
+        std::cout << "case 6: built without TagLib, the file's own cover is not looked for\n";
+#endif
+        // The other stick's picture, for a file with none of its own: the
+        // cover comes from the picture, not the file.
+        artwork = "/PIONEER/Artwork/00001/a1.jpg";
+        assert(coverOf(fromStick, stickFile("pictured.mp3", false)) && "the other stick's picture");
+        assert(coverReads == 0 && pictureReads == 0 && "covers are read at the save, not when staged");
+    }
+    std::cout << "case 6 (a track of another stick: its picture, else the file's own cover) OK\n";
     std::cout << "track_import_staging_test: all cases passed\n";
     return 0;
 }

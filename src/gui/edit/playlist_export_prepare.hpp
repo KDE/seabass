@@ -16,6 +16,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/track_import_staging.hpp"
+#include "infrastructure/cleanup/audio_file_walk.hpp"
 
 namespace seabass::gui
 {
@@ -70,6 +71,11 @@ struct PlaylistExportRequest
     // build has it, else nothing (a test sets its own).
     application::TrackMetadataProbe *probe = nullptr;
     application::TrackTagReader *tags = nullptr;
+    // What walks B for its audio files. Unset: walkAudioFiles (a test sets
+    // its own, to stand in for a folder that could not be read).
+    std::function<infrastructure::cleanup::AudioFileWalkResult(const std::string &root,
+                                                               const application::CancellationToken &cancel)>
+        walk;
 };
 
 // One track of the playlist, in A's order.
@@ -157,5 +163,38 @@ struct PreparedPlaylistExport
 // application::OperationCancelled on a cancel.
 PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &request,
                                              const application::CancellationToken &cancel);
+
+// The rules preparePlaylistExport decides by, apart for a test.
+namespace playlist_export_rules
+{
+
+// `file` relative to `root`, with forward slashes; empty when it is not
+// under it. A root may end in a slash (a drive's, "E:/"), as
+// domain::stickPlaceKey takes it. A drive letter compares in either
+// case, as Windows has it; nothing else does.
+std::string placeUnder(const std::string &file, const std::string &root);
+
+// `place` (relative, forward slashes) under `root`, a root ending in a
+// slash or not.
+std::string underRoot(const std::string &root, const std::string &place);
+
+// The warning when A's libraries hold other tracks in the playlist: each
+// library present with the files it has in it, and the library the
+// export follows. Empty when they all hold the same tracks.
+std::string libraryDisagreement(const std::vector<std::pair<std::string, std::vector<std::string>>> &filesBy,
+                                const std::string &followed);
+
+// Whether a missing track is copied without the import asking again
+// about B's songs alike: when A's libraries knew its length (the
+// matching compared titles with it), or the copy was asked for.
+bool importAnyway(double knownSeconds, const std::string *unsureChoice);
+
+// A copy planned whose file B has a song alike of (by the file's
+// length): the row becomes a question, with B's song as its one
+// candidate, answered when `choices` leaves it out or picks that song.
+// Returns whether the question is still open.
+bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const PlaylistExportChoices &choices);
+
+}  // namespace playlist_export_rules
 
 }  // namespace seabass::gui

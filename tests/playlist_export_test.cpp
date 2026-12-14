@@ -762,5 +762,117 @@ int main(int argc, char **argv)
     }
     std::cout << "case 6 (A's analysis file naming another file: left out with the reason) OK\n";
 
+    // 7. Part of B that the walk could not read, and a file in it at the
+    //    place a copy goes to that no library of B lists: the overview
+    //    warns, and the row is left out with the reason, so the save is
+    //    not refused as a whole. The walk is a stand-in that leaves the
+    //    file out and says it is incomplete, as a folder that cannot be
+    //    read would make it (no permission is taken away to do so).
+    {
+        const std::string going = plan.going.front().filePath;
+        const fs::path hidden = b.root / pathFromUtf8(placeOf(going, a.root));
+        require(!fs::exists(hidden), "B has no file at the copy's place");
+        fs::path firstMade = hidden.parent_path();
+        while (!fs::exists(firstMade.parent_path())) {
+            firstMade = firstMade.parent_path();
+        }
+        const bool madeFolder = !fs::exists(firstMade);
+        fs::create_directories(hidden.parent_path());
+        std::ofstream(hidden, std::ios::binary) << "something of B's own, in no library";
+
+        PlaylistExportRequest unread = requestFor(a, b, playlist, probe, tags);
+        bool walked = false;
+        unread.walk = [&](const std::string &root, const application::CancellationToken &cancel) {
+            walked = true;
+            auto result = infrastructure::cleanup::walkAudioFiles(root, cancel, infrastructure::cleanup::LinkedRoot::Follow);
+            std::erase_if(result.files, [&](const auto &file) { return key(file.filePath) == key(pathToUtf8(hidden)); });
+            result.incomplete = true;
+            return result;
+        };
+        PreparedPlaylistExport asked = prepare(unread, b);
+        require(walked, "the stand-in walk is the one used");
+        copyTheUnsure(unread, asked, goingPlaces, static_cast<int>(plan.staying.size()), 0);
+        require(std::any_of(asked.warnings.begin(), asked.warnings.end(),
+                            [](const std::string &warning) { return warning.find("could not be read") != std::string::npos; }),
+                "the overview says part of B could not be read");
+        const auto row = std::find_if(asked.rows.begin(), asked.rows.end(),
+                                      [&](const PlaylistExportRow &one) { return key(one.sourceFile) == key(going); });
+        require(row != asked.rows.end() && row->status == PlaylistExportRow::Status::LeftOut
+                    && row->reason.find("another file at") != std::string::npos,
+                "the track whose place on B is taken by a file nothing knew of is left out, and says so");
+        require(asked.leftOut == 1 && asked.toCopy == static_cast<int>(plan.going.size()) - 1 && asked.staged,
+                "the other copies are staged");
+        require(std::none_of(asked.staging.changes.begin(), asked.staging.changes.end(),
+                             [&](const auto &change) {
+                                 const auto *import = dynamic_cast<const ImportTrackChange *>(change.get());
+                                 return import != nullptr && key(import->sourceFile()) == key(going);
+                             }),
+                "no change copies the track left out");
+
+        fs::remove(hidden);
+        if (madeFolder) {
+            fs::remove_all(firstMade);
+        }
+    }
+    std::cout << "case 7 (part of B not read, a file at a copy's place: warned, that row left out) OK\n";
+
+    // 8. A's libraries holding other tracks in the playlist: OneLibrary
+    //    gets one more, the export follows export.pdb and says so.
+    {
+        std::string extra;
+        const std::set<std::string> inPlaylist = [&] {
+            std::set<std::string> keys;
+            for (const std::string &place : placesInOrder) {
+                keys.insert(key(place));
+            }
+            return keys;
+        }();
+        for (const auto &catalog : catalogsOfA) {
+            if (catalog.format != "onelibrary") {
+                continue;
+            }
+            for (const auto &track : catalog.tracks) {
+                if (!track.filePath.empty() && track.playlists.empty()
+                    && inPlaylist.count(key(placeOf(track.filePath, a.root))) == 0) {
+                    extra = track.filePath;
+                    break;
+                }
+            }
+        }
+        require(!extra.empty(), "A's OneLibrary has a track in no playlist");
+        {
+            const PreparedPlaylistExport even = prepare(requestFor(a, b, playlist, probe, tags), b);
+            require(std::none_of(even.warnings.begin(), even.warnings.end(),
+                                 [](const std::string &one) { return one.find("OneLibrary 5") != std::string::npos; }),
+                    "before, OneLibrary holds the playlist's four");
+        }
+        const auto added = testing::saveChanges(
+            {std::make_shared<AddToPlaylistChange>(a.pioneerPath(), a.enginePath(), playlist, extra, QString(),
+                                                   QStringList{QStringLiteral("onelibrary")})},
+            a.pioneerPath(), a.enginePath());
+        require(added.error.isEmpty() && added.skippedIds.isEmpty(),
+                "A's OneLibrary gets one more track in the playlist: " + added.error.toStdString());
+
+        PlaylistExportRequest uneven = requestFor(a, b, playlist, probe, tags);
+        const PreparedPlaylistExport asked = prepare(uneven, b);
+        require(asked.refusal.empty(), "the export is not refused");
+        const auto warning = std::find_if(asked.warnings.begin(), asked.warnings.end(), [](const std::string &one) {
+            return one.find("libraries hold other tracks") != std::string::npos;
+        });
+        require(warning != asked.warnings.end(), "the overview says A's libraries hold other tracks");
+        // A's Engine library has the playlist empty, which is a library
+        // holding other tracks too; the count of OneLibrary is what this
+        // case changed.
+        require(warning->find("OneLibrary 5") != std::string::npos && warning->find("rekordbox 4") != std::string::npos
+                    && warning->find("follows rekordbox") != std::string::npos,
+                "the warning gives each library's count and the one followed: " + *warning);
+        require(asked.rows.size() == placesInOrder.size(), "the export follows the library it names");
+
+        const auto undone = testing::undoSave(added, a.pioneerPath(), a.enginePath());
+        require(undone.error.isEmpty(), "Undo on A runs: " + undone.error.toStdString());
+        require(databaseBytes(a) == aBytes, "A is as it was");
+    }
+    std::cout << "case 8 (A's libraries holding other tracks: warned, the export follows one) OK\n";
+
     return 0;
 }

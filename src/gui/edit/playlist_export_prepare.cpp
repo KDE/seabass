@@ -39,8 +39,111 @@
 namespace seabass::gui
 {
 
+namespace playlist_export_rules
+{
+
 namespace
 {
+
+bool isDriveLetter(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+char lowerAscii(char c)
+{
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+}  // namespace
+
+std::string placeUnder(const std::string &file, const std::string &root)
+{
+    if (root.empty()) {
+        return {};
+    }
+    const std::string base = root.back() == '/' ? root : root + "/";
+    if (file.size() <= base.size()) {
+        return {};
+    }
+    // "E:/" and "e:/" are one drive; the rest compares as it is.
+    std::size_t from = 0;
+    if (base.size() >= 2 && base[1] == ':' && isDriveLetter(base[0])) {
+        if (file[1] != ':' || lowerAscii(file[0]) != lowerAscii(base[0])) {
+            return {};
+        }
+        from = 2;
+    }
+    if (file.compare(from, base.size() - from, base, from) != 0) {
+        return {};
+    }
+    return file.substr(base.size());
+}
+
+std::string underRoot(const std::string &root, const std::string &place)
+{
+    return (!root.empty() && root.back() == '/' ? root : root + "/") + place;
+}
+
+std::string libraryDisagreement(const std::vector<std::pair<std::string, std::vector<std::string>>> &filesBy,
+                                const std::string &followed)
+{
+    const auto keysOf = [](const std::vector<std::string> &files) {
+        std::vector<std::string> keys;
+        for (const std::string &file : files) {
+            keys.push_back(application::normalizedPathKey(file));
+        }
+        std::sort(keys.begin(), keys.end());
+        return keys;
+    };
+    std::vector<std::string> followedKeys;
+    for (const auto &[format, files] : filesBy) {
+        if (format == followed) {
+            followedKeys = keysOf(files);
+        }
+    }
+    bool disagree = false;
+    std::string counts;
+    for (const auto &[format, files] : filesBy) {
+        disagree = disagree || keysOf(files) != followedKeys;
+        counts += (counts.empty() ? "" : ", ") + domain::catalogDisplayName(format) + " " + std::to_string(files.size());
+    }
+    if (!disagree) {
+        return {};
+    }
+    return "This stick's libraries hold other tracks in the playlist (" + counts + "). The export follows "
+           + domain::catalogDisplayName(followed) + ".";
+}
+
+bool importAnyway(double knownSeconds, const std::string *unsureChoice)
+{
+    return knownSeconds > 0.0 || (unsureChoice != nullptr && *unsureChoice == "copy");
+}
+
+bool askAboutAlike(PlaylistExportRow &row, const std::string &alikeOnB, const PlaylistExportChoices &choices)
+{
+    row.status = PlaylistExportRow::Status::Unsure;
+    row.reason = "the other stick has a track of the same title and artist and a length alike";
+    row.candidates = {{alikeOnB, "another name, but the same title, artist and length"}};
+    row.answered = false;
+    row.choice.clear();
+    const auto chosen = choices.unsure.find(row.sourceFile);
+    if (chosen != choices.unsure.end() && (chosen->second.empty() || chosen->second == alikeOnB)) {
+        row.answered = true;
+        row.choice = chosen->second;
+        row.targetFile = chosen->second;
+        return false;
+    }
+    return true;
+}
+
+}  // namespace playlist_export_rules
+
+namespace
+{
+
+using playlist_export_rules::placeUnder;
+using playlist_export_rules::underRoot;
 
 namespace fs = std::filesystem;
 using infrastructure::longPathSafe;
@@ -78,28 +181,6 @@ bool sameBytes(const std::string &a, const std::string &b, const application::Ca
             return left.eof() && right.eof();
         }
     }
-}
-
-// `file` relative to `root`, with forward slashes; empty when it is not
-// under it. A root may end in a slash (a drive's, "E:/"), as
-// domain::stickPlaceKey takes it.
-std::string placeUnder(const std::string &file, const std::string &root)
-{
-    if (root.empty()) {
-        return {};
-    }
-    const std::string base = root.back() == '/' ? root : root + "/";
-    if (file.size() <= base.size() || file.compare(0, base.size(), base) != 0) {
-        return {};
-    }
-    return file.substr(base.size());
-}
-
-// `place` (relative, forward slashes) under `root`, a root ending in a
-// slash or not.
-std::string underRoot(const std::string &root, const std::string &place)
-{
-    return (!root.empty() && root.back() == '/' ? root : root + "/") + place;
 }
 
 // The library path a page gives for a stick: its PIONEER folder, else its
@@ -345,26 +426,17 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             break;
         }
     }
-    const auto keysOf = [](const std::vector<std::pair<int, std::string>> &entries) {
-        std::vector<std::string> keys;
-        for (const auto &entry : entries) {
-            keys.push_back(application::normalizedPathKey(entry.second));
-        }
-        std::sort(keys.begin(), keys.end());
-        return keys;
-    };
     if (!ordered.empty()) {
-        const std::vector<std::string> usedKeys = keysOf(ordered);
-        bool disagree = false;
-        std::string counts;
+        std::vector<std::pair<std::string, std::vector<std::string>>> filesBy;
         for (const auto &[format, entries] : entriesBy) {
-            disagree = disagree || keysOf(entries) != usedKeys;
-            counts += (counts.empty() ? "" : ", ") + domain::catalogDisplayName(format) + " "
-                      + std::to_string(entries.size());
+            std::vector<std::string> files;
+            for (const auto &entry : entries) {
+                files.push_back(entry.second);
+            }
+            filesBy.emplace_back(format, std::move(files));
         }
-        if (disagree) {
-            prepared.warnings.push_back("This stick's libraries hold other tracks in the playlist (" + counts
-                                        + "). The export follows " + domain::catalogDisplayName(usedLibrary) + ".");
+        if (std::string warning = playlist_export_rules::libraryDisagreement(filesBy, usedLibrary); !warning.empty()) {
+            prepared.warnings.push_back(std::move(warning));
         }
     }
     if (ordered.empty()) {
@@ -506,7 +578,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             // songs (with the file's length) still asks, unless the copy
             // was asked for.
             const auto chosen = request.choices.unsure.find(track.filePath);
-            if (track.durationSeconds > 0.0 || (chosen != request.choices.unsure.end() && chosen->second == "copy")) {
+            if (playlist_export_rules::importAnyway(
+                    track.durationSeconds, chosen != request.choices.unsure.end() ? &chosen->second : nullptr)) {
                 copyAnyway.insert(track.filePath);
             }
         } else {
@@ -543,7 +616,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     stick.root = targetRootText;
     stick.libraryTracks = allRows(target.catalogs);
     const auto walk =
-        infrastructure::cleanup::walkAudioFiles(targetRootText, cancel, infrastructure::cleanup::LinkedRoot::Follow);
+        request.walk ? request.walk(targetRootText, cancel)
+                     : infrastructure::cleanup::walkAudioFiles(targetRootText, cancel,
+                                                               infrastructure::cleanup::LinkedRoot::Follow);
     for (const auto &file : walk.files) {
         stick.files.push_back({file.filePath, file.fileSizeBytes});
     }
@@ -665,6 +740,14 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             notCopied[file] = "the other stick has another file at /" + place;
             continue;
         }
+        // What neither the walk nor a library knows of may be there all
+        // the same: in a folder the walk could not read, or not audio.
+        // The save would refuse the copy, and with it the whole batch.
+        if (std::error_code ec;
+            fs::symlink_status(longPathSafe(pathFromUtf8(onB)), ec).type() != fs::file_type::not_found) {
+            notCopied[file] = "the other stick has another file at /" + place;
+            continue;
+        }
         cancel.throwIfCancelled();
         if (const std::string refusal = analysisRefusal(stickSourceOf(*sourceTrackOf.at(file), sourcePioneer, sourceEngine),
                                                         "/" + place, entry.offered.file.fileSizeBytes);
@@ -682,17 +765,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             continue;
         }
         if (const auto alike = alikeOnB.find(row.sourceFile); alike != alikeOnB.end()) {
-            row.status = Row::Status::Unsure;
-            row.reason = "the other stick has a track of the same title and artist and a length alike";
-            row.candidates = {{alike->second, "another name, but the same title, artist and length"}};
-            row.answered = false;
-            row.choice.clear();
-            const auto chosen = request.choices.unsure.find(row.sourceFile);
-            if (chosen != request.choices.unsure.end() && (chosen->second.empty() || chosen->second == alike->second)) {
-                row.answered = true;
-                row.choice = chosen->second;
-                row.targetFile = chosen->second;
-            } else {
+            if (playlist_export_rules::askAboutAlike(row, alike->second, request.choices)) {
                 ++prepared.openQuestions;
             }
         } else if (const auto why = notCopied.find(row.sourceFile); why != notCopied.end()) {

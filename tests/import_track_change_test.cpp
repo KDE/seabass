@@ -615,7 +615,11 @@ int main(int argc, char **argv)
         cut.resize(cut.size() - 4);
         assert(!anlzNamesPlace(cut, composed) && "a section cut short is refused");
         // A broken file whose PPTH names a header, or a path, longer than
-        // the bytes it has: refused, never read past the end.
+        // the bytes it has: refused, never read past the end. Code that
+        // read past the end would refuse most of these as well, since
+        // what lies there does not spell the place; these cases catch it
+        // only by its crash, or under a sanitizer (ASan) that sees the
+        // read. What they hold is the answer once the bounds are checked.
         const auto setField = [](std::string bytes, size_t offset, std::uint32_t value) {
             const size_t at = bytes.find("PPTH") + offset;
             for (int i = 3; i >= 0; --i) {
