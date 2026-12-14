@@ -35,6 +35,20 @@ Rectangle {
     property bool thisRowBusy: root.mediaController.busy
         && root.mediaController.busyDevicePath === root.devicePath
 
+    // An eject of this row's stick that has run longer than slowEjectMs
+    // says what is going on (files are closed in the background and the
+    // unmount waits for them). Set small by the test.
+    property int slowEjectMs: 2000
+    readonly property bool ejecting: root.thisRowBusy && root.mediaController.busyIsUnmount === true
+    property bool ejectIsSlow: false
+    onEjectingChanged: root.ejectIsSlow = false
+
+    Timer {
+        interval: root.slowEjectMs
+        running: root.ejecting && !root.ejectIsSlow
+        onTriggered: root.ejectIsSlow = true
+    }
+
     // A folder row cannot be closed from here alone: the page first has
     // to let go of the folder's edit session, and refuses while that has
     // unsaved changes (StickListPage.releaseOpenedFolder).
@@ -285,6 +299,14 @@ Rectangle {
             // Mount and unmount run on a background thread and can take
             // a moment: while this row's own operation is in flight, a
             // spinner stands in the eject button's place.
+            Label {
+                objectName: "slowEjectLabel"
+                visible: root.ejecting && root.ejectIsSlow
+                text: "Still writing data to the USB stick\u2026"
+                color: Theme.textMuted
+                font.pointSize: Theme.baseFontPointSize * 0.9
+                Layout.alignment: Qt.AlignVCenter
+            }
             SeabassBusyIndicator {
                 objectName: "stickBusyIndicator"
                 visible: root.thisRowBusy

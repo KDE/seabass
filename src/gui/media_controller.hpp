@@ -211,6 +211,8 @@ class MediaController : public QObject
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString busyDevicePath READ busyDevicePath NOTIFY busyChanged)
+    // The task in flight is an unmount, for the "still writing" label.
+    Q_PROPERTY(bool busyIsUnmount READ busyIsUnmount NOTIFY busyChanged)
     // An eject a program refused, for the dialog that says which program
     // to close: empty heldBy when there is none to show.
     Q_PROPERTY(QString ejectHeldBy READ ejectHeldBy NOTIFY ejectHeldChanged)
@@ -228,6 +230,7 @@ public:
     // own delegate show a spinner instead of the eject icon for just the
     // stick actually being acted on, not every row.
     QString busyDevicePath() const { return m_busyTask.devicePath; }
+    bool busyIsUnmount() const { return m_busy && !m_busyTask.mount; }
 
     QString ejectHeldBy() const { return m_ejectHeldBy; }
     bool ejectHeldByDjSoftware() const { return m_ejectHeldByDjSoftware; }

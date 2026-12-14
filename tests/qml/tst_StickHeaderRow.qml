@@ -313,6 +313,31 @@ TestCase {
         compare(named(told, "stickBusyIndicator").visible, true);
     }
 
+    // An eject that runs long says what is going on, next to the spinner;
+    // under the delay, after a finish, and for a mount it stays hidden.
+    function test_aSlowEjectSaysWhatIsGoingOn() {
+        const media = fakeMediaController({busy: true, busyDevicePath: "/dev/sdb1", busyIsUnmount: true});
+        const row = makeRow(makeStick({}), {mediaController: media, slowEjectMs: 600000});
+        const label = named(row, "slowEjectLabel");
+        compare(row.ejecting, true);
+        compare(label.visible, false, "under the delay: nothing yet");
+        row.slowEjectMs = 10;
+        tryCompare(label, "visible", true);
+        compare(label.text, "Still writing data to the USB stick\u2026");
+        verify(label.x + label.width <= named(row, "stickBusyIndicator").x, "next to the spinner");
+        saveScreenshot(row, "stick-header-slow-eject");
+        media.busy = false;
+        row.mediaController = fakeMediaController();
+        tryCompare(label, "visible", false);
+    }
+
+    function test_aSlowMountDoesNotSayItIsWriting() {
+        const row = makeRow(makeStick({mounted: false, mountPoint: ""}), {slowEjectMs: 10,
+            mediaController: fakeMediaController({busy: true, busyDevicePath: "/dev/sdb1", busyIsUnmount: false})});
+        compare(row.ejecting, false);
+        compare(named(row, "slowEjectLabel").visible, false);
+    }
+
     // A folder has nothing to eject: its button removes it from the list,
     // which the page does once it has let go of the folder's edit session.
     function test_aFolderRowIsClosedNotEjected() {
