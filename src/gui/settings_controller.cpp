@@ -341,7 +341,10 @@ void SettingsController::onTaskFinished()
     m_groups = result.groups;
     // Only a read that found the settings: one that failed (the stick gone
     // again) says nothing about what is staged, and the next read squares it.
-    if (m_reconcileOnRead && result.errorMessage.isEmpty() && !m_groups.isEmpty()) {
+    // Nor while a save writes (one that waited for this stick to come
+    // back, #229): nothing can be staged then, and the next read squares it.
+    if (m_reconcileOnRead && result.errorMessage.isEmpty() && !m_groups.isEmpty()
+        && !(m_session && m_session->writing())) {
         m_reconcileOnRead = false;
         reconcileStaged();
     }

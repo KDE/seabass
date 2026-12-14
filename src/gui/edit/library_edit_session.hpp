@@ -58,6 +58,11 @@ class LibraryEditSession : public QObject
     // other page may stage into this library until it is clean again.
     Q_PROPERTY(QString editorOwner READ editorOwner NOTIFY pendingChanged)
     Q_PROPERTY(bool writing READ writing NOTIFY stateChanged)
+    // The save running now was started by saveInBackground(): the page
+    // that started it shows its progress itself, and the modal write
+    // dialog stays closed. Set before writing turns true, cleared on the
+    // same stateChanged that turns it false.
+    Q_PROPERTY(bool writingPassively READ writingPassively NOTIFY stateChanged)
     Q_PROPERTY(bool lockHeld READ lockHeld NOTIFY stateChanged)
     Q_PROPERTY(int pendingCount READ pendingCount NOTIFY pendingChanged)
     Q_PROPERTY(QStringList pendingDescriptions READ pendingDescriptions NOTIFY pendingChanged)
@@ -103,6 +108,12 @@ public:
     bool dirty() const { return !m_changes.empty(); }
     QString editorOwner() const { return m_editorOwner; }
     bool writing() const { return m_writing; }
+    bool writingPassively() const { return m_writingPassively; }
+    // "USB Stick X", or "the stick" when it has no label.
+    QString stickName() const;
+    // Why a stage() or stageAll() is refused while a save runs: the text
+    // writeRefused() carries.
+    QString writeRefusalText() const;
     bool lockHeld() const { return m_lockHeld; }
     int pendingCount() const { return static_cast<int>(m_changes.size()); }
     // What those changes carry, in the unit the summary names: a save of
@@ -228,6 +239,10 @@ public:
     QStringList lastSkippedIds() const { return m_lastSkippedIds; }
 
     Q_INVOKABLE void save();
+    // The same save, for a page that shows the progress itself (an
+    // import copying its tracks): writingPassively is true for as long
+    // as writing is, and the user can carry on elsewhere meanwhile.
+    Q_INVOKABLE void saveInBackground();
     Q_INVOKABLE void discard();
     Q_INVOKABLE void cancelWrite();
     // Stages one change that restores every backup the last save made,
@@ -278,6 +293,9 @@ signals:
     // A second page tried to stage into a library another page is already
     // editing. Nothing was staged.
     void editorConflict(const QString &owner, const QString &attempted);
+    // A stage() or stageAll() came while a save writes: nothing was
+    // staged, and message says why and what to do (writeRefusalText()).
+    void writeRefused(const QString &message);
 
 private:
     bool acquireLock();
@@ -318,6 +336,7 @@ private:
     int m_writeTotal = 0;
     bool m_cancelRequested = false;
     bool m_writing = false;
+    bool m_writingPassively = false;
     bool m_lockHeld = false;
     bool m_stickPresent = true;
     QString m_stickIdentityStrength;

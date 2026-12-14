@@ -302,7 +302,7 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
     }
     m_session->setLibraryPaths(rekordboxPath, enginePath);
     if (m_session->writing()) {
-        setErrorMessage(QStringLiteral("A save is writing to the stick. Try again when it has finished."));
+        setErrorMessage(m_session->writeRefusalText());
         return false;
     }
     return true;
@@ -1488,6 +1488,13 @@ void PlaylistEditController::renameNewPlaylist(const QString &playlist, const QS
 {
     const auto create = m_creates.find(playlist);
     if (create == m_creates.end()) {
+        return;
+    }
+    // Refused whole while a save writes: the session unstages nothing then,
+    // and the edits forgotten below would stay on its list, staged under
+    // the old name with nothing here that knows them.
+    if (m_session && m_session->writing()) {
+        setErrorMessage(m_session->writeRefusalText());
         return;
     }
     // Its edits in the order they were staged, across the three lists:

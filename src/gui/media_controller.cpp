@@ -1151,8 +1151,29 @@ void MediaController::mountStick(const QString &devicePath)
     enqueue(devicePath, true, false, true);
 }
 
+QString MediaController::ejectRefusalFor(const QString &devicePath) const
+{
+    if (!m_ejectGuard) {
+        return {};
+    }
+    const std::string device = devicePath.toStdString();
+    for (const application::DetectedStick &stick : m_model.sticks()) {
+        if (stick.devicePath == device && !stick.mountPoint.empty()) {
+            return m_ejectGuard(QString::fromStdString(stick.mountPoint));
+        }
+    }
+    return {};
+}
+
 void MediaController::unmountStick(const QString &devicePath)
 {
+    // A stick Seabass is writing to stays: unmounting it would cut the
+    // write off halfway (the registry's guard says which write and what to
+    // do). Before anything is queued or remembered as asked for.
+    if (const QString refusal = ejectRefusalFor(devicePath); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return;
+    }
     m_userUnmounted.insert(devicePath);
     enqueue(devicePath, false, false, true);
 }

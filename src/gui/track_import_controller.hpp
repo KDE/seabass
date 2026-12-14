@@ -156,6 +156,23 @@ class TrackImportController : public QObject
     // A save is writing to the stick: the review's switches cannot change
     // until it has finished (setMoveCues() and the others refuse).
     Q_PROPERTY(bool saveWriting READ saveWriting NOTIFY saveWritingChanged)
+    // Everything the session has staged is this controller's: an import
+    // (with its playlist) or new analyses, nothing else. Its Save copies
+    // in the background (LibraryEditSession::saveInBackground), with the
+    // progress in the page's import panel rather than the modal dialog.
+    Q_PROPERTY(bool savesInBackground READ savesInBackground NOTIFY copyChanged)
+    // Such a save is running now.
+    Q_PROPERTY(bool copying READ copying NOTIFY copyChanged)
+    // What it does now, in one line for the panel: "Copying track 3 of
+    // 12 to USB Stick X", the undo copy before, the commit after, or what
+    // the save waits for (a pulled stick).
+    Q_PROPERTY(QString copyText READ copyText NOTIFY copyChanged)
+    // How many tracks that save copies (or writes a new analysis for): the
+    // page's "Imported 12 tracks" once it has landed.
+    Q_PROPERTY(int copyTrackCount READ copyTrackCount NOTIFY copyChanged)
+    // Why an edit is not taken while it runs, for the greyed out items:
+    // empty when nothing is copied.
+    Q_PROPERTY(QString copyRefusal READ copyRefusal NOTIFY copyChanged)
     // The review of the cues on the old grid: one entry per track whose
     // Analyse again change still waits and whose cues would move, of this
     // run and earlier ones: {id, title (with the artist),
@@ -209,6 +226,14 @@ public:
     QVariantMap lastReanalysis() const { return m_lastReanalysis; }
     int cueFollowThresholdMs() const;
     bool saveWriting() const;
+    bool savesInBackground() const;
+    bool copying() const;
+    QString copyText() const;
+    int copyTrackCount() const;
+    QString copyRefusal() const;
+    // The panel's Cancel while a background save copies: the save stops at
+    // its next consistent point, as the dialog's Cancel does.
+    Q_INVOKABLE void cancelCopy();
     QVariantList cueReview() const;
     QStringList cueReviewTooDifferent() const;
     bool experimentalEnabled() const { return m_experimentalEnabled; }
@@ -337,6 +362,7 @@ signals:
     void moveCuesChanged(const QString &changeId, bool move);
     void cueFollowThresholdChanged();
     void saveWritingChanged();
+    void copyChanged();
     // A save wrote at least one imported track: the page should rescan.
     void tracksImported();
     void experimentalEnabledChanged();

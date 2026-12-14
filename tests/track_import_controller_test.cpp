@@ -127,6 +127,23 @@ public:
     ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::skip(); }
 };
 
+// A change of the page that staged the import (its owner), that is not
+// one of the import's own: a save of both is not the import's alone.
+class SameOwnerChange : public PendingChange
+{
+public:
+    explicit SameOwnerChange(QString owner) : m_owner(std::move(owner)) {}
+    QString id() const override { return m_owner + QStringLiteral(":test-other"); }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("something else"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::skip(); }
+
+private:
+    QString m_owner;
+};
+
 // A change whose apply() holds the save until `release` is set: a save
 // still writing. `entered` says the save has reached it.
 class HoldingChange : public PendingChange
@@ -461,9 +478,44 @@ int main(int argc, char **argv)
         assert(session->pendingCount() == 7);
         std::cout << "case 2 (a second offer while one waits: refused) OK\n";
 
-        // 3.
-        session->save();
+        // 3. Saved in the background, as the page saves an import alone:
+        // the copy in the controller's words, track by track.
+        assert(controller.savesInBackground() && "an import alone copies in the background");
+        {
+            const QString owner = session->pendingChanges().front()->owner();
+            assert(session->stage(std::make_unique<SameOwnerChange>(owner)));
+            assert(!controller.savesInBackground() && "not with another change beside it");
+            session->unstage(owner + QStringLiteral(":test-other"));
+            assert(controller.savesInBackground());
+        }
+        QStringList copyTexts;
+        bool copyingSeen = false;
+        const auto copyWatch = QObject::connect(&controller, &TrackImportController::copyChanged, [&] {
+            copyingSeen = copyingSeen || controller.copying();
+            if (controller.copying() && (copyTexts.isEmpty() || copyTexts.last() != controller.copyText())) {
+                copyTexts << controller.copyText();
+            }
+        });
+        session->saveInBackground();
+        assert(session->writingPassively() && controller.copying());
+        assert(!controller.savesInBackground() && "nothing more to save while it writes");
+        assert(!controller.importFiles(pioneer, engine, dropped, QStringLiteral("Later"), true));
+        if (!controller.errorMessage().startsWith(QLatin1String("Not changed: Seabass is copying tracks to "))) {
+            std::cerr << "refusal: " << controller.errorMessage().toStdString() << "\n";
+        }
+        assert(controller.errorMessage().startsWith(QLatin1String("Not changed: Seabass is copying tracks to ")));
         assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        QObject::disconnect(copyWatch);
+        assert(copyingSeen && !controller.copying());
+        for (const QString &text : copyTexts) {
+            std::cerr << "copy: " << text.toStdString() << "\n";
+        }
+        const QString stickName = session->stickName();
+        assert(copyTexts.contains("Copying track 1 of 3 to " + stickName));
+        assert(copyTexts.contains("Copying track 3 of 3 to " + stickName));
+        assert(copyTexts.indexOf("Copying track 1 of 3 to " + stickName)
+               < copyTexts.indexOf("Copying track 3 of 3 to " + stickName));
+        assert(session->lastSummary().value("passive").toBool());
         if (session->lastSummary().value("written").toInt() != 7) {
             std::cerr << "save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
         }

@@ -14,6 +14,7 @@
 #include <QTimer>
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -324,6 +325,14 @@ public:
     // running can't be cancelled, so the new request runs right after it.
     Q_INVOKABLE void mountStick(const QString &devicePath);
     Q_INVOKABLE void unmountStick(const QString &devicePath);
+    // Asked before an eject: given the stick mount point, why it may not
+    // be ejected now (a save writing to it), or empty. The edit-session
+    // registry installs it; unmountStick() refuses with its text, through
+    // errorMessage, and ejects nothing.
+    using EjectGuard = std::function<QString(const QString &mountPoint)>;
+    void setEjectGuard(EjectGuard guard) { m_ejectGuard = std::move(guard); }
+    // The refusal unmountStick(devicePath) would give now, or empty.
+    QString ejectRefusalFor(const QString &devicePath) const;
 
     // The library id (StickIdentity::libraryId()) of the stick mounted at
     // mountPoint -- or, if no stick is mounted there right now, of the
@@ -483,6 +492,7 @@ public:
     QVector<PendingTask> m_taskQueue;
     QSet<QString> m_mountedByUs;      // devicePaths Seabass mounted, to unmount on quit
     QString labelOf(const QString &devicePath) const;
+    EjectGuard m_ejectGuard;
 
     QSet<QString> m_userUnmounted;    // ejected from the list: leave alone until re-inserted
     // Devices whose automatic mount failed, with the label they carried

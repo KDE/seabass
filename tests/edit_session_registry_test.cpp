@@ -44,6 +44,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -88,6 +89,40 @@ private:
     QString m_id;
     std::atomic<bool> *m_release;
     seabass::gui::ChangeOutcome m_outcome;
+};
+
+// Waits for `release`, then writes four analysis files durably into
+// `dir`: their closes are handed to the close pool, so a save that ends
+// with one still open would be seen.
+class DurableWriteChange : public seabass::gui::PendingChange
+{
+public:
+    DurableWriteChange(QString id, fs::path dir, std::atomic<bool> *release)
+        : m_id(std::move(id)), m_dir(std::move(dir)), m_release(release)
+    {
+    }
+    QString id() const override { return m_id; }
+    QString description() const override { return QStringLiteral("four analysis files"); }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        while (!m_release->load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        for (int i = 0; i < 4; ++i) {
+            if (!seabass::infrastructure::writeFileDurablyAtomic(
+                    seabass::pathToUtf8(m_dir / ("ANLZ000" + std::to_string(i) + ".EXT")), "analysis")) {
+                return seabass::gui::ChangeOutcome::failure(QStringLiteral("could not write"));
+            }
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QString m_id;
+    fs::path m_dir;
+    std::atomic<bool> *m_release;
 };
 
 // One unit with the others of `keys`: meets a damaged Engine row, as the
@@ -1203,6 +1238,116 @@ int main(int argc, char **argv)
         assert(!back.interrupted);
         assert(!back.offeredLater && !back.interruptedLater);
         std::cout << "case 23 (#278: a save that could not go back is still offered for undo later) OK\n";
+    }
+
+    // Case 24: a save started in the background (an import copying its
+    // tracks while the user carries on). writingPassively holds for the
+    // whole save and turns false with writing; meanwhile a stage() is
+    // refused with a reason, the stick is not ejected, and closing the
+    // window has something to say. writing turns false only once every
+    // file the save wrote is closed. A plain save() is not passive.
+    {
+        const fs::path stick = scratch / "stick-passive";
+        fs::remove_all(stick);
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P002";
+        fs::create_directories(anlz);
+        seabass::gui::MediaController media;
+        seabass::application::DetectedStick fake;
+        fake.devicePath = "/dev/seabass-test-none";
+        fake.mountPoint = seabass::pathToUtf8(stick);
+        fake.label = "PASSIVE";
+        fake.mounted = true;
+        media.sticksModel()->setSticks({fake});
+        const QString device = QStringLiteral("/dev/seabass-test-none");
+        EditSessionRegistry registry(lockStoreIn(locks));
+        registry.setMediaController(&media);
+        const QString id = QStringLiteral("lib-passive");
+        LibraryEditSession *session =
+            registry.openSession(id, QStringLiteral("PASSIVE"), seabass::gui::pathToQString(stick / "PIONEER"));
+        assert(session->stickName() == "USB Stick PASSIVE");
+        assert(registry.passiveWriteCloseText().isEmpty() && "nothing copies yet");
+        assert(media.ejectRefusalFor(device).isEmpty() && "nothing writes yet");
+
+        seabass::infrastructure::setDeferredCloseDelayForTesting(300);
+        std::atomic<bool> release{false};
+        assert(session->stage(std::make_unique<DurableWriteChange>(QStringLiteral("test:passive"), anlz, &release)));
+        bool passiveWhileWriting = true;
+        bool closesPendingAtEnd = false;
+        bool wasWriting = false;
+        QObject::connect(session, &LibraryEditSession::stateChanged, [&] {
+            if (session->writing()) {
+                passiveWhileWriting = passiveWhileWriting && session->writingPassively();
+            } else if (wasWriting) {
+                closesPendingAtEnd = seabass::infrastructure::deferredClosesPending() != 0;
+                passiveWhileWriting = passiveWhileWriting && !session->writingPassively();
+            }
+            wasWriting = session->writing();
+        });
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        QSignalSpy refused(session, &LibraryEditSession::writeRefused);
+        session->saveInBackground();
+        if (!session->writingPassively()) {
+            std::cerr << "case 24: saveInBackground() did not write passively\n";
+        }
+        assert(session->writing() && session->writingPassively());
+
+        const QString closeText = registry.passiveWriteCloseText();
+        assert(closeText
+               == "Seabass is copying tracks to USB Stick PASSIVE. The window stays open until the copy is done. "
+                  "Close it then, or cancel the copy first.");
+
+        const QString refusal = "Not changed: Seabass is copying tracks to USB Stick PASSIVE and writes one change "
+                                "at a time. Try again when the copy is done, or cancel the copy.";
+        assert(!session->stage(std::make_unique<NoopChange>(QStringLiteral("test:late"))));
+        assert(refused.count() == 1 && refused.at(0).at(0).toString() == refusal);
+        std::vector<std::unique_ptr<PendingChange>> batch;
+        batch.push_back(std::make_unique<NoopChange>(QStringLiteral("test:late-batch")));
+        assert(!session->stageAll(std::move(batch)));
+        assert(refused.count() == 2 && refused.at(1).at(0).toString() == refusal);
+
+        const QString ejectText = "USB Stick PASSIVE is not ejected: Seabass is copying tracks to it. Eject it when "
+                                  "the copy is done, or cancel the copy first.";
+        assert(media.ejectRefusalFor(device) == ejectText);
+        media.unmountStick(device);
+        assert(media.errorMessage() == ejectText && "the eject is refused with a reason");
+        assert(!media.busy() && "and nothing is unmounted");
+
+        release = true;
+        if (finished.count() == 0) {
+            finished.wait(20000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty());
+        assert(summary.value("passive").toBool() && "the summary says the save ran in the background");
+        assert(passiveWhileWriting && "writingPassively held exactly as long as writing");
+        assert(!closesPendingAtEnd && "writing turned false only after every close");
+        assert(!session->writingPassively());
+        assert(registry.passiveWriteCloseText().isEmpty());
+        assert(media.ejectRefusalFor(device).isEmpty() && "the stick may go once the copy is done");
+        seabass::infrastructure::setDeferredCloseDelayForTesting(0);
+
+        // A plain save writes in the foreground: not passive, and an eject
+        // meanwhile is refused in the words of a save.
+        std::atomic<bool> releasePlain{false};
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:plain"), &releasePlain)));
+        session->save();
+        assert(session->writing() && !session->writingPassively());
+        assert(registry.passiveWriteCloseText().isEmpty());
+        assert(media.ejectRefusalFor(device)
+               == "USB Stick PASSIVE is not ejected: Seabass is saving changes to it. Eject it when the save is done, "
+                  "or cancel the save first.");
+        releasePlain = true;
+        if (finished.count() == 0) {
+            finished.wait(20000);
+        }
+        assert(finished.count() == 1);
+        assert(!finished.takeFirst().at(0).toMap().value("passive").toBool());
+
+        registry.closeSession(id);
+        registry.setMediaController(nullptr);
+        assert(media.ejectRefusalFor(device).isEmpty() && "a registry let go of asks nothing any more");
+        std::cout << "case 24 (a background save: passive throughout, refusals, no eject, closes drained) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

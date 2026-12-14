@@ -373,7 +373,13 @@ bool LibraryEditSession::editsBrowsedBackup() const
 
 bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change)
 {
-    if (!change || m_writing) {
+    if (!change) {
+        return false;
+    }
+    if (m_writing) {
+        // Said once, here, for every caller: a page whose edit is refused
+        // while a save runs would otherwise do nothing visible.
+        emit writeRefused(writeRefusalText());
         return false;
     }
     // Before anything else, including the lock: a browsed backup is
@@ -434,7 +440,11 @@ bool LibraryEditSession::stageAll(std::vector<std::unique_ptr<PendingChange>> ch
 
 bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> changes)
 {
-    if (changes.empty() || m_writing) {
+    if (changes.empty()) {
+        return false;
+    }
+    if (m_writing) {
+        emit writeRefused(writeRefusalText());
         return false;
     }
     if (editsBrowsedBackup()) {
@@ -700,6 +710,35 @@ void followUpCatalogCache(const CacheFollowUp &followUp, const QString &rekordbo
 }
 
 }  // namespace
+
+QString LibraryEditSession::stickName() const
+{
+    return m_stickLabel.isEmpty() ? QStringLiteral("the stick") : "USB Stick " + m_stickLabel;
+}
+
+QString LibraryEditSession::writeRefusalText() const
+{
+    if (m_writingPassively) {
+        return QStringLiteral("Not changed: Seabass is copying tracks to %1 and writes one change at a time. Try "
+                              "again when the copy is done, or cancel the copy.")
+            .arg(stickName());
+    }
+    return QStringLiteral("Not changed: Seabass is saving changes to %1 and writes one change at a time. Try again "
+                          "when the save is done, or cancel the save.")
+        .arg(stickName());
+}
+
+void LibraryEditSession::saveInBackground()
+{
+    // Set before save() so that the first stateChanged already says how
+    // the save shows: the panel on the page, not the modal dialog. A save
+    // refused before it starts never set writing, and leaves no flag.
+    m_writingPassively = true;
+    save();
+    if (!m_writing) {
+        m_writingPassively = false;
+    }
+}
 
 void LibraryEditSession::save()
 {
@@ -1103,8 +1142,14 @@ void LibraryEditSession::onSaveFinished()
         // The save failed and went back whole: nothing on the stick
         // changed, and every change is still pending.
         {"rolledBack", result.rolledBack},
+        // Shown by the page's panel rather than the modal dialog
+        // (saveInBackground): a clean one ends there, with no summary.
+        {"passive", m_writingPassively},
     };
 
+    // Cleared before writing turns false, so nothing sees a passive save
+    // that is no longer writing.
+    m_writingPassively = false;
     setWriting(false);
     m_lastSkippedIds = result.skippedIds;
     for (const QString &id : result.appliedIds) {

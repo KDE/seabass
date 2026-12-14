@@ -116,6 +116,7 @@ TrackImportController::TrackImportController(QObject *parent)
     connect(&m_watcher, &QFutureWatcher<PreparedImport>::finished, this, &TrackImportController::onPrepared);
     connect(&m_reanalysisWatcher, &QFutureWatcher<PreparedReanalysis>::finished, this,
             &TrackImportController::onReanalysed);
+    connect(this, &TrackImportController::pendingChanged, this, &TrackImportController::copyChanged);
 }
 
 TrackImportController::~TrackImportController()
@@ -409,7 +410,12 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
         }
         m_session = session;
         emit saveWritingChanged();
+        emit copyChanged();
         if (m_session) {
+            connect(m_session, &LibraryEditSession::writeProgressChanged, this, &TrackImportController::copyChanged);
+            connect(m_session, &LibraryEditSession::stateChanged, this, &TrackImportController::copyChanged);
+            connect(m_session, &LibraryEditSession::pendingChanged, this, &TrackImportController::copyChanged);
+            connect(m_session, &LibraryEditSession::stickPresenceChanged, this, &TrackImportController::copyChanged);
             connect(m_session, &LibraryEditSession::stateChanged, this, &TrackImportController::saveWritingChanged);
             // Stopped at once rather than after an analysis that would not
             // be used. During the analysis the stick has been read.
@@ -521,7 +527,9 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
     }
     m_session->setLibraryPaths(rekordboxPath, enginePath);
     if (m_session->writing()) {
-        setErrorMessage(tr("A save is writing to the stick. Try again when it has finished."));
+        // Which save, and what to do: a background copy is one the page
+        // shows in its panel and may be cancelled there.
+        setErrorMessage(m_session->writeRefusalText());
         return false;
     }
     return true;
@@ -1251,6 +1259,91 @@ void TrackImportController::dropReanalysis(const QString &playlist)
 bool TrackImportController::saveWriting() const
 {
     return m_session && m_session->writing();
+}
+
+bool TrackImportController::savesInBackground() const
+{
+    // Only a save of nothing but this controller's import or new analysis
+    // copies in the background: anything else staged keeps the modal
+    // dialog, which asks and explains what those need.
+    if (!m_session || m_session->writing() || m_session->pendingCount() <= 0) {
+        return false;
+    }
+    const QStringList ids = m_session->pendingIds();
+    return std::all_of(ids.begin(), ids.end(),
+                       [this](const QString &id) { return m_staged.count(id) > 0 || m_reanalysed.count(id) > 0; });
+}
+
+bool TrackImportController::copying() const
+{
+    return m_session && m_session->writing() && m_session->writingPassively();
+}
+
+QString TrackImportController::copyText() const
+{
+    if (!copying()) {
+        return {};
+    }
+    if (!m_session->stickPresent()) {
+        // The session's own words for a stick that went (#229).
+        return m_session->writeLabel();
+    }
+    const QString stick = m_session->stickName();
+    const bool imports = !m_staged.empty();
+    const int count = copyTrackCount();
+    const QStringList ids = m_session->pendingIds();
+    const int changes = static_cast<int>(ids.size());
+    const int total = m_session->writeTotal();
+    if (total == 0) {
+        if (imports) {
+            return count == 1 ? tr("Preparing to copy 1 track to %1").arg(stick)
+                              : tr("Preparing to copy %1 tracks to %2").arg(count).arg(stick);
+        }
+        return count == 1 ? tr("Preparing to write the new analysis of 1 track to %1").arg(stick)
+                          : tr("Preparing to write the new analyses of %1 tracks to %2").arg(count).arg(stick);
+    }
+    // The save's units: the undo copies first, then one per change, then
+    // the commit (LibraryEditSession::save()).
+    const int backupUnits = std::max(0, total - 1 - changes);
+    const int current = m_session->writeCurrent();
+    if (current < backupUnits) {
+        return tr("Saving an undo copy on %1").arg(stick);
+    }
+    const int done = current - backupUnits;
+    if (done >= changes) {
+        return tr("Committing changes to %1").arg(stick);
+    }
+    // The tracks of this controller among the changes up to the one being
+    // written: other changes of the batch (a playlist made for it) do not
+    // count as tracks.
+    int n = 0;
+    for (int i = 0; i <= done && i < changes; ++i) {
+        if (imports ? m_stagedImports.count(ids[i]) > 0 : m_reanalysed.count(ids[i]) > 0) {
+            ++n;
+        }
+    }
+    n = std::clamp(n, 1, std::max(1, count));
+    return imports ? tr("Copying track %1 of %2 to %3").arg(n).arg(count).arg(stick)
+                   : tr("Writing new analysis %1 of %2 to %3").arg(n).arg(count).arg(stick);
+}
+
+int TrackImportController::copyTrackCount() const
+{
+    // Tracks only: the batch's other changes (a playlist made for it, its
+    // entries) are not copied tracks.
+    return !m_staged.empty() ? m_stagedTracks : static_cast<int>(m_reanalysed.size());
+}
+
+QString TrackImportController::copyRefusal() const
+{
+    return copying() ? m_session->writeRefusalText() : QString();
+}
+
+void TrackImportController::cancelCopy()
+{
+    if (copying()) {
+        m_session->cancelWrite();
+    }
 }
 
 bool TrackImportController::setMoveCues(const QString &changeId, bool move)

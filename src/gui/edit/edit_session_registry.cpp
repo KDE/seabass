@@ -84,6 +84,9 @@ EditSessionRegistry::~EditSessionRegistry()
     // reports as "mutex lock failed" and, in a destructor, terminates
     // (#188). Nothing is told about the state of a registry going away.
     disconnect(this, nullptr, nullptr, nullptr);
+    if (m_mediaController) {
+        m_mediaController->setEjectGuard({});
+    }
     for (auto &[id, holds] : m_directHolds) {
         if (holds.any()) {
             m_store->release(id.toStdString(), m_instanceId);
@@ -154,6 +157,43 @@ bool EditSessionRegistry::anyDirty() const
     return false;
 }
 
+QString EditSessionRegistry::ejectRefusal(const QString &mountPoint) const
+{
+    const std::string mount = mountPoint.toStdString();
+    for (const auto &[id, session] : m_sessions) {
+        if (!session->writing()) {
+            continue;
+        }
+        if (!application::samePath(session->stickRoot().toStdString(), mount)
+            && !application::samePath(session->mountPoint().toStdString(), mount)) {
+            continue;
+        }
+        const QString label = session->stickLabel();
+        const QString name = label.isEmpty() ? QStringLiteral("The stick") : QStringLiteral("USB Stick ") + label;
+        if (session->writingPassively()) {
+            return QStringLiteral("%1 is not ejected: Seabass is copying tracks to it. Eject it when the copy is "
+                                  "done, or cancel the copy first.")
+                .arg(name);
+        }
+        return QStringLiteral("%1 is not ejected: Seabass is saving changes to it. Eject it when the save is done, "
+                              "or cancel the save first.")
+            .arg(name);
+    }
+    return {};
+}
+
+QString EditSessionRegistry::passiveWriteCloseText() const
+{
+    for (const auto &[id, session] : m_sessions) {
+        if (session->writing() && session->writingPassively()) {
+            return QStringLiteral("Seabass is copying tracks to %1. The window stays open until the copy is done. "
+                                  "Close it then, or cancel the copy first.")
+                .arg(session->stickName());
+        }
+    }
+    return {};
+}
+
 QObject *EditSessionRegistry::mediaController() const
 {
     return m_mediaController;
@@ -167,9 +207,11 @@ void EditSessionRegistry::setMediaController(QObject *controller)
     }
     if (m_mediaController) {
         disconnect(m_mediaController, nullptr, this, nullptr);
+        m_mediaController->setEjectGuard({});
     }
     m_mediaController = media;
     if (m_mediaController) {
+        m_mediaController->setEjectGuard([this](const QString &mountPoint) { return ejectRefusal(mountPoint); });
         connect(m_mediaController, &MediaController::stickRemoved, this, &EditSessionRegistry::onStickRemoved);
         connect(m_mediaController, &MediaController::stickReturned, this, &EditSessionRegistry::onStickReturned);
         // A landed save may have levelled the player's import record with

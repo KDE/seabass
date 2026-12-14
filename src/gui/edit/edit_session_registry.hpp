@@ -81,6 +81,14 @@ public:
     QStringList lockedByOther() const { return m_lockedByOther; }
     QObject *mediaController() const;
     void setMediaController(QObject *controller);
+    // Why the stick at mountPoint may not be ejected now: a save writes
+    // to it. Empty when nothing does. The media controller asks it
+    // before every eject (MediaController::setEjectGuard).
+    QString ejectRefusal(const QString &mountPoint) const;
+    // What the window says when it is closed while an import copies its
+    // tracks in the background (LibraryEditSession::saveInBackground), or
+    // empty when no such copy runs.
+    Q_INVOKABLE QString passiveWriteCloseText() const;
     LibraryEditSession *stickRemovedSession() const { return m_stickRemovedSession; }
     bool quitAfterSave() const { return m_quitAfterSave; }
     void setQuitAfterSave(bool value);

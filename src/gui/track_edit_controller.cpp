@@ -316,7 +316,7 @@ bool TrackEditController::attachSession(const QString &rekordboxPath, const QStr
     m_session->setLibraryPaths(rekordboxPath, enginePath);
     if (reportMissing && m_session->writing()) {
         m_lastRefusal = QStringLiteral("A save was writing to the stick.");
-        setErrorMessage(QStringLiteral("A save is writing to the stick. Try again when it has finished."));
+        setErrorMessage(m_session->writeRefusalText());
         return false;
     }
     return true;
