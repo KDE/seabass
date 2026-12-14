@@ -18,7 +18,7 @@ namespace seabass::gui
 {
 
 // Analyse again: the tracks of a playlist, analysed by Seabass from their
-// audio files on the stick.
+// audio files on the stick; or one track, from its row's menu.
 struct ReanalysisRequest
 {
     // The stick, as a page knows it; either may be empty.
@@ -28,6 +28,10 @@ struct ReanalysisRequest
     // empty for the whole library (Browse's "All tracks"): every track of
     // the stick, each once however many playlists hold it.
     std::string playlist;
+    // One track instead of a playlist: its audio file as the rows name it
+    // (absolute, UTF-8). Every row of that file in every library is the
+    // track, whatever playlists hold it; `playlist` is then not read.
+    std::string filePath;
     ImportAnalyser analyser;
     int analysisJobs = 2;
     // A track whose cue moves are all under this many ms has them follow
@@ -50,7 +54,8 @@ struct PreparedReanalysis
 };
 
 // Reads the stick's libraries, finds every file the playlist holds in any
-// of them (with no playlist named, every file of the libraries), and
+// of them (with no playlist named, every file of the libraries; with a
+// file named, that file alone, refused when no library lists it), and
 // analyses each one whose audio is on the stick (analyseFiles(),
 // so the import's progress reports and cancel hold). A track is left as it
 // is, with its reason, when its file is missing, is of another size than

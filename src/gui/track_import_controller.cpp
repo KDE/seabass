@@ -1040,6 +1040,36 @@ void TrackImportController::dropStaged()
 bool TrackImportController::analyseAgain(const QString &rekordboxPath, const QString &enginePath,
                                         const QString &playlist)
 {
+    return startReanalysis(rekordboxPath, enginePath, playlist, {});
+}
+
+bool TrackImportController::analyseTrackAgain(const QString &rekordboxPath, const QString &enginePath,
+                                             const QString &filePath)
+{
+    if (filePath.isEmpty()) {
+        setErrorSource(QStringLiteral("reanalysis"));
+        setErrorMessage(tr("This track has no audio file on the stick to analyse again."));
+        return false;
+    }
+    return startReanalysis(rekordboxPath, enginePath, {}, filePath);
+}
+
+QString TrackImportController::trackReanalysisKey(const QString &filePath)
+{
+    return QChar(0x1f) + filePath;
+}
+
+QString TrackImportController::reanalysingTrack() const
+{
+    if (!m_reanalysisRunning || m_reanalysingTrack.isEmpty()) {
+        return {};
+    }
+    return pathToQString(pathFromUtf8(m_reanalysingTrack.toStdString()).filename());
+}
+
+bool TrackImportController::startReanalysis(const QString &rekordboxPath, const QString &enginePath,
+                                            const QString &playlist, const QString &filePath)
+{
     setErrorSource(QStringLiteral("reanalysis"));
     setErrorMessage({});
     if (!allowedToStage()) {
@@ -1058,11 +1088,13 @@ bool TrackImportController::analyseAgain(const QString &rekordboxPath, const QSt
     request.rekordboxPath = rekordboxPath;
     request.enginePath = enginePath;
     request.playlist = playlist.toStdString();
+    request.filePath = filePath.toStdString();
     request.analysisJobs = importAnalysisJobs();
     request.analyser = analyser();
     request.cueFollowThresholdMs = storedCueFollowThresholdMs(openSeabassSettings());
     m_reanalysing = request;
     m_reanalysingPlaylist = playlist;
+    m_reanalysingTrack = filePath;
     m_reanalysisRunning = true;
     m_cancel = application::CancellationToken();
     m_saveMetRead = false;
@@ -1078,8 +1110,12 @@ void TrackImportController::onReanalysed()
 {
     QString thrown;
     PreparedReanalysis prepared = takeResult(m_reanalysisWatcher, &thrown);
-    const QString playlist = m_reanalysingPlaylist;
+    // What the run's changes are kept under: its playlist, or the one
+    // track's own key.
+    const QString track = m_reanalysingTrack;
+    const QString playlist = track.isEmpty() ? m_reanalysingPlaylist : trackReanalysisKey(track);
     m_reanalysingPlaylist.clear();
+    m_reanalysingTrack.clear();
     m_reanalysisRunning = false;
     setErrorSource(QStringLiteral("reanalysis"));
     setBusy(false);
@@ -1176,6 +1212,8 @@ void TrackImportController::onReanalysed()
     }
     m_lastReanalysis = QVariantMap{
         {QStringLiteral("playlist"), playlist},
+        {QStringLiteral("track"),
+         track.isEmpty() ? QString() : pathToQString(pathFromUtf8(track.toStdString()).filename())},
         {QStringLiteral("analysed"), static_cast<int>(prepared.changes.size())},
         {QStringLiteral("leftAlone"), static_cast<int>(prepared.leftAlone.size())},
         {QStringLiteral("leftAloneTracks"), leftAloneTracks},

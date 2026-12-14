@@ -47,7 +47,8 @@ class LibraryEditSession;
 // make that another stick by the time the save reaches the imports.
 //
 // Analyse again (analyseAgain()): the tracks of a playlist, or of the
-// whole library ("All tracks", an empty playlist), analysed by Seabass
+// whole library ("All tracks", an empty playlist), or one track from its
+// row's menu (analyseTrackAgain()), analysed by Seabass
 // from their audio on the stick, one ReanalyseTrackChange staged
 // per track that took it. It runs where the import does (`busy`, the same
 // progress, the same cancel; never both at once) and stages beside what
@@ -124,11 +125,19 @@ class TrackImportController : public QObject
     // While Analyse again runs: the playlist it analyses; "" otherwise,
     // and while an import is prepared. For the whole library (All tracks)
     // it is "" while it runs too; reanalysingAllTracks tells that apart.
+    // For one track it is "" as well; reanalysingTrack names it.
     Q_PROPERTY(QString reanalysingPlaylist READ reanalysingPlaylist NOTIFY busyChanged)
     // While Analyse again runs for the whole library (All tracks, an empty
-    // playlist): true then, false for a playlist's run and when idle.
+    // playlist): true then, false for a playlist's or a track's run and
+    // when idle.
     Q_PROPERTY(bool reanalysingAllTracks READ reanalysingAllTracks NOTIFY busyChanged)
-    // What the last Analyse again came to: {playlist, analysed (tracks
+    // While Analyse again runs for one track (analyseTrackAgain()): its
+    // file's name; "" otherwise.
+    Q_PROPERTY(QString reanalysingTrack READ reanalysingTrack NOTIFY busyChanged)
+    // What the last Analyse again came to: {playlist (what
+    // dropReanalysis() takes back the run by: the playlist, "" for the
+    // whole library, trackReanalysisKey() for one track), track (for one
+    // track its file's name, "" otherwise), analysed (tracks
     // staged with a new analysis), leftAlone (tracks left as they are),
     // leftAloneTracks ([{name, why}], the same tracks with the reason),
     // cueTracks (tracks with cues on the old grid that would move),
@@ -192,7 +201,11 @@ public:
     bool stagedPlaylistIsNew() const { return !m_staged.empty() && m_stagedPlaylistIsNew; }
     QVariantMap lastResult() const { return m_lastResult; }
     QString reanalysingPlaylist() const { return m_reanalysingPlaylist; }
-    bool reanalysingAllTracks() const { return m_reanalysisRunning && m_reanalysingPlaylist.isEmpty(); }
+    bool reanalysingAllTracks() const
+    {
+        return m_reanalysisRunning && m_reanalysingPlaylist.isEmpty() && m_reanalysingTrack.isEmpty();
+    }
+    QString reanalysingTrack() const;
     QVariantMap lastReanalysis() const { return m_lastReanalysis; }
     int cueFollowThresholdMs() const;
     bool saveWriting() const;
@@ -269,6 +282,16 @@ public:
     // playlists hold it. False, with errorMessage, for a request refused
     // at once.
     Q_INVOKABLE bool analyseAgain(const QString &rekordboxPath, const QString &enginePath, const QString &playlist);
+    // Analyse again for one track, from its row's menu: `filePath` is its
+    // audio file as the rows name it, and every row of that file in every
+    // library is the track. The same run, refusals, result and change as
+    // a playlist's; its changes are kept, for reanalysisCount() and
+    // dropReanalysis(), under trackReanalysisKey(filePath). False, with
+    // errorMessage, for a request refused at once (a row with no file).
+    Q_INVOKABLE bool analyseTrackAgain(const QString &rekordboxPath, const QString &enginePath, const QString &filePath);
+    // What one track's Analyse again is kept under, in place of a
+    // playlist: no playlist's name starts with a control character.
+    static QString trackReanalysisKey(const QString &filePath);
     // Takes back the new analyses staged from `playlist` ("" for the whole
     // library's).
     Q_INVOKABLE void dropReanalysis(const QString &playlist);
@@ -320,6 +343,10 @@ signals:
 
 private:
     bool attachSession(const QString &rekordboxPath, const QString &enginePath);
+    // Analyse again for `playlist`, or for the one track `filePath` when
+    // it is not empty.
+    bool startReanalysis(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                         const QString &filePath);
     // `replacesStaged`: the request is the staged batch's own offer, to
     // be prepared again as it is (importPossibleDuplicates()).
     // `joinsFirst`: joining the batch that waits, the request's files go
@@ -411,9 +438,11 @@ private:
     QVariantMap m_lastResult;
     // Analyse again: the request in hand, and the changes staged by it,
     // by id, with the playlist they were asked for from ("" for the whole
-    // library's).
+    // library's, trackReanalysisKey() for one track's).
     ReanalysisRequest m_reanalysing;
     QString m_reanalysingPlaylist;
+    // The one track's file while its own run is in hand; "" otherwise.
+    QString m_reanalysingTrack;
     bool m_reanalysisRunning = false;
     std::map<QString, QString> m_reanalysed;
     // The last run's changes, for the cue review, in playlist order.

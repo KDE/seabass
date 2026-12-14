@@ -302,17 +302,25 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     // The playlist's files in its order, each once: the first library
     // that lists the playlist gives the order, the others add what it
     // lacks at the end. With no playlist named (All tracks), every row of
-    // every library, each file once however many playlists hold it.
+    // every library, each file once however many playlists hold it. With
+    // one track named, that file's rows, wherever they are listed.
     const std::pair<const char *, const std::optional<std::vector<domain::Track>> *> byLibrary[] = {
         {"rekordbox", &read.catalogs.rekordbox}, {"onelibrary", &read.catalogs.oneLibrary}, {"engine", &read.catalogs.engine}};
     std::vector<std::string> order;
     std::map<std::string, PlaylistFile> files;
+    const std::string oneFile = request.filePath.empty() ? std::string() : application::normalizedPathKey(request.filePath);
     for (const auto &[library, catalog] : byLibrary) {
         if (!*catalog) {
             continue;
         }
         std::multimap<int, const domain::Track *> listed;
         for (const domain::Track &row : **catalog) {
+            if (!oneFile.empty()) {
+                if (!row.filePath.empty() && application::normalizedPathKey(row.filePath) == oneFile) {
+                    listed.emplace(0, &row);
+                }
+                continue;
+            }
             if (request.playlist.empty()) {
                 if (!row.filePath.empty()) {
                     listed.emplace(0, &row);
@@ -331,6 +339,10 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 order.push_back(key);
             }
         }
+    }
+    if (!oneFile.empty() && order.empty()) {
+        prepared.refusal = "This track is in no library on the stick, so there is nothing of it to analyse again.";
+        return prepared;
     }
     prepared.tracks = static_cast<int>(order.size());
     // OneLibrary's cue table, read once and only for a row whose .EXT is

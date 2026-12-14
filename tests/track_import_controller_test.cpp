@@ -69,6 +69,7 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
+#include "gui/edit/track_reanalysis_prepare.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -1311,6 +1312,67 @@ int main(int argc, char **argv)
             assert(session->pendingCount() == 0 && controller.reanalysisCount(QString()) == 0);
             std::cout << "case 15b (Analyse again for All tracks: every track of the library staged once, a track of "
                          "two playlists once, Take back drops them all) OK\n";
+
+            // 15b2. Analyse again for one track, from its row's menu: the
+            //     prepare takes that file's rows alone, whatever playlists
+            //     hold it; a file gone from the stick is left as it is with
+            //     the reason, one no library lists is refused, and the
+            //     controller refuses a row with no file at once. Staged, the
+            //     one change is kept under the track's own key, apart from
+            //     the playlists', and Take back drops it.
+            {
+                const auto oneTrack = [&](const fs::path &file) {
+                    ReanalysisRequest request;
+                    request.rekordboxPath = pioneer;
+                    request.enginePath = engine;
+                    request.playlist = "Again";
+                    request.filePath = pathToUtf8(file);
+                    request.analyser = [](const std::string &f, const application::CancellationToken &c,
+                                          std::string *whyNot) { return analyseForImport(f, c, {}, whyNot); };
+                    return prepareReanalysis(request, application::CancellationToken{});
+                };
+                const PreparedReanalysis plain = oneTrack(onStick / "p plain.wav");
+                std::cerr << "  one track: refusal '" << plain.refusal << "', tracks " << plain.tracks << ", changes "
+                          << plain.changes.size() << ", left " << plain.leftAlone.size() << std::endl;
+                assert(plain.refusal.empty() && plain.tracks == 1 && plain.changes.size() == 1 && plain.leftAlone.empty());
+                assert(application::normalizedPathKey(plain.changes.front()->audioFile())
+                       == application::normalizedPathKey(pathToUtf8(onStick / "p plain.wav")));
+                const PreparedReanalysis gone = oneTrack(onStick / "p gone.wav");
+                assert(gone.refusal.empty() && gone.tracks == 1 && gone.changes.empty() && gone.leftAlone.size() == 1);
+                assert(gone.leftAlone.front().why == "is not on the stick");
+                const PreparedReanalysis unlisted = oneTrack(onStick / "never listed.wav");
+                std::cerr << "  unlisted: " << unlisted.refusal << std::endl;
+                assert(!unlisted.refusal.empty() && unlisted.changes.empty() && unlisted.tracks == 0);
+
+                assert(!controller.analyseTrackAgain(pioneer, engine, QString()));
+                assert(!controller.busy() && !controller.errorMessage().isEmpty());
+                const QString plainFile = pathToQString(onStick / "p plain.wav");
+                const QString key = TrackImportController::trackReanalysisKey(plainFile);
+                int before = reanalysed.count();
+                assert(controller.analyseTrackAgain(pioneer, engine, plainFile));
+                assert(controller.busy() && controller.reanalysingTrack() == QLatin1String("p plain.wav")
+                       && controller.reanalysingPlaylist().isEmpty() && !controller.reanalysingAllTracks());
+                assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+                assert(controller.errorMessage().isEmpty() && reanalysed.count() > before);
+                assert(controller.reanalysingTrack().isEmpty());
+                const QVariantMap track = controller.lastReanalysis();
+                assert(track.value("analysed").toInt() == 1 && track.value("leftAlone").toInt() == 0);
+                assert(track.value("track").toString() == QLatin1String("p plain.wav"));
+                assert(track.value("playlist").toString() == key);
+                assert(session->pendingCount() == 1 && controller.reanalysisCount(key) == 1);
+                assert(controller.reanalysisCount(QStringLiteral("Again")) == 0 && controller.reanalysisCount(QString()) == 0);
+                controller.dropReanalysis(key);
+                assert(session->pendingCount() == 0 && controller.reanalysisCount(key) == 0);
+                // No library lists it: the prepare's refusal, said, nothing staged.
+                before = reanalysed.count();
+                assert(controller.analyseTrackAgain(pioneer, engine, pathToQString(onStick / "never listed.wav")));
+                assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+                assert(controller.errorMessage() == QString::fromStdString(unlisted.refusal));
+                assert(reanalysed.count() == before && session->pendingCount() == 0);
+                std::cout << "case 15b2 (Analyse again for one track: that file alone, one gone left as it is, one "
+                             "no library lists refused, a row with no file refused at once, kept under its own key "
+                             "and taken back) OK\n";
+            }
             // The playlist's own run again, for the save below.
             assert(analyseAgain() && session->pendingCount() == 3);
         }
