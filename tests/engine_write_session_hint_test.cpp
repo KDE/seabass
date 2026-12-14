@@ -146,7 +146,9 @@ void run(const fs::path &fixture, const std::string &name, int cues, bool scratc
     }
     assert(probe->afterCommitRan);
     assert(!probe->atAfterCommit.everything && !noted.everything);
-    if (!scratchExpected) {
+    if (scratchExpected) {
+        assert(notesDb(probe->atAfterCommit, stick.db) && "the scratch copy's commit noted m.db by after-commit");
+    } else {
         assert(!notesDb(probe->atAfterCommit, stick.db) && "m.db written in place is not noted before the save ends");
     }
     assert(notesDb(noted, stick.db) && "the save noted the stick's m.db as written, after its writers");

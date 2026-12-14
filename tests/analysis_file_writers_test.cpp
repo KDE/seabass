@@ -119,7 +119,7 @@ const std::map<std::string, Entry> &knownWriters()
          {Kind::NeverAnalysis, "an Engine Library copied for an anonymised copy"}},
         {"infrastructure/engine/libdjinterop_engine_cleanup_writer.cpp", {Kind::NeverAnalysis, "an Engine database"}},
         {"infrastructure/engine/libdjinterop_engine_library_creator.cpp",
-         {Kind::NeverAnalysis, "a new Engine Library's databases and covers"}},
+         {Kind::NotesItself, "a new Engine Library's databases and covers; the m.db copied onto a stick is noted"}},
         {"infrastructure/engine/libdjinterop_engine_reader.cpp", {Kind::NeverAnalysis, "a cover cached on the computer"}},
         {"infrastructure/local/analysis_backup.cpp",
          {Kind::NotesItself, "puts a kept analysis set back on a stick by rename, all or nothing (#149)"}},

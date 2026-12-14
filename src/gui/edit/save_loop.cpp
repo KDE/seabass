@@ -128,6 +128,15 @@ QString settleImportLevel(SaveContext &ctx)
     std::string error;
     if (infrastructure::engine::markRekordboxLibraryImported(ctx.enginePath().toStdString(), now.librarySequence,
                                                             &error)) {
+        // Written straight into the stick's m.db, after every hook and
+        // outside any change, so nothing else notes it for the row
+        // waveform cache. The data has landed: a note that fails only
+        // costs a stale strip, never the save.
+        try {
+            infrastructure::noteAnalysisFileWritten(
+                FormatWriteSession::databaseFileFor("engine", ctx.enginePath().toStdString()));
+        } catch (...) {
+        }
         ctx.log().record("engine import counter: put back to " + std::to_string(now.librarySequence)
                          + " to match export.pdb as it landed");
         return {};
