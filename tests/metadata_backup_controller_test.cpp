@@ -428,10 +428,21 @@ int main(int argc, char **argv)
         // A scan with the box off finds none to keep either, still offers
         // the box and knows its cost.
         controller.unstageAllForAdd();
+        const qint64 detailedBefore = controller.detailedWaveformBytes();
+        const qint64 analysisBefore = controller.analysisBytes();
+        QStringList phases;
+        const auto phaseWatch = QObject::connect(&controller, &MetadataBackupController::currentPhaseChanged,
+                                                 [&] { phases << controller.currentPhase(); });
         run.scan();
+        QObject::disconnect(phaseWatch);
         check(controller.detailedWaveformsOffered() && controller.analysesToKeep() == 0 && !controller.dirty()
                   && controller.detailedWaveformBytes() > 0,
               "6: a scan with the box off keeps nothing pending, the box and its cost stay");
+        check(controller.detailedWaveformBytes() == detailedBefore && controller.analysisBytes() == analysisBefore,
+              "6: the cost line shows the same figures with the box off ("
+                  + std::to_string(controller.detailedWaveformBytes()) + " of " + std::to_string(detailedBefore) + ")");
+        check(!phases.isEmpty() && !phases.contains(QStringLiteral("Comparing beat grids and waveforms")),
+              "6: a scan with the box off does not read and compare the analyses");
         // A backup of the ticked rows with the box off stores no analysis.
         const int recordsBefore = records();
         const auto plan = controller.stagedAddCount();
@@ -458,7 +469,8 @@ int main(int argc, char **argv)
               "6: unstaged by hand, off and on again keeps the analyses unstaged ("
                   + std::to_string(controller.pendingCount()) + " of " + std::to_string(pendingUnstaged) + ")");
         controller.stageAllForAdd();
-        check(controller.analysesToKeep() > 0, "6: staging again brings them back");
+        check(controller.analysesToKeep() == 2, "6: staging again brings them back ("
+                                                     + std::to_string(controller.analysesToKeep()) + ")");
 
         // 6b. A playlist picked: the Save count, the list and the backup are
         //     of its tracks only, a track counted once.

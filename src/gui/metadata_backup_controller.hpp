@@ -278,11 +278,13 @@ class MetadataBackupController : public QObject
     Q_PROPERTY(int analysesToKeep READ analysesToKeep NOTIFY selectionChanged)
     // The same for where their cue points were first (#192), staged with them.
     Q_PROPERTY(int cueOriginsToKeep READ cueOriginsToKeep NOTIFY selectionChanged)
-    // The switch for rekordbox's detailed waveforms (the .EXT and .2EX),
-    // a setting, on by default; read with its cost: what they take on the
-    // stick, and what beat grids and waveforms take in the backup now.
-    // Not offered where no stick is shown or the store is browsed; it stays
-    // offered with the analyses off, so that they can be turned on again.
+    // Whether the one box, "Also back up waveforms and beat grids", is
+    // offered, with its cost: what the detailed waveforms (the .EXT and
+    // .2EX) take on the stick, and what beat grids and waveforms take in the
+    // backup now. All or nothing, a setting, on by default. Not offered
+    // where no stick is shown, the store is browsed, the store's analysis
+    // tables are a newer build's, or the stick has nothing to back up; it
+    // stays offered with the box off, so that it can be turned on again.
     Q_PROPERTY(bool detailedWaveformsOffered READ detailedWaveformsOffered NOTIFY analysisChanged)
     Q_PROPERTY(bool beatGridsAndWaveforms READ beatGridsAndWaveforms WRITE setBeatGridsAndWaveforms NOTIFY beatGridsAndWaveformsChanged)
     Q_PROPERTY(qint64 detailedWaveformBytes READ detailedWaveformBytes NOTIFY analysisChanged)
@@ -553,7 +555,8 @@ private:
     std::vector<std::size_t> m_cueOriginsAt;
     bool m_analysesStaged = false;
     // The person unstaged the analyses (Unstage all); kept through the box
-    // turned off and on, cleared by staging again, a scan, a Save or a Clear.
+    // turned off and on. Cleared by Stage all, a scan, Clear or Discard, and
+    // a successful Save.
     bool m_analysesUnstagedByHand = false;
     bool m_backsUpAnalyses = false;
     // The settings, for the stick shown.

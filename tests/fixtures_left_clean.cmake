@@ -46,20 +46,20 @@ if(NOT strays STREQUAL "")
         "(git clean -fdx tests/fixtures):\n${strays}")
 endif()
 
-# --quiet exits 1 when something differs, 0 when nothing does.
+# Against HEAD, so a staged change counts too. --quiet exits 1 when something differs, 0 when nothing does.
 execute_process(
-    COMMAND "${GIT}" -c safe.directory=* -C "${SOURCE}" diff --quiet -- tests/fixtures
+    COMMAND "${GIT}" -c safe.directory=* -C "${SOURCE}" diff HEAD --quiet -- tests/fixtures
     ERROR_VARIABLE error
     RESULT_VARIABLE code)
 if(code EQUAL 1)
     execute_process(
-        COMMAND "${GIT}" -c safe.directory=* -C "${SOURCE}" diff --no-color --stat -- tests/fixtures
+        COMMAND "${GIT}" -c safe.directory=* -C "${SOURCE}" diff HEAD --no-color --stat -- tests/fixtures
         OUTPUT_VARIABLE changed)
     message(FATAL_ERROR
         "A committed file in tests/fixtures was changed. A test wrote a fixture in place, or through a "
         "hard link to it, instead of writing a copy; find which and make it work on a copy, then "
         "restore the files (git restore tests/fixtures):\n${changed}")
 elseif(NOT code EQUAL 0)
-    message(FATAL_ERROR "fixtures_left_clean.cmake: git diff --quiet tests/fixtures failed (${code}): ${error}")
+    message(FATAL_ERROR "fixtures_left_clean.cmake: git diff of tests/fixtures failed (${code}): ${error}")
 endif()
 message(STATUS "tests/fixtures holds only what git tracks, unchanged")

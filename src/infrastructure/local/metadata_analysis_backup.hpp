@@ -37,6 +37,12 @@ struct AnalysisBackupOptions
     // store, writes nothing. What a scan asks, so a Save is there to press
     // when only analyses changed.
     bool countOnly = false;
+    // With countOnly: only the bytes of the detailed waveforms on the stick
+    // (AnalysisBackupSummary::detailedBytesOnStick), plain file sizes. Reads
+    // no analysis file, Engine row or cue origins and compares nothing, so
+    // every other count of the summary stays 0. What a scan asks with the
+    // box off, which has no use for the rest.
+    bool sizesOnly = false;
     // Called after a rekordbox or OneLibrary set (with its analysis path)
     // or an Engine row (with its id) is read and before it is checked
     // again: a test changes it there, as a save running at that moment

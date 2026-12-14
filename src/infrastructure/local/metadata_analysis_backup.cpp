@@ -264,6 +264,39 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
         throw std::runtime_error(MetadataStore::NewerAnalysisTables);
     }
     const fs::path pioneer = stickRoot / "PIONEER";
+
+    std::set<std::string> setsCounted;
+    const auto countDetailed = [&](const std::string &analyzePath) {
+        if (analyzePath.empty() || !setsCounted.insert(application::normalizedPathKey(analyzePath)).second) {
+            return;
+        }
+        for (const char *extension : {"EXT", "2EX"}) {
+            try {
+                std::error_code sizeEc;
+                const auto size = fs::file_size(anlzSetFile(pioneer, analyzePath, extension), sizeEc);
+                summary.detailedBytesOnStick += sizeEc ? 0 : static_cast<std::uint64_t>(size);
+            } catch (const std::exception &) {
+                // A path that names no .DAT: counted as nothing here, named below.
+            }
+        }
+    };
+
+    if (options.countOnly && options.sizesOnly) {
+        for (const domain::Track &track : tracks) {
+            if (cancel.cancelled()) {
+                summary.cancelled = true;
+                break;
+            }
+            for (const domain::CatalogRowRef &row : track.catalogRows) {
+                countDetailed(row.analysisFile);
+            }
+            if (track.catalogRows.empty()) {
+                countDetailed(track.analysisFile);
+            }
+        }
+        return summary;
+    }
+
     const fs::path engineDir = engine::engineLibraryPath(stickRoot);
     std::unique_ptr<engine::EngineAnalysisRowAccess> engineRows;
     std::error_code ec;
@@ -301,22 +334,6 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
     if (!options.countOnly) {
         run.emplace(store);
     }
-
-    std::set<std::string> setsCounted;
-    const auto countDetailed = [&](const std::string &analyzePath) {
-        if (analyzePath.empty() || !setsCounted.insert(application::normalizedPathKey(analyzePath)).second) {
-            return;
-        }
-        for (const char *extension : {"EXT", "2EX"}) {
-            try {
-                std::error_code sizeEc;
-                const auto size = fs::file_size(anlzSetFile(pioneer, analyzePath, extension), sizeEc);
-                summary.detailedBytesOnStick += sizeEc ? 0 : static_cast<std::uint64_t>(size);
-            } catch (const std::exception &) {
-                // A path that names no .DAT: counted as nothing here, named below.
-            }
-        }
-    };
 
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         if (cancel.cancelled()) {

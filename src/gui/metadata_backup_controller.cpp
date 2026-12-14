@@ -184,20 +184,27 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
         // again, Copy Beat Grids or a player, with nothing else changed,
         // is still something a Save keeps. Reads the stick's analysis
         // files and Engine's rows; writes nothing.
-        // Counted with the box off too, for the cost line and to know the
-        // box is offered; what it finds to keep is then dropped.
+        // With the box off only what the cost line and the offered box need
+        // is read: the file sizes of the detailed waveforms, and whether the
+        // store is a newer build. Nothing of the stick's analysis is read or
+        // compared, and the phase for it is not shown. Turning the box on
+        // counts what there is to keep itself (setBeatGridsAndWaveforms).
         {
             const bool analysesOn = analysisOptions.analyses;
             analysisOptions.analyses = true;
-            progress.start("Comparing beat grids and waveforms", 0);
+            analysisOptions.countOnly = true;
+            analysisOptions.sizesOnly = !analysesOn;
+            if (analysesOn) {
+                progress.start("Comparing beat grids and waveforms", 0);
+            }
             MetadataSource source;
             source.stickRoot = pathFromQString(libraryPath).parent_path();
             source.wholeStick = stickTracks;
-            analysisOptions.countOnly = true;
             application::NullProgressReporter quiet;
             const auto count = infrastructure::local::backUpAnalyses(
-                store, stickTracks, store.rowIdsFor(stickTracks, source), source.stickRoot, analysisOptions, quiet,
-                cancel);
+                store, stickTracks,
+                analysesOn ? store.rowIdsFor(stickTracks, source) : std::vector<std::int64_t>{}, source.stickRoot,
+                analysisOptions, quiet, cancel);
             if (analysesOn) {
                 result.analysesToKeep = count.tracksToKeep;
                 result.cueOriginsToKeep = count.cueOriginsKept;
@@ -207,7 +214,9 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
             result.backsUpAnalyses = !store.analysisTablesFromNewerBuild();
             result.detailedWaveformBytes = static_cast<qint64>(count.detailedBytesOnStick);
             result.analysisBytes = static_cast<qint64>(store.analysisBytesOnDisk());
-            progress.finish();
+            if (analysesOn) {
+                progress.finish();
+            }
             if (count.cancelled) {
                 result.cancelled = true;
                 return result;
