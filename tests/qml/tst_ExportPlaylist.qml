@@ -259,4 +259,29 @@ TestCase {
         tryCompare(add, "highlighted", true);
         compare(findChild(page, "existingUndoButton").visible, true);
     }
+
+    // A playlist whose name holds a "/" that the other stick would take
+    // for a folder: only a new name is offered, and that name cannot hold
+    // a "/" either.
+    function test_aNameWithASlashAsksForANewName() {
+        const made = makeExportPage();
+        const page = made.page;
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistName: "Peak/Late", targetPlaylist: "", playlistExists: false, nameNeeded: true});
+        tryCompare(findChild(page, "existingSection"), "visible", true);
+        compare(findChild(page, "existingTitle").text,
+                "The playlist’s name holds a “/”, which OTHERSTICK would take for a folder. Give it a new name there.");
+        compare(findChild(page, "addMissingButton").visible, false);
+        const field = findChild(page, "newNameField");
+        compare(field.text, "Peak Late (TESTSTICK)");
+        const button = findChild(page, "newNameButton");
+        compare(button.enabled, true);
+        field.text = "Peak/Late";
+        compare(button.enabled, false);
+        field.text = "Peak Late";
+        compare(button.enabled, true);
+        mouseClick(button);
+        compare(JSON.stringify(made.controller.calls[made.controller.calls.length - 1]),
+                JSON.stringify(["existing", "rename", "Peak Late"]));
+    }
 }

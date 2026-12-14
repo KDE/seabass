@@ -10,11 +10,13 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/track_import_staging.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 
@@ -150,6 +152,9 @@ struct PreparedPlaylistExport
     std::string targetPlaylist;
     // B has a playlist by that name: a question, unless answered.
     bool playlistExists = false;
+    // A's playlist's own title holds a "/", which B's libraries would
+    // take for a folder: a question only a new name answers.
+    bool nameNeeded = false;
     // Questions still open, in words; staging waits until there are none.
     int openQuestions = 0;
     // The changes of the one save on B, made only when every question is
@@ -193,6 +198,41 @@ std::string underRoot(const std::string &root, const std::string &place);
 // warning says when only the order differs.
 std::string libraryDisagreement(const std::vector<std::pair<std::string, std::vector<std::string>>> &filesBy,
                                 const std::string &followed);
+
+// The playlist Browse lists as `playlist`, looked for by that whole name
+// (never cut at a "/") in each library's nodes, by library.
+struct FoundPlaylist
+{
+    // Why it cannot be told which playlist is meant. Empty otherwise.
+    std::string refusal;
+    // Its titles, from the first library listing it; empty where none
+    // does.
+    std::vector<std::string> titles;
+    // The libraries whose playlist of that name has those titles.
+    std::set<std::string> holding;
+    // The ones whose playlist of that name has other titles (a "/" inside
+    // one of them): another playlist, left out of the export.
+    std::vector<std::string> otherTitles;
+};
+// Two nodes of the name in one library cannot be told apart, and are
+// refused; a folder of export.pdb or OneLibrary holds no tracks, so it is
+// not one of them. An Engine folder (a playlist with children) may hold
+// tracks, so it counts.
+FoundPlaylist findPlaylist(const std::vector<std::pair<std::string, std::vector<PlaylistPathsRead::Node>>> &nodesBy,
+                           const std::string &playlist);
+
+// A library's entries of the playlist, (position, file), in its order:
+// by position, and entries of one position by their file (not the order
+// the catalog happened to list them in), so two libraries holding the
+// same entries read in the same order.
+void sortEntries(std::vector<std::pair<int, std::string>> &entries);
+
+// The titles A's playlist may take on B, in the order they are tried:
+// its own titles, then its own title alone at the top level, each only
+// where no title holds a "/" (B's libraries take a playlist by its path
+// joined at "/", so such a title would come out as a folder). None: it
+// needs a new name.
+std::vector<std::vector<std::string>> targetTitleChoices(const std::vector<std::string> &titles);
 
 // Whether a missing track is copied without the import asking again
 // about B's songs alike: when A's libraries knew its length (the

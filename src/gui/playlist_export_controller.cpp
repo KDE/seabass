@@ -7,6 +7,7 @@
 #include <QDate>
 #include <QFile>
 
+#include <algorithm>
 #include <utility>
 
 #include "gui/async_request.hpp"
@@ -230,12 +231,21 @@ bool PlaylistExportController::attachSession()
     return true;
 }
 
+bool PlaylistExportController::othersPending() const
+{
+    if (!m_session) {
+        return false;
+    }
+    const QStringList ids = m_session->pendingIds();
+    return std::any_of(ids.begin(), ids.end(), [this](const QString &id) { return !m_staged.contains(id); });
+}
+
 bool PlaylistExportController::start()
 {
     if (!attachSession()) {
         return false;
     }
-    if (m_session->pendingCount() > static_cast<int>(m_staged.size())) {
+    if (othersPending()) {
         setErrorMessage(tr("The other stick has edits waiting to be saved. Save or discard them first: the export "
                            "is checked against the stick as it is."));
         return false;
@@ -263,7 +273,7 @@ void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
     // start()'s guard again, as the run lands: an edit of the other stick
     // staged while it ran (start() refused a newer run for it, and this
     // one was not stopped) must not be saved together with the export.
-    if (prepared.staged && m_session && m_session->pendingCount() > static_cast<int>(m_staged.size())) {
+    if (prepared.staged && othersPending()) {
         prepared.staged = false;
         setErrorMessage(tr("The other stick has edits waiting to be saved. Save or discard them first: the export "
                            "is checked against the stick as it is."));
@@ -307,6 +317,7 @@ void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
         prepared.playlistTitles.empty() ? QString() : QString::fromStdString(prepared.playlistTitles.back());
     overview[QStringLiteral("targetPlaylist")] = QString::fromStdString(prepared.targetPlaylist);
     overview[QStringLiteral("playlistExists")] = prepared.playlistExists;
+    overview[QStringLiteral("nameNeeded")] = prepared.nameNeeded;
     overview[QStringLiteral("existingChoice")] = existingName(m_request.choices.existing);
     overview[QStringLiteral("newName")] = QString::fromStdString(m_request.choices.newName);
     overview[QStringLiteral("toCopy")] = prepared.toCopy;

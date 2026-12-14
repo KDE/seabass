@@ -59,6 +59,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "engine_change_fixture.hpp"
+#include "nothing_else_running.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -347,6 +348,7 @@ void zeroPadAnalysisPaths(const fs::path &pioneer, const std::set<std::string> &
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 2) {
         std::cerr << "usage: playlist_export_test <tests/fixtures/anonymized_library>\n";
         return 2;

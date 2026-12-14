@@ -478,7 +478,7 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
                 if (!node.isFolder) {
                     read.paths.push_back(spelled);
                 }
-                read.nodes.push_back({spelled, titles});
+                read.nodes.push_back({spelled, titles, node.isFolder});
             }
         };
         if (catalog == "rekordbox") {
@@ -492,7 +492,7 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
                 if (!info.folder) {
                     read.paths.push_back(info.path);
                 }
-                read.nodes.push_back({info.path, info.titles});
+                read.nodes.push_back({info.path, info.titles, info.folder});
             }
         }
     } catch (const std::exception &e) {

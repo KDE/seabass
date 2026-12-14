@@ -112,6 +112,10 @@ struct PlaylistPathsRead
     {
         std::string path;
         std::vector<std::string> titles;
+        // A folder as its library counts one: in export.pdb and OneLibrary
+        // it holds no tracks, in Engine it is a playlist with children,
+        // which may.
+        bool folder = false;
     };
     std::vector<Node> nodes;
     std::string error;

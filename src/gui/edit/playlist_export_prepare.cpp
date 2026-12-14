@@ -45,6 +45,13 @@ namespace playlist_export_rules
 namespace
 {
 
+// Whether one title of a playlist holds the "/" that B's libraries join
+// a spelled path with. It is a title looked into, not a path cut.
+bool holdsSeparator(const std::string &title)
+{
+    return title.find('/') != std::string::npos;  // path-ok: one title checked for the separator, never cut
+}
+
 bool isDriveLetter(char c)
 {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
@@ -124,6 +131,63 @@ std::string libraryDisagreement(const std::vector<std::pair<std::string, std::ve
     return (sameEntries ? "This stick's libraries hold the playlist's tracks in another order ("
                         : "This stick's libraries hold other tracks in the playlist (")
            + counts + "). The export follows " + domain::catalogDisplayName(followed) + ".";
+}
+
+FoundPlaylist findPlaylist(const std::vector<std::pair<std::string, std::vector<PlaylistPathsRead::Node>>> &nodesBy,
+                           const std::string &playlist)
+{
+    FoundPlaylist found;
+    for (const auto &[format, nodes] : nodesBy) {
+        std::vector<const std::vector<std::string> *> named;
+        for (const PlaylistPathsRead::Node &node : nodes) {
+            if (node.path == playlist && !(node.folder && format != "engine")) {
+                named.push_back(&node.titles);
+            }
+        }
+        if (named.size() > 1) {
+            found.refusal = "This stick has two playlists listed as \"" + playlist + "\" in "
+                            + domain::catalogDisplayName(format)
+                            + ", and which one to export cannot be told. Rename one of them first.";
+            return found;
+        }
+        if (named.empty()) {
+            continue;
+        }
+        if (found.titles.empty()) {
+            found.titles = *named.front();
+        }
+        if (*named.front() == found.titles) {
+            found.holding.insert(format);
+        } else {
+            found.otherTitles.push_back(format);
+        }
+    }
+    return found;
+}
+
+void sortEntries(std::vector<std::pair<int, std::string>> &entries)
+{
+    std::sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) {
+        if (a.first != b.first) {
+            return a.first < b.first;
+        }
+        return application::normalizedPathKey(a.second) < application::normalizedPathKey(b.second);
+    });
+}
+
+std::vector<std::vector<std::string>> targetTitleChoices(const std::vector<std::string> &titles)
+{
+    std::vector<std::vector<std::string>> choices;
+    if (titles.empty()) {
+        return choices;
+    }
+    if (std::none_of(titles.begin(), titles.end(), holdsSeparator)) {
+        choices.push_back(titles);
+    }
+    if ((titles.size() > 1 || choices.empty()) && !holdsSeparator(titles.back())) {
+        choices.push_back({titles.back()});
+    }
+    return choices;
 }
 
 bool importAnyway(double knownSeconds, const std::string *unsureChoice)
@@ -206,13 +270,6 @@ bool sameBytes(const std::string &a, const std::string &b, const application::Ca
 std::string libraryPathOf(const QString &rekordbox, const QString &engine)
 {
     return rekordbox.isEmpty() ? engine.toStdString() : rekordbox.toStdString();
-}
-
-// Whether one title of a playlist holds the "/" that B's libraries join
-// a spelled path with. It is a title looked into, not a path cut.
-bool holdsSeparator(const std::string &title)
-{
-    return title.find('/') != std::string::npos;  // path-ok: one title checked for the separator, never cut
 }
 
 // A playlist's titles spelled as one path, the form B's libraries take
@@ -436,51 +493,34 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
 
     // The playlist on A: the node Browse lists under request.playlist,
     // found in each library by that whole name (never cut at a "/"), and
-    // from here on known by its titles (#324). A library with two nodes of
-    // that name cannot say which one is meant; one whose node has other
-    // titles (a "/" inside a title) holds another playlist.
-    std::set<std::string> holding;
+    // from here on known by its titles (#324). A library with two
+    // playlists of that name cannot say which one is meant; one whose
+    // playlist has other titles (a "/" inside a title) holds another one.
+    std::vector<std::pair<std::string, std::vector<PlaylistPathsRead::Node>>> nodesBy;
     for (const std::string &format : source.catalogs.present()) {
-        const PlaylistPathsRead read = playlistPathsIn(format, catalogPathForFormat(sourceLibrary, format));
+        PlaylistPathsRead read = playlistPathsIn(format, catalogPathForFormat(sourceLibrary, format));
         if (!read.error.empty()) {
             prepared.refusal = "This stick's playlists could not be read in " + domain::catalogDisplayName(format)
                                + " (" + read.error + "), so its playlist cannot be exported with any confidence.";
             return prepared;
         }
-        std::vector<const std::vector<std::string> *> named;
-        for (const PlaylistPathsRead::Node &node : read.nodes) {
-            if (node.path == request.playlist) {
-                named.push_back(&node.titles);
-            }
-        }
-        if (named.size() > 1) {
-            prepared.refusal = "This stick has two playlists listed as \"" + request.playlist + "\" in "
-                               + domain::catalogDisplayName(format)
-                               + ", and which one to export cannot be told. Rename one of them first.";
-            return prepared;
-        }
-        if (named.empty()) {
-            continue;
-        }
-        if (prepared.playlistTitles.empty()) {
-            prepared.playlistTitles = *named.front();
-        }
-        if (*named.front() == prepared.playlistTitles) {
-            holding.insert(format);
-        }
+        nodesBy.emplace_back(format, std::move(read.nodes));
     }
-    if (prepared.playlistTitles.empty()) {
+    const playlist_export_rules::FoundPlaylist found = playlist_export_rules::findPlaylist(nodesBy, request.playlist);
+    if (!found.refusal.empty()) {
+        prepared.refusal = found.refusal;
+        return prepared;
+    }
+    if (found.titles.empty()) {
         prepared.refusal = "The playlist \"" + request.playlist + "\" holds no track on this stick.";
         return prepared;
     }
-    // B's libraries take a playlist by its spelled path, joined at "/":
-    // a title holding one would come out as a folder there.
-    for (const std::string &title : prepared.playlistTitles) {
-        if (holdsSeparator(title)) {
-            prepared.refusal = "The name \"" + title + "\" holds a \"/\", which the other stick's libraries would "
-                               "take for a folder. Rename it on this stick first.";
-            return prepared;
-        }
+    prepared.playlistTitles = found.titles;
+    const std::set<std::string> &holding = found.holding;
+    for (const std::string &format : found.otherTitles) {
+        prepared.warnings.push_back(domain::catalogDisplayName(format) + " lists another playlist as \""
+                                    + request.playlist
+                                    + "\", its names cut elsewhere by a \"/\" inside one. The export leaves it out.");
     }
 
     // The playlist on A in its order: from the first library that has it.
@@ -491,7 +531,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         {"rekordbox", &source.catalogs.rekordbox}, {"onelibrary", &source.catalogs.oneLibrary}, {"engine", &source.catalogs.engine}};
     std::vector<std::pair<std::string, std::vector<std::pair<int, std::string>>>> entriesBy;
     for (const auto &[format, catalog] : sourceLibraries) {
-        if (!*catalog) {
+        if (!*catalog
+            || std::find(found.otherTitles.begin(), found.otherTitles.end(), format) != found.otherTitles.end()) {
             continue;
         }
         std::vector<std::pair<int, std::string>> entries;
@@ -504,8 +545,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 }
             }
         }
-        std::stable_sort(entries.begin(), entries.end(),
-                         [](const auto &a, const auto &b) { return a.first < b.first; });
+        playlist_export_rules::sortEntries(entries);
         entriesBy.emplace_back(format, std::move(entries));
     }
     std::vector<std::pair<int, std::string>> ordered;
@@ -569,12 +609,17 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         (format == "engine" ? targetEngine : targetPioneer) = path;
     }
     // A's titles where B has a playlist there, else A's playlist's own
-    // title at the top level.
-    prepared.targetTitles = prepared.playlistTitles;
-    PlaylistWhereabouts where = playlistWhereabouts(targetPioneer, targetEngine, spelled(prepared.targetTitles));
-    if (where.having.isEmpty() && where.unreadable.isEmpty() && prepared.playlistTitles.size() > 1) {
-        prepared.targetTitles = {prepared.playlistTitles.back()};
-        where = playlistWhereabouts(targetPioneer, targetEngine, spelled(prepared.targetTitles));
+    // title at the top level; a title holding a "/" asks for a new name.
+    const std::vector<std::vector<std::string>> titleChoices =
+        playlist_export_rules::targetTitleChoices(prepared.playlistTitles);
+    prepared.nameNeeded = titleChoices.empty();
+    PlaylistWhereabouts where;
+    for (const std::vector<std::string> &titles : titleChoices) {
+        prepared.targetTitles = titles;
+        where = playlistWhereabouts(targetPioneer, targetEngine, spelled(titles));
+        if (!where.having.isEmpty() || !where.unreadable.isEmpty()) {
+            break;
+        }
     }
     prepared.targetPlaylist = spelled(prepared.targetTitles);
     if (!where.unreadable.isEmpty()) {
@@ -585,7 +630,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     prepared.playlistExists = !where.having.isEmpty();
     std::optional<ImportPlaylist> playlist;
     bool playlistAnswered = true;
-    if (!prepared.playlistExists) {
+    if (!prepared.playlistExists && !prepared.nameNeeded) {
         playlist = ImportPlaylist{prepared.targetPlaylist, true, std::nullopt, false};
     } else {
         switch (request.choices.existing) {
@@ -593,6 +638,11 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             playlistAnswered = false;
             break;
         case PlaylistExportChoices::Existing::AddMissing: {
+            // Nothing on B to add to: only a new name answers.
+            if (prepared.nameNeeded) {
+                playlistAnswered = false;
+                break;
+            }
             ImportPlaylist into{prepared.targetPlaylist, false, std::nullopt, false};
             if (where.having.size() < where.onStick.size()) {
                 if (prepared.targetTitles.size() > 1) {
@@ -610,7 +660,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         case PlaylistExportChoices::Existing::NewName: {
             const std::string &name = request.choices.newName;
             // One title, at the top level.
-            if (name.empty() || holdsSeparator(name)) {
+            if (name.empty() || playlist_export_rules::holdsSeparator(name)) {
                 playlistAnswered = false;
                 break;
             }

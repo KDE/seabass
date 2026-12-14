@@ -46,6 +46,7 @@ class PlaylistExportController : public QObject
     // What the last preparing came to: {ready (false until the first
     // one is done), refusal, warnings (a list of words), playlist (A's, as Browse lists it),
     // playlistName (its own title, the last of its titles), targetPlaylist, playlistExists,
+    // nameNeeded (its own title holds a "/": only a new name answers),
     // existingChoice ("ask", "add", "rename"), newName, toCopy, onTarget,
     // unsure, differing, leftOut, bytesToCopy, freeBytes, fits,
     // openQuestions, staged, note, rows: [{sourceFile, title, artist,
@@ -105,6 +106,8 @@ signals:
 
 private:
     bool attachSession();
+    // Whether B's session holds a change that is not the export's own.
+    bool othersPending() const;
     bool start();
     void onPrepared(PreparedPlaylistExport prepared);
     void setErrorMessage(const QString &message);

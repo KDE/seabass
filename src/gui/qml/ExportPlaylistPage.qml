@@ -262,7 +262,9 @@ Page {
             Label {
                 objectName: "exportState"
                 Layout.fillWidth: true
-                visible: root.ready && (root.overview.refusal ?? "").length === 0
+                // An error above says why nothing is staged; "Nothing to
+                // export." under it would only contradict it.
+                visible: root.ready && (root.overview.refusal ?? "").length === 0 && text.length > 0
                 wrapMode: Text.WordWrap
                 textFormat: Text.PlainText
                 color: root.overview.staged === true ? Theme.good : Theme.textMuted
@@ -277,26 +279,36 @@ Page {
                     if (root.overview.staged === true) {
                         return "Ready: Export Playlist saves it to " + root.targetLabel + ", with a backup first.";
                     }
-                    return (root.overview.note ?? "").length > 0 ? root.overview.note : "Nothing to export.";
+                    if ((root.overview.note ?? "").length > 0) {
+                        return root.overview.note;
+                    }
+                    return (root.exporter?.errorMessage ?? "").length > 0 ? "" : "Nothing to export.";
                 }
             }
 
-            // A playlist of that name on B.
+            // A playlist of that name on B, or a name B cannot take.
             ColumnLayout {
+                id: existingSection
                 objectName: "existingSection"
                 Layout.fillWidth: true
-                visible: root.ready && root.overview.playlistExists === true
+                readonly property bool nameNeeded: root.overview.nameNeeded === true
+                visible: root.ready && (root.overview.playlistExists === true || nameNeeded)
                 spacing: Theme.tightSpacing
                 Subtitle {
+                    objectName: "existingTitle"
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: root.targetLabel + " has a playlist “" + (root.overview.targetPlaylist ?? "") + "”"
+                    text: existingSection.nameNeeded
+                        ? "The playlist’s name holds a “/”, which " + root.targetLabel
+                          + " would take for a folder. Give it a new name there."
+                        : root.targetLabel + " has a playlist “" + (root.overview.targetPlaylist ?? "") + "”"
                 }
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.tightSpacing
                     Button {
                         objectName: "addMissingButton"
+                        visible: !existingSection.nameNeeded
                         text: "Add the Missing Tracks to It"
                         highlighted: root.overview.existingChoice === "add"
                         enabled: root.idle
@@ -306,7 +318,8 @@ Page {
                         objectName: "newNameButton"
                         text: "Make a New Playlist"
                         highlighted: root.overview.existingChoice === "rename"
-                        enabled: root.idle && newNameField.text.trim().length > 0
+                        // One title at the top level: a "/" would make a folder.
+                        enabled: root.idle && newNameField.text.trim().length > 0 && !newNameField.text.includes("/")
                         onClicked: root.exporter.setExistingPlaylist("rename", newNameField.text)
                     }
                     TextField {
@@ -315,7 +328,7 @@ Page {
                         Layout.preferredWidth: 260
                         placeholderText: "New playlist name"
                         text: (root.overview.newName ?? "").length > 0 ? root.overview.newName
-                            : (root.overview.playlistName ?? "") + " (" + root.sourceLabel + ")"
+                            : ((root.overview.playlistName ?? "") + " (" + root.sourceLabel + ")").replace(/\//g, " ")
                     }
                     ToolButton {
                         objectName: "existingUndoButton"

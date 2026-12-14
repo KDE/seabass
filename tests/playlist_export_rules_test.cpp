@@ -7,14 +7,20 @@
 // "E:/" too, its letter in either case), the warning when the source
 // stick's libraries hold other tracks in the playlist, when a missing
 // track is copied without asking again, and the question a song alike
-// on the other stick turns a copy into.
+// on the other stick turns a copy into, the playlist found by its whole
+// name in each library (two of one name refused, a folder not one of
+// them, a library whose playlist has other titles left aside), the
+// titles it may take on the other stick, and the order of entries with
+// one position.
 
 #include <cstdlib>
 #include <iostream>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "gui/edit/playlist_export_prepare.hpp"
+#include "nothing_else_running.hpp"
 
 using namespace seabass::gui;
 using namespace seabass::gui::playlist_export_rules;
@@ -174,14 +180,110 @@ void alikeWithoutAFile()
     std::cout << "a song alike on B without its file: asked, not dropped OK\n";
 }
 
+using Nodes = std::vector<PlaylistPathsRead::Node>;
+
+PlaylistPathsRead::Node node(const std::vector<std::string> &titles, bool folder = false)
+{
+    std::string path;
+    for (const std::string &title : titles) {
+        path += (path.empty() ? "" : "/") + title;
+    }
+    return {path, titles, folder};
+}
+
+void twinsRefused()
+{
+    // Two playlists spelled "A/B" in one library: a folder A holding B,
+    // and one at the top level whose title holds the "/".
+    const FoundPlaylist twins = findPlaylist({{"rekordbox", {node({"A"}, true), node({"A", "B"}), node({"A/B"})}}}, "A/B");
+    require(twins.refusal.find("two playlists listed as \"A/B\" in rekordbox") != std::string::npos,
+            "two playlists of one name in a library: refused: " + twins.refusal);
+    const FoundPlaylist engine = findPlaylist({{"engine", {node({"A"}, true), node({"A", "B"}), node({"A/B"})}}}, "A/B");
+    require(!engine.refusal.empty(), "two in Engine: refused too");
+
+    const FoundPlaylist one = findPlaylist({{"rekordbox", {node({"A"}, true), node({"A", "B"})}}}, "A/B");
+    require(one.refusal.empty() && one.titles == std::vector<std::string>{"A", "B"} && one.holding.count("rekordbox"),
+            "one playlist of the name: found by its titles");
+    std::cout << "two playlists of one name: refused OK\n";
+}
+
+void aFolderIsNoTwin()
+{
+    // export.pdb and OneLibrary: a folder holds no tracks, so a folder and
+    // a playlist of one name leave no doubt which is meant.
+    for (const char *format : {"rekordbox", "onelibrary"}) {
+        const FoundPlaylist found =
+            findPlaylist({{format, {node({"A/B"}, true), node({"A", "B"}), node({"A"}, true)}}}, "A/B");
+        require(found.refusal.empty(), std::string("a folder of the name is no twin in ") + format + ": " + found.refusal);
+        require(found.titles == std::vector<std::string>{"A", "B"}, "the playlist's titles, not the folder's");
+    }
+    const FoundPlaylist only = findPlaylist({{"rekordbox", {node({"Crates"}, true)}}}, "Crates");
+    require(only.refusal.empty() && only.titles.empty(), "a folder alone is no playlist to export");
+
+    // Engine: a playlist with children is a folder there and may hold
+    // tracks, so it still counts.
+    const FoundPlaylist engine = findPlaylist({{"engine", {node({"A/B"}, true), node({"A", "B"})}}}, "A/B");
+    require(!engine.refusal.empty(), "an Engine folder of the name may hold tracks: still two");
+    std::cout << "a folder of the name is no twin where it holds no tracks OK\n";
+}
+
+void otherTitlesLeftAside()
+{
+    // Engine's "A/B" is one title at the top level; rekordbox's is a
+    // folder A holding B: another playlist, so Engine holds none of it.
+    const FoundPlaylist found = findPlaylist(
+        {{"rekordbox", {node({"A"}, true), node({"A", "B"})}}, {"engine", {node({"A/B"})}}}, "A/B");
+    require(found.refusal.empty() && found.titles == std::vector<std::string>{"A", "B"},
+            "the titles of the first library listing it");
+    require(found.holding == std::set<std::string>{"rekordbox"}, "only rekordbox holds the playlist");
+    require(found.otherTitles == std::vector<std::string>{"engine"}, "Engine's other playlist is named, not held");
+
+    const FoundPlaylist same = findPlaylist(
+        {{"rekordbox", {node({"A"}, true), node({"A", "B"})}}, {"onelibrary", {node({"A"}, true), node({"A", "B"})}}},
+        "A/B");
+    require(same.holding.size() == 2 && same.otherTitles.empty(), "the same titles: both hold it");
+    std::cout << "a library whose playlist of the name has other titles: left aside OK\n";
+}
+
+void titlesOnTheOtherStick()
+{
+    using Titles = std::vector<std::vector<std::string>>;
+    require(targetTitleChoices({"Peak"}) == Titles{{"Peak"}}, "a title alone: as it is");
+    require(targetTitleChoices({"Sets", "Peak"}) == Titles{{"Sets", "Peak"}, {"Peak"}},
+            "in a folder: there, else at the top level");
+    require(targetTitleChoices({"A/B"}).empty(), "its own title holds a \"/\": a new name is needed");
+    require(targetTitleChoices({"Sets", "A/B"}).empty(), "its own title in a folder holds one: a new name too");
+    require(targetTitleChoices({"Old/New", "Peak"}) == Titles{{"Peak"}},
+            "a folder's title holds one: its own title at the top level");
+    require(targetTitleChoices({}).empty(), "no titles: nothing");
+    std::cout << "the titles a playlist may take on the other stick OK\n";
+}
+
+void entriesOfOnePosition()
+{
+    std::vector<std::pair<int, std::string>> one{{2, "/s/Contents/c.mp3"}, {1, "/s/Contents/b.mp3"}, {1, "/s/Contents/a.mp3"}};
+    std::vector<std::pair<int, std::string>> other{{1, "/s/Contents/a.mp3"}, {2, "/s/Contents/c.mp3"}, {1, "/s/Contents/b.mp3"}};
+    sortEntries(one);
+    sortEntries(other);
+    require(one == other, "the same entries listed in another catalog order: the same order");
+    require(one.front().second == "/s/Contents/a.mp3" && one.back().first == 2, "by position, then by file");
+    std::cout << "entries of one position: in the order of their files OK\n";
+}
+
 }  // namespace
 
 int main()
 {
+    seabass::tests::assumeNothingElseRunning();
     places();
     disagreement();
     copyWithoutAsking();
     alikeBecomesAQuestion();
     alikeWithoutAFile();
+    twinsRefused();
+    aFolderIsNoTwin();
+    otherTitlesLeftAside();
+    titlesOnTheOtherStick();
+    entriesOfOnePosition();
     return 0;
 }
