@@ -305,18 +305,63 @@ public:
     // invalidation for Engine.
     void invalidateWithOneLibraryMirror(const std::string &format, const std::string &path);
 
+    // What the cache held for a catalog at one moment, for a later
+    // refreshPlaylists() to tell whether its entry is still the one it was
+    // then and still matched the catalog file then. `held` is false when
+    // the entry did not match the file (or there was none, or a pass or a
+    // refresh was running for it).
+    struct HeldStamp
+    {
+        bool held = false;
+        std::chrono::system_clock::time_point mtime;
+        std::uint64_t generation = 0;
+        std::uint64_t revision = 0;
+        int readSettings = 0;
+    };
+    // Taken by a save just before it writes anything: the catalog file's
+    // time now, and the entry's.
+    HeldStamp heldStamp(const std::string &format, const std::string &path);
+
     // After a save whose every change to this catalog was a playlist edit:
     // re-reads only the playlist memberships and puts them on the tracks
     // the entry already holds, keeping their rows, cues and analysis
-    // state, and dates the entry by the catalog file as it is now. A
-    // playlist edit changes no track row, so the full re-read (most of a
-    // second on a stick) would read the same rows back. Falls back to
-    // invalidate() and returns false when there is nothing to refresh (no
-    // entry, a pass in flight), when the memberships cannot be read, or
-    // when an invalidation lands while they are read. No mirror: a
-    // playlist edit in one of rekordbox and OneLibrary does not touch the
-    // other.
-    bool refreshPlaylists(const std::string &format, const std::string &path);
+    // state, and dates the entry by the catalog file as it is after the
+    // save. A playlist edit changes no track row, so the full re-read
+    // (most of a second on a stick) would read the same rows back.
+    //
+    // Only for an entry that `before` (heldStamp() taken before the save
+    // wrote) found matching the catalog file and that nothing has touched
+    // since: an entry already stale before the save (someone else wrote
+    // the stick, a coarse timestamp hid it) re-dated to the new file would
+    // be served as fresh for good. Anything else is invalidate()d.
+    //
+    // The memberships are read on a thread of the cache's own, not the
+    // caller's (the GUI thread, after a save): this returns at once. While
+    // the read runs, a tracksFor() for the catalog waits for it, as for a
+    // pass, so nobody gets the tracks with the old playlists; a pass is
+    // not started meanwhile. The result goes in under the cache lock, in
+    // one step, and only if nothing invalidated the catalog while it was
+    // read: a newer save or an invalidation wins and the result is
+    // dropped. A read that fails invalidates. The read holds a prefetch
+    // ticket (application::PrefetchRegistry), so a save that starts
+    // meanwhile waits for it to let go of the files.
+    //
+    // Returns whether the refresh was started; when not, the catalog was
+    // invalidated instead and `whyNot`, when given, says why. No mirror:
+    // a playlist edit in one of rekordbox and OneLibrary does not touch
+    // the other.
+    bool refreshPlaylists(const std::string &format, const std::string &path, const HeldStamp &before,
+                          std::string *whyNot = nullptr);
+    // Blocks until no refresh is running. For tests; never needed for
+    // correctness, since tracksFor() waits for a refresh by itself.
+    void waitUntilRefreshesIdle();
+    // Test seam: the memberships read in place of the real readers', by
+    // the reader's track id as Track::sourceId spells it.
+    using Memberships = std::unordered_map<std::string, std::vector<domain::PlaylistMembership>>;
+    using MembershipsFn = std::function<Memberships(const std::string &format, const std::string &path)>;
+    void setMembershipsFnForTesting(MembershipsFn membershipsFn);
+    // The real readers, for a seam that wraps them.
+    static MembershipsFn realMembershipsForTesting();
 
     // Every catalog on one stick at once, for a write that replaced files
     // wholesale rather than editing one catalog (a backup restore, a
@@ -371,6 +416,13 @@ private:
         // that waits for it to show on its own bar (#67). Null when no
         // pass runs.
         std::shared_ptr<PassProgress> passProgress;
+        // A refreshPlaylists() read is running for this entry: tracksFor()
+        // waits for it as for a pass.
+        bool refreshing = false;
+        // Bumped by everything that changes the entry once read (a pass
+        // committing, a refresh going in), so a HeldStamp can tell the
+        // entry it saw from one that changed since.
+        std::uint64_t revision = 0;
     };
 
     // A remembered countTracks(): valid while the catalog file keeps
@@ -410,6 +462,11 @@ private:
                                                     const application::CancellationToken &cancel);
     void noteAnalysisChecked(const std::string &key, const std::shared_ptr<const std::vector<std::string>> &files);
     void prefetchLoop();
+    // The thread body of refreshPlaylists().
+    void runRefresh(std::string format, std::string path, std::uint64_t generation, std::uint64_t revision);
+    // Joins the refresh threads that have finished; all of them with
+    // `all`, after waiting for the rest. Called with m_mutex not held.
+    void reapRefreshThreads(bool all);
 
     StageFn m_stageFn;
     MtimeFn m_mtimeFn;
@@ -436,6 +493,20 @@ private:
     application::CancellationToken m_prefetchCancel;
     bool m_stopping = false;
     std::thread m_prefetchThread;
+
+    // refreshPlaylists()'s reads, one thread each; a finished one sets its
+    // flag and is joined by the next refresh or the destructor. Guarded by
+    // m_mutex (the list by m_refreshThreadsMutex, so no join ever runs
+    // under m_mutex); m_cv is notified when m_refreshesRunning drops.
+    struct RefreshThread
+    {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::mutex m_refreshThreadsMutex;
+    std::vector<RefreshThread> m_refreshThreads;
+    int m_refreshesRunning = 0;
+    MembershipsFn m_membershipsFn;
 };
 
 }  // namespace seabass::gui

@@ -4703,7 +4703,7 @@ if(TARGET seabass_edit)
     )
     target_include_directories(playlist_refresh_after_save_test PRIVATE src tests)
     target_link_libraries(playlist_refresh_after_save_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core
-        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test)
+        Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test SQLite::SQLite3)
     add_test(NAME playlist_refresh_after_save_test COMMAND playlist_refresh_after_save_test
         ${CMAKE_SOURCE_DIR}/tests/fixtures/one_stick_two_catalogs)
     set_tests_properties(playlist_refresh_after_save_test PROPERTIES

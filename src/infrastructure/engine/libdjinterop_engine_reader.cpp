@@ -1538,6 +1538,15 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
 std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> enginePlaylistMemberships(
     const std::string &engineLibraryPath)
 {
+    // As readTracksOnce() does: a journal a pulled stick left is rolled
+    // back (with a copy kept) before anything reads the library. Without
+    // the full read's ten-second wait for a database another connection is
+    // writing: the refresh holds a prefetch ticket, and a save would wait
+    // that long behind it. Busy, it gives way to the full read, which waits.
+    const std::string busy = recoverEnginePendingJournals(engineLibraryPath);
+    if (!busy.empty()) {
+        throw std::runtime_error("the Engine Library is being written right now (" + busy + " is locked)");
+    }
     // As readTracksOnce() reads them: from a copy of m.db when a read of
     // the stick's own would write beside it (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);

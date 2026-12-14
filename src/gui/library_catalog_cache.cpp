@@ -13,8 +13,10 @@
 #include <atomic>
 #include <exception>
 #include <filesystem>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <system_error>
 
 #include "application/path_key.hpp"
 #include "application/phased_progress.hpp"
@@ -536,7 +538,9 @@ std::optional<size_t> LibraryCatalogCache::heldInScope(const std::string &format
     const int readSettings = readSettingsOf(format);
     std::lock_guard<std::mutex> lock(m_mutex);
     const auto it = m_entries.find(keyFor(format, path));
-    if (it == m_entries.end() || it->second.stage == 0 || it->second.mtime != currentMtime
+    // Not while a refresh puts new playlists on the tracks: the count is
+    // by playlist, and the old ones are on their way out.
+    if (it == m_entries.end() || it->second.stage == 0 || it->second.refreshing || it->second.mtime != currentMtime
         || it->second.readSettings != readSettings) {
         return std::nullopt;
     }
@@ -598,7 +602,12 @@ std::optional<size_t> LibraryCatalogCache::plannedUnits(const std::string &forma
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_entries.find(key);
-        if (it != m_entries.end() && it->second.mtime == currentMtime && it->second.readSettings == readSettings) {
+        // An entry a refresh is bringing up to the catalog file the save
+        // left is planned as held: tracksFor() waits for the refresh and
+        // is served from it, though its time is still the file's before.
+        if (it != m_entries.end()
+            && (it->second.refreshing
+                || (it->second.mtime == currentMtime && it->second.readSettings == readSettings))) {
             // A pass another thread is in is planned like one still to run:
             // tracksFor() waits for it and shows its progress on the
             // caller's bar as it goes (#67), so the bar neither stalls
@@ -666,6 +675,7 @@ LibraryCatalogCache::~LibraryCatalogCache()
     if (m_prefetchThread.joinable()) {
         m_prefetchThread.join();
     }
+    reapRefreshThreads(true);
 }
 
 std::string LibraryCatalogCache::keyFor(const std::string &format, const std::string &path)
@@ -735,7 +745,10 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
     } mirrored;
     for (;;) {
         Entry &entry = m_entries[key];
-        bool fresh = entry.stage > 0 && entry.mtime == currentMtime && entry.readSettings == readSettings;
+        // An entry a refresh is putting new playlists on is neither served
+        // nor read again until it is done: waited for below, like a pass.
+        bool fresh = !entry.refreshing && entry.stage > 0 && entry.mtime == currentMtime
+                     && entry.readSettings == readSettings;
         bool cuesVouchedFor = true;
         if (fresh && analysisCheckDueLocked(entry)) {
             if (checkedFiles == entry.analysisFiles) {
@@ -762,7 +775,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
             return {entry.tracks,
                     cuesVouchedFor ? detailOf(entry.stage) : std::min(detailOf(entry.stage), Detail::Tracks)};
         }
-        if (entry.passInFlight == 0) {
+        if (entry.passInFlight == 0 && !entry.refreshing) {
             if (!fresh) {
                 // Nothing yet, or read from a catalog file that has changed
                 // since: start over from the catalog.
@@ -774,6 +787,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
                 entry.analysisFiles = nullptr;
                 entry.analysisState = 0;
                 entry.analysisCheckedAt = {};
+                ++entry.revision;
             }
             break;
         }
@@ -893,6 +907,7 @@ LibraryCatalogCache::StagedTracks LibraryCatalogCache::stagedTracksFor(const std
                     entry.stage = next;
                     entry.mtime = currentMtime;
                     entry.readSettings = readSettings;
+                    ++entry.revision;
                     if (detailOf(next) == Detail::Cues) {
                         entry.analysisFiles = analysisFiles;
                         entry.analysisState = analysisState;
@@ -1097,56 +1112,229 @@ std::unordered_map<std::string, std::vector<domain::PlaylistMembership>> playlis
 
 }  // namespace
 
-bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std::string &path)
+LibraryCatalogCache::HeldStamp LibraryCatalogCache::heldStamp(const std::string &format, const std::string &path)
 {
+    HeldStamp stamp;
+    std::chrono::system_clock::time_point fileNow;
+    try {
+        fileNow = m_mtimeFn(format, path);
+    } catch (const std::exception &) {
+        return stamp;
+    }
+    const int readSettings = readSettingsOf(format);
     const std::string key = keyFor(format, path);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_entries.find(key);
+    if (it == m_entries.end()) {
+        return stamp;
+    }
+    const Entry &entry = it->second;
+    if (entry.stage == 0 || entry.passInFlight != 0 || entry.refreshing || entry.mtime != fileNow
+        || entry.readSettings != readSettings) {
+        return stamp;
+    }
+    stamp.held = true;
+    stamp.mtime = entry.mtime;
+    stamp.generation = m_generation[key];
+    stamp.revision = entry.revision;
+    stamp.readSettings = entry.readSettings;
+    return stamp;
+}
+
+void LibraryCatalogCache::setMembershipsFnForTesting(MembershipsFn membershipsFn)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_membershipsFn = std::move(membershipsFn);
+}
+
+LibraryCatalogCache::MembershipsFn LibraryCatalogCache::realMembershipsForTesting()
+{
+    return playlistMembershipsOf;
+}
+
+bool LibraryCatalogCache::refreshPlaylists(const std::string &format, const std::string &path,
+                                           const HeldStamp &before, std::string *whyNot)
+{
+    reapRefreshThreads(false);
+    const std::string key = keyFor(format, path);
+    const int readSettings = readSettingsOf(format);
     std::uint64_t generation = 0;
+    std::uint64_t revision = 0;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto it = m_entries.find(key);
-        if (it == m_entries.end() || it->second.stage == 0 || it->second.passInFlight != 0) {
+        std::string reason;
+        if (!before.held) {
+            reason = "what the cache held did not match the catalog file before the save";
+        } else if (it == m_entries.end() || it->second.stage == 0) {
+            reason = "the cache holds nothing for it";
+        } else if (m_generation[key] != before.generation) {
+            reason = "it was invalidated during the save";
+        } else if (it->second.passInFlight != 0) {
+            // A pass started during the save or after it: it may hold rows
+            // from either side of the save, and commits them over whatever
+            // a refresh put in (it checks the generation, which a refresh
+            // leaves alone). Read it all again rather than race it.
+            reason = "a read of it is running";
+        } else if (it->second.refreshing) {
+            // Cannot be, with the stamp taken while it was not refreshing
+            // and the revision checked below; kept so a second refresh can
+            // never run beside the first.
+            reason = "a refresh of it is running";
+        } else if (it->second.revision != before.revision || it->second.mtime != before.mtime
+                   || it->second.readSettings != before.readSettings || readSettings != before.readSettings) {
+            reason = "what the cache holds changed during the save";
+        } else if (m_stopping) {
+            reason = "the cache is stopping";
+        }
+        if (!reason.empty()) {
             invalidateLocked(key);
+            if (whyNot) {
+                *whyNot = reason;
+            }
             return false;
         }
+        it->second.refreshing = true;
         generation = m_generation[key];
+        revision = it->second.revision;
+        ++m_refreshesRunning;
     }
 
-    // The date first, as a pass takes it: a write landing while the
-    // memberships are read leaves the entry stale rather than fresh with
-    // the old ones.
-    std::chrono::system_clock::time_point mtime;
-    std::unordered_map<std::string, std::vector<domain::PlaylistMembership>> memberships;
+    auto done = std::make_shared<std::atomic<bool>>(false);
     try {
-        mtime = m_mtimeFn(format, path);
-        memberships = playlistMembershipsOf(format, path);
-    } catch (const std::exception &) {
-        invalidate(format, path);
-        return false;
-    }
-
-    std::lock_guard<std::mutex> lock(m_mutex);
-    const auto it = m_entries.find(key);
-    if (it == m_entries.end() || m_generation[key] != generation || it->second.stage == 0
-        || it->second.passInFlight != 0) {
-        invalidateLocked(key);
-        return false;
-    }
-    Entry &entry = it->second;
-    for (domain::Track &track : entry.tracks) {
-        const auto found = memberships.find(track.sourceId);
-        if (found == memberships.end()) {
-            track.playlists.clear();
-        } else {
-            track.playlists = found->second;
+        std::thread thread([this, format, path, generation, revision, done] {
+            runRefresh(format, path, generation, revision);
+            done->store(true);
+        });
+        std::lock_guard<std::mutex> threadsLock(m_refreshThreadsMutex);
+        m_refreshThreads.push_back({std::move(thread), done});
+    } catch (const std::system_error &e) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        --m_refreshesRunning;
+        const auto it = m_entries.find(key);
+        if (it != m_entries.end() && m_generation[key] == generation && it->second.refreshing) {
+            invalidateLocked(key);
         }
-    }
-    entry.mtime = mtime;
-    // The row count is the same: date it by the new file too.
-    const auto count = m_counts.find(key);
-    if (count != m_counts.end() && count->second.generation == generation) {
-        count->second.mtime = mtime;
+        m_cv.notify_all();
+        if (whyNot) {
+            *whyNot = std::string("no thread to read it on: ") + e.what();
+        }
+        return false;
     }
     return true;
+}
+
+void LibraryCatalogCache::runRefresh(std::string format, std::string path, std::uint64_t generation,
+                                     std::uint64_t revision)
+{
+    const std::string key = keyFor(format, path);
+    MembershipsFn membershipsFn;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        membershipsFn = m_membershipsFn;
+    }
+    std::chrono::system_clock::time_point mtime;
+    Memberships memberships;
+    std::string failure;
+    // A read like a pass's: the end of the process has to know it runs,
+    // and it gives way to a save of the stick (#229).
+    if (!RunningReads::instance().enterUnlessEnding()) {
+        failure = "the process is ending";
+    } else {
+        application::CancellationToken cancel;
+        application::PrefetchRegistry::Ticket ticket = application::PrefetchRegistry::instance().begin(
+            path, cancel, this, "playlists\n" + key, [] {});
+        if (!ticket.admitted()) {
+            failure = "a save of the stick began first";
+        } else {
+            // The date first, as a pass takes it: a write landing while the
+            // memberships are read leaves the entry stale rather than fresh
+            // with the old ones.
+            try {
+                mtime = m_mtimeFn(format, path);
+                memberships = membershipsFn ? membershipsFn(format, path) : playlistMembershipsOf(format, path);
+            } catch (const std::exception &e) {
+                failure = std::string("the memberships could not be read: ") + e.what();
+            } catch (...) {
+                failure = "the memberships could not be read";
+            }
+            // The token is set by a save that began while they were read;
+            // the readers do not check it, so it is checked here.
+            if (failure.empty() && cancel.cancelled()) {
+                failure = "a save of the stick began while they were read";
+            }
+        }
+        ticket.release();
+        RunningReads::instance().leave();
+    }
+
+    std::unique_lock<std::mutex> lock(m_mutex);
+    --m_refreshesRunning;
+    const auto it = m_entries.find(key);
+    // Ours still: no invalidation erased it, so no newer save, no stick
+    // pulled. Anything else won, and this result is dropped.
+    const bool ours = it != m_entries.end() && m_generation[key] == generation && it->second.refreshing
+                      && it->second.revision == revision;
+    if (ours && failure.empty()) {
+        Entry &entry = it->second;
+        for (domain::Track &track : entry.tracks) {
+            const auto found = memberships.find(track.sourceId);
+            if (found == memberships.end()) {
+                track.playlists.clear();
+            } else {
+                track.playlists = found->second;
+            }
+        }
+        entry.mtime = mtime;
+        entry.refreshing = false;
+        ++entry.revision;
+        // The row count is the same: date it by the new file too.
+        const auto count = m_counts.find(key);
+        if (count != m_counts.end() && count->second.generation == generation) {
+            count->second.mtime = mtime;
+        }
+    } else if (ours) {
+        invalidateLocked(key);
+    }
+    m_cv.notify_all();
+    lock.unlock();
+    if (ours && !failure.empty()) {
+        // The cache is Qt-free (tools without Qt link it), so not qCDebug.
+        std::cerr << "catalog cache: the playlists of " << format << " at " << path
+                  << " are read again in full: " << failure << "\n";
+    }
+}
+
+void LibraryCatalogCache::waitUntilRefreshesIdle()
+{
+    std::unique_lock<std::mutex> lock(m_mutex);
+    m_cv.wait(lock, [this] { return m_refreshesRunning == 0; });
+}
+
+void LibraryCatalogCache::reapRefreshThreads(bool all)
+{
+    if (all) {
+        waitUntilRefreshesIdle();
+    }
+    std::vector<RefreshThread> finished;
+    {
+        std::lock_guard<std::mutex> threadsLock(m_refreshThreadsMutex);
+        for (auto it = m_refreshThreads.begin(); it != m_refreshThreads.end();) {
+            // A thread past its last touch of the cache: the flag is set
+            // after it, so the join waits for its return alone.
+            if (all || it->done->load()) {
+                finished.push_back(std::move(*it));
+                it = m_refreshThreads.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (RefreshThread &refresh : finished) {
+        if (refresh.thread.joinable()) {
+            refresh.thread.join();
+        }
+    }
 }
 
 }  // namespace seabass::gui

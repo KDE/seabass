@@ -240,9 +240,10 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
     SqlCipherDb db(lib, read.pathUtf8(), /*readOnly=*/true);
     db.exec(oneLibraryKeyPragma(read.pathUtf8()));
 
-    // The two passes check the token too: together they are as long as
-    // the track loop on a library with many cues, and a stop must not
-    // wait them out.
+    // The memberships check the token too, once per playlist row: on a
+    // library with many playlists that read is as long as the track loop,
+    // and a stop must not wait it out. The playlist tree before it is one
+    // small query and does not check.
     const std::unordered_map<int64_t, std::vector<PlaylistMembership>> playlistsByContentId =
         playlistMembershipsIn(db, [this] { m_cancel.throwIfCancelled(); });
 
@@ -404,6 +405,10 @@ std::vector<Track> OneLibraryReader::readCatalog(application::ProgressReporter &
 std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> oneLibraryPlaylistMemberships(
     const std::string &pioneerRoot)
 {
+    // No rollback of a save a pulled stick left, unlike readCatalog(): this
+    // runs only right after Seabass's own save of this stick finished, and
+    // a stick pulled meanwhile has every catalog on it invalidated
+    // (LibraryCatalogCache::invalidateEveryCatalogOn()), not refreshed.
     // From a copy (#110), as readCatalog() reads: a read-only open of the
     // stick's own WAL-mode database writes its -shm.
     const StickDatabaseRead read = oneLibraryDatabaseRead(pioneerRoot);

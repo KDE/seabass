@@ -17,13 +17,30 @@
 // 3. A save with a track edit and a playlist edit re-reads whole too.
 // 4. refreshPlaylists() with nothing held, or a catalog it cannot read,
 //    falls back to a whole re-read.
+// 5. A catalog rewritten from outside before a playlist-only save is not
+//    refreshed (its entry no longer matched the file when the save began)
+//    but re-read whole, and the outside change shows. The others refresh.
+// 6. The refresh reads off the calling thread: the save finishes while
+//    the read is held up, a tracksFor() meanwhile waits for it rather
+//    than serving the old playlists or a pass, and then gets the new ones;
+//    Engine's date is pinned across the save, as on FAT's two-second
+//    clock, so the wait cannot lean on the date having moved.
+// 7. An invalidation during the read wins: the result is dropped and the
+//    catalog read again whole.
+// 8. A save that starts during the read wins: it waits for the read to
+//    let go of the files, the read is dropped, and the catalog read again
+//    whole with both saves' playlists.
+// 9. A save that fails halfway invalidates every catalog it touched, a
+//    playlist-only one too, and refreshes none.
 
 #include <QCoreApplication>
 #include <QSignalSpy>
 
 #include <algorithm>
 #include <cassert>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -32,13 +49,17 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
+
+#include <sqlite3.h>
 
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -109,13 +130,95 @@ void expectSameRow(const domain::Track &a, const domain::Track &b)
 void expectNoSidecars(const fs::path &db)
 {
     for (const char *suffix : {"-wal", "-shm", "-journal"}) {
-        const fs::path sidecar = fs::path(db.native() + suffix);
+        const fs::path sidecar = fs::path(db).concat(suffix);
         if (fs::exists(sidecar)) {
             std::cerr << "left beside the catalog: " << pathToUtf8(sidecar) << std::endl;
         }
         assert(!fs::exists(sidecar));
     }
 }
+
+// Holds the memberships read until opened, counting the reads begun.
+struct Gate
+{
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool open = true;
+    int entered = 0;
+
+    void close()
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        open = false;
+        entered = 0;
+    }
+    void release()
+    {
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            open = true;
+        }
+        cv.notify_all();
+    }
+    void pass()
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        ++entered;
+        cv.notify_all();
+        cv.wait(lock, [this] { return open; });
+    }
+    bool waitEntered(int count)
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        return cv.wait_for(lock, std::chrono::seconds(30), [&] { return entered >= count; });
+    }
+    int enteredNow()
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        return entered;
+    }
+};
+
+bool sqlExec(const fs::path &db, const std::string &sql)
+{
+    sqlite3 *handle = nullptr;
+    if (sqlite3_open_v2(pathToUtf8(db).c_str(), &handle, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK) {
+        sqlite3_close(handle);
+        return false;
+    }
+    char *message = nullptr;
+    const bool ok = sqlite3_exec(handle, sql.c_str(), nullptr, nullptr, &message) == SQLITE_OK;
+    if (!ok) {
+        std::cerr << sql << ": " << (message ? message : "") << "\n";
+    }
+    sqlite3_free(message);
+    sqlite3_close(handle);
+    return ok;
+}
+
+// A playlist-only change of all three catalogs that fails when applied,
+// after the changes staged before it have written.
+class FailsHalfway final : public PendingChange
+{
+public:
+    explicit FailsHalfway(QString owner)
+        : m_owner(std::move(owner))
+    {
+    }
+    QString id() const override { return QStringLiteral("test:fails-halfway"); }
+    QString owner() const override { return m_owner; }
+    QString description() const override { return QStringLiteral("fails halfway"); }
+    QString unit() const override { return QStringLiteral("playlists"); }
+    QString playlistEdited() const override { return QStringLiteral("Refresh Failing"); }
+    QStringList formatsTouched() const override
+    {
+        return {QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+    }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::failure(QStringLiteral("made to fail")); }
+
+private:
+    QString m_owner;
+};
 
 }  // namespace
 
@@ -155,6 +258,11 @@ int main(int argc, char **argv)
     std::map<std::string, int> passes;
     std::mutex counting;
     const auto real = LibraryCatalogCache::realStageForTesting();
+    // A date pinned per format stands in for a FAT stick's two-second
+    // clock: a save landing in the same tick leaves the date as it was.
+    const auto realMtime = LibraryCatalogCache::realMtimeForTesting();
+    std::map<std::string, std::chrono::system_clock::time_point> pinnedMtime;
+    std::mutex pinning;
     LibraryCatalogCache counted(
         [&](Detail stage, const std::string &format, const std::string &path, std::vector<domain::Track> &tracks,
             LibraryCatalogCache::StageNotes &notes, application::ProgressReporter &progress,
@@ -165,7 +273,16 @@ int main(int argc, char **argv)
             }
             real(stage, format, path, tracks, notes, progress, cancel);
         },
-        LibraryCatalogCache::realMtimeForTesting());
+        [&](const std::string &format, const std::string &path) {
+            {
+                const std::lock_guard<std::mutex> lock(pinning);
+                const auto pinned = pinnedMtime.find(format);
+                if (pinned != pinnedMtime.end()) {
+                    return pinned->second;
+                }
+            }
+            return realMtime(format, path);
+        });
     LibraryCatalogCache::setInstanceForTesting(&counted);
     const auto passCount = [&](const std::string &format) {
         const std::lock_guard<std::mutex> lock(counting);
@@ -311,6 +428,244 @@ int main(int argc, char **argv)
         }
         std::cout << "case 3 (a save with a track edit and a playlist edit re-reads whole) OK\n";
     }
+
+    // The memberships the refreshes read, counted, held up at the gate
+    // while it is closed, and with `poisoned` set read as none at all.
+    Gate gate;
+    std::atomic<int> membershipReads{0};
+    std::atomic<bool> poisoned{false};
+    const auto realMemberships = LibraryCatalogCache::realMembershipsForTesting();
+    counted.setMembershipsFnForTesting([&](const std::string &format, const std::string &path) {
+        ++membershipReads;
+        gate.pass();
+        if (poisoned) {
+            return LibraryCatalogCache::Memberships{};
+        }
+        return realMemberships(format, path);
+    });
+    struct Before
+    {
+        std::map<std::string, std::uint64_t> invalidations;
+        std::map<std::string, int> passes;
+    };
+    const auto snapshot = [&] {
+        Before before;
+        for (const auto &format : Formats) {
+            before.invalidations[format] = counted.invalidationCount(format, pathOf.at(format));
+            before.passes[format] = passCount(format);
+        }
+        return before;
+    };
+    // The catalog as the cache serves it, against a whole read: the same
+    // playlists on every track, and the playlist named on the file.
+    const auto expectPlaylistsAsWhole = [&](const std::string &format, const std::vector<domain::Track> &served,
+                                            const std::string &playlist) {
+        const auto whole = bySourceId(wholeRead(format));
+        assert(served.size() == whole.size());
+        bool member = false;
+        for (const auto &track : served) {
+            assert(playlistsOf(track) == playlistsOf(whole.at(track.sourceId)));
+            if (track.filePath == file) {
+                for (const auto &m : track.playlists) {
+                    member = member || m.name == playlist;
+                }
+            }
+        }
+        assert(member && "the playlist shows on the track");
+    };
+    const auto holdEverything = [&] {
+        counted.waitUntilRefreshesIdle();
+        for (const auto &format : Formats) {
+            held[format] = counted.tracksFor(format, pathOf.at(format), Detail::Full);
+        }
+    };
+
+    // 5.
+    {
+        holdEverything();
+        const std::string outside = "refresh probe outside";
+        const domain::Track target = held["engine"].front();
+        assert(target.comment != outside);
+        assert(sqlExec(engineDb, "UPDATE Track SET comment = '" + outside + "' WHERE id = " + target.sourceId + ";"));
+        // Dated past what the cache holds, whatever the clock's grain.
+        fs::last_write_time(engineDb, fs::last_write_time(engineDb) + std::chrono::seconds(2));
+        const Before before = snapshot();
+        const std::string playlist = "Refresh Outside";
+        assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
+        saveNow(session);
+        counted.waitUntilRefreshesIdle();
+        assert(counted.invalidationCount("engine", pathOf.at("engine")) > before.invalidations.at("engine")
+               && "the catalog rewritten from outside is not refreshed");
+        const auto engineAfter = counted.tracksFor("engine", pathOf.at("engine"), Detail::Full);
+        assert(passCount("engine") > before.passes.at("engine") && "but read again whole");
+        bool shown = false;
+        for (const auto &track : engineAfter) {
+            shown = shown || (track.sourceId == target.sourceId && track.comment == outside);
+        }
+        assert(shown && "and the outside change shows");
+        expectPlaylistsAsWhole("engine", engineAfter, playlist);
+        for (const std::string format : {"rekordbox", "onelibrary"}) {
+            const auto after = counted.tracksFor(format, pathOf.at(format), Detail::Full);
+            assert(counted.invalidationCount(format, pathOf.at(format)) == before.invalidations.at(format));
+            assert(passCount(format) == before.passes.at(format) && "the catalogs nobody else wrote refresh");
+            expectPlaylistsAsWhole(format, after, playlist);
+        }
+        std::cout << "case 5 (a catalog rewritten from outside before the save is read whole, not refreshed) OK\n";
+    }
+
+    // 6.
+    {
+        holdEverything();
+        const Before before = snapshot();
+        const int readsBefore = membershipReads;
+        const std::string playlist = "Refresh Gate";
+        // Engine's date stays where it was across the save, as on FAT: the
+        // date alone does not tell a read the entry is being refreshed.
+        {
+            const std::lock_guard<std::mutex> lock(pinning);
+            pinnedMtime["engine"] = realMtime("engine", pathOf.at("engine"));
+        }
+        assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
+        gate.close();
+        // Finished, and on this thread, while every read is held up.
+        saveNow(session);
+        assert(gate.waitEntered(3) && "a read per catalog");
+        assert(membershipReads == readsBefore + 3);
+        std::atomic<bool> served{false};
+        std::vector<domain::Track> got;
+        std::thread reader([&] {
+            got = counted.tracksFor("engine", pathOf.at("engine"), Detail::Full);
+            served = true;
+        });
+        bool waited = false;
+        for (int i = 0; i < 1000 && !waited; ++i) {
+            waited = counted.waitingCallers() > 0;
+            if (!waited) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }
+        assert(waited && "a tracksFor() during the refresh waits for it");
+        assert(!served && "and serves nothing meanwhile");
+        gate.release();
+        reader.join();
+        counted.waitUntilRefreshesIdle();
+        expectPlaylistsAsWhole("engine", got, playlist);
+        for (const auto &format : Formats) {
+            const auto after = counted.tracksFor(format, pathOf.at(format), Detail::Full);
+            assert(counted.invalidationCount(format, pathOf.at(format)) == before.invalidations.at(format));
+            assert(passCount(format) == before.passes.at(format) && "no pass ran beside the refresh");
+            expectPlaylistsAsWhole(format, after, playlist);
+        }
+        {
+            const std::lock_guard<std::mutex> lock(pinning);
+            pinnedMtime.clear();
+        }
+        std::cout << "case 6 (the refresh reads off the calling thread, and a read meanwhile waits for it) OK\n";
+    }
+
+    // 7.
+    {
+        holdEverything();
+        const Before before = snapshot();
+        const std::string playlist = "Refresh Dropped";
+        assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, playlist, all)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, playlist, file, QStringLiteral("T"), all)));
+        gate.close();
+        saveNow(session);
+        assert(gate.waitEntered(3));
+        // Invalidated mid-read, and read again whole at once; the result
+        // still to come is a wrong one, which must not land on it.
+        counted.invalidate("engine", pathOf.at("engine"));
+        const auto whole = counted.tracksFor("engine", pathOf.at("engine"), Detail::Full);
+        assert(passCount("engine") > before.passes.at("engine"));
+        poisoned = true;
+        gate.release();
+        counted.waitUntilRefreshesIdle();
+        poisoned = false;
+        assert(counted.invalidationCount("engine", pathOf.at("engine")) == before.invalidations.at("engine") + 1
+               && "the dropped result invalidates nothing more");
+        const int passesNow = passCount("engine");
+        const auto after = counted.tracksFor("engine", pathOf.at("engine"), Detail::Full);
+        assert(passCount("engine") == passesNow && "the whole read stands");
+        expectPlaylistsAsWhole("engine", whole, playlist);
+        expectPlaylistsAsWhole("engine", after, playlist);
+        // The other two took the wrong result: nothing invalidated them.
+        // Read whole again for the cases after this one.
+        for (const std::string format : {"rekordbox", "onelibrary"}) {
+            counted.invalidate(format, pathOf.at(format));
+        }
+        std::cout << "case 7 (an invalidation during the read wins, the result is dropped) OK\n";
+    }
+
+    // 8.
+    {
+        holdEverything();
+        const Before before = snapshot();
+        const std::string first = "Refresh First";
+        const std::string second = "Refresh Second";
+        assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, first, all)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, first, file, QStringLiteral("T"), all)));
+        gate.close();
+        saveNow(session);
+        assert(gate.waitEntered(3));
+        assert(session->stage(std::make_unique<CreatePlaylistChange>(pioneer, engine, second, all)));
+        assert(session->stage(
+            std::make_unique<AddToPlaylistChange>(pioneer, engine, second, file, QStringLiteral("T"), all)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        // The second save waits for the reads to let go of the stick.
+        assert(waitFor(session, &LibraryEditSession::writeProgressChanged, [&] {
+            return session->writeLabel().startsWith(QStringLiteral("Waiting for Seabass to finish reading"));
+        }));
+        assert(finished.isEmpty());
+        gate.release();
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        assert(finished.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().isEmpty());
+        counted.waitUntilRefreshesIdle();
+        for (const auto &format : Formats) {
+            assert(counted.invalidationCount(format, pathOf.at(format)) > before.invalidations.at(format)
+                   && "the refresh the save stopped is dropped");
+            const auto after = counted.tracksFor(format, pathOf.at(format), Detail::Full);
+            assert(passCount(format) > before.passes.at(format) && "and the catalog read again whole");
+            expectPlaylistsAsWhole(format, after, first);
+            expectPlaylistsAsWhole(format, after, second);
+        }
+        std::cout << "case 8 (a save starting during the read wins, the catalogs are read whole) OK\n";
+    }
+
+    // 9.
+    {
+        holdEverything();
+        const Before before = snapshot();
+        const int readsBefore = membershipReads;
+        auto create = std::make_unique<CreatePlaylistChange>(pioneer, engine, "Refresh Failing", all);
+        const QString owner = create->owner();
+        assert(session->stage(std::move(create)));
+        assert(session->stage(std::make_unique<FailsHalfway>(owner)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+        assert(!finished.takeFirst().at(0).toMap().value(QStringLiteral("error")).toString().isEmpty());
+        counted.waitUntilRefreshesIdle();
+        assert(membershipReads == readsBefore && "a failed save refreshes nothing");
+        for (const auto &format : Formats) {
+            assert(counted.invalidationCount(format, pathOf.at(format)) > before.invalidations.at(format)
+                   && "a failed save invalidates every catalog it touched");
+            counted.tracksFor(format, pathOf.at(format), Detail::Full);
+            assert(passCount(format) > before.passes.at(format));
+            const auto tree = playlistPathsIn(format, pathOf.at(format));
+            assert(std::find(tree.paths.begin(), tree.paths.end(), "Refresh Failing") == tree.paths.end());
+        }
+        session->discard();
+        std::cout << "case 9 (a save failing halfway invalidates every catalog it touched, refreshes none) OK\n";
+    }
+    counted.setMembershipsFnForTesting(nullptr);
     LibraryCatalogCache::setInstanceForTesting(nullptr);
 
     // 4.
@@ -326,14 +681,29 @@ int main(int argc, char **argv)
             },
             [](const std::string &, const std::string &) { return std::chrono::system_clock::time_point{}; });
         const std::string nowhere = pathToUtf8(scratch / "nowhere");
-        assert(!cache.refreshPlaylists("rekordbox", nowhere) && "nothing held: nothing to refresh");
+        std::string whyNot;
+        assert(!cache.refreshPlaylists("rekordbox", nowhere, cache.heldStamp("rekordbox", nowhere), &whyNot)
+               && "nothing held: nothing to refresh");
+        assert(!whyNot.empty());
         cache.tracksFor("rekordbox", nowhere);
         assert(scans == 1);
-        const auto invalidations = cache.invalidationCount("rekordbox", nowhere);
-        assert(!cache.refreshPlaylists("rekordbox", nowhere) && "a catalog that cannot be read");
-        assert(cache.invalidationCount("rekordbox", nowhere) > invalidations);
+        // Held, but with no stamp from before the save.
+        auto invalidations = cache.invalidationCount("rekordbox", nowhere);
+        whyNot.clear();
+        assert(!cache.refreshPlaylists("rekordbox", nowhere, LibraryCatalogCache::HeldStamp{}, &whyNot));
+        assert(!whyNot.empty() && cache.invalidationCount("rekordbox", nowhere) > invalidations);
         cache.tracksFor("rekordbox", nowhere);
         assert(scans == 2 && "and the next read is a whole one");
+        // Held and stamped, but the catalog cannot be read: the refresh
+        // starts, fails on its thread, and invalidates.
+        const auto stamp = cache.heldStamp("rekordbox", nowhere);
+        assert(stamp.held);
+        invalidations = cache.invalidationCount("rekordbox", nowhere);
+        assert(cache.refreshPlaylists("rekordbox", nowhere, stamp));
+        cache.waitUntilRefreshesIdle();
+        assert(cache.invalidationCount("rekordbox", nowhere) > invalidations && "a catalog that cannot be read");
+        cache.tracksFor("rekordbox", nowhere);
+        assert(scans == 3 && "and the next read is a whole one");
         std::cout << "case 4 (refreshPlaylists falls back to a whole re-read) OK\n";
     }
 

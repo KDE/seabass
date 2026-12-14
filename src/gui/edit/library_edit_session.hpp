@@ -13,6 +13,8 @@
 
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <string>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -21,6 +23,7 @@
 #include "infrastructure/backup/stick_space.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "gui/library_catalog_cache.hpp"
 #include "gui/undo_tracking.hpp"
 
 namespace seabass::gui
@@ -327,6 +330,9 @@ private:
     // The save running now waited for its stick to come back (#229): set
     // by its worker when the stick went.
     std::shared_ptr<std::atomic<bool>> m_waitedForStick;
+    // The catalog cache's stamps the save worker took just before its
+    // first write, by format; read by onSaveFinished().
+    std::shared_ptr<std::map<std::string, LibraryCatalogCache::HeldStamp>> m_heldBefore;
     // Set by the same worker once its wait is over, whatever ended it:
     // from then on the save may be writing, and Discard Changes no longer
     // stops it.

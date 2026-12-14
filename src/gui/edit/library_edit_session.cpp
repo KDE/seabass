@@ -654,6 +654,8 @@ void LibraryEditSession::save()
     m_waitedForStick = waitedForStick;
     auto waitOver = std::make_shared<std::atomic<bool>>(false);
     m_waitOver = waitOver;
+    auto heldBefore = std::make_shared<std::map<std::string, LibraryCatalogCache::HeldStamp>>();
+    m_heldBefore = heldBefore;
     m_pulledWhileWriting = false;
     m_discardAfterWrite = false;
     // The stick this save writes, as it was when the session first knew
@@ -664,7 +666,7 @@ void LibraryEditSession::save()
 
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
     m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
-                                           waitedForStick, waitOver, stickIdentity]() {
+                                           waitedForStick, waitOver, stickIdentity, heldBefore]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -776,6 +778,18 @@ void LibraryEditSession::save()
                     return result;
                 }
             }
+            // What the catalog cache holds, and whether it matches the
+            // stick, as the last thing before the first write: a format
+            // the save edits only playlists of is refreshed afterwards
+            // only from an entry that matched here (refreshPlaylists()).
+            // Read by onSaveFinished(), after this worker has returned.
+            for (const auto &[format, path] : {std::pair{"rekordbox", rekordboxPath},
+                                               std::pair{"onelibrary", rekordboxPath},
+                                               std::pair{"engine", enginePath}}) {
+                if (!path.isEmpty()) {
+                    (*heldBefore)[format] = LibraryCatalogCache::instance().heldStamp(format, path.toStdString());
+                }
+            }
             result = runSaveLoop(changes, ctx);
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());
@@ -847,10 +861,12 @@ void LibraryEditSession::onSaveFinished()
             noteFormats(*change);
         } else {
             stillPendingUnits += change->unitsWritten();
-            // A failed save that could not go back whole left part of its
-            // changes on the stick, none of them in appliedIds: whatever
-            // they touched is re-read rather than shown as it was.
-            if (!result.error.isEmpty() && !result.rolledBack) {
+            // A failed save reports none of its changes in appliedIds. One
+            // that could not go back whole left part of them on the stick,
+            // and one that did go back put files back in place: whatever
+            // they touched is re-read rather than shown as it was, and
+            // never refreshed (below, a failed save re-reads whole).
+            if (!result.error.isEmpty()) {
                 noteFormats(*change);
             }
         }
@@ -882,8 +898,21 @@ void LibraryEditSession::onSaveFinished()
         } else {
             // Only playlists edited: their memberships re-read onto the
             // tracks held, not the whole catalog (most of a second on a
-            // stick). Falls back to a whole re-read by itself.
-            LibraryCatalogCache::instance().refreshPlaylists(format.toStdString(), path.toStdString());
+            // stick), on the cache's own thread. Falls back to a whole
+            // re-read by itself, and says why here.
+            LibraryCatalogCache::HeldStamp before;
+            if (m_heldBefore) {
+                const auto found = m_heldBefore->find(format.toStdString());
+                if (found != m_heldBefore->end()) {
+                    before = found->second;
+                }
+            }
+            std::string whyNot;
+            if (!LibraryCatalogCache::instance().refreshPlaylists(format.toStdString(), path.toStdString(), before,
+                                                                  &whyNot)) {
+                qCDebug(lcSave) << "session:" << format << "playlists not refreshed, read again in full:"
+                                << QString::fromStdString(whyNot);
+            }
         }
     }
 
