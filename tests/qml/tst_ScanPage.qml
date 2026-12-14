@@ -3873,6 +3873,25 @@ TestCase {
         cleanupExperimental();
     }
 
+    // The add asks about a library it is missing from instead of staging:
+    // nothing was done, so no note, with the question as for any drop.
+    function test_noNoteWhileTheAddIsOnlyAsked() {
+        const t = makeDragPage();
+        t.fake.missingForNextAdd = ["Engine"];
+        dropCarriedWithModifiers(t, Qt.ShiftModifier);
+        tryCompare(t.card, "visible", false, 3000);
+        compare(t.fake.calls.length, 1);
+        compare(t.fake.calls[0][0], "asked");
+        const dialog = findChild(t.page, "missingLibrariesDialog");
+        tryCompare(dialog, "opened", true);
+        compare(findChild(t.page, "dropNote").visible, false, "no note while asked");
+        findChild(t.page, "dontAddButton").clicked();
+        tryCompare(dialog, "visible", false);
+        wait(100);
+        compare(findChild(t.page, "dropNote").visible, false, "none after Cancel either");
+        cleanupExperimental();
+    }
+
     function test_noModifierAtTheDropStillAsks() {
         const t = makeDragPage();
         dropCarriedWithModifiers(t, Qt.NoModifier);
@@ -3981,6 +4000,8 @@ TestCase {
         for (let i = 1; i <= 4; ++i) {
             mouseMove(row, start.x - 6 * i, start.y + 2 * i, 0, Qt.LeftButton);
         }
+        tryCompare(t.card, "dragging", true, 2000, "the carried drag started");
+        compare(t.card.carried, true);
         mouseRelease(row, start.x - 30, start.y + 10, Qt.LeftButton, Qt.ShiftModifier);
         tryCompare(t.card, "visible", false, 3000);
         compare(t.fake.calls.length, 0);

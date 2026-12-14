@@ -2819,9 +2819,33 @@ Page {
     // small note above the drop point that holds for dropNoteHold and
     // fades. An overlay, so nothing moves, and it takes no click.
     property int dropNoteHold: 1200
-    function showDropNote(text) {
+    // The note waiting for its add to be staged: text, playlist, filePath,
+    // and the drop point `at`. Dropped after a few seconds: an add that was
+    // refused, or asked about and not confirmed, says nothing.
+    property var awaitedDropNote: null
+    Timer {
+        id: dropNoteWait
+        interval: 3000
+        onTriggered: root.awaitedDropNote = null
+    }
+    Connections {
+        target: ("pendingRevision" in root.playlistEditController) ? root.playlistEditController : null
+        ignoreUnknownSignals: true
+        function onPendingRevisionChanged() {
+            root.showAwaitedDropNote();
+        }
+    }
+    function showAwaitedDropNote() {
+        const note = root.awaitedDropNote;
+        if (note === null || root.playlistEditController.isAdditionStaged(note.playlist, note.filePath) !== true) {
+            return;
+        }
+        root.awaitedDropNote = null;
+        dropNoteWait.stop();
+        root.showDropNote(note.text, note.at);
+    }
+    function showDropNote(text, at) {
         dropNote.text = text;
-        const at = trackDrag.mapToItem(root, trackDrag.Drag.hotSpot.x, trackDrag.Drag.hotSpot.y);
         dropNote.x = Math.max(Theme.tightSpacing, Math.min(at.x - dropNote.width / 2,
                                                           root.width - dropNote.width - Theme.tightSpacing));
         dropNote.y = Math.max(Theme.tightSpacing, at.y - dropNote.height - Theme.tightSpacing);
@@ -5132,13 +5156,17 @@ Page {
         // Staged like an "Add to" from the row menu; Save writes it. Let go
         // at a place in the list, the add carries that place.
         onAddChosen: playlist => root.addDraggedTrack(playlist)
-        // Shift or Ctrl at the drop skipped the question: say what it did,
-        // when it staged anything.
+        // Shift or Ctrl at the drop skipped the question: say what it did
+        // once the add is staged (the controller looks the playlist up
+        // first, and may refuse or ask instead).
         onChosenAtDrop: (moved, playlist) => {
-            if (root.lastDraggedAddStaged) {
-                root.showDropNote(moved ? qsTr("\"%1\" moved to \"%2\"").arg(trackDrag.title).arg(playlist)
-                                        : qsTr("\"%1\" added to \"%2\"").arg(trackDrag.title).arg(playlist));
-            }
+            root.awaitedDropNote = {
+                text: moved ? qsTr("\"%1\" moved to \"%2\"").arg(trackDrag.title).arg(playlist)
+                            : qsTr("\"%1\" added to \"%2\"").arg(trackDrag.title).arg(playlist),
+                playlist: playlist, filePath: trackDrag.filePath,
+                at: trackDrag.mapToItem(root, trackDrag.Drag.hotSpot.x, trackDrag.Drag.hotSpot.y)};
+            dropNoteWait.restart();
+            root.showAwaitedDropNote();
         }
         // The halves staged in this order: the add is looked up first.
         // The removal from the source is staged with the add, after it,
@@ -5184,15 +5212,12 @@ Page {
 
     // One add, at the place the track was let go when it was (-1: at the
     // end): one change on the Save button, not an add and a move.
-    // Whether the last addDraggedTrack staged the add.
-    property bool lastDraggedAddStaged: false
     function addDraggedTrack(playlist, moveFrom) {
         if (trackDrag.targetIndex >= 0) {
             root.settle(trackDrag.targetIndex);
         }
-        root.lastDraggedAddStaged = root.addTrackToPlaylist(playlist, trackDrag.filePath, trackDrag.title,
-                                                            trackDrag.targetIndex, moveFrom ?? "");
-        if (!root.lastDraggedAddStaged) {
+        if (!root.addTrackToPlaylist(playlist, trackDrag.filePath, trackDrag.title, trackDrag.targetIndex,
+                                     moveFrom ?? "")) {
             root.settled();
         }
     }
