@@ -1041,13 +1041,15 @@ bool DeferredDurableWrites::commit(std::string &error)
         std::error_code ec;
         if (!replaceFile(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), WhenOpen::Wait, {}, &ec)) {
             const std::string path = m_entries[i].path;
-            const std::string why = ec.message() + lastReplaceNote();
+            const std::string why = ec ? ec.message() : std::string();
+            const std::string note = lastReplaceNote();
             const bool open = refused == Refused::FileOpen;
             m_entries.erase(m_entries.begin(), m_entries.begin() + static_cast<std::ptrdiff_t>(i));
             for (const std::string &file : firstFiles) {
                 fsyncDirectoryContaining(file);
             }
             (void)failWith(path, why);
+            error += note;
             if (open) {
                 error += ". Close the program that has it open and save again.";
             }

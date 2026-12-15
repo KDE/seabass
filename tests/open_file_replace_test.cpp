@@ -1284,6 +1284,9 @@ int main()
         check(waits || error.contains("(another program has it open)"), "the error says why: " + error);
         check(waits || error.ends_with(". Close the program that has it open and save again."),
               "and what to do: " + error);
+        check(waits || (error.find("((") == std::string::npos && error.find("))") == std::string::npos
+                        && error.find("( ") == std::string::npos && error.find("Success") == std::string::npos),
+              "in one pair of parentheses each: " + error);
         check(!fs::exists(pathToUtf8(second) + ".tmp-seabass-write"), "no temporary file is left");
     }
     // Refused for another reason, there is no program to close.
