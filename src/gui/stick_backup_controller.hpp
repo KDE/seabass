@@ -248,6 +248,11 @@ private:
     // A name was typed while a run was writing: retarget when it ends.
     bool m_retargetAfterRun = false;
     void retargetToTypedName();
+    // Forgets what the page knows about the archive it pointed at (its
+    // backup, what changed since, its dead space), for when m_archivePath
+    // moves to another file. Nothing is known about that one until its
+    // preview says; emits previewChanged when something was forgotten.
+    void forgetArchiveState();
     // How many names were tried: 1 is the plain one. Kept so a refresh
     // does not walk the sequence again from the start each time.
     int m_archiveAttempt = 1;

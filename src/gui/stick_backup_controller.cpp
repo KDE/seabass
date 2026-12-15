@@ -186,6 +186,10 @@ void StickBackupController::configure(const QString &stickLabel, const QString &
     m_adoptedArchivePath.clear();
     m_retargetAfterRun = false;
     m_archivePath = archivePathForLabel(backupDirectory, stickLabel, m_archiveAttempt);
+    // Another stick, another folder: what the page knew was the last
+    // archive's, and Compact or Verify would be offered for this one on
+    // the strength of it until the preview below comes back.
+    forgetArchiveState();
     // The field starts out holding the stick's name rather than empty: it
     // is what the backup would be called anyway, and a filled field says
     // so where a placeholder only hinted at it. refresh() replaces it with
@@ -419,6 +423,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
             m_archiveAttempt = 1;
             m_nameCollidedWith.clear();
             m_archivePath = namedArchivePath(m_archiveAttempt);
+            forgetArchiveState();
             emit configuredChanged();
             refresh();
             return;
@@ -432,6 +437,7 @@ void StickBackupController::onPreviewFinished(const std::shared_ptr<PreviewResul
             }
             ++m_archiveAttempt;
             m_archivePath = namedArchivePath(m_archiveAttempt);
+            forgetArchiveState();
             emit configuredChanged();
             refresh();
             return;
@@ -860,10 +866,11 @@ QVariantMap StickBackupController::compactionPreflight()
     // none there (a name typed since the page last looked) this is a
     // refusal, which the page answers by looking again, not an archive
     // that "could not be checked". symlink_status, not exists(): a dead
-    // link is there, and refusalFor below says why it is not compacted.
+    // link is there, and CompactStickBackup::preflight says why it is not
+    // compacted (refusalFor, in compact_stick_backup.cpp).
     std::error_code ec;
     if (m_archivePath.isEmpty() || fs::symlink_status(archive, ec).type() == fs::file_type::not_found) {
-        pre.refused = "There is no backup under this name to compact.";
+        pre.refused = "There is no backup under this name yet, so there is nothing to compact. Back Up Now makes one.";
     } else {
         pre = CompactStickBackup::preflight(archive);
     }
@@ -1347,12 +1354,24 @@ void StickBackupController::retargetToTypedName()
         // one, or never when it fails), it offered Compact and Verify for
         // a file the new name does not have, and Compact then failed on
         // it. Nothing is known about this archive until that preview says.
-        m_lastBackup.clear();
-        m_deadSpace.clear();
-        emit previewChanged();
+        forgetArchiveState();
     }
     emit configuredChanged();
     refreshPreview(true);
+}
+
+void StickBackupController::forgetArchiveState()
+{
+    if (m_lastBackup.isEmpty() && m_sinceLastBackup.isEmpty() && m_deadSpace.isEmpty()) {
+        return;
+    }
+    m_lastBackup.clear();
+    // Its bytes to read, time and free space too: a preview of the new
+    // archive that fails would otherwise leave "First backup" showing the
+    // old one's small estimate, and its enoughFreeSpace deciding canBackUp.
+    m_sinceLastBackup.clear();
+    m_deadSpace.clear();
+    emit previewChanged();
 }
 
 QString StickBackupController::namedArchivePath(int attempt) const

@@ -220,7 +220,9 @@ int main(int argc, char **argv)
     std::cout << "ok: the first backup is MYSTICK.zip, with dead space after an update\n";
 
     // ---- a new name: nothing moves, the next run is a new full backup ----
+    const int previewsBeforeRename = previews;
     controller.setBackupName(QStringLiteral("B"));
+    assert(previews > previewsBeforeRename && "the page is told at once that what it showed is gone");
     // Straight away as well as after the preview: a move and a move back
     // by the preview that follows would leave the end state looking fine.
     assert(fs::exists(a) && "typing a name must not move the stick's backup");
@@ -232,9 +234,12 @@ int main(int argc, char **argv)
     assert(controller.deadSpace().value("deadBytes").toLongLong() == 0
            && "Compact is not offered for a name with no backup");
     assert(!controller.lastBackup().value("exists").toBool() && "no backup under the new name yet");
+    assert(controller.sinceLastBackup().isEmpty() && "nor MYSTICK.zip's bytes to read, time or free space");
     {
         const QVariantMap pre = controller.compactionPreflight();
-        assert(pre.value("refused").toString() == QStringLiteral("There is no backup under this name to compact."));
+        assert(pre.value("refused").toString()
+               == QStringLiteral("There is no backup under this name yet, so there is nothing to compact. "
+                                 "Back Up Now makes one."));
         assert(pre.value("error").toString().isEmpty());
         assert(controller.errorMessage() == pre.value("refused").toString());
     }
@@ -312,6 +317,75 @@ int main(int argc, char **argv)
     }
     assert(sha(a) == aSha && sha(b) == bSha);
     std::cout << "ok: the old name targets MYSTICK.zip again and previews an update\n";
+
+    // ---- the page opened again on another folder: nothing of MYSTICK.zip stays ----
+    // configure() points the page at another archive the same way a typed
+    // name does, and before that folder's preview is back the page knows
+    // nothing about it: no dead space to compact, no backup, no estimate.
+    assert(controller.deadSpace().value("deadBytes").toLongLong() > 0 && "MYSTICK.zip still has dead space");
+    {
+        const fs::path emptyFolder = scratch / "Empty Backups";
+        fs::create_directories(emptyFolder);
+        controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(),
+                             pathToQString(emptyFolder));
+        assert(controller.previewing() && "the check is made before the preview lands");
+        assert(controller.deadSpace().value("deadBytes").toLongLong() == 0
+               && "Compact is not offered for another folder's archive");
+        assert(!controller.lastBackup().value("exists").toBool());
+        assert(controller.sinceLastBackup().isEmpty());
+        assert(!controller.compactionPreflight().value("refused").toString().isEmpty());
+        settle(controller, previews);
+        assert(controller.deadSpace().value("deadBytes").toLongLong() == 0);
+        assert(fs::is_empty(emptyFolder) && "nothing is written there");
+        controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(),
+                             pathToQString(backups));
+        settle(controller, previews);
+        assert(endsWith(controller.archivePath(), "MYSTICK.zip") && controller.lastBackup().value("exists").toBool());
+        assert(sha(a) == aSha && sha(b) == bSha);
+    }
+    std::cout << "ok: the page opened on another folder shows nothing of MYSTICK.zip\n";
+
+    // ---- MYSTICK.zip swapped for another stick's under the page ----
+    // The preview finds another stick's backup at MYSTICK.zip and steps to
+    // the next free name, then takes B.zip, this stick's own, by its
+    // identifier. At that step what the page showed was the old
+    // MYSTICK.zip's: it must be gone before the page shows the new name.
+    // Then B.zip, taken that way, is swapped too: the page goes back to the
+    // plain name, and forgets B.zip at that step the same way.
+    assert(controller.deadSpace().value("deadBytes").toLongLong() > 0 && "MYSTICK.zip has dead space again");
+    {
+        const auto swapAndWatch = [&](const fs::path &archive, const char *stepTo) {
+            const fs::path kept = scratch / "swapped kept.zip";
+            fs::rename(archive, kept);
+            fs::copy_file(third, archive);
+            qlonglong deadAtStep = -1;
+            bool backupAtStep = true;
+            const auto watch = QObject::connect(&controller, &StickBackupController::configuredChanged, [&] {
+                if (deadAtStep < 0 && endsWith(controller.archivePath(), stepTo)) {
+                    deadAtStep = controller.deadSpace().value("deadBytes").toLongLong();
+                    backupAtStep = controller.lastBackup().value("exists").toBool();
+                }
+            });
+            controller.refresh();
+            settle(controller, previews);
+            QObject::disconnect(watch);
+            assert(deadAtStep >= 0 && "stepped past the other stick's backup");
+            assert(deadAtStep == 0 && !backupAtStep && "nothing of the swapped backup is shown at the step");
+            fs::remove(archive);
+            fs::rename(kept, archive);
+        };
+        swapAndWatch(a, "MYSTICK (2).zip");
+        assert(!fs::exists(backups / "MYSTICK (2).zip"));
+        assert(endsWith(controller.archivePath(), "B.zip") && controller.lastBackup().value("exists").toBool()
+               && "this stick's own B.zip is taken");
+        swapAndWatch(b, "MYSTICK.zip");
+        controller.configure(QStringLiteral("MYSTICK"), pathToQString(stick / "PIONEER"), QString(),
+                             pathToQString(backups));
+        settle(controller, previews);
+        assert(endsWith(controller.archivePath(), "MYSTICK.zip") && controller.lastBackup().value("exists").toBool());
+        assert(sha(a) == aSha && sha(b) == bSha && sha(third) == thirdSha);
+    }
+    std::cout << "ok: a step past another stick's backup shows nothing of the one before\n";
 
     // ---- another stick's name: the collision, and nothing moved ----
     controller.setBackupName(QStringLiteral("THIRD"));
