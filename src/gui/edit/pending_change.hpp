@@ -246,6 +246,16 @@ public:
     // first, then these, each with its own backup.
     virtual bool reshapesPlaylistTree() const { return false; }
 
+    // Playlist and folder paths from the top level, titles joined by "/".
+    // What a tree edit relies on: the node it moves, the folder it moves
+    // into, the names it takes there, the name of a new folder. And the
+    // names an edit takes off the stick: a deleted playlist, a renamed
+    // one's old name. The playlist editor keeps a tree edit and an edit
+    // that takes away a name it relies on out of one Save, whichever page
+    // staged either (PlaylistEditController::treeNameConflict).
+    virtual QStringList playlistNamesReliedOn() const { return {}; }
+    virtual QStringList playlistNamesRemoved() const { return {}; }
+
     virtual ChangeOutcome apply(SaveContext &ctx) = 0;
 };
 

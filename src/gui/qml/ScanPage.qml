@@ -4536,6 +4536,8 @@ Page {
                     treeEdits: root.playlistEditController.pendingRevision >= 0
                         && ("stagedTreeEdits" in root.playlistEditController)
                         ? root.playlistEditController.stagedTreeEdits() : []
+                    madeAsFolder: name => ("madeAsFolder" in root.playlistEditController)
+                        && root.playlistEditController.madeAsFolder(name) === true
                     onTreeMoveRequested: (titles, parentTitles, beforeSibling) => root.playlistEditController.movePlaylist(
                         root.rekordboxPath, root.enginePath, titles, parentTitles, beforeSibling)
                     // A dragged track is dropped on a playlist row; the card

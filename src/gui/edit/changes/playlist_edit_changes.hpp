@@ -298,6 +298,7 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
+    QStringList playlistNamesRemoved() const override { return {QString::fromStdString(m_playlist)}; }
 
     // The libraries the stager left out for what the node at the path is
     // there, a folder or a playlist holding others: the save's summary
@@ -613,6 +614,8 @@ public:
     // The libraries the stager left out because the node at the old path
     // is a folder there: the save's summary says so once the save lands.
     void sayLeftAlone(QStringList folders) { m_leftOutFolders = std::move(folders); }
+    // Its old name: the new one is the editor's to check, as it stages.
+    QStringList playlistNamesRemoved() const override { return {QString::fromStdString(m_playlist)}; }
 
 private:
     QString m_pioneerRoot;
@@ -668,6 +671,7 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     bool sharesHeldWrites() const override { return true; }
     bool reshapesPlaylistTree() const override { return true; }
+    QStringList playlistNamesReliedOn() const override;
 
 private:
     QString m_pioneerRoot;
@@ -712,6 +716,7 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     bool sharesHeldWrites() const override { return true; }
     bool reshapesPlaylistTree() const override { return true; }
+    QStringList playlistNamesReliedOn() const override { return {QString::fromStdString(m_name)}; }
 
 private:
     QString m_pioneerRoot;

@@ -3066,8 +3066,8 @@ TestCase {
         compare(edited(mover, mover.movePlaylist(t.pioneer, t.engine, ["Fresh Picks"], ["Crate"], "")), "");
         compare(t.session.pendingCount, 3, JSON.stringify(t.session.pendingDescriptions));
 
-        const conflict = (name) => "A folder move or a new folder waiting to be saved uses the name \"" + name
-            + "\". Save or discard it first, then change that name.";
+        const conflict = (name) => "\"" + name + "\" cannot change now: a folder move or a new folder waiting to "
+            + "be saved relies on that name. Save or discard the waiting edit first, then try again.";
         compare(edited(mover, mover.renamePlaylist(t.pioneer, t.engine, "Fresh Picks", "Late Picks")),
                 conflict("Fresh Picks"));
         compare(edited(mover, mover.createPlaylist(t.pioneer, t.engine, "Crate")), conflict("Crate"));
@@ -3192,6 +3192,240 @@ TestCase {
         edits.discardLeftOverEdits(t.pioneer, t.engine);
     }
 
+    // Two pages stage edits in one session: what one page's move relies
+    // on cannot be deleted or renamed onto by another, and a move cannot
+    // be staged over another page's delete or rename of a name it relies
+    // on. Save writes the other edits first, so either would move the
+    // wrong playlist or nothing.
+    function test_aConflictIsSeenAcrossControllers() {
+        const t = ownStick(["rekordbox", "onelibrary"]);
+        compare(stickFixture.plantPlaylist(t.stick, "Spare", ["rekordbox", "onelibrary"], 0).length, 0);
+        compare(stickFixture.plantPlaylist(t.stick, "Gone", ["rekordbox", "onelibrary"], 0).length, 0);
+        const mover = createTemporaryObject(realEditsComponent, testCase);
+        const other = createTemporaryObject(realEditsComponent, testCase);
+        mover.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(mover, mover.createFolder(t.pioneer, t.engine, "Crate")), "");
+        compare(edited(mover, mover.movePlaylist(t.pioneer, t.engine, ["Picked"], ["Crate"], "")), "");
+        compare(t.session.pendingCount, 2, JSON.stringify(t.session.pendingDescriptions));
+
+        const conflict = (name) => "\"" + name + "\" cannot change now: a folder move or a new folder waiting to "
+            + "be saved relies on that name. Save or discard the waiting edit first, then try again.";
+        compare(edited(other, other.deletePlaylist(t.pioneer, t.engine, "Picked")), conflict("Picked"));
+        compare(edited(other, other.renamePlaylist(t.pioneer, t.engine, "Spare", "Picked")), conflict("Picked"));
+        compare(edited(other, other.deletePlaylist(t.pioneer, t.engine, "Crate")), conflict("Crate"));
+        compare(t.session.pendingCount, 2, "nothing staged past the conflict");
+
+        // The other way round: another page's delete waits, and a move of
+        // that playlist is refused.
+        compare(edited(other, other.deletePlaylist(t.pioneer, t.engine, "Gone")), "");
+        compare(t.session.pendingCount, 3);
+        compare(edited(mover, mover.movePlaylist(t.pioneer, t.engine, ["Gone"], ["Crate"], "")),
+                "Moving \"Gone\" cannot be staged now: an edit waiting to be saved deletes or renames \"Gone\", "
+                + "which it relies on. Save or discard that edit first, then try again.");
+        compare(t.session.pendingCount, 3, "the move is not staged");
+
+        compare(saveStick(t.stick).error, "");
+        for (const format of ["rekordbox", "onelibrary"]) {
+            const paths = stickFixture.playlistsIn(t.stick, format);
+            verify(paths.indexOf("Crate/Picked") >= 0, format + ": " + JSON.stringify(paths));
+            verify(paths.indexOf("Spare") >= 0 && paths.indexOf("Gone") < 0, format + ": " + JSON.stringify(paths));
+        }
+        mover.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // One page: a folder's delete waits, and a playlist dragged into that
+    // folder is refused, as the folder is gone before the move is written.
+    function test_aMoveIntoAFolderWaitingToBeDeletedIsRefused() {
+        const t = engineOnlyStick();
+        compare(stickFixture.plantPlaylist(t.stick, "Mover", ["engine"], 0).length, 0);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "F")), "");
+        compare(saveStick(t.stick).error, "");
+        compare(edited(edits, edits.deletePlaylist(t.pioneer, t.engine, "F")), "");
+        compare(t.session.pendingCount, 1);
+        compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Mover"], ["F"], "")),
+                "Moving \"Mover\" cannot be staged now: an edit waiting to be saved deletes or renames \"F\", "
+                + "which it relies on. Save or discard that edit first, then try again.");
+        compare(t.session.pendingCount, 1, JSON.stringify(t.session.pendingDescriptions));
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // A new playlist waiting to be made is no folder, a new folder waiting
+    // beside it or not: a playlist dragged onto it is refused kindly, on
+    // Engine alone too, where the move would make it a folder.
+    function test_aMoveIntoANewPlaylistIsRefusedBesideANewFolder() {
+        const t = engineOnlyStick();
+        compare(stickFixture.plantPlaylist(t.stick, "Mover", ["engine"], 0).length, 0);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.createPlaylist(t.pioneer, t.engine, "X")), "");
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Y")), "");
+        compare(t.session.pendingCount, 2, JSON.stringify(t.session.pendingDescriptions));
+        compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Mover"], ["X"], "")),
+                "\"X\" is a new playlist, and a playlist holds tracks, not other playlists. To group playlists, "
+                + "make a folder and move them into that.");
+        compare(t.session.pendingCount, 2, "the move is not staged");
+        // The new folder takes it.
+        compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Mover"], ["Y"], "")), "");
+        compare(t.session.pendingCount, 3);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    function undoStick(session) {
+        let summary = null;
+        const done = result => { summary = result; };
+        session.saveFinished.connect(done);
+        session.undoLastSave();
+        tryVerify(() => summary !== null, 120000, "the undo finishes");
+        session.saveFinished.disconnect(done);
+        return summary;
+    }
+
+    // Undo Last Save after one click that saved in two halves takes back
+    // the click: the rename of the first half and the folder of the second.
+    function test_undoAfterTwoHalvesTakesBackTheClick() {
+        const t = ownStick(["rekordbox", "onelibrary"]);
+        compare(stickFixture.plantPlaylist(t.stick, "OL Only", ["onelibrary"], 0).length, 0);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.renamePlaylist(t.pioneer, t.engine, "OL Only", "OL Renamed")), "");
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Crate")), "");
+        compare(saveStick(t.stick).error, "");
+        verify(stickFixture.playlistsIn(t.stick, "onelibrary").indexOf("OL Renamed") >= 0, "precondition: renamed");
+        verify(t.session.canUndo);
+        const undone = undoStick(t.session);
+        compare(undone.error, "", JSON.stringify(undone));
+        const oneLibrary = stickFixture.playlistsIn(t.stick, "onelibrary");
+        verify(oneLibrary.indexOf("OL Only") >= 0 && oneLibrary.indexOf("OL Renamed") < 0,
+               "the first half taken back: " + JSON.stringify(oneLibrary));
+        for (const format of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(t.stick, format).indexOf("Crate") < 0, format + ": no folder");
+        }
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // Cancel during the first half, or as it comes in: the moves and new
+    // folders are not tried, they wait on, and the message says so.
+    function test_aCancelLeavesTheTreeEditsWaiting_data() {
+        return [{tag: "within the first half", between: false}, {tag: "between the halves", between: true}];
+    }
+    function test_aCancelLeavesTheTreeEditsWaiting(data) {
+        const t = ownStick(["rekordbox", "onelibrary"]);
+        compare(stickFixture.plantPlaylist(t.stick, "OL Only", ["onelibrary"], 0).length, 0);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.renamePlaylist(t.pioneer, t.engine, "OL Only", "OL Renamed")), "");
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Crate")), "");
+        let summary = null;
+        const done = result => { summary = result; };
+        const firstIn = () => { t.session.cancelWrite(); };
+        t.session.saveFinished.connect(done);
+        if (data.between) {
+            t.session.changeApplied.connect(firstIn);
+        }
+        t.session.save();
+        if (!data.between) {
+            t.session.cancelWrite();
+        }
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        t.session.saveFinished.disconnect(done);
+        if (data.between) {
+            t.session.changeApplied.disconnect(firstIn);
+        }
+        compare(summary.cancelled, true, JSON.stringify(summary));
+        verify(String(summary.notes).indexOf("The folder moves and new folders were not tried, because the save was "
+                                             + "stopped before them. They are still waiting: Save again to write "
+                                             + "them, or discard them.") >= 0, JSON.stringify(summary));
+        compare(edits.stagedTreeEdits().length, 1, "the new folder waits");
+        for (const format of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(t.stick, format).indexOf("Crate") < 0, format + ": not made");
+        }
+        t.session.discard();
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // One click, one bar (#58): the second half goes on from where the
+    // first ended, never back.
+    function test_twoHalvesShowOneBarThatNeverGoesBack() {
+        const t = ownStick(["rekordbox", "onelibrary"]);
+        compare(stickFixture.plantPlaylist(t.stick, "OL Only", ["onelibrary"], 0).length, 0);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.renamePlaylist(t.pioneer, t.engine, "OL Only", "OL Renamed")), "");
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Crate")), "");
+        const seen = [];
+        const note = () => {
+            if (t.session.writing && t.session.writeTotal > 0) {
+                seen.push(t.session.writeCurrent / t.session.writeTotal);
+            }
+        };
+        t.session.writeProgressChanged.connect(note);
+        const summary = saveStick(t.stick);
+        t.session.writeProgressChanged.disconnect(note);
+        compare(summary.error, "", JSON.stringify(summary));
+        verify(seen.length > 1, JSON.stringify(seen));
+        for (let i = 1; i < seen.length; ++i) {
+            verify(seen[i] >= seen[i - 1], "the bar went back at step " + i + ": " + JSON.stringify(seen));
+        }
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // A new folder looks like a folder and a new playlist like a playlist:
+    // before Save, after it, and after the stick is read again, whichever
+    // library is shown. An empty Engine folder reads back as a playlist
+    // (Engine keeps no folder flag); the page remembers what it made.
+    function test_aNewFolderAndANewPlaylistKeepTheirLooks_data() {
+        return [
+            {tag: "Engine only", engineOnly: true, format: "engine"},
+            {tag: "every library, rekordbox shown", engineOnly: false, format: "rekordbox"},
+            {tag: "every library, Engine shown", engineOnly: false, format: "engine"},
+        ];
+    }
+    function lookOf(page, name) {
+        const list = sidebar(page);
+        for (let i = 0; i < list.count; ++i) {
+            list.positionViewAtIndex(i, ListView.Contain);
+            const row = list.itemAtIndex(i);
+            if (row === null || row.isFixed || row.name !== name) {
+                continue;
+            }
+            if (row.folderOnly) {
+                return row.iconName.indexOf("folder") === 0 && !row.acceptsTrackDrop && !row.showsCount
+                    ? "folder" : "folder, but " + row.iconName + "/" + row.acceptsTrackDrop;
+            }
+            return row.iconName === "" && row.acceptsTrackDrop ? "playlist"
+                : "playlist, but " + row.iconName + "/" + row.acceptsTrackDrop;
+        }
+        return "missing";
+    }
+    function test_aNewFolderAndANewPlaylistKeepTheirLooks(data) {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        const t = data.engineOnly ? engineOnlyStick() : ownStick([]);
+        compare(stickFixture.plantPlaylist(t.stick, "Mover", ["engine"], 0).length, 0);
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1100, height: 660, stickLabel: "TESTSTICK", rekordboxPath: t.pioneer, enginePath: t.engine,
+            format: data.format, playbackController: realPlayback, appSettingsController: realAppSettings});
+        const scan = findChild(page, "scanController");
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 60000, "the stick is read");
+        const edits = page.playlistEditController;
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Crate")), "");
+        compare(edited(edits, edits.createPlaylist(t.pioneer, t.engine, "Fresh")), "");
+        const looks = () => lookOf(page, "Crate") + " | " + lookOf(page, "Fresh");
+        tryVerify(() => looks() === "folder | playlist", 5000, "before Save: " + looks());
+
+        compare(saveStick(t.stick).error, "");
+        settle(page);
+        tryVerify(() => !scan.busy && looks() === "folder | playlist", 60000, "after Save: " + looks());
+
+        page.rescan();
+        settle(page);
+        tryVerify(() => !scan.busy && looks() === "folder | playlist", 60000, "read again: " + looks());
+        compare(looks(), "folder | playlist");
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
     // A folder takes playlists and folders, a playlist takes tracks, and
     // what is known at staging is refused there, not at Save: a move into
     // a playlist or into nothing, a track into a folder made as one, a
@@ -3216,7 +3450,7 @@ TestCase {
         compare(edits.errorMessage, "\"Box\" was made as a folder, and a folder takes only playlists and folders, "
                                     + "no tracks. Choose a playlist to add the track to.");
         compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Picked"], ["Fresh"], "")),
-                "\"Fresh\" was made as a playlist, and a playlist takes only tracks. Choose a folder to move into.");
+                "\"Fresh\" was made as a playlist, and a playlist holds tracks, not other playlists. To group playlists, make a folder and move them into that.");
         compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
         // The folder made takes the move.
         compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Picked"], ["Box"], "")), "");
@@ -3321,7 +3555,7 @@ TestCase {
         compare(edited(edits, edits.createPlaylist(t.pioneer, t.engine, "X")), "");
         compare(saveStick(t.stick).error, "");
         compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Mover"], ["X"], "")),
-                "\"X\" was made as a playlist, and a playlist takes only tracks. Choose a folder to move into.");
+                "\"X\" was made as a playlist, and a playlist holds tracks, not other playlists. To group playlists, make a folder and move them into that.");
         compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
         const added = edits.addToPlaylist(t.pioneer, t.engine, "X", t.stick + "/Contents/any.mp3", "Any track");
         verify(edits.errorMessage.indexOf("was made as a folder") < 0, edits.errorMessage);

@@ -375,12 +375,18 @@ ListView {
     // shows the tree as Save will leave it. A moved row keeps its path (the
     // name the rest of the page knows it by) and its key, and is marked
     // `moved`; a folder still to be made is marked `staged`.
+    // A folder made and saved in this session stays a folder: an empty
+    // Engine folder reads back as a playlist, since Engine keeps no folder
+    // flag (read again on pendingRevision).
     property var treeEdits: []
+    property var madeAsFolder: name => false
     readonly property var treeRows: {
         const rows = root.scanController.playlistTreeRows ?? [];
-        const base = rows.length > 0 ? rows : (root.scanController.playlistNames ?? []).map(n => ({
+        const listed = rows.length > 0 ? rows : (root.scanController.playlistNames ?? []).map(n => ({
             path: n, key: n, name: n, depth: 0, folder: false, playlist: true, parent: ""
         }));
+        const base = root.pendingRevision < 0 ? listed : listed.map(row => !row.folder && root.madeAsFolder(row.path)
+            ? Object.assign({}, row, {folder: true, playlist: false}) : row);
         return root.applyTreeEdits(base, root.treeEdits);
     }
     function applyTreeEdits(rows, edits) {

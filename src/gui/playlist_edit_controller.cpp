@@ -369,45 +369,51 @@ QString PlaylistEditController::treeNameConflict(const QStringList &names) const
     // folders after them, over the tree those leave. A move or new folder
     // names the tree as it is once the edits staged before it are written;
     // an edit staged after it that makes, renames or deletes a name it
-    // relies on would be written ahead of it, and leave it nothing to move
-    // or a name taken.
-    QStringList touched;
-    for (const QString &id : m_staged) {
-        if (!isTreeEditId(id)) {
+    // relies on would be written ahead of it, and leave it nothing to move,
+    // the wrong playlist to move, or a name taken. Any page's tree edit:
+    // the session saves every page's edits in one Save.
+    if (!m_session) {
+        return {};
+    }
+    for (const auto &change : m_session->pendingChanges()) {
+        if (!change->reshapesPlaylistTree()) {
             continue;
         }
-        const auto it = m_requests.find(id);
-        if (it == m_requests.end()) {
-            continue;
-        }
-        const StagedEditRequest &r = it->second;
-        if (r.kind == QLatin1String("create-folder")) {
-            touched << r.playlist;
-            continue;
-        }
-        const QStringList moved = r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts);
-        if (moved.isEmpty()) {
-            continue;
-        }
-        const QString parent = r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts).join(QLatin1Char('/'));
-        const QString prefix = parent.isEmpty() ? QString() : parent + QLatin1Char('/');
-        touched << moved.join(QLatin1Char('/')) << prefix + moved.last();
-        if (!parent.isEmpty()) {
-            touched << parent;
-        }
-        if (!r.newName.isEmpty()) {
-            touched << prefix + r.newName;
+        for (const QString &t : change->playlistNamesReliedOn()) {
+            for (const QString &name : names) {
+                if (!name.isEmpty() && !t.isEmpty() && within(t, name)) {
+                    return QStringLiteral("\"%1\" cannot change now: a folder move or a new folder waiting to be "
+                                          "saved relies on that name. Save or discard the waiting edit first, then "
+                                          "try again.")
+                        .arg(name);
+                }
+            }
         }
     }
-    for (const QString &name : names) {
-        if (name.isEmpty()) {
+    return {};
+}
+
+QString PlaylistEditController::treeEditReliesOnRemoved(const QStringList &reliedOn, const QString &what) const
+{
+    // The other way round: a tree edit staged after an edit, of any page,
+    // that deletes a name it relies on or renames it away. Save would
+    // write that edit first, and the tree edit would then find nothing by
+    // that name, or another playlist given it since.
+    if (!m_session) {
+        return {};
+    }
+    for (const auto &change : m_session->pendingChanges()) {
+        if (change->reshapesPlaylistTree()) {
             continue;
         }
-        for (const QString &t : std::as_const(touched)) {
-            if (within(t, name)) {
-                return QStringLiteral("A folder move or a new folder waiting to be saved uses the name \"%1\". Save "
-                                      "or discard it first, then change that name.")
-                    .arg(name);
+        for (const QString &removed : change->playlistNamesRemoved()) {
+            for (const QString &name : reliedOn) {
+                if (!name.isEmpty() && !removed.isEmpty() && within(name, removed)) {
+                    return QStringLiteral("%1 cannot be staged now: an edit waiting to be saved deletes or renames "
+                                          "\"%2\", which it relies on. Save or discard that edit first, then try "
+                                          "again.")
+                        .arg(what, removed);
+                }
             }
         }
     }
@@ -452,10 +458,27 @@ bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QS
     const int staging = ++moveStagings;
     const QString id = MovePlaylistChange::idFor(playlist, staging);
     const QString target = parentTitles.join(QLatin1Char('/'));
+    // What this move relies on, as MovePlaylistChange::playlistNamesReliedOn
+    // names it.
+    const QString targetPrefix = target.isEmpty() ? QString() : target + QLatin1Char('/');
+    QStringList reliedOn{playlistTitles.join(QLatin1Char('/')), targetPrefix + playlistTitles.back(), target};
+    if (!beforeSibling.isEmpty()) {
+        reliedOn << targetPrefix + beforeSibling;
+    }
+    const QString what = QStringLiteral("Moving \"%1\"").arg(playlistTitles.back());
+    if (const QString refusal = treeEditReliesOnRemoved(reliedOn, what); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     lookUp(rekordboxPath, enginePath, playlistTitles.join(QLatin1Char('/')).toStdString(), target.toStdString(),
            [=, this](const PlaylistWhereabouts &where, const PlaylistWhereabouts &into) {
                if (where.onStick.isEmpty()) {
                    setErrorMessage(QStringLiteral("This stick has no library to move a playlist in."));
+                   return;
+               }
+               // Asked again: another page may have staged since.
+               if (const QString refusal = treeEditReliesOnRemoved(reliedOn, what); !refusal.isEmpty()) {
+                   setErrorMessage(refusal);
                    return;
                }
                if (const QString refusal = moveTargetRefusal(target, into); !refusal.isEmpty()) {
@@ -487,9 +510,23 @@ QString PlaylistEditController::moveTargetRefusal(const QString &target, const P
         return {};
     }
     if (madeAs(target, false)) {
-        return QStringLiteral("\"%1\" was made as a playlist, and a playlist takes only tracks. Choose a folder to "
-                              "move into.")
+        return QStringLiteral("\"%1\" was made as a playlist, and a playlist holds tracks, not other playlists. "
+                              "To group playlists, make a folder and move them into that.")
             .arg(target);
+    }
+    // A playlist waiting to be created, by any page: a playlist still,
+    // once saved. On Engine alone the empty row it becomes would take the
+    // move and turn into a folder.
+    if (m_session) {
+        const std::string path = target.toStdString();
+        const QString created = CreatePlaylistChange::idFor(path);
+        const QString imported = CreatePlaylistChange::importIdFor(path);
+        const QStringList ids = m_session->pendingIds();
+        if (ids.contains(created) || ids.contains(imported)) {
+            return QStringLiteral("\"%1\" is a new playlist, and a playlist holds tracks, not other playlists. To "
+                                  "group playlists, make a folder and move them into that.")
+                .arg(target);
+        }
     }
     // The stick as it is says what the target is only while no move or new
     // folder waits: those change the tree first, and Save asks again over
@@ -541,7 +578,18 @@ bool PlaylistEditController::createFolder(const QString &rekordboxPath, const QS
         if (m_staged.count(id) > 0) {
             return QStringLiteral("The folder \"%1\" is already waiting to be created.").arg(folder);
         }
-        return {};
+        // A playlist of that name waiting to be created, by any page: Save
+        // would make it first, and the folder would find its name taken.
+        if (m_session) {
+            const QStringList ids = m_session->pendingIds();
+            if (ids.contains(CreatePlaylistChange::idFor(path)) || ids.contains(CreatePlaylistChange::importIdFor(path))) {
+                return QStringLiteral("A new playlist called \"%1\" is already waiting to be created, and a folder "
+                                      "cannot share its name. Choose another name for the folder, or discard the "
+                                      "new playlist first.")
+                    .arg(folder);
+            }
+        }
+        return treeEditReliesOnRemoved({folder}, QStringLiteral("A new folder \"%1\"").arg(folder));
     };
     if (const QString refusal = taken(); !refusal.isEmpty()) {
         setErrorMessage(refusal);

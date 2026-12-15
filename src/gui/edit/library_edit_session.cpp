@@ -802,10 +802,22 @@ void LibraryEditSession::save()
     // Tree edits beside other edits: two saves, the other edits first
     // (m_savingHalf). The tree edits wait, staged, until the first is in.
     std::vector<std::shared_ptr<PendingChange>> others = changesReshapingTree(false);
+    m_barFrom = 0;
+    m_barTo = 0;
     if (!m_savingUndo && !others.empty() && others.size() < m_changes.size()) {
         m_savingHalf = SaveHalf::First;
         m_firstHalfSummary.clear();
         m_firstHalfSkippedIds.clear();
+        // Each half's share of the one bar by its units, one more each for
+        // its backup and commit.
+        int firstUnits = 1;
+        for (const auto &change : others) {
+            firstUnits += change->unitsWritten();
+        }
+        const int treeUnits = 1 + pendingUnits() - (firstUnits - 1);
+        m_barTo = std::clamp(static_cast<int>(static_cast<qint64>(kBothHalvesBar) * firstUnits
+                                              / std::max(1, firstUnits + treeUnits)),
+                             1, kBothHalvesBar - 1);
         qCInfo(lcSave) << "session: saving in two halves, other edits first, then the playlist tree";
         startSave(std::move(others));
     } else {
@@ -860,14 +872,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     // No total yet: the save loop announces its one bar, with the undo
     // copy, the items and the commit in one total (#58), as soon as it
     // knows the count, and until then the bar sweeps.
-    setWriteProgress(QStringLiteral("Preparing"), 0, 0);
+    // In a save of two halves each half has its stretch of one bar
+    // (m_barFrom, m_barTo), so the second does not start it over.
+    setHalfProgress(QStringLiteral("Preparing"), 0, 0);
     setWriting(true);
 
     auto bridge = makeMainThreadShared<SaveProgressBridge>();
     connect(bridge.get(), &QtProgressReporter::started, this,
-            [this](const QString &, int total) { setWriteProgress(m_writeLabel, 0, total); });
+            [this](const QString &, int total) { setHalfProgress(m_writeLabel, 0, total); });
     connect(bridge.get(), &QtProgressReporter::progressed, this,
-            [this](int current) { setWriteProgress(m_writeLabel, current, m_writeTotal); });
+            [this](int current) { setHalfProgress(m_writeLabel, current, m_halfTotal); });
     connect(bridge.get(), &QtProgressReporter::warningRaised, this,
             [this](const QString &text) { setWriteProgress(text, m_writeCurrent, m_writeTotal); });
 
@@ -1155,10 +1169,20 @@ void LibraryEditSession::onSaveFinished()
     const bool madeBackups = !result.backups.empty();
     if (undoRan && finished) {
         m_lastBackups.clear();
+    } else if (!undoRan && finished && m_savingHalf == SaveHalf::Second) {
+        // Both halves of one click are in: Undo Last Save takes back the
+        // click, so the first half's backups stay, the second's after them.
+        // The undo restores the last first, so a file both halves backed
+        // up comes back as the first half found it, before the click.
+        m_lastBackups.insert(m_lastBackups.end(), std::make_move_iterator(result.backups.begin()),
+                             std::make_move_iterator(result.backups.end()));
     } else if (!undoRan && (finished || madeBackups)) {
         // A save refused before it made a backup changed nothing on the
         // stick and leaves the last save's backups -- an adopted
-        // interrupted save's among them -- where they were.
+        // interrupted save's among them -- where they were. So does a
+        // second half that failed and went back whole: the first half's
+        // backups stay the way back. One whose own way back failed leaves
+        // only its backups, the way back to how the first half left it.
         m_lastBackups = std::move(result.backups);
     }
     // An undo that itself failed keeps the backups it was restoring from,
@@ -1234,30 +1258,53 @@ void LibraryEditSession::onSaveFinished()
             emit pendingChanged();
             emit stateChanged();
             m_registry->sessionStateChanged();
-            m_savingHalf = SaveHalf::Second;
             std::vector<std::shared_ptr<PendingChange>> tree = changesReshapingTree(true);
-            const QString refusal = tree.empty() ? QString() : saveRefusal(tree);
-            if (!tree.empty() && refusal.isEmpty()) {
+            // Cancel pressed as the first half came in (a page told of it
+            // above may press it too): the second half is not started.
+            const QString refusal = tree.empty() || m_cancelRequested ? QString() : saveRefusal(tree);
+            if (!tree.empty() && !m_cancelRequested && refusal.isEmpty()) {
                 qCInfo(lcSave) << "session: first half saved, saving the playlist tree";
+                m_savingHalf = SaveHalf::Second;
+                m_barFrom = m_barTo;
+                m_barTo = kBothHalvesBar;
                 startSave(std::move(tree));
                 return;
             }
-            // Refused before it wrote or backed up anything: said as the
-            // second half's failure, its edits still waiting.
-            int units = 0;
-            for (const auto &change : tree) {
-                units += change->unitsWritten();
+            if (m_cancelRequested) {
+                qCInfo(lcSave) << "session: cancelled between the halves, the playlist tree waits";
+                summary[QStringLiteral("total")] = summary.value(QStringLiteral("total")).toInt() + treeUnitsWaiting;
+                summary[QStringLiteral("cancelled")] = true;
+                addTreeEditsNotTriedNote(summary, TreeEditsNotTried::Cancelled);
+                m_firstHalfSummary.clear();
+                m_firstHalfSkippedIds.clear();
+                m_savingHalf = SaveHalf::None;
+            } else {
+                // Refused before it wrote or backed up anything: said as the
+                // second half's failure, its edits still waiting.
+                m_savingHalf = SaveHalf::Second;
+                int units = 0;
+                for (const auto &change : tree) {
+                    units += change->unitsWritten();
+                }
+                summary = {{"written", 0},     {"total", units},       {"skipped", 0},
+                           {"leftAlone", 0},   {"damagedRow", 0},      {"cancelled", false},
+                           {"error", refusal}, {"rolledBack", false}};
+                skippedIds.clear();
             }
-            summary = {{"written", 0},     {"total", units},       {"skipped", 0},
-                       {"leftAlone", 0},   {"damagedRow", 0},      {"cancelled", false},
-                       {"error", refusal}, {"rolledBack", false}};
-            skippedIds.clear();
         } else {
             // Not all of the first half is in: the tree edits were not
             // tried, and wait on with whatever of the first half did.
             summary[QStringLiteral("total")] = summary.value(QStringLiteral("total")).toInt() + treeUnitsWaiting;
             if (finished && stopped) {
                 summary[QStringLiteral("cancelled")] = true;
+            }
+            // A Discard pressed during the save drops them too: nothing
+            // waits to be told of.
+            if (treeUnitsWaiting > 0 && !m_discardAfterWrite) {
+                const bool userStopped = result.cancelled || m_cancelRequested;
+                addTreeEditsNotTriedNote(summary, userStopped ? TreeEditsNotTried::Cancelled
+                                                  : !finished ? TreeEditsNotTried::Failed
+                                                              : TreeEditsNotTried::OtherEditsLeft);
             }
             m_savingHalf = SaveHalf::None;
         }
@@ -1269,6 +1316,8 @@ void LibraryEditSession::onSaveFinished()
         m_firstHalfSkippedIds.clear();
     }
     m_savingHalf = SaveHalf::None;
+    m_barFrom = 0;
+    m_barTo = 0;
     m_lastSummary = summary;
 
     // Cleared before writing turns false, so nothing sees a passive save
@@ -1315,7 +1364,10 @@ QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, cons
     both[QStringLiteral("info")] = joined("info", QStringLiteral(" "));
     both[QStringLiteral("infoClauses")] = first.value(QStringLiteral("infoClauses")).toStringList()
                                           + second.value(QStringLiteral("infoClauses")).toStringList();
-    both[QStringLiteral("cancelled")] = second.value(QStringLiteral("cancelled")).toBool();
+    // Either half stopped at the user's request; the first never is when
+    // the second runs, but the summary says the click, not one half.
+    both[QStringLiteral("cancelled")] =
+        first.value(QStringLiteral("cancelled")).toBool() || second.value(QStringLiteral("cancelled")).toBool();
     both[QStringLiteral("failedId")] = second.value(QStringLiteral("failedId"));
     // Never "nothing was changed": the first half is on the stick.
     both[QStringLiteral("rolledBack")] = false;
@@ -1340,6 +1392,23 @@ QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, cons
                              "waiting: fix what stopped them, then Save again, or discard them.")
                   .arg(why);
     return both;
+}
+
+void LibraryEditSession::addTreeEditsNotTriedNote(QVariantMap &summary, TreeEditsNotTried why)
+{
+    const QString note =
+        why == TreeEditsNotTried::Failed
+            ? QStringLiteral("The folder moves and new folders were not tried, because the other edits did not all "
+                             "save. They are still waiting: fix what stopped the save, then Save again, or discard "
+                             "them.")
+        : why == TreeEditsNotTried::Cancelled
+            ? QStringLiteral("The folder moves and new folders were not tried, because the save was stopped before "
+                             "them. They are still waiting: Save again to write them, or discard them.")
+            : QStringLiteral("The folder moves and new folders were not tried, because some of the other edits are "
+                             "still waiting. Save again to write those first and the folder moves and new folders "
+                             "after them, or discard them.");
+    const QString notes = summary.value(QStringLiteral("notes")).toString();
+    summary[QStringLiteral("notes")] = notes.isEmpty() ? note : notes + QLatin1Char('\n') + note;
 }
 
 void LibraryEditSession::discard()
@@ -1491,6 +1560,23 @@ void LibraryEditSession::setWriting(bool writing)
     m_writing = writing;
     emit stateChanged();
     m_registry->sessionStateChanged();
+}
+
+void LibraryEditSession::setHalfProgress(const QString &label, int current, int total)
+{
+    m_halfCurrent = current;
+    m_halfTotal = total;
+    if (m_barTo <= 0) {
+        setWriteProgress(label, current, total);
+        return;
+    }
+    // Not yet counted: the bar stays where this half starts, and never
+    // falls back to sweeping between the halves.
+    const int span = m_barTo - m_barFrom;
+    const int at = total > 0
+        ? m_barFrom + static_cast<int>(static_cast<qint64>(span) * std::clamp(current, 0, total) / total)
+        : m_barFrom;
+    setWriteProgress(label, at, kBothHalvesBar);
 }
 
 void LibraryEditSession::setWriteProgress(const QString &label, int current, int total)

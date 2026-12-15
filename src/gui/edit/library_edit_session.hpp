@@ -319,6 +319,10 @@ private:
     // One summary of the two halves of a save, the first saved: `second`
     // as the second half ended (or was refused).
     QVariantMap bothHalvesSummary(const QVariantMap &first, const QVariantMap &second) const;
+    // Why the second half of a save (the tree edits) was never started;
+    // added to the summary's notes, which say so and what to do next.
+    enum class TreeEditsNotTried { Failed, Cancelled, OtherEditsLeft };
+    static void addTreeEditsNotTriedNote(QVariantMap &summary, TreeEditsNotTried why);
     void setWriting(bool writing);
     void setWriteProgress(const QString &label, int current, int total);
 
@@ -398,6 +402,16 @@ private:
     // The first half's summary and skipped ids while the second runs.
     QVariantMap m_firstHalfSummary;
     QStringList m_firstHalfSkippedIds;
+    // One bar for both halves (#58): each half's own count is drawn into
+    // its stretch [m_barFrom, m_barTo) of a bar kBothHalvesBar long, so it
+    // never runs back when the second half starts. m_barTo 0: one save,
+    // its count shown as it comes.
+    static constexpr int kBothHalvesBar = 1000;
+    int m_barFrom = 0;
+    int m_barTo = 0;
+    int m_halfCurrent = 0;
+    int m_halfTotal = 0;
+    void setHalfProgress(const QString &label, int current, int total);
 };
 
 }  // namespace seabass::gui

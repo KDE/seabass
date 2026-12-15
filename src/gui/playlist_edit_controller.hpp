@@ -277,6 +277,11 @@ public:
     // Creates an empty folder at the top level, last there
     // (CreateFolderChange). It may be the target of a move staged after it.
     Q_INVOKABLE bool createFolder(const QString &rekordboxPath, const QString &enginePath, const QString &name);
+    // True for a folder this controller made and saved in this session.
+    // An empty Engine folder reads back as a playlist (Engine keeps no
+    // folder flag), so the list asks this to keep showing it as a folder.
+    // Read again when pendingRevision moves; known until the app closes.
+    Q_INVOKABLE bool madeAsFolder(const QString &path) const { return madeAs(path, true); }
     // The moves and new folders staged, in the order they will be written,
     // for the playlist list to show them before Save: {kind: "move",
     // titles, parent, before} (the titles of movePlaylist's arguments, as
@@ -506,9 +511,14 @@ private:
     // A move or a new folder is staged on this stick, by any controller.
     bool treeEditWaiting() const;
     // Why an edit that makes, renames or deletes `names` cannot be staged
-    // now: a move or new folder staged on this controller relies on one
-    // of them (or on something inside one). Empty when it can.
+    // now: a move or new folder staged on this stick, by any controller,
+    // relies on one of them (or on something inside one). Empty when it can.
     QString treeNameConflict(const QStringList &names) const;
+    // Why a move or new folder relying on `reliedOn` cannot be staged now:
+    // an edit staged on this stick, by any controller, deletes one of them
+    // (or something holding one) or renames it away. `what` opens the
+    // refusal ("Moving \"X\""). Empty when it can.
+    QString treeEditReliesOnRemoved(const QStringList &reliedOn, const QString &what) const;
     // The files each staged delete of a playlist's tracks takes, by the
     // change's id, spelt as paths are compared (normalizedPathKey).
     std::map<QString, std::set<std::string>> m_trackDeletes;

@@ -2107,6 +2107,33 @@ QString MovePlaylistChange::idFor(const std::vector<std::string> &playlist, int 
     return id;
 }
 
+QStringList MovePlaylistChange::playlistNamesReliedOn() const
+{
+    const auto joined = [](const std::vector<std::string> &titles) {
+        QStringList parts;
+        for (const auto &t : titles) {
+            parts << QString::fromStdString(t);
+        }
+        return parts.join(QLatin1Char('/'));
+    };
+    QStringList names;
+    if (m_playlist.empty()) {
+        return names;
+    }
+    // The node, the folder it goes into, and the names it takes there: its
+    // own and the sibling it lands before.
+    const QString parent = joined(m_parent);
+    const QString prefix = parent.isEmpty() ? QString() : parent + QLatin1Char('/');
+    names << joined(m_playlist) << prefix + QString::fromStdString(m_playlist.back());
+    if (!parent.isEmpty()) {
+        names << parent;
+    }
+    if (!m_before.empty()) {
+        names << prefix + QString::fromStdString(m_before);
+    }
+    return names;
+}
+
 QString MovePlaylistChange::id() const
 {
     return idFor(m_playlist, m_staging);
