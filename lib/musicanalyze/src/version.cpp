@@ -18,6 +18,11 @@ const char *version()
         MUSICANALYZE_VERSION_PATCH);
 }
 
+int versionNumber()
+{
+    return MUSICANALYZE_VERSION;
+}
+
 Revisions revisions()
 {
     return Revisions{GridRevision, KeyRevision, WaveformRevision};

@@ -1983,7 +1983,7 @@ a change made by hand.
 ### A whole BPM keeps a track straight (a setting, off by default)
 
 By ear the rule is no clear gain, so it is a setting
-(`music/analysisPreferWholeBpm`, `TempoRange::preferWholeBpm`), in
+(`music/analysisPreferWholeBpm`, `GridShape::PreferWholeBpm`), in
 Preferences under Analysis, and off unless someone turns it on. With
 it off every grid is what it was: GridRevision stays 6. Blind, with and
 without the rule, on 21 of the tracks it changes: the rule's grid 5, the
@@ -1991,7 +1991,7 @@ grid without it 4, both 1, neither 2 (7 could not be told, 2 not
 answered).
 
 Beside it is a second setting, only static grids
-(`music/analysisStaticGridsOnly`, `TempoRange::straightOnly`), off as
+(`music/analysisStaticGridsOnly`, `GridShape::StraightOnly`), off as
 well: a track that would be followed keeps the straight grid, at the
 whole BPM where both are on and one fits. The stick's analysis ledger
 records both with every track (format 3, `analyserSettings`), and

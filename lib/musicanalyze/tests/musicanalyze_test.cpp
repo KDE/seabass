@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "musicanalyze/analysis.hpp"
+#include "musicanalyze/experimental/mix.hpp"
 #include "musicanalyze/version.hpp"
 
 namespace
@@ -1570,6 +1571,13 @@ void theVersionIsTheHeaders()
     const std::string expected = std::to_string(MUSICANALYZE_VERSION_MAJOR) + "." + std::to_string(MUSICANALYZE_VERSION_MINOR) + "."
                                  + std::to_string(MUSICANALYZE_VERSION_PATCH);
     check(version() == expected, "version() is the header's: " + std::string(version()));
+    check(versionNumber() == MUSICANALYZE_VERSION
+              && MUSICANALYZE_VERSION == MUSICANALYZE_VERSION_CHECK(MUSICANALYZE_VERSION_MAJOR, MUSICANALYZE_VERSION_MINOR, MUSICANALYZE_VERSION_PATCH),
+          "versionNumber() is the header's MUSICANALYZE_VERSION: " + std::to_string(versionNumber()));
+    check(MUSICANALYZE_VERSION_CHECK(0, 9, 0) > MUSICANALYZE_VERSION_CHECK(0, 8, 99) && MUSICANALYZE_VERSION_CHECK(1, 0, 0) > MUSICANALYZE_VERSION_CHECK(0, 255, 255),
+          "versions compare as numbers");
+    check(experimental::mixRevision() >= 1, "the mix measures have a revision of the linked library");
+    check(Beat{}.beatInBar == UnknownBeatInBar && UnknownBeatInBar == 0, "a beat's place in the bar is unknown unless said");
     check(revisions().grid >= 1 && revisions().key >= 1 && revisions().waveform >= 1, "every part has a revision");
 }
 

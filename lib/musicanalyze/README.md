@@ -43,9 +43,10 @@ for (const musicanalyze::Beat &beat : found.grid.beats) {
 }
 // found.grid.usualBpm, found.grid.shape (musicanalyze::GridShape)
 // found.grid.isValid(), else found.grid.error says why (musicanalyze::AnalysisError)
+// found.grid.tempoRange: the range it was found in, made valid
 // found.key.key (with musicanalyze::keyName()), found.key.margin
 // found.waveform.entries: 150 a second, low / mid / high / overall
-// found.revisions: which code made each part
+// found.revisions, and each part's own revision: which code made it
 ```
 
 The track need not be in memory. Feed it as the decoder gives it, in
@@ -60,6 +61,20 @@ while (/* the decoder has more */) {
 const musicanalyze::Analysis found = analyzer.finish();
 ```
 
+How the grid is looked for is a `GridOptions`: the tempo range a beat
+may have, and the grid's shape (`GridShape`: follow a tempo that moves,
+the default; prefer a whole BPM; straight grids only; or both). Set the
+fields by name, so a field added later cannot take a number meant for
+another:
+
+```cpp
+const musicanalyze::GridOptions dnb{
+    .tempoRange = {.lowestBpm = 88, .highestBpm = 175},
+    .shape = musicanalyze::GridShape::PreferWholeBpm,
+};
+const musicanalyze::Analysis found = musicanalyze::analyze(samples, 44100, dnb);
+```
+
 Each part can be called on its own, whole or in pieces:
 `analyzeBeatGrid()` and `BeatGridAnalyzer` (grid.hpp), `analyzeKey()`
 and `KeyAnalyzer` (key.hpp), `measureWaveform()` and `WaveformMeter`
@@ -67,6 +82,8 @@ and `KeyAnalyzer` (key.hpp), `measureWaveform()` and `WaveformMeter`
 Each result's `error` says why there is none, as one `AnalysisError`
 for every part (error.hpp); `isValid()` is the check, and
 `errorString()` gives a text for a log, not for comparing.
+`isBeatGridSampleRateSupported()`, `isKeySampleRateSupported()` and
+`isWaveformSampleRateSupported()` answer before a file is decoded.
 Decoding is the caller's: the library takes samples, not files.
 
 ## Mixing measures (experimental)
@@ -125,7 +142,8 @@ build/musicanalyze_example --demo     # a made-up track at 128 BPM
 Sample rates are in Hz, the times in a result in milliseconds from the
 first sample, tempo in beats per minute; the mixing measures give their
 lengths in seconds (see mix.hpp). All functions are reentrant: the ones
-that take a whole track (`analyze()` and the `...FromSamples()` family)
+that take a whole track (`analyze()`, `analyzeBeatGrid()`, `analyzeKey()`
+and `measureWaveform()`)
 keep no shared state and may be called from several threads at once. An
 analyzer or meter is not thread safe: use one instance from one thread
 at a time; the pieces fed to it are copied from, not kept. The grid
@@ -168,7 +186,7 @@ strict C++20 whatever the project around it uses.
 
 Two things are numbered, in `include/musicanalyze/version.hpp`:
 
-- The library's **version** (0.8.0) is about its interface. Before 1.0
+- The library's **version** (0.9.0) is about its interface. Before 1.0
   every minor version may change it; a patch version never does. Nothing
   under `experimental` (the header directory `musicanalyze/experimental/`
   and the namespace `musicanalyze::experimental`) is covered: any
@@ -183,6 +201,9 @@ Two things are numbered, in `include/musicanalyze/version.hpp`:
   than a place in `Revisions` and `tests/results.txt`: they are
   experimental and change on their own, and the revisions an
   application stores beside its analyses should not move with them.
+
+`CHANGELOG.md` says what changed in the interface with each version, and
+holds the history of values that left the headers.
 
 ## Tests
 

@@ -70,7 +70,7 @@ std::string keyName(MusicalKey key);
 /// The lowest sample rate a key is read at: under it the top of the five
 /// octaves would be missing or folded. No file a DJ plays is sampled that
 /// low.
-constexpr int KeyLowestSampleRateHz = 8000;
+inline constexpr int KeyLowestSampleRateHz = 8000;
 
 /// \brief Whether a key is read from audio at this rate.
 /// \param sampleRateHz The rate to ask about, in Hz.

@@ -197,6 +197,7 @@ int main()
         {"waveform.hpp", "bool isValid() const", {}},
         {"experimental/mix.hpp", "bool isValid() const", {}},
         {"version.hpp", "const char *version()", {}},
+        {"version.hpp", "int versionNumber()", {}},
         {"version.hpp", "Revisions revisions()", {}},
     };
     for (const auto &f : functions) {

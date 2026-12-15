@@ -2965,7 +2965,7 @@ BeatGridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, Gri
             // A beat on its hit or calmed into the track is in it: the
             // calmed one can be a few ms before the start.
             if (std::max(followed[i], calm[i]) - FollowedGridEarlierMs >= 0.0) {
-                analysis.beats.push_back({std::max(calm[i] - FollowedGridEarlierMs, 0.0), 0});
+                analysis.beats.push_back({std::max(calm[i] - FollowedGridEarlierMs, 0.0), UnknownBeatInBar});
             }
         }
     } else {
@@ -2994,15 +2994,15 @@ BeatGridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, Gri
         // moved, the grid may have one before it that is in the track
         // too, and moved earlier one more at the end.
         if (!straight.empty() && straight.front() + onTheHit - period >= 0.0) {
-            analysis.beats.push_back({straight.front() + onTheHit - period, 0});
+            analysis.beats.push_back({straight.front() + onTheHit - period, UnknownBeatInBar});
         }
         for (const double time : straight) {
             if (time + onTheHit >= 0.0 && time + onTheHit <= last) {
-                analysis.beats.push_back({time + onTheHit, 0});
+                analysis.beats.push_back({time + onTheHit, UnknownBeatInBar});
             }
         }
         if (!straight.empty() && straight.back() + onTheHit + period <= last) {
-            analysis.beats.push_back({straight.back() + onTheHit + period, 0});
+            analysis.beats.push_back({straight.back() + onTheHit + period, UnknownBeatInBar});
         }
     }
     analysis.confidence = sure;

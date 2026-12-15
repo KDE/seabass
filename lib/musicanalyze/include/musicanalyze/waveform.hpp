@@ -40,17 +40,17 @@ namespace musicanalyze
 /// its correlation falls below the mid byte's between 130 and 160 Hz; the
 /// mid byte follows 250 Hz to 1.6 kHz and falls below the high byte
 /// between 1.6 and 2 kHz. Round numbers inside those ranges, not a fit.
-constexpr int WaveformEntriesPerSecond = 150;
+inline constexpr int WaveformEntriesPerSecond = 150;
 /// The edge between the low and the mid band.
-constexpr double WaveformLowMidEdgeHz = 150.0;
+inline constexpr double WaveformLowMidEdgeHz = 150.0;
 /// The edge between the mid and the high band.
-constexpr double WaveformMidHighEdgeHz = 2000.0;
+inline constexpr double WaveformMidHighEdgeHz = 2000.0;
 /// The lowest sample rate a waveform is measured at. Below it the 2 kHz
 /// edge comes too near half the rate, and at 4 kHz and under the filters
 /// no longer hold: every level would stick at 1. No file a DJ plays is
 /// sampled that low, so such a source gives an empty waveform and the
 /// error AnalysisError::SampleRateTooLow.
-constexpr int WaveformLowestSampleRateHz = 8000;
+inline constexpr int WaveformLowestSampleRateHz = 8000;
 
 /// \brief Whether a waveform is measured from audio at this rate.
 /// \param sampleRateHz The rate to ask about, in Hz.

@@ -12,6 +12,75 @@ they came to be.
 
 ## 0.9.0
 
+One break of the interface for its names and shapes. No revision went
+up: every result is the same as under 0.8.0.
+
+### The experimental mix measures
+
+- mix.hpp is `musicanalyze/experimental/mix.hpp`, and everything in it is
+  in namespace `musicanalyze::experimental`. Nothing under `experimental`
+  is covered by the stability policy.
+- `experimental::mixRevision()`: the mix revision of the linked library,
+  to compare stored measures with, rather than the header's
+  `MixRevision`.
+- `MixGridFit`'s four `refused...` bools are one `GridRefusal refusals`
+  (flags, with `|`, `&`, `|=` and `hasRefusal()`).
+- `MixMeasures`: `groove` is `std::optional<GrooveProfile>` (no more
+  `hasGroove`), `kickSteady` is `isKickSteady`, `barKnown` is
+  `hasDownbeat`, `beatMs` is `beatIntervalMs`.
+- `GroovePicture` is `GrooveProfile`. `GrooveFit`: `compared`,
+  `swingCompared`, `lowCompared` are `isCompared`, `isSwingCompared`,
+  `isLowEndCompared`; `upperA`/`upperB` are `swingShareFirst`/
+  `swingShareSecond`, `bassA`/`bassB` are `bassShareFirst`/
+  `bassShareSecond`.
+- `gridOffTheBeat()` is `isGridHalfBeatOut()`, `mixSampleRateTaken()` is
+  `isMixSampleRateSupported()`, `kicksAlike()` is `areKicksAlike()`.
+- `MixRate`, `MixLowestRateHz`, `MixHighestRateHz` are
+  `MixWorkingSampleRateHz`, `MixLowestSampleRateHz`,
+  `MixHighestSampleRateHz`.
+
+### The grid
+
+- `TempoRange` holds `lowestBpm` and `highestBpm` only (were `lowBpm`,
+  `highBpm`, `preferWholeBpm`, `straightOnly`). The grid's shape is the
+  enum `GridShape` (`FollowTempo`, `PreferWholeBpm`, `StraightOnly`,
+  `StraightWholeBpm`), and the two are `GridOptions`, which `analyze()`,
+  `Analyzer`, `analyzeBeatGrid()` and `BeatGridAnalyzer` take.
+- `gridFromSamples()` is `analyzeBeatGrid()`; `GridAnalysis` is
+  `BeatGridAnalysis`.
+- `BeatGridAnalysis::followsTempo` is `shape`, a `GridShape`
+  (`FollowTempo`, `StraightOnly`, or `StraightWholeBpm` where the whole
+  BPM preference chose the tempo). New on it: `usualBpm` (was
+  `Analysis::bpm`, which is gone), `tempoRange` (the range it was found
+  in, normalized) and `revision`.
+- `usableTempoRange()` is `TempoRange::normalized()`; `usualBpm()` takes
+  a `std::span<const Beat>`.
+- `isBeatGridSampleRateSupported()`.
+
+### The key
+
+- `keyFromSamples()` is `analyzeKey()`.
+- `MusicalKey` holds `PitchClass tonic` and `Mode mode` (were `int tonic`
+  and `bool minor`).
+- `pitchPicture()` is gone. The same values are `PitchProfile` (with
+  `PitchProfileOctaves`) and come on `KeyAnalysis::pitchProfile`, from
+  the whole and the streaming form alike.
+- `KeyAnalysis::revision`; `isKeySampleRateSupported()`.
+
+### The waveform
+
+- `waveformFromSamples()` is `measureWaveform()`; `AudioWaveform` is
+  `Waveform`.
+- `Waveform::revision`; `reduceWaveform()` takes a
+  `std::span<const WaveformEntry>`; `isWaveformSampleRateSupported()`.
+
+### Everything else
+
+- `versionNumber()`, `MUSICANALYZE_VERSION` and
+  `MUSICANALYZE_VERSION_CHECK()`, to compare versions as numbers.
+- `UnknownBeatInBar` names the 0 of `Beat::beatInBar`.
+- Public constants are `inline constexpr` throughout.
+
 ### Calibration values no longer in the headers
 
 The three values that place a found grid against the audio were

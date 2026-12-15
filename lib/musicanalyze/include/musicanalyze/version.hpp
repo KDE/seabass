@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 /// \file
-/// \brief The library's version numbers and what made a result: Revisions, version(), revisions().
+/// \brief The library's version numbers and what made a result: Revisions, version(), versionNumber(), revisions().
 
 #pragma once
 
@@ -12,9 +12,15 @@
 /// The major version.
 #define MUSICANALYZE_VERSION_MAJOR 0
 /// The minor version.
-#define MUSICANALYZE_VERSION_MINOR 8
+#define MUSICANALYZE_VERSION_MINOR 9
 /// The patch version.
 #define MUSICANALYZE_VERSION_PATCH 0
+/// A version as one number, to compare with MUSICANALYZE_VERSION:
+/// `#if MUSICANALYZE_VERSION >= MUSICANALYZE_VERSION_CHECK(0, 9, 0)`.
+#define MUSICANALYZE_VERSION_CHECK(major, minor, patch) (((major) << 16) | ((minor) << 8) | (patch))
+/// The version of the headers as one number (MUSICANALYZE_VERSION_CHECK).
+#define MUSICANALYZE_VERSION                                                                                                        \
+    MUSICANALYZE_VERSION_CHECK(MUSICANALYZE_VERSION_MAJOR, MUSICANALYZE_VERSION_MINOR, MUSICANALYZE_VERSION_PATCH)
 
 namespace musicanalyze
 {
@@ -77,10 +83,15 @@ struct Revisions
 };
 
 /// \brief The version of the library that is linked.
-/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.8.0"),
+/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.9.0"),
 /// where the lines above are those of the headers a caller was built with.
 /// \since 0.1
 const char *version();
+/// \brief The version of the library that is linked, as one number.
+/// \return MUSICANALYZE_VERSION as the library was built: compare it with
+/// MUSICANALYZE_VERSION_CHECK(), not the text of version().
+/// \since 0.9
+int versionNumber();
 /// \brief The revisions of the library that is linked.
 /// \return One revision number a part, of the library that is linked:
 /// the same as GridRevision, KeyRevision and WaveformRevision in the

@@ -145,7 +145,7 @@ struct BeatGridAnalysis
 /// the analyzer listens to begins at 1.5 kHz, and under 3 kHz its filters
 /// are no filters at all; from 8 kHz, as for the key and the waveform,
 /// every band has room. No file a DJ plays is sampled that low.
-constexpr int GridLowestSampleRateHz = 8000;
+inline constexpr int GridLowestSampleRateHz = 8000;
 
 /// \brief Whether a beat grid is looked for in audio at this rate.
 /// \param sampleRateHz The rate to ask about, in Hz.
@@ -235,7 +235,7 @@ bool isBeatGridSampleRateSupported(int sampleRateHz);
 /// changes, where hits played loosely would change it at every beat.
 ///
 /// What it does not do yet: say which beat starts the bar (beatInBar is
-/// 0).
+/// UnknownBeatInBar).
 BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {});
 
 /// \brief The grid of audio that comes in pieces.
