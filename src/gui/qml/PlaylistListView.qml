@@ -198,6 +198,7 @@ ListView {
     property int checkRevision: 0
     signal playlistCheckToggled(string name, bool checked)
     signal createRequested()
+    signal newFolderRequested()
     // A playlist staged to be created was clicked.
     signal newPlaylistPicked(string name)
     // Hovering a playlist shows its summary (PlaylistSummaryPopup.qml),
@@ -255,7 +256,7 @@ ListView {
         }
     }
     function updateSummary() {
-        if (!root.summariesEnabled) {
+        if (!root.summariesEnabled || root.rowDragging) {
             root.closeSummary();
             return;
         }
@@ -346,14 +347,86 @@ ListView {
     // remembered by), name (its own title), depth, folder, playlist,
     // parent}. A controller that publishes no tree (or a list of plain
     // names) gives a flat one, the full names at the top level.
+    // Moves and new folders staged but not saved (the playlist edit
+    // controller's stagedTreeEdits(): {kind: "move", titles, parent,
+    // before} and {kind: "folder", name}) are replayed over it, so the list
+    // shows the tree as Save will leave it. A moved row keeps its path (the
+    // name the rest of the page knows it by) and its key, and is marked
+    // `moved`; a folder still to be made is marked `staged`.
+    property var treeEdits: []
     readonly property var treeRows: {
         const rows = root.scanController.playlistTreeRows ?? [];
-        if (rows.length > 0) {
-            return rows;
-        }
-        return (root.scanController.playlistNames ?? []).map(n => ({
+        const base = rows.length > 0 ? rows : (root.scanController.playlistNames ?? []).map(n => ({
             path: n, key: n, name: n, depth: 0, folder: false, playlist: true, parent: ""
         }));
+        return root.applyTreeEdits(base, root.treeEdits);
+    }
+    function applyTreeEdits(rows, edits) {
+        if (!edits || edits.length === 0) {
+            return rows;
+        }
+        const roots = [];
+        const stack = [];
+        for (const row of rows) {
+            const node = {row: row, children: []};
+            stack.length = Math.min(stack.length, row.depth);
+            (stack.length > 0 ? stack[stack.length - 1].children : roots).push(node);
+            stack.push(node);
+        }
+        // The node a list of titles from the top level names, and the
+        // siblings it stands among.
+        const locate = titles => {
+            let level = roots;
+            let found = null;
+            for (const title of titles) {
+                found = level.find(n => n.row.name === title) ?? null;
+                if (found === null) {
+                    return null;
+                }
+                level = found.children;
+            }
+            return found === null ? null : {node: found, siblings: found === null ? null : siblingsOf(titles)};
+        };
+        const siblingsOf = titles => {
+            let level = roots;
+            for (let i = 0; i < titles.length - 1; ++i) {
+                level = level.find(n => n.row.name === titles[i]).children;
+            }
+            return level;
+        };
+        const holds = (node, other) => node === other || node.children.some(c => holds(c, other));
+        for (const edit of edits) {
+            if (edit.kind === "folder") {
+                roots.push({row: {path: edit.name, key: edit.name, name: edit.name, depth: 0, folder: true,
+                                  playlist: false, parent: "", staged: true}, children: []});
+                continue;
+            }
+            const source = locate(edit.titles);
+            if (source === null) {
+                continue;
+            }
+            let into = roots;
+            if (edit.parent.length > 0) {
+                const target = locate(edit.parent);
+                if (target === null || holds(source.node, target.node)) {
+                    continue;
+                }
+                into = target.node.children;
+            }
+            source.siblings.splice(source.siblings.indexOf(source.node), 1);
+            const at = edit.before.length > 0 ? into.findIndex(n => n.row.name === edit.before) : -1;
+            into.splice(at < 0 ? into.length : at, 0, source.node);
+            source.node.row = Object.assign({}, source.node.row, {moved: true});
+        }
+        const out = [];
+        const flatten = (nodes, depth, parentPath) => {
+            for (const n of nodes) {
+                out.push(Object.assign({}, n.row, {depth: depth, parent: parentPath}));
+                flatten(n.children, depth + 1, n.row.path);
+            }
+        };
+        flatten(roots, 0, "");
+        return out;
     }
     readonly property var treeRowByPath: {
         const byPath = new Map();
@@ -457,9 +530,186 @@ ListView {
         }
     }
 
+    // Moving a playlist or folder by dragging its row (Browse): the host
+    // sets treeDragEnabled; the rows are the tree only while no filter
+    // narrows the list, so a filter turns it off. A drop onto the middle of
+    // a folder row puts the row last in that folder (the folder wears the
+    // accent outline), a drop at the edge of a row puts it before or after
+    // that row in the row's own folder (an insertion line, indented to the
+    // folder it goes into). The list only says what was asked, with
+    // treeMoveRequested(titles, parentTitles, beforeSibling), and the host
+    // stages it and shows a refusal. Dropped where it already is, or into
+    // itself, it asks nothing.
+    property bool treeDragEnabled: false
+    readonly property bool canMoveTree: root.treeDragEnabled && !root.filtering
+    signal treeMoveRequested(var titles, var parentTitles, string beforeSibling)
+    // The tree row being dragged (null when none), and what a drop at the
+    // pointer would do now (null: nothing): {intoPath: the folder it goes
+    // into when the pointer is on its middle, else "", parentTitles,
+    // before, lineY (content), lineDepth}.
+    property var dragRow: null
+    property var dropPlan: null
+    readonly property bool rowDragging: root.dragRow !== null
+    property point dragPoint: Qt.point(0, 0)
+
+    function titlesAt(rows, index) {
+        const titles = [];
+        let depth = rows[index].depth;
+        titles.push(rows[index].name);
+        for (let i = index - 1; i >= 0 && depth > 0; --i) {
+            if (rows[i].depth < depth) {
+                titles.unshift(rows[i].name);
+                depth = rows[i].depth;
+            }
+        }
+        return titles;
+    }
+    function subtreeEnd(rows, index) {
+        let end = index + 1;
+        while (end < rows.length && rows[end].depth > rows[index].depth) {
+            ++end;
+        }
+        return end;
+    }
+    function nextSiblingName(rows, index) {
+        const end = root.subtreeEnd(rows, index);
+        return end < rows.length && rows[end].depth === rows[index].depth ? rows[end].name : "";
+    }
+    // What a drop of `source` would do with the pointer at content height
+    // y, or null.
+    function planDrop(source, y) {
+        const rows = root.treeRows;
+        const si = rows.findIndex(r => r.path === source.path);
+        const at = root.indexAt(root.width / 2, y);
+        const item = at >= root.fixedRowCount ? root.itemAtIndex(at) : null;
+        if (si < 0 || item === null || item === undefined || item.treeRow === undefined || item.isNew) {
+            return null;
+        }
+        const ti = rows.findIndex(r => r.path === item.treeRow.path);
+        if (ti < 0) {
+            return null;
+        }
+        // Never into itself or what it holds.
+        if (ti >= si && ti < root.subtreeEnd(rows, si)) {
+            return null;
+        }
+        const target = rows[ti];
+        const f = (y - item.y) / item.height;
+        let parentIndex = -1;
+        let before = "";
+        let lineDepth = target.depth;
+        let lineY = item.y;
+        let into = "";
+        const open = target.folder && root.isFolderOpen(target);
+        const hasChildren = ti + 1 < rows.length && rows[ti + 1].depth > target.depth;
+        const after = () => {
+            lineY = item.y + item.height;
+            before = root.nextSiblingName(rows, ti);
+        };
+        const parentOf = i => {
+            for (let j = i - 1; j >= 0; --j) {
+                if (rows[j].depth < rows[i].depth) {
+                    return j;
+                }
+            }
+            return -1;
+        };
+        if (target.folder && f >= 0.25 && f <= 0.75) {
+            parentIndex = ti;
+            into = target.path;
+            lineDepth = target.depth + 1;
+        } else if (f < (target.folder ? 0.25 : 0.5)) {
+            parentIndex = parentOf(ti);
+            before = target.name;
+        } else if (open && hasChildren) {
+            parentIndex = ti;
+            before = rows[ti + 1].name;
+            lineDepth = target.depth + 1;
+            lineY = item.y + item.height;
+        } else {
+            parentIndex = parentOf(ti);
+            after();
+        }
+        const parentTitles = parentIndex < 0 ? [] : root.titlesAt(rows, parentIndex);
+        const sourceParent = parentOf(si) < 0 ? [] : root.titlesAt(rows, parentOf(si));
+        if (parentTitles.join("\u001f") === sourceParent.join("\u001f")
+                && (before === source.name || before === root.nextSiblingName(rows, si))) {
+            return null;
+        }
+        return {intoPath: into, parentTitles: parentTitles, before: before, lineY: lineY, lineDepth: lineDepth};
+    }
+    function beginRowDrag(row) {
+        root.dragRow = row ?? null;
+        root.dropPlan = null;
+        root.closeSummary();
+    }
+    function moveRowDrag(scenePosition) {
+        if (root.dragRow === null) {
+            return;
+        }
+        const p = root.mapFromItem(null, scenePosition.x, scenePosition.y);
+        root.dragPoint = p;
+        root.dropPlan = root.canMoveTree ? root.planDrop(root.dragRow, p.y + root.contentY) : null;
+    }
+    function endRowDrag() {
+        const row = root.dragRow;
+        const plan = root.dropPlan;
+        root.dragRow = null;
+        root.dropPlan = null;
+        if (row === null || plan === null || !root.canMoveTree) {
+            return;
+        }
+        const rows = root.treeRows;
+        const at = rows.findIndex(r => r.path === row.path);
+        if (at < 0) {
+            return;
+        }
+        // The folder it goes into opens, so the row dropped is not lost
+        // from sight.
+        if (plan.intoPath.length > 0) {
+            const folder = root.treeRowByPath.get(plan.intoPath);
+            if (folder !== undefined && root.closedFolders.has(folder.key)) {
+                root.scanController.setPlaylistFolderCollapsed(folder.key, false);
+            }
+        }
+        root.treeMoveRequested(root.titlesAt(rows, at), plan.parentTitles, plan.before);
+    }
+    // Where it goes: an insertion line, and the row dragged, by its name.
+    Rectangle {
+        objectName: "playlistDropLine"
+        parent: root.contentItem
+        z: 5
+        visible: root.dropPlan !== null && root.dropPlan.intoPath.length === 0
+        x: 8 + (root.dropPlan !== null ? root.dropPlan.lineDepth : 0) * Theme.iconSizeSmall
+        y: (root.dropPlan !== null ? root.dropPlan.lineY : 0) - height / 2
+        width: root.width - x - 8
+        height: 2
+        radius: 1
+        color: Theme.accent
+    }
+    Rectangle {
+        objectName: "playlistDragGhost"
+        z: 6
+        visible: root.rowDragging
+        parent: root
+        x: Math.min(root.dragPoint.x + 12, root.width - width)
+        y: root.dragPoint.y + 8
+        width: ghostLabel.implicitWidth + 16
+        height: ghostLabel.implicitHeight + 8
+        radius: Theme.cornerRadius
+        color: Theme.rowHover
+        border.color: Theme.accent
+        Label {
+            id: ghostLabel
+            anchors.centerIn: parent
+            text: root.dragRow !== null ? root.dragRow.name : ""
+        }
+    }
+
     model: {
         const query = root.searchQuery.toLowerCase();
-        const staged = root.canCreate ? root.newPlaylists.filter(name => !root.listedAsTheSticks(name)) : [];
+        const staged = root.canCreate ? root.newPlaylists.filter(name => !root.listedAsTheSticks(name)
+                                                                   && root.fixedPlaylists.indexOf(name) < 0) : [];
         return root.fixedRows.map(row => row.name)
             .concat(root.filtering ? staged.filter(name => name.toLowerCase().includes(query)) : staged)
             .concat(root.treePaths.filter(name => root.fixedPlaylists.indexOf(name) < 0));
@@ -530,7 +780,15 @@ ListView {
         // summary, nothing to delete or rename; its menu takes it back.
         readonly property bool isNew: !isFixed && root.canCreate && root.newPlaylists.indexOf(modelData) >= 0
             && !root.listedAsTheSticks(modelData)
-        pendingNew: isNew
+        pendingNew: isNew || (treeRow !== undefined && treeRow.staged === true)
+        pendingMove: treeRow !== undefined && treeRow.moved === true
+        // Rows of the stick's tree move, and while no filter narrows it
+        // (the rows shown are then not the tree).
+        dragEnabled: root.canMoveTree && treeRow !== undefined && !isFixed && !isNew
+        moveDropTarget: root.dropPlan !== null && root.dropPlan.intoPath === modelData
+        onRowDragStarted: root.beginRowDrag(treeRow)
+        onRowDragMoved: scenePosition => root.moveRowDrag(scenePosition)
+        onRowDragFinished: root.endRowDrag()
         // "All tracks" counts what it lists: the rows a save wrote too,
         // until the stick has been read again.
         // Own Recordings counts its rows too: the playlist's tracks and
@@ -649,6 +907,27 @@ ListView {
                 Label {
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("Create new playlist")
+                    color: Theme.textMuted
+                }
+            }
+        }
+        ItemDelegate {
+            objectName: "newFolderRow"
+            width: root.width
+            height: 32
+            leftPadding: 8
+            onClicked: root.newFolderRequested()
+            contentItem: Row {
+                spacing: Theme.tightSpacing
+                SeabassIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconName: "folder-new"
+                    size: Theme.iconSizeSmall * 0.75
+                    color: Theme.textMuted
+                }
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("New Folder...")
                     color: Theme.textMuted
                 }
             }

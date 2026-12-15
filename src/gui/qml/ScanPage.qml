@@ -2030,6 +2030,43 @@ Page {
         createPlaylistDialog.open();
     }
 
+    // The list's "New Folder...": a name for an empty folder at the top
+    // level, made on Save. A refusal (a name taken, a playlist or move
+    // already staged) comes as the controller's text, shown as a create's.
+    SeabassDialog {
+        id: newFolderDialog
+        objectName: "newFolderDialog"
+        severity: SeabassDialog.Question
+        title: qsTr("New Folder")
+        headline: qsTr("It is made at the top of the playlist list, in every library on this stick.")
+        detailText: qsTr("Nothing changes until you Save. Drag playlists onto it to fill it.")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAboutToShow: newFolderNameField.text = ""
+        onOpened: Qt.callLater(() => {
+            newFolderDialog.markFooterDefault(newFolderDialog.standardButton(Dialog.Ok));
+            newFolderNameField.forceActiveFocus();
+        })
+        Component.onCompleted: standardButton(Dialog.Ok).enabled = Qt.binding(
+            () => newFolderNameField.text.trim().length > 0)
+        TextField {
+            id: newFolderNameField
+            objectName: "newFolderNameField"
+            Layout.fillWidth: true
+            placeholderText: qsTr("Folder name")
+            onAccepted: {
+                if (text.trim().length > 0) {
+                    newFolderDialog.accept();
+                }
+            }
+        }
+        onAccepted: root.playlistEditController.createFolder(root.rekordboxPath, root.enginePath,
+                                                             newFolderNameField.text)
+    }
+
+    function openNewFolderDialog() {
+        newFolderDialog.open();
+    }
+
     Menu {
         id: trackMenu
         objectName: "trackMenu"
@@ -4391,6 +4428,16 @@ Page {
                     keyNotation: root.appSettingsController.keyNotation
                     onNewPlaylistPicked: name => root.selectPlaylist(-1, name)
                     onCreateRequested: root.openCreatePlaylistDialog()
+                    onNewFolderRequested: root.openNewFolderDialog()
+                    // Dragging a row onto a folder or between rows stages a
+                    // move; the controller's refusal is shown like any other
+                    // playlist edit's (playlistEditMessage).
+                    treeDragEnabled: ("movePlaylist" in root.playlistEditController)
+                    treeEdits: root.playlistEditController.pendingRevision >= 0
+                        && ("stagedTreeEdits" in root.playlistEditController)
+                        ? root.playlistEditController.stagedTreeEdits() : []
+                    onTreeMoveRequested: (titles, parentTitles, beforeSibling) => root.playlistEditController.movePlaylist(
+                        root.rekordboxPath, root.enginePath, titles, parentTitles, beforeSibling)
                     // A dragged track is dropped on a playlist row; the card
                     // then asks what to do (TrackDragItem).
                     trackDropsEnabled: true

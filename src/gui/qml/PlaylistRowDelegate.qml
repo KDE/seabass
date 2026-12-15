@@ -78,6 +78,17 @@ Rectangle {
     property bool quietCurrent: false
     // A folder's own row has no count.
     property bool showsCount: true
+    // Moving it in the tree (PlaylistListView): the row can be dragged
+    // (dragEnabled), a drag of it is on (dragging; the row is dimmed), a
+    // dragged row is held over this folder (moveDropTarget: the accent
+    // outline), and it is staged to be moved (pendingMove: italics).
+    property bool dragEnabled: false
+    readonly property bool dragging: rowDrag.active
+    property bool moveDropTarget: false
+    property bool pendingMove: false
+    signal rowDragStarted()
+    signal rowDragMoved(point scenePosition)
+    signal rowDragFinished()
     // A tick box before the name, where the host picks playlists to act
     // on (Beat Grids & Waveforms): checkState is the host's (Qt.Unchecked,
     // Qt.PartiallyChecked, Qt.Checked), and a click asks for the whole
@@ -111,9 +122,11 @@ Rectangle {
     color: mouseArea.pressed ? Theme.rowPressed
         : rowHover.hovered ? Theme.rowHover
         : (root.index % 2 === 0 ? Theme.rowEven : Theme.rowOdd)
-    border.color: root.isCurrent || root.dropTarget || root.fileDropTarget ? Theme.accent
+    border.color: root.isCurrent || root.dropTarget || root.fileDropTarget || root.moveDropTarget ? Theme.accent
         : root.quietCurrent ? Qt.alpha(Theme.accent, 0.45) : "transparent"
-    border.width: root.isCurrent || root.dropTarget || root.fileDropTarget ? 2 : root.quietCurrent ? 1 : 0
+    border.width: root.isCurrent || root.dropTarget || root.fileDropTarget || root.moveDropTarget ? 2
+        : root.quietCurrent ? 1 : 0
+    opacity: root.dragging ? 0.5 : 1
     radius: Theme.cornerRadius
 
     MouseArea {
@@ -220,9 +233,9 @@ Rectangle {
             Layout.fillWidth: true
             elide: Text.ElideRight
             font.strikeout: root.pendingDelete
-            font.italic: root.pendingNew || root.edited || root.pendingRename
+            font.italic: root.pendingNew || root.edited || root.pendingRename || root.pendingMove
             font.bold: root.tracksEdited
-            color: root.pendingDelete || root.pendingNew || root.pendingRename ? Theme.textMuted : Theme.text
+            color: root.pendingDelete || root.pendingNew || root.pendingRename || root.pendingMove ? Theme.textMuted : Theme.text
         }
         Label {
             objectName: "playlistRowCount"
@@ -265,6 +278,25 @@ Rectangle {
             if (drop.hasUrls) {
                 drop.accept(Qt.CopyAction);
                 root.filesDropped(drop.urls);
+            }
+        }
+    }
+
+    // Dragging the row (a playlist or folder) to another place in the tree:
+    // it moves nothing itself, the list works out where the pointer is.
+    // Past the drag threshold only, so a click still picks or toggles; the
+    // handler takes over from the list's flick and from the click area.
+    DragHandler {
+        id: rowDrag
+        objectName: "playlistRowDrag"
+        enabled: root.dragEnabled
+        target: null
+        acceptedButtons: Qt.LeftButton
+        grabPermissions: PointerHandler.CanTakeOverFromAnything
+        onActiveChanged: active ? root.rowDragStarted() : root.rowDragFinished()
+        onCentroidChanged: {
+            if (active) {
+                root.rowDragMoved(centroid.scenePosition);
             }
         }
     }

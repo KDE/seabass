@@ -481,6 +481,7 @@ set(SEABASS_GUI_ICONS
     qml/icons/breeze/edit-find.svg
     qml/icons/breeze/edit-undo.svg
     qml/icons/breeze/exchange-positions.svg
+    qml/icons/breeze/folder-new.svg
     qml/icons/breeze/folder-open.svg
     qml/icons/breeze/folder.svg
     qml/icons/breeze/go-down.svg

@@ -97,6 +97,32 @@ TestCase {
                 pendingRevision++;
                 return true;
             }
+            // Folders and moves: recorded, and staged for the list to show,
+            // as the real controller does. A refusal text set in
+            // `refuseWith` comes back as errorMessage instead.
+            property string refuseWith: ""
+            property var treeEdits: []
+            function createFolder(rekordboxPath, enginePath, name) {
+                calls.push(["createFolder", rekordboxPath, enginePath, name]);
+                if (refuseWith !== "") {
+                    errorMessage = refuseWith;
+                    return false;
+                }
+                treeEdits = treeEdits.concat([{kind: "folder", name: name}]);
+                pendingRevision++;
+                return true;
+            }
+            function movePlaylist(rekordboxPath, enginePath, titles, parentTitles, beforeSibling) {
+                calls.push(["move", rekordboxPath, enginePath, titles.join("/"), parentTitles.join("/"), beforeSibling]);
+                if (refuseWith !== "") {
+                    errorMessage = refuseWith;
+                    return false;
+                }
+                treeEdits = treeEdits.concat([{kind: "move", titles: titles, parent: parentTitles, before: beforeSibling}]);
+                pendingRevision++;
+                return true;
+            }
+            function stagedTreeEdits() { return treeEdits; }
             function dropNewPlaylist(name) {
                 calls.push(["dropNew", name]);
                 delete staged["n:" + name];
@@ -1582,6 +1608,79 @@ TestCase {
         verify(found, "Add to is a submenu of the row menu");
         menu.close();
         cleanupExperimental();
+    }
+
+    // "New Folder..." beside "Create new playlist": it asks for a name, OK
+    // only once there is one, and stages a top-level folder through the
+    // edit controller.
+    function test_newFolderAsksForANameAndStagesIt() {
+        const page = makeEditingPage();
+        const row = findChild(page, "newFolderRow");
+        verify(row !== null);
+        tryCompare(row, "visible", true);
+        mouseClick(row);
+        const dialog = findChild(page, "newFolderDialog");
+        tryCompare(dialog, "opened", true);
+        const field = findChild(page, "newFolderNameField");
+        compare(dialog.standardButton(Dialog.Ok).enabled, false, "no name, no OK");
+        field.text = "   ";
+        compare(dialog.standardButton(Dialog.Ok).enabled, false, "spaces are no name");
+        field.text = "Track IDs";
+        compare(dialog.standardButton(Dialog.Ok).enabled, true);
+        dialog.accept();
+        const calls = page.playlistEditController.calls;
+        compare(calls.length, 1);
+        compare(calls[0][0], "createFolder");
+        compare(calls[0][3], "Track IDs");
+        compare(page.playlistEditController.treeEdits.length, 1);
+    }
+
+    function test_newFolderCancelledStagesNothing() {
+        const page = makeEditingPage();
+        page.openNewFolderDialog();
+        const dialog = findChild(page, "newFolderDialog");
+        tryCompare(dialog, "opened", true);
+        dialog.reject();
+        compare(page.playlistEditController.calls.length, 0);
+    }
+
+    // A drop the list reports is asked of the edit controller with the
+    // page's two library paths.
+    function test_aDropOnTheListIsAMoveRequest() {
+        const page = makeEditingPage();
+        const list = findChild(page, "playlistList");
+        verify(list.treeDragEnabled, "the page turns drag on");
+        list.treeMoveRequested(["Sets", "Peak"], ["Crate"], "Inner");
+        const calls = page.playlistEditController.calls;
+        compare(calls.length, 1);
+        compare(calls[0][0], "move");
+        compare(calls[0][3], "Sets/Peak");
+        compare(calls[0][4], "Crate");
+        compare(calls[0][5], "Inner");
+    }
+
+    // A refusal's own text is shown where the list's other edit errors are.
+    function test_aRefusedMoveShowsTheControllersText() {
+        const page = makeEditingPage();
+        const list = findChild(page, "playlistList");
+        const text = "\"Solo\" is not moved, nothing was changed: a test reason. Save first.";
+        page.playlistEditController.refuseWith = text;
+        list.treeMoveRequested(["Solo"], [], "");
+        const message = findChild(page, "playlistEditMessage");
+        verify(message !== null);
+        tryCompare(message, "opened", true);
+        verify(message.headline.indexOf("a test reason") >= 0, message.headline);
+    }
+
+    function test_aRefusedNewFolderShowsTheControllersText() {
+        const page = makeEditingPage();
+        page.playlistEditController.refuseWith = "\"X\" is not created, nothing was changed: a test reason. Try again.";
+        page.openNewFolderDialog();
+        findChild(page, "newFolderNameField").text = "X";
+        findChild(page, "newFolderDialog").accept();
+        const message = findChild(page, "playlistEditMessage");
+        tryCompare(message, "opened", true);
+        verify(message.headline.indexOf("a test reason") >= 0, message.headline);
     }
 
     // Graduated 2026-11-19: the list ends with the create row, and it asks

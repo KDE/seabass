@@ -490,6 +490,32 @@ bool PlaylistEditController::createFolder(const QString &rekordboxPath, const QS
     return true;
 }
 
+QVariantList PlaylistEditController::stagedTreeEdits() const
+{
+    QVariantList edits;
+    if (!m_session) {
+        return edits;
+    }
+    // The order Save applies them: the session's, which is the order asked.
+    for (const QString &id : m_session->pendingIds()) {
+        const auto it = m_requests.find(id);
+        if (it == m_requests.end() || m_staged.count(id) == 0) {
+            continue;
+        }
+        const StagedEditRequest &r = it->second;
+        if (r.kind == QLatin1String("move-playlist")) {
+            edits.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("move")},
+                                     {QStringLiteral("titles"), r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts)},
+                                     {QStringLiteral("parent"), r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts)},
+                                     {QStringLiteral("before"), r.newName}});
+        } else if (r.kind == QLatin1String("create-folder")) {
+            edits.append(QVariantMap{{QStringLiteral("kind"), QStringLiteral("folder")},
+                                     {QStringLiteral("name"), r.playlist}});
+        }
+    }
+    return edits;
+}
+
 bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &name)
 {
     setErrorMessage({});

@@ -271,6 +271,12 @@ public:
     // Creates an empty folder at the top level, last there
     // (CreateFolderChange). It may be the target of a move staged after it.
     Q_INVOKABLE bool createFolder(const QString &rekordboxPath, const QString &enginePath, const QString &name);
+    // The moves and new folders staged, in the order they will be written,
+    // for the playlist list to show them before Save: {kind: "move",
+    // titles, parent, before} (the titles of movePlaylist's arguments, as
+    // lists) or {kind: "folder", name}. Read again when pendingRevision
+    // moves.
+    Q_INVOKABLE QVariantList stagedTreeEdits() const;
 
     // What is staged outlives a crash. Every time it changes, the whole
     // batch is written to this machine (StagedEditsStore) as the calls
