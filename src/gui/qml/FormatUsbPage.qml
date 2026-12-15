@@ -94,7 +94,7 @@ Page {
         // path (see FormatUsbController::chooseDrive).
         controller.chooseDrive(disk.wholeDiskPath);
         root.selectedFilesystem = controller.recommendedFilesystem(disk.capacityBytes);
-        volumeLabelField.text = disk.hasNoFilesystem ? "" : disk.label;
+        volumeLabelField.text = disk.hasNoFilesystem ? "" : disk.volumeLabel;
         if (disk.hasDjLibrary) {
             djLibraryWarningDialog.open();
         }

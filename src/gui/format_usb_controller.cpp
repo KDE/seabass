@@ -46,6 +46,10 @@ QVariantMap diskToVariant(const DetectedStick &disk)
 {
     QVariantMap map;
     map["label"] = QString::fromStdString(disk.label);
+    // What the page offers as the new volume label. Stays the first
+    // partition's when others are folded in (see mergePartitionInto):
+    // "label" then joins them all, which no filesystem takes as a name.
+    map["volumeLabel"] = QString::fromStdString(disk.label);
     map["wholeDiskPath"] = QString::fromStdString(disk.wholeDiskPath);
     map["devicePath"] = QString::fromStdString(disk.devicePath);
     map["capacityBytes"] = static_cast<qlonglong>(disk.capacityBytes);

@@ -74,6 +74,10 @@ TestCase {
         for (var key in overrides) {
             disk[key] = overrides[key];
         }
+        // As the controller sends it: a one-partition disk's new name is its label.
+        if (disk.volumeLabel === undefined) {
+            disk.volumeLabel = disk.label;
+        }
         return disk;
     }
 
@@ -718,6 +722,7 @@ TestCase {
         compare(disks[0].wholeDiskPath, "/dev/seabass-test-sdx");
         compare(disks[0].capacityBytes, 15665000000);
         compare(disks[0].label, "neon-live, EFIBOOT");
+        compare(disks[0].volumeLabel, "neon-live", "the new name is one partition's, not the joined list");
         compare(disks[0].mounted, true, "mounted because one partition is");
         compare(disks[0].rootEntries.length, 1);
         compare(disks[1].wholeDiskPath, "/dev/seabass-test-sdy");
