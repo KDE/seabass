@@ -27,6 +27,17 @@ TestCase {
         ScanPage {}
     }
 
+    // As much of a session that writes as the import panel looks at.
+    Component {
+        id: waitingSessionComponent
+        QtObject {
+            property bool stickPresent: true
+            property int writeCurrent: 3
+            property int writeTotal: 12
+            property string writeNotice: ""
+            property bool waitingToPutBack: false
+        }
+    }
     Component {
         id: realImportComponent
         TrackImportController {}
@@ -495,6 +506,36 @@ TestCase {
         compare(findChild(strip, "passiveProgressCancel").visible, false, "nothing runs to cancel");
         fake.queue = [];
         tryCompare(strip, "visible", false);
+    }
+
+    // A background copy that waits for a file another program has open says
+    // so in the panel, and cannot be cancelled while it puts the stick back
+    // (#271). The session's own words, as the save's dialog shows them.
+    function test_aCopyThatWaitsForAnOpenFileSaysSo() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        const session = createTemporaryObject(waitingSessionComponent, testCase);
+        strip.writeSession = session;
+        fake.copyText = "Copying track 3 of 12 to USB Stick TESTSTICK";
+        fake.copying = true;
+        tryCompare(strip, "visible", true);
+        strip.minimise();
+        compare(strip.expanded, false);
+        const note = findChild(strip, "passiveProgressNote");
+        const cancel = findChild(strip, "passiveProgressCancel");
+        compare(note.text, "Do not remove the stick until the copy is done. Edits wait until then.");
+        session.writeNotice = "Another program has m.db open.";
+        tryCompare(strip, "expanded", true, 5000, "the panel opens to say it");
+        compare(note.text, "Another program has m.db open.");
+        compare(cancel.visible, true);
+        session.waitingToPutBack = true;
+        compare(cancel.visible, false, "putting back has to finish");
+        session.waitingToPutBack = false;
+        session.writeNotice = "";
+        compare(note.text, "Do not remove the stick until the copy is done. Edits wait until then.");
+        compare(cancel.visible, true);
+        fake.copying = false;
     }
 
     // A queue stopped by a failure or a cancel is started again from the

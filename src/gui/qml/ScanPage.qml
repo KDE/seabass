@@ -4308,11 +4308,15 @@ Page {
                 // The copy of a background save, then its end for a moment.
                 readonly property bool copying: root.copyingToStick
                 readonly property bool copyDone: !copying && root.copyDoneText.length > 0
-                readonly property var writeSession: editHost.session
+                // Not readonly: tests put a session of their own here.
+                property var writeSession: editHost.session
                 // A pulled stick (#229) or a warning while copying is news:
                 // the panel opens to say it.
+                // Or another program holds a library file open and the save
+                // waits for it (#271).
+                readonly property string copyNotice: copying && writeSession !== null ? writeSession.writeNotice ?? "" : ""
                 readonly property bool copyNeedsLook: copying && writeSession !== null
-                    && writeSession.stickPresent === false
+                    && (writeSession.stickPresent === false || copyNotice.length > 0)
                 onCopyNeedsLookChanged: {
                     if (copyNeedsLook) {
                         importProgress.open();
@@ -4337,7 +4341,10 @@ Page {
                         root.trackImportController.resumeQueue();
                     }
                 }
+                // Not while the save waits to put the stick back: that has
+                // to finish.
                 cancellable: !copyDone && !queueOnly
+                    && !(copying && writeSession !== null && writeSession.waitingToPutBack === true)
                 readonly property string step: root.trackImportController.progressStep ?? ""
                 // Analyse again reads the stick and analyses; it has no files
                 // to read in or plan to check. For a playlist, or for the
@@ -4392,7 +4399,8 @@ Page {
                     : step === "analysis" && lastFile.length > 0 ? qsTr("Last done: %1").arg(lastFile) : ""
                 activity: copying || copyDone || queueOnly ? [] : (root.trackImportController.progressFiles ?? []).map(
                     file => step === "analysis" ? qsTr("Analysing %1").arg(file) : qsTr("Reading %1").arg(file))
-                note: copying ? qsTr("Do not remove the stick until the copy is done. Edits wait until then.")
+                note: copyNotice.length > 0 ? copyNotice
+                    : copying ? qsTr("Do not remove the stick until the copy is done. Edits wait until then.")
                     : copyDone ? "" : qsTr("Nothing is written until you save.")
                 summary: copying ? root.trackImportController.copyText ?? ""
                     : copyDone ? root.copyDoneText
