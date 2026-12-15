@@ -2294,6 +2294,51 @@ public:
         return out;
     }
 
+    // How many tracks the playlist at `path` (its titles joined by "/")
+    // holds in export.pdb ("rekordbox") or OneLibrary ("onelibrary") on a
+    // stick copy, read from the files; -1 when no playlist (a folder is
+    // none) has that path there, or the file cannot be read.
+    Q_INVOKABLE int playlistTrackCountIn(const QString &stickRoot, const QString &library, const QString &path) const
+    {
+        const std::string pioneer = (stickRoot + QStringLiteral("/PIONEER")).toStdString();
+        const std::string wanted = path.toStdString();
+        try {
+            if (library == QStringLiteral("rekordbox")) {
+                const seabass::infrastructure::rekordbox::PdbRowWriter rows(pioneer + "/rekordbox/export.pdb");
+                for (const auto &p : seabass::infrastructure::rekordbox::rekordboxPlaylistTree(pioneer)) {
+                    std::string joined;
+                    for (const auto &t : p.titles) {
+                        joined += (joined.empty() ? "" : "/") + t;
+                    }
+                    if (!p.folder && (p.titles.empty() ? p.path : joined) == wanted) {
+                        return static_cast<int>(rows.playlistTrackIds(p.id).size());
+                    }
+                }
+            } else if (library == QStringLiteral("onelibrary")) {
+                const auto tree = seabass::infrastructure::onelibrary::oneLibraryPlaylistTree(pioneer);
+                std::map<std::int64_t, const seabass::infrastructure::onelibrary::OneLibraryCueWriter::PlaylistNode *> byId;
+                for (const auto &n : tree) {
+                    byId[n.id] = &n;
+                }
+                seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(pioneer);
+                for (const auto &n : tree) {
+                    std::string joined;
+                    std::int64_t id = n.id;
+                    for (size_t steps = 0; id != 0 && steps <= tree.size() && byId.count(id) == 1; ++steps) {
+                        joined = byId[id]->name + (joined.empty() ? "" : "/" + joined);
+                        id = byId[id]->parentId;
+                    }
+                    if (!n.isFolder && joined == wanted) {
+                        return static_cast<int>(writer.playlistContentById(n.id).size());
+                    }
+                }
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "playlistTrackCountIn:" << e.what();
+        }
+        return -1;
+    }
+
 private:
     // giveOneLibraryItsOwnAnalysis() and addOneLibraryRowWithItsOwnAnalysis():
     // seabass::testing::giveOneLibraryItsOwnAnalysis() as {shared, own}.

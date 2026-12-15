@@ -238,6 +238,14 @@ public:
     // page, has to be there before it looks.
     virtual bool appliesLast() const { return false; }
 
+    // Whether this change reshapes the playlist tree (a playlist or folder
+    // moved, a new folder). Such changes name playlists by their titles in
+    // the tree as every other staged edit leaves it, while the other edits
+    // name them as the stick has them now. So one Save writes them in two
+    // saves back to back (LibraryEditSession::save): the other edits
+    // first, then these, each with its own backup.
+    virtual bool reshapesPlaylistTree() const { return false; }
+
     virtual ChangeOutcome apply(SaveContext &ctx) = 0;
 };
 

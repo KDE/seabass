@@ -667,6 +667,7 @@ public:
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
     bool sharesHeldWrites() const override { return true; }
+    bool reshapesPlaylistTree() const override { return true; }
 
 private:
     QString m_pioneerRoot;
@@ -710,6 +711,7 @@ public:
     std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
     ChangeOutcome apply(SaveContext &ctx) override;
     bool sharesHeldWrites() const override { return true; }
+    bool reshapesPlaylistTree() const override { return true; }
 
 private:
     QString m_pioneerRoot;

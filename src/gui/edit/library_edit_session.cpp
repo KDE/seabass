@@ -778,32 +778,7 @@ void LibraryEditSession::save()
         emit saveFinished(m_lastSummary);
         return;
     }
-    // Nothing is backed up or written unless the stick at this session's
-    // root is still its stick (#114): pulled and another one, one with the
-    // same label say, mounted where it was, is never written to. And no
-    // change may name a place outside that root, whatever path the page
-    // that staged it held.
-    QString refusal = notTheStickReason();
-    if (refusal.isEmpty()) {
-        const std::string root = stickRoot().toStdString();
-        const bool outside = std::any_of(m_changes.begin(), m_changes.end(), [&](const auto &change) {
-            const QStringList paths = change->targetPaths();
-            return std::any_of(paths.begin(), paths.end(), [&](const QString &path) {
-                return !path.isEmpty() && !application::pathIsAtOrUnder(path.toStdString(), root);
-            });
-        });
-        if (outside) {
-            refusal = QStringLiteral("These changes name a place that is not on %1. Nothing was written. Discard "
-                                     "them and stage them again from the stick.")
-                          .arg(m_stickLabel.isEmpty() ? QStringLiteral("this stick") : "USB Stick " + m_stickLabel);
-        }
-    }
-    // A direct write holding this library in this process (a backup, a
-    // restore, a clone, ...) keeps a save out too (#170).
-    if (refusal.isEmpty()) {
-        refusal = m_registry->directWriteHoldRefusal(m_libraryId);
-    }
-    if (!refusal.isEmpty()) {
+    if (const QString refusal = saveRefusal(m_changes); !refusal.isEmpty()) {
         m_lastSummary = {{"written", 0},
                          {"total", pendingUnits()},
                          {"unit", m_changes.front()->unit()},
@@ -824,6 +799,64 @@ void LibraryEditSession::save()
     m_savingUndo = m_changes.front()->id() == QLatin1String("undo:last-save");
     m_writeCancel = application::CancellationToken();
     m_cancelRequested = false;
+    // Tree edits beside other edits: two saves, the other edits first
+    // (m_savingHalf). The tree edits wait, staged, until the first is in.
+    std::vector<std::shared_ptr<PendingChange>> others = changesReshapingTree(false);
+    if (!m_savingUndo && !others.empty() && others.size() < m_changes.size()) {
+        m_savingHalf = SaveHalf::First;
+        m_firstHalfSummary.clear();
+        m_firstHalfSkippedIds.clear();
+        qCInfo(lcSave) << "session: saving in two halves, other edits first, then the playlist tree";
+        startSave(std::move(others));
+    } else {
+        m_savingHalf = SaveHalf::None;
+        startSave(m_changes);
+    }
+}
+
+QString LibraryEditSession::saveRefusal(const std::vector<std::shared_ptr<PendingChange>> &changes)
+{
+    // Nothing is backed up or written unless the stick at this session's
+    // root is still its stick (#114): pulled and another one, one with the
+    // same label say, mounted where it was, is never written to. And no
+    // change may name a place outside that root, whatever path the page
+    // that staged it held.
+    QString refusal = notTheStickReason();
+    if (refusal.isEmpty()) {
+        const std::string root = stickRoot().toStdString();
+        const bool outside = std::any_of(changes.begin(), changes.end(), [&](const auto &change) {
+            const QStringList paths = change->targetPaths();
+            return std::any_of(paths.begin(), paths.end(), [&](const QString &path) {
+                return !path.isEmpty() && !application::pathIsAtOrUnder(path.toStdString(), root);
+            });
+        });
+        if (outside) {
+            refusal = QStringLiteral("These changes name a place that is not on %1. Nothing was written. Discard "
+                                     "them and stage them again from the stick.")
+                          .arg(m_stickLabel.isEmpty() ? QStringLiteral("this stick") : "USB Stick " + m_stickLabel);
+        }
+    }
+    // A direct write holding this library in this process (a backup, a
+    // restore, a clone, ...) keeps a save out too (#170).
+    if (refusal.isEmpty()) {
+        refusal = m_registry->directWriteHoldRefusal(m_libraryId);
+    }
+    return refusal;
+}
+
+std::vector<std::shared_ptr<PendingChange>> LibraryEditSession::changesReshapingTree(bool reshaping) const
+{
+    std::vector<std::shared_ptr<PendingChange>> out;
+    for (const auto &change : m_changes) {
+        if (change->reshapesPlaylistTree() == reshaping) {
+            out.push_back(change);
+        }
+    }
+    return out;
+}
+
+void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> changes)
+{
     // No total yet: the save loop announces its one bar, with the undo
     // copy, the items and the commit in one total (#58), as soon as it
     // knows the count, and until then the bar sweeps.
@@ -838,7 +871,6 @@ void LibraryEditSession::save()
     connect(bridge.get(), &QtProgressReporter::warningRaised, this,
             [this](const QString &text) { setWriteProgress(text, m_writeCurrent, m_writeTotal); });
 
-    std::vector<std::shared_ptr<PendingChange>> changes = m_changes;
     QString rekordboxPath = m_rekordboxPath;
     QString enginePath = m_enginePath;
     application::CancellationToken cancel = m_writeCancel;
@@ -1059,7 +1091,18 @@ void LibraryEditSession::onSaveFinished()
     // (SaveLoopResult::damagedRowIds), which has a reason of its own too.
     int damagedRowUnits = 0;
     int stillPendingUnits = 0;
+    // A half counts its own changes only: the other half's are no part of
+    // this save (the first half's tree edits wait for the second).
+    const auto inThisSave = [this](const PendingChange &change) {
+        return m_savingHalf == SaveHalf::None
+               || change.reshapesPlaylistTree() == (m_savingHalf == SaveHalf::Second);
+    };
+    int treeUnitsWaiting = 0;
     for (const auto &change : m_changes) {
+        if (!inThisSave(*change)) {
+            treeUnitsWaiting += change->unitsWritten();
+            continue;
+        }
         if (applied.count(change->id())) {
             if (skipped.count(change->id())) {
                 skippedUnits += change->unitsWritten();
@@ -1134,7 +1177,7 @@ void LibraryEditSession::onSaveFinished()
     }
     emit canUndoChanged();
 
-    m_lastSummary = {
+    QVariantMap summary = {
         {"written", writtenUnits},
         {"total", writtenUnits + skippedUnits + stillPendingUnits},
         {"skipped", skippedUnits},
@@ -1172,13 +1215,68 @@ void LibraryEditSession::onSaveFinished()
         // (saveInBackground): a clean one ends there, with no summary.
         {"passive", m_writingPassively},
     };
+    QStringList appliedToTell = result.appliedIds;
+    QStringList skippedIds = result.skippedIds;
+
+    if (m_savingHalf == SaveHalf::First) {
+        // The tree edits run only over the other edits all saved: they name
+        // playlists as those leave the tree.
+        const bool otherEditsLeft = std::any_of(m_changes.begin(), m_changes.end(),
+                                                [](const auto &c) { return !c->reshapesPlaylistTree(); });
+        const bool stopped = result.cancelled || m_cancelRequested || m_discardAfterWrite;
+        if (finished && !stopped && !otherEditsLeft) {
+            m_firstHalfSummary = summary;
+            m_firstHalfSkippedIds = skippedIds;
+            for (const QString &id : std::as_const(appliedToTell)) {
+                emit changeApplied(id);
+            }
+            appliedToTell.clear();
+            emit pendingChanged();
+            emit stateChanged();
+            m_registry->sessionStateChanged();
+            m_savingHalf = SaveHalf::Second;
+            std::vector<std::shared_ptr<PendingChange>> tree = changesReshapingTree(true);
+            const QString refusal = tree.empty() ? QString() : saveRefusal(tree);
+            if (!tree.empty() && refusal.isEmpty()) {
+                qCInfo(lcSave) << "session: first half saved, saving the playlist tree";
+                startSave(std::move(tree));
+                return;
+            }
+            // Refused before it wrote or backed up anything: said as the
+            // second half's failure, its edits still waiting.
+            int units = 0;
+            for (const auto &change : tree) {
+                units += change->unitsWritten();
+            }
+            summary = {{"written", 0},     {"total", units},       {"skipped", 0},
+                       {"leftAlone", 0},   {"damagedRow", 0},      {"cancelled", false},
+                       {"error", refusal}, {"rolledBack", false}};
+            skippedIds.clear();
+        } else {
+            // Not all of the first half is in: the tree edits were not
+            // tried, and wait on with whatever of the first half did.
+            summary[QStringLiteral("total")] = summary.value(QStringLiteral("total")).toInt() + treeUnitsWaiting;
+            if (finished && stopped) {
+                summary[QStringLiteral("cancelled")] = true;
+            }
+            m_savingHalf = SaveHalf::None;
+        }
+    }
+    if (m_savingHalf == SaveHalf::Second) {
+        summary = bothHalvesSummary(m_firstHalfSummary, summary);
+        skippedIds = m_firstHalfSkippedIds + skippedIds;
+        m_firstHalfSummary.clear();
+        m_firstHalfSkippedIds.clear();
+    }
+    m_savingHalf = SaveHalf::None;
+    m_lastSummary = summary;
 
     // Cleared before writing turns false, so nothing sees a passive save
     // that is no longer writing.
     m_writingPassively = false;
     setWriting(false);
-    m_lastSkippedIds = result.skippedIds;
-    for (const QString &id : result.appliedIds) {
+    m_lastSkippedIds = skippedIds;
+    for (const QString &id : std::as_const(appliedToTell)) {
         emit changeApplied(id);
     }
     emit pendingChanged();
@@ -1191,6 +1289,57 @@ void LibraryEditSession::onSaveFinished()
         discard();
     }
     releaseLockIfUnneeded();
+}
+
+QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, const QVariantMap &second) const
+{
+    const auto sum = [&](const char *key) {
+        return first.value(QLatin1String(key)).toInt() + second.value(QLatin1String(key)).toInt();
+    };
+    const auto joined = [&](const char *key, const QString &by) {
+        QStringList parts;
+        for (const QVariantMap *half : {&first, &second}) {
+            const QString part = half->value(QLatin1String(key)).toString();
+            if (!part.isEmpty()) {
+                parts << part;
+            }
+        }
+        return parts.join(by);
+    };
+    QVariantMap both = first;
+    for (const char *key : {"written", "total", "skipped", "leftAlone", "damagedRow"}) {
+        both[QLatin1String(key)] = sum(key);
+    }
+    both[QStringLiteral("warning")] = joined("warning", QStringLiteral("; "));
+    both[QStringLiteral("notes")] = joined("notes", QStringLiteral("\n"));
+    both[QStringLiteral("info")] = joined("info", QStringLiteral(" "));
+    both[QStringLiteral("infoClauses")] = first.value(QStringLiteral("infoClauses")).toStringList()
+                                          + second.value(QStringLiteral("infoClauses")).toStringList();
+    both[QStringLiteral("cancelled")] = second.value(QStringLiteral("cancelled")).toBool();
+    both[QStringLiteral("failedId")] = second.value(QStringLiteral("failedId"));
+    // Never "nothing was changed": the first half is on the stick.
+    both[QStringLiteral("rolledBack")] = false;
+    QString why = second.value(QStringLiteral("error")).toString().trimmed();
+    if (why.isEmpty()) {
+        both[QStringLiteral("error")] = QString();
+        return both;
+    }
+    while (why.endsWith(QLatin1Char('.'))) {
+        why.chop(1);
+    }
+    // The second half went back whole, unless its own way back failed: the
+    // stick then holds part of it, and its backups (m_lastBackups, offered
+    // as Undo Last Save) are the way back to how the first half left it.
+    both[QStringLiteral("error")] =
+        m_interruptedSave
+            ? QStringLiteral("Your other edits are saved. The folder moves and new folders are not: %1. Seabass could "
+                             "not put the stick back as it was before them: discard them, then use Undo Last Save to "
+                             "do that.")
+                  .arg(why)
+            : QStringLiteral("Your other edits are saved. The folder moves and new folders are not: %1. They are still "
+                             "waiting: fix what stopped them, then Save again, or discard them.")
+                  .arg(why);
+    return both;
 }
 
 void LibraryEditSession::discard()

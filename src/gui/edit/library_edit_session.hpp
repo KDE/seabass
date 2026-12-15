@@ -306,6 +306,19 @@ private:
     void releaseLock();
     void clearOwnerIfClean();
     void onSaveFinished();
+    // Why the save of `changes` may not start now (no library path is
+    // checked by save()): the stick is not this session's, a change names
+    // a place off it, or a direct write holds the library. "" for none.
+    QString saveRefusal(const std::vector<std::shared_ptr<PendingChange>> &changes);
+    // Starts the worker that writes `changes` (all of m_changes, or one
+    // half of them: see m_savingHalf). The refusals are asked before.
+    void startSave(std::vector<std::shared_ptr<PendingChange>> changes);
+    // The changes of m_changes that reshape the playlist tree (true) or do
+    // not (false), in their order.
+    std::vector<std::shared_ptr<PendingChange>> changesReshapingTree(bool reshaping) const;
+    // One summary of the two halves of a save, the first saved: `second`
+    // as the second half ended (or was refused).
+    QVariantMap bothHalvesSummary(const QVariantMap &first, const QVariantMap &second) const;
     void setWriting(bool writing);
     void setWriteProgress(const QString &label, int current, int total);
 
@@ -374,6 +387,17 @@ private:
     // Discard Changes came while that save waited: the changes go once it
     // has stopped.
     bool m_discardAfterWrite = false;
+    // One Save click with both playlist-tree edits (moves, new folders:
+    // PendingChange::reshapesPlaylistTree) and other edits waiting runs
+    // two saves back to back, each with its own backup: First the other
+    // edits, which name playlists as the stick has them now, then Second
+    // the tree edits, which name them as the other edits leave the tree.
+    // None: one save of everything, as when only one kind waits.
+    enum class SaveHalf { None, First, Second };
+    SaveHalf m_savingHalf = SaveHalf::None;
+    // The first half's summary and skipped ids while the second runs.
+    QVariantMap m_firstHalfSummary;
+    QStringList m_firstHalfSkippedIds;
 };
 
 }  // namespace seabass::gui
