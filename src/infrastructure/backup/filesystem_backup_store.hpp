@@ -187,13 +187,13 @@ public:
     // before it looks at a file the backed-up save created, and in
     // restoreFromArchive() before it removes a sidecar beside a restored
     // database -- with the path about to be removed. A test moves the
-    // library folder away there, as a pulled stick would. Empty (the
-    // default) does nothing.
+    // library folder and the record's manifest away there, as a pulled
+    // stick would take both. Empty (the default) does nothing.
     static void setBeforeRemovalForTesting(std::function<void(const std::string &target)> hook);
     // Test seam: called in restoreUnguarded() between the look that finds
     // the file the backed-up save created still there and the removeEntry()
     // that removes it, with the path about to be removed. A test moves the
-    // library folder away in that gap, as a pull landing there would.
+    // same two away in that gap, as a pull landing there would.
     // Empty (the default) does nothing.
     static void setBeforeRemoveEntryForTesting(std::function<void(const std::string &target)> hook);
     // The space a restore(id) needs on the stick (nullopt when its archive
@@ -229,7 +229,8 @@ private:
                        const OpenedArchive &opened) const;
     std::uint64_t restoreSpaceNeeded(const std::vector<std::pair<std::string, std::string>> &entries,
                                      const OpenedArchive &opened) const;
-    bool restoreFromArchive(const OpenedArchive &opened, const std::vector<std::pair<std::string, std::string>> &entries,
+    bool restoreFromArchive(const std::filesystem::path &recordDir, const OpenedArchive &opened,
+                            const std::vector<std::pair<std::string, std::string>> &entries,
                             std::string *failure, std::size_t *filesWritten);
     // Appends `filePaths` to the archive in `dir`, returns the entry
     // name / recorded path pairs actually written and the archive's new

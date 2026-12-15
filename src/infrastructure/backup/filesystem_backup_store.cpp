@@ -615,33 +615,19 @@ std::function<void(const std::string &)> &beforeRemoveEntryHook()
     return hook;
 }
 
-// A file counts as removed only when the stick's LIBRARY folder is still
+// A file counts as removed only when the record being restored is still
 // there afterwards: with the stick pulled, removeEntry() finds no file and
-// answers "gone" for a file that is still on the stick (#297). The look is
-// stickRoot() plus the first part of the recorded relative path (PIONEER,
-// Engine Library), the same as SaveContext::stickIsThere() -- not the
-// file's own folder, which can be gone while the stick is there: an
-// earlier restore removed a folder the save had created, and that is a
-// real removal, not a pulled stick. A file recorded off the stick keeps
-// the look at its own folder: pulling the stick cannot take that file
-// with it. An error reading the folder answers the same way as a missing
-// one -- unsure is not removed.
-bool libraryFolderStillThere(const fs::path &root, const std::string &recorded, const fs::path &target)
+// answers "gone" for a file that is still on the stick (#297). The record
+// is on the same stick and was read a moment ago, so only a pull takes it
+// away. The file's own folder would not do, nor the library folder: either
+// can be gone for good while the stick is there (an earlier restore, or a
+// person, removed what the save had created), and every later Undo would
+// then blame a pulled stick. The manifest rather than the folder, and an
+// error answers as a missing one does -- unsure is not removed.
+bool recordStillThere(const fs::path &recordDir)
 {
     std::error_code ec;
-    const fs::path path = pathFromUtf8(recorded);
-    if (path.is_absolute()) {
-        return fs::exists(longPathSafe(target.parent_path()), ec);
-    }
-    auto part = path.begin();
-    if (part == path.end()) {
-        return fs::exists(longPathSafe(root), ec);
-    }
-    fs::path folder = root / *part;
-    if (++part == path.end()) {
-        folder = root;  // the file sits directly on the stick
-    }
-    return fs::exists(longPathSafe(folder), ec);
+    return fs::exists(longPathSafe(recordDir / ManifestFileName), ec);
 }
 
 // The reason a removal does not count: the stick went, and the file is
@@ -1020,7 +1006,7 @@ void FilesystemBackupStore::recordMoved(const std::string &id, const std::string
     }
 }
 
-bool FilesystemBackupStore::restoreFromArchive(const OpenedArchive &opened,
+bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const OpenedArchive &opened,
                                                const std::vector<std::pair<std::string, std::string>> &entries,
                                                std::string *failure, std::size_t *filesWritten)
 {
@@ -1106,9 +1092,8 @@ bool FilesystemBackupStore::restoreFromArchive(const OpenedArchive &opened,
                 // The same look as for a file the save created, below: a
                 // stick pulled mid-removal leaves the sidecar on it, and
                 // its frames replayed over the restored file on the next
-                // open. Only a removal on a folder that is still there
-                // counts.
-                if (!libraryFolderStillThere(stickRoot(), originalPath, side)) {
+                // open. Only a removal with the stick still there counts.
+                if (!recordStillThere(recordDir)) {
                     *failure = "restored " + pathToUtf8(target) + ", but " + pathToUtf8(side.filename())
                                + " beside it could not be removed: the stick was taken out, and the file is still on it";
                     return false;
@@ -1516,7 +1501,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     }
 
     std::size_t filesWritten = 0;
-    bool restored = restoreFromArchive(opened, manifest.entries, &m_lastRestoreError, &filesWritten);
+    bool restored = restoreFromArchive(dir, opened, manifest.entries, &m_lastRestoreError, &filesWritten);
     // Then the files the record says were not there: the save created
     // them, and the stick it gives back has none. After the entries, so a
     // restore refused for a damaged entry removes nothing.
@@ -1529,8 +1514,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         if (!fs::exists(target, existsEc) && !existsEc) {
             // Gone already -- or the stick is gone with it, which is a
             // pulled stick and a file still on it. removeEntry() answers
-            // "gone" for both; the library folder tells them apart.
-            if (libraryFolderStillThere(stickRoot(), manifest.absent[i], target)) {
+            // "gone" for both; the record on the stick tells them apart.
+            if (recordStillThere(dir)) {
                 continue;
             }
             m_lastRestoreError = removalLostStick(target);
@@ -1549,9 +1534,9 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         }
         // The same look after the removal: a stick pulled between the look
         // above and the removal leaves the file on it, and removeEntry()
-        // has just answered "gone" for it. Only a removal on a library
-        // folder that is still there counts as removed (#297).
-        if (!libraryFolderStillThere(stickRoot(), manifest.absent[i], target)) {
+        // has just answered "gone" for it. Only a removal with the stick
+        // still there counts as removed (#297).
+        if (!recordStillThere(dir)) {
             m_lastRestoreError = removalLostStick(target);
             restored = false;
             break;

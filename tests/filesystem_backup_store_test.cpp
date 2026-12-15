@@ -51,6 +51,29 @@ std::string readFile(const fs::path &path)
     return content;
 }
 
+// What a pull takes away, as far as a restore looks: the library folder
+// and the manifest of the record being restored. Not the whole stick: the
+// restore has the record's archive open, and Windows renames no folder
+// above an open file.
+struct PulledStick
+{
+    fs::path library;
+    fs::path manifest;
+    fs::path away;
+
+    void pull() const
+    {
+        fs::create_directories(away);
+        fs::rename(library, away / library.filename());
+        fs::rename(manifest, away / "manifest");
+    }
+    void putBack() const
+    {
+        fs::rename(away / library.filename(), library);
+        fs::rename(away / "manifest", manifest);
+    }
+};
+
 }  // namespace
 
 int main()
@@ -1170,24 +1193,23 @@ int main()
         writeFile(kept, "after");
         writeFile(created, "made by the save");
 
-        const fs::path away = root / "pulled-mid-removal-away" / "PIONEER";
-        fs::create_directories(away.parent_path());
+        const PulledStick pulled{stick / "PIONEER", pathFromUtf8(record.path) / ".manifest", root / "pulled-mid-removal-away"};
         FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &target) {
             if (target == pathToUtf8(created)) {
-                fs::rename(stick / "PIONEER", away);
+                pulled.pull();
             }
         });
         assert(!store.restore(record.id) && "a removal on a stick that went is not a completed restore");
         assert(store.lastRestoreError().find("the stick was taken out") != std::string::npos
                && "the reason says the stick was taken out");
         FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
-        assert(fs::exists(away / "rekordbox" / "made-by-the-save.pdb")
+        assert(fs::exists(pulled.away / "PIONEER" / "rekordbox" / "made-by-the-save.pdb")
                && "the file the save created is still there, in the moved-away folder");
-        assert(store.isRestorable(record.id) && "the record stays on offer");
-        assert(readFile(away / "rekordbox" / "export.pdb") == "before" && "the file to put back was put back");
+        assert(readFile(pulled.away / "PIONEER" / "rekordbox" / "export.pdb") == "before" && "the file to put back was put back");
 
         // The stick is back: a second restore removes the file.
-        fs::rename(away, stick / "PIONEER");
+        pulled.putBack();
+        assert(store.isRestorable(record.id) && "the record stays on offer");
         assert(store.restore(record.id));
         assert(readFile(kept) == "before");
         assert(!fs::exists(created) && "the second restore removed the file");
@@ -1195,12 +1217,13 @@ int main()
     }
 
     // The look that tells a pulled stick from a real removal is the
-    // library folder, not the file's own folder: a save that created a new
+    // record itself, not the file's own folder: a save that created a new
     // ANLZ folder, which an earlier exact restore removed again, must not
     // make every later Undo of its record fail with "the stick was taken
     // out" and stay on offer for ever. The file is gone with its folder,
-    // the library folder is there, so the restore succeeds and counts the
-    // file as removed.
+    // the stick is there, so the restore succeeds and counts the file as
+    // removed. The same when the save created the whole library folder
+    // (Create Engine Library) and somebody has deleted it since.
     {
         fs::path stick = root / "own-folder-gone";
         fs::path library = stick / "PIONEER";
@@ -1220,14 +1243,23 @@ int main()
                && "a file gone with its own folder on a stick that is there counts as removed");
         assert(readFile(kept) == "before" && "the file to put back was put back");
         assert(!fs::exists(created) && "the file the save created is gone");
-        std::cout << "case: a file gone with its own folder while the library folder stays counts as removed OK\n";
+
+        const fs::path engine = stick / "Engine Library";
+        const fs::path catalog = engine / "Database2" / "m.db";
+        auto creation = store.backup({pathToUtf8(kept)}, "create engine library");
+        store.recordAbsent(creation.id, {pathToUtf8(catalog)});
+        writeFile(catalog, "made by the save");
+        fs::remove_all(engine);
+        assert(store.restore(creation.id) && "a library folder deleted since is no pulled stick");
+        assert(store.lastRestoreError().empty());
+        std::cout << "case: a file gone with its own folder or its whole library folder counts as removed OK\n";
     }
 
     // The check after the removal: the library folder is taken away in the
     // gap between the look that finds the file the save created and the
     // removeEntry() that removes it. removeEntry() then answers "gone" for
-    // a file that is still on the stick, and only the look at the library
-    // folder after the removal catches it (#297). The hook fires in that
+    // a file that is still on the stick, and only the look at the
+    // record after the removal catches it (#297). The hook fires in that
     // gap.
     {
         fs::path stick = root / "pulled-in-the-gap";
@@ -1241,23 +1273,21 @@ int main()
         writeFile(kept, "after");
         writeFile(created, "made by the save");
 
-        const fs::path away = root / "pulled-in-the-gap-away" / "PIONEER";
-        fs::create_directories(away.parent_path());
+        const PulledStick pulled{stick / "PIONEER", pathFromUtf8(record.path) / ".manifest", root / "pulled-in-the-gap-away"};
         FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &target) {
             if (target == pathToUtf8(created)) {
-                fs::rename(stick / "PIONEER", away);
+                pulled.pull();
             }
         });
         assert(!store.restore(record.id) && "a removal after the library folder went does not count");
         assert(store.lastRestoreError().find("the stick was taken out") != std::string::npos
                && "the reason says the stick was taken out");
         FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
-        assert(fs::exists(away / "rekordbox" / "made-by-the-save.pdb")
+        assert(fs::exists(pulled.away / "PIONEER" / "rekordbox" / "made-by-the-save.pdb")
                && "the file the save created is still there, in the moved-away folder");
-        assert(store.isRestorable(record.id) && "the record stays on offer");
-
         // The stick is back: a second restore removes the file.
-        fs::rename(away, stick / "PIONEER");
+        pulled.putBack();
+        assert(store.isRestorable(record.id) && "the record stays on offer");
         assert(store.restore(record.id));
         assert(readFile(kept) == "before");
         assert(!fs::exists(created) && "the second restore removed the file");
@@ -1278,21 +1308,19 @@ int main()
         writeFile(database, "after");
         writeFile(sidecar, "frames of the abandoned state");
 
-        const fs::path away = root / "pulled-mid-sidecar-away" / "PIONEER";
-        fs::create_directories(away.parent_path());
+        const PulledStick pulled{stick / "PIONEER", pathFromUtf8(record.path) / ".manifest", root / "pulled-mid-sidecar-away"};
         FilesystemBackupStore::setBeforeRemovalForTesting([&](const std::string &target) {
             if (target == pathToUtf8(sidecar)) {
-                fs::rename(stick / "PIONEER", away);
+                pulled.pull();
             }
         });
         assert(!store.restore(record.id) && "a sidecar on a stick that went is not removed");
         assert(store.lastRestoreError().find("the stick was taken out") != std::string::npos
                && "the reason says the stick was taken out");
         FilesystemBackupStore::setBeforeRemovalForTesting(nullptr);
-        assert(fs::exists(away / "rekordbox" / "rekordbox.db-wal") && "the sidecar is still there");
+        assert(fs::exists(pulled.away / "PIONEER" / "rekordbox" / "rekordbox.db-wal") && "the sidecar is still there");
+        pulled.putBack();
         assert(store.isRestorable(record.id) && "the record stays on offer");
-
-        fs::rename(away, stick / "PIONEER");
         assert(store.restore(record.id));
         assert(readFile(database) == "before");
         assert(!fs::exists(sidecar) && "the second restore removed the sidecar");
