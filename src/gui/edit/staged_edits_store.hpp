@@ -17,9 +17,13 @@ namespace seabass::gui
 // Kept so the call can be made again (see StagedEditsStore).
 //
 //   kind: "create", "create-where-missing", "delete", "deleteWithTracks",
-//         "add", "add-where-missing", "remove", "move" or "rename"
+//         "add", "add-where-missing", "remove", "move", "rename",
+//         "move-playlist" or "create-folder"
 //   playlist: the playlist as the page named it; for a rename, the path
-//             the stick has
+//             the stick has; for "move-playlist", the moved node's titles
+//             joined by PlaylistFileSeparator, and `title` the target
+//             folder's the same way (empty: the top level), `newName` the
+//             sibling it goes before (empty: last)
 //   file: the track's file, absolute in memory, relative to the stick's
 //         mount point on disk
 //   anyway: an add the user confirmed past "Not in every library"

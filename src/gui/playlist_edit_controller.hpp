@@ -253,6 +253,25 @@ public:
     Q_INVOKABLE void keepPlaylistName(const QString &playlist);
     Q_INVOKABLE bool isRenameStaged(const QString &playlist) const;
 
+    // Moves a playlist or folder (with everything in it) into a folder or
+    // to the top level, before a sibling or last; the same folder is a
+    // reorder (MovePlaylistChange). Each is named by its titles from the
+    // top level down, as the stick has them: `playlistTitles` the node,
+    // `parentTitles` the folder (empty: the top level), `beforeSibling`
+    // the title it lands before in that folder (empty: last). Every check
+    // against the libraries is made at Save, before the first write; here
+    // only what can be told from the titles, and what is staged: a move of
+    // the node, or of a folder above it or above the target, already
+    // waiting. Moves and new folders are not staged beside other playlist
+    // edits, and the reverse: the other edits name playlists by their
+    // paths before the save, which a move changes.
+    Q_INVOKABLE bool movePlaylist(const QString &rekordboxPath, const QString &enginePath,
+                                  const QStringList &playlistTitles, const QStringList &parentTitles,
+                                  const QString &beforeSibling);
+    // Creates an empty folder at the top level, last there
+    // (CreateFolderChange). It may be the target of a move staged after it.
+    Q_INVOKABLE bool createFolder(const QString &rekordboxPath, const QString &enginePath, const QString &name);
+
     // What is staged outlives a crash. Every time it changes, the whole
     // batch is written to this machine (StagedEditsStore) as the calls
     // above that staged it, in their order; when nothing is staged the
@@ -436,6 +455,7 @@ private:
         std::string file;  // asked of the first path (PlaylistWhereabouts::withFile)
         std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then;
         bool withTracks = false;  // read the first path's tracks too (PlaylistWhereabouts::tracks)
+        bool treeEdit = false;    // asked by movePlaylist or createFolder (m_treeEdit)
     };
     std::deque<Lookup> m_lookups;
     QFutureWatcher<std::pair<PlaylistWhereabouts, PlaylistWhereabouts>> m_lookupWatcher;
@@ -450,6 +470,15 @@ private:
     std::map<QString, QString> m_appliedRenames;
     QString m_lastSavedSummary;
     std::set<QString> m_staged;  // change ids
+    // The titles of each node a staged move moves, by change id (still
+    // staged only while its id is in m_staged).
+    std::map<QString, std::vector<std::string>> m_treeMoves;
+    // Set while movePlaylist or createFolder attaches the session: every
+    // other edit is refused while one of theirs is staged.
+    bool m_treeEdit = false;
+    // Why a tree edit (true) or another playlist edit (false) cannot be
+    // staged now, given what is staged; empty when it can.
+    QString treeEditRefusal(bool treeEdit) const;
     // The files each staged delete of a playlist's tracks takes, by the
     // change's id, spelt as paths are compared (normalizedPathKey).
     std::map<QString, std::set<std::string>> m_trackDeletes;

@@ -618,4 +618,86 @@ private:
     QStringList m_leftOutFolders;
 };
 
+// Moves a playlist or folder (everything under it goes along) into a
+// folder or to the top level, before a named sibling or last; the same
+// parent is a reorder. Named by titles from the top level down (#347):
+// `playlist` the node, `parent` the target folder (empty: the top level),
+// `before` the sibling it lands before (empty: last). Each library on the
+// stick named is written through its own writer: export.pdb's two levels
+// rewritten sort_order 0 on, OneLibrary's playlist_id_parent and both
+// levels' sequenceNo, Engine's parentListId and nextListId chains. Every
+// library is checked before the first write (#331). A library without
+// the playlist is left alone (logged). Refused for the whole move, with
+// nothing written anywhere: two nodes of one of these titles, a target
+// that is missing, is no folder, or is the node or lies inside it; a
+// sibling of the node's title in the target; a `before` the target lacks;
+// (Engine) smart playlists filed under a node that changes parent.
+// Nothing moved anywhere is a skip.
+class MovePlaylistChange : public PendingChange
+{
+public:
+    MovePlaylistChange(QString pioneerRoot, QString enginePath, std::vector<std::string> playlist,
+                       std::vector<std::string> parent, std::string before, QStringList libraries);
+
+    static QString idFor(const std::vector<std::string> &playlist);
+
+    QString id() const override;
+    QString owner() const override;
+    QString description() const override;
+    QString subject() const override;
+    QString unit() const override;
+    QString verb() const override;
+    QString playlistEdited() const override;
+    bool writesRows() const override { return false; }  // playlist tables only
+    QStringList formatsTouched() const override;
+    QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    ChangeOutcome apply(SaveContext &ctx) override;
+    bool sharesHeldWrites() const override { return true; }
+
+private:
+    QString m_pioneerRoot;
+    QString m_enginePath;
+    std::vector<std::string> m_playlist;
+    std::vector<std::string> m_parent;
+    std::string m_before;
+    QStringList m_libraries;
+};
+
+// Creates an empty folder named `name` at the top level, last there, in
+// each library on the stick named: export.pdb and OneLibrary as a folder
+// node, Engine (which has no folder type) as an empty playlist that turns
+// into a folder once something is moved into it. A library that already
+// has a folder of that name at the top level is left alone; one with a
+// playlist of that name there refuses the whole change, nothing written.
+// A name that is empty (trimmed), or holds "/" or ";", fails. Created
+// nowhere is a skip.
+class CreateFolderChange : public PendingChange
+{
+public:
+    CreateFolderChange(QString pioneerRoot, QString enginePath, std::string name, QStringList libraries);
+
+    static QString idFor(const std::string &name);
+
+    QString id() const override;
+    QString owner() const override;
+    QString description() const override;
+    QString subject() const override;
+    QString unit() const override;
+    QString verb() const override;
+    QString playlistEdited() const override;
+    bool writesRows() const override { return false; }
+    QStringList formatsTouched() const override;
+    QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    ChangeOutcome apply(SaveContext &ctx) override;
+    bool sharesHeldWrites() const override { return true; }
+
+private:
+    QString m_pioneerRoot;
+    QString m_enginePath;
+    std::string m_name;
+    QStringList m_libraries;
+};
+
 }  // namespace seabass::gui

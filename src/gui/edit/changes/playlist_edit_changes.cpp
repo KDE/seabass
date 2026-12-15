@@ -2042,4 +2042,514 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     return ChangeOutcome::success();
 }
 
+namespace
+{
+
+constexpr const char *TreeMoveLabel = "playlist-tree-move";
+constexpr const char *FolderLabel = "folder-create";
+
+// Titles as a person reads them: "Folder/List", "the top level" for none.
+std::string spokenTitles(const std::vector<std::string> &titles)
+{
+    if (titles.empty()) {
+        return "the top level";
+    }
+    std::string out;
+    for (const auto &t : titles) {
+        out += (out.empty() ? "" : "/") + t;
+    }
+    return out;
+}
+
+// A folder or playlist name Seabass writes into every library: non-empty,
+// trimmed, without the "/" paths are joined with or Engine's ";".
+bool writableName(const std::string &name)
+{
+    return !name.empty() && QString::fromStdString(name).trimmed().toStdString() == name
+           && name.find_first_of("/;") == std::string::npos;
+}
+
+// Where one library moves the node, once every check has passed.
+struct MovePlan
+{
+    bool write = false;
+    std::int64_t id = 0;
+    std::int64_t parentId = 0;
+    std::optional<std::int64_t> beforeId;
+};
+
+}  // namespace
+
+MovePlaylistChange::MovePlaylistChange(QString pioneerRoot, QString enginePath, std::vector<std::string> playlist,
+                                       std::vector<std::string> parent, std::string before, QStringList libraries)
+    : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_playlist(std::move(playlist)),
+      m_parent(std::move(parent)), m_before(std::move(before)), m_libraries(std::move(libraries))
+{
+}
+
+QString MovePlaylistChange::idFor(const std::vector<std::string> &playlist)
+{
+    QStringList titles;
+    for (const auto &t : playlist) {
+        titles << QString::fromStdString(t);
+    }
+    return QStringLiteral("addcue:move-playlist-node:") + titles.join(QLatin1Char('/'));
+}
+
+QString MovePlaylistChange::id() const
+{
+    return idFor(m_playlist);
+}
+
+QString MovePlaylistChange::owner() const
+{
+    return QStringLiteral("addcue");
+}
+
+QString MovePlaylistChange::description() const
+{
+    const QString name = QString::fromStdString(spokenTitles(m_playlist));
+    const QString where = m_parent.empty() ? QStringLiteral("the top level")
+                                           : QStringLiteral("\"%1\"").arg(QString::fromStdString(spokenTitles(m_parent)));
+    if (m_before.empty()) {
+        return QStringLiteral("Move \"%1\" to the end of %2").arg(name, where);
+    }
+    return QStringLiteral("Move \"%1\" in %2, before \"%3\"").arg(name, where, QString::fromStdString(m_before));
+}
+
+QString MovePlaylistChange::subject() const
+{
+    return QString::fromStdString(spokenTitles(m_playlist));
+}
+
+QString MovePlaylistChange::playlistEdited() const
+{
+    return QString::fromStdString(spokenTitles(m_playlist));
+}
+
+QString MovePlaylistChange::unit() const
+{
+    return QStringLiteral("playlists");
+}
+
+QString MovePlaylistChange::verb() const
+{
+    return QStringLiteral("moved");
+}
+
+QStringList MovePlaylistChange::formatsTouched() const
+{
+    return touched(m_libraries);
+}
+
+std::vector<BackupTarget> MovePlaylistChange::filesToBackup(SaveContext &) const
+{
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, TreeMoveLabel);
+}
+
+ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
+{
+    const std::string name = spokenTitles(m_playlist);
+    if (m_playlist.empty()) {
+        return ChangeOutcome::failure(QStringLiteral("No playlist was named to move."));
+    }
+    const std::string pioneer = m_pioneerRoot.toStdString();
+    const std::string title = m_playlist.back();
+    const std::string target = spokenTitles(m_parent);
+    // Every library is checked before the first write (#331): one refusal
+    // and nothing is written anywhere.
+    std::vector<std::string> refused;
+    std::vector<std::string> leftAlone;
+    // A rekordbox or OneLibrary tree (both nodes have id, parentId,
+    // isFolder, name): the node, the target folder and the sibling to land
+    // before, each found by titles, never by a spelled path.
+    const auto planTree = [&](const std::string &library, const auto &tree) {
+        MovePlan plan;
+        const auto nodes = playlistNodesByTitles(tree, m_playlist);
+        if (nodes.empty()) {
+            leftAlone.push_back(library + " has no such playlist");
+            return plan;
+        }
+        if (nodes.size() > 1) {
+            refused.push_back(library + " has " + std::to_string(nodes.size()) + " of that name in one folder; rename "
+                              + "all but one of them first");
+            return plan;
+        }
+        plan.id = static_cast<std::int64_t>(nodes.front().id);
+        if (!m_parent.empty()) {
+            const auto parents = playlistNodesByTitles(tree, m_parent);
+            if (parents.empty()) {
+                refused.push_back(library + " has no folder \"" + target + "\" to move it into; create that folder "
+                                  + "there first");
+                return plan;
+            }
+            if (parents.size() > 1) {
+                refused.push_back(library + " has " + std::to_string(parents.size()) + " folders named \"" + target
+                                  + "\"; rename all but one of them first");
+                return plan;
+            }
+            if (!parents.front().isFolder) {
+                refused.push_back(library + "'s \"" + target + "\" is a playlist, not a folder, so nothing can go "
+                                  + "inside it; choose a folder");
+                return plan;
+            }
+            plan.parentId = static_cast<std::int64_t>(parents.front().id);
+            // Walking up from the target: meeting the node means the
+            // target is the node or lies inside it.
+            std::int64_t up = plan.parentId;
+            for (size_t steps = 0; up != 0 && steps <= tree.size(); ++steps) {
+                if (up == plan.id) {
+                    refused.push_back("a folder cannot go inside itself or one of its own folders; choose a "
+                                      "folder outside it");
+                    return plan;
+                }
+                const auto it = std::find_if(tree.begin(), tree.end(),
+                                             [&](const auto &n) { return static_cast<std::int64_t>(n.id) == up; });
+                up = it == tree.end() ? 0 : static_cast<std::int64_t>(it->parentId);
+            }
+        }
+        for (const auto &n : tree) {
+            if (static_cast<std::int64_t>(n.parentId) == plan.parentId && n.name == title
+                && static_cast<std::int64_t>(n.id) != plan.id) {
+                refused.push_back(library + " already has a \"" + title + "\" in " + (m_parent.empty() ? "" : "\"")
+                                  + target + (m_parent.empty() ? "" : "\"") + "; rename one of them first");
+                return plan;
+            }
+        }
+        if (!m_before.empty()) {
+            std::vector<std::int64_t> before;
+            for (const auto &n : tree) {
+                if (static_cast<std::int64_t>(n.parentId) == plan.parentId && n.name == m_before) {
+                    before.push_back(static_cast<std::int64_t>(n.id));
+                }
+            }
+            if (before.empty()) {
+                refused.push_back(library + " has no \"" + m_before + "\" in " + (m_parent.empty() ? "" : "\"")
+                                  + target + (m_parent.empty() ? "" : "\"") + " to place it before; the lists "
+                                  + "differ there, so place it last or next to another one");
+                return plan;
+            }
+            if (before.size() > 1) {
+                refused.push_back(library + " has " + std::to_string(before.size()) + " named \"" + m_before
+                                  + "\" there; rename all but one of them first");
+                return plan;
+            }
+            if (before.front() == plan.id) {
+                leftAlone.push_back(library + " has it in that place already");
+                return plan;
+            }
+            plan.beforeId = before.front();
+        }
+        plan.write = true;
+        return plan;
+    };
+    MovePlan pdbPlan;
+    MovePlan oneLibraryPlan;
+    MovePlan enginePlan;
+    int done = 0;
+    try {
+        if (m_libraries.contains(QStringLiteral("rekordbox"))) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel);
+            pdbPlan = planTree("rekordbox", sharedPdbRows(ctx, session).playlistTree());
+        }
+        if (m_libraries.contains(QStringLiteral("onelibrary"))) {
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), TreeMoveLabel);
+            oneLibraryPlan = planTree("OneLibrary", sharedOneLibraryWriter(ctx, pioneer).playlistTree());
+        }
+        if (m_libraries.contains(QStringLiteral("engine"))) {
+            namespace engine = infrastructure::engine;
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, TreeMoveLabel);
+            const std::string root = session.writeRoot();
+            MovePlan &plan = enginePlan;
+            const auto ids = engine::enginePlaylistIdsByTitles(root, m_playlist);
+            const auto inTarget = [&](const std::string &leaf) {
+                auto titles = m_parent;
+                titles.push_back(leaf);
+                return engine::enginePlaylistIdsByTitles(root, titles);
+            };
+            const std::string where = m_parent.empty() ? target : "\"" + target + "\"";
+            if (ids.empty()) {
+                leftAlone.push_back("Engine DJ has no such playlist");
+            } else if (ids.size() > 1) {
+                refused.push_back("Engine DJ has " + std::to_string(ids.size()) + " of that name in one folder; "
+                                  + "rename all but one of them first");
+            } else {
+                plan.id = ids.front();
+                plan.write = true;
+                if (!m_parent.empty()) {
+                    const auto parents = engine::enginePlaylistIdsByTitles(root, m_parent);
+                    const bool inside = m_parent.size() >= m_playlist.size()
+                                        && std::equal(m_playlist.begin(), m_playlist.end(), m_parent.begin());
+                    if (parents.empty()) {
+                        refused.push_back("Engine DJ has no folder \"" + target + "\" to move it into; create that "
+                                          + "folder there first");
+                    } else if (parents.size() > 1) {
+                        refused.push_back("Engine DJ has " + std::to_string(parents.size()) + " folders named \""
+                                          + target + "\"; rename all but one of them first");
+                    } else if (inside) {
+                        refused.push_back("a folder cannot go inside itself or one of its own folders; choose a "
+                                          "folder outside it");
+                    } else if (engine::enginePlaylistPathsBelowId(root, parents.front()).empty()
+                               && !engine::engineTrackIdsInPlaylistById(root, parents.front()).empty()) {
+                        // Engine has no folder type: a playlist holding
+                        // others is one; an empty one may be a new folder.
+                        refused.push_back("Engine DJ's \"" + target + "\" is a playlist with tracks, not a folder, "
+                                          + "so nothing can go inside it; choose a folder");
+                    } else {
+                        plan.parentId = parents.front();
+                    }
+                    plan.write = plan.write && plan.parentId != 0;
+                }
+                if (plan.write) {
+                    for (const std::int64_t other : inTarget(title)) {
+                        if (other != plan.id) {
+                            refused.push_back("Engine DJ already has a \"" + title + "\" in " + where
+                                              + "; rename one of them first");
+                            plan.write = false;
+                        }
+                    }
+                }
+                if (plan.write && !m_before.empty()) {
+                    const auto before = inTarget(m_before);
+                    if (before.empty()) {
+                        refused.push_back("Engine DJ has no \"" + m_before + "\" in " + where + " to place it "
+                                          + "before; the lists differ there, so place it last or next to another one");
+                        plan.write = false;
+                    } else if (before.size() > 1) {
+                        refused.push_back("Engine DJ has " + std::to_string(before.size()) + " named \"" + m_before
+                                          + "\" there; rename all but one of them first");
+                        plan.write = false;
+                    } else if (before.front() == plan.id) {
+                        leftAlone.push_back("Engine DJ has it in that place already");
+                        plan.write = false;
+                    } else {
+                        plan.beforeId = before.front();
+                    }
+                }
+                const std::vector<std::string> oldParent(m_playlist.begin(), m_playlist.end() - 1);
+                if (plan.write && oldParent != m_parent) {
+                    // Engine files a smart playlist by its parent's path,
+                    // which a move does not follow (as for a rename).
+                    if (const int smart = engine::engineSmartlistsFiledUnder(root, plan.id); smart > 0) {
+                        refused.push_back(smart == 1 ? std::string("Engine DJ files a smart playlist under it, which "
+                                                                   "would lose its place; move that smart playlist "
+                                                                   "elsewhere in Engine DJ first")
+                                                     : "Engine DJ files " + std::to_string(smart)
+                                                           + " smart playlists under it, which would lose their "
+                                                             "place; move those smart playlists elsewhere in Engine "
+                                                             "DJ first");
+                        plan.write = false;
+                    }
+                }
+            }
+        }
+        if (!refused.empty()) {
+            std::string joined;
+            for (const auto &why : refused) {
+                ctx.log().record("playlist-tree-move: \"" + name + "\" not moved anywhere: " + why);
+                joined += (joined.empty() ? "" : "; ") + why;
+            }
+            return ChangeOutcome::failure(QStringLiteral("\"%1\" is not moved, nothing was changed: %2.")
+                                              .arg(QString::fromStdString(name), QString::fromStdString(joined)));
+        }
+        if (pdbPlan.write) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel);
+            infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
+            std::optional<uint32_t> before;
+            if (pdbPlan.beforeId) {
+                before = static_cast<uint32_t>(*pdbPlan.beforeId);
+            }
+            if (rows.movePlaylist(static_cast<uint32_t>(pdbPlan.id), static_cast<uint32_t>(pdbPlan.parentId), before)) {
+                rows.endEdit();
+                session.noteItemApplied();
+                ++done;
+            }
+        }
+        if (oneLibraryPlan.write
+            && sharedOneLibraryWriter(ctx, pioneer)
+                   .movePlaylistUnder(oneLibraryPlan.id, oneLibraryPlan.parentId, oneLibraryPlan.beforeId)) {
+            ++done;
+        }
+        if (enginePlan.write) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, TreeMoveLabel);
+            if (infrastructure::engine::moveEnginePlaylistById(session.writeRoot(), enginePlan.id, enginePlan.parentId,
+                                                               enginePlan.beforeId)) {
+                session.noteItemApplied();
+                ++done;
+            }
+        }
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    for (const auto &why : leftAlone) {
+        ctx.log().record("playlist-tree-move: \"" + name + "\" not moved there: " + why);
+    }
+    if (done == 0) {
+        ctx.log().record("playlist-tree-move: \"" + name + "\" moved nowhere, skipped");
+        return ChangeOutcome::skip();
+    }
+    ctx.log().record("playlist-tree-move: moved \"" + name + "\" into " + target + " in " + std::to_string(done)
+                     + " libraries");
+    return ChangeOutcome::success();
+}
+
+CreateFolderChange::CreateFolderChange(QString pioneerRoot, QString enginePath, std::string name, QStringList libraries)
+    : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_name(std::move(name)),
+      m_libraries(std::move(libraries))
+{
+}
+
+QString CreateFolderChange::idFor(const std::string &name)
+{
+    return QStringLiteral("addcue:create-folder:") + QString::fromStdString(name);
+}
+
+QString CreateFolderChange::id() const
+{
+    return idFor(m_name);
+}
+
+QString CreateFolderChange::owner() const
+{
+    return QStringLiteral("addcue");
+}
+
+QString CreateFolderChange::description() const
+{
+    return QStringLiteral("Create the folder \"%1\"").arg(QString::fromStdString(m_name));
+}
+
+QString CreateFolderChange::subject() const
+{
+    return QString::fromStdString(m_name);
+}
+
+QString CreateFolderChange::playlistEdited() const
+{
+    return QString::fromStdString(m_name);
+}
+
+QString CreateFolderChange::unit() const
+{
+    return QStringLiteral("folders");
+}
+
+QString CreateFolderChange::verb() const
+{
+    return QStringLiteral("created");
+}
+
+QStringList CreateFolderChange::formatsTouched() const
+{
+    return touched(m_libraries);
+}
+
+std::vector<BackupTarget> CreateFolderChange::filesToBackup(SaveContext &) const
+{
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderLabel);
+}
+
+ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
+{
+    if (!writableName(m_name)) {
+        return ChangeOutcome::failure(QStringLiteral("\"%1\" cannot be a folder name: a name must not be empty, must "
+                                                     "not start or end with a space, and must not hold \"/\" or "
+                                                     "\";\". Choose another name.")
+                                          .arg(QString::fromStdString(m_name)));
+    }
+    const std::string pioneer = m_pioneerRoot.toStdString();
+    std::vector<std::string> refused;
+    std::vector<std::string> leftAlone;
+    // What the top level of a rekordbox or OneLibrary tree holds under the
+    // name: nothing (write), a folder (left alone), a playlist (refused).
+    const auto planTree = [&](const std::string &library, const auto &tree) {
+        for (const auto &n : tree) {
+            if (n.parentId == 0 && n.name == m_name) {
+                if (n.isFolder) {
+                    leftAlone.push_back(library + " has that folder already");
+                } else {
+                    refused.push_back(library + " has a playlist of that name at the top level; rename it, or "
+                                      + "choose another name for the folder");
+                }
+                return false;
+            }
+        }
+        return true;
+    };
+    bool pdbWrite = false;
+    bool oneLibraryWrite = false;
+    bool engineWrite = false;
+    int done = 0;
+    try {
+        if (m_libraries.contains(QStringLiteral("rekordbox"))) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, FolderLabel);
+            pdbWrite = planTree("rekordbox", sharedPdbRows(ctx, session).playlistTree());
+        }
+        if (m_libraries.contains(QStringLiteral("onelibrary"))) {
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), FolderLabel);
+            oneLibraryWrite = planTree("OneLibrary", sharedOneLibraryWriter(ctx, pioneer).playlistTree());
+        }
+        if (m_libraries.contains(QStringLiteral("engine"))) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderLabel);
+            const std::string root = session.writeRoot();
+            const auto ids = infrastructure::engine::enginePlaylistIdsByTitles(root, {m_name});
+            engineWrite = ids.empty();
+            // Engine has no folder type: a playlist holding others, or an
+            // empty one, can be the folder; one with tracks and no
+            // children is a playlist.
+            if (!ids.empty()) {
+                if (infrastructure::engine::enginePlaylistPathsBelowId(root, ids.front()).empty()
+                    && !infrastructure::engine::engineTrackIdsInPlaylistById(root, ids.front()).empty()) {
+                    refused.push_back("Engine DJ has a playlist of that name at the top level; rename it, or choose "
+                                      "another name for the folder");
+                } else {
+                    leftAlone.push_back("Engine DJ has that folder already");
+                }
+            }
+        }
+        if (!refused.empty()) {
+            std::string joined;
+            for (const auto &why : refused) {
+                ctx.log().record("folder-create: \"" + m_name + "\" not created anywhere: " + why);
+                joined += (joined.empty() ? "" : "; ") + why;
+            }
+            return ChangeOutcome::failure(QStringLiteral("The folder \"%1\" is not created, nothing was changed: %2.")
+                                              .arg(QString::fromStdString(m_name), QString::fromStdString(joined)));
+        }
+        if (pdbWrite) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, FolderLabel);
+            infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
+            rows.createPlaylist(0, m_name, true);
+            rows.endEdit();
+            session.noteItemApplied();
+            ++done;
+        }
+        if (oneLibraryWrite) {
+            sharedOneLibraryWriter(ctx, pioneer).createPlaylistUnder(0, m_name, true);
+            ++done;
+        }
+        if (engineWrite) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderLabel);
+            infrastructure::engine::createEnginePlaylist(session.writeRoot(), std::vector<std::string>{m_name});
+            session.noteItemApplied();
+            ++done;
+        }
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    for (const auto &why : leftAlone) {
+        ctx.log().record("folder-create: \"" + m_name + "\" not created there: " + why);
+    }
+    if (done == 0) {
+        ctx.log().record("folder-create: \"" + m_name + "\" is in every library already, skipped");
+        return ChangeOutcome::skip();
+    }
+    ctx.log().record("folder-create: created \"" + m_name + "\" in " + std::to_string(done) + " libraries");
+    return ChangeOutcome::success();
+}
+
 }  // namespace seabass::gui
