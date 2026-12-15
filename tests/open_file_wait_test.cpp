@@ -80,7 +80,9 @@ public:
     {
 #if !defined(_WIN32)
         infrastructure::fileIsOpenForTesting() = [this](const std::string &path) {
-            return m_open && path == pathToUtf8(m_file);
+            const bool refused = m_open && path == pathToUtf8(m_file);
+            m_met = m_met || refused;
+            return refused;
         };
 #endif
     }
@@ -90,7 +92,18 @@ public:
 #if defined(_WIN32)
         m_in = std::make_unique<std::ifstream>(m_file, std::ios::binary);
 #endif
+        m_met = false;
         m_open = true;
+    }
+    // Whether anybody asked for the file while it was open. On Windows
+    // nobody tells, so as soon as it is open.
+    bool met() const
+    {
+#if defined(_WIN32)
+        return m_open;
+#else
+        return m_met;
+#endif
     }
     void close()
     {
@@ -101,6 +114,7 @@ public:
 private:
     fs::path m_file;
     std::atomic<bool> m_open{false};
+    std::atomic<bool> m_met{false};
     std::unique_ptr<std::ifstream> m_in;
 };
 
@@ -346,7 +360,10 @@ int main(int argc, char **argv)
         session->cancelWrite();
         other.open();
         held = true;
-        check(!waitUntil(done, 1s) && read(db) == "before", "cancelled, the commit of it is still tried");
+        // Short, from when the commit has met the file: let go of it has to
+        // be well within the 5 s, on a loaded machine too.
+        check(waitUntil([&] { return other.met() || done(); }) && !waitUntil(done, 300ms) && read(db) == "before",
+              "cancelled, the commit of it is still tried");
         other.close();
         ended([&] { return error().empty() && read(db) == "after"; }, "let go, what landed is on the stick");
         check(!finished.isEmpty() && finished.first().at(0).toMap().value("cancelled").toBool() && !secondRan && session->dirty(),
