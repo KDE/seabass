@@ -67,6 +67,8 @@ class EditSessionRegistry : public QObject
     // Set by the window while it is saving in order to quit: the page's
     // own summary dialog stays quiet and the window shows one instead.
     Q_PROPERTY(bool quitAfterSave READ quitAfterSave WRITE setQuitAfterSave NOTIFY quitAfterSaveChanged)
+    // Set by the window as it quits: nothing new starts (the import queue).
+    Q_PROPERTY(bool quitting READ quitting WRITE setQuitting NOTIFY quittingChanged)
 
 public:
     static EditSessionRegistry *instance();
@@ -98,6 +100,8 @@ public:
     LibraryEditSession *stickRemovedSession() const { return m_stickRemovedSession; }
     bool quitAfterSave() const { return m_quitAfterSave; }
     void setQuitAfterSave(bool value);
+    bool quitting() const { return m_quitting; }
+    void setQuitting(bool value);
 
     // A page opens its session for its lifetime (refcounted); no lock is
     // taken here -- that happens at the first staged change.
@@ -291,6 +295,7 @@ signals:
     void mediaControllerChanged();
     void stickRemovedSessionChanged();
     void quitAfterSaveChanged();
+    void quittingChanged();
     void queuedImportsChanged();
     // Forwarded from every session, for the window's quit flow.
     void saveFinished(const QString &libraryId, const QVariantMap &summary);
@@ -355,6 +360,7 @@ private:
     QPointer<LibraryEditSession> m_stickRemovedSession;
     QTimer m_heartbeat;
     bool m_quitAfterSave = false;
+    bool m_quitting = false;
 };
 
 }  // namespace seabass::gui

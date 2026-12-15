@@ -159,6 +159,8 @@ ApplicationWindow {
     }
 
     function quitNow() {
+        // Before anything posted meanwhile runs: nothing new starts.
+        EditSessionRegistry.quitting = true;
         window.quitting = true;
         window.close();
     }

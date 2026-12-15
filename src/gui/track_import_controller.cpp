@@ -123,9 +123,6 @@ TrackImportController::TrackImportController(QObject *parent)
     connect(this, &TrackImportController::queueChanged, this, [this]() {
         EditSessionRegistry::instance()->setQueuedImports(this, static_cast<int>(m_queue.size()));
     });
-    // A quit given up goes on with the queue.
-    connect(EditSessionRegistry::instance(), &EditSessionRegistry::quitAfterSaveChanged, this,
-            &TrackImportController::pumpSoon);
 }
 
 TrackImportController::~TrackImportController()
@@ -231,16 +228,23 @@ void TrackImportController::clearQueue(const QString &why, const QString &next)
     m_queue.clear();
     m_queuePaused = false;
     if (!names.isEmpty()) {
-        // Nothing that waited goes without a word, not even during a
-        // quiet staging (stagePrepared()).
-        const bool keepUnsaid = std::exchange(m_keepUnsaid, false);
-        setErrorSource(QStringLiteral("import"));
-        setErrorMessage(tr("%1 These were waiting their turn and are not imported: %2. %3")
-                            .arg(why, names.join(QStringLiteral(", ")),
-                                 next.isEmpty() ? tr("Offer them again to import them.") : next));
-        m_keepUnsaid = keepUnsaid;
+        // Kept for a head that would go back into this queue (onPrepared()).
+        m_clearedSinceHead = ClearedQueue{why, next, names};
+        sayNotImported(why, names, next);
     }
     emit queueChanged();
+}
+
+void TrackImportController::sayNotImported(const QString &why, const QStringList &names, const QString &next)
+{
+    // Nothing that waited goes without a word, not even during a quiet
+    // staging (stagePrepared()).
+    const bool keepUnsaid = std::exchange(m_keepUnsaid, false);
+    setErrorSource(QStringLiteral("import"));
+    setErrorMessage(tr("%1 These were waiting their turn and are not imported: %2. %3")
+                        .arg(why, names.join(QStringLiteral(", ")),
+                             next.isEmpty() ? tr("Offer them again to import them.") : next));
+    m_keepUnsaid = keepUnsaid;
 }
 
 void TrackImportController::resultClosed()
@@ -287,9 +291,12 @@ void TrackImportController::pumpSoon()
 void TrackImportController::pumpQueue()
 {
     // A quit waiting for its save (the window's quit summary) starts
-    // nothing new: the next offer would stage behind that summary.
+    // nothing new: the next offer would stage behind that summary. Nor
+    // does a window on its way out: the quit summary clears its flag just
+    // before it quits.
+    auto *registry = EditSessionRegistry::instance();
     if (m_queue.empty() || m_queuePaused || m_resultOpen || m_busy || !m_session || m_session->writing()
-        || m_session->pendingCount() > 0 || EditSessionRegistry::instance()->quitAfterSave()) {
+        || m_session->pendingCount() > 0 || registry->quitAfterSave() || registry->quitting()) {
         return;
     }
     if (!m_experimentalEnabled) {
@@ -302,6 +309,7 @@ void TrackImportController::pumpQueue()
     setErrorSource(QStringLiteral("import"));
     setErrorMessage({});
     m_runningFromQueue = next;
+    m_clearedSinceHead.reset();
     if (!start(next.request, false, next.joinsFirst, true)) {
         m_runningFromQueue.reset();
         stopQueue(tr("\"%1\" could not be started, so the queue stopped: %2").arg(next.name, m_errorMessage));
@@ -322,8 +330,10 @@ bool TrackImportController::shouldQueue(const ImportRequest &request) const
     if (!session || session != m_session) {
         return false;
     }
-    // An open result with nothing staged is replaced by no offer; one
-    // whose batch waits for Save refuses the offer as ever (start()).
+    // An open result with nothing staged is replaced by no offer. One
+    // whose batch waits for Save is left to start(): an offer into the
+    // same playlist joins that batch (its joined result is told in its
+    // place), one into another playlist is refused.
     return m_busy || (m_resultOpen && session->pendingCount() == 0) || session->writing() || !m_queue.empty();
 }
 
@@ -981,6 +991,9 @@ void TrackImportController::onPrepared()
     const bool requeue = head && saveMetRead;
     const bool staged = stagePrepared(requeue);
     const bool failed = !staged && !cancelled;
+    // Read after the staging: its busy ends inside it, and what that
+    // wakes (Preferences switching it off) may drop the queue.
+    const std::optional<ClearedQueue> cleared = std::exchange(m_clearedSinceHead, std::nullopt);
     const bool wasOpen = m_resultOpen;
     // An offer that left something to answer or to read (possible
     // duplicates, files not imported, nothing staged) holds the queue
@@ -991,7 +1004,19 @@ void TrackImportController::onPrepared()
                        || !m_lastResult.value(QStringLiteral("notImported")).toList().isEmpty()
                        || (m_lastResult.value(QStringLiteral("staged")).toInt() == 0
                            && m_lastResult.value(QStringLiteral("addedToPlaylist")).toInt() == 0));
-    if (requeue && failed) {
+    if (requeue && failed && (cleared || !m_experimentalEnabled)) {
+        // The queue it would go back into was dropped meanwhile (switched
+        // off, another stick, pulled): it goes with it, said once, by
+        // name with the others.
+        QStringList names{head->name};
+        if (cleared) {
+            names += cleared->names;
+            sayNotImported(cleared->why, names, cleared->next);
+        } else {
+            sayNotImported(tr("Importing tracks was switched off in Preferences."), names, {});
+        }
+        emit queueChanged();
+    } else if (requeue && failed) {
         m_queue.push_front(*head);
         emit queueChanged();
         if (m_queuePaused || stopOnRequeue) {

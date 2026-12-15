@@ -441,6 +441,8 @@ private:
     void stopQueue(const QString &why);
     // Drops the queue, `why` and what was dropped in errorMessage.
     void clearQueue(const QString &why, const QString &next = {});
+    // Says `names` were waiting and are not imported, `why` first.
+    void sayNotImported(const QString &why, const QStringList &names, const QString &next);
     // onPrepared()'s staging, without what the queue makes of it. True
     // when the offer was staged and its result told (resultReady()),
     // false when it was cancelled or failed. `quiet`: a failure is not
@@ -568,6 +570,14 @@ private:
     // The queue stopped while only its head ran: it stops when the head
     // goes back into it.
     bool m_stopOnRequeue = false;
+    // What clearQueue() dropped since the queue's head started: a head
+    // that would go back goes with it (onPrepared()).
+    struct ClearedQueue {
+        QString why;
+        QString next;
+        QStringList names;
+    };
+    std::optional<ClearedQueue> m_clearedSinceHead;
 };
 
 }  // namespace seabass::gui

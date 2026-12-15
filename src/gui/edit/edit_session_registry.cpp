@@ -865,6 +865,15 @@ void EditSessionRegistry::setQuitAfterSave(bool value)
     emit quitAfterSaveChanged();
 }
 
+void EditSessionRegistry::setQuitting(bool value)
+{
+    if (m_quitting == value) {
+        return;
+    }
+    m_quitting = value;
+    emit quittingChanged();
+}
+
 void EditSessionRegistry::acknowledgeStickReturned()
 {
     if (!m_stickRemovedSession) {

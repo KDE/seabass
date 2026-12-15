@@ -448,8 +448,12 @@ int main(int argc, char **argv)
     const auto offer = [&](const QVariantList &files, const QString &playlist, bool create, int atIndex = -1) {
         const int before = results.count();
         const QString errorBefore = controller.errorMessage();
-        // The UI offers only with no result open: its result dialog is modal
-        // and closes first (ScanPage.qml).
+        // Each case here reads the result of its own offer, so the last one
+        // is closed first, as the person closes it before offering again. A
+        // drop on the window under an open result is an offer all the same
+        // (case 29k). Nothing may wait in the queue: closing pumps it, and
+        // the result waited on below would be the queue's.
+        assert(controller.queue().isEmpty() && "offer() waits on its own result");
         controller.resultClosed();
         if (!controller.importFiles(pioneer, engine, files, playlist, create, atIndex)) {
             return false;
@@ -4701,14 +4705,23 @@ int main(int argc, char **argv)
                       << "'" << std::endl;
             assert(!controller.busy() && queueNames() == QLatin1String("Quit waits")
                    && "a quit waiting for its save starts nothing new");
+            // The quit summary accepted (Main.qml): the flag goes, what is
+            // left is discarded and the window quits. Nothing starts on the
+            // way out.
             const int before = results.count();
             EditSessionRegistry::instance()->setQuitAfterSave(false);
-            assert(waitFor(&controller, &TrackImportController::resultReady, [&] { return results.count() > before; }));
-            assert(controller.queue().isEmpty() && controller.stagedCount() == 1);
-            session->discard();
-            assert(session->pendingCount() == 0);
-            std::cout << "case 29h (a quit waiting for its save starts nothing from the queue; given up, it goes "
-                         "on) OK\n";
+            EditSessionRegistry::instance()->discardAll();
+            EditSessionRegistry::instance()->setQuitting(true);
+            settle();
+            std::cerr << "  quitting: busy " << controller.busy() << ", queue '" << queueNames().toStdString() << "'"
+                      << std::endl;
+            assert(!controller.busy() && results.count() == before && queueNames() == QLatin1String("Quit waits")
+                   && "a window on its way out starts nothing from the queue");
+            EditSessionRegistry::instance()->setQuitting(false);
+            assert(controller.dropQueued(controller.queue().at(0).toMap().value("id").toInt()));
+            assert(controller.queue().isEmpty() && session->pendingCount() == 0);
+            std::cout << "case 29h (a quit, waiting for its save or on its way out, starts nothing from the "
+                         "queue) OK\n";
         }
 
         // The queue's head held reading the stick: an open result holds
@@ -4783,10 +4796,11 @@ int main(int argc, char **argv)
             std::cerr << "  switched off in a quiet staging: said '" << said.join(QLatin1String(" | ")).toStdString()
                       << "'" << std::endl;
             assert(switchedOff);
-            assert(std::any_of(said.begin(), said.end(),
-                               [](const QString &m) { return m.contains(QLatin1String("not imported: Quiet next")); })
-                   && "the queue dropped during the quiet staging is said by name");
-            assert(controller.queue().isEmpty());
+            assert(controller.errorMessage().startsWith(
+                       QLatin1String("Importing tracks was switched off in Preferences."))
+                   && controller.errorMessage().contains(QLatin1String("not imported: Quiet head, Quiet next."))
+                   && "the head and the queue it would go back into, said once, by name");
+            assert(controller.queue().isEmpty() && !controller.queuePaused() && "the head does not go back");
             controller.setExperimentalEnabled(true);
             session->unstageAll({QStringLiteral("addcue:test-hold")});
             session->discard();
@@ -4827,6 +4841,43 @@ int main(int argc, char **argv)
             session->discard();
             assert(session->pendingCount() == 0);
             std::cout << "case 29j (a failed save that met the head's read stops the queue it went back into) OK\n";
+        }
+
+        // 29k. A drop under the open result of a batch waiting for Save,
+        //      into the same playlist: no wait, the two join, and the
+        //      joined result is told in the open one's place, the file
+        //      left out by the first still named.
+        {
+            assert(session->pendingCount() == 0 && controller.queue().isEmpty());
+            // Files new to the stick: an earlier case's save may hold the
+            // Crate's.
+            writeWav(computer / "Joins" / "joins one.wav", 44100, 71);
+            writeWav(computer / "Joins" / "joins two.wav", 2 * 44100, 72);
+            const QVariantList joins{QUrl::fromLocalFile(pathToQString(computer / "Joins")),
+                                     QUrl::fromLocalFile(pathToQString(computer / "notes.txt"))};
+            assert(offer(joins, QStringLiteral("Joined under"), true));
+            std::cerr << "  open result: staged " << controller.lastResult().value("staged").toInt() << ", pending "
+                      << session->pendingCount() << std::endl;
+            assert(controller.stagedCount() == 2 && controller.lastResult().value("notImported").toList().size() == 1);
+            const int before = results.count();
+            writeWav(computer / "joins open.wav", 3 * 44100, 73);
+            assert(controller.importFiles(pioneer, engine,
+                                          QVariantList{QUrl::fromLocalFile(pathToQString(computer / "joins open.wav"))},
+                                          QStringLiteral("Joined under"), true));
+            assert(controller.busy() && controller.queue().isEmpty() && "not queued: it joins");
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            assert(results.count() == before + 1 && "a result of its own, in the open one's place");
+            const QVariantMap joined = controller.lastResult();
+            std::cerr << "  joined under the open result: staged " << joined.value("staged").toInt()
+                      << ", not imported " << joined.value("notImported").toList().size() << std::endl;
+            assert(joined.value("staged").toInt() == 3 && controller.stagedCount() == 3);
+            assert(joined.value("notImported").toList().size() == 1
+                   && joined.value("notImported").toList()[0].toMap().value("name").toString()
+                          == QLatin1String("notes.txt"));
+            controller.resultClosed();
+            session->discard();
+            assert(session->pendingCount() == 0);
+            std::cout << "case 29k (an offer under an open result into its batch's playlist joins it) OK\n";
         }
     }
 
