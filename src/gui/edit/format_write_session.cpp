@@ -88,6 +88,10 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
         const fs::path scratchDir = infrastructure::makeOwnFolder(
             scratchParent, "seabass-" + m_label + "-scratch-" + m_format + "-");
         m_scratch.emplace(scratchDir);
+        // Nothing written to the copy has to survive a crash: it is put onto
+        // the stick whole, by a durable copy of its own, at the commit. So
+        // SQLite does not flush it, whichever writer opens it.
+        m_scratchDb.emplace(scratchDir);
         const fs::path scratchFile = scratchDir / m_scratchSubdir / m_scratchFilename;
         fs::create_directories(scratchFile.parent_path());
         fs::copy_file(pathFromUtf8(m_dbFile), scratchFile);

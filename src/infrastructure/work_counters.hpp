@@ -38,6 +38,8 @@ struct WorkCountersSnapshot
     std::uint64_t pdbWriterCommits = 0;
     std::uint64_t backupManifestWrites = 0;
     std::uint64_t failedDeferredCloses = 0;
+    std::uint64_t sqliteSyncs = 0;
+    std::uint64_t filesystemFlushes = 0;
 
     std::string describe() const;
 };
@@ -87,6 +89,14 @@ public:
     // but a close that fails is never passed over in silence either: the
     // pool says so on stderr and counts it here.
     void noteFailedDeferredClose() { m_failedDeferredCloses.fetch_add(1, std::memory_order_relaxed); }
+    // A flush SQLite asked for and got: a commit, a journal, a folder. Only
+    // counted once the scratch database VFS is installed
+    // (installScratchDatabaseVfs()), which every scratch copy does; a flush
+    // it leaves out for a scratch copy is not one.
+    void noteSqliteSync() { m_sqliteSyncs.fetch_add(1, std::memory_order_relaxed); }
+    // A whole filesystem flushed (flushFilesystemOfChecked()): once for a
+    // batch of files written without a flush apiece, never once per file.
+    void noteFilesystemFlush() { m_filesystemFlushes.fetch_add(1, std::memory_order_relaxed); }
 
     WorkCountersSnapshot snapshot() const;
     void reset();
@@ -102,6 +112,8 @@ private:
     std::atomic<std::uint64_t> m_pdbWriterCommits{0};
     std::atomic<std::uint64_t> m_backupManifestWrites{0};
     std::atomic<std::uint64_t> m_failedDeferredCloses{0};
+    std::atomic<std::uint64_t> m_sqliteSyncs{0};
+    std::atomic<std::uint64_t> m_filesystemFlushes{0};
 };
 
 }  // namespace seabass::infrastructure

@@ -1474,6 +1474,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/sleep_inhibitor.cpp
         src/gui/edit/format_write_session.hpp
         src/gui/edit/format_write_session.cpp
+        src/infrastructure/scratch_database_vfs.hpp
+        src/infrastructure/scratch_database_vfs.cpp
         src/gui/edit/changes/change_helpers.hpp
         src/gui/edit/changes/change_helpers.cpp
         src/gui/edit/changes/add_cue_change.hpp

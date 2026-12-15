@@ -584,6 +584,7 @@ FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_cod
     // directory entry, and this is the flush that is meant to leave
     // nothing behind.
     drainDeferredCloses();
+    WorkCounters::instance().noteFilesystemFlush();
     if (const FilesystemFlushForTests &standIn = filesystemFlushForTests(); standIn) {
         return standIn(path, error);
     }

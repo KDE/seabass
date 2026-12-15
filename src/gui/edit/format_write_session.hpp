@@ -11,6 +11,7 @@
 #include <string>
 
 #include "gui/edit/save_context.hpp"
+#include "infrastructure/scratch_database_vfs.hpp"
 #include "infrastructure/scratch_dir_guard.hpp"
 
 namespace seabass::gui
@@ -99,6 +100,8 @@ private:
     std::string m_label;
     std::uintmax_t m_existingBytes = 0;
     std::optional<infrastructure::ScratchDirGuard> m_scratch;
+    // Its databases are never flushed by SQLite; let go before the folder.
+    std::optional<infrastructure::ScratchDatabaseFolder> m_scratchDb;
     int m_itemsApplied = 0;
     int m_itemsLanded = 0;  // by changes that completed
     std::string m_writerKey;        // OneLibrary: where the save's writer lives
