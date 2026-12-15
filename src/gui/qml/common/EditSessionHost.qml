@@ -196,6 +196,38 @@ Item {
                 && summary.written !== undefined && summary.written === summary.total;
         }
 
+        // Every page on the stack may host the same session, and each hears
+        // its refusals and saves. A page the StackView hides leaves them to
+        // the page in front when that one hosts the session too; otherwise
+        // (a track's details in front) it says them itself, or nobody would.
+        function anotherPageSaysIt() {
+            if (host.visible) {
+                return false;
+            }
+            const view = internal.stackViewOf(host);
+            const top = view ? view.currentItem : null;
+            if (!top) {
+                return false;
+            }
+            for (let it = host; it; it = it.parent) {
+                if (it === top) {
+                    return false;
+                }
+            }
+            return internal.hostsSession(top);
+        }
+
+        function hostsSession(item) {
+            const children = item.children ? item.children : [];
+            for (let i = 0; i < children.length; ++i) {
+                const child = children[i];
+                if (child !== host && child.quietCleanSaves !== undefined && child.session === host.session) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         // The StackView the page this host sits on was pushed onto, or null.
         function stackViewOf(item) {
             for (let it = item; it; it = it.parent) {
@@ -541,12 +573,18 @@ Item {
         target: host.session
         ignoreUnknownSignals: true
         function onWriteRefused(message) {
+            if (internal.anotherPageSaysIt()) {
+                return;
+            }
             writingRefusedDialog.headline = message;
             writingRefusedDialog.open();
         }
         function onSaveFinished(summary) {
             // On quit the window shows its own summary (see Main.qml).
             if (host.registry && host.registry.quitAfterSave === true) {
+                return;
+            }
+            if (internal.anotherPageSaysIt()) {
                 return;
             }
             if (host.landsQuietly(summary)) {

@@ -170,6 +170,9 @@ class TrackImportController : public QObject
     // How many tracks that save copies (or writes a new analysis for): the
     // page's "Imported 12 tracks" once it has landed.
     Q_PROPERTY(int copyTrackCount READ copyTrackCount NOTIFY copyChanged)
+    // Of copyTrackCount, the tracks whose new analysis is written (the
+    // rest are imported).
+    Q_PROPERTY(int copyAnalysisCount READ copyAnalysisCount NOTIFY copyChanged)
     // Why an edit is not taken while it runs, for the greyed out items:
     // empty when nothing is copied.
     Q_PROPERTY(QString copyRefusal READ copyRefusal NOTIFY copyChanged)
@@ -230,6 +233,7 @@ public:
     bool copying() const;
     QString copyText() const;
     int copyTrackCount() const;
+    int copyAnalysisCount() const;
     QString copyRefusal() const;
     // The panel's Cancel while a background save copies: the save stops at
     // its next consistent point, as the dialog's Cancel does.

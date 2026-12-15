@@ -371,15 +371,18 @@ bool LibraryEditSession::editsBrowsedBackup() const
     return false;
 }
 
-bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change)
+bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool announceRefusal)
 {
     if (!change) {
         return false;
     }
     if (m_writing) {
-        // Said once, here, for every caller: a page whose edit is refused
-        // while a save runs would otherwise do nothing visible.
-        emit writeRefused(writeRefusalText());
+        // Said once, here, for every caller the user just asked: a page
+        // whose edit is refused while a save runs would otherwise do
+        // nothing visible. A stage made in the background is quiet.
+        if (announceRefusal) {
+            emit writeRefused(writeRefusalText());
+        }
         return false;
     }
     // Before anything else, including the lock: a browsed backup is
@@ -428,23 +431,25 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change)
     return true;
 }
 
-bool LibraryEditSession::stageAll(std::vector<std::unique_ptr<PendingChange>> changes)
+bool LibraryEditSession::stageAll(std::vector<std::unique_ptr<PendingChange>> changes, bool announceRefusal)
 {
     std::vector<std::shared_ptr<PendingChange>> shared;
     shared.reserve(changes.size());
     for (auto &change : changes) {
         shared.push_back(std::shared_ptr<PendingChange>(std::move(change)));
     }
-    return stageAll(std::move(shared));
+    return stageAll(std::move(shared), announceRefusal);
 }
 
-bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> changes)
+bool LibraryEditSession::stageAll(std::vector<std::shared_ptr<PendingChange>> changes, bool announceRefusal)
 {
     if (changes.empty()) {
         return false;
     }
     if (m_writing) {
-        emit writeRefused(writeRefusalText());
+        if (announceRefusal) {
+            emit writeRefused(writeRefusalText());
+        }
         return false;
     }
     if (editsBrowsedBackup()) {
@@ -732,7 +737,11 @@ void LibraryEditSession::saveInBackground()
 {
     // Set before save() so that the first stateChanged already says how
     // the save shows: the panel on the page, not the modal dialog. A save
-    // refused before it starts never set writing, and leaves no flag.
+    // refused before it starts never set writing, and leaves no flag. A
+    // save already writing stays the save it is.
+    if (m_writing) {
+        return;
+    }
     m_writingPassively = true;
     save();
     if (!m_writing) {

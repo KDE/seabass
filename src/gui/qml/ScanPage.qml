@@ -376,12 +376,12 @@ Page {
     // "Imported 12 tracks". A save that did not shows its summary instead.
     property string copyDoneText: ""
     property int copiedTracks: 0
-    property bool copiedAnalyses: false
+    property int copiedAnalyses: 0
     onCopyingToStickChanged: {
         if (root.copyingToStick) {
             root.copyDoneText = "";
             root.copiedTracks = root.trackImportController.copyTrackCount ?? 0;
-            root.copiedAnalyses = !((root.trackImportController.stagedCount ?? 0) > 0);
+            root.copiedAnalyses = root.trackImportController.copyAnalysisCount ?? 0;
         }
     }
     Timer {
@@ -3041,18 +3041,29 @@ Page {
             Qt.callLater(() => { if (root) { root.showSaved(summary); } });
         }
     }
+    // "Imported 3 tracks", "Wrote the new analyses of 2 tracks", or both.
+    function copyDoneTextFor(imported, analysed) {
+        const tracks = n => n === 1 ? qsTr("1 track") : qsTr("%1 tracks").arg(n);
+        if (imported > 0 && analysed > 0) {
+            return analysed === 1 ? qsTr("Imported %1 and wrote the new analysis of 1 track").arg(tracks(imported))
+                                  : qsTr("Imported %1 and wrote the new analyses of %2").arg(tracks(imported)).arg(tracks(analysed));
+        }
+        if (analysed > 0) {
+            return analysed === 1 ? qsTr("Wrote the new analysis of 1 track")
+                                  : qsTr("Wrote the new analyses of %1").arg(tracks(analysed));
+        }
+        return qsTr("Imported %1").arg(tracks(imported));
+    }
     function showSaved(summary) {
         const whole = summary && !(summary.error && summary.error.length > 0)
             && !(summary.warning && summary.warning.length > 0) && summary.cancelled !== true
             && !(summary.skipped > 0) && summary.written !== undefined && summary.written === summary.total;
-        // A background copy ends in its panel. One that fell short has the
-        // summary dialog (EditSessionHost), and the panel just goes.
+        // A background copy ends in its panel. One that fell short, or
+        // landed with notes to read, has the summary dialog
+        // (EditSessionHost), and the panel just goes.
         if (summary && summary.passive === true) {
-            if (whole) {
-                const n = root.copiedTracks;
-                root.copyDoneText = root.copiedAnalyses
-                    ? (n === 1 ? qsTr("Wrote the new analysis of 1 track") : qsTr("Wrote the new analyses of %1 tracks").arg(n))
-                    : (n === 1 ? qsTr("Imported 1 track") : qsTr("Imported %1 tracks").arg(n));
+            if (whole && !(summary.notes && summary.notes.length > 0)) {
+                root.copyDoneText = root.copyDoneTextFor(root.copiedTracks - root.copiedAnalyses, root.copiedAnalyses);
                 copyDoneTimer.restart();
             }
             return;

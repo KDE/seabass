@@ -907,7 +907,9 @@ void TrackImportController::onPrepared()
                 sources[change->id()] = prepared.staged.addedToPlaylist[existingIndex++];
             }
         }
-        if (!m_session->stageAll(prepared.staged.changes)) {
+        // attachSession() refused it already if a save writes (and said
+        // why): nothing nobody asked for opens a dialog here.
+        if (!m_session->stageAll(prepared.staged.changes, false)) {
             // The session said why (a lock another instance holds, a
             // browsed backup).
             setErrorMessage(tr("The import could not be staged on this stick."));
@@ -1167,7 +1169,7 @@ void TrackImportController::onReanalysed()
     });
     if (!prepared.changes.empty()) {
         std::vector<std::shared_ptr<PendingChange>> changes(prepared.changes.begin(), prepared.changes.end());
-        if (!m_session->stageAll(std::move(changes))) {
+        if (!m_session->stageAll(std::move(changes), false)) {
             // The session said why (a lock another instance holds, another
             // page's edits, a browsed backup).
             setErrorMessage(tr("The new analyses could not be staged on this stick."));
@@ -1290,11 +1292,17 @@ QString TrackImportController::copyText() const
     }
     const QString stick = m_session->stickName();
     const bool imports = !m_staged.empty();
+    const bool analyses = !m_reanalysed.empty();
+    const bool both = imports && analyses;
     const int count = copyTrackCount();
     const QStringList ids = m_session->pendingIds();
     const int changes = static_cast<int>(ids.size());
     const int total = m_session->writeTotal();
     if (total == 0) {
+        if (both) {
+            return count == 1 ? tr("Preparing to write 1 track to %1").arg(stick)
+                              : tr("Preparing to write %1 tracks to %2").arg(count).arg(stick);
+        }
         if (imports) {
             return count == 1 ? tr("Preparing to copy 1 track to %1").arg(stick)
                               : tr("Preparing to copy %1 tracks to %2").arg(count).arg(stick);
@@ -1318,20 +1326,30 @@ QString TrackImportController::copyText() const
     // count as tracks.
     int n = 0;
     for (int i = 0; i <= done && i < changes; ++i) {
-        if (imports ? m_stagedImports.count(ids[i]) > 0 : m_reanalysed.count(ids[i]) > 0) {
+        if (m_stagedImports.count(ids[i]) > 0 || m_stagedExistingIds.count(ids[i]) > 0
+            || m_reanalysed.count(ids[i]) > 0) {
             ++n;
         }
     }
     n = std::clamp(n, 1, std::max(1, count));
+    if (both) {
+        return tr("Writing track %1 of %2 to %3").arg(n).arg(count).arg(stick);
+    }
     return imports ? tr("Copying track %1 of %2 to %3").arg(n).arg(count).arg(stick)
                    : tr("Writing new analysis %1 of %2 to %3").arg(n).arg(count).arg(stick);
 }
 
 int TrackImportController::copyTrackCount() const
 {
-    // Tracks only: the batch's other changes (a playlist made for it, its
-    // entries) are not copied tracks.
-    return !m_staged.empty() ? m_stagedTracks : static_cast<int>(m_reanalysed.size());
+    // Tracks: the imported ones and those the stick has, put on the
+    // playlist. A playlist made for the batch is not a track. An import and
+    // new analyses saved together count both.
+    return (!m_staged.empty() ? m_stagedTracks + m_stagedExisting : 0) + copyAnalysisCount();
+}
+
+int TrackImportController::copyAnalysisCount() const
+{
+    return static_cast<int>(m_reanalysed.size());
 }
 
 QString TrackImportController::copyRefusal() const

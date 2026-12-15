@@ -472,7 +472,12 @@ void OriginalAnalysisController::onPrepared()
     }
     if (!changes.empty()) {
         std::vector<std::shared_ptr<PendingChange>> pending(changes.begin(), changes.end());
-        if (!m_session->stageAll(std::move(pending))) {
+        if (m_session->writing()) {
+            // A save started while the restores were read: said here, once.
+            refuse(m_session->writeRefusalText());
+            return;
+        }
+        if (!m_session->stageAll(std::move(pending), false)) {
             refuse(QStringLiteral("The restores could not be staged on this stick."));
             return;
         }

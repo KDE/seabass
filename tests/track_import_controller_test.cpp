@@ -66,6 +66,7 @@
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/format_write_session.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
@@ -657,6 +658,10 @@ int main(int argc, char **argv)
         assert(result.value("staged").toInt() == 1 && result.value("addedToPlaylist").toInt() == 3);
         assert(result.value("notImported").toList().isEmpty());
         assert(session->pendingCount() == 1 + 2 + 3 && controller.trackCountChange(QStringLiteral("Mixed")) == 4);
+        if (controller.copyTrackCount() != 4) {
+            std::cerr << "case 8: copyTrackCount " << controller.copyTrackCount() << "\n";
+        }
+        assert(controller.copyTrackCount() == 4 && "the three the stick has count in the copy");
         const auto audioFiles = [&] {
             int count = 0;
             for (const auto &entry : fs::recursive_directory_iterator(stick.root / "Contents")) {
@@ -681,6 +686,20 @@ int main(int argc, char **argv)
         assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)), "Dropped") == expected);
         std::cout << "case 8 (one new file and three the stick has, on a new playlist: one copied, four listed in order in "
                      "all three libraries) OK\n";
+
+        // 8a. Only files the stick has, on a new playlist: the copy counts
+        //     them, so the panel never says "Copying track 1 of 0".
+        {
+            assert(offer(dropped, QStringLiteral("Again"), true));
+            assert(controller.lastResult().value("staged").toInt() == 0);
+            if (controller.copyTrackCount() != 3) {
+                std::cerr << "case 8a: copyTrackCount " << controller.copyTrackCount() << "\n";
+            }
+            assert(controller.copyTrackCount() == 3);
+            controller.dropStaged();
+            assert(session->pendingCount() == 0);
+            std::cout << "case 8a (only tracks the stick has: the copy counts them) OK\n";
+        }
 
         // 8b. A file on the stick that no library lists, offered on its own:
         //     not added, and the person told so. A source gone by the save:
@@ -4128,6 +4147,75 @@ int main(int argc, char **argv)
         }
         assert(covering.back() < 1.0 && moves.back().fraction == 1.0);
         std::cout << "case 29 (one bar: busy until planned, moved by the covers read after the check) OK\n";
+
+        // 29b. Cancel on a background copy, against the real session. The
+        //      save loop checks a cancel between units and commits the
+        //      units that finished (a cancel is not a failure: nothing is
+        //      rolled back). So each track is either on the stick and no
+        //      longer pending, or not on the stick and still pending; the
+        //      summary says cancelled, of the background copy.
+        {
+            assert(session->pendingCount() == 0);
+            const fs::path halted = computer / "Halted";
+            writeWav(halted / "h one.wav", 44100, 51);
+            writeWav(halted / "h two.wav", 44100, 52);
+            writeWav(halted / "h three.wav", 44100, 53);
+            assert(offer(QVariantList{pathToQString(halted)}, QStringLiteral("Halted"), true));
+            assert(controller.stagedCount() == 3 && controller.savesInBackground());
+            std::atomic<bool> entered{false};
+            std::atomic<bool> releaseSave{false};
+            std::atomic<bool> heldOnce{false};
+            formatWriteSessionObserverForTesting() = [&](const std::string &, int) {
+                if (heldOnce.exchange(true)) {
+                    return;
+                }
+                entered.store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (!releaseSave.load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            };
+            finished.clear();
+            session->saveInBackground();
+            assert(controller.copying());
+            {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (!entered.load() && std::chrono::steady_clock::now() < until) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                }
+            }
+            assert(entered.load() && "the save opened a format session");
+            controller.cancelCopy();
+            releaseSave.store(true);
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            formatWriteSessionObserverForTesting() = {};
+            const QVariantMap summary = session->lastSummary();
+            std::cerr << "  cancelled copy: written " << summary.value("written").toInt() << " of "
+                      << summary.value("total").toInt() << ", error '" << summary.value("error").toString().toStdString()
+                      << "'" << std::endl;
+            assert(summary.value("cancelled").toBool() && "the summary says the copy was cancelled");
+            assert(summary.value("passive").toBool());
+            assert(!controller.copying());
+            int stillPending = 0;
+            for (const auto &change : session->pendingChanges()) {
+                if (std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+                    ++stillPending;
+                }
+            }
+            int onStick = 0;
+            for (const char *name : {"h one.wav", "h two.wav", "h three.wav"}) {
+                if (fs::exists(stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum" / name)) {
+                    ++onStick;
+                }
+            }
+            std::cerr << "  on the stick " << onStick << ", still pending " << stillPending << std::endl;
+            assert(onStick + stillPending == 3 && "each track landed or still waits, none half");
+            assert(onStick < 3 && "the cancel stopped the copy before the last track");
+            session->discard();
+            assert(session->pendingCount() == 0);
+            std::cout << "case 29b (cancel on a background copy: the tracks that landed stay, the rest wait, none "
+                         "half copied; the summary says cancelled) OK\n";
+        }
     }
 
     if (runs(4)) {
@@ -4844,8 +4932,42 @@ int main(int argc, char **argv)
         assert(controller.errorMessage().isEmpty() && controller.reanalysisCount(QStringLiteral("Unanalysed")) > 0);
         controller.dropReanalysis(QStringLiteral("Unanalysed"));
         assert(session->pendingCount() == 0);
-        controller.setAnalyserForTesting(nullptr);
         std::cout << "case 31j (Analyse again on the stick, met by a save: not staged while it read, staged once it analysed) OK\n";
+
+        // 31k. The same, but the save still writes when the analysis is
+        //      ready: the session refuses the stage. Nobody asked for it
+        //      just then, so no dialog (writeRefused); the controller says
+        //      it, in the session's words and nothing else.
+        {
+            assert(session->pendingCount() == 0);
+            held->store(false);
+            hold->store(true);
+            assert(onStick());
+            assert(waitFor(&controller, &TrackImportController::progressChanged,
+                           [&] { return held->load() && controller.progressStep() == QLatin1String("analysis"); }));
+            auto saveEntered = std::make_shared<std::atomic<bool>>(false);
+            auto saveRelease = std::make_shared<std::atomic<bool>>(false);
+            assert(session->stageAll({std::make_shared<HoldingChange>(saveEntered, saveRelease)}));
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::stateChanged, [&] { return saveEntered->load(); }));
+            assert(session->writing() && controller.busy());
+            QSignalSpy refusedQuietly(session, &LibraryEditSession::writeRefused);
+            hold->store(false);
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            std::cerr << "  refused while writing: " << controller.errorMessage().toStdString() << " ("
+                      << refusedQuietly.count() << " writeRefused)" << std::endl;
+            assert(refusedQuietly.count() == 0 && "no dialog for a stage nobody asked for");
+            assert(controller.errorMessage() == session->writeRefusalText()
+                   && "said once, in the session's words, not also as could not be staged");
+            assert(controller.reanalysisCount(QStringLiteral("Unanalysed")) == 0);
+            saveRelease->store(true);
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            session->unstageAll({QStringLiteral("addcue:test-hold")});
+            assert(session->pendingCount() == 0);
+            std::cout << "case 31k (Analyse again ready while a save writes: refused quietly, said once) OK\n";
+        }
+        controller.setAnalyserForTesting(nullptr);
 
         // A file replaced on the computer after it was analysed: the save
         // leaves its analysis out and counts it apart, as nothing named it.

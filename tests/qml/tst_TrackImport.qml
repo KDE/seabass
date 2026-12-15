@@ -56,6 +56,7 @@ TestCase {
             property bool copying: false
             property string copyText: ""
             property int copyTrackCount: 0
+            property int copyAnalysisCount: 0
             property string copyRefusal: ""
             function cancelCopy() { calls.push(["cancelCopy"]); }
             function releaseLanded() {
@@ -428,6 +429,58 @@ TestCase {
         findChild(page, "copyDoneTimer").interval = 10;
         findChild(page, "copyDoneTimer").restart();
         tryCompare(strip, "visible", false);
+    }
+
+    // A background copy that fell short (failed, cancelled, the stick
+    // pulled) or landed with notes ends in the summary dialog: the panel
+    // never says "Imported N" for it.
+    function test_aCopyThatFellShortOrHasNotesSaysNoCount() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const summaries = [
+            {passive: true, written: 4, total: 13, unit: "changes", verb: "written", cancelled: false,
+             error: "USB Stick TESTSTICK was removed while Seabass wrote to it."},
+            {passive: true, written: 4, total: 13, unit: "changes", verb: "written", cancelled: true, error: ""},
+            {passive: true, written: 13, total: 13, unit: "changes", verb: "written", cancelled: false, error: "",
+             notes: "One imported track went onto the stick without its analysis: its file was changed on the "
+                    + "computer after it was analysed."}];
+        for (const summary of summaries) {
+            fake.copyTrackCount = 12;
+            fake.stagedCount = 12;
+            fake.copying = true;
+            fake.copying = false;
+            page.showSaved(summary);
+            compare(page.copyDoneText, "", JSON.stringify(summary));
+        }
+    }
+
+    // An import and new analyses copied in one save: the end counts both.
+    function test_aMixedCopyCountsBothKinds() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        fake.copyTrackCount = 5;
+        fake.copyAnalysisCount = 2;
+        fake.stagedCount = 3;
+        fake.copying = true;
+        fake.copying = false;
+        page.showSaved({passive: true, written: 9, total: 9, unit: "changes", verb: "written",
+                        cancelled: false, error: ""});
+        compare(page.copyDoneText, "Imported 3 tracks and wrote the new analyses of 2 tracks");
+    }
+
+    // Only tracks the stick already has, put on a playlist: none is a new
+    // analysis, so the end says they were imported.
+    function test_aCopyOfTracksTheStickHasSaysImported() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        fake.copyTrackCount = 2;
+        fake.copyAnalysisCount = 0;
+        fake.stagedCount = 0;
+        fake.copying = true;
+        fake.copying = false;
+        page.showSaved({passive: true, written: 4, total: 4, unit: "changes", verb: "written",
+                        cancelled: false, error: ""});
+        compare(page.copyDoneText, "Imported 2 tracks");
     }
 
     // While the tracks are copied the session takes no edit: the items that

@@ -289,7 +289,8 @@ void SettingsController::reconcileStaged()
             // and the change's own old value are the stick's.
             if (m_session) {
                 m_session->stage(
-                    std::make_unique<DeviceSettingChange>(m_pioneerRoot, fileName, label, *onStick, it->second));
+                    std::make_unique<DeviceSettingChange>(m_pioneerRoot, fileName, label, *onStick, it->second),
+                    false);
             }
             ++it;
             continue;

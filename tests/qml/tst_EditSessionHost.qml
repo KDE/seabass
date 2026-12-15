@@ -67,6 +67,32 @@ TestCase {
         EditSessionHost { width: 800; height: 600 }
     }
 
+    // A page with its host, as the pages pushed onto Main's StackView.
+    Component {
+        id: pageComponent
+        Item {
+            id: page
+            property var registry: null
+            property alias host: pageHost
+            EditSessionHost {
+                id: pageHost
+                width: 800
+                height: 600
+                registry: page.registry
+                libraryId: "EB9F-F032"
+                stickLabel: "A3"
+            }
+        }
+    }
+    Component {
+        id: plainPageComponent
+        Item {}
+    }
+    Component {
+        id: stackComponent
+        StackView { width: 800; height: 600 }
+    }
+
     // Stands in for the window's toast (Main.qml's sayDone): a clean
     // save's summary is said here instead of in the dialog (#316).
     Component {
@@ -300,6 +326,75 @@ TestCase {
         compare(dialog.headline, text);
         dialog.close();
         tryCompare(dialog, "opened", false);
+    }
+
+    // Every page on the stack hosts the same session (ScanPage over the
+    // home page's tools): a refusal is said once, by the page on top. The
+    // StackView hides the pages below it, so the hidden host says nothing.
+    // Two pages on a StackView, both hosting the one session; the toast of
+    // both goes to one sink.
+    function makeStack(topHasHost) {
+        const session = createTemporaryObject(sessionComponent, testCase);
+        const registry = createTemporaryObject(registryComponent, testCase, {session: session});
+        const view = createTemporaryObject(stackComponent, testCase);
+        const below = view.push(pageComponent, {registry: registry}, StackView.Immediate);
+        const top = topHasHost ? view.push(pageComponent, {registry: registry}, StackView.Immediate)
+                               : view.push(plainPageComponent, {}, StackView.Immediate);
+        const toast = createTemporaryObject(toastSinkComponent, testCase);
+        findByObjectName(below.host, "summaryDialog").toastSink = toast;
+        if (topHasHost) {
+            findByObjectName(top.host, "summaryDialog").toastSink = toast;
+        }
+        tryCompare(below, "visible", false);
+        waitForRendering(view);
+        return {session: session, registry: registry, view: view, below: below, top: top, toast: toast};
+    }
+
+    function test_aRefusalIsSaidOnceWhenTwoPagesShareTheSession() {
+        const t = makeStack(true);
+        verify(t.below.host.session === t.top.host.session, "both pages host the one session");
+        t.session.writeRefused("Not changed: Seabass is copying tracks to USB Stick A3 and writes one change at a time. "
+                               + "Try again when the copy is done, or cancel the copy.");
+        tryCompare(findByObjectName(t.top.host, "writingRefusedDialog"), "opened", true);
+        wait(50);
+        compare(findByObjectName(t.below.host, "writingRefusedDialog").opened, false, "the page below says nothing");
+        findByObjectName(t.top.host, "writingRefusedDialog").close();
+    }
+
+    // A background copy that lands whole while another page of the same
+    // session is in front: said once, as a toast, and no page opens a
+    // dialog. One that fell short is said once, in the dialog of the page
+    // in front.
+    function test_aBackgroundCopyIsSaidOnceWithTwoPages() {
+        const t = makeStack(true);
+        t.session.saveFinished({passive: true, written: 5, total: 5, unit: "changes", verb: "written",
+                                cancelled: false, error: ""});
+        wait(50);
+        compare(t.toast.count, 1, "one toast for one save");
+        compare(findByObjectName(t.top.host, "summaryDialog").opened, false);
+        compare(findByObjectName(t.below.host, "summaryDialog").opened, false);
+
+        t.session.saveFinished({passive: true, written: 2, total: 5, unit: "changes", verb: "written",
+                                cancelled: false, error: "The stick was removed."});
+        tryCompare(findByObjectName(t.top.host, "summaryDialog"), "opened", true);
+        wait(50);
+        compare(findByObjectName(t.below.host, "summaryDialog").opened, false, "the page below says nothing");
+        findByObjectName(t.top.host, "summaryDialog").close();
+    }
+
+    // The page in front hosts no session (a track's details over Browse):
+    // the page below is the one left to say a refusal or a copy that fell
+    // short, or nobody would.
+    function test_aHiddenPageSpeaksWhenThePageInFrontHostsNone() {
+        const t = makeStack(false);
+        t.session.writeRefused("Not changed: Seabass is copying tracks to USB Stick A3 and writes one change at a time. "
+                               + "Try again when the copy is done, or cancel the copy.");
+        tryCompare(findByObjectName(t.below.host, "writingRefusedDialog"), "opened", true);
+        findByObjectName(t.below.host, "writingRefusedDialog").close();
+        t.session.saveFinished({passive: true, written: 2, total: 5, unit: "changes", verb: "written",
+                                cancelled: false, error: "The stick was removed."});
+        tryCompare(findByObjectName(t.below.host, "summaryDialog"), "opened", true);
+        findByObjectName(t.below.host, "summaryDialog").close();
     }
 
     // Only playlist edits staged: the button names playlists, one or

@@ -16,6 +16,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <mutex>
 #include <set>
 #include <filesystem>
 #include <iterator>
@@ -51,10 +52,31 @@ namespace seabass::gui
 namespace
 {
 
+struct StandInMediaTask
+{
+    std::mutex mutex;
+    std::function<MediaTaskResult(bool, const QString &)> task;
+};
+
+StandInMediaTask &standInMediaTask()
+{
+    // Never destroyed: a task on a worker may outlive main().
+    static StandInMediaTask *standIn = new StandInMediaTask();
+    return *standIn;
+}
+
 // Runs entirely on a background thread (see MediaController::startTask())
 // -- no access to the controller itself.
 MediaTaskResult runMediaTask(bool mount, QString devicePath)
 {
+    std::function<MediaTaskResult(bool, const QString &)> standIn;
+    {
+        std::lock_guard<std::mutex> lock(standInMediaTask().mutex);
+        standIn = standInMediaTask().task;
+    }
+    if (standIn) {
+        return standIn(mount, devicePath);
+    }
     MediaTaskResult result;
     auto mounter = infrastructure::media::createRemovableMediaMounter();
     std::string error;
@@ -1194,10 +1216,25 @@ void MediaController::enqueue(const QString &devicePath, bool mount, bool automa
 
 void MediaController::processQueue()
 {
-    if (m_busy || m_taskQueue.isEmpty()) {
-        return;
+    QString refused;
+    while (!m_busy && !m_taskQueue.isEmpty()) {
+        const PendingTask task = m_taskQueue.takeFirst();
+        // An eject that waited its turn: a save may have started on its
+        // stick meanwhile. Refused then as unmountStick() refuses it, and
+        // the queue goes on.
+        if (!task.mount) {
+            if (const QString refusal = ejectRefusalFor(task.devicePath); !refusal.isEmpty()) {
+                m_userUnmounted.remove(task.devicePath);
+                refused = refusal;
+                continue;
+            }
+        }
+        startTask(task);
     }
-    startTask(m_taskQueue.takeFirst());
+    // After startTask(), which clears the last task's words.
+    if (!refused.isEmpty()) {
+        setErrorMessage(refused);
+    }
 }
 
 void MediaController::startTask(const PendingTask &task)
@@ -1270,6 +1307,12 @@ void MediaController::retryHeldEject()
 void MediaController::dismissHeldEject()
 {
     setEjectHeld({}, {}, {}, false);
+}
+
+void MediaController::setMediaTaskForTesting(std::function<MediaTaskResult(bool, const QString &)> task)
+{
+    std::lock_guard<std::mutex> lock(standInMediaTask().mutex);
+    standInMediaTask().task = std::move(task);
 }
 
 void MediaController::noteEjectHeldForTesting(const QString &devicePath, const QString &label, const QString &holder,

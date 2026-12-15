@@ -218,16 +218,20 @@ public:
     // Stages one change. The first one acquires the edit lock; a refusal
     // (another instance holds it) emits lockRefused(holder), stages
     // nothing and returns false. Re-staging an id replaces the old change.
-    bool stage(std::unique_ptr<PendingChange> change);
+    // A refusal while a save writes emits writeRefused() only when
+    // announceRefusal: an edit the user just asked for is said in a
+    // dialog, one staged in the background (a prepare that finished, a
+    // setting reconciled) is not, and its caller says it in its own place.
+    bool stage(std::unique_ptr<PendingChange> change, bool announceRefusal = true);
     // Many at once, all or none, with one pendingChanged() at the end.
     // Staging a thousand one at a time is quadratic twice over -- each
     // stage() scans the list for a duplicate id, and each signal makes
     // QML rebuild the whole pending-description list for the Save
     // button's tooltip -- which froze the window on one button press.
-    bool stageAll(std::vector<std::unique_ptr<PendingChange>> changes);
+    bool stageAll(std::vector<std::unique_ptr<PendingChange>> changes, bool announceRefusal = true);
     // The same for changes a caller made as shared ones (a batch built
     // and inspected before it is staged: stageTrackImport).
-    bool stageAll(std::vector<std::shared_ptr<PendingChange>> changes);
+    bool stageAll(std::vector<std::shared_ptr<PendingChange>> changes, bool announceRefusal = true);
     Q_INVOKABLE void unstage(const QString &changeId);
     // Same, for taking a batch back out again.
     void unstageAll(const QStringList &changeIds);

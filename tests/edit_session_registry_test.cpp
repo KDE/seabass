@@ -48,6 +48,7 @@
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
+#include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -1311,6 +1312,10 @@ int main(int argc, char **argv)
         media.unmountStick(device);
         assert(media.errorMessage() == ejectText && "the eject is refused with a reason");
         assert(!media.busy() && "and nothing is unmounted");
+        // An eject the user asked for before pressing Save is a different
+        // thing: it waits for the stick's lock and runs once the copy is
+        // done. That is how a foreground save has always behaved, not a
+        // regression of the background copy.
 
         release = true;
         if (finished.count() == 0) {
@@ -1333,6 +1338,13 @@ int main(int argc, char **argv)
         assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:plain"), &releasePlain)));
         session->save();
         assert(session->writing() && !session->writingPassively());
+        // Asked for a background save meanwhile (Ctrl+S on the import
+        // page): the running save stays what it was.
+        session->saveInBackground();
+        if (session->writingPassively()) {
+            std::cerr << "case 24: saveInBackground() during a plain save marked it passive\n";
+        }
+        assert(session->writing() && !session->writingPassively());
         assert(registry.passiveWriteCloseText().isEmpty());
         assert(media.ejectRefusalFor(device)
                == "USB Stick PASSIVE is not ejected: Seabass is saving changes to it. Eject it when the save is done, "
@@ -1348,6 +1360,151 @@ int main(int argc, char **argv)
         registry.setMediaController(nullptr);
         assert(media.ejectRefusalFor(device).isEmpty() && "a registry let go of asks nothing any more");
         std::cout << "case 24 (a background save: passive throughout, refusals, no eject, closes drained) OK\n";
+    }
+
+    // Case 25: a background save meets a change staged without the user
+    // (a prepare that finished, a setting reconciled): refused, and no
+    // writeRefused, so no page opens a dialog nobody asked for. Then the
+    // stick is pulled while the save writes: the save ends in a summary
+    // with its error (the page shows the dialog, not "Imported N"), still
+    // marked passive, and writingPassively is false again.
+    {
+        const fs::path stick = scratch / "stick-passive-pulled";
+        fs::remove_all(stick);
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P003";
+        fs::create_directories(anlz);
+        EditSessionRegistry registry(lockStoreIn(locks));
+        const QString id = QStringLiteral("lib-passive-pulled");
+        LibraryEditSession *session =
+            registry.openSession(id, QStringLiteral("PULLED"), seabass::gui::pathToQString(stick / "PIONEER"));
+        std::atomic<bool> release{false};
+        assert(session->stage(std::make_unique<DurableWriteChange>(QStringLiteral("test:pulled"), anlz, &release)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        QSignalSpy refused(session, &LibraryEditSession::writeRefused);
+        session->saveInBackground();
+        assert(session->writing() && session->writingPassively());
+
+        assert(!session->stage(std::make_unique<NoopChange>(QStringLiteral("test:quiet")), false));
+        std::vector<std::unique_ptr<PendingChange>> batch;
+        batch.push_back(std::make_unique<NoopChange>(QStringLiteral("test:quiet-batch")));
+        assert(!session->stageAll(std::move(batch), false));
+        if (refused.count() != 0) {
+            std::cerr << "case 25: a quiet stage emitted writeRefused " << refused.count() << " time(s)\n";
+        }
+        assert(refused.count() == 0 && "a stage nobody asked for is refused quietly");
+        assert(!session->hasChange(QStringLiteral("test:quiet")) && !session->hasChange(QStringLiteral("test:quiet-batch")));
+
+        fs::remove_all(stick / "PIONEER" / "USBANLZ");
+        registry.onStickRemoved(id, QStringLiteral("PULLED"));
+        release = true;
+        if (finished.count() == 0) {
+            finished.wait(20000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        std::cerr << "case 25: pulled: " << summary.value("error").toString().toStdString() << "\n";
+        assert(!summary.value("error").toString().isEmpty() && "a pulled stick is a failed save, said in the dialog");
+        assert(summary.value("written").toInt() != summary.value("total").toInt() || summary.value("total").toInt() == 0);
+        assert(summary.value("passive").toBool() && "still the background copy's summary");
+        if (session->writingPassively()) {
+            std::cerr << "case 25: writingPassively stayed set after the save ended\n";
+        }
+        assert(!session->writing() && !session->writingPassively());
+        registry.closeSession(id);
+        std::cout << "case 25 (a quiet stage during a background save says nothing; a stick pulled mid copy ends in "
+                     "the summary, passive cleared) OK\n";
+    }
+
+    // Case 26: an eject asked for while the queue mounts another stick
+    // waits its turn. A background save that starts on its stick meanwhile
+    // is still guarded when the turn comes: the eject is refused with the
+    // reason, and nothing is unmounted.
+    {
+        const fs::path stick = scratch / "stick-queued-eject";
+        const fs::path otherStick = scratch / "stick-queued-other";
+        fs::remove_all(stick);
+        fs::remove_all(otherStick);
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P004";
+        fs::create_directories(anlz);
+        fs::create_directories(otherStick);
+        seabass::application::DetectedStick fake;
+        fake.devicePath = "/dev/seabass-test-queued";
+        fake.mountPoint = seabass::pathToUtf8(stick);
+        fake.label = "QUEUED";
+        fake.mounted = true;
+        seabass::application::DetectedStick other;
+        other.devicePath = "/dev/seabass-test-other";
+        other.mountPoint = seabass::pathToUtf8(otherStick);
+        other.label = "OTHER";
+        other.mounted = true;
+        seabass::infrastructure::media::setStandInSticksForTesting(
+            [fake, other] { return std::vector<seabass::application::DetectedStick>{fake, other}; });
+        auto releaseMount = std::make_shared<std::atomic<bool>>(false);
+        auto mountsRun = std::make_shared<std::atomic<int>>(0);
+        auto unmountsRun = std::make_shared<std::atomic<int>>(0);
+        seabass::gui::MediaController::setMediaTaskForTesting(
+            [releaseMount, mountsRun, unmountsRun](bool mount, const QString &) {
+                seabass::gui::MediaTaskResult result;
+                if (mount) {
+                    ++*mountsRun;
+                    while (!releaseMount->load()) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                } else {
+                    ++*unmountsRun;
+                }
+                result.success = true;
+                return result;
+            });
+        {
+            seabass::gui::MediaController media;
+            media.detect();
+            EditSessionRegistry registry(lockStoreIn(locks));
+            registry.setMediaController(&media);
+            const QString id = QStringLiteral("lib-queued-eject");
+            LibraryEditSession *session =
+                registry.openSession(id, QStringLiteral("QUEUED"), seabass::gui::pathToQString(stick / "PIONEER"));
+            const QString device = QStringLiteral("/dev/seabass-test-queued");
+
+            media.mountStick(QStringLiteral("/dev/seabass-test-other"));
+            assert(media.busy() && "the other stick's mount holds the queue");
+            media.unmountStick(device);
+            assert(media.errorMessage().isEmpty() && "nothing writes yet: the eject waits its turn");
+
+            std::atomic<bool> release{false};
+            assert(session->stage(std::make_unique<DurableWriteChange>(QStringLiteral("test:queued"), anlz, &release)));
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->saveInBackground();
+            assert(session->writing() && session->writingPassively());
+
+            releaseMount->store(true);
+            for (int i = 0; i < 400 && (media.busy() || (unmountsRun->load() == 0 && media.errorMessage().isEmpty()));
+                 ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            const QString ejectText = "USB Stick QUEUED is not ejected: Seabass is copying tracks to it. Eject it "
+                                      "when the copy is done, or cancel the copy first.";
+            if (unmountsRun->load() != 0 || media.errorMessage() != ejectText) {
+                std::cerr << "case 26: unmounts run " << unmountsRun->load() << ", said: "
+                          << media.errorMessage().toStdString() << "\n";
+            }
+            assert(mountsRun->load() >= 1);
+            assert(unmountsRun->load() == 0 && "the eject did not run while the copy writes");
+            assert(media.errorMessage() == ejectText && "and it is refused with the reason");
+
+            release = true;
+            if (finished.count() == 0) {
+                finished.wait(20000);
+            }
+            assert(finished.count() == 1);
+            registry.closeSession(id);
+            registry.setMediaController(nullptr);
+        }
+        seabass::gui::MediaController::setMediaTaskForTesting(nullptr);
+        seabass::infrastructure::media::setStandInSticksForTesting(nullptr);
+        std::cout << "case 26 (an eject queued behind another stick's mount is asked again when its turn comes: "
+                     "refused while a background save writes) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";
