@@ -588,6 +588,33 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // Two Engine playlists spelling "AC/DC" (one named so, one "DC" in a
+    // folder "AC"): a move of that path, or into it, would have to guess
+    // which one, so it is refused when asked, as a delete is, and nothing
+    // is staged to fail at Save.
+    function test_aMoveOfOrIntoATwiceSpelledPathIsRefused() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        compare(stickFixture.plantPlaylist(stick, "Picked", ["rekordbox", "onelibrary", "engine"], 1).length, 1);
+        verify(stickFixture.plantEngineSlashTwin(stick, "AC", "DC"), "two playlists spell AC/DC");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const refused = (titles, parent) => {
+            edits.movePlaylist(pioneer, engine, titles, parent, "");
+            tryCompare(edits, "busy", false, 60000);
+            verify(edits.errorMessage.indexOf("More than one playlist is called \"AC/DC\" (in Engine)") === 0,
+                   edits.errorMessage);
+            compare(session.pendingCount, 0);
+        };
+        refused(["AC", "DC"], []);
+        refused(["Picked"], ["AC", "DC"]);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     function test_noStagedEditsLeaveTheRowsAsTheyAre() {
         const m = makeList();
         compare(names(m.list), "All tracks|Sets|Sets/Warmup|Sets/Peak|Solo|Crate|Crate/Inner|Empty");

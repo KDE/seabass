@@ -3000,8 +3000,11 @@ Page {
         // Where it was picked up: a Move takes it out of that playlist,
         // unless it is staged to go.
         const editor = root.playlistEditController;
-        // A folder's window is a list of copies: no Move out of it.
-        root.dragSource = root.playlistPopups[drop.playlist].folder === true
+        // A folder's window is a list of copies: no Move out of it. Read
+        // again, not trusted from the check above: closing a question may
+        // have closed the window, and then it offers no Move either.
+        const popup = root.playlistPopups[drop.playlist];
+        root.dragSource = !popup || popup.folder === true
             || editor && editor.isPlaylistStaged(drop.playlist) === true ? "" : drop.playlist;
         return true;
     }

@@ -883,7 +883,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     connect(bridge.get(), &QtProgressReporter::progressed, this,
             [this](int current) { setHalfProgress(m_writeLabel, current, m_halfTotal); });
     connect(bridge.get(), &QtProgressReporter::warningRaised, this,
-            [this](const QString &text) { setWriteProgress(text, m_writeCurrent, m_writeTotal); });
+            [this](const QString &text) { setHalfProgress(text, m_halfCurrent, m_halfTotal); });
 
     QString rekordboxPath = m_rekordboxPath;
     QString enginePath = m_enginePath;

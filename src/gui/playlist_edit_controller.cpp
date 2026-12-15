@@ -476,6 +476,17 @@ bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QS
                    setErrorMessage(QStringLiteral("This stick has no library to move a playlist in."));
                    return;
                }
+               // Two playlists spelling one path: the move would have to
+               // guess which one, so it is refused now, as a delete is,
+               // rather than staged to fail at Save.
+               if (!where.several.isEmpty()) {
+                   setErrorMessage(ambiguous(playlistTitles.join(QLatin1Char('/')), where.several));
+                   return;
+               }
+               if (!target.isEmpty() && !into.several.isEmpty()) {
+                   setErrorMessage(ambiguous(target, into.several));
+                   return;
+               }
                // Asked again: another page may have staged since.
                if (const QString refusal = treeEditReliesOnRemoved(reliedOn, what); !refusal.isEmpty()) {
                    setErrorMessage(refusal);

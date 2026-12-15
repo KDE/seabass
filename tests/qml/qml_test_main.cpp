@@ -2033,6 +2033,22 @@ public:
         return false;
     }
 
+    // Two Engine playlists spelling "<folder>/<inner>" on a stick copy: one
+    // at the top level with a "/" in its name, and `inner` inside a
+    // top-level `folder`. A path Browse cannot tell apart. False on failure.
+    Q_INVOKABLE bool plantEngineSlashTwin(const QString &stickRoot, const QString &folder, const QString &inner)
+    {
+        try {
+            auto db = djinterop::engine::load_database((stickRoot + QStringLiteral("/Engine Library")).toStdString());
+            db.create_root_playlist((folder + QLatin1Char('/') + inner).toStdString());
+            db.create_root_playlist(folder.toStdString()).create_sub_playlist(inner.toStdString());
+            return true;
+        } catch (const std::exception &e) {
+            qWarning() << "plantEngineSlashTwin:" << e.what();
+        }
+        return false;
+    }
+
     // A playlist_content row for `file` under OneLibrary's node at `name`,
     // folder or not, written straight to the file: what released builds
     // left against a folder of a playlist's name (#151), and what makes
