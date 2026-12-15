@@ -47,6 +47,7 @@
 // real stick.
 
 #include "application/use_cases/backup_stick.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_bench_hooks.hpp"
 
 #include <fcntl.h>
@@ -222,7 +223,7 @@ int runTouch(const fs::path &stick, int percent)
 {
     const std::vector<fs::path> files = filesUnder(stick);
     const auto isDatabase = [](const fs::path &p) {
-        const std::string name = p.filename().string();
+        const std::string name = seabass::pathToUtf8(p.filename());
         return name.ends_with(".db") || name.ends_with(".db-journal") || name.ends_with(".db-wal")
                || name.ends_with(".db-shm");
     };
