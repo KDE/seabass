@@ -22,8 +22,8 @@ namespace seabass::domain
 // the baseline analysers the benchmark compares it with fill as well,
 // and beside it why there is no grid in words: a source that failed
 // (PcmSource::error) and a baseline analyser that would not run have no
-// place among the library's own errors. `failure` is the one to check:
-// the library's `error` stays None where the source failed.
+// place among the library's own errors. isValid() or `failure` is the
+// one to check: the library's `error` stays None where the source failed.
 struct GridAnalysis : musicanalyze::GridAnalysis
 {
     GridAnalysis() = default;
@@ -36,6 +36,10 @@ struct GridAnalysis : musicanalyze::GridAnalysis
     // Empty when the analyser ran; otherwise why not, for a report and
     // not for comparing.
     std::string failure;
+    // A grid only where there is no failure: a source that failed leaves
+    // the library's `error` at None, and this hides the library's
+    // isValid(), which looks at `error` alone.
+    bool isValid() const { return musicanalyze::GridAnalysis::isValid() && failure.empty(); }
 };
 
 // A beat grid analyser over the PcmSource port, so it runs on generated

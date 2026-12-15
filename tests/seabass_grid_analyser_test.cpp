@@ -128,7 +128,9 @@ void noBeat()
 
     // A source that fails is an error, not a track without beats.
     InMemoryPcmSource broken({}, 0);
-    check(!analyser.analyse(broken).failure.empty(), "a source without a rate: an error");
+    const GridAnalysis fromBroken = analyser.analyse(broken);
+    check(!fromBroken.failure.empty(), "a source without a rate: an error");
+    check(!fromBroken.isValid(), "a source without a rate: not a valid grid");
 }
 
 // Audio with nothing regular in it: whatever the analyser makes of it, it
@@ -788,6 +790,47 @@ void aSampleThatIsNoNumber()
     within(c.offset.medianMs, -6.0, 0.0, "a sample that is no number: on the beat");
 }
 
+// A decoder that gives a few seconds and then stops on an error, through
+// the port as a decoded file comes in the app.
+class FailingSource : public PcmSource
+{
+public:
+    FailingSource(std::vector<float> samples, int rate) : m_inner(std::move(samples), rate) {}
+    int sampleRate() const override { return m_inner.sampleRate(); }
+    std::size_t read(std::span<float> out) override
+    {
+        const std::size_t got = m_inner.read(out);
+        if (got == 0) {
+            m_error = "decode error at 10 s";
+        }
+        return got;
+    }
+    std::string error() const override { return m_error; }
+
+private:
+    InMemoryPcmSource m_inner;
+    std::string m_error;
+};
+
+// What the analyser heard before the decoder failed is no grid of the
+// track: the analysis is not valid, and says why in words.
+void aSourceThatFails()
+{
+    const int rate = 44100;
+    std::vector<float> audio(static_cast<std::size_t>(rate) * 10, 0.0f);
+    for (double at = 0.0; at < 9.5; at += 0.5) {
+        addKick(audio, rate, at);
+    }
+    FailingSource failing(audio, rate);
+    const GridAnalysis analysis = SeabassGridAnalyser().analyse(failing);
+    check(analysis.failure == "decode error at 10 s", "a failed decoder: its own words, got \"" + analysis.failure + "\"");
+    check(!analysis.isValid(), "a failed decoder: not a valid grid");
+    // The same audio from a source that does not fail is a grid.
+    InMemoryPcmSource whole(audio, rate);
+    const GridAnalysis fine = SeabassGridAnalyser().analyse(whole);
+    check(fine.failure.empty() && fine.isValid(), "the same audio, read whole: a valid grid");
+}
+
 }  // namespace
 
 // The one call a caller with decoded samples makes: the same grid as the
@@ -884,6 +927,7 @@ int main()
     movingPreset("alternating-127.5-128", 0.8, 0.95);
     movingPreset("live-drummer-96", 0.6, 0.95);
     noBeat();
+    aSourceThatFails();
     if (failures > 0) {
         std::cerr << failures << " check(s) FAILED\n";
         return 1;
