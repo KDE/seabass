@@ -1016,11 +1016,16 @@ bool DeferredDurableWrites::commit(std::string &error)
         if (!replaceFile(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), WhenOpen::Wait, {}, &ec)) {
             const std::string path = m_entries[i].path;
             const std::string why = ec.message() + lastReplaceNote();
+            const bool open = refused == Refused::FileOpen;
             m_entries.erase(m_entries.begin(), m_entries.begin() + static_cast<std::ptrdiff_t>(i));
             for (const std::string &file : firstFiles) {
                 fsyncDirectoryContaining(file);
             }
-            return failWith(path, why);
+            (void)failWith(path, why);
+            if (open) {
+                error += ". Close the program that has it open and save again.";
+            }
+            return false;
         }
     }
     // The names are durable only once their folders are: a folder that

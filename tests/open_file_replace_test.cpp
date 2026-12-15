@@ -1184,7 +1184,21 @@ int main()
         check(batch.commit(error) == waits, "the batch lands once the file is let go: " + error);
         check(read(second) == (waits ? "new b" : "old b"), "the open file holds " + read(second));
         check(waits || error.contains("(another program has it open)"), "the error says why: " + error);
+        check(waits || error.ends_with(". Close the program that has it open and save again."),
+              "and what to do: " + error);
         check(!fs::exists(pathToUtf8(second) + ".tmp-seabass-write"), "no temporary file is left");
+    }
+    // Refused for another reason, there is no program to close.
+    {
+        const Stick stick("batch_refused");
+        const fs::path folder = stick.engine / "Artwork" / "a.jpg";
+        write(folder / "in it", "x");
+        infrastructure::DeferredDurableWrites batch;
+        check(batch.write(pathToUtf8(folder), "new a"), "the batch is written");
+        std::string error;
+        check(!batch.commit(error) && error.contains("could not write") && !error.contains("Close the program"),
+              "a folder in the way is no open file: " + error);
+        check(read(folder / "in it") == "x", "and stays");
     }
     // Let go of as a read begins: what that read finds is what counts, not
     // what the file held while the other program still had it.
