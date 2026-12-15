@@ -1888,7 +1888,7 @@ QVariantList ScanController::findCompatibleTracks(const QString &anchorSourceId,
     // ordered again, all of them before the cap.
     std::vector<domain::MixFitRow> fitRows;
     if (!mixFit.isEmpty()) {
-        std::vector<const musicanalyze::MixMeasures *> measures;
+        std::vector<const musicanalyze::experimental::MixMeasures *> measures;
         measures.reserve(ranked.size());
         for (const auto &entry : ranked) {
             measures.push_back(m_mixFit->measuresFor(entry.second->filePath));

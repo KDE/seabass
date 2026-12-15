@@ -50,7 +50,7 @@ namespace fs = std::filesystem;
 using Candidate = MixFitController::Candidate;
 using Beats = std::vector<seabass::domain::Beat>;
 using Token = seabass::application::CancellationToken;
-using MaybeMeasures = std::optional<musicanalyze::MixMeasures>;
+using MaybeMeasures = std::optional<musicanalyze::experimental::MixMeasures>;
 
 namespace
 {
@@ -110,9 +110,9 @@ std::string readFile(const fs::path &p)
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-musicanalyze::MixMeasures measuresWithLag(double lag)
+musicanalyze::experimental::MixMeasures measuresWithLag(double lag)
 {
-    musicanalyze::MixMeasures m;
+    musicanalyze::experimental::MixMeasures m;
     m.kickLagMs = lag;
     m.kickSpreadMs = 1.0;
     m.kickSteady = true;
@@ -601,7 +601,7 @@ void memoryIsBookedBeforeTheDecoderOpens()
             return nullptr;
         },
         cancel, gate, 0.0);
-    check(booked == seabass::gui::mixListenBytesFor(musicanalyze::MixLongestSeconds),
+    check(booked == seabass::gui::mixListenBytesFor(musicanalyze::experimental::MixLongestSeconds),
           "the longest track's peak booked where the length is unknown: " + std::to_string(booked));
 }
 

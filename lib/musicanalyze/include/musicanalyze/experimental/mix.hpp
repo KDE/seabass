@@ -5,8 +5,13 @@
 /// \file
 /// \brief Two measures of a track for finding another that mixes well with
 /// it, on the beat grid the caller gives: measureMix(), MixMeter, MixMeasures
-/// and grooveFit().
+/// and grooveFit(), in namespace musicanalyze::experimental.
 /// \details
+/// Experimental: nothing in this header, or anywhere under
+/// `experimental`, is covered by the library's stability policy. Any
+/// version may change it, its names, its results and its layout alike,
+/// until it has been tested by listening and moves out of `experimental`.
+///
 /// Two measures of a track for finding another that mixes well with it,
 /// both taken on the track's beat grid, which the caller gives: the
 /// measure does not look for a grid.
@@ -79,7 +84,7 @@
 #include "musicanalyze/beat.hpp"
 #include "musicanalyze/error.hpp"
 
-namespace musicanalyze
+namespace musicanalyze::experimental
 {
 
 /// Goes up with every change after which the same audio and grid can
@@ -455,4 +460,4 @@ double lowAwayFromTheKicks(const MixMeasures &m);
 /// \since 0.5
 bool kicksAlike(const MixMeasures &a, const MixMeasures &b, double toleranceMs);
 
-}  // namespace musicanalyze
+}  // namespace musicanalyze::experimental

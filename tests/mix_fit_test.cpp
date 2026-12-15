@@ -15,7 +15,7 @@
 #include "domain/mix_fit.hpp"
 
 using namespace seabass::domain;
-using musicanalyze::MixMeasures;
+using musicanalyze::experimental::MixMeasures;
 
 namespace
 {
@@ -218,7 +218,7 @@ void theStepsAreTheThresholds()
     check(grooveStepFor(GrooveStrongFrom + 0.01) == GrooveStep::Strong, "above: strong");
     for (const double score : {-2.0, 0.0, 0.5, 1.0, 2.0}) {
         for (const bool compared : {true, false}) {
-        musicanalyze::GrooveFit fit;
+        musicanalyze::experimental::GrooveFit fit;
         fit.score = score;
         fit.swing = score / 2.0;
         fit.lowApart = score - 1.0;

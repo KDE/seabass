@@ -9,14 +9,14 @@
 #include <string>
 #include <vector>
 
-#include "musicanalyze/mix.hpp"
+#include "musicanalyze/experimental/mix.hpp"
 
 namespace seabass::domain
 {
 
 // Matching's two experimental helpers for finding a track that mixes
 // well with the picked one (the anchor), from each track's mix measures
-// (musicanalyze/mix.hpp): a filter on kicks alike, and an order by
+// (musicanalyze/experimental/mix.hpp): a filter on kicks alike, and an order by
 // groove fit. Both were shown to be measurable on 751 tracks; neither
 // has been tested by listening, so every number below is a first guess
 // (docs/experimental-features.md).
@@ -41,7 +41,7 @@ inline constexpr double GrooveStrongFrom = 0.78;
 // What the words say (first guesses): a swing this alike is "the same";
 // low ends this correlated are "in the same place". Whether either track
 // has bass away from its kicks at all is the library's to say
-// (musicanalyze::GrooveFit::lowCompared).
+// (musicanalyze::experimental::GrooveFit::lowCompared).
 inline constexpr double SameSwingFrom = 0.75;
 inline constexpr double SimilarSwingFrom = 0.4;
 inline constexpr double BassTogetherBelow = -0.5;
@@ -53,7 +53,7 @@ GrooveStep grooveStepFor(double score);
 // In words, for a tooltip: "Same swing. Bass sits between the picked
 // track's kicks." No dashes (they are UI text). The fit is the anchor's
 // (a) with the candidate (b).
-std::string grooveWordsFor(const musicanalyze::GrooveFit &fit);
+std::string grooveWordsFor(const musicanalyze::experimental::GrooveFit &fit);
 
 struct MixFitRow
 {
@@ -63,7 +63,7 @@ struct MixFitRow
     std::optional<double> kickLagMs;
     // That less the anchor's, where both are steady: later is positive.
     std::optional<double> kickDiffMs;
-    std::optional<musicanalyze::GrooveFit> groove;
+    std::optional<musicanalyze::experimental::GrooveFit> groove;
     GrooveStep step = GrooveStep::None;
     std::string grooveWords;
 };
@@ -94,8 +94,8 @@ struct MixFit
 // the anchor's, to compare a swing: no score, only words saying so)
 // after them in today's order. Every candidate with a
 // score carries it, its step and its words whatever the order.
-MixFit fitForMixing(const musicanalyze::MixMeasures *anchor,
-                    const std::vector<const musicanalyze::MixMeasures *> &candidates, bool kicksAlike,
+MixFit fitForMixing(const musicanalyze::experimental::MixMeasures *anchor,
+                    const std::vector<const musicanalyze::experimental::MixMeasures *> &candidates, bool kicksAlike,
                     MixOrder order);
 
 }  // namespace seabass::domain

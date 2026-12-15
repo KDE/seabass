@@ -39,12 +39,13 @@
 #include <string>
 #include <vector>
 
-#include "musicanalyze/mix.hpp"
+#include "musicanalyze/experimental/mix.hpp"
 
 namespace
 {
 
 using namespace musicanalyze;
+using namespace musicanalyze::experimental;
 
 int failures = 0;
 
@@ -1448,7 +1449,7 @@ int writeResults(const std::string &path)
            "# SPDX-License-Identifier: CC0-1.0\n"
            "#\n"
            "# The mix measures of the audio musicanalyze_mix_test makes, under the revision\n"
-           "# below (include/musicanalyze/mix.hpp). Written by musicanalyze_mix_test --write.\n"
+           "# below (include/musicanalyze/experimental/mix.hpp). Written by musicanalyze_mix_test --write.\n"
         << "revision mix " << MixRevision << "\n";
     for (const auto &[name, m] : now) {
         out << lineFor(name, m) << "\n";

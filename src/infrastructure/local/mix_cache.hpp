@@ -9,12 +9,12 @@
 #include <optional>
 #include <string>
 
-#include "musicanalyze/mix.hpp"
+#include "musicanalyze/experimental/mix.hpp"
 
 namespace seabass::infrastructure::local
 {
 
-// A stick-local record of each file's mix measures (musicanalyze/mix.hpp:
+// A stick-local record of each file's mix measures (musicanalyze/experimental/mix.hpp:
 // the kick's lag and the groove picture), so a track is decoded for them
 // once per stick rather than every time Matching asks. JSON Lines at
 // "<stickRoot>/Seabass/caches/mix.jsonl", same shape and same place as
@@ -38,7 +38,7 @@ namespace seabass::infrastructure::local
 // under /media/me/STICK still reads on Windows under H:\, and are
 // compared as path keys (application::normalizedPathKey). An entry is
 // trusted only while the file's size and mtime (as Unix time) both still
-// match and it was measured under today's musicanalyze::MixRevision. A
+// match and it was measured under today's musicanalyze::experimental::MixRevision. A
 // save drops the entries of files that have gone. Values of a groove read
 // back are brought into 0 to 1; an entry with another value outside what
 // a measure gives (a lag past 100 ms, say) is not trusted; a file over
@@ -55,7 +55,7 @@ public:
     // The measures of an absolute path under the stick root, or nullopt
     // when absent, stale (size or mtime changed) or measured under
     // another revision.
-    std::optional<musicanalyze::MixMeasures> lookup(const std::string &absoluteFilePath) const;
+    std::optional<musicanalyze::experimental::MixMeasures> lookup(const std::string &absoluteFilePath) const;
 
     // A file's size and mtime (as Unix time), or none where it cannot be
     // read.
@@ -69,11 +69,11 @@ public:
 
     // Records the measures, with the file's size and mtime as they are
     // now. Nothing is written to disk until save().
-    void store(const std::string &absoluteFilePath, const musicanalyze::MixMeasures &measures);
+    void store(const std::string &absoluteFilePath, const musicanalyze::experimental::MixMeasures &measures);
     // The same with the stamp the file had when it was measured: taken
     // before it was decoded, so a file changed meanwhile is not stored as
     // the new one.
-    void store(const std::string &absoluteFilePath, const musicanalyze::MixMeasures &measures, const Stamp &stamp);
+    void store(const std::string &absoluteFilePath, const musicanalyze::experimental::MixMeasures &measures, const Stamp &stamp);
 
     bool dirty() const { return m_dirty; }
 
@@ -87,12 +87,12 @@ public:
 
     // The line an entry is written as, and read back from (for the test).
     static std::string lineFor(const std::string &relativePath, long long sizeBytes, long long mtimeSeconds,
-                               const musicanalyze::MixMeasures &measures);
+                               const musicanalyze::experimental::MixMeasures &measures);
 
 private:
     struct Entry
     {
-        musicanalyze::MixMeasures measures;
+        musicanalyze::experimental::MixMeasures measures;
         long long sizeBytes = 0;
         long long mtimeSeconds = 0;
         // The path below the stick root as written, to find the file by.

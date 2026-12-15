@@ -45,9 +45,9 @@ std::string writeFile(const fs::path &p, const std::string &data)
     return seabass::pathToUtf8(p);
 }
 
-musicanalyze::MixMeasures sample()
+musicanalyze::experimental::MixMeasures sample()
 {
-    musicanalyze::MixMeasures m;
+    musicanalyze::experimental::MixMeasures m;
     m.kickLagMs = 41.2698;
     m.kickSpreadMs = 3.1746;
     m.kickWithoutBodyShare = 0.0417;
@@ -59,8 +59,8 @@ musicanalyze::MixMeasures sample()
     m.barKnown = true;
     m.gridOnBeatRatio = 2.5;
     m.hasGroove = true;
-    for (std::size_t band = 0; band < musicanalyze::GrooveBands; ++band) {
-        for (std::size_t step = 0; step < musicanalyze::GrooveSteps; ++step) {
+    for (std::size_t band = 0; band < musicanalyze::experimental::GrooveBands; ++band) {
+        for (std::size_t step = 0; step < musicanalyze::experimental::GrooveSteps; ++step) {
             m.groove[band][step] = step % 24 == band ? 0.123456f : (step == 95 ? 0.000004f : 0.0f);
         }
     }
@@ -88,24 +88,24 @@ int main()
         MixCache cache(seabass::pathToUtf8(root));
         check(!cache.lookup(audio).has_value(), "an empty cache knows nothing");
         cache.store(audio, sample());
-        musicanalyze::MixMeasures refused;
+        musicanalyze::experimental::MixMeasures refused;
         refused.error = musicanalyze::AnalysisError::TooShort;
         cache.store(other, refused);
         const std::string offBeat = writeFile(root / "Contents" / "c" / "off.mp3", "a third file");
-        musicanalyze::MixMeasures notFitting;
+        musicanalyze::experimental::MixMeasures notFitting;
         notFitting.error = musicanalyze::AnalysisError::GridDoesNotFit;
         notFitting.gridOnBeatRatio = 0.0000123456;
         cache.store(offBeat, notFitting);
         // A ratio a hair under the cut, refused: it reads back under it,
         // not rounded up onto it.
         const std::string nearTheCut = writeFile(root / "Contents" / "c" / "near.mp3", "a fourth file");
-        musicanalyze::MixMeasures justUnder;
+        musicanalyze::experimental::MixMeasures justUnder;
         justUnder.error = musicanalyze::AnalysisError::GridDoesNotFit;
-        justUnder.gridOnBeatRatio = musicanalyze::MixOnBeatRatioBelow - 3.0e-7;
+        justUnder.gridOnBeatRatio = musicanalyze::experimental::MixOnBeatRatioBelow - 3.0e-7;
         cache.store(nearTheCut, justUnder);
         // Another refusal keeps its error alone, a ratio beside it or not.
         const std::string tooShort = writeFile(root / "Contents" / "c" / "short.mp3", "a fifth file");
-        musicanalyze::MixMeasures shortWithRatio;
+        musicanalyze::experimental::MixMeasures shortWithRatio;
         shortWithRatio.error = musicanalyze::AnalysisError::TooShort;
         shortWithRatio.gridOnBeatRatio = 1.5;
         cache.store(tooShort, shortWithRatio);
@@ -129,7 +129,7 @@ int main()
             check(got->gridOnBeatRatio && *got->gridOnBeatRatio == 2.5, "the on-beat ratio");
             check(closeTo(got->groove[2][2], 0.12346, 1e-7), "the groove, to 5 decimals");
             check(got->groove[0][95] == 0.0f, "a value under the fifth decimal is 0");
-            check(got->revision == musicanalyze::MixRevision && got->isValid(), "revision, no error");
+            check(got->revision == musicanalyze::experimental::MixRevision && got->isValid(), "revision, no error");
         }
         const auto refusedBack = reloaded.lookup(other);
         check(refusedBack && refusedBack->error == musicanalyze::AnalysisError::TooShort && !refusedBack->kickLagMs && !refusedBack->gridOnBeatRatio,
@@ -140,8 +140,8 @@ int main()
               "a grid that does not fit keeps its on-beat ratio");
         const auto justUnderBack = reloaded.lookup(nearTheCut);
         check(justUnderBack && justUnderBack->gridOnBeatRatio
-                  && *justUnderBack->gridOnBeatRatio == musicanalyze::MixOnBeatRatioBelow - 3.0e-7
-                  && musicanalyze::gridOffTheBeat(*justUnderBack),
+                  && *justUnderBack->gridOnBeatRatio == musicanalyze::experimental::MixOnBeatRatioBelow - 3.0e-7
+                  && musicanalyze::experimental::gridOffTheBeat(*justUnderBack),
               "a ratio a hair under the cut reads back exactly, still under it");
         const auto tooShortBack = reloaded.lookup(tooShort);
         check(tooShortBack && tooShortBack->error == musicanalyze::AnalysisError::TooShort && !tooShortBack->gridOnBeatRatio,
@@ -171,7 +171,7 @@ int main()
         const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
         for (const auto &[error, words] : spelled) {
             MixCache cache(seabass::pathToUtf8(root));
-            musicanalyze::MixMeasures refusal;
+            musicanalyze::experimental::MixMeasures refusal;
             refusal.error = error;
             refusal.gridOnBeatRatio = 0.5;
             cache.store(other, refusal);
@@ -220,7 +220,7 @@ int main()
     // No lag (fewer than 16 kicks): none read back.
     {
         MixCache cache(seabass::pathToUtf8(root));
-        musicanalyze::MixMeasures m = sample();
+        musicanalyze::experimental::MixMeasures m = sample();
         m.kickLagMs.reset();
         m.kickSpreadMs.reset();
         m.kickSteady = false;
@@ -259,8 +259,8 @@ int main()
         std::ifstream in(file, std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         in.close();
-        const std::string now = "\"revision\":\"" + std::to_string(musicanalyze::MixRevision) + "\"";
-        const std::string before = "\"revision\":\"" + std::to_string(musicanalyze::MixRevision - 1) + "\"";
+        const std::string now = "\"revision\":\"" + std::to_string(musicanalyze::experimental::MixRevision) + "\"";
+        const std::string before = "\"revision\":\"" + std::to_string(musicanalyze::experimental::MixRevision - 1) + "\"";
         for (std::size_t at = text.find(now); at != std::string::npos; at = text.find(now, at)) {
             text.replace(at, now.size(), before);
         }

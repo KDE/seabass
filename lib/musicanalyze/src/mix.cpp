@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
-#include "musicanalyze/mix.hpp"
+#include "musicanalyze/experimental/mix.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,7 +18,7 @@
 
 #include "transform.hpp"
 
-namespace musicanalyze
+namespace musicanalyze::experimental
 {
 namespace
 {
@@ -1441,4 +1441,4 @@ bool kicksAlike(const MixMeasures &a, const MixMeasures &b, double toleranceMs)
            && std::abs(*a.kickLagMs - *b.kickLagMs) <= toleranceMs;
 }
 
-}  // namespace musicanalyze
+}  // namespace musicanalyze::experimental

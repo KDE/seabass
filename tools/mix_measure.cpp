@@ -4,7 +4,7 @@
 
 // The mix measures of one audio file, as Matching's listen pass takes
 // them (gui/mix_fit_listen.hpp: the analysis decoder, the memory gate,
-// musicanalyze::MixMeter), on a grid from a file. For holding the
+// musicanalyze::experimental::MixMeter), on a grid from a file. For holding the
 // measure to a reference made elsewhere, and for timing it.
 //
 //   mix_measure [--stats] <audio file> <grid file>
@@ -107,7 +107,7 @@ int main(int argc, char **argv)
     }
     const auto started = std::chrono::steady_clock::now();
     const seabass::application::CancellationToken cancel;
-    const std::optional<musicanalyze::MixMeasures> m = seabass::gui::listenForMix(audio, beats, cancel);
+    const std::optional<musicanalyze::experimental::MixMeasures> m = seabass::gui::listenForMix(audio, beats, cancel);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     if (!m) {
         std::printf("{\"error\":\"not decoded\",\"seconds\":%.3f}\n", seconds);
@@ -126,7 +126,7 @@ int main(int argc, char **argv)
     groove += "]";
     std::string fit;
     if (stats) {
-        const musicanalyze::MixGridFit &f = m->gridFit;
+        const musicanalyze::experimental::MixGridFit &f = m->gridFit;
         fit = ",\"kicks_within_reach\":" + share(f.kicksWithinReach) + ",\"kicks_on_the_beat\":"
               + share(f.kicksOnTheBeat) + ",\"low_on_the_beat\":" + share(f.lowOnTheBeat)
               + ",\"low_in_both_places\":" + share(f.lowInBothPlaces) + ",\"band_on_the_beat\":[";

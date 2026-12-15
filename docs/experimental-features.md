@@ -498,7 +498,7 @@ from day one.
   their groove fits the picked track's: the same swing in the upper
   bands (away from the kick's click, which every four on the floor
   pair shares), and the bass (30 to 70 Hz) where the picked track's is not
-  (`musicanalyze::grooveFit`). Each track's own kick is left out of that
+  (`musicanalyze::experimental::grooveFit`). Each track's own kick is left out of that
   bass comparison for as long as it rises in that band (measured per
   track, the first burst after the attack, never more than 150 ms; the
   wider of the two tracks; only the beat itself where that band is led

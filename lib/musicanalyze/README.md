@@ -71,13 +71,16 @@ Decoding is the caller's: the library takes samples, not files.
 
 ## Mixing measures (experimental)
 
-`measureMix()` and `MixMeter` (mix.hpp) take two measures of a track on
+`measureMix()` and `MixMeter` (`musicanalyze/experimental/mix.hpp`, in
+namespace `musicanalyze::experimental`) take two measures of a track on
 a beat grid the caller gives (from the track's library, or from
 `analyze()`): how long the body of the kick comes after its attack, and
 a picture of the groove, five bands' rises folded onto one bar.
 `kicksAlike()` and `grooveFit()` compare two tracks by them. They are
 not part of `analyze()`, and they have their own revision,
-`MixRevision`, in mix.hpp.
+`MixRevision`, in experimental/mix.hpp. Being experimental, they are
+outside the stability policy (see Versions and revisions): any version
+may change them.
 
 Both were shown to be measurable on 751 tracks of a private collection:
 the kick's lag was steady through the track on 390 of them, and the
@@ -165,15 +168,18 @@ strict C++20 whatever the project around it uses.
 
 Two things are numbered, in `include/musicanalyze/version.hpp`:
 
-- The library's **version** (0.8.0) is about its interface. Before 1.0 a
-  new minor version may change it.
+- The library's **version** (0.8.0) is about its interface. Before 1.0
+  every minor version may change it; a patch version never does. Nothing
+  under `experimental` (the header directory `musicanalyze/experimental/`
+  and the namespace `musicanalyze::experimental`) is covered: any
+  version may change it.
 - A **revision** each for the grid, the key and the waveform is about
   results: it goes up with every change after which the same audio can
   give another result, and with no other. Store it beside a result and
   you know later which tracks an improved analyzer would do differently,
   and which code a wrong grid came from.
 - The mixing measures keep a revision of their own, `MixRevision` in
-  mix.hpp, and a guard of their own, `tests/mix_results.txt`, rather
+  experimental/mix.hpp, and a guard of their own, `tests/mix_results.txt`, rather
   than a place in `Revisions` and `tests/results.txt`: they are
   experimental and change on their own, and the revisions an
   application stores beside its analyses should not move with them.

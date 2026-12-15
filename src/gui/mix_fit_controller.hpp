@@ -26,7 +26,7 @@
 #include "gui/analysis_resources.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/direct_write_hold.hpp"
-#include "musicanalyze/mix.hpp"
+#include "musicanalyze/experimental/mix.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -38,7 +38,7 @@ namespace seabass::gui
 
 // Matching's listen pass (Experimental): decodes the tracks Matching
 // could offer and takes each one's mix measures (kick lag, groove
-// picture; musicanalyze/mix.hpp) on the grid its library gives it, so the
+// picture; musicanalyze/experimental/mix.hpp) on the grid its library gives it, so the
 // panel can filter on kicks alike and order by groove fit
 // (domain/mix_fit.hpp).
 //
@@ -152,7 +152,7 @@ public:
         std::function<Grids(const Library &, const std::vector<Candidate> &, const application::CancellationToken &)>;
     // The measures of a file on a grid, nullopt where it cannot be decoded
     // now (gui/mix_fit_listen.hpp).
-    using Listener = std::function<std::optional<musicanalyze::MixMeasures>(
+    using Listener = std::function<std::optional<musicanalyze::experimental::MixMeasures>(
         const Candidate &, const std::vector<domain::Beat> &, const application::CancellationToken &)>;
     enum class SaveOutcome { Saved, Failed, StickBusy };
     using Saver = std::function<SaveOutcome(infrastructure::local::MixCache &, const std::string &stickRoot)>;
@@ -181,7 +181,7 @@ public:
     Q_INVOKABLE void activate();
 
     // The measures of a file, or null.
-    const musicanalyze::MixMeasures *measuresFor(const std::string &filePath) const;
+    const musicanalyze::experimental::MixMeasures *measuresFor(const std::string &filePath) const;
 
     bool busy() const { return m_running; }
     bool stopping() const { return m_stopping; }
@@ -260,13 +260,13 @@ signals:
 private:
     struct Loaded
     {
-        std::unordered_map<std::string, musicanalyze::MixMeasures> measures;
+        std::unordered_map<std::string, musicanalyze::experimental::MixMeasures> measures;
     };
 
     void reload(bool keepUntilRead = false);
     void recount();
     void landed(std::uint64_t generation, const std::string &filePath, Landing landing,
-                const std::optional<musicanalyze::MixMeasures> &measures);
+                const std::optional<musicanalyze::experimental::MixMeasures> &measures);
     void started(std::uint64_t generation, const std::string &filePath);
     void phase(std::uint64_t generation, bool readingGrids);
     void passEnded();
@@ -277,7 +277,7 @@ private:
 
     Library m_library;
     std::vector<Candidate> m_candidates;
-    std::unordered_map<std::string, musicanalyze::MixMeasures> m_measures;
+    std::unordered_map<std::string, musicanalyze::experimental::MixMeasures> m_measures;
     std::set<std::string> m_noGrid;
     std::set<std::string> m_unreadable;
     bool m_active = false;

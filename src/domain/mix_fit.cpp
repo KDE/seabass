@@ -13,7 +13,7 @@ namespace seabass::domain
 namespace
 {
 
-bool measured(const musicanalyze::MixMeasures *m)
+bool measured(const musicanalyze::experimental::MixMeasures *m)
 {
     return m != nullptr && m->isValid();
 }
@@ -31,14 +31,14 @@ GrooveStep grooveStepFor(double score)
     return GrooveStep::Weak;
 }
 
-std::string grooveWordsFor(const musicanalyze::GrooveFit &fit)
+std::string grooveWordsFor(const musicanalyze::experimental::GrooveFit &fit)
 {
     std::string words = fit.swing >= SameSwingFrom      ? "Same swing."
                         : fit.swing >= SimilarSwingFrom ? "Similar swing."
                                                         : "Another swing.";
     // lowApart is the lowest band's correlation negated: from 0 up the
     // candidate's bass rises where the anchor's does not.
-    if (!fit.lowCompared && fit.bassB < musicanalyze::MixNoBassBelow) {
+    if (!fit.lowCompared && fit.bassB < musicanalyze::experimental::MixNoBassBelow) {
         words += " Little bass between its kicks.";
     } else if (!fit.lowCompared) {
         words += " The picked track has little bass to compare with.";
@@ -52,8 +52,8 @@ std::string grooveWordsFor(const musicanalyze::GrooveFit &fit)
     return words;
 }
 
-MixFit fitForMixing(const musicanalyze::MixMeasures *anchor,
-                    const std::vector<const musicanalyze::MixMeasures *> &candidates, bool kicksAlike,
+MixFit fitForMixing(const musicanalyze::experimental::MixMeasures *anchor,
+                    const std::vector<const musicanalyze::experimental::MixMeasures *> &candidates, bool kicksAlike,
                     MixOrder order)
 {
     MixFit fit;
@@ -63,9 +63,9 @@ MixFit fitForMixing(const musicanalyze::MixMeasures *anchor,
     fit.kickFilterApplied = kicksAlike && anchorKick;
     fit.grooveOrderApplied = order == MixOrder::Groove && anchorGroove;
     for (std::size_t i = 0; i < candidates.size(); ++i) {
-        const musicanalyze::MixMeasures *m = candidates[i];
+        const musicanalyze::experimental::MixMeasures *m = candidates[i];
         if (fit.kickFilterApplied
-            && !(measured(m) && musicanalyze::kicksAlike(*anchor, *m, KickAlikeToleranceMs))) {
+            && !(measured(m) && musicanalyze::experimental::kicksAlike(*anchor, *m, KickAlikeToleranceMs))) {
             if (m == nullptr) {
                 ++fit.notListenedLeftOut;
             }
@@ -80,14 +80,14 @@ MixFit fitForMixing(const musicanalyze::MixMeasures *anchor,
             }
         }
         if (anchorGroove && measured(m) && m->hasGroove) {
-            const musicanalyze::GrooveFit groove = musicanalyze::grooveFit(*anchor, *m);
+            const musicanalyze::experimental::GrooveFit groove = musicanalyze::experimental::grooveFit(*anchor, *m);
             // Too little in the upper bands of either to compare a swing:
             // no score, put after the scored ones, and the words say why.
             if (groove.compared && !groove.swingCompared) {
                 // A share that is no number is not enough, and is the
                 // candidate's own (no producer makes one: the cache and the
                 // measure give finite shares of 0 to 1).
-                row.grooveWords = !(groove.upperB >= musicanalyze::MixNoSwingBelow)
+                row.grooveWords = !(groove.upperB >= musicanalyze::experimental::MixNoSwingBelow)
                                       ? "Too little above its kick and bass to compare a groove."
                                       : "The picked track has too little above its kick and bass to compare a groove.";
             }

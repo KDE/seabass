@@ -14,10 +14,21 @@ The public headers:
 - grid.hpp: the beat grid, the tempo range and the grid analyzer
 - key.hpp: the musical key and the key analyzer
 - waveform.hpp: the three-band waveform, its meter and its reduction
-- mix.hpp: the kick and groove measures on a given beat grid
 - beat.hpp: one beat of a beat grid
 - error.hpp: why a part has no result, one AnalysisError for every part
 - version.hpp: the library's version and what made a result
+
+Experimental, and not covered by the stability policy below:
+
+- experimental/mix.hpp: the kick and groove measures on a given beat grid,
+  in namespace musicanalyze::experimental
+
+\section stability Stability
+
+Before 1.0 every minor version may change the interface; a patch version
+never does. Nothing under `experimental` (the header directory and the
+namespace musicanalyze::experimental) is covered: any version may change
+it.
 
 \section threads Threads, reentrancy and exceptions
 

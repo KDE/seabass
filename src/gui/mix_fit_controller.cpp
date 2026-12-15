@@ -75,7 +75,7 @@ MixFitController::SaveOutcome saveWithLocks(infrastructure::local::MixCache &cac
 using Candidate = MixFitController::Candidate;
 using Landing = MixFitController::Landing;
 using Ended = MixFitController::Ended;
-using Tell = std::function<void(const std::string &, Landing, std::optional<musicanalyze::MixMeasures>)>;
+using Tell = std::function<void(const std::string &, Landing, std::optional<musicanalyze::experimental::MixMeasures>)>;
 using TellPhase = std::function<void(bool)>;
 using TellStart = std::function<void(const std::string &)>;
 
@@ -166,7 +166,7 @@ Ended runPass(const PassInput &in, const std::shared_ptr<MixFitController::Share
                     try {
                         const Candidate &c = batch[index];
                         tellStart(c.filePath);
-                        std::optional<musicanalyze::MixMeasures> measures;
+                        std::optional<musicanalyze::experimental::MixMeasures> measures;
                         {
                             const std::lock_guard<std::mutex> lock(keeping);
                             measures = cache.lookup(c.filePath);
@@ -558,7 +558,7 @@ void MixFitController::reload(bool keepUntilRead)
                     [] {}});
 }
 
-const musicanalyze::MixMeasures *MixFitController::measuresFor(const std::string &filePath) const
+const musicanalyze::experimental::MixMeasures *MixFitController::measuresFor(const std::string &filePath) const
 {
     const auto found = m_measures.find(filePath);
     return found == m_measures.end() ? nullptr : &found->second;
@@ -592,7 +592,7 @@ void MixFitController::recount()
 }
 
 void MixFitController::landed(std::uint64_t generation, const std::string &filePath, Landing landing,
-                              const std::optional<musicanalyze::MixMeasures> &measures)
+                              const std::optional<musicanalyze::experimental::MixMeasures> &measures)
 {
     if (generation != m_generation) {
         return;
@@ -759,7 +759,7 @@ void MixFitController::listen()
     const QPointer<MixFitController> self(this);
     const std::uint64_t generation = m_generation;
     const Tell tell = [relay, self, generation](const std::string &file, Landing landing,
-                                                std::optional<musicanalyze::MixMeasures> measures) {
+                                                std::optional<musicanalyze::experimental::MixMeasures> measures) {
         QMetaObject::invokeMethod(
             relay.get(),
             [self, generation, file, landing, measures = std::move(measures)]() {

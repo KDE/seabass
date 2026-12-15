@@ -68,7 +68,7 @@ std::string toText(double value, int decimals)
 }
 
 // The bounds a value read back must keep, with room around what the
-// measure gives (musicanalyze/mix.hpp): a lag, spread or onset within the
+// measure gives (musicanalyze/experimental/mix.hpp): a lag, spread or onset within the
 // 80 ms a body is looked for in, an offset within the 65 ms a grid is
 // taken off, a low end within its 150 ms, a beat of 12 BPM or faster.
 constexpr double MostLagMs = 100.0;
@@ -223,13 +223,13 @@ FileStat statFile(const std::string &utf8Path)
     return out;
 }
 
-std::optional<musicanalyze::MixMeasures> measuresFrom(const std::map<std::string, std::string> &fields)
+std::optional<musicanalyze::experimental::MixMeasures> measuresFrom(const std::map<std::string, std::string> &fields)
 {
     const auto text = [&fields](const char *key) -> std::optional<std::string> {
         const auto found = fields.find(key);
         return found == fields.end() ? std::nullopt : std::optional<std::string>(found->second);
     };
-    musicanalyze::MixMeasures m;
+    musicanalyze::experimental::MixMeasures m;
     const auto revision = text("revision");
     const auto parsedRevision = revision ? parseLongLong(*revision) : std::nullopt;
     if (!parsedRevision) {
@@ -307,8 +307,8 @@ std::optional<musicanalyze::MixMeasures> measuresFrom(const std::map<std::string
     }
     std::istringstream values(*groove);
     values.imbue(std::locale::classic());
-    for (std::size_t band = 0; band < musicanalyze::GrooveBands; ++band) {
-        for (std::size_t step = 0; step < musicanalyze::GrooveSteps; ++step) {
+    for (std::size_t band = 0; band < musicanalyze::experimental::GrooveBands; ++band) {
+        for (std::size_t step = 0; step < musicanalyze::experimental::GrooveSteps; ++step) {
             double value = 0.0;
             if (!(values >> value) || !std::isfinite(value)) {
                 return std::nullopt;
@@ -390,7 +390,7 @@ MixCache::MixCache(std::string stickRoot) : m_stickRoot(normalizeSeparators(path
         const auto parsedMtime = parseLongLong(mtime->second);
         auto measures = measuresFrom(*fields);
         // Measured by other code: the next save leaves it out.
-        if (!parsedSize || !parsedMtime || !measures || measures->revision != musicanalyze::MixRevision) {
+        if (!parsedSize || !parsedMtime || !measures || measures->revision != musicanalyze::experimental::MixRevision) {
             m_dirty = true;
             continue;
         }
@@ -425,7 +425,7 @@ MixCache::Place MixCache::placeOf(const std::string &absoluteFilePath) const
     return Place{application::normalizedPathKey(spelled), spelled};
 }
 
-std::optional<musicanalyze::MixMeasures> MixCache::lookup(const std::string &absoluteFilePath) const
+std::optional<musicanalyze::experimental::MixMeasures> MixCache::lookup(const std::string &absoluteFilePath) const
 {
     const Place place = placeOf(absoluteFilePath);
     if (place.key.empty()) {
@@ -452,14 +452,14 @@ std::optional<MixCache::Stamp> MixCache::stampOf(const std::string &absoluteFile
     return Stamp{current.sizeBytes, current.mtimeSeconds};
 }
 
-void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::MixMeasures &measures)
+void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::experimental::MixMeasures &measures)
 {
     if (const auto stamp = stampOf(absoluteFilePath)) {
         store(absoluteFilePath, measures, *stamp);
     }
 }
 
-void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::MixMeasures &measures, const Stamp &stamp)
+void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::experimental::MixMeasures &measures, const Stamp &stamp)
 {
     const Place place = placeOf(absoluteFilePath);
     if (place.key.empty()) {
@@ -470,7 +470,7 @@ void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::Mi
 }
 
 std::string MixCache::lineFor(const std::string &relativePath, long long sizeBytes, long long mtimeSeconds,
-                              const musicanalyze::MixMeasures &measures)
+                              const musicanalyze::experimental::MixMeasures &measures)
 {
     std::map<std::string, std::string> fields{{"path", relativePath},
                                               {"size", std::to_string(sizeBytes)},

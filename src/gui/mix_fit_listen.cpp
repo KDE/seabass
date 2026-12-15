@@ -21,10 +21,10 @@ namespace seabass::gui
 std::uint64_t mixListenBytesFor(double seconds)
 {
     const double minutes = std::max(0.0, seconds) / 60.0;
-    return MixListenBaseBytes + static_cast<std::uint64_t>(minutes * musicanalyze::MixPeakBytesPerMinute);
+    return MixListenBaseBytes + static_cast<std::uint64_t>(minutes * musicanalyze::experimental::MixPeakBytesPerMinute);
 }
 
-std::optional<musicanalyze::MixMeasures> listenForMix(const std::vector<domain::Beat> &beats,
+std::optional<musicanalyze::experimental::MixMeasures> listenForMix(const std::vector<domain::Beat> &beats,
                                                       const std::function<std::unique_ptr<domain::PcmSource>()> &open,
                                                       const application::CancellationToken &cancel,
                                                       AnalysisMemoryGate &gate, double expectedSeconds)
@@ -39,19 +39,19 @@ std::optional<musicanalyze::MixMeasures> listenForMix(const std::vector<domain::
     };
     // The track's peak, in finish(), held back for it before it starts:
     // it comes after the last piece is read, too late to be seen there.
-    const double expected = expectedSeconds > 0.0 ? expectedSeconds : musicanalyze::MixLongestSeconds;
-    const Turn turn{gate, gate.enter(cancel, mixListenBytesFor(std::min(expected, musicanalyze::MixLongestSeconds)))};
+    const double expected = expectedSeconds > 0.0 ? expectedSeconds : musicanalyze::experimental::MixLongestSeconds;
+    const Turn turn{gate, gate.enter(cancel, mixListenBytesFor(std::min(expected, musicanalyze::experimental::MixLongestSeconds)))};
     const std::unique_ptr<domain::PcmSource> decoder = open();
     if (!decoder || decoder->sampleRate() <= 0) {
         return std::nullopt;
     }
     const int rate = decoder->sampleRate();
-    if (!musicanalyze::mixSampleRateTaken(rate)) {
-        musicanalyze::MixMeasures refused;
+    if (!musicanalyze::experimental::mixSampleRateTaken(rate)) {
+        musicanalyze::experimental::MixMeasures refused;
         refused.error = musicanalyze::AnalysisError::SampleRateUnsupported;
         return refused;
     }
-    musicanalyze::MixMeter meter(rate);
+    musicanalyze::experimental::MixMeter meter(rate);
     std::vector<float> piece(16384);
     std::size_t read = 0;
     for (;;) {
@@ -64,13 +64,13 @@ std::optional<musicanalyze::MixMeasures> listenForMix(const std::vector<domain::
         const double seconds = static_cast<double>(read) / rate;
         // A recorded mix of hours is not decoded to its end for an answer
         // known at half an hour.
-        if (seconds > musicanalyze::MixLongestSeconds) {
-            musicanalyze::MixMeasures refused;
+        if (seconds > musicanalyze::experimental::MixLongestSeconds) {
+            musicanalyze::experimental::MixMeasures refused;
             refused.error = musicanalyze::AnalysisError::TooLong;
             return refused;
         }
         const auto held = MixListenBaseBytes
-                          + static_cast<std::uint64_t>(seconds / 60.0 * musicanalyze::MixFedBytesPerMinute);
+                          + static_cast<std::uint64_t>(seconds / 60.0 * musicanalyze::experimental::MixFedBytesPerMinute);
         gate.noteHeld(turn.ticket, held, mixListenBytesFor(std::max(seconds, expected)), cancel);
         meter.feed(std::span<const float>(piece.data(), got));
     }
@@ -81,7 +81,7 @@ std::optional<musicanalyze::MixMeasures> listenForMix(const std::vector<domain::
     return meter.finish(beats);
 }
 
-std::optional<musicanalyze::MixMeasures> listenForMix(const std::string &audioFile,
+std::optional<musicanalyze::experimental::MixMeasures> listenForMix(const std::string &audioFile,
                                                       const std::vector<domain::Beat> &beats,
                                                       const application::CancellationToken &cancel,
                                                       double expectedSeconds)
