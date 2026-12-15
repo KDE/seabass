@@ -21,6 +21,33 @@ suite -- which was wrong in the direction that makes you run work twice.)
 The one test a default configure does not register is the storm lane,
 which takes `-DSEABASS_STORM_TESTS=ON` (see "The storm").
 
+### Between changes: the quick lane and the affected tests
+
+The QML suite runs again under `org.kde.desktop` and (a few files) under
+FluentWinUI3, and the storm has a desktop-style lane; those lanes carry the
+extra label `extra_style` besides their own. They are 137 of 971 tests and about a third of the
+test time (4,700 of 13,200 s on mekka).
+
+```
+tools/test-quick.sh <build-dir> [ctest arguments]     # ctest -LE extra_style
+tools/affected-tests.sh <build-dir> <base-ref>        # a ctest -R regex
+tools/affected-tests.sh <build-dir> <base-ref> --run  # ... and runs it
+```
+
+`test-quick.sh` is the whole suite but for those lanes. The gate (mekka's
+`gate.sh`) runs everything; `tools/suse-gate.sh` runs the quick lane unless
+`SUSE_ALL_STYLES=1`. `ctest -N` of `-L extra_style` and `-LE extra_style` add
+up to the full count, plus the three fixture tests ctest adds to any selection.
+
+`affected-tests.sh` names the tests that `git diff <base-ref>` (commits and
+uncommitted work) can affect, from what the build directory records: each
+test's own objects' header dependencies (`ninja -t deps`), the files its
+command and scripts name, and for QML tests the QML files that name the
+changed file down the chain. It needs a built build directory, and when unsure
+it answers with the whole quick lane (a CMake file, a header most tests
+include, a file no test knows). It is a shortcut for between changes, not a
+replacement for the gate.
+
 ### `ctest` does not build, and a green suite does not mean your tree is green
 
 Nothing checks that the binaries `ctest` runs were built from the source
