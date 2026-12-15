@@ -148,6 +148,67 @@ int main()
               "another refusal keeps its error alone");
     }
 
+    // A refusal is written in the words the file has always had, so a line
+    // written before the measures had an AnalysisError reads back as the
+    // same refusal; a word the cache does not know is not trusted.
+    {
+        const std::vector<std::pair<musicanalyze::AnalysisError, std::string>> spelled{
+            {musicanalyze::AnalysisError::TooShort, "too short"},
+            {musicanalyze::AnalysisError::TooLong, "too long"},
+            {musicanalyze::AnalysisError::SampleRateUnsupported, "unsupported sample rate"},
+            {musicanalyze::AnalysisError::GridNotUsable, "grid not usable"},
+            {musicanalyze::AnalysisError::NoBeatFound, "no beat found"},
+            {musicanalyze::AnalysisError::GridDoesNotFit, "grid does not fit"},
+        };
+        const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
+        for (const auto &[error, words] : spelled) {
+            MixCache cache(seabass::pathToUtf8(root));
+            musicanalyze::MixMeasures refusal;
+            refusal.error = error;
+            refusal.gridOnBeatRatio = 0.5;
+            cache.store(other, refusal);
+            check(cache.save(), "stored the refusal " + words);
+            std::ifstream in(file, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            check(text.find("\"error\":\"" + words + "\"") != std::string::npos, "written as \"" + words + "\"");
+            const auto back = MixCache(seabass::pathToUtf8(root)).lookup(other);
+            check(back && back->error == error, "\"" + words + "\" reads back as the same refusal");
+            check(back && back->gridOnBeatRatio.has_value() == (error == musicanalyze::AnalysisError::GridDoesNotFit),
+                  "\"" + words + "\": the on-beat ratio kept only where the grid does not fit");
+        }
+        std::ifstream in(file, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const std::string was = "\"error\":\"grid does not fit\"";
+        const std::size_t at = text.find(was);
+        check(at != std::string::npos, "the error word to change");
+        if (at != std::string::npos) {
+            text.replace(at, was.size(), "\"error\":\"a word from elsewhere\"");
+            writeFile(file, text);
+            check(!MixCache(seabass::pathToUtf8(root)).lookup(other).has_value(), "an error word the cache does not know: not trusted");
+        }
+        // The same on a line that has every measure: not read as measured.
+        MixCache measured(seabass::pathToUtf8(root));
+        measured.store(other, sample());
+        check(measured.save(), "stored a measured line");
+        std::ifstream again(file, std::ios::binary);
+        std::string full((std::istreambuf_iterator<char>(again)), std::istreambuf_iterator<char>());
+        again.close();
+        // On the line of that file, not on another file's.
+        const std::string none = "\"error\":\"\"";
+        const std::size_t path = full.find("\"path\":\"Contents/b/short.mp3\"");
+        const std::size_t lineStart = path == std::string::npos ? std::string::npos : full.rfind('\n', path);
+        const std::size_t empty = full.find(none, lineStart == std::string::npos ? 0 : lineStart);
+        const std::size_t lineEnd = full.find('\n', path == std::string::npos ? 0 : path);
+        check(path != std::string::npos && empty != std::string::npos && empty < lineEnd, "a measured line has an empty error");
+        if (empty != std::string::npos) {
+            full.replace(empty, none.size(), "\"error\":\"a word from elsewhere\"");
+            writeFile(file, full);
+            check(!MixCache(seabass::pathToUtf8(root)).lookup(other).has_value(),
+                  "an error word the cache does not know beside every measure: not trusted");
+        }
+    }
+
     // No lag (fewer than 16 kicks): none read back.
     {
         MixCache cache(seabass::pathToUtf8(root));
