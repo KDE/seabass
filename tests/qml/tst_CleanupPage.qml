@@ -822,7 +822,12 @@ TestCase {
         const box = findChild(list.itemAtIndex(59), "groupIncluded");
         verify(box !== null && box.activeFocus, "the last box has the keyboard");
         verify(TabWalk.inView(list, box), "the last box is in view");
-        page.height = 500;
+        for (const h of [620, 580, 540, 500]) {
+            const before = list.height;
+            page.height = h;
+            tryVerify(() => list.height < before, 2000, "the list got shorter at " + h);
+            verify(TabWalk.inView(list, box), "the box is still in view at " + h);
+        }
         tryVerify(() => list.height < 500, 2000, "the list got shorter");
         tryVerify(() => TabWalk.inView(list, box), 2000, "the box is still in view above the bottom margin");
         page.destroy();
