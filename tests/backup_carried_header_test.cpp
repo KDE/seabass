@@ -15,6 +15,9 @@
 //   - the reads: headers far apart are read separately, so the entries'
 //     data is not read along with them, and a stop request ends the
 //     prefetch between reads;
+//   - bad sectors: one in the data between two headers, which the walk
+//     never reads, changes nothing; one in a header fails as it always
+//     did;
 //   - the backup: an incremental backup over an archive with a damaged
 //     carried header fails with the same status and the same message on
 //     the old path and on the new one, and the check after the commit
@@ -23,13 +26,16 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
 #include "infrastructure/stick_backup/backup_bench_hooks.hpp"
@@ -65,6 +71,13 @@ public:
         if (offset > m_bytes.size() || out.size() > m_bytes.size() - offset) {
             throw ArchiveIoError("read past the end");
         }
+        if (onRead) {
+            onRead();
+        }
+        if (badAt && offset <= *badAt && *badAt < offset + out.size()) {
+            ++failedReads;
+            throw ArchiveIoError("bad sector");
+        }
         std::copy_n(m_bytes.begin() + static_cast<std::ptrdiff_t>(offset), out.size(), out.begin());
         reads.emplace_back(offset, out.size());
     }
@@ -72,6 +85,9 @@ public:
     void barrier() override {}
 
     mutable std::vector<std::pair<std::uint64_t, std::size_t>> reads;
+    std::optional<std::uint64_t> badAt;  // a read over this byte fails
+    mutable int failedReads = 0;
+    std::function<void()> onRead;
 
 private:
     std::vector<std::byte> m_bytes;
@@ -125,6 +141,8 @@ std::vector<std::string> walk(const Zip64Reader &reader)
             out.push_back("@" + std::to_string(reader.dataOffset(i)));
         } catch (const ArchiveFormatError &e) {
             out.push_back(std::string("!") + e.what());
+        } catch (const ArchiveIoError &e) {
+            out.push_back(std::string("!io ") + e.what());
         }
     }
     return out;
@@ -206,8 +224,11 @@ int main()
             const CentralEntry &entry = layout.entries()[k];
             const std::uint64_t headerAt = entry.localHeaderOffset;
             const std::uint64_t headerEnd = headerAt + HeaderSize + entry.name.size();
-            for (const std::uint64_t delta : {std::uint64_t{0}, std::uint64_t{4}, std::uint64_t{8}, std::uint64_t{14},
-                                              std::uint64_t{26}, std::uint64_t{28}, HeaderSize,
+            // Signature, version, flags, method, time, date, CRC, both
+            // sizes, name length, extra length, the name's two ends.
+            for (const std::uint64_t delta : {std::uint64_t{0}, std::uint64_t{4}, std::uint64_t{6}, std::uint64_t{8},
+                                              std::uint64_t{10}, std::uint64_t{12}, std::uint64_t{14}, std::uint64_t{18},
+                                              std::uint64_t{22}, std::uint64_t{26}, std::uint64_t{28}, HeaderSize,
                                               HeaderSize + entry.name.size() - 1}) {
                 std::vector<std::byte> damaged = pristine;
                 damaged[headerAt + delta] ^= std::byte{0x5a};
@@ -343,6 +364,128 @@ int main()
         assert(readCounts[0] >= readCounts[1] + entries && "the new path reads the headers together");
         fs::remove_all(root);
         std::cout << "case 5 (verifyArchiveTail reads the carried headers together on the new path only) OK\n";
+    }
+
+    // Headers exactly the gap limit apart share a read; one byte more
+    // and they do not.
+    {
+        for (const std::size_t over : {std::size_t{0}, std::size_t{1}}) {
+            InMemoryArchiveFile built;
+            Zip64Writer writer(built, {});
+            // Between two headers: the first one's extra field, its data
+            // and its data descriptor.
+            const std::string content = seabass::testing::incompressible(
+                Zip64Reader::HeaderReadMaxGapBytes - 29 - zip::DataDescriptorSize + over, 1);
+            writer.addFileFromMemory("a", 1'700'000'000, asBytes(content));
+            writer.addFileFromMemory("b", 1'700'000'000, asBytes(content));
+            writer.finish("manifest", std::string(ManifestEntryName), 1'700'000'000);
+            RecordingFile file(built.bytes());
+            const Zip64Reader reader = Zip64Reader::open(file);
+            const CentralEntry &a = reader.entries()[0];
+            const CentralEntry &b = reader.entries()[1];
+            assert(b.localHeaderOffset - (a.localHeaderOffset + HeaderSize + a.name.size())
+                   == Zip64Reader::HeaderReadMaxGapBytes + over);
+            file.reads.clear();
+            reader.prefetchLocalHeaders({0, 1});
+            assert(file.reads.size() == 1 + over);
+        }
+        std::cout << "case 6 (the gap limit decides whether two headers share a read) OK\n";
+    }
+
+    // A stick's analysis files: hundreds of 100 - 400 KB entries. Their
+    // data must stay unread.
+    {
+        InMemoryArchiveFile built;
+        Zip64Writer writer(built, {});
+        const std::string data = seabass::testing::incompressible(400'000, 1);
+        for (int i = 0; i < 200; ++i) {
+            const std::size_t size = static_cast<std::size_t>(100'000 + (i * 7919) % 300'000);
+            writer.addFileFromMemory("PIONEER/USBANLZ/" + std::to_string(i) + ".DAT", 1'700'000'000,
+                                     asBytes(data).first(size));
+        }
+        writer.finish("manifest", std::string(ManifestEntryName), 1'700'000'000);
+        RecordingFile file(built.bytes());
+        const Zip64Reader reader = Zip64Reader::open(file);
+        file.reads.clear();
+        reader.prefetchLocalHeaders(allIndices(reader));
+        std::uint64_t bytesRead = 0;
+        for (const auto &[offset, length] : file.reads) {
+            bytesRead += length;
+        }
+        std::cout << "  " << bytesRead << " bytes read of " << file.size() << "\n";
+        assert(bytesRead < reader.entries().size() * (HeaderSize + 255));
+        std::cout << "case 7 (mid-sized entries' data is not read with their headers) OK\n";
+    }
+
+    // One bad sector. In the data between two headers of a shared read:
+    // the walk and the check after a commit come out as if it were not
+    // there, and the other groups are still prefetched. In a header: that
+    // entry fails with the I/O error, on both paths.
+    {
+        RecordingFile plain(pristine);
+        const Zip64Reader layout = Zip64Reader::open(plain);
+        const std::vector<std::string> expected = walk(layout);
+        // Entry 10 is a small file in the middle of the first group.
+        const std::size_t victim = 10;
+        const CentralEntry &entry = layout.entries()[victim];
+        assert(!entry.isDirectory && entry.compressedSize > 0);
+        {
+            RecordingFile file(pristine);
+            const Zip64Reader reader = Zip64Reader::open(file);
+            file.badAt = layout.dataOffset(victim);
+            file.reads.clear();
+            reader.prefetchLocalHeaders(allIndices(reader));
+            assert(file.failedReads == 1 && "the shared read spans the bad sector");
+            assert(!file.reads.empty() && "the groups after it are still read");
+            const std::size_t prefetchReads = file.reads.size();
+            assert(walk(reader) == expected);
+            assert(file.failedReads == 1 && "the walk reads headers only");
+            assert(file.reads.size() - prefetchReads < 2 * expected.size() && "the other groups' slots were filled");
+        }
+        for (const bool old : {true, false}) {
+            setOldBackupPath(old);
+            RecordingFile file(pristine);
+            file.badAt = layout.dataOffset(victim);
+            std::string error;
+            // This archive's manifest is not a real one: the check gets
+            // past every header and fails there.
+            assert(!verifyArchiveTail(file, file.size(), &error));
+            assert(error.rfind("manifest: ", 0) == 0);
+            assert(file.failedReads == (old ? 0 : 1));
+
+            RecordingFile header(pristine);
+            header.badAt = entry.localHeaderOffset + 4;
+            bool threw = false;
+            try {
+                verifyArchiveTail(header, header.size(), &error);
+            } catch (const ArchiveIoError &) {
+                threw = true;
+            }
+            assert(threw && "a header that cannot be read is still an I/O error");
+        }
+        setOldBackupPath(false);
+        std::cout << "case 8 (a bad sector between headers is not read, one in a header still fails) OK\n";
+    }
+
+    // Cancelled while the headers are being read: the check says so, and
+    // no further group is read.
+    {
+        RecordingFile counting(pristine);
+        (void)Zip64Reader::open(counting);
+        const std::size_t openReads = counting.reads.size();
+        CancellationToken cancel;
+        RecordingFile file(pristine);
+        std::size_t started = 0;
+        file.onRead = [&] {
+            if (++started == openReads + 1) {
+                cancel.cancel();
+            }
+        };
+        std::string error;
+        assert(!verifyArchiveTail(file, file.size(), &error, &cancel));
+        assert(error == "cancelled");
+        assert(file.reads.size() == openReads + 1 && "the first group's read was the last");
+        std::cout << "case 9 (a cancel during the header reads ends the check) OK\n";
     }
 
     std::cout << "all cases passed\n";

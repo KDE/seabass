@@ -65,8 +65,14 @@ public:
     // entry. A header that passes fills the entry's slot. One that fails
     // is left alone: dataOffset reads it again on its own and throws the
     // same error, at the same entry, as without this call. Stops between
-    // reads when `stop` returns true. I/O errors throw.
+    // reads when `stop` returns true. Headers more than
+    // HeaderReadMaxGapBytes apart are read separately. An I/O error on a
+    // grouped read is swallowed: that read also covers the data between
+    // the headers, which dataOffset never reads, so the group's entries
+    // are simply left to dataOffset, which reads only their headers and
+    // throws there if those bytes themselves cannot be read.
     static constexpr std::size_t HeaderReadChunkBytes = 4u << 20;
+    static constexpr std::size_t HeaderReadMaxGapBytes = 16u << 10;
     void prefetchLocalHeaders(std::vector<std::size_t> indices, std::size_t chunkBytes = HeaderReadChunkBytes,
                               const std::function<bool()> &stop = {}) const;
 

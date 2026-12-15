@@ -379,8 +379,13 @@ void Zip64Reader::prefetchLocalHeaders(std::vector<std::size_t> indices, std::si
         return entry.localHeaderOffset + length;
     };
     // Headers further apart than this are read separately: the bytes
-    // between them (the entries' data) would be read for nothing.
-    const std::uint64_t maxGap = chunkBytes / 4;
+    // between them (the entries' data) would be read for nothing. Fixed,
+    // not a share of chunkBytes: a stick's ANLZ tree is thousands of
+    // 20 KB - 1 MB files, and a gap of a megabyte would read nearly all of
+    // their data just to check their headers. 16 KiB measured as fast as
+    // 64 KiB on real backups, uncached, and leaves the small .DAT files
+    // unread too.
+    const std::uint64_t maxGap = HeaderReadMaxGapBytes;
     std::vector<std::byte> buffer;
     std::size_t first = 0;
     while (first < indices.size()) {
@@ -404,7 +409,16 @@ void Zip64Reader::prefetchLocalHeaders(std::vector<std::size_t> indices, std::si
             end = std::max(end, *nextEnd);
         }
         buffer.resize(static_cast<std::size_t>(end - start));
-        m_file->readAt(start, buffer);
+        try {
+            m_file->readAt(start, buffer);
+        } catch (const ArchiveIoError &) {
+            // The read spans entry data the old walk never touched (the
+            // gaps between headers). A bad sector there must not fail a
+            // check that only reads headers: these entries are left to
+            // dataOffset, which reads just their header bytes, as before.
+            first = last;
+            continue;
+        }
         for (std::size_t k = first; k < last; ++k) {
             const CentralEntry &entry = m_entries[indices[k]];
             const std::size_t at = static_cast<std::size_t>(entry.localHeaderOffset - start);
