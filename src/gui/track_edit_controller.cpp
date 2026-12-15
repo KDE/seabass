@@ -196,6 +196,23 @@ void TrackEditController::invalidate()
     publish();
 }
 
+void TrackEditController::readIndex(const QString &rekordboxPath, const QString &enginePath)
+{
+    attachSession(rekordboxPath, enginePath, false);
+    if (rekordboxPath != m_rekordboxPath || enginePath != m_enginePath) {
+        m_rekordboxPath = rekordboxPath;
+        m_enginePath = enginePath;
+        ++m_generation;
+        m_index = {};
+        m_indexState = IndexState::None;
+        m_held.reset();
+    }
+    if (m_indexState == IndexState::None) {
+        buildIndex();
+        publish();
+    }
+}
+
 void TrackEditController::lookUpTrack(const QString &rekordboxPath, const QString &enginePath, const QString &filePath)
 {
     setErrorMessage({});
@@ -334,6 +351,10 @@ void TrackEditController::forgetAll()
 
 void TrackEditController::setErrorMessage(const QString &message)
 {
+    if (m_quiet) {
+        m_quietMessage = message;
+        return;
+    }
     if (m_errorMessage != message) {
         m_errorMessage = message;
         emit errorMessageChanged();
@@ -404,6 +425,24 @@ bool TrackEditController::setRating(const QString &rekordboxPath, const QString 
     }
     return stage(rekordboxPath, enginePath, filePath, title,
                  TrackFieldValue{TrackField::Rating, stars == -1 ? std::nullopt : std::optional<int>(stars), {}}, rows);
+}
+
+QString TrackEditController::rateTrack(const QString &rekordboxPath, const QString &enginePath,
+                                       const QString &filePath, const QString &title, int original, int stars)
+{
+    const QString lastRefusal = m_lastRefusal;
+    m_quiet = true;
+    m_quietMessage.clear();
+    const bool ok = setRating(rekordboxPath, enginePath, filePath, title, original, stars);
+    m_quiet = false;
+    m_lastRefusal = lastRefusal;
+    if (ok) {
+        return {};
+    }
+    // The session says why itself when it refuses a change; say what to do.
+    return m_quietMessage.isEmpty() ? QStringLiteral("The rating was not staged. Another page may be editing this stick, "
+                                                     "so try again once it has finished.")
+                                    : m_quietMessage;
 }
 
 bool TrackEditController::setComment(const QString &rekordboxPath, const QString &enginePath,

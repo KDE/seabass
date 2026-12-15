@@ -396,4 +396,35 @@ TestCase {
         row.playUnavailableText = "No audio file on the stick for this track";
         tryVerify(() => cover.ToolTip.visible, 2000, "a reason is shown");
     }
+
+    // An unrated row shows five grey stars, and a rated one its rating.
+    function test_anUnratedRowShowsFiveGreyStars() {
+        const row = createTemporaryObject(rowComponent, testCase, {index: 0, rating: -1});
+        const stars = findChild(row, "rowRating");
+        verify(stars !== null && stars.visible, "the stars show on an unrated row");
+        compare(stars.value, 0);
+        // Five star glyphs are drawn, all of them empty, in the muted grey.
+        const glyphs = [];
+        for (let i = 0; i < stars.children.length; ++i) {
+            if (stars.children[i].text !== undefined && stars.children[i].text.length > 0) {
+                glyphs.push(stars.children[i]);
+            }
+        }
+        compare(glyphs.length, 5, "five stars are drawn");
+        for (const glyph of glyphs) {
+            compare(glyph.text, "\u2606", "an empty star");
+            verify(glyph.visible, "shown");
+            compare(String(glyph.color), String(Theme.textMuted), "grey");
+        }
+        const rated = createTemporaryObject(rowComponent, testCase, {index: 1, rating: 3});
+        compare(findChild(rated, "rowRating").value, 3);
+        let filled = 0;
+        const ratedStars = findChild(rated, "rowRating");
+        for (let i = 0; i < ratedStars.children.length; ++i) {
+            if (ratedStars.children[i].text === "\u2605") {
+                filled += 1;
+            }
+        }
+        compare(filled, 3, "three filled stars on a track rated 3");
+    }
 }

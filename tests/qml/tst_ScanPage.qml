@@ -6242,11 +6242,8 @@ TestCase {
         let yellow = 0;
         let dim = 0;
         let all = 0;
-        for (let i = 0; i < stars.children.length; ++i) {
-            const star = stars.children[i];
-            if (star.text !== "\u2605") {
-                continue;
-            }
+        for (let n = 1; n <= 5; ++n) {
+            const star = findChild(row, "rowStar" + n);
             all += 1;
             if (Qt.colorEqual(star.color, Theme.warnIcon) && star.opacity === 1) {
                 yellow += 1;
@@ -6257,10 +6254,16 @@ TestCase {
         compare(all, 5, "five stars");
         compare(yellow, 3, "as many yellow as the rating");
         compare(dim, 2, "the rest dimmed");
-        // Row 1 has no rating: no stars at all.
+        // Row 1 has no rating: five grey stars, none lit.
         const unrated = trackRow(t, 1);
-        compare(findChild(unrated, "rowStars").visible, false, "an unrated row shows no stars");
-        verify(findChild(unrated, "rowMetaLine").text.indexOf("Odd Side") === 0, "its line starts with the album");
+        compare(findChild(unrated, "rowStars").visible, true, "an unrated row shows its stars");
+        for (let n = 1; n <= 5; ++n) {
+            const star = findChild(unrated, "rowStar" + n);
+            verify(star !== null && star.visible, "star " + n);
+            compare(String(star.color), String(Theme.textMuted), "grey");
+            verify(star.opacity < 1, "dimmed");
+        }
+        verify(findChild(unrated, "rowMetaLine").text.indexOf("Odd Side") >= 0, "its line has the album");
         const lane = findChild(row, "rowCueLane");
         tryCompare(lane, "opacity", 1);
         verify(findChild(row, "rowCueStrip") !== null);

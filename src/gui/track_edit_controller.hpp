@@ -54,6 +54,9 @@ class TrackEditController : public QObject
     // track cannot be edited (`refusal` says why), the rest its
     // CommentLimit.
     Q_PROPERTY(QVariantMap commentLimit READ commentLimit NOTIFY commentLimitChanged)
+    // The stick's index is not read yet (not started, or being read): true
+    // whichever track, if any, is shown. A failed read is an answer.
+    Q_PROPERTY(bool indexReading READ indexReading NOTIFY commentLimitChanged)
     // Test seam: while true, a finished read of the stick is held back and
     // published only when this goes false again, so a test can look at
     // the pane in its "reading" state.
@@ -69,6 +72,7 @@ public:
     int pendingRevision() const { return m_pendingRevision; }
     QString errorMessage() const { return m_errorMessage; }
     QVariantMap commentLimit() const { return m_commentLimit; }
+    bool indexReading() const { return m_indexState == IndexState::None || m_indexState == IndexState::Building; }
     bool holdIndexForTesting() const { return m_hold; }
     void setHoldIndexForTesting(bool hold);
     int indexBuildsForTesting() const { return m_builds; }
@@ -81,6 +85,11 @@ public:
     // first when there is none. Clears errorMessage: it was about the
     // track shown before.
     Q_INVOKABLE void lookUpTrack(const QString &rekordboxPath, const QString &enginePath, const QString &filePath);
+    // Starts the read of the stick's index when there is none, for a caller
+    // that rates a track without showing it: the track shown, its
+    // commentLimit and errorMessage stay as they are. indexReading and
+    // commentLimitChanged say when it is read.
+    Q_INVOKABLE void readIndex(const QString &rekordboxPath, const QString &enginePath);
     // The stick may have changed under the index: read it again. Called
     // on the session's own events (a save, the stick going and coming
     // back) and by the pane's "Read again" after a failed read; a track
@@ -98,6 +107,12 @@ public:
     // (-1 for none). Returns false, staging nothing, when refused.
     Q_INVOKABLE bool setRating(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
                                const QString &title, int original, int stars);
+    // setRating() for a caller that is not showing the track: the same
+    // staging, but errorMessage (the pane's, about the track it shows) is
+    // left alone, and the refusal comes back as text, empty when the
+    // rating is staged or taken back.
+    Q_INVOKABLE QString rateTrack(const QString &rekordboxPath, const QString &enginePath, const QString &filePath,
+                                  const QString &title, int original, int stars);
     // The comment as typed: line breaks become spaces and the ends are
     // trimmed (export.pdb's readers trim a padded string, so a trailing
     // space would not survive there and the catalogs would disagree).
@@ -151,6 +166,10 @@ private:
     int m_applied = 0;
     int m_pendingRevision = 0;
     QString m_errorMessage;
+    // While rateTrack() runs, the messages setErrorMessage() is given are
+    // kept here instead of shown.
+    bool m_quiet = false;
+    QString m_quietMessage;
     QVariantMap m_commentLimit;
 
     enum class IndexState

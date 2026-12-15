@@ -394,7 +394,7 @@ Rectangle {
 
             StarRating {
                 objectName: "rowRating"
-                visible: delegate.rating >= 0
+                // Five stars on every row, grey on an unrated one.
                 value: Math.max(0, delegate.rating)
                 editable: false
                 // StarRating only tracks hover while it is editable, and
@@ -402,8 +402,8 @@ Rectangle {
                 // its own.
                 ToolTip.visible: ratingHover.hovered
                 ToolTip.delay: 400
-                ToolTip.text: delegate.rating === 0
-                    ? "Rated zero stars"
+                ToolTip.text: delegate.rating < 0 ? "Not rated"
+                    : delegate.rating === 0 ? "Rated zero stars"
                     : "Rated " + delegate.rating + (delegate.rating === 1 ? " star" : " stars")
                 HoverHandler { id: ratingHover }
             }

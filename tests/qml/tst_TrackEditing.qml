@@ -554,7 +554,7 @@ TestCase {
         const env = setUp();
         const a = commented(env);
         const page = createTemporaryObject(pageComponent, testCase, {
-            width: 1000, height: 880, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
+            width: 1100, height: 880, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
             enginePath: env.stick + "/Engine Library", playbackController: realPlayback,
             appSettingsController: realAppSettings});
         verify(page !== null);
@@ -615,7 +615,7 @@ TestCase {
 
         // The shortcut, on the page.
         const page = createTemporaryObject(pageComponent, testCase, {
-            width: 1000, height: 880, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
+            width: 1100, height: 880, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
             enginePath: env.stick + "/Engine Library", playbackController: realPlayback,
             appSettingsController: realAppSettings});
         const list = findChild(page, "trackListView");
@@ -745,7 +745,7 @@ TestCase {
         const env = setUp();
         const a = commented(env);
         const page = createTemporaryObject(pageComponent, testCase, {
-            width: 1000, height: 880, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
+            width: 1100, height: 880, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
             enginePath: env.stick + "/Engine Library", playbackController: realPlayback,
             appSettingsController: realAppSettings});
         const list = findChild(page, "trackListView");
@@ -807,5 +807,324 @@ TestCase {
         const again = tracks(env).find(t => t.filePath === track.filePath);
         verify(again !== undefined);
         compare(again.comment, text, "the stick has the comment");
+    }
+
+    // ---- the rows' own stars (Browse, Large and up) -------------------
+
+    // A page over a fresh stick copy at the Large row size, the stick's
+    // index read (by showing a track in the details), and the rows listed.
+    function starsPage() {
+        const env = setUp();
+        realAppSettings.trackRowSize = 3;
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1100, height: 880, stickLabel: "TESTSTICK", rekordboxPath: env.stick + "/PIONEER",
+            enginePath: env.stick + "/Engine Library", playbackController: realPlayback,
+            appSettingsController: realAppSettings});
+        verify(page !== null);
+        const list = findChild(page, "trackListView");
+        tryVerify(() => list.count > 1, 120000, "the page lists the stick");
+        waitForPolish(page);
+        return {env: env, page: page, list: list, panel: findChild(page, "trackDetailPanel"),
+                controller: page.trackEditController};
+    }
+
+    // The laid out row for the track, once the list has made it.
+    function rowFor(t, filePath) {
+        let row = null;
+        tryVerify(() => {
+            for (let i = 0; i < t.list.count; ++i) {
+                const item = t.list.itemAtIndex(i);
+                if (item !== null && item.filePath === filePath && item.height > 0) {
+                    row = item;
+                    return true;
+                }
+            }
+            return false;
+        }, 30000, "the row of " + filePath + " is laid out");
+        return row;
+    }
+
+    // Row stars lit as "yellow" (warnIcon or the pending colour), by number.
+    function litStars(row) {
+        const out = [];
+        for (let n = 1; n <= 5; ++n) {
+            const star = findChild(row, "rowStar" + n);
+            verify(star !== null, "star " + n);
+            if (star.opacity === 1) {
+                out.push(n);
+            }
+        }
+        return out;
+    }
+
+    // The item is where it stays: a panel opening moves the list, and a
+    // click lands where the item was when the click was sent.
+    function atRest(item) {
+        let last = null;
+        tryVerify(() => {
+            const at = item.mapToItem(null, 0, 0);
+            const same = last !== null && last.x === at.x && last.y === at.y;
+            last = at;
+            return same;
+        }, 30000, "the item has stopped moving");
+    }
+
+    // The pointer away from every star: a star under it previews, so the
+    // stars show what is staged only once it has gone.
+    function moveOff(t, row) {
+        mouseMove(row, 2, 2);
+        tryVerify(() => findChild(row, "rowStars").hoveredStar === 0, 30000, "no star is hovered");
+    }
+
+    // Clicks star `n` of the row, where it is laid out.
+    function clickRowStar(row, n) {
+        const star = findChild(row, "rowStar" + n);
+        verify(star !== null, "star " + n);
+        atRest(star);
+        mouseClick(star);
+    }
+
+    // The stick's index is read with the details closed (a details pane
+    // narrows the list, and the stars need a column of 340 px).
+    function readIndexOf(t, track) {
+        t.controller.lookUpTrack(t.env.stick + "/PIONEER", t.env.stick + "/Engine Library", track.filePath);
+        tryVerify(() => t.controller.commentLimit.known === true, 30000, "the index is read");
+    }
+
+    function test_15_aRowStarStagesLikeThePanelAndTheTwoAgree() {
+        const t = starsPage();
+        const all = tracks(t.env).filter(x => x.filePath && x.rating <= 0);
+        verify(all.length >= 3, "three unrated tracks");
+        const b = all[1];
+        const c = all[2];
+        readIndexOf(t, all[0]);
+        const rowB = rowFor(t, b.filePath);
+        clickRowStar(rowB, 4);
+        tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "the click staged the rating");
+        compare(t.controller.stagedRating(b.filePath), 4);
+        compare(t.page.trackPanelOpen, false, "a star click does not open the row");
+        moveOff(t, rowB);
+        compare(litStars(rowB).length, 4, "the row shows it");
+        compare(String(findChild(rowB, "rowStar1").color), String(Theme.warnText), "with the pending colour");
+        // The current star again clears it, as in the panel.
+        clickRowStar(rowB, 4);
+        tryVerify(() => !t.controller.hasStagedRating(b.filePath), 30000, "the current star takes the rating back");
+        moveOff(t, rowB);
+        compare(litStars(rowB).length, 0);
+        clickRowStar(rowB, 4);
+        tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "staged again");
+        // The panel on B shows the row's rating, with the pending mark.
+        t.page.openDetails(rowB);
+        tryCompare(t.panel, "shownRating", 4);
+        verify(findChild(t.panel, "ratingPendingMark").visible);
+        // Both ways: the panel changes C, and the row follows.
+        const rowC = rowFor(t, c.filePath);
+        t.page.openDetails(rowC);
+        waitForPolish(t.page);
+        verify(t.page.browseTier >= 1, "the rows still have their stars beside the details");
+        tryCompare(t.panel, "trackFilePath", c.filePath);
+        tryVerify(() => findChild(t.panel, "ratingStar2").visible && findChild(t.panel, "ratingStar2").enabled, 30000, "the panel's stars are editable");
+        atRest(findChild(t.panel, "ratingStar2"));
+        mouseClick(findChild(t.panel, "ratingStar2"));
+        tryCompare(t.panel, "shownRating", 2);
+        const starsC = findChild(rowFor(t, c.filePath), "rowStars");
+        verify(starsC !== null, "the stars of C");
+        tryCompare(starsC, "shown", 2);
+        compare(starsC.pending, true);
+        compare(EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(t.env.stick + "/PIONEER")).pendingCount, 2);
+    }
+
+    // A star clicked, then another, then the first again: each click says
+    // what it says, the row shows it, and the panel on the same track
+    // follows. (The row once kept showing the first value when it was
+    // staged again as another, so the next click on the first star took
+    // its rating back instead of staging it.)
+    function test_15b_starsClickedInTurnAreStagedInTurn() {
+        const t = starsPage();
+        const b = tracks(t.env).filter(x => x.filePath && x.rating <= 0)[1];
+        readIndexOf(t, b);
+        const rowB = rowFor(t, b.filePath);
+        t.page.openDetails(rowB);
+        tryCompare(t.panel, "trackFilePath", b.filePath);
+        waitForPolish(t.page);
+        verify(t.page.browseTier >= 1, "the rows keep their stars beside the details");
+        const stars = findChild(rowFor(t, b.filePath), "rowStars");
+        const step = (n, expect) => {
+            clickRowStar(rowFor(t, b.filePath), n);
+            tryVerify(() => t.controller.hasStagedRating(b.filePath) === (expect > 0), 30000, "staged: " + expect);
+            if (expect > 0) {
+                compare(t.controller.stagedRating(b.filePath), expect);
+            }
+            tryCompare(stars, "shown", expect > 0 ? expect : -1);
+            tryCompare(t.panel, "shownRating", expect > 0 ? expect : -1);
+        };
+        step(3, 3);
+        step(4, 4);
+        step(3, 3);
+        step(3, 0);
+    }
+
+    function test_16_aStarClickDoesNotSelectOrOpenTheRow() {
+        const t = starsPage();
+        const a = tracks(t.env).find(x => x.filePath && x.rating <= 0);
+        readIndexOf(t, a);
+        compare(t.page.trackPanelOpen, false);
+        const row = rowFor(t, a.filePath);
+        const current = t.list.currentIndex;
+        const hadTrack = realPlayback.hasTrack;
+        const loaded = realPlayback.currentFilePath;
+        clickRowStar(row, 5);
+        tryVerify(() => t.controller.hasStagedRating(a.filePath), 30000);
+        compare(t.page.trackPanelOpen, false, "the details stay closed");
+        compare(t.list.currentIndex, current, "nothing became the current row");
+        compare(realPlayback.playing, false, "nothing plays");
+        compare(realPlayback.hasTrack, hadTrack, "nothing was loaded");
+        compare(realPlayback.currentFilePath, loaded);
+        compare(t.page.dragging, false, "no drag began");
+        compare(t.panel.trackFilePath, "", "no track is shown in the details");
+    }
+
+    // The pointer over a star shows what a click would do, and nothing
+    // staged: the stars show the staged value again when it has gone.
+    function test_16b_aStarUnderThePointerPreviews() {
+        const t = starsPage();
+        const a = tracks(t.env).find(x => x.filePath && x.rating <= 0);
+        readIndexOf(t, a);
+        const row = rowFor(t, a.filePath);
+        const stars = findChild(row, "rowStars");
+        const star4 = findChild(row, "rowStar4");
+        atRest(star4);
+        mouseMove(star4, star4.width / 2, star4.height / 2);
+        tryVerify(() => litStars(row).length === 4, 30000, "four stars preview");
+        compare(String(findChild(row, "rowStar1").color), String(Theme.warnIcon), "in the preview colour");
+        compare(stars.shown, -1, "nothing is staged by looking");
+        compare(t.controller.hasStagedRating(a.filePath), false);
+        moveOff(t, row);
+        compare(litStars(row).length, 0, "the preview goes with the pointer");
+        // The click staged it, and after the pointer is moved off the
+        // row shows the staged value (a click does not leave a preview).
+        clickRowStar(row, 2);
+        tryVerify(() => t.controller.hasStagedRating(a.filePath), 30000);
+        moveOff(t, row);
+        compare(litStars(row).length, 2, "the staged value shows once the pointer has gone");
+    }
+
+    // A click before the stick's index is read is not lost, and does not
+    // turn the details to its track: it lands once the read is done, the
+    // pane on the other track stays as it was.
+    function test_17_aClickBeforeTheIndexIsReadLandsAfterwardsAndLeavesTheDetailsAlone() {
+        const t = starsPage();
+        const all = tracks(t.env).filter(x => x.filePath && x.rating <= 0);
+        const a = all[0];
+        const b = all[1];
+        t.controller.holdIndexForTesting = true;
+        const rowA = rowFor(t, a.filePath);
+        t.page.openDetails(rowA);
+        tryCompare(t.panel, "trackFilePath", a.filePath);
+        waitForPolish(t.page);
+        verify(t.page.browseTier >= 1, "the rows keep their stars beside the details");
+        compare(t.controller.indexReading, true, "the stick is being read");
+        t.controller.noteDroppedComment("Another Track");
+        const said = t.controller.errorMessage;
+        verify(said.length > 0, "the pane has an error text");
+        clickRowStar(rowFor(t, b.filePath), 4);
+        compare(t.controller.hasStagedRating(b.filePath), false, "nothing can be staged before the read");
+        compare(t.controller.errorMessage, said, "the click did not touch the pane's error");
+        compare(t.controller.commentLimit.filePath, a.filePath, "the pane still shows the first track");
+        compare(findChild(rowFor(t, b.filePath), "rowStars").refusal, "", "no stale refusal on the row");
+        t.controller.holdIndexForTesting = false;
+        tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "the click landed once the stick was read");
+        compare(t.controller.stagedRating(b.filePath), 4, "with the value clicked");
+        compare(t.panel.trackFilePath, a.filePath, "the details are still on the first track");
+        compare(t.controller.commentLimit.filePath, a.filePath);
+        tryCompare(t.panel, "trackEditable", true);
+        compare(t.panel.readingStick, false, "the pane is not left reading the stick");
+        compare(t.controller.errorMessage, said, "the pane's error text is as it was");
+        moveOff(t, rowFor(t, b.filePath));
+        compare(findChild(rowFor(t, b.filePath), "rowStars").refusal, "", "no refusal on the row");
+        compare(litStars(rowFor(t, b.filePath)).length, 4);
+    }
+
+    // What a refused rating says stays with the row: it is not text for
+    // the details of another track. The page is given a controller that
+    // refuses every rating, the way the real one answers a stick it cannot
+    // edit.
+    Component {
+        id: refusingController
+        QtObject {
+            property int pendingRevision: 0
+            property string errorMessage: ""
+            property bool indexReading: false
+            property var commentLimit: ({filePath: "", known: true, reading: false, failed: false, editable: true,
+                                         refusal: "", limited: false, units: 0, asciiOnly: false, reason: ""})
+            function hasStagedRating() { return false; }
+            function hasStagedComment() { return false; }
+            function stagedRating() { return -1; }
+            function stagedComment() { return ""; }
+            function lookUpTrack() { errorMessage = ""; }
+            function readIndex() {}
+            function clearError() { errorMessage = ""; }
+            function noteDroppedComment() {}
+            function invalidate() {}
+            // The old way: the refusal lands in errorMessage.
+            function setRating() { errorMessage = "This rating cannot be changed: refused for the test."; return false; }
+            function rateTrack() { return "This rating cannot be changed: refused for the test."; }
+        }
+    }
+
+    function test_18_aRefusedRowClickStaysWithTheRow() {
+        const t = starsPage();
+        const all = tracks(t.env).filter(x => x.filePath && x.rating <= 0);
+        const refuser = createTemporaryObject(refusingController, testCase);
+        t.page.trackEditController = refuser;
+        const rowA = rowFor(t, all[0].filePath);
+        t.page.openDetails(rowA);
+        tryCompare(t.panel, "trackFilePath", all[0].filePath);
+        waitForPolish(t.page);
+        verify(t.page.browseTier >= 1, "the rows keep their stars beside the details");
+        const rowB = rowFor(t, all[1].filePath);
+        const stars = findChild(rowB, "rowStars");
+        tryVerify(() => stars.editable, 30000, "the row can be clicked");
+        clickRowStar(rowB, 2);
+        tryVerify(() => stars.refusal.length > 0, 30000, "the row has the refusal");
+        verify(stars.refusal.indexOf("refused for the test") >= 0);
+        compare(refuser.errorMessage, "", "the controller's error is not set");
+        compare(findChild(t.panel, "trackEditError").visible, false, "the pane of the other track says nothing");
+    }
+
+    // The real controller's side of it: rateTrack leaves errorMessage
+    // alone, whatever it refuses.
+    function test_18b_rateTrackKeepsTheControllersErrorText() {
+        const t = starsPage();
+        t.controller.noteDroppedComment("Some Track");
+        const said = t.controller.errorMessage;
+        verify(said.length > 0);
+        const refusal = t.controller.rateTrack(t.env.stick + "/PIONEER", t.env.stick + "/Engine Library",
+                                               "Contents/none.mp3", "None", -1, 9);
+        verify(refusal.length > 0, "a rating of 9 stars is refused, with its words");
+        compare(t.controller.errorMessage, said, "the pane's error text is as it was");
+    }
+
+    function test_19_withoutAControllerTheStarsAreInert() {
+        const t = starsPage();
+        t.page.trackEditController = ({});
+        tryVerify(() => t.list.itemAtIndex(0) !== null && t.list.itemAtIndex(0).height > 0, 30000, "the first row is laid out");
+        const row = t.list.itemAtIndex(0);
+        const area = findChild(row, "rowStarsArea");
+        verify(area !== null, "the stars have a mouse area");
+        compare(area.enabled, false, "inert");
+        compare(area.cursorShape, Qt.ArrowCursor, "no pointing hand");
+        verify(findChild(row, "rowStar3").visible, "the stars are shown");
+        compare(t.page.trackPanelOpen, false);
+    }
+
+    // Below Large the stars are not built at all.
+    function test_20_theStarsAreOnlyBuiltAtLargeAndUp() {
+        const t = starsPage();
+        tryVerify(() => t.list.itemAtIndex(0) !== null && t.list.itemAtIndex(0).height > 0, 30000);
+        verify(findChild(t.list.itemAtIndex(0), "rowStars") !== null, "stars at Large");
+        realAppSettings.trackRowSize = 1;
+        tryVerify(() => findChild(t.list.itemAtIndex(0), "rowStars") === null, 30000, "no stars item at Small");
+        compare(findChild(t.list.itemAtIndex(0), "rowStarsLoader").active, false);
     }
 }

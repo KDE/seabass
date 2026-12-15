@@ -152,6 +152,9 @@ Page {
     // staged into the same session and written by the same Save into
     // every catalog on the stick that lists the file.
     property var trackEditController: TrackEditController {}
+    // Whether there is a controller to rate with (a test may hand the page
+    // a plain object), which the rows' stars and the panel both need.
+    readonly property bool hasTrackEditing: ("objectName" in root.trackEditController)
     Connections {
         target: ("objectName" in root.trackEditController) ? root.trackEditController : null
         ignoreUnknownSignals: true
@@ -4987,20 +4990,130 @@ Page {
                                 // eye: the stars are their own item.
                                 readonly property string text: metaText.text
                                 // Five stars, as many yellow as the rating,
-                                // the rest dimmed. No rating: none at all.
-                                Row {
-                                    objectName: "rowStars"
-                                    visible: trackDelegate.rating > 0
+                                // the rest dimmed; an unrated row has five
+                                // grey ones. Where the track can be edited a
+                                // click rates it, staged by the same
+                                // controller as the details' stars (the
+                                // panel shows it too); elsewhere they are
+                                // only shown. One mouse area for the five,
+                                // so a row stays cheap.
+                                Loader {
+                                    id: rowStarsLoader
+                                    objectName: "rowStarsLoader"
                                     Layout.alignment: Qt.AlignVCenter
-                                    Repeater {
-                                        // No star items at all for a row without a rating.
-                                        model: trackDelegate.rating > 0 ? 5 : 0
-                                        delegate: Label {
-                                            required property int index
-                                            text: "\u2605"
-                                            font.pointSize: Theme.fontSmall
-                                            color: index < Math.min(5, trackDelegate.rating) ? Theme.warnIcon : Theme.textMuted
-                                            opacity: index < Math.min(5, trackDelegate.rating) ? 1 : 0.35
+                                    // Not built below Large, nor in a column too narrow for the line:
+                                    // five labels and the mouse area are not free on every row.
+                                    active: root.rowSizeStop >= 3 && root.browseTier >= 1
+                                    sourceComponent: Component {
+                                        Item {
+                                            id: rowStars
+                                            objectName: "rowStars"
+                                            implicitWidth: starRow.width
+                                            implicitHeight: starRow.height
+                                            // A staged rating shows in place of the
+                                            // stick's, the panel's own rule. The controller says
+                                            // a staged value changed only by pendingRevision, so
+                                            // that is read for the value too, not just for "is there one".
+                                            readonly property bool pending: root.hasTrackEditing
+                                                && root.trackEditController.pendingRevision >= 0
+                                                && root.trackEditController.hasStagedRating(trackDelegate.filePath)
+                                            readonly property int shown: root.hasTrackEditing && root.trackEditController.pendingRevision >= 0
+                                                && rowStars.pending
+                                                ? root.trackEditController.stagedRating(trackDelegate.filePath)
+                                                : Math.min(5, trackDelegate.rating)
+                                            // A star the pointer is over previews.
+                                            property int hoveredStar: 0
+                                            readonly property bool editable: root.hasTrackEditing
+                                                && trackDelegate.filePath.length > 0
+                                                && trackDelegate.streamingSource.length === 0
+                                                && !trackDelegate.unreadable && !trackDelegate.awaitingRead
+                                                && !trackDelegate.pendingImport && !trackDelegate.recording
+                                                && root.trackEditController.commentLimit.failed !== true
+                                            // What the last refused click said.
+                                            property string refusal: ""
+                                            // A click made before the stick's index was read: the
+                                            // rating it asks for (-1 for none), 0 for no click waiting.
+                                            property int queued: 0
+                                            // Stages `target` through the controller without touching
+                                            // its errorMessage, which is the details pane's; a refusal
+                                            // stays with the row, in its tooltip.
+                                            function rate(target) {
+                                                rowStars.refusal = root.trackEditController.rateTrack(root.rekordboxPath, root.enginePath,
+                                                    trackDelegate.filePath, trackDelegate.title,
+                                                    trackDelegate.rating > 0 ? trackDelegate.rating : -1, target);
+                                            }
+                                            Connections {
+                                                target: rowStars.queued !== 0 && root.hasTrackEditing ? root.trackEditController : null
+                                                ignoreUnknownSignals: true
+                                                function onCommentLimitChanged() {
+                                                    if (!root.trackEditController.indexReading) {
+                                                        const target = rowStars.queued;
+                                                        rowStars.queued = 0;
+                                                        rowStars.rate(target);
+                                                    }
+                                                }
+                                            }
+                                            Row {
+                                                id: starRow
+                                                Repeater {
+                                                    model: 5
+                                                    delegate: Label {
+                                                        required property int index
+                                                        readonly property int starNumber: index + 1
+                                                        readonly property bool previewing: rowStars.hoveredStar > 0
+                                                        readonly property bool lit: previewing ? starNumber <= rowStars.hoveredStar
+                                                                                              : starNumber <= rowStars.shown
+                                                        objectName: "rowStar" + starNumber
+                                                        text: "\u2605"
+                                                        font.pointSize: Theme.fontSmall
+                                                        color: !lit ? Theme.textMuted
+                                                            : previewing ? Theme.warnIcon
+                                                            : rowStars.pending ? Theme.warnText : Theme.warnIcon
+                                                        opacity: lit ? 1 : 0.35
+                                                    }
+                                                }
+                                            }
+                                            MouseArea {
+                                                id: rowStarsArea
+                                                objectName: "rowStarsArea"
+                                                anchors.fill: parent
+                                                enabled: rowStars.editable
+                                                hoverEnabled: true
+                                                cursorShape: rowStars.editable ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                function starAt(x) {
+                                                    return Math.max(1, Math.min(5, Math.floor(x / (width / 5)) + 1));
+                                                }
+                                                onPositionChanged: mouse => rowStars.hoveredStar = rowStarsArea.starAt(mouse.x)
+                                                onEntered: rowStars.hoveredStar = 0
+                                                onExited: rowStars.hoveredStar = 0
+                                                onClicked: mouse => {
+                                                    const controller = root.trackEditController;
+                                                    const stars = rowStarsArea.starAt(mouse.x);
+                                                    // The current star takes the rating back.
+                                                    const target = (rowStars.shown > 0 ? rowStars.shown : -1) === stars ? -1 : stars;
+                                                    rowStars.refusal = "";
+                                                    if (controller.indexReading) {
+                                                        // The stick's index is not read yet: the click is kept
+                                                        // and lands once it is. The read is asked for without
+                                                        // showing this track, so an open details pane stays
+                                                        // as it is.
+                                                        rowStars.queued = target;
+                                                        controller.readIndex(root.rekordboxPath, root.enginePath);
+                                                        return;
+                                                    }
+                                                    rowStars.rate(target);
+                                                }
+                                                ToolTip.visible: rowStars.refusal.length > 0 && containsMouse
+                                                ToolTip.delay: 0
+                                                ToolTip.text: rowStars.refusal
+                                            }
+                                            // Rated or not, what the stars say, for a
+                                            // row that cannot be rated here.
+                                            ToolTip.visible: !rowStars.editable && starsHover.hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: rowStars.shown > 0
+                                                ? "Rated " + rowStars.shown + (rowStars.shown === 1 ? " star" : " stars") : "Not rated"
+                                            HoverHandler { id: starsHover }
                                         }
                                     }
                                 }
@@ -5008,8 +5121,8 @@ Page {
                                     id: metaText
                                     objectName: "rowMetaText"
                                     Layout.fillWidth: true
-                                    visible: trackDelegate.rating <= 0 || text.length > 0
-                                    text: (trackDelegate.rating > 0 && trackDelegate.metaText.length > 0 ? "\u00b7 " : "")
+                                    visible: text.length > 0
+                                    text: (trackDelegate.metaText.length > 0 ? "\u00b7 " : "")
                                         + trackDelegate.metaText
                                     color: Theme.textMuted
                                     font.pointSize: Theme.fontSmall
@@ -5548,7 +5661,7 @@ Page {
             SplitView.minimumWidth: 360
             addCueController: addCueController
             playbackController: root.playbackController
-            trackEditController: root.trackEditController
+            trackEditController: root.hasTrackEditing ? root.trackEditController : null
             rekordboxPath: root.rekordboxPath
             enginePath: root.enginePath
             format: root.format
