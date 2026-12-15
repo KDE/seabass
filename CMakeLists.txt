@@ -5290,6 +5290,12 @@ if(TARGET seabass_edit)
     target_include_directories(open_folder_test PRIVATE src)
     target_link_libraries(open_folder_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
     add_test(NAME open_folder_test COMMAND open_folder_test)
+    # Case 12 waits for the model's readings to land (readingsLanded); a
+    # real stick that does not answer would fail it after 20 s, so the
+    # locator finds nothing here, as in every other test that runs the
+    # real MediaController. The opened-folder rows are the controller's
+    # own and still appear.
+    set_tests_properties(open_folder_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
     # The stick card badge of Sync after Rekordbox Export: the model's
     # engineUpdate and syncNeeded roles through the real MediaController

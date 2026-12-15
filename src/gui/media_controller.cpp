@@ -404,10 +404,16 @@ void DetectedStickListModel::applyReading(const std::string &key, const std::str
             emit dataChanged(at, at, {FreeBytesRole, TotalBytesRole});
         }
         if (!answered) {
-            // What the row knew stays; what it did not know, it still
-            // does not. The next refresh asks again.
+            // Only the read-only answer stays as the row knew it: the
+            // space went to {0, 0} above, both 0 when the query failed
+            // as the header says, which hides the stick card's line. The
+            // next refresh asks again.
             return;
         }
+        // The reading's OneLibrary answer is only right because setSticks
+        // always reads again (its last act is refreshFreeSpace): a library
+        // copied on by hand is not in this reading, and shows at the next
+        // detect or save.
         const bool oneLibrary = hasFilesystemToRead(stick) && reading.hasOneLibrary;
         if (row < m_hasOneLibrary.size() && m_hasOneLibrary[row] != oneLibrary) {
             m_hasOneLibrary[row] = oneLibrary;
@@ -416,7 +422,10 @@ void DetectedStickListModel::applyReading(const std::string &key, const std::str
         if (hasFilesystemToRead(stick) && !reading.readOnlyRead) {
             // The filesystem did not say (a failing stick, a mount that
             // went away). That is not "writable": as a reading that
-            // failed, it leaves the row where it was.
+            // failed, it leaves the row where it was. The limit of that:
+            // a stick once read as writable whose statvfs later starts
+            // failing keeps its old known state; it fails toward the last
+            // real answer, and the next successful reading corrects it.
             qInfo("Stick reading: %s did not say whether it is read-only", mountPoint.c_str());
             return;
         }
