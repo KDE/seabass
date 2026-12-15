@@ -88,6 +88,9 @@ AnonymizeLibraryTaskResult runAnonymizeTask(QString rekordboxPath, QString engin
             if (summary.engineAttempted && !summary.engineError.empty()) {
                 errors << "Engine: " + QString::fromStdString(summary.engineError);
             }
+            if (const std::string refused = summary.refusalReason(); !refused.empty()) {
+                errors << QString::fromStdString(refused);
+            }
             if (summary.verificationFailed) {
                 // Built, checked against the promise the manifest makes,
                 // found to still hold real data, and thrown away. Say so

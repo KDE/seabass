@@ -559,8 +559,14 @@ int main()
         summary.engineTracksAnonymized = 1;
         assert(summary.succeeded() && "a clean engine-only run is the baseline for the next assertion");
 
+        assert(summary.refusalReason().empty());
+
         summary.unanonymizableFilesLeftBehind.push_back("hm.db: Permission denied");
         assert(!summary.succeeded());
+        // And it says why, with the file and what to do next.
+        const std::string reason = summary.refusalReason();
+        assert(reason.find("hm.db: Permission denied") != std::string::npos);
+        assert(reason.find("export again") != std::string::npos);
         std::cout << "case 3b (a file that could not be removed fails the export by itself) OK\n";
     }
 
@@ -582,6 +588,19 @@ int main()
 
         summary.rowsNotAnonymized.push_back("track row 42 (replacement text refused)");
         assert(!summary.succeeded());
+        assert(summary.refusalReason().find("track row 42 (replacement text refused)") != std::string::npos);
+        assert(summary.refusalReason().find("more") == std::string::npos);
+
+        // Both reasons at once, and a long list is cut with its count.
+        for (int i = 0; i < 12; ++i) {
+            summary.rowsNotAnonymized.push_back("album row " + std::to_string(i));
+        }
+        summary.unanonymizableFilesLeftBehind.push_back("hm.db: Permission denied");
+        const std::string both = summary.refusalReason();
+        assert(both.find("album row 8") != std::string::npos);
+        assert(both.find("album row 9") == std::string::npos);
+        assert(both.find("and 3 more") != std::string::npos);
+        assert(both.find("hm.db") != std::string::npos);
         std::cout << "case 3c (a row that kept its real text fails the export by itself) OK\n";
     }
 

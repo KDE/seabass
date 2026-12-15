@@ -3440,6 +3440,9 @@ int runAnonymizeCommand(bool wantRekordbox, bool wantEngine, const std::optional
     if (summary.engineAttempted && !summary.engineError.empty()) {
         Console::error("engine: " + summary.engineError);
     }
+    if (const std::string refused = summary.refusalReason(); !refused.empty()) {
+        Console::error(refused);
+    }
     if (summary.verificationFailed) {
         // The export was built, checked against the promise its own
         // manifest makes, found to still hold real data, and thrown away.

@@ -159,6 +159,12 @@ struct AnonymizationSummary
     std::string outputError;
 
     bool succeeded() const;
+
+    // Why an export with nothing else wrong was refused: rows that kept
+    // their real text, files that could not be removed. What happened,
+    // the first few of them, and what to do next, for the page and the
+    // command line. Empty when neither is the case.
+    std::string refusalReason() const;
 };
 
 // Produces a de-identified, structurally-real copy of one or both real

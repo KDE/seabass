@@ -320,6 +320,34 @@ std::function<bool(const fs::path &)> &AnonymizeLibrary::folderStaysForTesting()
     return hook;
 }
 
+std::string AnonymizationSummary::refusalReason() const
+{
+    const auto listed = [](const std::vector<std::string> &items) {
+        constexpr size_t Shown = 10;
+        std::string out;
+        for (size_t i = 0; i < items.size() && i < Shown; ++i) {
+            out += "  " + items[i] + "\n";
+        }
+        if (items.size() > Shown) {
+            out += "  and " + std::to_string(items.size() - Shown) + " more\n";
+        }
+        return out;
+    };
+    std::string reason;
+    if (!rowsNotAnonymized.empty()) {
+        reason += "the export was not written, because some names or texts in the rekordbox library could not be "
+                  "replaced:\n"
+                  + listed(rowsNotAnonymized) + "Please report this with the lines above.";
+    }
+    if (!unanonymizableFilesLeftBehind.empty()) {
+        reason += (reason.empty() ? "" : "\n");
+        reason += "the export was not written, because files that cannot be anonymized could not be removed from it:\n"
+                  + listed(unanonymizableFilesLeftBehind)
+                  + "Close other programs that may be using the export folder, then export again.";
+    }
+    return reason;
+}
+
 AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> &rekordboxRoot,
                                                 const std::optional<std::string> &engineRoot,
                                                 const std::string &outputDir, const AnonymizationOptions &options,
