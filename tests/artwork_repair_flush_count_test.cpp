@@ -24,6 +24,7 @@
 #include <QCoreApplication>
 #include <QString>
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <cstdint>
@@ -149,13 +150,22 @@ public:
     }
 };
 
+// Whether `path` is `folder` or lies in it, by path elements: on Windows
+// one may be spelled with / and the other with a backslash.
+bool isSameOrUnder(const std::string &path, const fs::path &folder)
+{
+    const fs::path p = pathFromUtf8(path).lexically_normal();
+    const fs::path f = folder.lexically_normal();
+    return std::mismatch(f.begin(), f.end(), p.begin(), p.end()).first == f.end();
+}
+
 // Counts the flushes asked for under `folder`, answering Done to all.
-int *countFlushesUnder(const std::string &folder)
+int *countFlushesUnder(const fs::path &folder)
 {
     static int asked = 0;
     asked = 0;
     infrastructure::setFilesystemFlushForTests([folder](const std::string &path, std::error_code &) {
-        if (path.rfind(folder, 0) == 0) {
+        if (isSameOrUnder(path, folder)) {
             ++asked;
         }
         return infrastructure::FilesystemFlush::Done;
@@ -287,10 +297,10 @@ int main(int argc, char **argv)
         const Repair repair = makeRepair(fixture, fails ? "flush_count_failed" : "flush_count_flushed", 5, 5000);
         const std::string dbBefore = testing::fileBytes(pathFromUtf8(repair.stick.db));
         const auto namesBefore = artworkNames(repair.stick);
-        const std::string artworkFolder = pathToUtf8(repair.stick.engine / "Artwork");
+        const fs::path artworkFolder = repair.stick.engine / "Artwork";
         int askedForArtwork = 0;
         infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &error) {
-            if (path.rfind(artworkFolder, 0) != 0) {
+            if (!isSameOrUnder(path, artworkFolder)) {
                 return infrastructure::FilesystemFlush::Done;
             }
             ++askedForArtwork;
@@ -359,7 +369,7 @@ int main(int argc, char **argv)
         repair.changes.push_back(std::make_shared<FailingChange>());
         const std::string dbBefore = testing::fileBytes(pathFromUtf8(repair.stick.db));
         const auto namesBefore = artworkNames(repair.stick);
-        const int *asked = countFlushesUnder(pathToUtf8(repair.stick.engine / "Artwork"));
+        const int *asked = countFlushesUnder(repair.stick.engine / "Artwork");
         SaveLoopResult saved;
         countedSave(repair, saved);
         infrastructure::setFilesystemFlushForTests({});
