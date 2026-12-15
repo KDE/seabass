@@ -687,6 +687,20 @@ public:
     // when the name is that already.
     bool renamePlaylist(uint32_t id, const std::string &name);
 
+    // Moves a playlist or folder (with everything under it) into the
+    // folder newParentId (0: the top level), before the sibling beforeId
+    // there, or last when there is none. The same parent is a reorder.
+    // Each level touched (the one it leaves and the one it joins) is
+    // deleted and written again, sort_order 0 on with no gaps, as
+    // rekordbox writes every change of a level (#62). Its id, name and
+    // entries stay; its children keep pointing at it. Throws
+    // std::invalid_argument, changing nothing, for an id that is not
+    // there, a parent that is not a folder, a parent that is the node or
+    // lies under it, a name the new level already has, or a beforeId not
+    // in the new level; PdbPageFull when the rows cannot be placed.
+    // Returns false when the node is there already.
+    bool movePlaylist(uint32_t id, uint32_t newParentId, std::optional<uint32_t> beforeId = std::nullopt);
+
     // Puts playlistId's entries in the order of trackIds, which must hold
     // exactly the tracks it has (std::invalid_argument otherwise): the
     // entries are deleted and added again, entry_index 1 on, as rekordbox

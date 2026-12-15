@@ -4405,6 +4405,93 @@ bool PdbRowWriter::renamePlaylist(uint32_t id, const std::string &name)
     return true;
 }
 
+bool PdbRowWriter::movePlaylist(uint32_t id, uint32_t newParentId, std::optional<uint32_t> beforeId)
+{
+    if (m_format != Format::Export) {
+        throw std::logic_error("playlists live in export.pdb");
+    }
+    const auto tree = treeRowsOf(m_buffer);
+    const auto node = std::find_if(tree.begin(), tree.end(), [&](const auto &r) { return r.id == id; });
+    if (node == tree.end()) {
+        throw std::invalid_argument("export.pdb has no playlist " + std::to_string(id));
+    }
+    if (newParentId != 0) {
+        const auto parent = std::find_if(tree.begin(), tree.end(), [&](const auto &r) { return r.id == newParentId; });
+        if (parent == tree.end() || !parent->isFolder) {
+            throw std::invalid_argument("export.pdb has no folder " + std::to_string(newParentId));
+        }
+        // Up from the new parent: meeting the node means it would hold
+        // itself. The walk stops at a loop already in the file.
+        std::set<uint32_t> seen;
+        for (uint32_t at = newParentId; at != 0 && seen.insert(at).second;) {
+            if (at == id) {
+                throw std::invalid_argument("a folder cannot go inside itself");
+            }
+            const auto up = std::find_if(tree.begin(), tree.end(), [&](const auto &r) { return r.id == at; });
+            at = up == tree.end() ? 0 : up->parentId;
+        }
+    }
+    if (beforeId && *beforeId == id) {
+        throw std::invalid_argument("a playlist cannot go before itself");
+    }
+    std::vector<TreeRowSlot> joined = siblingsOf(m_buffer, newParentId);
+    TreeRowSlot moved;
+    for (const auto &slot : siblingsOf(m_buffer, node->parentId)) {
+        if (slot.id == id) {
+            moved = slot;
+        }
+    }
+    const std::vector<TreeRowSlot> before = joined;
+    std::erase_if(joined, [&](const auto &slot) { return slot.id == id; });
+    for (const auto &r : tree) {
+        if (r.parentId == newParentId && r.id != id && r.name == node->name) {
+            throw std::invalid_argument("\"" + node->name + "\" is already there");
+        }
+    }
+    auto at = joined.end();
+    if (beforeId) {
+        at = std::find_if(joined.begin(), joined.end(), [&](const auto &slot) { return slot.id == *beforeId; });
+        if (at == joined.end()) {
+            throw std::invalid_argument("export.pdb has no " + std::to_string(*beforeId) + " in that folder");
+        }
+    }
+    moved.parentId = newParentId;
+    joined.insert(at, moved);
+    if (node->parentId == newParentId) {
+        const auto ids = [](const std::vector<TreeRowSlot> &level) {
+            std::vector<uint32_t> out;
+            for (const auto &slot : level) {
+                out.push_back(slot.id);
+            }
+            return out;
+        };
+        if (ids(joined) == ids(before)) {
+            return false;
+        }
+        rewriteTreeLevel(newParentId, joined);
+        return true;
+    }
+    std::vector<TreeRowSlot> left = siblingsOf(m_buffer, node->parentId);
+    std::erase_if(left, [&](const auto &slot) { return slot.id == id; });
+    // Both levels' rows placed before anything goes, so a refusal changes
+    // nothing; then both levels' old rows deleted and the new written.
+    std::vector<std::string> rows;
+    for (size_t i = 0; i < left.size(); ++i) {
+        rows.push_back(treeRowBytes(left[i], static_cast<uint32_t>(i)));
+    }
+    for (size_t i = 0; i < joined.size(); ++i) {
+        rows.push_back(treeRowBytes(joined[i], static_cast<uint32_t>(i)));
+    }
+    const auto placement = placeRows(PlaylistTreeTableType, rows);
+    for (const auto &r : tree) {
+        if (r.parentId == node->parentId || r.parentId == newParentId) {
+            deleteRowAt(r.row.pageIndex, r.row.presentFlagsOffset, r.row.rowIndexBit);
+        }
+    }
+    writeRows(placement, rows);
+    return true;
+}
+
 size_t PdbRowWriter::deletePlaylist(uint32_t id)
 {
     const auto tree = treeRowsOf(m_buffer);

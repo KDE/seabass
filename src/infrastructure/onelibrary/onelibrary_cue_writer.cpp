@@ -2691,6 +2691,96 @@ bool OneLibraryCueWriter::renamePlaylist(const std::string &path, const std::str
     return true;
 }
 
+bool OneLibraryCueWriter::movePlaylistUnder(int64_t id, int64_t newParentId, std::optional<int64_t> beforeId)
+{
+    checkNotStale();
+    SqlCipherDb &db = writeConnection();
+    const auto rows = playlistRows(db);
+    const auto row = std::find_if(rows.begin(), rows.end(), [&](const auto &r) { return r.id == id; });
+    if (row == rows.end()) {
+        throw std::invalid_argument("onelibrary: no playlist " + std::to_string(id));
+    }
+    if (newParentId != 0) {
+        const auto parent = std::find_if(rows.begin(), rows.end(), [&](const auto &r) { return r.id == newParentId; });
+        if (parent == rows.end() || !parent->isFolder) {
+            throw std::invalid_argument("onelibrary: playlist " + std::to_string(newParentId) + " is no folder");
+        }
+        std::set<int64_t> seen;
+        for (int64_t at = newParentId; at != 0 && seen.insert(at).second;) {
+            if (at == id) {
+                throw std::invalid_argument("onelibrary: a folder cannot go inside itself");
+            }
+            const auto up = std::find_if(rows.begin(), rows.end(), [&](const auto &r) { return r.id == at; });
+            at = up == rows.end() ? 0 : up->parentId;
+        }
+    }
+    for (const auto &r : rows) {
+        if (r.parentId == newParentId && r.id != id && r.name == row->name) {
+            throw std::invalid_argument("onelibrary: \"" + row->name + "\" is already there");
+        }
+    }
+    const int64_t oldParentId = row->parentId;
+    const std::vector<int64_t> before = levelIds(rows, newParentId);
+    std::vector<int64_t> joined = before;
+    std::erase(joined, id);
+    auto at = joined.end();
+    if (beforeId) {
+        at = std::find(joined.begin(), joined.end(), *beforeId);
+        if (*beforeId == id || at == joined.end()) {
+            throw std::invalid_argument("onelibrary: no " + std::to_string(*beforeId) + " in that folder");
+        }
+    }
+    joined.insert(at, id);
+    if (oldParentId == newParentId && joined == before) {
+        return false;
+    }
+    std::vector<int64_t> left = levelIds(rows, oldParentId);
+    std::erase(left, id);
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+        SqlCipherStatement update(db, "UPDATE playlist SET playlist_id_parent = ? WHERE playlist_id = ?");
+        update.bindInt64(1, newParentId);
+        update.bindInt64(2, id);
+        update.run();
+        if (oldParentId != newParentId) {
+            numberPlaylistLevel(db, left);
+        }
+        numberPlaylistLevel(db, joined);
+        db.exec("COMMIT;");
+    } catch (...) {
+        try {
+            db.exec("ROLLBACK;");
+        } catch (...) {
+        }
+        throw;
+    }
+    (void)runReadBack([&] {
+        const auto check = [&](int64_t parentId, const std::vector<int64_t> &want) {
+            ReadBackStatement read(readBackConnection(),
+                                   "SELECT playlist_id, sequenceNo FROM playlist WHERE coalesce(playlist_id_parent, 0) = ? "
+                                   "ORDER BY sequenceNo, playlist_id");
+            read.bindInt64(1, parentId);
+            std::vector<int64_t> got;
+            while (read.step()) {
+                if (read.columnInt64(1) != static_cast<int64_t>(got.size())) {
+                    throw std::runtime_error("onelibrary: post-write verification failed, a level is not numbered from 0");
+                }
+                got.push_back(read.columnInt64(0));
+            }
+            if (got != want) {
+                throw std::runtime_error("onelibrary: post-write verification failed, the playlist row "
+                                         + std::to_string(id) + " is not where it was moved");
+            }
+        };
+        check(newParentId, joined);
+        if (oldParentId != newParentId) {
+            check(oldParentId, left);
+        }
+    });
+    refreshStalenessBaseline();
+    return true;
+}
+
 size_t OneLibraryCueWriter::deletePlaylist(const std::string &path)
 {
     checkNotStale();

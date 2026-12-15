@@ -505,4 +505,15 @@ std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engine
 bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
                               std::optional<std::int64_t> afterTrackId);
 
+// Moves the playlist (or folder) with this id into `newParentId` (0 = the
+// top level), before the sibling `beforeId` or last. Same parent: a
+// reorder. Its entries and children go with it untouched; both sibling
+// chains are walked back before committing. Throws std::invalid_argument
+// for a missing id, a target inside the playlist, a target that holds
+// tracks and has no children (a playlist, not a folder), a title already
+// in the target, a `beforeId` not in the target, or a respelled child
+// path that another playlist already spells. False when already there.
+bool moveEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t newParentId,
+                            std::optional<std::int64_t> beforeId = std::nullopt);
+
 }  // namespace seabass::infrastructure::engine

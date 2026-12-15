@@ -690,6 +690,17 @@ public:
     // there is no such playlist. Verified on a fresh connection. Returns
     // false when the name is that already.
     bool renamePlaylist(const std::string &path, const std::string &name);
+    // Moves the playlist or folder `id` (with everything under it) into
+    // the folder newParentId (0: the top level), before the node beforeId
+    // there, or last. The same parent is a reorder. One transaction sets
+    // playlist_id_parent and numbers each level touched from 0 in its new
+    // order; the playlist's rows in playlist_content (keyed by its id)
+    // stay as they are. Throws std::invalid_argument, changing nothing,
+    // for an id that is not there, a parent that is no folder, is the
+    // node or lies under it, a name the new level already has, or a
+    // beforeId not in the new level. Verified on a fresh connection.
+    // Returns false when it is there already.
+    bool movePlaylistUnder(int64_t id, int64_t newParentId, std::optional<int64_t> beforeId = std::nullopt);
     // Puts the playlist's rows in the order of filePaths, which must be
     // exactly the files it holds; sequenceNo from 1. Returns false when
     // the order is already that.

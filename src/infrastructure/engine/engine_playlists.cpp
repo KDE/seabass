@@ -1670,6 +1670,122 @@ bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
     return true;
 }
 
+bool moveEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t newParentId,
+                            std::optional<std::int64_t> beforeId)
+{
+    PlaylistWriter db(engineLibraryPath);
+    const PlaylistTree tree = readPlaylistTree(db);
+    const std::int64_t subject = playlistId;
+    const auto self = tree.rows.find(subject);
+    if (self == tree.rows.end()) {
+        throw std::invalid_argument("engine: no playlist with id " + std::to_string(subject) + " to move");
+    }
+    const std::string fromPath = spelledPathOfId(tree, subject);
+    const std::int64_t oldParent = self->second.parent;
+    std::string parentPath;
+    if (newParentId != 0) {
+        if (!tree.rows.contains(newParentId)) {
+            throw std::invalid_argument("engine: no folder with id " + std::to_string(newParentId) + " to move \""
+                                        + fromPath + "\" into");
+        }
+        parentPath = spelledPathOfId(tree, newParentId);
+        if (tree.within(newParentId, subject)) {
+            throw std::invalid_argument("engine: cannot move \"" + fromPath + "\" into itself (\"" + parentPath + "\")");
+        }
+        // Engine has no folder type: a folder is a playlist with children.
+        // A playlist with no children that holds tracks is a playlist; one
+        // that holds nothing may be a folder made empty, or new.
+        bool hasChildren = false;
+        for (const auto &[id, row] : tree.rows) {
+            hasChildren = hasChildren || row.parent == newParentId;
+        }
+        if (!hasChildren && !listEntries(db, newParentId).empty()) {
+            throw std::invalid_argument("engine: \"" + parentPath + "\" is a playlist, not a folder");
+        }
+    }
+    if (beforeId && *beforeId == subject) {
+        throw std::invalid_argument("engine: \"" + fromPath + "\" cannot go before itself");
+    }
+    const std::string title = self->second.title;
+    if (newParentId != oldParent) {
+        for (const auto &[id, row] : tree.rows) {
+            if (id != subject && row.parent == newParentId && row.title == title) {
+                throw std::invalid_argument("engine: \"" + title + "\" is already in \""
+                                            + (newParentId == 0 ? std::string("the top level") : parentPath) + "\"");
+            }
+        }
+    }
+    std::vector<std::int64_t> wanted;
+    for (const std::int64_t id : siblingsInOrder(tree, newParentId)) {
+        if (id != subject) {
+            wanted.push_back(id);
+        }
+    }
+    auto at = wanted.end();
+    if (beforeId) {
+        at = std::find(wanted.begin(), wanted.end(), *beforeId);
+        if (at == wanted.end()) {
+            throw std::invalid_argument("engine: the playlist to place \"" + fromPath
+                                        + "\" before is not in that folder");
+        }
+    }
+    wanted.insert(at, subject);
+    if (newParentId == oldParent && siblingsInOrder(tree, oldParent) == wanted) {
+        return false;
+    }
+    const std::string toPath = newParentId == 0 ? title : joinPlaylistPath({parentPath, title}, 2);
+    if (newParentId != oldParent) {
+        // The playlist and its children are respelled under the new path;
+        // none of those spellings may already belong to another playlist.
+        for (const auto &[id, spelled] : tree.spelled) {
+            if (!tree.within(id, subject)) {
+                continue;
+            }
+            const std::string respelled = toPath + spelled.substr(fromPath.size());
+            for (const std::int64_t other : tree.at(respelled)) {
+                if (!tree.within(other, subject)) {
+                    throw std::invalid_argument("engine: moving \"" + fromPath + "\" would make \"" + respelled
+                                                + "\" name two playlists");
+                }
+            }
+        }
+    }
+
+    std::vector<std::int64_t> leftBehind;
+    if (newParentId != oldParent) {
+        for (const std::int64_t id : siblingsInOrder(tree, oldParent)) {
+            if (id != subject) {
+                leftBehind.push_back(id);
+            }
+        }
+    }
+    const auto entriesBefore = listInOrder(listEntries(db, subject));
+    const std::int64_t oldNext = self->second.next;
+    const std::int64_t newNext = beforeId ? *beforeId : 0;
+    // As renameEnginePlaylistById, with a place in the chain: detach the
+    // row (its nextListId made negative, clear of the unique
+    // (parentListId, nextListId)), point its old predecessor at its old
+    // successor, point the row before the new place at it, then set its
+    // parent and successor. Engine has no UPDATE trigger for this.
+    db.run("UPDATE Playlist SET nextListId = -(1 + nextListId) WHERE id = ?;", {subject});
+    db.run("UPDATE Playlist SET nextListId = ? WHERE nextListId = ? AND parentListId = ?;", {oldNext, subject, oldParent});
+    db.run("UPDATE Playlist SET nextListId = ? WHERE nextListId = ? AND parentListId = ? AND id <> ?;",
+           {subject, newNext, newParentId, subject});
+    db.run("UPDATE Playlist SET parentListId = ?, nextListId = ?, lastEditTime = ? WHERE id = ?;",
+           {newParentId, newNext, engineEditTime(), subject});
+
+    const PlaylistTree after = readPlaylistTree(db);
+    if (siblingsInOrder(after, newParentId) != wanted
+        || (newParentId != oldParent && siblingsInOrder(after, oldParent) != leftBehind)) {
+        throw std::runtime_error("engine: \"" + fromPath + "\" does not read back in its new place after moving it");
+    }
+    if (listInOrder(listEntries(db, subject)) != entriesBefore) {
+        throw std::runtime_error("engine: the entries of \"" + fromPath + "\" changed while moving it");
+    }
+    db.commit();
+    return true;
+}
+
 namespace
 {
 
