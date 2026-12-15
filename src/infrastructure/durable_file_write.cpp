@@ -446,11 +446,14 @@ struct OpenFilesWait
 {
     const WaitForOpenFiles *policy = waitForOpenFiles;
     bool asked = false;
+    bool wentOn = false;  // told to go on at a try of this wait
 
     bool goesOn(const std::string &path)
     {
         asked = policy != nullptr;
-        return asked && policy->m_keepWaiting(path);
+        const bool on = asked && policy->m_keepWaiting(path);
+        wentOn = wentOn || on;
+        return on;
     }
     ~OpenFilesWait()
     {
@@ -576,13 +579,14 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
         if (!isOpen) {
             continue;  // let go just now, or never the reason: once more
         }
-        // Told to stop (Cancel, Seabass quits, the stick went), the wait ends
-        // here, except while putting back: that keeps its ReplaceRetryFor,
-        // since giving up leaves the stick half put back and a virus scanner
-        // has usually let go by then.
+        // Told to stop during this wait (Cancel, Seabass quits, the stick
+        // went), it ends here. One that was told so before it began keeps its
+        // ReplaceRetryFor: a cancelled save still commits what landed, and a
+        // virus scanner's short hold then must not send it all back. So does
+        // putting back: giving up leaves the stick half put back.
         const bool goesOn = longer.goesOn(pathToUtf8(files.front()));
-        const bool keepsItsTime = !longer.policy || puttingBack;
-        if (!goesOn && (!keepsItsTime || std::chrono::steady_clock::now() >= deadline)) {
+        const bool stoppedMeanwhile = longer.wentOn && !puttingBack;
+        if (!goesOn && (stoppedMeanwhile || std::chrono::steady_clock::now() >= deadline)) {
             return false;
         }
         std::this_thread::sleep_for(pause);

@@ -31,6 +31,7 @@
 #endif
 
 #include "application/prefetch_registry.hpp"
+#include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -121,6 +122,29 @@ private:
     QString m_id;
     std::string m_file;
     std::function<ChangeOutcome()> m_run;
+};
+
+// Written to a local copy of m.db, which the save puts on the stick at its end.
+class ScratchChange : public ScriptedChange
+{
+public:
+    ScratchChange(std::string file, std::string engine, std::function<ChangeOutcome()> then)
+        : ScriptedChange("test:scratch", std::move(file), std::move(then)), m_engine(std::move(engine))
+    {
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        FormatWriteSession &copy = sharedFormatWriteSession(ctx, "engine", m_engine, 1000, "open-file-wait");
+        if (!copy.usesScratch()) {
+            return ChangeOutcome::failure("precondition: m.db is not written through a copy");
+        }
+        write(pathFromUtf8(copy.writeRoot()) / "Database2" / "m.db", "after");
+        copy.noteItemApplied();
+        return ScriptedChange::apply(ctx);
+    }
+
+private:
+    std::string m_engine;
 };
 
 bool waitUntil(const std::function<bool()> &there, std::chrono::milliseconds limit = 20s)
@@ -297,6 +321,37 @@ int main(int argc, char **argv)
         if (quits) {
             PrefetchRegistry::instance().resetForTesting();
         }
+    }
+
+    // Cancelled before the file is met: what landed is still committed, and
+    // a short hold then is waited out, not taken for a failed save.
+    {
+        write(db, "before");
+        std::atomic<bool> landed{false};
+        std::atomic<bool> held{false};
+        bool secondRan = false;
+        start(std::make_unique<ScratchChange>(dbName, pathToUtf8(engine),
+                                              [&] {
+                                                  landed = true;
+                                                  while (!held) {
+                                                      std::this_thread::sleep_for(5ms);
+                                                  }
+                                                  return ChangeOutcome::success();
+                                              }),
+              std::make_unique<ScriptedChange>("test:not-run", dbName, [&] {
+                  secondRan = true;
+                  return ChangeOutcome::success();
+              }));
+        check(waitUntil([&] { return landed.load(); }), "a change has landed in the copy");
+        session->cancelWrite();
+        other.open();
+        held = true;
+        check(!waitUntil(done, 1s) && read(db) == "before", "cancelled, the commit of it is still tried");
+        other.close();
+        ended([&] { return error().empty() && read(db) == "after"; }, "let go, what landed is on the stick");
+        check(!finished.isEmpty() && finished.first().at(0).toMap().value("cancelled").toBool() && !secondRan && session->dirty(),
+              "and the save ends as cancelled, with the other change still to save");
+        write(db, "before");
     }
 
     // Going back.
