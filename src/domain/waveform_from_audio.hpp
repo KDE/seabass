@@ -18,12 +18,12 @@ namespace seabass::domain
 // The waveform measured from audio is the analysis library's
 // (lib/musicanalyze, waveform.hpp, where what it measures is written
 // down). Its names under the ones Seabass has used for them.
-using musicanalyze::AudioWaveform;
+using musicanalyze::Waveform;
 using musicanalyze::reduceWaveform;
 using musicanalyze::WaveformEntriesPerSecond;
 using musicanalyze::WaveformEntry;
 using musicanalyze::waveformEntryCount;
-using musicanalyze::waveformFromSamples;
+using musicanalyze::measureWaveform;
 using musicanalyze::WaveformLowestSampleRateHz;
 using musicanalyze::WaveformLowMidEdgeHz;
 using musicanalyze::WaveformMidHighEdgeHz;
@@ -34,7 +34,7 @@ using musicanalyze::WaveformMidHighEdgeHz;
 // one, goes into `error` (when given) and the waveform covers what was
 // read: a caller must check it, since a track cut short by a decode error
 // is not the whole track.
-inline AudioWaveform waveformFromPcm(PcmSource &source, std::string *error = nullptr)
+inline Waveform waveformFromPcm(PcmSource &source, std::string *error = nullptr)
 {
     musicanalyze::WaveformMeter meter(source.sampleRate());
     std::vector<float> chunk(16384);
@@ -45,12 +45,13 @@ inline AudioWaveform waveformFromPcm(PcmSource &source, std::string *error = nul
         }
         meter.feed(std::span<const float>(chunk.data(), got));
     }
-    AudioWaveform waveform = meter.finish();
+    Waveform waveform = meter.finish();
     if (error != nullptr) {
         if (waveform.error == musicanalyze::AnalysisError::NoSampleRate) {
             *error = source.error().empty() ? std::string("the source has no sample rate") : source.error();
         } else if (waveform.error == musicanalyze::AnalysisError::SampleRateTooLow
-                   || (waveform.error == musicanalyze::AnalysisError::NoSamples && source.sampleRate() < WaveformLowestSampleRateHz)) {
+                   || (waveform.error == musicanalyze::AnalysisError::NoSamples
+                       && !musicanalyze::isWaveformSampleRateSupported(source.sampleRate()))) {
             // The library names missing samples before a rate too low, as
             // the grid does; the person is told about the rate either way,
             // as before it had an AnalysisError.

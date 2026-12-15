@@ -170,7 +170,7 @@ rekordbox::NewAnlzInput syntheticInput()
     rekordbox::NewAnlzInput input;
     input.trackPath = TrackPath;
     input.beats = syntheticBeats();
-    input.waveform = domain::waveformFromSamples(syntheticTrack(21.0), Rate);
+    input.waveform = domain::measureWaveform(syntheticTrack(21.0), Rate);
     input.durationMs = 21000.0;
     input.sampleRateHz = Rate;
     return input;

@@ -62,7 +62,7 @@ const musicanalyze::Analysis found = analyzer.finish();
 
 Each part can be called on its own, whole or in pieces:
 `analyzeBeatGrid()` and `BeatGridAnalyzer` (grid.hpp), `analyzeKey()`
-and `KeyAnalyzer` (key.hpp), `waveformFromSamples()` and `WaveformMeter`
+and `KeyAnalyzer` (key.hpp), `measureWaveform()` and `WaveformMeter`
 (waveform.hpp). The headers say what each listens to and how it decides.
 Each result's `error` says why there is none, as one `AnalysisError`
 for every part (error.hpp); `isValid()` is the check, and

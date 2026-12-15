@@ -49,7 +49,7 @@ struct NewAnlzInput
     // beatInBar 0 continues the count of the beat before (1 for a first
     // beat).
     std::vector<domain::Beat> beats;
-    domain::AudioWaveform waveform;
+    domain::Waveform waveform;
     // Used only when `waveform` has no entries: then the scrolling
     // waveforms are this long and flat.
     double durationMs = 0.0;

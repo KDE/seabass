@@ -491,7 +491,7 @@ Line keyLine(const std::string &name, const Audio &audio)
 
 Line waveformLine(const std::string &name, const Audio &audio)
 {
-    const AudioWaveform waveform = waveformFromSamples(audio.samples, audio.rate);
+    const Waveform waveform = measureWaveform(audio.samples, audio.rate);
     double low = 0.0, mid = 0.0, high = 0.0, overall = 0.0;
     for (const WaveformEntry &entry : waveform.entries) {
         low += entry.low;
@@ -781,9 +781,10 @@ void theOneCallIsItsParts()
         profileSum += share;
     }
     check(std::abs(profileSum - 1.0) < 1e-9, "a pitch profile adds up to 1: " + number(profileSum, 12));
-    const AudioWaveform waveform = waveformFromSamples(audio.samples, audio.rate);
+    const Waveform waveform = measureWaveform(audio.samples, audio.rate);
     check(all.waveform.entries.size() == waveform.entries.size() && all.waveform.sampleCount == audio.samples.size(),
-          "the one call's waveform is waveformFromSamples()'s");
+          "the one call's waveform is measureWaveform()'s");
+    check(waveform.revision == WaveformRevision && all.waveform.revision == revisions().waveform, "a waveform says which revision made it");
     check(all.revisions == revisions() && all.revisions.grid == GridRevision && all.revisions.key == KeyRevision
               && all.revisions.waveform == WaveformRevision,
           "the one call says which revisions made its result");
@@ -817,16 +818,16 @@ void whatCannotBeAnalyzedSaysSo()
     check(!analyzeKey(some, 4000).pitchProfile, "4 kHz: no pitch profile");
     check(keyName(MusicalKey{.tonic = PitchClass::Gb, .mode = Mode::Minor}) == "F#m" && keyName(MusicalKey{.tonic = PitchClass::Bb}) == "Bb",
           "keys are named as rekordbox names them, major unless said");
-    const AudioWaveform low = waveformFromSamples(some, 4000);
+    const Waveform low = measureWaveform(some, 4000);
     check(low.entries.empty() && low.error == AnalysisError::SampleRateTooLow, "4 kHz: no waveform, and it says why");
-    const AudioWaveform justUnder = waveformFromSamples(some, WaveformLowestSampleRateHz - 1);
-    const AudioWaveform lowest = waveformFromSamples(some, WaveformLowestSampleRateHz);
+    const Waveform justUnder = measureWaveform(some, WaveformLowestSampleRateHz - 1);
+    const Waveform lowest = measureWaveform(some, WaveformLowestSampleRateHz);
     check(justUnder.entries.empty() && justUnder.error == AnalysisError::SampleRateTooLow && !lowest.entries.empty() && lowest.isValid(),
           "a waveform from the lowest rate on, and none one under it");
-    check(waveformFromSamples(some, 0).error == AnalysisError::NoSampleRate, "no sample rate: the waveform says so");
-    check(waveformFromSamples({}, 0).error == AnalysisError::NoSampleRate, "no sample rate and no samples: the waveform names the rate");
-    check(waveformFromSamples({}, 44100).error == AnalysisError::NoSamples, "no samples: the waveform says so");
-    check(waveformFromSamples(std::vector<float>(44100, 0.0f), 44100).isValid(), "silence: a waveform, and no error");
+    check(measureWaveform(some, 0).error == AnalysisError::NoSampleRate, "no sample rate: the waveform says so");
+    check(measureWaveform({}, 0).error == AnalysisError::NoSampleRate, "no sample rate and no samples: the waveform names the rate");
+    check(measureWaveform({}, 44100).error == AnalysisError::NoSamples, "no samples: the waveform says so");
+    check(measureWaveform(std::vector<float>(44100, 0.0f), 44100).isValid(), "silence: a waveform, and no error");
     // Three seconds of a kick on every beat: too short to repeat itself,
     // which is no beats and nobody's error.
     const Audio shortTrack = house(44100, 126.0, 3.0, 0.25);
@@ -874,9 +875,9 @@ void aSpentAnalyzerSaysSo()
     {
         WaveformMeter waveform(audio.rate);
         waveform.feed(samples);
-        const AudioWaveform first = waveform.finish();
+        const Waveform first = waveform.finish();
         check(first.isValid() && !first.entries.empty(), "waveform: the first finish() measures");
-        const AudioWaveform second = waveform.finish();
+        const Waveform second = waveform.finish();
         check(second.error == AnalysisError::AlreadyFinished && second.entries.empty(),
               "waveform: a second finish() says the meter is spent");
         waveform.feed(samples);
@@ -934,7 +935,7 @@ void theRangeIsMadeValid()
 void piecesGiveTheWhole()
 {
     const Audio audio = house(44100, 126.0, 12.0, 0.25);
-    const AudioWaveform whole = waveformFromSamples(audio.samples, audio.rate);
+    const Waveform whole = measureWaveform(audio.samples, audio.rate);
     WaveformMeter meter(audio.rate);
     // Pieces of uneven length, one of them empty.
     std::size_t at = 0;
@@ -944,7 +945,7 @@ void piecesGiveTheWhole()
         meter.feed({});
         at += take;
     }
-    const AudioWaveform pieces = meter.finish();
+    const Waveform pieces = meter.finish();
     bool same = pieces.entries.size() == whole.entries.size() && pieces.sampleCount == whole.sampleCount
                 && pieces.sampleRateHz == whole.sampleRateHz && !whole.entries.empty();
     for (std::size_t i = 0; same && i < whole.entries.size(); ++i) {
@@ -957,6 +958,18 @@ void piecesGiveTheWhole()
     slow.feed(audio.samples);
     check(slow.finish().entries.empty(), "a meter at 4 kHz measures nothing");
     check(reduceWaveform(whole.entries, 400).size() == 400 && reduceWaveform({}, 400).empty(), "a waveform is reduced to the columns asked for");
+    // Any run of entries reduces, not only a whole vector: the first half
+    // of the waveform alone, without a copy.
+    const std::span<const WaveformEntry> firstHalf(whole.entries.data(), whole.entries.size() / 2);
+    const std::vector<WaveformEntry> ofHalf = reduceWaveform(firstHalf, 7);
+    const std::vector<WaveformEntry> ofCopy = reduceWaveform(std::vector<WaveformEntry>(firstHalf.begin(), firstHalf.end()), 7);
+    bool sameHalf = ofHalf.size() == 7 && ofCopy.size() == 7;
+    for (std::size_t i = 0; sameHalf && i < ofHalf.size(); ++i) {
+        sameHalf = ofHalf[i].low == ofCopy[i].low && ofHalf[i].overall == ofCopy[i].overall;
+    }
+    check(sameHalf, "a part of a waveform reduces as a copy of it does");
+    check(!isWaveformSampleRateSupported(WaveformLowestSampleRateHz - 1) && isWaveformSampleRateSupported(WaveformLowestSampleRateHz),
+          "a waveform is measured from WaveformLowestSampleRateHz up, and the library says so before");
 }
 
 // `audio` handed over in pieces of uneven length, one of them empty.

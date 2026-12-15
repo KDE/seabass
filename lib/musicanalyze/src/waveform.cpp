@@ -109,7 +109,7 @@ public:
         }
     }
 
-    AudioWaveform finish()
+    Waveform finish()
     {
         if (m_inEntry > 0) {
             closeEntry();
@@ -149,7 +149,7 @@ private:
     std::uint64_t m_inEntry = 0;
     std::uint64_t m_total = 0;
     std::uint64_t m_entryEnd = 0;
-    AudioWaveform m_result;
+    Waveform m_result;
 };
 
 }  // namespace
@@ -168,7 +168,7 @@ class WaveformMeter::State
 public:
     explicit State(int sampleRateHz) : rate(sampleRateHz)
     {
-        if (sampleRateHz >= WaveformLowestSampleRateHz) {
+        if (isWaveformSampleRateSupported(sampleRateHz)) {
             meter.emplace(sampleRateHz);
         }
     }
@@ -194,9 +194,9 @@ void WaveformMeter::feed(std::span<const float> samples)
     }
 }
 
-AudioWaveform WaveformMeter::finish()
+Waveform WaveformMeter::finish()
 {
-    AudioWaveform waveform;
+    Waveform waveform;
     if (!m_state) {
         waveform.error = AnalysisError::AlreadyFinished;
     } else if (m_state->rate <= 0) {
@@ -212,14 +212,19 @@ AudioWaveform WaveformMeter::finish()
     return waveform;
 }
 
-AudioWaveform waveformFromSamples(std::span<const float> samples, int sampleRateHz)
+bool isWaveformSampleRateSupported(int sampleRateHz)
+{
+    return sampleRateHz >= WaveformLowestSampleRateHz;
+}
+
+Waveform measureWaveform(std::span<const float> samples, int sampleRateHz)
 {
     WaveformMeter meter(sampleRateHz);
     meter.feed(samples);
     return meter.finish();
 }
 
-std::vector<WaveformEntry> reduceWaveform(const std::vector<WaveformEntry> &entries, std::size_t columns)
+std::vector<WaveformEntry> reduceWaveform(std::span<const WaveformEntry> entries, std::size_t columns)
 {
     std::vector<WaveformEntry> out;
     if (entries.empty() || columns == 0) {

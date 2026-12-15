@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 /// \file
-/// \brief The three-band waveform of a track: AudioWaveform, waveformFromSamples(), WaveformMeter, reduceWaveform().
+/// \brief The three-band waveform of a track: Waveform, measureWaveform(), WaveformMeter, reduceWaveform().
 
 #pragma once
 
@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "musicanalyze/error.hpp"
+#include "musicanalyze/version.hpp"
 
 namespace musicanalyze
 {
@@ -51,6 +52,13 @@ constexpr double WaveformMidHighEdgeHz = 2000.0;
 /// error AnalysisError::SampleRateTooLow.
 constexpr int WaveformLowestSampleRateHz = 8000;
 
+/// \brief Whether a waveform is measured from audio at this rate.
+/// \param sampleRateHz The rate to ask about, in Hz.
+/// \return True from WaveformLowestSampleRateHz up; a caller can ask before
+/// it decodes a whole file for AnalysisError::SampleRateTooLow.
+/// \since 0.9
+bool isWaveformSampleRateSupported(int sampleRateHz);
+
 /// One entry: each level 0 to 1.
 struct WaveformEntry
 {
@@ -67,7 +75,8 @@ struct WaveformEntry
 };
 
 /// A waveform as measured: its entries, and the audio they came from.
-struct AudioWaveform
+/// \since 0.9 (named AudioWaveform before)
+struct Waveform
 {
     /// Entry i covers the samples from i * rate / 150 (rounded down) to
     /// the next entry's first, so the last one may be short.
@@ -82,6 +91,9 @@ struct AudioWaveform
     /// WaveformMeter. Silence is no error: its entries are all 0.
     /// \since 0.8
     AnalysisError error = AnalysisError::None;
+    /// The WaveformRevision that made the result.
+    /// \since 0.9
+    int revision = WaveformRevision;
 
     /// \brief Whether the waveform was measured.
     /// \return True where `error` is AnalysisError::None.
@@ -107,13 +119,13 @@ std::size_t waveformEntryCount(std::uint64_t sampleCount, int sampleRateHz);
 /// which. A sample that is no number (a decoder's slip) counts as
 /// silence: left in, the filters would carry it through the rest of the
 /// track.
-/// \since 0.1
-AudioWaveform waveformFromSamples(std::span<const float> samples, int sampleRateHz);
+/// \since 0.1 (named waveformFromSamples() until 0.9)
+Waveform measureWaveform(std::span<const float> samples, int sampleRateHz);
 
 /// \brief The waveform of audio that comes in pieces.
 ///
 /// feed() the pieces in order, of any length, then finish(). The waveform is
-/// the one waveformFromSamples() makes of the pieces joined, and what is
+/// the one measureWaveform() makes of the pieces joined, and what is
 /// held meanwhile is the waveform so far and no audio. A rate under
 /// WaveformLowestSampleRateHz: nothing is measured and finish() gives an
 /// empty waveform with the error AnalysisError::SampleRateTooLow. A second
@@ -148,7 +160,7 @@ public:
     /// no sample rate, it was under WaveformLowestSampleRateHz, nothing was
     /// fed, or the meter was spent already.
     /// \since 0.1
-    AudioWaveform finish();
+    Waveform finish();
 
 private:
     class State;
@@ -156,7 +168,8 @@ private:
 };
 
 /// \brief The waveform squeezed (or stretched) into `columns` columns.
-/// \param entries The entries of a measured waveform.
+/// \param entries The entries of a measured waveform, or any run of them
+/// (a vector, an array, a part of either).
 /// \param columns How many columns to make; 0 gives an empty result.
 /// \return One entry a column, each the mean of the entries it covers, for
 /// the fixed-size previews (rekordbox writes 400, 100 and 1200 columns
@@ -168,6 +181,6 @@ private:
 /// mean of its own PWV7 over the same span (correlation 0.96, 0.81, 0.74
 /// for low, mid and high over 200 tracks) more closely than the peak
 /// (0.88, 0.49, 0.48).
-std::vector<WaveformEntry> reduceWaveform(const std::vector<WaveformEntry> &entries, std::size_t columns);
+std::vector<WaveformEntry> reduceWaveform(std::span<const WaveformEntry> entries, std::size_t columns);
 
 }  // namespace musicanalyze

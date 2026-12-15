@@ -37,7 +37,7 @@ struct Analysis
     /// 150 entries a second. Empty where the sample rate is too low to
     /// measure one (WaveformLowestSampleRateHz), and its `error` says so;
     /// the grid does not depend on it.
-    AudioWaveform waveform;
+    Waveform waveform;
     /// What made each part (version.hpp): to be kept beside the result
     /// by whoever stores it. The same numbers as each part's own
     /// `revision`, gathered for convenience.

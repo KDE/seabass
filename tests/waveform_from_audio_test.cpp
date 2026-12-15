@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// waveformFromSamples() and friends: a waveform measured from audio, 150
+// measureWaveform() and friends: a waveform measured from audio, 150
 // entries a second, three bands and an overall level. Every signal here
 // is generated; nothing is read from disk.
 
@@ -89,7 +89,7 @@ struct Means
     double low = 0, mid = 0, high = 0, overall = 0;
 };
 
-Means steadyMeans(const domain::AudioWaveform &w, std::size_t from = 30)
+Means steadyMeans(const domain::Waveform &w, std::size_t from = 30)
 {
     Means m;
     std::size_t n = 0;
@@ -124,13 +124,13 @@ int main()
         assert(domain::waveformEntryCount(1000, 0) == 0);
 
         // The measurement makes exactly that many, the last one short.
-        const auto w = domain::waveformFromSamples(sine(440, 0.5, 1.0 + 100.0 / Rate), Rate);
+        const auto w = domain::measureWaveform(sine(440, 0.5, 1.0 + 100.0 / Rate), Rate);
         assert(w.entries.size() == domain::waveformEntryCount(Rate + 100, Rate));
         assert(w.entries.size() == 151);
         assert(w.sampleCount == static_cast<std::uint64_t>(Rate + 100));
         assert(w.sampleRateHz == Rate);
-        assert(domain::waveformFromSamples(sine(440, 0.5, 1.0), 0).entries.empty());
-        assert(domain::waveformFromSamples({}, Rate).entries.empty());
+        assert(domain::measureWaveform(sine(440, 0.5, 1.0), 0).entries.empty());
+        assert(domain::measureWaveform({}, Rate).entries.empty());
         std::cout << "case 1 (entry count: every started 1/150 s, 151 for a second and 100 samples) OK\n";
     }
 
@@ -145,7 +145,7 @@ int main()
             int band;  // 0 low, 1 mid, 2 high
         };
         for (const Tone tone : {Tone{50, 0}, Tone{80, 0}, Tone{500, 1}, Tone{700, 1}, Tone{6000, 2}, Tone{10000, 2}}) {
-            const auto w = domain::waveformFromSamples(sine(tone.hz, 1.0, 2.0), Rate);
+            const auto w = domain::measureWaveform(sine(tone.hz, 1.0, 2.0), Rate);
             const Means m = steadyMeans(w);
             const double bands[3] = {m.low, m.mid, m.high};
             assert(bands[tone.band] > 0.9 && bands[tone.band] <= 1.0);
@@ -161,7 +161,7 @@ int main()
             }
         }
         // Half the amplitude, half the level: linear, not decibels.
-        const Means half = steadyMeans(domain::waveformFromSamples(sine(700, 0.5, 2.0), Rate));
+        const Means half = steadyMeans(domain::measureWaveform(sine(700, 0.5, 2.0), Rate));
         assert(std::fabs(half.mid - 0.5) < 0.05);
         assert(std::fabs(half.overall - 0.5) < 0.01);
         std::cout << "case 2 (one tone a band: its band near 1, the others below 0.25, linear in amplitude) OK\n";
@@ -174,7 +174,7 @@ int main()
     // one the frequency is in.
     {
         constexpr double From = 30.0, To = 15000.0, Seconds = 12.0;
-        const auto w = domain::waveformFromSamples(sweep(From, To, Seconds, 0.8), Rate);
+        const auto w = domain::measureWaveform(sweep(From, To, Seconds, 0.8), Rate);
         std::size_t checked = 0;
         std::size_t perBand[3] = {0, 0, 0};
         for (std::size_t i = 10; i < w.entries.size(); ++i) {
@@ -213,19 +213,19 @@ int main()
         for (std::size_t i = 0; i < square.size(); ++i) {
             square[i] = (i / 100) % 2 == 0 ? 0.8f : -0.8f;
         }
-        const auto w = domain::waveformFromSamples(square, Rate);
+        const auto w = domain::measureWaveform(square, Rate);
         for (const auto &e : w.entries) {
             assert(std::fabs(e.overall - 0.8f) < 1e-6f);
         }
         // Silence is zero everywhere.
-        const auto quiet = domain::waveformFromSamples(std::vector<float>(Rate, 0.0f), Rate);
+        const auto quiet = domain::measureWaveform(std::vector<float>(Rate, 0.0f), Rate);
         for (const auto &e : quiet.entries) {
             assert(e.low == 0.0f && e.mid == 0.0f && e.high == 0.0f && e.overall == 0.0f);
         }
         // A click shows in its own entry only.
         std::vector<float> click(Rate, 0.0f);
         click[294 * 40 + 7] = 0.9f;
-        const auto c = domain::waveformFromSamples(click, Rate);
+        const auto c = domain::measureWaveform(click, Rate);
         for (std::size_t i = 0; i < c.entries.size(); ++i) {
             assert((i == 40) == (c.entries[i].overall > 0.0f));
         }
@@ -235,7 +235,7 @@ int main()
     // ---- read from a source in pieces: the same as one span -----------------
     {
         const auto samples = sweep(40, 12000, 3.0, 0.7);
-        const auto whole = domain::waveformFromSamples(samples, Rate);
+        const auto whole = domain::measureWaveform(samples, Rate);
         TrickleSource source(samples);
         std::string error = "not cleared";
         const auto pieces = domain::waveformFromPcm(source, &error);
@@ -284,7 +284,7 @@ int main()
         }
         // Every entry is in exactly one column: the means of 1200 columns
         // of a long waveform average back to the waveform's own mean.
-        const auto w = domain::waveformFromSamples(sweep(40, 12000, 30.0, 0.7), Rate);
+        const auto w = domain::measureWaveform(sweep(40, 12000, 30.0, 0.7), Rate);
         const auto wide = domain::reduceWaveform(w.entries, 1200);
         assert(wide.size() == 1200);
         double all = 0, cols = 0;
@@ -312,7 +312,7 @@ int main()
             const double tones[3] = {60.0, 700.0, highHz};
             for (int band = 0; band < 3; ++band) {
                 const auto samples = sine(tones[band], 1.0, 2.0, rate);
-                const auto w = domain::waveformFromSamples(samples, rate);
+                const auto w = domain::measureWaveform(samples, rate);
                 assert(w.entries.size() == domain::waveformEntryCount(samples.size(), rate));
                 const Means m = steadyMeans(w);
                 const double bands[3] = {m.low, m.mid, m.high};
@@ -323,7 +323,7 @@ int main()
             }
         }
         for (const int rate : {100, 3000, 4000, 7999}) {
-            const auto tooLow = domain::waveformFromSamples(sine(60, 1.0, 1.0, rate), rate);
+            const auto tooLow = domain::measureWaveform(sine(60, 1.0, 1.0, rate), rate);
             assert(tooLow.entries.empty() && tooLow.error == musicanalyze::AnalysisError::SampleRateTooLow);
         }
         domain::InMemoryPcmSource slow(sine(60, 1.0, 1.0, 4000), 4000);
@@ -352,7 +352,7 @@ int main()
         samples[1000] = std::numeric_limits<float>::quiet_NaN();
         samples[2000] = std::numeric_limits<float>::infinity();
         samples[3000] = -std::numeric_limits<float>::infinity();
-        const auto w = domain::waveformFromSamples(samples, Rate);
+        const auto w = domain::measureWaveform(samples, Rate);
         for (const auto &e : w.entries) {
             assert(std::isfinite(e.low) && std::isfinite(e.mid) && std::isfinite(e.high) && std::isfinite(e.overall));
         }

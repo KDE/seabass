@@ -2162,7 +2162,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
 QVariantMap ReanalyseTrackChange::reviewStrip(const application::CueGridMove &move) const
 {
     const auto &review = m_cueReview;
-    const domain::AudioWaveform &waveform = m_analysis->waveform;
+    const domain::Waveform &waveform = m_analysis->waveform;
     const auto &old = review.oldBeats;
     const double spacing = old.size() > move.beat + 1 ? old[move.beat + 1] - old[move.beat]
                            : old.size() >= 2          ? old[1] - old[0]

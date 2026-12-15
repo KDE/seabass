@@ -152,13 +152,13 @@ using CoverReader = std::function<std::optional<CoverPictures>(const std::string
 
 // What Seabass's own analysis made of an audio file: the grid is
 // domain::SeabassGridAnalyser's, the waveform
-// domain::waveformFromSamples'.
+// domain::measureWaveform'.
 struct ImportAnalysis
 {
     // Every beat, on the decoder's timeline, which is Engine's
     // (infrastructure/audio/playback_timeline.hpp). Empty: no grid.
     std::vector<domain::Beat> beats;
-    domain::AudioWaveform waveform;
+    domain::Waveform waveform;
     // The tempo of the grid, the median of its beat spacings; 0 without
     // one. Not rounded.
     double bpm = 0.0;
