@@ -101,7 +101,11 @@ bool mayHoldCues(const fs::path &dat)
 {
     std::error_code ec;
     const fs::path ext = fs::path(dat).replace_extension("EXT");
-    if (fs::status(ext, ec).type() != fs::file_type::not_found && (fs::file_size(ext, ec) != 0 || ec)) {
+    // Anything but an empty file may: the type asked first, since MSVC's
+    // file_size() gives a folder a size of 0 where libstdc++ fails.
+    const fs::file_type extType = fs::status(ext, ec).type();
+    if (extType != fs::file_type::not_found
+        && (extType != fs::file_type::regular || fs::file_size(ext, ec) != 0 || ec)) {
         return true;
     }
     if (fs::status(dat, ec).type() == fs::file_type::not_found) {
