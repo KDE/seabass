@@ -217,11 +217,25 @@ Item {
             return internal.hostsSession(top);
         }
 
-        function hostsSession(item) {
+        // A host of this session anywhere in the page, not only among its
+        // own children: a Page moves its children into its contentItem, and
+        // a host may sit in a layout. A few levels deep is enough, and it
+        // keeps a page full of list rows from being walked through.
+        function hostsSession(item, depth) {
+            const level = depth === undefined ? 0 : depth;
+            if (level > 6) {
+                return false;
+            }
             const children = item.children ? item.children : [];
             for (let i = 0; i < children.length; ++i) {
                 const child = children[i];
-                if (child !== host && child.quietCleanSaves !== undefined && child.session === host.session) {
+                if (child === host) {
+                    continue;
+                }
+                if (child.quietCleanSaves !== undefined && child.session === host.session) {
+                    return true;
+                }
+                if (internal.hostsSession(child, level + 1)) {
                     return true;
                 }
             }

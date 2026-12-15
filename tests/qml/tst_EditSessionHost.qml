@@ -70,7 +70,9 @@ TestCase {
     // A page with its host, as the pages pushed onto Main's StackView.
     Component {
         id: pageComponent
-        Item {
+        // A Page, as the real pages are: a Page moves its children into
+        // its contentItem, so the host is not a direct child of the page.
+        Page {
             id: page
             property var registry: null
             property alias host: pageHost
@@ -86,7 +88,7 @@ TestCase {
     }
     Component {
         id: plainPageComponent
-        Item {}
+        Page {}
     }
     Component {
         id: stackComponent
