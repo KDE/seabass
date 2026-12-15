@@ -47,6 +47,8 @@
 // 13. One that throws with its claims taken and the reads still held off
 //     lets the claims go before the reads, so no prefetch run again then
 //     finds one.
+// 14. A save and a refresh of the same stick do not wait for each other
+//     where reads hold up writes (Windows, #271).
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -72,6 +74,7 @@
 #include <sqlite3.h>
 
 #include "application/prefetch_registry.hpp"
+#include "application/ports/cancellation_token.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/track_field_edit_change.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -1045,6 +1048,67 @@ int main(int argc, char **argv)
         cache.tracksFor("rekordbox", nowhere);
         assert(scans == 3 && "and the next read is a whole one");
         std::cout << "case 4 (refreshPlaylists falls back to a whole re-read) OK\n";
+    }
+
+    // 14. A save that starts while a refresh is about to open the database
+    //     (#271): the refresh's read does not wait for the save, which
+    //     waits for the refresh. Switched on here as on Windows.
+    {
+        using application::PrefetchRegistry;
+        const bool byDefault = PrefetchRegistry::readsHoldUpWrites();
+        PrefetchRegistry::setReadsHoldUpWritesForTesting(true);
+        const std::string stick = pathToUtf8(scratch / "held stick");
+        const std::string catalog = stick + "/PIONEER";
+        LibraryCatalogCache cache(
+            [&](const std::string &, const std::string &, application::ProgressReporter &,
+                application::CancellationToken) { return std::vector<domain::Track>{domain::Track{}}; },
+            [](const std::string &, const std::string &) { return std::chrono::system_clock::time_point{}; });
+        std::atomic<bool> reading{false};
+        std::atomic<bool> saving{false};
+        std::atomic<bool> hung{false};
+        application::CancellationToken patience;
+        cache.setMembershipsFnForTesting([&](const std::string &, const std::string &path) {
+            reading = true;
+            while (!saving) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            // In its wait by now.
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            // As the app's stickReadHold() does it.
+            try {
+                PrefetchRegistry::instance().beginRead(path, application::CancellationToken(), patience, true);
+            } catch (const application::OperationCancelled &) {
+                hung = true;
+                throw;
+            }
+            return LibraryCatalogCache::Memberships{};
+        });
+        cache.tracksFor("rekordbox", catalog);
+        assert(cache.refreshPlaylists("rekordbox", catalog, cache.heldStamp("rekordbox", catalog)));
+        std::atomic<bool> over{false};
+        std::thread watchdog([&] {
+            for (int i = 0; i < 100 && !over; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            if (!over) {
+                patience.cancel();
+                PrefetchRegistry::instance().wakeWriters();
+            }
+        });
+        while (!reading) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        saving = true;
+        {
+            const auto write = PrefetchRegistry::instance().beginWrite(stick);
+            assert(write.clear());
+        }
+        over = true;
+        watchdog.join();
+        cache.waitUntilRefreshesIdle();
+        assert(!hung && "the refresh and the save waited for each other");
+        PrefetchRegistry::setReadsHoldUpWritesForTesting(byDefault);
+        std::cout << "case 14 (a refresh does not wait for the save that waits for it) OK\n";
     }
 
     fs::remove_all(scratch);

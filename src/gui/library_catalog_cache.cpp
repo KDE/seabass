@@ -1363,6 +1363,9 @@ void LibraryCatalogCache::runRefresh(std::string format, std::string path, std::
         application::CancellationToken cancel;
         application::PrefetchRegistry::Ticket ticket = application::PrefetchRegistry::instance().begin(
             path, cancel, this, "playlists\n" + key, [] {});
+        // The memberships read takes a hold of its own (stickReadHold()):
+        // without this it would wait for a save that waits for this ticket.
+        ticket.workingHere();
         if (!ticket.admitted()) {
             failure = "a save of the stick began first";
         } else {
