@@ -914,7 +914,7 @@ int synthMode(int argc, char **argv)
                 analysers.push_back(std::make_unique<OracleAnalyser>(track.beats, shiftMs));
             } else if (analyserName == "seabass-key") {
                 // The preset says its key ("A minor"); spelled as the detector spells keys.
-                const domain::KeyAnalysis key = domain::keyFromSamples(track.samples, track.sampleRate);
+                const domain::KeyAnalysis key = domain::analyzeKey(track.samples, track.sampleRate);
                 const std::string preset = spec.keyName.substr(0, spec.keyName.find(' ')) + (spec.minor ? "m" : "");
                 const std::string found = key.key ? domain::keyName(*key.key) : std::string("none");
                 if (!key.isValid()) {
@@ -1237,7 +1237,7 @@ std::vector<AudioResult> analyseJob(const AudioJob &job, const std::vector<std::
         domain::InMemoryPcmSource source(samples, rate);
         const auto analyseStart = std::chrono::steady_clock::now();
         if (name == "seabass-key") {
-            const domain::KeyAnalysis key = domain::keyFromSamples(samples, rate);
+            const domain::KeyAnalysis key = domain::analyzeKey(samples, rate);
             result.analyseMs = msSince(analyseStart);
             result.error = musicanalyze::errorString(key.error);
             result.keyFound = key.key ? domain::keyName(*key.key) : std::string();

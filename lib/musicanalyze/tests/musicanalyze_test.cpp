@@ -485,7 +485,7 @@ Line gridLine(const std::string &name, const Audio &audio, const GridOptions &op
 
 Line keyLine(const std::string &name, const Audio &audio)
 {
-    const KeyAnalysis key = keyFromSamples(audio.samples, audio.rate);
+    const KeyAnalysis key = analyzeKey(audio.samples, audio.rate);
     return Line{"key", name, {{"key", key.key ? keyName(*key.key) : std::string("none")}, {"margin", number(key.margin, 5)}}};
 }
 
@@ -772,8 +772,15 @@ void theOneCallIsItsParts()
     check(grid.shape == GridShape::StraightOnly, "a steady kick's grid is said to be straight");
     check(grid.revision == GridRevision && all.grid.revision == revisions().grid, "a grid says which revision made it");
     check(std::abs(all.grid.usualBpm - 126.0) < 0.05, "the one call's tempo is the track's, 126: " + number(all.grid.usualBpm, 3));
-    const KeyAnalysis key = keyFromSamples(audio.samples, audio.rate);
-    check(all.key.key == key.key && all.key.margin == key.margin, "the one call's key is keyFromSamples()'s");
+    const KeyAnalysis key = analyzeKey(audio.samples, audio.rate);
+    check(all.key.key == key.key && all.key.margin == key.margin, "the one call's key is analyzeKey()'s");
+    check(key.revision == KeyRevision && all.key.revision == revisions().key, "a key says which revision made it");
+    check(key.pitchProfile && all.key.pitchProfile == key.pitchProfile, "a key read has its pitch profile, the one call's too");
+    double profileSum = 0.0;
+    for (const double share : key.pitchProfile.value_or(PitchProfile{})) {
+        profileSum += share;
+    }
+    check(std::abs(profileSum - 1.0) < 1e-9, "a pitch profile adds up to 1: " + number(profileSum, 12));
     const AudioWaveform waveform = waveformFromSamples(audio.samples, audio.rate);
     check(all.waveform.entries.size() == waveform.entries.size() && all.waveform.sampleCount == audio.samples.size(),
           "the one call's waveform is waveformFromSamples()'s");
@@ -796,13 +803,20 @@ void whatCannotBeAnalyzedSaysSo()
     check(analyzeBeatGrid(some, GridLowestSampleRateHz - 1).error == AnalysisError::SampleRateTooLow,
           "one under the lowest rate: the grid says so");
     check(analyzeBeatGrid(std::vector<float>(8000 * 20, 0.0f), GridLowestSampleRateHz).isValid(), "8 kHz: a grid is looked for");
-    check(keyFromSamples({}, 44100).error == AnalysisError::NoSamples, "no samples: the key says so, and does not blame the sample rate");
-    check(keyFromSamples(some, 0).error == AnalysisError::NoSampleRate, "no sample rate: the key says so");
-    check(keyFromSamples({}, 0).error == AnalysisError::NoSampleRate, "no sample rate and no samples: the key names the rate");
-    check(keyFromSamples(some, 4000).error == AnalysisError::SampleRateTooLow, "4 kHz: the key says so");
-    check(keyFromSamples(some, KeyLowestSampleRateHz - 1).error == AnalysisError::SampleRateTooLow,
+    check(analyzeKey({}, 44100).error == AnalysisError::NoSamples, "no samples: the key says so, and does not blame the sample rate");
+    check(analyzeKey(some, 0).error == AnalysisError::NoSampleRate, "no sample rate: the key says so");
+    check(analyzeKey({}, 0).error == AnalysisError::NoSampleRate, "no sample rate and no samples: the key names the rate");
+    check(analyzeKey(some, 4000).error == AnalysisError::SampleRateTooLow, "4 kHz: the key says so");
+    check(analyzeKey(some, KeyLowestSampleRateHz - 1).error == AnalysisError::SampleRateTooLow,
           "one under the lowest rate: the key says so");
-    check(keyFromSamples(some, KeyLowestSampleRateHz).isValid(), "8 kHz: a key is looked for");
+    check(analyzeKey(some, KeyLowestSampleRateHz).isValid(), "8 kHz: a key is looked for");
+    check(!isKeySampleRateSupported(KeyLowestSampleRateHz - 1) && isKeySampleRateSupported(KeyLowestSampleRateHz),
+          "a key is read from KeyLowestSampleRateHz up, and the library says so before");
+    check(!isBeatGridSampleRateSupported(GridLowestSampleRateHz - 1) && isBeatGridSampleRateSupported(GridLowestSampleRateHz),
+          "a grid is looked for from GridLowestSampleRateHz up, and the library says so before");
+    check(!analyzeKey(some, 4000).pitchProfile, "4 kHz: no pitch profile");
+    check(keyName(MusicalKey{.tonic = PitchClass::Gb, .mode = Mode::Minor}) == "F#m" && keyName(MusicalKey{.tonic = PitchClass::Bb}) == "Bb",
+          "keys are named as rekordbox names them, major unless said");
     const AudioWaveform low = waveformFromSamples(some, 4000);
     check(low.entries.empty() && low.error == AnalysisError::SampleRateTooLow, "4 kHz: no waveform, and it says why");
     const AudioWaveform justUnder = waveformFromSamples(some, WaveformLowestSampleRateHz - 1);
@@ -984,7 +998,7 @@ void audioInPiecesIsTheAudioWhole()
         check(!grid.finish().isValid(), "a grid analyzer that has given its grid is spent" + at);
     }
     const Audio tune = chords(44100, {{57, 60, 64}, {50, 53, 57}, {52, 56, 59}, {57, 60, 64}}, 30.0);
-    const KeyAnalysis wholeKey = keyFromSamples(tune.samples, tune.rate);
+    const KeyAnalysis wholeKey = analyzeKey(tune.samples, tune.rate);
     KeyAnalyzer key(tune.rate);
     inPieces(tune, key);
     const KeyAnalysis piecesKey = key.finish();
@@ -1575,16 +1589,16 @@ void theKeyHearsTheChordAndNotTheClicks()
     for (std::size_t i = 0; i < both.samples.size(); ++i) {
         both.samples[i] += clicks.samples[i];
     }
-    const auto onTheChord = [](const std::array<double, 60> &picture) {
+    const auto onTheChord = [](const PitchProfile &picture) {
         double share = 0.0;
         for (std::size_t i = 0; i < picture.size(); ++i) {
             share += i % 12 == 0 || i % 12 == 4 || i % 12 == 7 ? picture[i] : 0.0;
         }
         return share;
     };
-    const auto alone = pitchPicture(chord.samples, rate);
-    const auto clicked = pitchPicture(both.samples, rate);
-    const auto onlyClicks = pitchPicture(clicks.samples, rate);
+    const auto alone = analyzeKey(chord.samples, rate).pitchProfile;
+    const auto clicked = analyzeKey(both.samples, rate).pitchProfile;
+    const auto onlyClicks = analyzeKey(clicks.samples, rate).pitchProfile;
     check(alone && clicked, "a held chord has a picture, with clicks and without");
     if (!alone || !clicked) {
         return;
@@ -1597,8 +1611,9 @@ void theKeyHearsTheChordAndNotTheClicks()
     check(onTheChord(*clicked) > 0.85, "under the clicks the picture is still on the chord's notes: " + number(onTheChord(*clicked), 3));
     check(apart < 0.15, "the clicks hardly change the chord's picture: " + number(apart, 3) + " apart of 2");
     check(!onlyClicks || onTheChord(*onlyClicks) < 0.05, "clicks alone are not on the chord's notes: " + number(onlyClicks ? onTheChord(*onlyClicks) : 0.0, 3));
-    const KeyAnalysis key = keyFromSamples(both.samples, rate);
-    check(key.key == MusicalKey{0, false}, "under the clicks the key is the chord's, C");
+    const KeyAnalysis key = analyzeKey(both.samples, rate);
+    check(key.key == MusicalKey{.tonic = PitchClass::C, .mode = Mode::Major}, "under the clicks the key is the chord's, C");
+    check(key.pitchProfile && *key.pitchProfile == *clicked, "the key's pitch profile is the one it was read from");
 }
 
 // The key does not hang on how loud the track is played: the same
@@ -1607,14 +1622,14 @@ void theKeyHearsTheChordAndNotTheClicks()
 void theKeyIsTheSameLoudOrQuiet()
 {
     const Audio loud = chords(44100, {{57, 60, 64}, {53, 57, 60}, {48, 52, 55}, {55, 59, 62}}, 30.0);
-    const KeyAnalysis atFull = keyFromSamples(loud.samples, loud.rate);
+    const KeyAnalysis atFull = analyzeKey(loud.samples, loud.rate);
     check(atFull.key && atFull.margin > 0.0, "the chords at full level have a key");
     for (const double gain : {1e-3, 1e-5}) {
         Audio quiet = loud;
         for (float &sample : quiet.samples) {
             sample = static_cast<float>(sample * gain);
         }
-        const KeyAnalysis key = keyFromSamples(quiet.samples, quiet.rate);
+        const KeyAnalysis key = analyzeKey(quiet.samples, quiet.rate);
         const double apart = std::abs(key.margin - atFull.margin) / atFull.margin;
         check(key.key == atFull.key && apart < 1e-6,
               "the chords at " + number(gain, 5) + " of the level have the key and margin of full level: margin " + number(key.margin, 6)
@@ -1630,8 +1645,8 @@ void theKeyIsTheSameLoudOrQuiet()
     for (std::size_t i = loud.samples.size(); i < thenHiss.samples.size(); ++i) {
         thenHiss.samples[i] = static_cast<float>(1e-9 * noise.next());
     }
-    const KeyAnalysis silent = keyFromSamples(thenSilence.samples, thenSilence.rate);
-    const KeyAnalysis hissing = keyFromSamples(thenHiss.samples, thenHiss.rate);
+    const KeyAnalysis silent = analyzeKey(thenSilence.samples, thenSilence.rate);
+    const KeyAnalysis hissing = analyzeKey(thenHiss.samples, thenHiss.rate);
     check(silent.key && hissing.key == silent.key && std::abs(hissing.margin - silent.margin) < 1e-6 * silent.margin,
           "a long hiss a billionth of the chords' level changes neither key nor margin: margin " + number(hissing.margin, 6)
               + " against " + number(silent.margin, 6));
@@ -1647,8 +1662,8 @@ void theKeyIsTheSameLoudOrQuiet()
     for (std::size_t i = 0; i < intro.samples.size(); ++i) {
         afterIntro.samples[i] = static_cast<float>(1e-5 * intro.samples[i]);
     }
-    const KeyAnalysis plain = keyFromSamples(afterSilence.samples, afterSilence.rate);
-    const KeyAnalysis introduced = keyFromSamples(afterIntro.samples, afterIntro.rate);
+    const KeyAnalysis plain = analyzeKey(afterSilence.samples, afterSilence.rate);
+    const KeyAnalysis introduced = analyzeKey(afterIntro.samples, afterIntro.rate);
     check(plain.key && std::abs(introduced.margin - plain.margin) > 1e-2 * plain.margin,
           "a quiet intro in another key, a hundred thousandth of the chords' level, is heard: margin " + number(introduced.margin, 6)
               + " against " + number(plain.margin, 6) + " after silence");

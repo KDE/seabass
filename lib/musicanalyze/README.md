@@ -26,7 +26,7 @@ Known limits:
   fact; a tempo range steers it, and in doubt the double is taken.
 - The key is right on about two tracks in three: on keys set by people
   for two public sets of electronic music, 65 percent exact (see the
-  details of `keyFromSamples()` in `key.hpp`).
+  details of `analyzeKey()` in `key.hpp`).
 - A result comes when the track has ended: this is analysis of a file,
   not beat tracking while music plays.
 
@@ -61,7 +61,7 @@ const musicanalyze::Analysis found = analyzer.finish();
 ```
 
 Each part can be called on its own, whole or in pieces:
-`analyzeBeatGrid()` and `BeatGridAnalyzer` (grid.hpp), `keyFromSamples()`
+`analyzeBeatGrid()` and `BeatGridAnalyzer` (grid.hpp), `analyzeKey()`
 and `KeyAnalyzer` (key.hpp), `waveformFromSamples()` and `WaveformMeter`
 (waveform.hpp). The headers say what each listens to and how it decides.
 Each result's `error` says why there is none, as one `AnalysisError`

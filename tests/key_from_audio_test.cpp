@@ -31,6 +31,13 @@ namespace
 
 int failures = 0;
 
+// A key from a tonic counted in semitones from C (any whole number, so a
+// test can count past B) and whether it is minor.
+MusicalKey keyOf(int tonic, bool minor)
+{
+    return {.tonic = static_cast<musicanalyze::PitchClass>(tonic), .mode = minor ? musicanalyze::Mode::Minor : musicanalyze::Mode::Major};
+}
+
 void check(bool ok, const std::string &what)
 {
     if (!ok) {
@@ -91,7 +98,7 @@ std::vector<float> progression(int tonic, bool minor, int rate, double cents = 0
 
 std::string found(const std::vector<float> &audio, int rate)
 {
-    const KeyAnalysis analysis = keyFromSamples(audio, rate);
+    const KeyAnalysis analysis = analyzeKey(audio, rate);
     return analysis.key ? keyName(*analysis.key) : std::string("none");
 }
 
@@ -99,11 +106,11 @@ void namesAsRekordboxSpellsThem()
 {
     const std::array<const char *, 12> major{"C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
     for (int tonic = 0; tonic < 12; ++tonic) {
-        check(keyName(MusicalKey{tonic, false}) == major[static_cast<std::size_t>(tonic)], "the name of a major key");
-        check(keyName(MusicalKey{tonic, true}) == std::string(major[static_cast<std::size_t>(tonic)]) + "m",
+        check(keyName(keyOf(tonic, false)) == major[static_cast<std::size_t>(tonic)], "the name of a major key");
+        check(keyName(keyOf(tonic, true)) == std::string(major[static_cast<std::size_t>(tonic)]) + "m",
               "the name of a minor key");
     }
-    check(keyName(MusicalKey{13, true}) == "Dbm" && keyName(MusicalKey{-1, false}) == "B", "a tonic outside 0 to 11 wraps");
+    check(keyName(keyOf(13, true)) == "Dbm" && keyName(keyOf(-1, false)) == "B", "a tonic outside 0 to 11 wraps");
 }
 
 // One held A: the picture has it in A's place in the octave it sounds in,
@@ -115,7 +122,7 @@ void thePictureOfOneNote()
     for (std::size_t i = 0; i < tone.size(); ++i) {
         tone[i] = static_cast<float>(0.5 * std::sin(2.0 * std::numbers::pi * 220.0 * static_cast<double>(i) / rate));
     }
-    const auto picture = pitchPicture(tone, rate);
+    const auto picture = analyzeKey(tone, rate).pitchProfile;
     check(picture.has_value(), "one note: a picture");
     if (picture) {
         // A3 (220 Hz) is the second octave from C2, note 9.
@@ -145,7 +152,7 @@ void tunedBetweenTheNotes()
         tone[i] = static_cast<float>(0.4 * std::sin(2.0 * std::numbers::pi * sharp * t)
                                      + 0.24 * std::sin(2.0 * std::numbers::pi * sharper * t));
     }
-    const auto picture = pitchPicture(tone, rate);
+    const auto picture = analyzeKey(tone, rate).pitchProfile;
     check(picture.has_value(), "tuned a third sharp: a picture");
     if (picture) {
         const double a3 = (*picture)[1 * 12 + 9];
@@ -201,7 +208,7 @@ void thePrototypesOwnPicture()
         0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000, 0.000000,
     };
     const std::vector<float> audio = goldenSignal();
-    const auto picture = pitchPicture(audio, 11025);
+    const auto picture = analyzeKey(audio, 11025).pitchProfile;
     check(picture.has_value(), "the prototype's signal: a picture");
     if (picture) {
         double worst = 0.0;
@@ -235,7 +242,7 @@ void chordsInEveryKey()
     const int rate = 44100;
     for (int tonic = 0; tonic < 12; ++tonic) {
         for (const bool minor : {false, true}) {
-            const std::string expected = keyName(MusicalKey{tonic, minor});
+            const std::string expected = keyName(keyOf(tonic, minor));
             const std::string got = found(progression(tonic, minor, rate), rate);
             check(got == expected, "chords in " + expected + ": found " + got);
         }
@@ -260,14 +267,14 @@ void tuningAndSampleRate()
 void nothingToReadAKeyFrom()
 {
     const int rate = 44100;
-    const KeyAnalysis none = keyFromSamples({}, rate);
+    const KeyAnalysis none = analyzeKey({}, rate);
     check(!none.key && none.error == musicanalyze::AnalysisError::NoSamples, "no samples: no key, and an error");
-    const KeyAnalysis noRate = keyFromSamples(progression(0, false, rate, 0.0, 4.0), 0);
+    const KeyAnalysis noRate = analyzeKey(progression(0, false, rate, 0.0, 4.0), 0);
     check(!noRate.key && noRate.error == musicanalyze::AnalysisError::NoSampleRate, "no sample rate: no key, and an error");
     // Under a second and a half there is no frame to read.
-    const KeyAnalysis brief = keyFromSamples(std::vector<float>(static_cast<std::size_t>(rate), 0.1f), rate);
+    const KeyAnalysis brief = analyzeKey(std::vector<float>(static_cast<std::size_t>(rate), 0.1f), rate);
     check(!brief.key && brief.isValid(), "one second: no key, and that is no error");
-    const KeyAnalysis silence = keyFromSamples(std::vector<float>(static_cast<std::size_t>(rate) * 10, 0.0f), rate);
+    const KeyAnalysis silence = analyzeKey(std::vector<float>(static_cast<std::size_t>(rate) * 10, 0.0f), rate);
     check(!silence.key && silence.isValid(), "silence: no key, and that is no error");
     // A sample that is no number is silence for that sample.
     std::vector<float> slipped = progression(9, true, rate);
@@ -280,10 +287,10 @@ void nothingToReadAKeyFrom()
     thenSilence.resize(thenSilence.size() + static_cast<std::size_t>(rate) * 120, 0.0f);
     check(found(thenSilence, rate) == "Em", "E minor and then two minutes of silence: found " + found(thenSilence, rate));
     // A sample rate too low for the five octaves is said to be one.
-    const KeyAnalysis slow = keyFromSamples(std::vector<float>(40000, 0.1f), 4000);
+    const KeyAnalysis slow = analyzeKey(std::vector<float>(40000, 0.1f), 4000);
     check(!slow.key && slow.error == musicanalyze::AnalysisError::SampleRateTooLow, "4 kHz: no key, and an error that says why");
-    check(!pitchPicture(std::vector<float>(40000, 0.1f), 4000).has_value(), "4 kHz: no picture");
-    const KeyAnalysis sure = keyFromSamples(progression(9, true, rate), rate);
+    check(!analyzeKey(std::vector<float>(40000, 0.1f), 4000).pitchProfile.has_value(), "4 kHz: no picture");
+    const KeyAnalysis sure = analyzeKey(progression(9, true, rate), rate);
     check(sure.margin > 0.0, "the margin of a clear key is above zero");
 }
 
@@ -310,8 +317,8 @@ void generatedTracks()
         const synth::SynthTrackSpec spec = *synth::synthPreset(name);
         const synth::SynthTrack track = synth::renderSynthTrack(spec);
         const int tonic = spec.keyRootMidi % 12;
-        const std::string expected = keyName(MusicalKey{tonic, spec.minor});
-        const std::string relative = keyName(spec.minor ? MusicalKey{tonic + 3, false} : MusicalKey{tonic + 9, true});
+        const std::string expected = keyName(keyOf(tonic, spec.minor));
+        const std::string relative = keyName(spec.minor ? keyOf(tonic + 3, false) : keyOf(tonic + 9, true));
         const std::string got = found(track.samples, track.sampleRate);
         check(got == expected || got == relative,
               std::string(name) + ": the preset is in " + expected + " or its relative " + relative + ", found " + got);

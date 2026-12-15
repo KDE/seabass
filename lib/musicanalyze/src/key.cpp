@@ -659,8 +659,8 @@ private:
 std::string keyName(MusicalKey key)
 {
     static constexpr std::array<const char *, 12> Names{"C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"};
-    const int tonic = ((key.tonic % 12) + 12) % 12;
-    return std::string(Names[static_cast<std::size_t>(tonic)]) + (key.minor ? "m" : "");
+    const int tonic = ((static_cast<int>(key.tonic) % 12) + 12) % 12;
+    return std::string(Names[static_cast<std::size_t>(tonic)]) + (key.mode == Mode::Minor ? "m" : "");
 }
 
 namespace
@@ -757,21 +757,17 @@ KeyAnalysis keyOf(const std::optional<std::array<double, 60>> &picture)
             second = std::max(second, scores[i]);
         }
     }
-    analysis.key = MusicalKey{static_cast<int>(top % 12), top >= 12};
+    analysis.key = MusicalKey{static_cast<PitchClass>(top % 12), top >= 12 ? Mode::Minor : Mode::Major};
+    analysis.pitchProfile = *picture;
     analysis.margin = best - second;
     return analysis;
 }
 
 }  // namespace
 
-std::optional<std::array<double, 60>> pitchPicture(std::span<const float> samples, int sampleRateHz)
+bool isKeySampleRateSupported(int sampleRateHz)
 {
-    if (sampleRateHz < KeyLowestSampleRateHz) {
-        return std::nullopt;
-    }
-    KeyReader reader(sampleRateHz);
-    reader.feed(samples);
-    return pictureOf(reader.finish());
+    return sampleRateHz >= KeyLowestSampleRateHz;
 }
 
 class KeyAnalyzer::State
@@ -779,7 +775,7 @@ class KeyAnalyzer::State
 public:
     explicit State(int sampleRateHz) : hasRate(sampleRateHz > 0)
     {
-        if (sampleRateHz >= KeyLowestSampleRateHz) {
+        if (isKeySampleRateSupported(sampleRateHz)) {
             reader.emplace(sampleRateHz);
         }
     }
@@ -824,7 +820,7 @@ KeyAnalysis KeyAnalyzer::finish()
     return analysis;
 }
 
-KeyAnalysis keyFromSamples(std::span<const float> samples, int sampleRateHz)
+KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz)
 {
     KeyAnalyzer analyzer(sampleRateHz);
     analyzer.feed(samples);

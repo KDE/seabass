@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 /// \file
-/// \brief The musical key of a track: MusicalKey, KeyAnalysis, keyFromSamples(), KeyAnalyzer.
+/// \brief The musical key of a track: PitchClass, Mode, MusicalKey, PitchProfile, KeyAnalysis, analyzeKey(), KeyAnalyzer.
 
 #pragma once
 
@@ -14,26 +14,56 @@
 #include <string>
 
 #include "musicanalyze/error.hpp"
+#include "musicanalyze/version.hpp"
 
 namespace musicanalyze
 {
 
-/// A musical key: the tonic as a pitch class (0 is C, 1 is D flat, up to
-/// 11, B) and whether it is minor.
+/// A pitch class: a note whatever its octave, C to B in semitones, spelled
+/// as keyName() spells keys (flats, but Gb is spelled F#). The values are
+/// 0 to 11 in order, so a caller may count with them.
+/// \since 0.9
+enum class PitchClass {
+    C, ///< C
+    Db, ///< D flat, C sharp
+    D, ///< D
+    Eb, ///< E flat, D sharp
+    E, ///< E
+    F, ///< F
+    Gb, ///< G flat, F sharp
+    G, ///< G
+    Ab, ///< A flat, G sharp
+    A, ///< A
+    Bb, ///< B flat, A sharp
+    B, ///< B
+};
+
+/// The mode of a key.
+/// \since 0.9
+enum class Mode {
+    Major, ///< Major
+    Minor, ///< Minor
+};
+
+/// A musical key: its tonic and its mode. Set the fields by name:
+/// `MusicalKey{.tonic = PitchClass::A, .mode = Mode::Minor}`.
 struct MusicalKey
 {
-    /// The tonic as a pitch class: 0 is C, 1 is D flat, up to 11, B.
-    int tonic = 0;
-    /// Whether the key is minor.
-    bool minor = false;
-    /// Equal when tonic and minor are.
+    /// The tonic.
+    /// \since 0.9 (an int 0 to 11 before)
+    PitchClass tonic = PitchClass::C;
+    /// Major or minor.
+    /// \since 0.9 (the bool minor before)
+    Mode mode = Mode::Major;
+    /// Equal when tonic and mode are.
     bool operator==(const MusicalKey &other) const = default;
 };
 
 /// \brief The key as rekordbox spells it.
 /// \param key The key to spell.
 /// \return "C", "Db", "F#m", "Bbm": flats but for F sharp, as in the
-/// libraries the references were read from.
+/// libraries the references were read from. A tonic outside the twelve (a
+/// value cast from a number) is counted around them.
 /// \since 0.1
 std::string keyName(MusicalKey key);
 
@@ -41,6 +71,22 @@ std::string keyName(MusicalKey key);
 /// octaves would be missing or folded. No file a DJ plays is sampled that
 /// low.
 constexpr int KeyLowestSampleRateHz = 8000;
+
+/// \brief Whether a key is read from audio at this rate.
+/// \param sampleRateHz The rate to ask about, in Hz.
+/// \return True from KeyLowestSampleRateHz up; a caller can ask before it
+/// decodes a whole file for AnalysisError::SampleRateTooLow.
+/// \since 0.9
+bool isKeySampleRateSupported(int sampleRateHz);
+
+/// The octaves a pitch profile holds, from C2.
+inline constexpr int PitchProfileOctaves = 5;
+/// How much of each note there is in each of PitchProfileOctaves octaves
+/// from C2: entry octave * 12 + note, C first, all of them adding up to 1.
+/// What the key is decided from (a pitch class profile, or chromagram),
+/// kept on KeyAnalysis for a test or a comparison to look at.
+/// \since 0.9 (pitchPicture() gave it as std::array<double, 60> before)
+using PitchProfile = std::array<double, 12 * PitchProfileOctaves>;
 
 /// What the key analyzer read of a track: the key, how sure of it, and
 /// why there is none.
@@ -50,9 +96,16 @@ struct KeyAnalysis
     /// second to a second and a half, by the sample rate), or nothing
     /// with a pitch in it.
     std::optional<MusicalKey> key;
-    /// How far the best key's score is above the second best's: larger is
-    /// surer. Not a probability; for telling a clear case from a close one.
+    /// 0 or more, how far the best key's score is above the second best's:
+    /// larger is surer. Not a probability; for telling a clear case from a
+    /// close one.
     double margin = 0.0;
+    /// What the key was decided from: present wherever `key` is.
+    /// \since 0.9
+    std::optional<PitchProfile> pitchProfile;
+    /// The KeyRevision that made the result.
+    /// \since 0.9
+    int revision = KeyRevision;
     /// Why there is no key, where that is not the music's doing:
     /// NoSamples, NoSampleRate, SampleRateTooLow (under
     /// KeyLowestSampleRateHz), or AlreadyFinished from a spent
@@ -74,7 +127,7 @@ struct KeyAnalysis
 /// \return The key read; `error` says so where there are no samples, no
 /// sample rate, or one under KeyLowestSampleRateHz. Audio too short to
 /// fill one frame, or with no pitch in it, is no error: `key` is empty.
-/// \since 0.1
+/// \since 0.1 (named keyFromSamples() until 0.9)
 /// \details
 /// What it listens to: the track at about 11 kHz, with the drums taken
 /// out first. Below 2.4 kHz, in short frames (1024 samples, 256 apart),
@@ -94,7 +147,7 @@ struct KeyAnalysis
 /// fifteenths at its tuned center whole and the five on either side by
 /// half.
 ///
-/// How it decides: for each of the 24 keys the picture is turned so that
+/// How it decides: for each of the 24 keys the pitch profile is turned so that
 /// the key's tonic comes first, and scored with one weight per octave and
 /// note for major and one set for minor. The weights are learned: fitted
 /// to rekordbox's keys on the tuning halves of four private collections
@@ -115,12 +168,12 @@ struct KeyAnalysis
 /// exactly; other rates come down to between 8 and 16.5 kHz and are read
 /// with the frequencies of that rate (measured: the seven tracks of the
 /// test music that exist at 44.1 and at 48 kHz).
-KeyAnalysis keyFromSamples(std::span<const float> samples, int sampleRateHz);
+KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz);
 
 /// \brief The key of audio that comes in pieces.
 ///
 /// feed() the pieces in order, of any length, then finish(). The key is the
-/// one keyFromSamples() reads from the pieces joined (which is this, fed
+/// one analyzeKey() reads from the pieces joined (which is this, fed
 /// once), and what is held meanwhile is bounded, whatever the length:
 /// some 1.3 MB, 1.4 MB at 8 kHz (a second and a half of audio, the drum
 /// separation's last 18 short frames, and the sums). A second finish(),
@@ -162,14 +215,5 @@ private:
     class State;
     std::unique_ptr<State> m_state;
 };
-
-/// \brief What the decision is made from, for a test or a comparison to look at.
-/// \param samples Mono audio, full scale 1.0; read once and not kept.
-/// \param sampleRateHz The rate of `samples`, in Hz.
-/// \return How much of each note there is in each of five octaves from C2
-/// (entry octave * 12 + note, C first), all 60 adding up to 1; empty where
-/// there is no key to be read.
-/// \since 0.1
-std::optional<std::array<double, 60>> pitchPicture(std::span<const float> samples, int sampleRateHz);
 
 }  // namespace musicanalyze

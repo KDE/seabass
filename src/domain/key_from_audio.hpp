@@ -13,11 +13,11 @@ namespace seabass::domain
 // where what it does is written down). Its names under the ones Seabass
 // has used for them; keyName() spells a key the way CamelotKey::parse()
 // reads it.
+using musicanalyze::analyzeKey;
 using musicanalyze::KeyAnalysis;
-using musicanalyze::keyFromSamples;
 using musicanalyze::KeyLowestSampleRateHz;
 using musicanalyze::keyName;
 using musicanalyze::MusicalKey;
-using musicanalyze::pitchPicture;
+using musicanalyze::PitchProfile;
 
 }  // namespace seabass::domain
