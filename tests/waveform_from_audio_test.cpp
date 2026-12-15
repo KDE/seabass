@@ -332,6 +332,14 @@ int main()
         assert(fromSlow.entries.empty() && fromSlow.error == musicanalyze::AnalysisError::SampleRateTooLow);
         // The words the person has always been shown.
         assert(error == "the sample rate is too low for a waveform");
+        // The same words where the source is too slow and gives nothing:
+        // the library names the missing samples first, as the grid does,
+        // and the person is still told about the rate.
+        domain::InMemoryPcmSource slowAndEmpty({}, 4000);
+        error.clear();
+        const auto fromSlowAndEmpty = domain::waveformFromPcm(slowAndEmpty, &error);
+        assert(fromSlowAndEmpty.entries.empty() && fromSlowAndEmpty.error == musicanalyze::AnalysisError::NoSamples);
+        assert(error == "the sample rate is too low for a waveform");
         std::cout << "case 7 (a tone in its band at 8, 22.05, 48, 96 and 192 kHz; under 8 kHz nothing, and why) OK\n";
     }
 

@@ -49,7 +49,11 @@ inline AudioWaveform waveformFromPcm(PcmSource &source, std::string *error = nul
     if (error != nullptr) {
         if (waveform.error == musicanalyze::AnalysisError::NoSampleRate) {
             *error = source.error().empty() ? std::string("the source has no sample rate") : source.error();
-        } else if (waveform.error == musicanalyze::AnalysisError::SampleRateTooLow) {
+        } else if (waveform.error == musicanalyze::AnalysisError::SampleRateTooLow
+                   || (waveform.error == musicanalyze::AnalysisError::NoSamples && source.sampleRate() < WaveformLowestSampleRateHz)) {
+            // The library names missing samples before a rate too low, as
+            // the grid does; the person is told about the rate either way,
+            // as before it had an AnalysisError.
             *error = "the sample rate is too low for a waveform";
         } else {
             *error = source.error();
