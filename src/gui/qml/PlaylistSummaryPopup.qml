@@ -93,6 +93,14 @@ PanelPopup {
     property string notation: "camelot"
 
     readonly property int count: popup.summary.count || 0
+    // A folder's summary (ScanController.folderSummary()) carries the
+    // mosaic of each playlist under it, not one of its own.
+    readonly property bool folder: popup.summary.playlistCovers !== undefined
+    readonly property var folderCovers: popup.summary.playlistCovers || []
+    readonly property int folderPlaylistCount: popup.summary.playlistCount || 0
+    readonly property string folderSublabel: popup.folderPlaylistCount === 0 ? "No playlists"
+        : (popup.count === 1 ? "1 track" : popup.count + " tracks") + " in "
+          + (popup.folderPlaylistCount === 1 ? "1 playlist" : popup.folderPlaylistCount + " playlists")
     readonly property var keys: popup.summary.keys || []
 
     // The pointer in the popup, padding included (the list keeps it open
@@ -260,8 +268,121 @@ PanelPopup {
                 Layout.fillWidth: true
                 spacing: Theme.rowSpacing
 
+                // A folder: its playlists' mosaics stacked, the front one
+                // the first; the pointer on the stack flips through them.
+                Item {
+                    id: folderStack
+                    objectName: "folderStack"
+                    visible: popup.folder
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: implicitWidth
+                    Layout.preferredHeight: implicitHeight
+                    readonly property int layers: Math.min(3, popup.folderCovers.length)
+                    readonly property real mosaicSize: Theme.scaled(72)
+                    readonly property real step: Theme.scaled(9)
+                    readonly property real depthOffset: Math.max(0, layers - 1) * step
+                    implicitWidth: mosaicSize + depthOffset
+                    implicitHeight: mosaicSize + depthOffset
+                    // The playlist whose mosaic is in front.
+                    property int flipIndex: 0
+                    property bool hovering: stackHover.hovered
+                    readonly property var opacities: [1.0, 0.75, 0.45]
+                    function flip() {
+                        if (popup.folderCovers.length < 2) {
+                            return;
+                        }
+                        flipDip.restart();
+                    }
+                    function advance() {
+                        folderStack.flipIndex = (folderStack.flipIndex + 1) % popup.folderCovers.length;
+                    }
+                    function reset() {
+                        flipDip.stop();
+                        folderStack.opacity = 1;
+                        folderStack.flipIndex = 0;
+                    }
+                    onHoveringChanged: {
+                        if (!hovering) {
+                            folderStack.reset();
+                        }
+                    }
+                    // A new folder starts at its first playlist.
+                    Connections {
+                        target: popup
+                        function onSummaryChanged() { folderStack.reset(); }
+                    }
+                    HoverHandler { id: stackHover }
+                    Timer {
+                        objectName: "folderFlipTimer"
+                        interval: 900
+                        repeat: true
+                        running: folderStack.visible && folderStack.hovering && popup.folderCovers.length > 1
+                        onTriggered: folderStack.flip()
+                    }
+                    // The front mosaic goes to the back as the next comes
+                    // forward: a short dip of the stack, the change in it.
+                    SequentialAnimation {
+                        id: flipDip
+                        NumberAnimation {
+                            target: folderStack; property: "opacity"; to: 0.55
+                            duration: Theme.shortTransitionDuration / 2; easing.type: Easing.InOutCubic
+                        }
+                        ScriptAction { script: folderStack.advance() }
+                        NumberAnimation {
+                            target: folderStack; property: "opacity"; to: 1
+                            duration: Theme.shortTransitionDuration / 2; easing.type: Easing.InOutCubic
+                        }
+                    }
+                    Repeater {
+                        model: folderStack.layers
+                        delegate: PlaylistCoverMosaic {
+                            required property int index
+                            objectName: "folderMosaic" + index
+                            // Depth 0 is the front: the lowest and right-most.
+                            readonly property int depth: folderStack.layers - 1 - index
+                            x: index * folderStack.step
+                            y: index * folderStack.step
+                            z: index
+                            width: folderStack.mosaicSize
+                            height: folderStack.mosaicSize
+                            implicitWidth: folderStack.mosaicSize
+                            opacity: folderStack.opacities[depth]
+                            covers: (popup.folderCovers[(folderStack.flipIndex + depth) % popup.folderCovers.length] || {}).artwork || []
+                        }
+                    }
+                    // No playlist: the folder alone.
+                    SeabassIcon {
+                        objectName: "folderEmptyIcon"
+                        visible: folderStack.layers === 0
+                        anchors.centerIn: parent
+                        iconName: "folder"
+                        size: folderStack.mosaicSize * 0.75
+                        color: Theme.textMuted
+                    }
+                    Rectangle {
+                        objectName: "folderBadge"
+                        visible: folderStack.layers > 0
+                        width: Theme.scaled(22)
+                        height: width
+                        radius: width / 2
+                        z: 10
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        color: Theme.primary
+                        border.color: Theme.accent
+                        border.width: 1
+                        SeabassIcon {
+                            anchors.centerIn: parent
+                            iconName: "folder"
+                            size: parent.width * 0.6
+                            color: Theme.text
+                        }
+                    }
+                }
+
                 PlaylistCoverMosaic {
                     objectName: "coverMosaic"
+                    visible: !popup.folder
                     Layout.alignment: Qt.AlignTop
                     Layout.preferredWidth: implicitWidth
                     Layout.preferredHeight: implicitHeight
@@ -274,6 +395,14 @@ PanelPopup {
                     spacing: Theme.tightSpacing
 
                     Label {
+                        objectName: "summaryKicker"
+                        visible: popup.folder
+                        text: "FOLDER"
+                        color: Theme.accent
+                        font.bold: true
+                        font.pointSize: Theme.fontSmall
+                    }
+                    Label {
                         objectName: "summaryTitle"
                         Layout.fillWidth: true
                         text: popup.title
@@ -285,7 +414,8 @@ PanelPopup {
                     }
                     Label {
                         objectName: "summaryCount"
-                        text: popup.count === 1 ? "1 track" : popup.count + " tracks"
+                        text: popup.folder ? popup.folderSublabel
+                            : popup.count === 1 ? "1 track" : popup.count + " tracks"
                         color: Theme.textMuted
                     }
                     Label {

@@ -45,11 +45,32 @@ ListView {
     // The stick playlists a fixed row stands for.
     readonly property var fixedPlaylists: root.fixedRows.map(row => row.playlist ?? "").filter(name => name.length > 0)
     // The fixed row shown, by kind; "" while a playlist is.
-    property string shownFixedRow: root.shownPlaylist.length === 0 ? "all" : ""
+    property string shownFixedRow: root.shownPlaylist.length === 0 && root.shownFolder.length === 0 ? "all" : ""
+    // The folder whose tracks are shown (Browse's read only list of
+    // everything under it), by path; "" for none. A folder is no playlist,
+    // so shownPlaylist is empty while it is shown.
+    property string shownFolder: ""
+    // A folder row was picked: its path, and the playlists under it in the
+    // players' order (the tree's, each folder's own first).
+    signal folderPicked(string path, var playlists)
+    // The playlists under the folder at `row`, in the order of the tree.
+    function playlistsUnder(row) {
+        const rows = root.treeRows;
+        const at = rows.findIndex(r => r.path === row.path);
+        const found = [];
+        for (let i = at + 1; at >= 0 && i < rows.length && rows[i].depth > row.depth; ++i) {
+            if (rows[i].playlist) {
+                found.push(rows[i].path);
+            }
+        }
+        return found;
+    }
     signal fixedRowPicked(string kind)
     // A playlist row's context menu was asked for ("All tracks" never
     // asks). Browse answers it with the playlist's menu.
     signal playlistContextRequested(string name, Item row)
+    // A folder's menu: its path, its name and the playlists under it.
+    signal folderContextRequested(string path, string name, var playlists, Item row)
     // ...and a fixed row's that stands for a playlist: no playlist menu
     // (it is not renamed or deleted), only what takes back what is staged
     // for it, which the host offers when there is any.
@@ -290,7 +311,7 @@ ListView {
         root.summaryRow = row;
         summaryLoader.active = true;
         const center = row.mapToItem(root, 0, row.height / 2).y;
-        root.summaryPopup.showPlaylist(row.name, row.summaryFor(), center);
+        root.summaryPopup.showPlaylist(row.folderOnly ? row.label : row.name, row.summaryFor(), center);
         if (!root.summaryShown) {
             root.summaryShown = true;
             root.summaryPopup.open();
@@ -503,6 +524,11 @@ ListView {
             }
         }
         return folders;
+    }
+    // A folder row: it opens or closes, and its tracks are the list.
+    function pickFolder(row) {
+        root.toggleFolder(row);
+        root.folderPicked(row.path, root.playlistsUnder(row));
     }
     // Opens or closes a folder and remembers it. Not while a filter holds
     // every folder open: the remembered state stays as it was.
@@ -850,6 +876,9 @@ ListView {
         if (!root.filtering && root.fixedPlaylists.length === 0 && !root.hasFolders) {
             return root.selectedIndex > 0 ? root.selectedIndex + root.fixedRowCount - 1 : root.selectedIndex;
         }
+        if (root.shownFolder.length > 0) {
+            return rows.indexOf(root.shownFolder, root.fixedRowCount);
+        }
         return root.shownPlaylist.length > 0 ? rows.indexOf(root.shownPlaylist, root.fixedRowCount) : -1;
     }
 
@@ -921,6 +950,7 @@ ListView {
         // the model, and the view then puts its current index back at the
         // first row while the page keeps showing the playlist it opened on.
         isCurrent: isFixed ? root.shownFixedRow === fixedKind
+            : folderOnly ? modelData === root.shownFolder
             : root.shownFixedRow.length === 0 && modelData === root.shownPlaylist
         onDropTargetChanged: root.noteDropTarget(playlist, dropTarget)
         // A fixed row that is a playlist shows its delete as that
@@ -958,9 +988,13 @@ ListView {
         // press or the wheel there, and what to show for it. Own
         // Recordings sums up its playlist's tracks, once the stick has
         // that playlist; the recordings no library lists are left out.
-        readonly property bool hasSummary: !isNew && !folderOnly && (!isRecordings
+        readonly property bool hasSummary: !isNew && (folderOnly ? typeof root.scanController.folderSummary === "function" : true)
+            && (!isRecordings
             || (hasPlaylist && root.scanController.playlistNames.indexOf(playlist) >= 0))
         function summaryFor() {
+            if (folderOnly) {
+                return root.scanController.folderSummary(root.playlistsUnder(treeRow));
+            }
             return root.scanController.playlistSummary(isAll ? "" : playlist);
         }
         onRowHoveredChanged: root.noteSummaryHover(this, rowHovered && hasSummary)
@@ -971,7 +1005,7 @@ ListView {
         // before it or has filtered out.
         onPicked: isNew ? root.newPlaylistPicked(modelData)
             : isFixed && !isAll ? root.fixedRowPicked(fixedKind)
-            : folderOnly ? root.toggleFolder(treeRow)
+            : folderOnly ? root.pickFolder(treeRow)
             : root.playlistPicked(isAll ? 0 : root.scanController.playlistNames.indexOf(modelData) + 1, modelData)
         acceptsTrackDrop: root.trackDropsEnabled && hasPlaylist && !pendingDelete
             && (playlist !== root.shownPlaylist || root.droppedTrackPlaylists.indexOf(playlist) < 0)
@@ -983,6 +1017,10 @@ ListView {
         onFilesDropped: urls => root.filesDropped(isAll ? "" : playlist, urls)
         onContextRequested: {
             if (folderOnly) {
+                const treeRow = root.treeRowByPath.get(modelData);
+                if (treeRow) {
+                    root.folderContextRequested(modelData, label, root.playlistsUnder(treeRow), this);
+                }
                 return;
             }
             if (!isFixed) {

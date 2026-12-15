@@ -26,6 +26,15 @@ Window {
     // path-ok: #324, the playlist as the sidebar names it; the sidebar
     // knows no playlist ids.
     property string playlist: ""
+    // A folder's window (Browse, a folder's "Open playlist as popup"):
+    // `playlist` is then the page's key for it, `folderName` its name and
+    // `folderPlaylists` the playlists under it, in the players' order. It
+    // lists nothing until "Show All Tracks Under This Folder" is pressed,
+    // and is read only: its tracks can only be dragged out.
+    property bool folder: false
+    property string folderName: ""
+    property var folderPlaylists: []
+    property bool folderTracksLoaded: false
     // The page's ScanController, which feeds the rows.
     property var controller: null
     // The page's PlaylistEditController: staged removals are marked, and
@@ -117,7 +126,7 @@ Window {
     property var tracks: root.read()
     readonly property int trackCount: root.tracks.length
 
-    title: root.playlist
+    title: root.folder ? root.folderName : root.playlist
     width: Theme.scaled(560)
     height: Theme.scaled(520)
     minimumWidth: Theme.scaled(360)
@@ -130,7 +139,14 @@ Window {
     visible: true
 
     function read() {
+        if (root.folder) {
+            return root.controller && root.folderTracksLoaded ? root.controller.folderTracks(root.folderPlaylists) : [];
+        }
         return root.controller ? root.controller.playlistTracks(root.playlist) : [];
+    }
+    function loadFolderTracks() {
+        root.folderTracksLoaded = true;
+        root.reread();
     }
     function reread() {
         root.tracks = root.read();
@@ -255,9 +271,17 @@ Window {
 
         Label {
             anchors.centerIn: parent
-            visible: list.count === 0
-            text: qsTr("No tracks in this playlist")
+            visible: list.count === 0 && (!root.folder || root.folderTracksLoaded)
+            text: root.folder ? qsTr("No tracks under this folder") : qsTr("No tracks in this playlist")
             color: Theme.textMuted
+        }
+        EmptyState {
+            objectName: "playlistPopupFolderEmptyState"
+            visible: root.folder && !root.folderTracksLoaded
+            iconName: "folder"
+            text: qsTr("The tracks under this folder are not listed yet.")
+            actionText: qsTr("Show All Tracks Under This Folder")
+            onActionTriggered: root.loadFolderTracks()
         }
 
         delegate: Rectangle {

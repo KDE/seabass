@@ -176,6 +176,47 @@ Page {
     // playlist filter is in use.
     property string shownPlaylist: ""
 
+    // A folder of the sidebar picked: Browse then offers all the tracks
+    // under it (shownFolder, its path), listed read only once the button is
+    // pressed (folderTracksLoaded) and not before: nothing is read for a
+    // folder nobody asked about. shownPlaylist is empty meanwhile, so
+    // every question about the playlist shown (a drop, "Remove from", a
+    // move) already answers "none".
+    property string shownFolder: ""
+    property var shownFolderPlaylists: []
+    property bool folderTracksLoaded: false
+    readonly property bool folderShown: root.shownFolder.length > 0
+    readonly property string folderReadOnlyText: qsTr("This is a folder. It shows all tracks in its subfolders and playlists, so the list cannot be changed here.")
+    // The folder's own name, as its sidebar row has it.
+    readonly property string folderLabel: {
+        const rows = scanController.playlistTreeRows;
+        const found = rows.find(r => r.path === root.shownFolder);
+        return found ? found.name : root.shownFolder;
+    }
+    function showFolder(path, playlists) {
+        const fromRecordings = root.showingRecordings;
+        root.showingRecordings = false;
+        root.selectedPlaylistIndex = 0;
+        root.shownPlaylist = "";
+        root.shownFolder = path;
+        root.shownFolderPlaylists = playlists;
+        root.folderTracksLoaded = false;
+        scanController.showFolderTracks([]);
+        if (fromRecordings && !scanController.busy) {
+            root.offerQueue();
+        }
+    }
+    function loadFolderTracks() {
+        root.folderTracksLoaded = true;
+        scanController.showFolderTracks(root.shownFolderPlaylists);
+    }
+    // Another list than a folder's is shown.
+    function leaveFolder() {
+        root.shownFolder = "";
+        root.shownFolderPlaylists = [];
+        root.folderTracksLoaded = false;
+    }
+
     // Own Recordings (Experimental, as the rest of Own Recordings): a
     // fixed row under "All tracks" while the stick holds a recording the
     // players left on it or a playlist "Own Recordings" (or an import
@@ -1427,6 +1468,19 @@ Page {
     }
 
     Menu {
+        id: folderMenu
+        objectName: "folderMenu"
+        property string path: ""
+        property string folderName: ""
+        property var playlists: []
+        MenuItem {
+            objectName: "openFolderPopupItem"
+            text: qsTr("Open playlist as popup")
+            onTriggered: root.openFolderPopup(folderMenu.path, folderMenu.folderName, folderMenu.playlists)
+        }
+    }
+
+    Menu {
         id: playlistMenu
         objectName: "playlistMenu"
         property string playlist: ""
@@ -2493,6 +2547,14 @@ Page {
         playlistMenu.popup(row);
     }
 
+    // A folder's menu: only the pop-up, with all the tracks under it.
+    function openFolderMenu(path, name, playlists, row) {
+        folderMenu.path = path;
+        folderMenu.folderName = name;
+        folderMenu.playlists = playlists;
+        folderMenu.popup(row);
+    }
+
     // "All tracks" has a menu of its own: Analyse again for every track of
     // the library (an empty playlist, as the controller takes it), and
     // the taking back of what waits.
@@ -2839,6 +2901,31 @@ Page {
         root.playlistPopups = all;
         return popup;
     }
+    // A folder's window: keyed apart from the playlists' names.
+    function openFolderPopup(path, name, playlists) {
+        const key = "folder:" + path;
+        const have = root.playlistPopups[key];
+        if (have) {
+            have.show();
+            have.raise();
+            have.requestActivate();
+            return have;
+        }
+        const popup = playlistPopupComponent.createObject(root, {
+            playlist: key, folder: true, folderName: name, folderPlaylists: playlists,
+            host: root, controller: scanController, editController: root.playlistEditController,
+            dragToken: root.popupDragToken, renamesWhenOpened: "",
+            keyNotation: root.appSettingsController.keyNotation, appSettings: root.appSettingsController,
+            transientParent: root.Window.window});
+        if (popup === null) {
+            return null;
+        }
+        popup.closing.connect(() => root.forgetPlaylistPopup(key, popup));
+        const all = Object.assign({}, root.playlistPopups);
+        all[key] = popup;
+        root.playlistPopups = all;
+        return popup;
+    }
     // The popup is gone (closed by the user or by closePlaylistPopup): a
     // drag from it over this page goes with it.
     function forgetPlaylistPopup(name, popup) {
@@ -2913,7 +3000,9 @@ Page {
         // Where it was picked up: a Move takes it out of that playlist,
         // unless it is staged to go.
         const editor = root.playlistEditController;
-        root.dragSource = editor && editor.isPlaylistStaged(drop.playlist) === true ? "" : drop.playlist;
+        // A folder's window is a list of copies: no Move out of it.
+        root.dragSource = root.playlistPopups[drop.playlist].folder === true
+            || editor && editor.isPlaylistStaged(drop.playlist) === true ? "" : drop.playlist;
         return true;
     }
     function popupDropMove(x, y) {
@@ -3152,6 +3241,7 @@ Page {
         }
         const fromRecordings = root.showingRecordings;
         root.showingRecordings = false;
+        root.leaveFolder();
         root.selectedPlaylistIndex = index;
         // -1: a playlist staged to be created, listed below the others.
         root.shownPlaylist = index === 0 ? "" : name;
@@ -3170,6 +3260,7 @@ Page {
     // playlist remembered for the next visit stays the one picked last.
     function showOwnRecordings() {
         const index = scanController.playlistNames.indexOf(root.ownRecordingsPlaylist);
+        root.leaveFolder();
         root.selectedPlaylistIndex = index >= 0 ? index + 1 : 0;
         root.shownPlaylist = root.ownRecordingsPlaylist;
         root.showingRecordings = true;
@@ -3342,6 +3433,7 @@ Page {
     // to be created (picked at index -1, not among the scan's names) and a
     // renamed one's new name included.
     readonly property string currentPlaylistLabel: root.showingRecordings ? "Own Recordings"
+        : root.folderShown ? root.folderLabel
         : root.shownPlaylist.length > 0 ? root.shownPlaylist : "All tracks"
 
     // How much of Browse's own row content fits once the panel above has
@@ -3367,6 +3459,7 @@ Page {
     // where they do.
     readonly property bool showPlayCount: root.appSettingsController.showPlayCount === true
     readonly property real fullTierWidth: 620 - (root.showPlayCount ? 0 : root.playsColumnWidth + root.trackColumnSpacing)
+        + (root.folderListShown ? root.folderColumnWidth + root.trackColumnSpacing : 0)
     readonly property int browseTier: browseColumn.width >= root.fullTierWidth ? 2 : (browseColumn.width >= 340 ? 1 : 0)
 
     // The list's sort, held here so the column headers and the Sort by
@@ -3481,6 +3574,7 @@ Page {
         root.playlistToReveal = "";
         selectedPlaylistIndex = 0;
         root.shownPlaylist = "";
+        root.leaveFolder();
         // Until the scan is done the list still holds the OLD library's
         // rows. A queue offered now would put this library's name on
         // them, and a track ending meanwhile would load the old
@@ -3565,6 +3659,9 @@ Page {
     readonly property real timeColumnWidth: sortColumnWidth(timeHeaderMeasure, 60)
     readonly property real cuesColumnWidth: sortColumnWidth(cuesHeaderMeasure, 50)
     readonly property real playsColumnWidth: sortColumnWidth(playsHeaderMeasure, 60)
+    // A folder's list names the playlist each track is first in.
+    readonly property bool folderListShown: root.folderShown && root.folderTracksLoaded
+    readonly property real folderColumnWidth: Theme.scaled(140)
 
     // The rest of the track list's column geometry, read by the header row
     // and by every row under it, so the two cannot disagree. They used to
@@ -4391,7 +4488,9 @@ Page {
                     selectedIndex: root.selectedPlaylistIndex
                     onPlaylistPicked: (index, name) => root.selectPlaylist(index, name)
                     fixedRows: root.sidebarFixedRows
-                    shownFixedRow: root.showingRecordings ? "recordings" : root.shownPlaylist.length === 0 ? "all" : ""
+                    shownFixedRow: root.showingRecordings ? "recordings" : root.shownPlaylist.length === 0 && !root.folderShown ? "all" : ""
+                    shownFolder: root.shownFolder
+                    onFolderPicked: (path, playlists) => root.showFolder(path, playlists)
                     onFixedRowPicked: kind => {
                         if (kind === "recordings") {
                             root.showOwnRecordings();
@@ -4415,6 +4514,7 @@ Page {
                     onFilesDropped: (name, urls) => root.importFiles(urls, name, false, -1)
                     onFilesDroppedForNew: urls => root.importIntoNewPlaylist(urls)
                     onPlaylistContextRequested: (name, row) => root.openPlaylistMenu(name, row)
+                    onFolderContextRequested: (path, name, playlists, row) => root.openFolderMenu(path, name, playlists, row)
                     onFixedRowContextRequested: (kind, row) => {
                         if (kind === "recordings") {
                             root.openOwnRecordingsMenu(row);
@@ -4474,6 +4574,39 @@ Page {
             SplitView.fillWidth: true
             spacing: 0
 
+            // A folder's list cannot be changed: said by a badge over the
+            // header, with the why in its tooltip.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: root.trackRowInset
+                Layout.rightMargin: root.trackRowInset
+                Layout.topMargin: root.folderListShown ? 4 : 0
+                visible: root.folderListShown
+                Rectangle {
+                    id: folderReadOnlyBadge
+                    objectName: "folderReadOnlyBadge"
+                    readonly property string tipText: root.folderReadOnlyText
+                    implicitWidth: badgeLabel.implicitWidth + 2 * Theme.rowSpacing
+                    implicitHeight: badgeLabel.implicitHeight + Theme.tightSpacing
+                    radius: height / 2
+                    color: Theme.surface
+                    border.color: Theme.border
+                    border.width: 1
+                    Label {
+                        id: badgeLabel
+                        objectName: "folderReadOnlyBadgeText"
+                        anchors.centerIn: parent
+                        text: qsTr("Read only")
+                        color: Theme.textMuted
+                        font.pointSize: Theme.fontSmall
+                    }
+                    HoverHandler { id: badgeHover }
+                    ToolTip.visible: badgeHover.hovered
+                    ToolTip.text: folderReadOnlyBadge.tipText
+                }
+                Item { Layout.fillWidth: true }
+            }
+
             RowLayout {
                 // The track rows' column geometry (root.trackRowInset and
                 // the widths beside it), read from the same properties as
@@ -4498,6 +4631,12 @@ Page {
                     onSortRequested: (key) => root.sortByColumn(key)
                     Layout.fillWidth: true
                     visible: root.browseTier >= 1
+                }
+                TableHeaderLabel {
+                    objectName: "headerCell_folderPlaylist"
+                    label: "Playlist"
+                    visible: root.folderListShown && root.browseTier >= 2
+                    Layout.preferredWidth: root.folderColumnWidth
                 }
                 // Out of the Title column's fill, so the columns after it
                 // stay where the rows have them. Says why the Cues column
@@ -4646,6 +4785,7 @@ Page {
                     required property string album
                     required property string fallbackArtworkPath
                     required property bool pendingAddition
+                    required property string folderPlaylist
                     required property bool pendingMove
                     // A new track of the import's staged batch: not on the
                     // stick until Save.
@@ -5323,6 +5463,16 @@ Page {
                             text: root.formatBpm(bpm)
                             Layout.preferredWidth: root.bpmColumnWidth
                         }
+                        // A folder's list: the first playlist the track is in,
+                        // and how many more.
+                        Label {
+                            objectName: "rowCell_folderPlaylist"
+                            visible: root.folderListShown && root.browseTier >= 2
+                            text: folderPlaylist
+                            elide: Text.ElideRight
+                            color: Theme.textMuted
+                            Layout.preferredWidth: root.folderColumnWidth
+                        }
                         Label {
                             objectName: "rowCell_duration"
                             visible: root.browseTier >= 2
@@ -5371,11 +5521,23 @@ Page {
 
                 // A search that matches nothing says so, and where: in the
                 // playlist shown, or in the whole library.
+                // A folder asked about but not yet read: nothing is listed
+                // until the button is pressed.
+                EmptyState {
+                    objectName: "folderTracksEmptyState"
+                    visible: root.folderShown && !root.folderTracksLoaded && !scanController.busy
+                    iconName: "folder"
+                    text: "The tracks under this folder are not listed yet."
+                    actionText: "Show All Tracks Under This Folder"
+                    onActionTriggered: root.loadFolderTracks()
+                }
                 EmptyState {
                     objectName: "trackListEmptyState"
                     visible: trackListView.count === 0 && !scanController.busy
+                        && !(root.folderShown && !root.folderTracksLoaded)
                     iconName: "edit-find"
-                    text: searchField.text.length === 0 ? (root.showingRecordings ? "No recordings found." : "No tracks found.")
+                    text: searchField.text.length === 0 ? (root.showingRecordings ? "No recordings found."
+                        : root.folderShown ? "No tracks under this folder." : "No tracks found.")
                         : root.showingRecordings ? "No recordings match."
                         : root.shownPlaylist.length > 0 ? "No tracks in this playlist match."
                         : "No tracks match."
@@ -5390,6 +5552,8 @@ Page {
                     objectName: "trackDropArea"
                     parent: trackListView
                     anchors.fill: parent
+                    // A folder's list takes nothing dropped on it.
+                    enabled: !root.folderShown
                     keys: ["seabass/track"]
                     // The page's drag card only, as the playlist rows.
                     onEntered: drag => {
@@ -5415,7 +5579,7 @@ Page {
                     parent: trackListView
                     anchors.fill: parent
                     // On Own Recordings the files go into its playlist.
-                    enabled: root.trackImportEnabled
+                    enabled: root.trackImportEnabled && !root.folderShown
                     keys: ["text/uri-list"]
                     // The place counts only where a row's place is its
                     // place in the playlist, and nothing staged moves it.
