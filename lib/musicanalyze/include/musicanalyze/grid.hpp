@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 /// \file
-/// \brief The beat grid of a track: TempoRange, GridAnalysis, gridFromSamples(), BeatGridAnalyzer, usualBpm().
+/// \brief The beat grid of a track: TempoRange, GridShape, GridOptions, GridAnalysis, gridFromSamples(), BeatGridAnalyzer, usualBpm().
 
 #pragma once
 
@@ -35,26 +35,48 @@ namespace musicanalyze
 /// as the analyzer reads a beat; where the top would pass 240 the bottom
 /// comes down instead.
 ///
-/// preferWholeBpm: a track whose tempo would be followed gets a straight
-/// grid at a whole number of BPM instead, where one explains the track
-/// clearly better than the tempos beside it and the track does not hold
-/// another tempo for a tenth of its length. Suits music made on a
-/// computer; off unless asked for.
-///
-/// straightOnly: every track gets a straight grid, one tempo from its
-/// first beat to its last, however its tempo moves. Off unless asked for.
-/// With both, a track that would be followed gets the straight grid at a
-/// whole BPM where one explains it, and the one measured where none does.
+/// Set the ends by name, so a field added later cannot take a number meant
+/// for another: `TempoRange{.lowestBpm = 88, .highestBpm = 175}`.
 struct TempoRange
 {
     /// The lowest tempo the analysis may give out.
-    double lowBpm = 70.0;
+    double lowestBpm = 70.0;
     /// The highest tempo the analysis may give out.
-    double highBpm = 180.0;
-    /// Give a straight grid at a whole number of BPM where one explains the track.
-    bool preferWholeBpm = false;
-    /// Give every track a straight grid, however its tempo moves.
-    bool straightOnly = false;
+    double highestBpm = 180.0;
+};
+
+/// The shape of a grid: one tempo from the first beat to the last, or one
+/// that follows a tempo that moves. Asked for in GridOptions.
+/// \since 0.9
+enum class GridShape {
+    /// The default: a straight grid where one tempo holds the track, a
+    /// followed one where the tempo moves.
+    FollowTempo,
+    /// A track whose tempo would be followed gets a straight grid at a
+    /// whole number of BPM instead, where one explains the track clearly
+    /// better than the tempos beside it and the track does not hold
+    /// another tempo for a tenth of its length. Suits music made on a
+    /// computer.
+    PreferWholeBpm,
+    /// Every track gets a straight grid, one tempo from its first beat to
+    /// its last, however its tempo moves.
+    StraightOnly,
+    /// Both of the above: a track that would be followed gets the straight
+    /// grid at a whole BPM where one explains it, and the one measured
+    /// where none does.
+    StraightWholeBpm,
+};
+
+/// How a grid is looked for: the tempos it may have and its shape. Set
+/// the fields by name:
+/// `GridOptions{.tempoRange = {.lowestBpm = 88, .highestBpm = 175}, .shape = GridShape::PreferWholeBpm}`.
+/// \since 0.9
+struct GridOptions
+{
+    /// The tempos the grid may have; the default suits most music.
+    TempoRange tempoRange;
+    /// The grid's shape; by default it follows a tempo that moves.
+    GridShape shape = GridShape::FollowTempo;
 };
 
 /// \brief The range an analysis works with when given `range`.
@@ -103,7 +125,8 @@ constexpr int GridLowestSampleRateHz = 8000;
 /// that come back; read once and not kept. No samples is an error.
 /// \param sampleRateHz The rate of `samples`, in Hz; under
 /// GridLowestSampleRateHz is an error.
-/// \param range Which tempos may come out; the default suits most music.
+/// \param options Which tempos may come out and the grid's shape; the
+/// default suits most music.
 /// \return The grid analysis. No samples, no sample rate, or one under
 /// GridLowestSampleRateHz: `error` says so (NoSamples, NoSampleRate,
 /// SampleRateTooLow). Audio too short to repeat itself is no error: it
@@ -152,13 +175,15 @@ constexpr int GridLowestSampleRateHz = 8000;
 /// calibrated against rekordbox, and private to the library, as a change
 /// to any of them is a change of GridRevision.
 ///
-/// No whole-number rule unless TempoRange::preferWholeBpm asks for one:
-/// the tempo is what was measured.
+/// No whole-number rule unless GridShape::PreferWholeBpm or
+/// GridShape::StraightWholeBpm asks for one: the tempo is what was
+/// measured.
 ///
 /// A tempo that moves: where the straight grid explains fewer than three
 /// quarters of the windows that lie in a stretch with a rhythm (their own
 /// peak within 10 ms of it), the track is followed instead, unless
-/// TempoRange::straightOnly asks for straight grids. A tempo
+/// GridShape::StraightOnly or GridShape::StraightWholeBpm asks for
+/// straight grids. A tempo
 /// curve is read from it every 2 s (from the onset function with every
 /// rise spread over some 10 ms either way: a drummer's hits do not come
 /// back to the millisecond, and 8 s of them repeat only for a listener
@@ -177,7 +202,7 @@ constexpr int GridLowestSampleRateHz = 8000;
 ///
 /// What it does not do yet: say which beat starts the bar (beatInBar is
 /// 0).
-GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, TempoRange range = {});
+GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {});
 
 /// \brief The grid of audio that comes in pieces.
 ///
@@ -196,12 +221,12 @@ GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, T
 class BeatGridAnalyzer
 {
 public:
-    /// \brief The grid analyzer for audio at `sampleRateHz`, working in `range`.
+    /// \brief The grid analyzer for audio at `sampleRateHz`, working with `options`.
     /// \param sampleRateHz The rate of the audio fed, in Hz; under
     /// GridLowestSampleRateHz, finish() reports an error.
-    /// \param range Which tempos may come out.
+    /// \param options Which tempos may come out and the grid's shape.
     /// \since 0.2
-    explicit BeatGridAnalyzer(int sampleRateHz, TempoRange range = {});
+    explicit BeatGridAnalyzer(int sampleRateHz, const GridOptions &options = {});
     /// Destroys the analyzer.
     ~BeatGridAnalyzer();
     /// Moves the analyzer; the one moved from is spent.

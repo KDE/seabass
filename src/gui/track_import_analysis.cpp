@@ -40,7 +40,7 @@ int importAnalysisJobs()
 
 std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     const std::string &audioFile, const std::function<std::unique_ptr<domain::PcmSource>()> &open,
-    const application::CancellationToken &cancel, domain::TempoRange range, AnalysisMemoryGate &gate,
+    const application::CancellationToken &cancel, const domain::GridOptions &options, AnalysisMemoryGate &gate,
     double maxSeconds, std::string *whyNot)
 {
     const auto refused = [whyNot](const char *why) -> std::shared_ptr<const ImportAnalysis> {
@@ -127,7 +127,7 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     };
     Watched watched(*decoder, cancel, gate, turn.ticket, maxSeconds);
     std::string decodeError;
-    domain::AudioAnalysis made = domain::analyseAudio(watched, range, &decodeError);
+    domain::AudioAnalysis made = domain::analyseAudio(watched, options, &decodeError);
     // What the decode met, once its last sample is read. The decoder
     // itself, not the watch around it, knows; one that cannot tell (Qt
     // Multimedia's) says nothing.
@@ -194,15 +194,15 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
         damagedAudioField = damagedAudioLedgerField(analysis->damagedAudio);
     }
     if (const auto after = measure(); before && after == before) {
-        const domain::TempoRange used = musicanalyze::usableTempoRange(range);
+        const domain::TempoRange used = musicanalyze::usableTempoRange(options.tempoRange);
         ImportAnalysis::Provenance provenance;
         provenance.inputRevision = infrastructure::audio::AnalysisInputRevision;
         provenance.gridRevision = made.revisions.grid;
         provenance.keyRevision = made.revisions.key;
         provenance.waveformRevision = made.revisions.waveform;
         provenance.libraryVersion = musicanalyze::version();
-        provenance.tempoMin = infrastructure::local::formatTempoBpm(used.lowBpm);
-        provenance.tempoMax = infrastructure::local::formatTempoBpm(used.highBpm);
+        provenance.tempoMin = infrastructure::local::formatTempoBpm(used.lowestBpm);
+        provenance.tempoMax = infrastructure::local::formatTempoBpm(used.highestBpm);
         provenance.fileSize = before->first;
         provenance.fileMtimeUnix = before->second;
         if (!analysis->beats.empty()) {
@@ -219,7 +219,8 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
         }
         provenance.damagedAudio = damagedAudioField;
         provenance.analyserSettings =
-            infrastructure::local::formatAnalyserSettings(range.preferWholeBpm, range.straightOnly);
+            infrastructure::local::formatAnalyserSettings(domain::prefersWholeBpm(options.shape),
+                                                         domain::isStraightOnly(options.shape));
         analysis->provenance = std::move(provenance);
     }
     return analysis;
@@ -227,7 +228,7 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
 
 std::shared_ptr<const ImportAnalysis> analyseForImport(const std::string &audioFile,
                                                        const application::CancellationToken &cancel,
-                                                       domain::TempoRange range, std::string *whyNot)
+                                                       const domain::GridOptions &options, std::string *whyNot)
 {
 #ifdef SEABASS_HAVE_QT_AUDIO
     return analyseSourceForImport(
@@ -235,11 +236,11 @@ std::shared_ptr<const ImportAnalysis> analyseForImport(const std::string &audioF
         [&audioFile]() -> std::unique_ptr<domain::PcmSource> {
             return infrastructure::audio::openAnalysisPcmSource(audioFile);
         },
-        cancel, range, AnalysisMemoryGate::shared(), ImportAnalysisMaxSeconds, whyNot);
+        cancel, options, AnalysisMemoryGate::shared(), ImportAnalysisMaxSeconds, whyNot);
 #else
     (void)audioFile;
     (void)cancel;
-    (void)range;
+    (void)options;
     if (whyNot != nullptr) {
         *whyNot = NotAnalysedWhy::NoDecoder;
     }

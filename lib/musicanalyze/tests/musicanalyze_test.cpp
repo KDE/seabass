@@ -467,9 +467,9 @@ double room(const std::string &part, const std::string &field, double written)
 }
 
 // A grid's line holds every beat, so that one beat moved shows.
-Line gridLine(const std::string &name, const Audio &audio, TempoRange range = {})
+Line gridLine(const std::string &name, const Audio &audio, const GridOptions &options = {})
 {
-    const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, range);
+    const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, options);
     std::string times;
     for (const Beat &beat : grid.beats) {
         times += (times.empty() ? "" : ",") + number(beat.timeMs, 3);
@@ -545,13 +545,13 @@ std::vector<Line> resultsNow()
     return {gridLine("house-126", house126),
             gridLine("house-126-at-48-khz", house126at48),
             gridLine("kick-and-snare-170", turns170),
-            gridLine("kick-and-snare-170-range-60-110", turns170, TempoRange{60.0, 110.0}),
+            gridLine("kick-and-snare-170-range-60-110", turns170, GridOptions{.tempoRange = {.lowestBpm = 60.0, .highestBpm = 110.0}}),
             gridLine("climbing-118-to-128", climb),
             gridLine("loosely-played", loose),
             gridLine("snare-between-the-beats", snare),
             gridLine("paused-off-the-beat", paused),
             gridLine("nudged-for-stretches", nudged),
-            gridLine("nudged-for-stretches-whole-bpm", nudged, TempoRange{70.0, 180.0, true}),
+            gridLine("nudged-for-stretches-whole-bpm", nudged, GridOptions{.shape = GridShape::PreferWholeBpm}),
             gridLine("drums-across-a-passage", passage),
             gridLine("tempo-map-140-then-90", jumpFarOff),
             gridLine("tempo-map-128-then-100", jumpToTheEdge),
@@ -778,7 +778,7 @@ void theOneCallIsItsParts()
               && all.revisions.waveform == WaveformRevision,
           "the one call says which revisions made its result");
 
-    const Analysis ranged = analyze(audio.samples, audio.rate, TempoRange{60.0, 110.0});
+    const Analysis ranged = analyze(audio.samples, audio.rate, GridOptions{.tempoRange = {.lowestBpm = 60.0, .highestBpm = 110.0}});
     check(std::abs(ranged.bpm - 63.0) < 0.05, "a range that has no place for 126 gives its half: " + number(ranged.bpm, 3));
 }
 
@@ -894,18 +894,14 @@ void anErrorHasAText()
 void theRangeIsMadeValid()
 {
     const TempoRange standard = usableTempoRange({});
-    check(standard.lowBpm == 70.0 && standard.highBpm == 180.0, "the default range is 70 to 180");
-    const TempoRange widened = usableTempoRange({100.0, 110.0});
-    check(widened.lowBpm == 100.0 && widened.highBpm == 200.0, "a range under an octave is widened at the top");
-    const TempoRange clamped = usableTempoRange({5.0, 1000.0});
-    check(clamped.lowBpm == 40.0 && clamped.highBpm == 240.0, "a range is kept between 40 and 240");
-    const TempoRange none = usableTempoRange({-1.0, 0.0});
-    check(none.lowBpm == 70.0 && none.highBpm == 180.0, "what is no range is the default one");
-    const TempoRange whole = usableTempoRange({-1.0, 0.0, true, false});
-    const TempoRange straight = usableTempoRange({-1.0, 0.0, false, true});
-    check(!standard.preferWholeBpm && !standard.straightOnly, "a whole BPM and straight grids only when asked for");
-    check(whole.preferWholeBpm && !whole.straightOnly && straight.straightOnly && !straight.preferWholeBpm,
-          "what is no range keeps what was asked for beside it");
+    check(standard.lowestBpm == 70.0 && standard.highestBpm == 180.0, "the default range is 70 to 180");
+    const TempoRange widened = usableTempoRange({.lowestBpm = 100.0, .highestBpm = 110.0});
+    check(widened.lowestBpm == 100.0 && widened.highestBpm == 200.0, "a range under an octave is widened at the top");
+    const TempoRange clamped = usableTempoRange({.lowestBpm = 5.0, .highestBpm = 1000.0});
+    check(clamped.lowestBpm == 40.0 && clamped.highestBpm == 240.0, "a range is kept between 40 and 240");
+    const TempoRange none = usableTempoRange({.lowestBpm = -1.0, .highestBpm = 0.0});
+    check(none.lowestBpm == 70.0 && none.highestBpm == 180.0, "what is no range is the default one");
+    check(GridOptions{}.shape == GridShape::FollowTempo, "a whole BPM and straight grids only when asked for");
 }
 
 void piecesGiveTheWhole()
@@ -982,8 +978,8 @@ void audioInPiecesIsTheAudioWhole()
     check(wholeKey.key && wholeKey.key == piecesKey.key && wholeKey.margin == piecesKey.margin, "a key fed in pieces is the key of the whole, to the digit");
 
     const Audio track = house(44100, 126.0, 40.0, 0.25);
-    const Analysis whole = analyze(track.samples, track.rate, TempoRange{88.0, 175.0});
-    Analyzer analyzer(track.rate, TempoRange{88.0, 175.0});
+    const Analysis whole = analyze(track.samples, track.rate, GridOptions{.tempoRange = {.lowestBpm = 88.0, .highestBpm = 175.0}});
+    Analyzer analyzer(track.rate, GridOptions{.tempoRange = {.lowestBpm = 88.0, .highestBpm = 175.0}});
     inPieces(track, analyzer);
     const Analysis pieces = analyzer.finish();
     bool sameWaveform = whole.waveform.entries.size() == pieces.waveform.entries.size() && whole.waveform.sampleCount == pieces.waveform.sampleCount;
@@ -1659,7 +1655,7 @@ void aWholeBpmIsKeptThroughNudgedStretches()
     for (const Case &made : {Case{15.0, 2}, Case{20.0, 2}, Case{30.0, 2}, Case{30.0, 3}, Case{45.0, 2}, Case{45.0, 3}}) {
         std::vector<double> beats;
         const Audio audio = nudgedForStretches(44100, 124.0, 240.0, made.byMs, made.nudged, beats);
-        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, TempoRange{70.0, 180.0, true});
+        const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, GridOptions{.shape = GridShape::PreferWholeBpm});
         const std::string name = "kicks nudged by " + number(made.byMs, 0) + " ms in " + std::to_string(made.nudged) + " stretches of 9";
         check(gridFromSamples(audio.samples, audio.rate).followsTempo, name + ": followed unless a whole BPM is preferred");
         check(!grid.followsTempo, name + ": the grid is straight");
@@ -1678,7 +1674,7 @@ void aWholeBpmDoesNotHoldATrackThatChangesTempo()
         for (const double after : {0.3, 0.5, 0.65}) {
             std::vector<double> kicks;
             const Audio audio = byTempoMap(44100, {{180.0 * after, from, from}, {180.0 * (1.0 - after), to, to}}, kicks);
-            const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, TempoRange{70.0, 180.0, true});
+            const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, GridOptions{.shape = GridShape::PreferWholeBpm});
             const GridAnalysis usual = gridFromSamples(audio.samples, audio.rate);
             const bool same = std::equal(grid.beats.begin(), grid.beats.end(), usual.beats.begin(), usual.beats.end(),
                                          [](const Beat &one, const Beat &other) { return one.timeMs == other.timeMs; });
@@ -1697,16 +1693,13 @@ void aWholeBpmDoesNotHoldATrackThatChangesTempo()
 // all through, and a steady one the grid it has anyway.
 void onlyStraightGridsWhenAskedFor()
 {
-    TempoRange straightOnly;
-    straightOnly.straightOnly = true;
     std::vector<double> kicks;
     const Audio paused = pausedOffTheBeat(44100, 124.0, 240.0, 0.25, 8.3, true, kicks);
     const Audio nudged = nudgedForStretches(44100, 124.0, 240.0, 30.0, 3, kicks);
     for (const Audio *audio : {&paused, &nudged}) {
         check(gridFromSamples(audio->samples, audio->rate).followsTempo, "followed unless straight grids are asked for");
-        for (const bool whole : {false, true}) {
-            straightOnly.preferWholeBpm = whole;
-            const GridAnalysis grid = gridFromSamples(audio->samples, audio->rate, straightOnly);
+        for (const GridShape shape : {GridShape::StraightOnly, GridShape::StraightWholeBpm}) {
+            const GridAnalysis grid = gridFromSamples(audio->samples, audio->rate, GridOptions{.shape = shape});
             check(!grid.followsTempo && grid.beats.size() > 400, "only straight grids: a straight grid, with its beats");
             double least = 1e9;
             double most = 0.0;
@@ -1718,10 +1711,9 @@ void onlyStraightGridsWhenAskedFor()
             check(most - least < 0.001, "only straight grids: every beat as long as the others");
         }
     }
-    straightOnly.preferWholeBpm = false;
     const Audio steady = pausedOffTheBeat(44100, 124.0, 120.0, 0.25, 8.0, true, kicks);
     const GridAnalysis usual = gridFromSamples(steady.samples, steady.rate);
-    const GridAnalysis asked = gridFromSamples(steady.samples, steady.rate, straightOnly);
+    const GridAnalysis asked = gridFromSamples(steady.samples, steady.rate, GridOptions{.shape = GridShape::StraightOnly});
     check(!usual.followsTempo && usual.beats.size() == asked.beats.size()
               && usual.beats.front().timeMs == asked.beats.front().timeMs && usual.beats.back().timeMs == asked.beats.back().timeMs,
           "only straight grids: a steady track's grid is the one it has anyway");
@@ -1736,7 +1728,7 @@ void aWholeBpmDoesNotHoldATrackThatJumps()
         for (const double pause : {4.25, 8.3, 12.5}) {
             std::vector<double> kicks;
             const Audio audio = pausedOffTheBeat(44100, 124.0, 240.0, 0.25, pause, true, kicks, after);
-            const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, TempoRange{70.0, 180.0, true});
+            const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate, GridOptions{.shape = GridShape::PreferWholeBpm});
             const std::size_t on = withABeatNear(grid, kicks, 10.0);
             check(on * 100 >= kicks.size() * 95, "a pause of " + number(pause, 2) + " beats after " + number(after, 1) + " of the track: "
                                                      + std::to_string(on) + " of " + std::to_string(kicks.size()) + " kicks on a beat");

@@ -365,9 +365,9 @@ ImportAnalyser TrackImportController::analyser() const
     // The tempo range as Preferences has it now: it may have changed
     // since the last run.
     const QSettings settings = openSeabassSettings();
-    const domain::TempoRange range = storedAnalysisTempoRange(settings);
-    return [range](const std::string &file, const application::CancellationToken &cancel, std::string *whyNot) {
-        return analyseForImport(file, cancel, range, whyNot);
+    const domain::GridOptions options = storedAnalysisGridOptions(settings);
+    return [options](const std::string &file, const application::CancellationToken &cancel, std::string *whyNot) {
+        return analyseForImport(file, cancel, options, whyNot);
     };
 }
 

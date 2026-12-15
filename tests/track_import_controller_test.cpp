@@ -1096,9 +1096,9 @@ int main(int argc, char **argv)
                 QSettings settings = openSeabassSettings();
                 settings.remove(QLatin1String(AnalysisStaticGridsOnlyKey));
                 // The whole BPM travels in the same value.
-                assert(!storedAnalysisTempoRange(settings).preferWholeBpm && !storedAnalysisTempoRange(settings).straightOnly);
+                assert(storedAnalysisGridOptions(settings).shape == musicanalyze::GridShape::FollowTempo);
                 settings.setValue(QLatin1String(AnalysisPreferWholeBpmKey), true);
-                assert(storedAnalysisTempoRange(settings).preferWholeBpm && !storedAnalysisTempoRange(settings).straightOnly);
+                assert(storedAnalysisGridOptions(settings).shape == musicanalyze::GridShape::PreferWholeBpm);
                 settings.remove(QLatin1String(AnalysisPreferWholeBpmKey));
                 settings.sync();
             }
@@ -1232,7 +1232,7 @@ int main(int argc, char **argv)
             request.playlist = ImportPlaylist{"Again", false, std::nullopt};
             request.date = "2026-11-26";
             request.analyser = [](const std::string &file, const application::CancellationToken &cancel, std::string *) {
-                auto made = analyseForImport(file, cancel, domain::TempoRange{88.0, 175.0});
+                auto made = analyseForImport(file, cancel, domain::GridOptions{.tempoRange = {.lowestBpm = 88.0, .highestBpm = 175.0}});
                 auto keyless = std::make_shared<ImportAnalysis>(*made);
                 keyless->key.clear();
                 return std::shared_ptr<const ImportAnalysis>(keyless);
@@ -2038,7 +2038,7 @@ int main(int argc, char **argv)
                 assert(testing::sqlExec(mdb, "UPDATE Track SET isBeatGridLocked = 1 WHERE id = " + row.sourceId));
                 const auto engineGridBefore = infrastructure::engine::readBeatGrid(stick.engineUtf8(), row.sourceId);
                 const auto analysis = analyseForImport(pathToUtf8(onStick / "t extra.wav"), application::CancellationToken{},
-                                                       domain::TempoRange{88.0, 175.0});
+                                                       domain::GridOptions{.tempoRange = {.lowestBpm = 88.0, .highestBpm = 175.0}});
                 auto change = std::make_unique<ReanalyseTrackChange>(
                     pathToUtf8(onStick / "t extra.wav"), "/Contents/UnknownArtist/UnknownAlbum/t extra.wav",
                     pathToQString(stick.root), QString(), engine, std::vector<ReanalyseTrackChange::AnalysisFileOf>{}, analysis,
@@ -2080,7 +2080,7 @@ int main(int argc, char **argv)
                 assert(testing::sqlExec(mdb, "DELETE FROM Track WHERE id = " + rows[2].sourceId));
                 writeBeatChordWav(onStick / "t noengine.wav", 39, 120.0, aMinor, 0.37);
                 const auto analysis = analyseForImport(pathToUtf8(onStick / "t noengine.wav"),
-                                                       application::CancellationToken{}, domain::TempoRange{88.0, 175.0});
+                                                       application::CancellationToken{}, domain::GridOptions{.tempoRange = {.lowestBpm = 88.0, .highestBpm = 175.0}});
                 const std::optional<std::string> datPath =
                     infrastructure::rekordbox::findAnlzPathForTrackId(pathToUtf8(stick.pioneer),
                                                                       static_cast<std::uint32_t>(std::stoul(rows[0].sourceId)));
@@ -3118,11 +3118,11 @@ int main(int argc, char **argv)
                    && entry.waveformRevision == revisions.waveform);
             assert(entry.libraryVersion == musicanalyze::version());
             QSettings settings = openSeabassSettings();
-            const domain::TempoRange range = musicanalyze::usableTempoRange(storedAnalysisTempoRange(settings));
+            const domain::TempoRange range = musicanalyze::usableTempoRange(storedAnalysisGridOptions(settings).tempoRange);
             std::cerr << "  " << name << ": tempo " << entry.tempoMin << " to " << entry.tempoMax << ", key '" << entry.key
                       << "' written " << entry.keyWritten << std::endl;
-            assert(entry.tempoMin == local::formatTempoBpm(range.lowBpm)
-                   && entry.tempoMax == local::formatTempoBpm(range.highBpm));
+            assert(entry.tempoMin == local::formatTempoBpm(range.lowestBpm)
+                   && entry.tempoMax == local::formatTempoBpm(range.highestBpm));
             assert(entry.fileSize == fs::file_size(file));
             assert(entry.fileMtimeUnix == infrastructure::stick_backup::toUnixSeconds(fs::last_write_time(file)));
             const domain::Track pdb = rowOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)), name);
@@ -3138,7 +3138,7 @@ int main(int argc, char **argv)
             assert(entry.analysedAtUnix > 0);
             // How sure the analyser was, as it reported it for this file:
             // the same file analysed again gives the same numbers.
-            const auto heard = analyseForImport(pathToUtf8(file), application::CancellationToken{}, range);
+            const auto heard = analyseForImport(pathToUtf8(file), application::CancellationToken{}, storedAnalysisGridOptions(settings));
             assert(heard && heard->provenance);
             std::cerr << "  " << name << ": grid confidence " << entry.gridConfidence << " (analyser "
                       << heard->confidence << "), follows tempo " << entry.gridFollowsTempo << ", key margin '"

@@ -20,7 +20,7 @@ namespace seabass::gui
 // among a few ranges, as rekordbox offers it, stored as "low-high" under
 // AnalysisTempoRangeKey. Whoever analyses audio for the user (the track
 // import; the page that will analyse a library) reads it with
-// storedAnalysisTempoRange() and hands it to domain::analyseAudio().
+// storedAnalysisGridOptions() and hands it to domain::analyseAudio().
 inline constexpr char AnalysisTempoRangeKey[] = "music/analysisTempoRange";
 
 inline QString defaultAnalysisTempoRange()
@@ -44,26 +44,27 @@ inline domain::TempoRange tempoRangeOf(const QString &choice)
         return {};
     }
     const QStringList ends = choice.split(QLatin1Char('-'));
-    return {ends.at(0).toDouble(), ends.at(1).toDouble()};
+    return {.lowestBpm = ends.at(0).toDouble(), .highestBpm = ends.at(1).toDouble()};
 }
 
 // Whether a track whose tempo seems to move gets a straight grid at a
-// whole BPM where one fits (TempoRange::preferWholeBpm). Off by default:
+// whole BPM where one fits (musicanalyze::GridShape::PreferWholeBpm). Off by default:
 // by ear it was better about as often as it was worse.
 inline constexpr char AnalysisPreferWholeBpmKey[] = "music/analysisPreferWholeBpm";
 
 // Whether every track gets a static grid, one tempo all through
-// (TempoRange::straightOnly). Off by default.
+// (musicanalyze::GridShape::StraightOnly). Off by default.
 inline constexpr char AnalysisStaticGridsOnlyKey[] = "music/analysisStaticGridsOnly";
 
-// What the analyser is given: the range and the two choices above.
-inline domain::TempoRange storedAnalysisTempoRange(const QSettings &settings)
+// What the analyser is given: the range, and the shape the two choices
+// above make together.
+inline domain::GridOptions storedAnalysisGridOptions(const QSettings &settings)
 {
-    domain::TempoRange range =
-        tempoRangeOf(settings.value(QLatin1String(AnalysisTempoRangeKey), defaultAnalysisTempoRange()).toString());
-    range.preferWholeBpm = settings.value(QLatin1String(AnalysisPreferWholeBpmKey), false).toBool();
-    range.straightOnly = settings.value(QLatin1String(AnalysisStaticGridsOnlyKey), false).toBool();
-    return range;
+    return {
+        .tempoRange = tempoRangeOf(settings.value(QLatin1String(AnalysisTempoRangeKey), defaultAnalysisTempoRange()).toString()),
+        .shape = domain::gridShapeOf(settings.value(QLatin1String(AnalysisPreferWholeBpmKey), false).toBool(),
+                                     settings.value(QLatin1String(AnalysisStaticGridsOnlyKey), false).toBool()),
+    };
 }
 
 // Analyse again: a track whose cues on the old grid all move by less than

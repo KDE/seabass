@@ -7,7 +7,7 @@
 namespace musicanalyze
 {
 
-Analyzer::Analyzer(int sampleRateHz, TempoRange range) : m_grid(sampleRateHz, range), m_key(sampleRateHz), m_waveform(sampleRateHz) {}
+Analyzer::Analyzer(int sampleRateHz, const GridOptions &options) : m_grid(sampleRateHz, options), m_key(sampleRateHz), m_waveform(sampleRateHz) {}
 
 void Analyzer::feed(std::span<const float> samples)
 {
@@ -27,9 +27,9 @@ Analysis Analyzer::finish()
     return analysis;
 }
 
-Analysis analyze(std::span<const float> samples, int sampleRateHz, TempoRange range)
+Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOptions &options)
 {
-    Analyzer analyzer(sampleRateHz, range);
+    Analyzer analyzer(sampleRateHz, options);
     analyzer.feed(samples);
     return analyzer.finish();
 }

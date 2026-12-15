@@ -94,7 +94,7 @@ signals:
     void ready();
 
 private:
-    static Result analyseFile(const QString &path, const musicanalyze::TempoRange &range,
+    static Result analyseFile(const QString &path, const musicanalyze::GridOptions &options,
                               const std::shared_ptr<std::atomic<bool>> &stop);
     void take(const QUrl &file, const Result &result);
 

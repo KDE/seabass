@@ -113,7 +113,7 @@ void MetronomeTrack::load(const QUrl &file)
         m_watcher->deleteLater();
     }
     const QSettings settings = openSeabassSettings();
-    const domain::TempoRange range = storedAnalysisTempoRange(settings);
+    const domain::GridOptions options = storedAnalysisGridOptions(settings);
     auto *watcher = new QFutureWatcher<Result>(this);
     m_watcher = watcher;
     connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, file] {
@@ -134,10 +134,10 @@ void MetronomeTrack::load(const QUrl &file)
     // which the end of the process waits for without limit.
     const QString path = file.toLocalFile();
     const std::shared_ptr<std::atomic<bool>> stop = m_stop;
-    watcher->setFuture(runRead([path, range, stop] { return analyseFile(path, range, stop); }));
+    watcher->setFuture(runRead([path, options, stop] { return analyseFile(path, options, stop); }));
 }
 
-MetronomeTrack::Result MetronomeTrack::analyseFile(const QString &path, const musicanalyze::TempoRange &range,
+MetronomeTrack::Result MetronomeTrack::analyseFile(const QString &path, const musicanalyze::GridOptions &options,
                                                    const std::shared_ptr<std::atomic<bool>> &stop)
 {
     Result result;
@@ -157,7 +157,7 @@ MetronomeTrack::Result MetronomeTrack::analyseFile(const QString &path, const mu
         result.error = QStringLiteral("This file could not be decoded");
         return result;
     }
-    musicanalyze::Analyzer analyzer(decoder.sampleRate(), range);
+    musicanalyze::Analyzer analyzer(decoder.sampleRate(), options);
     std::vector<float> piece(65536);
     QElapsedTimer inAnalyzer;
     qint64 analyzerNs = 0;

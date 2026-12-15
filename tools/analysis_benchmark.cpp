@@ -688,8 +688,9 @@ std::optional<std::vector<std::string>> parseAnalyserList(const std::string &lis
     return names;
 }
 
-// The tempo range Seabass's own analyser is run with (--tempo-range).
-domain::TempoRange seabassTempoRange;
+// The tempo range Seabass's own analyser is run with (--tempo-range), and
+// the grid's shape (--grid-choice).
+domain::GridOptions seabassGridOptions;
 
 // "88-175" as a range. False for anything else.
 bool parseTempoRange(const std::string &text, domain::TempoRange &range)
@@ -709,19 +710,18 @@ bool parseTempoRange(const std::string &text, domain::TempoRange &range)
     if (end == high.c_str() || *end != '\0' || !(lowBpm > 0.0) || !(highBpm > lowBpm) || !std::isfinite(highBpm)) {
         return false;
     }
-    range.lowBpm = lowBpm;
-    range.highBpm = highBpm;
+    range.lowestBpm = lowBpm;
+    range.highestBpm = highBpm;
     return true;
 }
 
 // --grid-choice. False for a word that is none of the three.
-bool parseGridChoice(const std::string &text, domain::TempoRange &range)
+bool parseGridChoice(const std::string &text, musicanalyze::GridShape &shape)
 {
     if (text != "whole-bpm" && text != "static" && text != "both") {
         return false;
     }
-    range.preferWholeBpm = text != "static";
-    range.straightOnly = text != "whole-bpm";
+    shape = domain::gridShapeOf(text != "static", text != "whole-bpm");
     return true;
 }
 
@@ -732,9 +732,10 @@ void printTempoRange(const std::vector<std::string> &analyserNames)
     if (std::find(analyserNames.begin(), analyserNames.end(), "seabass") == analyserNames.end()) {
         return;
     }
-    const domain::TempoRange range = domain::SeabassGridAnalyser(seabassTempoRange).tempoRange();
-    std::printf("seabass: tempo range %g to %g BPM%s%s\n", range.lowBpm, range.highBpm,
-                range.preferWholeBpm ? ", a whole BPM preferred" : "", range.straightOnly ? ", only static grids" : "");
+    const domain::GridOptions options = domain::SeabassGridAnalyser(seabassGridOptions).options();
+    std::printf("seabass: tempo range %g to %g BPM%s%s\n", options.tempoRange.lowestBpm, options.tempoRange.highestBpm,
+                domain::prefersWholeBpm(options.shape) ? ", a whole BPM preferred" : "",
+                domain::isStraightOnly(options.shape) ? ", only static grids" : "");
 }
 
 // A grid analyser by its name: Seabass's own, or one of the baseline's
@@ -742,7 +743,7 @@ void printTempoRange(const std::vector<std::string> &analyserNames)
 std::unique_ptr<domain::GridAnalyser> makeGridAnalyser(const std::string &name)
 {
     if (name == "seabass") {
-        return std::make_unique<domain::SeabassGridAnalyser>(seabassTempoRange);
+        return std::make_unique<domain::SeabassGridAnalyser>(seabassGridOptions);
     }
 #ifdef SEABASS_ANALYSIS_BASELINE
     return baseline::makeBaselineGridAnalyser(name);
@@ -863,11 +864,11 @@ int synthMode(int argc, char **argv)
         } else if (arg == "--analyser" && i + 1 < argc) {
             analyserList = argv[++i];
         } else if (arg == "--tempo-range" && i + 1 < argc) {
-            if (!parseTempoRange(argv[++i], seabassTempoRange)) {
+            if (!parseTempoRange(argv[++i], seabassGridOptions.tempoRange)) {
                 return usage();
             }
         } else if (arg == "--grid-choice" && i + 1 < argc) {
-            if (!parseGridChoice(argv[++i], seabassTempoRange)) {
+            if (!parseGridChoice(argv[++i], seabassGridOptions.shape)) {
                 return usage();
             }
         } else if (arg == "--preset" && i + 1 < argc) {
@@ -1441,11 +1442,11 @@ int audioMode(int argc, char **argv)
         } else if (arg == "--audio-root") {
             audioRoot = pathFromUtf8(value);
         } else if (arg == "--tempo-range") {
-            if (!parseTempoRange(value, seabassTempoRange)) {
+            if (!parseTempoRange(value, seabassGridOptions.tempoRange)) {
                 return usage();
             }
         } else if (arg == "--grid-choice") {
-            if (!parseGridChoice(value, seabassTempoRange)) {
+            if (!parseGridChoice(value, seabassGridOptions.shape)) {
                 return usage();
             }
         } else if (arg == "--scratch") {

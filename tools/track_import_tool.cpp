@@ -83,7 +83,9 @@ int main(int argc, char **argv)
     std::string stick, playlist, tsvPath;
     bool create = false, analyse = true, covers = true;
     int jobs = 4;
-    domain::TempoRange range;
+    domain::GridOptions options;
+    bool preferWholeBpm = false;
+    bool staticGrids = false;
     std::vector<std::string> offered;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -106,13 +108,13 @@ int main(int argc, char **argv)
         } else if (arg == "--jobs") {
             jobs = std::atoi(value().c_str());
         } else if (arg == "--prefer-whole-bpm") {
-            range.preferWholeBpm = true;
+            preferWholeBpm = true;
         } else if (arg == "--static-grids") {
-            range.straightOnly = true;
+            staticGrids = true;
         } else if (arg == "--low") {
-            range.lowBpm = std::atof(value().c_str());
+            options.tempoRange.lowestBpm = std::atof(value().c_str());
         } else if (arg == "--high") {
-            range.highBpm = std::atof(value().c_str());
+            options.tempoRange.highestBpm = std::atof(value().c_str());
         } else if (arg == "--tsv") {
             tsvPath = value();
         } else if (arg == "--list") {
@@ -163,9 +165,10 @@ int main(int argc, char **argv)
     if (covers) {
         request.coverReader = gui::readCoverPictures;
     }
+    options.shape = domain::gridShapeOf(preferWholeBpm, staticGrids);
     if (analyse) {
-        request.analyser = [range](const std::string &file, const application::CancellationToken &cancel,
-                                   std::string *whyNot) { return gui::analyseForImport(file, cancel, range, whyNot); };
+        request.analyser = [options](const std::string &file, const application::CancellationToken &cancel,
+                                     std::string *whyNot) { return gui::analyseForImport(file, cancel, options, whyNot); };
         request.analysisJobs = jobs;
     }
 

@@ -340,12 +340,12 @@ QStringList AppSettingsController::analysisTempoRanges()
 
 int AppSettingsController::analysisTempoLowBpm() const
 {
-    return static_cast<int>(tempoRangeOf(m_analysisTempoRange).lowBpm);
+    return static_cast<int>(tempoRangeOf(m_analysisTempoRange).lowestBpm);
 }
 
 int AppSettingsController::analysisTempoHighBpm() const
 {
-    return static_cast<int>(tempoRangeOf(m_analysisTempoRange).highBpm);
+    return static_cast<int>(tempoRangeOf(m_analysisTempoRange).highestBpm);
 }
 
 void AppSettingsController::setKeyNotation(const QString &value)

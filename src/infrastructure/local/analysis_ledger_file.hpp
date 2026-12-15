@@ -93,7 +93,7 @@
 //   with it, where none does.
 // - analyserSettings: the two choices in Preferences the analysis ran
 //   with (formatAnalyserSettings()): "w" prefer a whole BPM
-//   (TempoRange::preferWholeBpm), "s" only static grids (straightOnly),
+//   (GridShape::PreferWholeBpm), "s" only static grids (StraightOnly),
 //   "ws" both, "-" neither, "?" not recorded (an entry read
 //   from version 2).
 //

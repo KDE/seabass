@@ -164,7 +164,7 @@ int main()
     // \return that says what an error looks like, and a \since.
     const std::vector<FunctionContract> functions = {
         {"grid.hpp", "TempoRange usableTempoRange(", {"range"}},
-        {"grid.hpp", "GridAnalysis gridFromSamples(", {"samples", "sampleRateHz", "range"}},
+        {"grid.hpp", "GridAnalysis gridFromSamples(", {"samples", "sampleRateHz", "options"}},
         {"grid.hpp", "void feed(std::span<const float> samples)", {"samples"}},
         {"grid.hpp", "GridAnalysis finish()", {}},
         {"grid.hpp", "double usualBpm(", {"beats"}},
@@ -185,7 +185,7 @@ int main()
         {"experimental/mix.hpp", "GrooveFit grooveFit(const MixMeasures", {"a", "b"}},
         {"experimental/mix.hpp", "double lowAwayFromTheKicks(", {"m"}},
         {"experimental/mix.hpp", "bool kicksAlike(", {"a", "b", "toleranceMs"}},
-        {"analysis.hpp", "Analysis analyze(", {"samples", "sampleRateHz", "range"}},
+        {"analysis.hpp", "Analysis analyze(", {"samples", "sampleRateHz", "options"}},
         {"analysis.hpp", "Analysis finish()", {}},
         {"error.hpp", "const char *errorString(", {"error"}},
         {"grid.hpp", "bool isValid() const", {}},

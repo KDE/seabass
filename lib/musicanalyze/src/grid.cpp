@@ -1063,8 +1063,8 @@ Periods periodsOf(const TempoRange &range)
     // 70.00 or 69.99, and is at 70 in a range from 70.
     constexpr double Room = 0.005;
     constexpr double MoreThanAnOctave = 2.05;
-    return {60000.0 / range.highBpm * (1.0 - Room), 60000.0 / range.lowBpm * (1.0 + Room),
-            range.highBpm > MoreThanAnOctave * range.lowBpm};
+    return {60000.0 / range.highestBpm * (1.0 - Room), 60000.0 / range.lowestBpm * (1.0 + Room),
+            range.highestBpm > MoreThanAnOctave * range.lowestBpm};
 }
 
 // ------------------------------------------------------------------- folds
@@ -2362,7 +2362,7 @@ bool holdsAnotherTempo(const std::vector<double> &beats, double period)
 }
 
 // Music made on a computer is mostly at a whole number of BPM. With
-// TempoRange::preferWholeBpm a track that would be followed is asked
+// GridShape::PreferWholeBpm a track that would be followed is asked
 // whether it is such a one whose windows say little: the straight grids
 // at the whole BPMs within 2 percent of the two tempos found (the
 // straight grid's and the followed one's) and inside the tempo range,
@@ -2374,7 +2374,8 @@ bool holdsAnotherTempo(const std::vector<double> &beats, double period)
 //  - explains a fifth of them more than any tempo between;
 //  - sits on the hits nearly as tightly as the grid the track gets
 //    otherwise: the followed one, which was set on them one by one, or
-//    with `straightOnly` the straight one that was measured;
+//    with `straightOnly` (GridShape::StraightWholeBpm) the straight one
+//    that was measured;
 //  - is not left behind by the track after a jump (goesOnWithout());
 //  - and, unless the track is to be straight whatever it does, the track
 //    does not hold another tempo for a stretch (holdsAnotherTempo()).
@@ -2716,13 +2717,11 @@ TempoRange usableTempoRange(TempoRange range)
     // least an octave. What is no range at all is the default one.
     constexpr double Lowest = 40.0;
     constexpr double Highest = 240.0;
-    if (!(range.lowBpm > 0.0) || !(range.highBpm >= range.lowBpm) || !std::isfinite(range.highBpm)) {
-        const TempoRange standard;
-        range.lowBpm = standard.lowBpm;
-        range.highBpm = standard.highBpm;
+    if (!(range.lowestBpm > 0.0) || !(range.highestBpm >= range.lowestBpm) || !std::isfinite(range.highestBpm)) {
+        range = TempoRange{};
     }
-    range.lowBpm = std::clamp(range.lowBpm, Lowest, Highest / 2.0);
-    range.highBpm = std::clamp(range.highBpm, 2.0 * range.lowBpm, Highest);
+    range.lowestBpm = std::clamp(range.lowestBpm, Lowest, Highest / 2.0);
+    range.highestBpm = std::clamp(range.highestBpm, 2.0 * range.lowestBpm, Highest);
     return range;
 }
 
@@ -2731,8 +2730,10 @@ namespace
 
 // The grid of a track from its onsets: all of the analysis after the
 // listening.
-GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
+GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, GridShape shape)
 {
+    const bool preferWholeBpm = shape == GridShape::PreferWholeBpm || shape == GridShape::StraightWholeBpm;
+    const bool straightOnly = shape == GridShape::StraightOnly || shape == GridShape::StraightWholeBpm;
     GridAnalysis analysis;
     const std::vector<double> &onsets = both.forBeat;
     const Periods allowed = periodsOf(range);
@@ -2934,8 +2935,8 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
             moves = taken && followed.size() >= 8;
             if (moves) {
                 const std::optional<StraightGrid> whole =
-                    range.preferWholeBpm
-                        ? wholeBpmGrid(onsets, *curve, allowed, {period, phase, sure}, followed, range.straightOnly)
+                    preferWholeBpm
+                        ? wholeBpmGrid(onsets, *curve, allowed, {period, phase, sure}, followed, straightOnly)
                         : std::nullopt;
                 if (whole) {
                     period = whole->period;
@@ -2943,7 +2944,7 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range)
                     straight = straightBeats(period, phase, last);
                     sure = whole->share;
                     moves = false;
-                } else if (range.straightOnly) {
+                } else if (straightOnly) {
                     moves = false;
                 } else {
                     sure = followedSure;
@@ -3027,7 +3028,8 @@ double usualBpm(const std::vector<Beat> &beats)
 class BeatGridAnalyzer::State
 {
 public:
-    State(int sampleRateHz, TempoRange range) : hasRate(sampleRateHz > 0), range(usableTempoRange(range))
+    State(int sampleRateHz, const GridOptions &options)
+        : hasRate(sampleRateHz > 0), range(usableTempoRange(options.tempoRange)), shape(options.shape)
     {
         if (sampleRateHz >= GridLowestSampleRateHz) {
             listener.emplace(sampleRateHz);
@@ -3038,10 +3040,11 @@ public:
     // False where what was given as the sample rate is none (0, or less).
     bool hasRate;
     TempoRange range;
+    GridShape shape;
     bool any = false;
 };
 
-BeatGridAnalyzer::BeatGridAnalyzer(int sampleRateHz, TempoRange range) : m_state(std::make_unique<State>(sampleRateHz, range)) {}
+BeatGridAnalyzer::BeatGridAnalyzer(int sampleRateHz, const GridOptions &options) : m_state(std::make_unique<State>(sampleRateHz, options)) {}
 
 BeatGridAnalyzer::~BeatGridAnalyzer() = default;
 BeatGridAnalyzer::BeatGridAnalyzer(BeatGridAnalyzer &&) noexcept = default;
@@ -3075,14 +3078,15 @@ GridAnalysis BeatGridAnalyzer::finish()
     }
     const Onsets onsets = m_state->listener->finish();
     const TempoRange range = m_state->range;
+    const GridShape shape = m_state->shape;
     // The listening is let go of before the grid is worked out.
     m_state.reset();
-    return gridFromOnsets(onsets, range);
+    return gridFromOnsets(onsets, range, shape);
 }
 
-GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, TempoRange range)
+GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, const GridOptions &options)
 {
-    BeatGridAnalyzer analyzer(sampleRateHz, range);
+    BeatGridAnalyzer analyzer(sampleRateHz, options);
     analyzer.feed(samples);
     return analyzer.finish();
 }

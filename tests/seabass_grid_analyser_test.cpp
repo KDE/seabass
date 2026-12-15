@@ -329,7 +329,7 @@ void slowAndSparse()
         InMemoryPcmSource source(audio, rate);
         // 62 BPM is under the default range, which would give it out as
         // 124; in a range that holds it, it is 62.
-        SeabassGridAnalyser analyser(bpm < 70.0 ? TempoRange{58.0, 115.0} : TempoRange{});
+        SeabassGridAnalyser analyser({.tempoRange = bpm < 70.0 ? TempoRange{.lowestBpm = 58.0, .highestBpm = 115.0} : TempoRange{}});
         const GridAnalysis analysis = analyser.analyse(source);
         const std::string name = "a kick alone at " + std::to_string(static_cast<int>(bpm)) + " BPM";
         check(!analysis.beats.empty(), name + ": a grid");
@@ -367,23 +367,23 @@ void tempoRanges()
         const char *what;
     };
     const std::array<Case, 6> cases{{
-        {{88.0, 175.0}, TempoRelation::Same, "88 to 175: 174"},
-        {{98.0, 195.0}, TempoRelation::Same, "98 to 195: 174"},
-        {{58.0, 115.0}, TempoRelation::Half, "58 to 115: 87"},
-        {{45.0, 90.0}, TempoRelation::Half, "45 to 90: 87"},
+        {{.lowestBpm = 88.0, .highestBpm = 175.0}, TempoRelation::Same, "88 to 175: 174"},
+        {{.lowestBpm = 98.0, .highestBpm = 195.0}, TempoRelation::Same, "98 to 195: 174"},
+        {{.lowestBpm = 58.0, .highestBpm = 115.0}, TempoRelation::Half, "58 to 115: 87"},
+        {{.lowestBpm = 45.0, .highestBpm = 90.0}, TempoRelation::Half, "45 to 90: 87"},
         // Narrower than an octave: widened at the top, to 100 to 200.
-        {{100.0, 110.0}, TempoRelation::Same, "100 to 110, widened: 174"},
+        {{.lowestBpm = 100.0, .highestBpm = 110.0}, TempoRelation::Same, "100 to 110, widened: 174"},
         // No range at all: the default one, in which both 87 and 174 lie.
         // In doubt it is the double.
-        {{0.0, -1.0}, TempoRelation::Unknown, "no range: the default"},
+        {{.lowestBpm = 0.0, .highestBpm = -1.0}, TempoRelation::Unknown, "no range: the default"},
     }};
     for (const Case &c : cases) {
         InMemoryPcmSource source(audio, rate);
-        SeabassGridAnalyser analyser(c.range);
+        SeabassGridAnalyser analyser({.tempoRange = c.range});
         const GridAnalysis analysis = analyser.analyse(source);
         const BeatGridComparison compared = compareBeatGrids(analysis.beats, truth);
         if (c.expected == TempoRelation::Unknown) {
-            check(analyser.tempoRange().lowBpm == 70.0 && analyser.tempoRange().highBpm == 180.0, c.what);
+            check(analyser.tempoRange().lowestBpm == 70.0 && analyser.tempoRange().highestBpm == 180.0, c.what);
             check(compared.tempo == TempoRelation::Same,
                   std::string(c.what) + ": 174, was " + tempoRelationName(compared.tempo));
         } else {
@@ -409,7 +409,7 @@ void tempoRanges()
             addNote(slow, rate, at, 3000.0, 0.3, 0.001, 0.02);
         }
         InMemoryPcmSource source(slow, rate);
-        SeabassGridAnalyser analyser(TempoRange{45.0, 90.0});
+        SeabassGridAnalyser analyser({.tempoRange = {.lowestBpm = 45.0, .highestBpm = 90.0}});
         const BeatGridComparison compared = compareBeatGrids(analyser.analyse(source).beats, thuds);
         check(compared.tempo == TempoRelation::Same,
               std::string("45 to 90, a thud at 60 and a tick at 90: 60, was ") + tempoRelationName(compared.tempo));
@@ -426,7 +426,7 @@ void tempoRanges()
             addKick(fast, rate, at);
         }
         InMemoryPcmSource source(fast, rate);
-        SeabassGridAnalyser analyser(TempoRange{40.0, 80.0});
+        SeabassGridAnalyser analyser({.tempoRange = {.lowestBpm = 40.0, .highestBpm = 80.0}});
         const GridAnalysis analysis = analyser.analyse(source);
         check(analysis.beats.size() > 40, "40 to 80, a kick at 170: a grid");
         if (analysis.beats.size() > 40) {
@@ -440,14 +440,14 @@ void tempoRanges()
         check(analysis.confidence > 0.8, "40 to 80, a kick at 170: sure of it");
     }
 
-    const TempoRange widened = SeabassGridAnalyser(TempoRange{100.0, 110.0}).tempoRange();
-    check(widened.lowBpm == 100.0 && widened.highBpm == 200.0, "a range under an octave is widened at the top");
-    const TempoRange point = SeabassGridAnalyser(TempoRange{100.0, 100.0}).tempoRange();
-    check(point.lowBpm == 100.0 && point.highBpm == 200.0, "a range of one tempo is widened as well");
-    const TempoRange lowered = SeabassGridAnalyser(TempoRange{200.0, 250.0}).tempoRange();
-    check(lowered.lowBpm == 120.0 && lowered.highBpm == 240.0, "a range too high has its bottom brought down");
-    const TempoRange clamped = SeabassGridAnalyser(TempoRange{5.0, 1000.0}).tempoRange();
-    check(clamped.lowBpm == 40.0 && clamped.highBpm == 240.0, "a range is kept between 40 and 240 BPM");
+    const TempoRange widened = SeabassGridAnalyser({.tempoRange = {.lowestBpm = 100.0, .highestBpm = 110.0}}).tempoRange();
+    check(widened.lowestBpm == 100.0 && widened.highestBpm == 200.0, "a range under an octave is widened at the top");
+    const TempoRange point = SeabassGridAnalyser({.tempoRange = {.lowestBpm = 100.0, .highestBpm = 100.0}}).tempoRange();
+    check(point.lowestBpm == 100.0 && point.highestBpm == 200.0, "a range of one tempo is widened as well");
+    const TempoRange lowered = SeabassGridAnalyser({.tempoRange = {.lowestBpm = 200.0, .highestBpm = 250.0}}).tempoRange();
+    check(lowered.lowestBpm == 120.0 && lowered.highestBpm == 240.0, "a range too high has its bottom brought down");
+    const TempoRange clamped = SeabassGridAnalyser({.tempoRange = {.lowestBpm = 5.0, .highestBpm = 1000.0}}).tempoRange();
+    check(clamped.lowestBpm == 40.0 && clamped.highestBpm == 240.0, "a range is kept between 40 and 240 BPM");
 }
 
 // A tempo or its double, in doubt the double. A kick and a quieter snare
@@ -515,7 +515,7 @@ void movingInARange(double fromBpm, double toBpm, TempoRange range, const std::s
         at += 60.0 / (fromBpm + (toBpm - fromBpm) * at / seconds);
     }
     InMemoryPcmSource source(audio, rate);
-    SeabassGridAnalyser analyser(range);
+    SeabassGridAnalyser analyser({.tempoRange = range});
     const GridAnalysis analysis = analyser.analyse(source);
     const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, FollowedGridEarlierMs);
     check(c.tempo == TempoRelation::Same, what + ": the tempo, was " + tempoRelationName(c.tempo));
@@ -864,7 +864,7 @@ void theOneCall()
     // A source read piece by piece gives what its samples give at once.
     InMemoryPcmSource houseSource(house.samples, house.sampleRate);
     std::string sourceError = "not looked at";
-    const AudioAnalysis read = analyseAudio(houseSource, TempoRange{}, &sourceError);
+    const AudioAnalysis read = analyseAudio(houseSource, GridOptions{}, &sourceError);
     bool sameRead = read.grid.beats.size() == one.grid.beats.size() && read.waveform.entries.size() == one.waveform.entries.size()
                     && read.bpm == one.bpm && read.key.key == one.key.key && read.key.margin == one.key.margin && sourceError.empty();
     for (std::size_t i = 0; sameRead && i < one.grid.beats.size(); ++i) {
@@ -875,7 +875,7 @@ void theOneCall()
     }
     check(sameRead, "the one call on a source: what the samples give, to the last digit");
     InMemoryPcmSource noRate(house.samples, 0);
-    const AudioAnalysis unread = analyseAudio(noRate, TempoRange{}, &sourceError);
+    const AudioAnalysis unread = analyseAudio(noRate, GridOptions{}, &sourceError);
     check(!sourceError.empty() && !unread.grid.isValid() && unread.grid.beats.empty(), "the one call on a source that failed: its error, and no grid");
 
     const synth::SynthTrack drummer = synth::renderSynthTrack(*synth::synthPreset("live-drummer-96"));
@@ -891,7 +891,7 @@ void theOneCall()
         addKick(fast, rate, at);
     }
     within(analyseAudio(fast, rate).bpm, 84.0, 171.0, "the one call: a kick at 170 in the default range");
-    within(analyseAudio(fast, rate, TempoRange{40.0, 80.0}).bpm, 40.0, 80.0, "the one call: the same kick in 40 to 80");
+    within(analyseAudio(fast, rate, GridOptions{.tempoRange = {.lowestBpm = 40.0, .highestBpm = 80.0}}).bpm, 40.0, 80.0, "the one call: the same kick in 40 to 80");
 
     const AudioAnalysis nothing = analyseAudio({}, rate);
     check(!nothing.grid.isValid() && nothing.grid.beats.empty() && nothing.bpm == 0.0 && nothing.waveform.entries.empty(),
@@ -911,8 +911,8 @@ int main()
     stabsBetweenTheBeatsForASection();
     drummerWhoFallsBehindForAWhile();
     stabsOnAFifthOfTheTrack();
-    movingInARange(45.0, 50.0, TempoRange{40.0, 80.0}, "a kick from 45 to 50 BPM in 40 to 80");
-    movingInARange(205.0, 230.0, TempoRange{120.0, 240.0}, "a kick from 205 to 230 BPM in 120 to 240");
+    movingInARange(45.0, 50.0, TempoRange{.lowestBpm = 40.0, .highestBpm = 80.0}, "a kick from 45 to 50 BPM in 40 to 80");
+    movingInARange(205.0, 230.0, TempoRange{.lowestBpm = 120.0, .highestBpm = 240.0}, "a kick from 205 to 230 BPM in 120 to 240");
     heldTones();
     noiseIsUnsure();
     sectionsThatAnswer();

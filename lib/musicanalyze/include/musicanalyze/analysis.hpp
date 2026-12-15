@@ -51,9 +51,10 @@ struct Analysis
 /// \param samples Mono audio, full scale 1.0; read once and not kept. No
 /// samples is an error in the grid, the key and the waveform part.
 /// \param sampleRateHz The rate of `samples`, in Hz.
-/// \param range Which tempo is the beat where half or double would do as
-/// well: the default suits most music; drum and bass at its faster tempo
-/// wants about 88 to 175.
+/// \param options How the grid is looked for: its tempo range says which
+/// tempo is the beat where half or double would do as well (the default
+/// suits most music; drum and bass at its faster tempo wants about 88 to
+/// 175), its shape whether a moving tempo is followed.
 /// \return Everything the library makes of the audio: grid, tempo, key,
 /// waveform, and the revisions that made them. Times in the result are
 /// milliseconds from the first sample, tempo is in beats per minute;
@@ -62,7 +63,7 @@ struct Analysis
 ///
 /// A free function with no shared state: reentrant, calls from several
 /// threads at once are safe, each on its own audio.
-Analysis analyze(std::span<const float> samples, int sampleRateHz, TempoRange range = {});
+Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {});
 
 /// The same of audio that comes in pieces, a decoder's buffers say: feed()
 /// them in order, of any length, then finish(). The result is the one
@@ -82,11 +83,11 @@ Analysis analyze(std::span<const float> samples, int sampleRateHz, TempoRange ra
 class Analyzer
 {
 public:
-    /// \brief Analyzes audio at `sampleRateHz`, working in `range`.
+    /// \brief Analyzes audio at `sampleRateHz`, the grid looked for with `options`.
     /// \param sampleRateHz The rate of the audio fed, in Hz.
-    /// \param range Which tempos may come out.
+    /// \param options Which tempos may come out and the grid's shape.
     /// \since 0.2
-    explicit Analyzer(int sampleRateHz, TempoRange range = {});
+    explicit Analyzer(int sampleRateHz, const GridOptions &options = {});
 
     /// \brief The next piece of audio, in order, of any length.
     /// \param samples Mono audio, full scale 1.0; copied, so the buffer may
