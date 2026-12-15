@@ -193,13 +193,23 @@ TestCase {
         controllerFixture.makeFilesystemRepairSucceedWhenFinished();
         controller.repairStickFilesystem();
         compare(controller.repairingFilesystem, true, "the repair starts with the stick free");
-        compare(EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK"), false,
+        // An entry that succeeds is remembered, so cleanup() gives it
+        // back and a failure here does not block the tests that follow.
+        const enteredDuringRepair = EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK");
+        if (enteredDuringRepair) {
+            testCase.heldDirectWriteLibrary = pageLibraryId;
+        }
+        compare(enteredDuringRepair, false,
                 "another direct write is refused while the repair runs");
         controllerFixture.finishFilesystemRepair();
         tryCompare(controller, "repairingFilesystem", false);
-        verify(EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK"),
-               "and may start once the repair has finished");
+        const enteredAfterRepair = EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK");
+        if (enteredAfterRepair) {
+            testCase.heldDirectWriteLibrary = pageLibraryId;
+        }
+        verify(enteredAfterRepair, "and may start once the repair has finished");
         EditSessionRegistry.leaveDirectWrite(pageLibraryId);
+        testCase.heldDirectWriteLibrary = "";
         controllerFixture.restoreFilesystemRepair();
     }
 
