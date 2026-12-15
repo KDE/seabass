@@ -362,6 +362,21 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
 
     fs::create_directories(outputPath);
 
+    // Removes the whole output folder of an export that is refused. What
+    // is in it may be unscrubbed, so a folder that stays is said. An empty
+    // one that stays holds nothing to warn about.
+    const auto removeRefusedOutput = [&] {
+        infrastructure::removeTreeDeepestFirst(outputPath);
+        const fs::path folder = infrastructure::longPathSafe(outputPath);
+        std::error_code ec;
+        const bool there = fs::exists(folder, ec);
+        if (!ec && (!there || fs::is_empty(folder, ec)) && !ec) {
+            return;
+        }
+        summary.outputError = "the folder " + outputDir + " could not be removed and may still hold copies of your "
+                              "library that are not anonymized. Delete it yourself, and do not share anything from it";
+    };
+
     // Set when a library whose anonymizer failed left its staging folder
     // behind and that folder could not be removed: no zip may be written
     // then, because the staging holds raw, never-scrubbed copies.
@@ -485,10 +500,11 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     // checked FIRST, before anything below: it still holds raw,
     // never-scrubbed copies, so no zip may be written at all (#298), and
     // running the verifier would only add the misleading "this export
-    // still held real data" message after an ordinary copy error -- the
-    // copy failure and the left-behind folder are what gets reported.
+    // still held real data" message after an ordinary copy error. The
+    // copy failure is reported, and so is the output folder if it cannot
+    // be removed now either.
     if (failedStagingLeftBehind) {
-        infrastructure::removeTreeDeepestFirst(outputPath);
+        removeRefusedOutput();
         return summary;
     }
 
@@ -500,7 +516,7 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     // it while still carrying the real path of a deleted track. See #35
     // for why that removal can fail at all.
     if (!summary.unanonymizableFilesLeftBehind.empty() || !summary.rowsNotAnonymized.empty()) {
-        infrastructure::removeTreeDeepestFirst(outputPath);
+        removeRefusedOutput();
         return summary;
     }
 
@@ -508,7 +524,7 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     if (!verification.ok) {
         summary.verificationFailed = true;
         summary.verificationReport = verification.describe();
-        infrastructure::removeTreeDeepestFirst(outputPath);
+        removeRefusedOutput();
         return summary;
     }
 

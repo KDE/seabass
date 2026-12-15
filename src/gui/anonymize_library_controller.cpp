@@ -93,8 +93,11 @@ AnonymizeLibraryTaskResult runAnonymizeTask(QString rekordboxPath, QString engin
                 // found to still hold real data, and thrown away. Say so
                 // plainly: the whole point of the check is that nobody
                 // sends a leaking export believing it is clean.
-                errors << "This export still held real data, so it was not written. Nothing was left "
-                          "on disk. Please report this."
+                // A folder that could not be removed is in outputError.
+                errors << QString(summary.outputError.empty()
+                                      ? "This export still held real data, so it was not written. Nothing was left "
+                                        "on disk. Please report this."
+                                      : "This export still held real data, so it was not written. Please report this.")
                        << QString::fromStdString(summary.verificationReport);
             }
             result.errorMessage = errors.join("\n");

@@ -146,12 +146,14 @@ struct AnonymizationSummary
     // Set when the finished export failed its own verification (see
     // infrastructure/anonymization_verifier.hpp). No zip was written and
     // the staging directory was removed: there is nothing to share, which
-    // is the point.
+    // is the point. If it could not be removed, outputError says so.
     bool verificationFailed = false;
     std::string verificationReport;
     // Set when the output location was refused before anything was
     // written: it already existed with content, or it lies inside a
-    // library being read. Nothing was created or removed.
+    // library being read. Nothing was created or removed. Also set when
+    // an export was refused and its folder, which may hold unscrubbed
+    // copies, could not be removed.
     std::string outputError;
 
     bool succeeded() const;

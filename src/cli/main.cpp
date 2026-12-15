@@ -3448,7 +3448,9 @@ int runAnonymizeCommand(bool wantRekordbox, bool wantEngine, const std::optional
         // is clean.
         Console::error("");
         Console::error("This export still held real data, so it was NOT written.");
-        Console::error("Nothing was left on disk. Please report this with the detail below.");
+        // A folder that could not be removed is in outputError, said above.
+        Console::error(std::string(summary.outputError.empty() ? "Nothing was left on disk. " : "")
+                       + "Please report this with the detail below.");
         Console::error("");
         Console::error(summary.verificationReport);
         return 1;
