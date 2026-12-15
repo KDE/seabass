@@ -205,9 +205,9 @@ struct OpenedArchive
     {
         std::error_code ec;
         bool unfinished = false;
-        // A first guess only, and one that cannot be trusted: both calls
-        // take an error_code and neither answer distinguishes "not there"
-        // from "I could not look". It decides whether to open at all; the
+        // A first guess only, and one that cannot be trusted: entryHoldsBytes
+        // answers true when it could not look, so this can try to open an
+        // archive that is not there. It decides whether to open at all; the
         // authoritative answer is taken from the opened file below.
         existedBefore = infrastructure::entryHoldsBytes(options.archivePath);
         if (!recover && !existedBefore) {

@@ -229,7 +229,6 @@ struct Opened
     // central directory and then failed its own verification.
     std::optional<JournalRecord> unfinishedUpdate(const fs::path &journalPath, bool thorough) const
     {
-        std::error_code ec;
         if (!infrastructure::entryHoldsBytes(journalPath)) {
             return std::nullopt;
         }
