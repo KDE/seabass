@@ -214,7 +214,8 @@ public:
     const WriteMeasurements &writeMeasurements() const { return m_measured; }
     // A scratch copy's commit: `bytes` written to the stick in `seconds`;
     // smaller writes are left out, their time is mostly the filesystem's
-    // own bookkeeping.
+    // own bookkeeping. Not for one that waited for another program to let
+    // go of the file: that says nothing of the stick.
     void noteWriteMeasured(std::uintmax_t bytes, double seconds);
     void noteFoldMeasured(double seconds);
     // An Engine playlist edit written straight into the stick's m.db:
@@ -228,7 +229,8 @@ public:
     // The save loop, after a change that landed: `seconds` it took,
     // checkpoints included. What of it was neither an Engine edit nor
     // time that was no edit (a backup, a wait for the undo copy, a big
-    // write) counts as its OneLibrary edit, when it made one.
+    // write) counts as its OneLibrary edit, when it made one. A change
+    // that waited for another program's open file is not measured.
     void noteChangeMeasured(double seconds);
     // Seconds of the change running that were no edit of its own: a
     // backup it made, its wait for the undo copy and that copy's
@@ -267,8 +269,10 @@ public:
     // Waits for an undo copy startUndoCopyInBackground() began, and
     // registers its records as backupAllNow() would have. Throws "could
     // not back up before saving: ..." when it failed, after removing the
-    // records it had made; every later join answers the same. A no-op
-    // when none is running.
+    // records it had made; every later join answers the same. One that
+    // met a file another program has open is taken again here instead,
+    // where the save waits for that program and says so. A no-op when none
+    // is running.
     void joinUndoCopy();
     // Tests: the undo copy running alongside waits this long before it
     // copies anything, so what the save does meanwhile is certain to come
@@ -652,6 +656,7 @@ private:
     int m_changeEngineEdits = 0;
     double m_changeNotEditSeconds = 0.0;
     bool m_changeOneLibraryDirect = false;
+    std::uint64_t m_changeWaitsBefore = 0;
 
     // The -wal / -journal beside a SQLite database, when they exist and
     // hold bytes: backed up with the main file so a restore cannot go
@@ -669,6 +674,13 @@ private:
     };
     BackupPlan planBackup(const std::vector<BackupTarget> &targets) const;
 
+    // A file as it was right before it was copied.
+    struct Copied
+    {
+        std::string path;
+        infrastructure::StickDatabaseStamp::File before;
+    };
+
     // The undo copy startUndoCopyInBackground() began: per label, the
     // record it made, for the join.
     struct UndoCopyDone
@@ -684,12 +696,25 @@ private:
     size_t m_undoCopyFiles = 0;
     // Set by a join that found the copy failed: what every later join throws.
     std::optional<std::string> m_undoCopyFailed;
+    // What that copy was to hold, as it was when the copy began. Nothing of
+    // it is written before the join, so one that differs at a retake was
+    // changed by another program (#271).
+    std::vector<BackupTarget> m_undoCopyTargets;
+    std::vector<Copied> m_undoCopyBefore;
+    // The copy met a file another program has open. It does not wait on its
+    // own thread, where nobody would hear of it and Cancel would not end
+    // it: the next joinUndoCopy() takes it again on the save's thread.
+    bool m_undoCopyOwed = false;
+    void retakeUndoCopy();
     // The store's repair notes while the copy runs, for the log at the join:
     // log() is not for two threads.
     std::mutex m_undoCopyNotesMutex;
     std::vector<std::string> m_undoCopyNotes;
+    // The running copy's answer, without taking it again.
+    void collectUndoCopy();
     // Joins without throwing, for the paths that report a failure already
-    // (rollbacks, discards); the failure stays for the next join to throw.
+    // (rollbacks, discards); the failure stays for the next join to throw,
+    // and a copy to take again for the next to take.
     void joinUndoCopyQuietly() noexcept;
 
     application::CancellationToken m_cancel;
@@ -785,11 +810,6 @@ private:
     // the save has not yet been cleared to write, as they were just before:
     // after a wait for an open file every one must still be like that, or
     // the copies show two states of the stick (#271).
-    struct Copied
-    {
-        std::string path;
-        infrastructure::StickDatabaseStamp::File before;
-    };
     std::map<std::string, Copied> m_copied;  // normalizedPathKey
     std::uint64_t m_waitsSeen = infrastructure::openFileWaits();
     void noteBeforeCopying(const std::string &file);

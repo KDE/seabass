@@ -280,6 +280,9 @@ void SaveContext::noteEngineEditDone()
 
 void SaveContext::noteChangeMeasured(double seconds)
 {
+    if (infrastructure::openFileWaits() != m_changeWaitsBefore) {
+        return;
+    }
     m_measured.engineEditSeconds += m_changeEngineSeconds;
     m_measured.engineEdits += m_changeEngineEdits;
     if (m_changeOneLibraryDirect) {
@@ -599,14 +602,18 @@ namespace
 class UndoCopyFailed : public std::runtime_error
 {
 public:
-    UndoCopyFailed(const std::string &what, int made, int removed, std::vector<std::string> stayed)
-        : std::runtime_error(what), made(made), removed(removed), stayed(std::move(stayed))
+    UndoCopyFailed(const std::string &what, int made, int removed, std::vector<std::string> stayed, bool metOpenFile)
+        : std::runtime_error(what), made(made), removed(removed), stayed(std::move(stayed)),
+          metOpenFile(metOpenFile)
     {
     }
     int made;
     int removed;
     std::vector<std::string> stayed;
+    bool metOpenFile;
 };
+// The database a -wal or -journal belongs to; any other file itself.
+std::string databaseOf(const std::string &path);
 }  // namespace
 
 namespace
@@ -652,6 +659,14 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
         m_undoCopyNotes.push_back(note);
     });
     const size_t files = plan.files();
+    std::vector<Copied> before;
+    for (const auto *byLabelOf : {&plan.byLabel, &plan.absentByLabel}) {
+        for (const auto &entry : *byLabelOf) {
+            for (const std::string &file : entry.second) {
+                before.push_back({file, infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100)});
+            }
+        }
+    }
     try {
         // The thread touches the store and the files, nothing of this
         // object: the records are registered at the join, on this thread.
@@ -660,6 +675,8 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
             if (delay.count() > 0) {
                 std::this_thread::sleep_for(delay);
             }
+            const infrastructure::NeverWait here;
+            const std::uint64_t waitsBefore = infrastructure::openFileWaits();
             std::vector<UndoCopyDone> done;
             try {
                 for (const std::string &label : plan.labelOrder) {
@@ -683,7 +700,8 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
                         stayed.push_back(copy.record.id);
                     }
                 }
-                throw UndoCopyFailed(e.what(), static_cast<int>(done.size()), removed, std::move(stayed));
+                throw UndoCopyFailed(e.what(), static_cast<int>(done.size()), removed, std::move(stayed),
+                                     infrastructure::openFileWaits() != waitsBefore);
             }
             return done;
         });
@@ -694,6 +712,8 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
     }
     m_undoCopyPending = std::move(pending);
     m_undoCopyFiles = files;
+    m_undoCopyTargets = targets;
+    m_undoCopyBefore = std::move(before);
     return true;
 }
 
@@ -702,9 +722,62 @@ void SaveContext::joinUndoCopy()
     if (m_undoCopyFailed) {
         throw std::runtime_error(*m_undoCopyFailed);
     }
-    if (!m_undoCopy.valid()) {
-        return;
+    if (m_undoCopy.valid()) {
+        collectUndoCopy();
     }
+    // Not for a save that failed: it has written nothing of the stick's own
+    // and goes back, so there is nothing to undo, and nothing to wait for.
+    if (m_undoCopyOwed && !m_saveFailed) {
+        retakeUndoCopy();
+    }
+}
+
+void SaveContext::retakeUndoCopy()
+{
+    m_undoCopyOwed = false;
+    m_undoCopyPending.clear();
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        // Times its own archives for the change running.
+        const double notEditBefore = m_changeNotEditSeconds;
+        backupAllNow(m_undoCopyTargets);
+        std::string changed;
+        for (const Copied &file : m_undoCopyBefore) {
+            const std::string key = application::normalizedPathKey(databaseOf(file.path));
+            // Compared by its commit (mayReplace()), which knows a time that
+            // moved on the same bytes is no change.
+            if (m_scratchSources.contains(key) && m_redirects.contains(key)) {
+                continue;
+            }
+            const auto differs = [&file] {
+                return !infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file.path), 100)
+                            .sameAsFarAsRead(file.before);
+            };
+            // Again once the stick is known to be there: one that went is
+            // nobody's change.
+            if (differs() && settled() && differs()) {
+                m_changedByOthers.insert(application::normalizedPathKey(file.path));
+                changed = pathToUtf8(pathFromUtf8(file.path).filename());
+            }
+        }
+        if (!changed.empty()) {
+            throw std::runtime_error(changed
+                                     + " was changed by another program while Seabass waited for an open file. Open "
+                                       "the stick again to see what is on it now.");
+        }
+        m_changeNotEditSeconds = notEditBefore;
+    } catch (const std::exception &e) {
+        m_undoCopyFailed = std::string("could not back up before saving: ") + e.what();
+        log().record("save: " + *m_undoCopyFailed);
+        throw std::runtime_error(*m_undoCopyFailed);
+    }
+    log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)
+                 + " file(s) taken again, after another program had one of them open");
+    noteChangeTimeNotEdit(secondsSince(started));
+}
+
+void SaveContext::collectUndoCopy()
+{
     // The wait and the registration are not the edit of a change that
     // joins: timed whole, and left out of its time (noteChangeMeasured()).
     // The copy's own seconds are not: it ran alongside, mostly while
@@ -719,6 +792,7 @@ void SaveContext::joinUndoCopy()
         done = copy.get();
     } catch (const UndoCopyFailed &e) {
         failure = e.what();
+        m_undoCopyOwed = e.metOpenFile;
         if (e.made > 0) {
             log().record("backup failed: removed " + std::to_string(e.removed) + " of " + std::to_string(e.made)
                          + " record(s) this save had already made");
@@ -739,6 +813,11 @@ void SaveContext::joinUndoCopy()
     }
     for (const std::string &note : notes) {
         log().record("save: " + note);
+    }
+    if (m_undoCopyOwed) {
+        // Its files stay pending: none has its copy yet.
+        log().record("save: the undo copy met an open file and is taken again: " + *failure);
+        return;
     }
     m_undoCopyPending.clear();
     if (failure) {
@@ -774,7 +853,9 @@ void SaveContext::joinUndoCopy()
 void SaveContext::joinUndoCopyQuietly() noexcept
 {
     try {
-        joinUndoCopy();
+        if (m_undoCopy.valid()) {
+            collectUndoCopy();
+        }
     } catch (...) {
         // Kept in m_undoCopyFailed for the next join to throw.
     }
@@ -1058,6 +1139,7 @@ void SaveContext::beginChange(const std::vector<BackupTarget> &declared)
     m_changeNotEditSeconds = 0.0;
     m_engineEditNotEditBefore = 0.0;
     m_changeOneLibraryDirect = false;
+    m_changeWaitsBefore = infrastructure::openFileWaits();
     std::vector<std::string> files;
     for (const BackupTarget &target : declared) {
         noteEngineDbWrite(target.file);

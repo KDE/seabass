@@ -52,8 +52,9 @@
 //       a OneLibrary playlist add: no copy taken, the add in the live file
 //       (and the rating the restore writes);
 //    f. a log appearing beside the live exportLibrary.db during the save:
-//       the copy is not put over it, and the save goes back whole, m.db
-//       (whose copy was already committed) included;
+//       the copy is not put over it, and what the save wrote goes back,
+//       m.db (whose copy was already committed) included. The log is the
+//       other program's and stays (#271);
 //    g. a copy that cannot be folded into one file (a reader holds a read
 //       transaction on it): refused, and the save goes back whole;
 //    h. the restore of e after the add: it gets the add's writer on the
@@ -67,9 +68,14 @@
 //    l. one add against an m.db too large for it to pay for a copy: Engine
 //       written directly;
 //    m. the live m.db written beside the save, no log left: the copy is not
-//       put over it, and the save goes back whole.
+//       put over it, m.db stays as the other program wrote it (#271) and
+//       the rest goes back;
+//    n. to s. the measured route, and the undo copy taken alongside;
+//    t. that copy meeting a file another program has open: taken again on
+//       the save's own thread; u. changed by that program before: left.
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -82,6 +88,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -103,6 +110,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/work_counters.hpp"
 #include "engine_change_fixture.hpp"
 #include "fixture_copy.hpp"
@@ -1376,8 +1384,9 @@ int main(int argc, char **argv)
     }
 
     // 3f. A log appears beside the stick's exportLibrary.db while the save
-    //     builds its copy: the copy is not put over it, the save goes back
-    //     whole -- m.db too, whose copy was committed before.
+    //     builds its copy: the copy is not put over it, and what the save
+    //     wrote goes back, m.db too, whose copy was committed before. The
+    //     log is another program's, so it stays and is named (#271).
     if (wanted("3f")) {
         const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_live_log");
         foldOneLibrary(s);
@@ -1392,7 +1401,8 @@ int main(int argc, char **argv)
         assert(contains(log, oneLibraryCopy) && "precondition: the copy was taken");
         assert(contains(log, "has a log beside it; not committing") && "the commit refused");
         assert(!contains(log, "committed the onelibrary scratch copy"));
-        assert(failed.error.contains(QStringLiteral("changed during the save")) && failed.rolledBack);
+        assert(failed.error.contains(QStringLiteral("changed during the save")));
+        assert(failed.error.contains(QStringLiteral("another program changed exportLibrary.db")) && !failed.rolledBack);
         const Catalogs after = catalogsOf(s);
         assert(after.pdb == before.pdb && "export.pdb the bytes it was");
         assert(after.oneLibrary == before.oneLibrary && "exportLibrary.db the bytes it was");
@@ -1400,9 +1410,11 @@ int main(int argc, char **argv)
         for (const auto &f : sidecarsOf(s)) {
             std::cerr << "3f left beside: " << f << "\n";
         }
-        assert(sidecarsOf(s).empty() && "the log that appeared went with the rest of the save");
-        std::cout << "case 3f (a log beside the live database at the commit: the copy refused, the save back "
-                     "whole) OK\n";
+        assert(sidecarsOf(s).size() == 1 && "nothing beside the databases but that log");
+        assert(testing::fileBytes(pathFromUtf8(pathToUtf8(oneLibraryDb(s)) + "-wal")) == std::string(4096, 'x')
+               && "the log as the other program left it");
+        std::cout << "case 3f (a log beside the live database at the commit: the copy refused, the log left, the "
+                     "rest back) OK\n";
     }
 
     // 3g. The scratch copy cannot be folded into one file -- a reader holds
@@ -1532,8 +1544,9 @@ int main(int argc, char **argv)
 
     // 3m. Something writes the stick's m.db itself while the save builds its
     //     copy, and leaves no log (m.db keeps a rollback journal): the file
-    //     changed since the copy was taken, so the copy is not put over it,
-    //     and the save goes back whole.
+    //     changed since the copy was taken, so the copy is not put over it.
+    //     m.db stays as it was written there, and is named (#271); the
+    //     other two go back.
     if (wanted("3m")) {
         const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_live_engine_written");
         foldOneLibrary(s);
@@ -1547,11 +1560,19 @@ int main(int argc, char **argv)
         assert(contains(log, engineCopy) && "precondition: the copy was taken");
         assert(contains(log, "was written since the scratch copy was taken") && "the commit refused");
         assert(!contains(log, "committed the engine scratch copy"));
-        assert(failed.error.contains(QStringLiteral("changed during the save")) && failed.rolledBack);
+        assert(failed.error.contains(QStringLiteral("changed during the save")));
+        assert(failed.error.contains(QStringLiteral("another program changed m.db")) && !failed.rolledBack);
         assert(sidecarsOf(s).empty());
+        {
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open_v2(pathToUtf8(engineDb(s)).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+            assert(sqlite3_exec(db, "SELECT x FROM TestForeign;", nullptr, nullptr, nullptr) == SQLITE_OK
+                   && "what the other program wrote is still there");
+            sqlite3_close(db);
+        }
         const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3", "a05.mp3"};
         assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}) && "the add went back in all three");
-        std::cout << "case 3m (m.db written beside the save: the copy refused, the save back whole) OK\n";
+        std::cout << "case 3m (m.db written beside the save: the copy refused, m.db left, the rest back) OK\n";
     }
 
     // 3n. What saves measured of the stick decides the route, and a save
@@ -1795,6 +1816,64 @@ int main(int argc, char **argv)
         assert(after.oneLibrary == before.oneLibrary && after.pdb == before.pdb);
         std::cout << "case 3r (Engine straight on the stick, OneLibrary through its copy: Engine's write waits for "
                      "the undo copy, Undo restores m.db as it was) OK\n";
+    }
+
+    // 3t. Another program has export.pdb open with no sharing as the undo
+    //     copy alongside reads it (#271): that copy ends at once, and it is
+    //     taken again on the save's own thread, where the save may wait and
+    //     says so. The save lands whole, with its undo. 3u: that program
+    //     changed the file as well, after the save had read its rows: the
+    //     save stops and leaves that file as the program left it.
+    for (const bool changes : {false, true}) {
+        if (!wanted(changes ? "3u" : "3t")) {
+            continue;
+        }
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, changes ? "held_saves_undo_alongside_changed"
+                                                                        : "held_saves_undo_alongside_held");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        const fs::path pdb = s.pioneer / "rekordbox" / "export.pdb";
+        const auto savesThread = std::this_thread::get_id();
+        std::atomic<int> refusedAlongside{0};
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            if (path != pathToUtf8(pdb) || std::this_thread::get_id() == savesThread) {
+                return false;
+            }
+            if (refusedAlongside++ == 0 && changes) {
+                std::ofstream(pdb, std::ios::binary | std::ios::app) << "theirs";
+            }
+            return true;
+        };
+        // The copy waits, so the rows of export.pdb are read before it.
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(500));
+        const SaveLoopResult saved =
+            save({std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All)}, p, e);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        const std::string log = logOf(s.root);
+        assert(refusedAlongside > 0 && "precondition: the copy alongside met the open file");
+        assert(contains(log, "the undo copy met an open file and is taken again"));
+        assert(sidecarsOf(s).empty());
+        if (changes) {
+            std::cerr << "3u error: " << saved.error.toStdString() << "\n";
+            assert(saved.error.contains(QStringLiteral("export.pdb was changed by another program")));
+            const Catalogs after = catalogsOf(s);
+            assert(after.pdb == before.pdb + "theirs" && "export.pdb as the other program left it");
+            assert(after.oneLibrary == before.oneLibrary && after.engine == before.engine);
+            std::cout << "case 3u (a file changed before the undo copy is taken again is left alone) OK\n";
+            continue;
+        }
+        requireSaved(saved);
+        const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+        requireSaved(testing::undoSave(saved, p, e));
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && after.oneLibrary == before.oneLibrary && after.engine == before.engine
+               && "Undo Last Save restored all three from the copy taken again");
+        std::cout << "case 3t (an undo copy alongside that meets an open file is taken again by the save) OK\n";
     }
 
     // 3s. The mirror of 3r: slow to edit Engine, so OneLibrary is written

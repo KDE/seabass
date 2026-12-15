@@ -269,6 +269,7 @@ void FormatWriteSession::commit(bool ok)
         }
     }
     const auto commitStarted = std::chrono::steady_clock::now();
+    const std::uint64_t waitsBefore = infrastructure::openFileWaits();
     // Nor may anything have written the live file itself since the copy was
     // taken, and the copy would go over what was written: commitScratchCopy()
     // looks right before every try to replace it. A filesystem that keeps
@@ -292,7 +293,7 @@ void FormatWriteSession::commit(bool ok)
     {
         std::error_code ec;
         const auto committed = fs::file_size(scratchFile, ec);
-        if (!ec) {
+        if (!ec && infrastructure::openFileWaits() == waitsBefore) {
             m_ctx.noteWriteMeasured(
                 committed,
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - commitStarted).count());
