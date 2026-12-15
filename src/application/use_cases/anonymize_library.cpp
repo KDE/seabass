@@ -314,6 +314,12 @@ bool AnonymizationSummary::succeeded() const
         && unanonymizableFilesLeftBehind.empty() && rowsNotAnonymized.empty();
 }
 
+std::function<bool(const fs::path &)> &AnonymizeLibrary::folderStaysForTesting()
+{
+    static std::function<bool(const fs::path &)> hook;
+    return hook;
+}
+
 AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> &rekordboxRoot,
                                                 const std::optional<std::string> &engineRoot,
                                                 const std::string &outputDir, const AnonymizationOptions &options,
@@ -362,11 +368,18 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
 
     fs::create_directories(outputPath);
 
+    const auto removeTree = [](const fs::path &folder) {
+        if (const auto &stays = folderStaysForTesting(); stays && stays(folder)) {
+            return;
+        }
+        infrastructure::removeTreeDeepestFirst(folder);
+    };
+
     // Removes the whole output folder of an export that is refused. What
     // is in it may be unscrubbed, so a folder that stays is said. An empty
     // one that stays holds nothing to warn about.
     const auto removeRefusedOutput = [&] {
-        infrastructure::removeTreeDeepestFirst(outputPath);
+        removeTree(outputPath);
         const fs::path folder = infrastructure::longPathSafe(outputPath);
         std::error_code ec;
         const bool there = fs::exists(folder, ec);
@@ -381,6 +394,15 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     // behind and that folder could not be removed: no zip may be written
     // then, because the staging holds raw, never-scrubbed copies.
     bool failedStagingLeftBehind = false;
+    const auto removeFailedStaging = [&](const fs::path &staging) {
+        removeTree(staging);
+        // longPathSafe: past MAX_PATH, exists() on the plain path says "not
+        // there" without an error, and the raw copies would be zipped.
+        std::error_code ec;
+        if (fs::exists(infrastructure::longPathSafe(staging), ec) || ec) {
+            failedStagingLeftBehind = true;
+        }
+    };
 
     if (rekordboxRoot) {
         summary.rekordboxAttempted = true;
@@ -393,12 +415,7 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
         // folder at once: the verifier below must not be the only thing
         // standing between those copies and the zip (#298).
         if (!result.errorMessage.empty()) {
-            const fs::path staging = outputPath / "rekordbox";
-            infrastructure::removeTreeDeepestFirst(staging);
-            std::error_code stillThereEc;
-            if (fs::exists(staging, stillThereEc) || stillThereEc) {
-                failedStagingLeftBehind = true;
-            }
+            removeFailedStaging(outputPath / "rekordbox");
         }
         summary.rekordboxTracksAnonymized = result.tracksAnonymized;
         summary.rekordboxArtistsRenamed = result.artistsRenamed;
@@ -425,12 +442,7 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
         // leaves raw copies in its staging folder, and they must not
         // reach the zip (#298).
         if (!result.errorMessage.empty()) {
-            const fs::path staging = outputPath / "engine";
-            infrastructure::removeTreeDeepestFirst(staging);
-            std::error_code stillThereEc;
-            if (fs::exists(staging, stillThereEc) || stillThereEc) {
-                failedStagingLeftBehind = true;
-            }
+            removeFailedStaging(outputPath / "engine");
         }
         summary.engineTracksAnonymized = result.tracksAnonymized;
         summary.enginePlaylistsRenamed = result.playlistsRenamed;

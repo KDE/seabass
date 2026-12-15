@@ -9,9 +9,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #include <djinterop/djinterop.hpp>
 
@@ -499,6 +501,40 @@ int main()
                && "a failed Engine library's never-scrubbed copies must not be in the zip");
         assert(fs::exists(extracted / "rekordbox") && "the zip really was read back");
         std::cout << "case 5 (a failed Engine library's raw staging copies are not in the zip, and the failure is reported) OK\n";
+    }
+
+    // The staging folder of a failed library that cannot be removed holds
+    // raw copies. No zip is written then, whatever the other library did,
+    // and the output folder goes as a whole. If that stays too, it is named.
+    {
+        const fs::path source = root / "ext_only_source";  // from case 4
+        const auto run = [&](const fs::path &outDir, std::function<bool(const fs::path &)> stays) {
+            AnonymizeLibrary::folderStaysForTesting() = std::move(stays);
+            AnonymizeLibrary useCase;
+            auto summary = useCase.execute(seabass::pathToUtf8(source), seabass::pathToUtf8(engineSource),
+                                           seabass::pathToUtf8(outDir), AnonymizationOptions{});
+            AnonymizeLibrary::folderStaysForTesting() = nullptr;
+            assert(!summary.succeeded());
+            assert(!summary.rekordboxError.empty());
+            assert(!summary.verificationFailed);
+            assert(summary.outputZipPath.empty());
+            fs::path zip = outDir;
+            zip += ".zip";
+            assert(!fs::exists(zip) && "no zip while a failed library's raw copies could not be removed");
+            return summary;
+        };
+
+        const fs::path stuckDir = root / "out_stuck";
+        const auto stuck = run(stuckDir, [](const fs::path &) { return true; });
+        assert(fs::exists(stuckDir / "rekordbox" / "rekordbox" / "exportExt.pdb") && "the raw copy really stayed");
+        assert(stuck.outputError.find(seabass::pathToUtf8(stuckDir)) != std::string::npos);
+        assert(stuck.outputError.find("could not be removed") != std::string::npos);
+
+        const fs::path freedDir = root / "out_freed";
+        const auto freed = run(freedDir, [&](const fs::path &folder) { return folder != freedDir; });
+        assert(!fs::exists(freedDir));
+        assert(freed.outputError.empty() && "nothing stayed, so nothing is said to have stayed");
+        std::cout << "case 6 (raw copies that cannot be removed: no zip, and the folder is named if it stays) OK\n";
     }
 
     // A file that could not be removed is a failed export, on its own.

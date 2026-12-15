@@ -6,6 +6,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -178,6 +180,11 @@ public:
                                   const std::optional<std::string> &engineRoot, const std::string &outputDir,
                                   const AnonymizationOptions &options,
                                   ProgressReporter &reporter = NullProgressReporter::instance());
+
+    // For tests: asked before a failed library's staging folder or a
+    // refused export's output folder is removed. True leaves the folder
+    // as it is, as when another program holds a file in it.
+    static std::function<bool(const std::filesystem::path &)> &folderStaysForTesting();
 };
 
 }  // namespace seabass::application
