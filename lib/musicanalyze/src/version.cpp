@@ -4,6 +4,8 @@
 
 #include "musicanalyze/version.hpp"
 
+#include "musicanalyze/experimental/mix.hpp"
+
 #define MUSICANALYZE_TEXT_OF(x) #x
 #define MUSICANALYZE_TEXT(x) MUSICANALYZE_TEXT_OF(x)
 
@@ -20,5 +22,15 @@ Revisions revisions()
 {
     return Revisions{GridRevision, KeyRevision, WaveformRevision};
 }
+
+namespace experimental
+{
+
+int mixRevision()
+{
+    return MixRevision;
+}
+
+}  // namespace experimental
 
 }  // namespace musicanalyze

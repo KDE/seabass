@@ -429,6 +429,11 @@ Audio chords(int rate, const std::vector<std::vector<int>> &progression, double 
 // digit written.
 constexpr double GridTimeRoomMs = 0.005;
 
+// How far before the click of its hits the library sets a straight grid:
+// its own calibration, private to grid.cpp since 0.9. A change there is a
+// change of GridRevision, and this follows it.
+constexpr double HitBeforeTheClickMs = 0.7;
+
 // One line of results.txt: a part, a name, and what was found.
 struct Line
 {

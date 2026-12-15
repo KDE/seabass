@@ -1224,6 +1224,17 @@ void aWholeTrackTooLongIsRefusedAtOnce()
 #endif
 }
 
+// The linked library says which revision made its measures, and a
+// result carries it: a caller compares a stored result with that, not
+// with the number in the header it was built with.
+void theLinkedRevisionIsSaid()
+{
+    check(mixRevision() == MixRevision, "mixRevision() is the MixRevision the library was built with");
+    Recipe recipe;
+    const Track track = make(recipe);
+    check(measureMix(track.samples, track.rate, track.beats).revision == mixRevision(), "a result carries mixRevision()");
+}
+
 void aMeterIsSafeToMisuse()
 {
     MixMeter meter(44100);
@@ -1512,6 +1523,7 @@ int main(int argc, char **argv)
     samplesThatAreNoNumberAreSilence();
     aWholeTrackTooLongIsRefusedAtOnce();
     aMeterIsSafeToMisuse();
+    theLinkedRevisionIsSaid();
     checkResults(arguments[0]);
     if (failures != 0) {
         std::cerr << failures << " failed\n";

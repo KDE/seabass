@@ -34,7 +34,7 @@ namespace musicanalyze
 /// Grid 2: the audio is listened to in blocks (the same grid on 2,828 of
 /// 2,831 tracks, see grid.cpp), and no grid is looked for under 8 kHz.
 /// Grid 3: a straight grid is set on the click of its hits (by up to
-/// 5 ms, see HitBeforeTheClickMs in grid.hpp).
+/// 5 ms, see HitBeforeTheClickMs in grid.cpp).
 /// Grid 4: the tempo curve reads the onset function with every rise
 /// spread over some 10 ms either way (CurveHearsWithinMs in grid.cpp):
 /// other followed grids, other tracks followed, and another confidence
@@ -82,8 +82,12 @@ struct Revisions
 /// \since 0.1
 const char *version();
 /// \brief The revisions of the library that is linked.
-/// \return One revision number a part, as in the headers a caller was built
-/// with.
+/// \return One revision number a part, of the library that is linked:
+/// the same as GridRevision, KeyRevision and WaveformRevision in the
+/// headers a caller was built with where those match the library. A
+/// caller that stores results compares them with this, not with the
+/// header's numbers. The experimental mix measures have their own,
+/// experimental::mixRevision() in experimental/mix.hpp.
 /// \since 0.1
 Revisions revisions();
 

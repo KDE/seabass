@@ -109,6 +109,14 @@ namespace musicanalyze::experimental
 /// before a kick is not given the kick's body behind it).
 inline constexpr int MixRevision = 6;
 
+/// \brief The mix measures' revision of the library that is linked.
+/// \return MixRevision as the library was built with it, which a result's
+/// `revision` carries too. A caller that keeps measures compares them with
+/// this, not with MixRevision in the header it was built with: with a
+/// library built apart from the caller the two can differ.
+/// \since 0.9
+int mixRevision();
+
 /// The rate the audio is resampled to while fed, and measured at.
 inline constexpr int MixRate = 22050;
 /// The rates taken. Below 22050 Hz the attack band (2 to 8 kHz) is not

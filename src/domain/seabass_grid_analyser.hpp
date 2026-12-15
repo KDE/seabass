@@ -29,9 +29,6 @@ class SeabassGridAnalyser : public GridAnalyser
 public:
     explicit SeabassGridAnalyser(TempoRange range = {}) : m_range(musicanalyze::usableTempoRange(range)) {}
 
-    static constexpr double FollowedGridEarlierMs = musicanalyze::FollowedGridEarlierMs;
-    static constexpr double StraightGridLaterMs = musicanalyze::StraightGridLaterMs;
-
     std::string name() const override { return "seabass"; }
 
     GridAnalysis analyse(PcmSource &source) override

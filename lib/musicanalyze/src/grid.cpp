@@ -32,6 +32,33 @@ using internal::prepare;
 using internal::transformRows;
 using internal::Twiddles;
 
+// ---------------------------------------------------------------- placement
+
+// Where a found grid is given out against the audio: calibrated against
+// rekordbox, and private, as a change to one is a change of GridRevision
+// (CHANGELOG.md, 0.9.0, has how each was measured).
+
+// A followed grid is given out this much earlier than the place the
+// onsets peak at: rekordbox's beat-by-beat grids sit some 6 ms before the
+// start of the hit, and early is the safe side (a late grid cuts a
+// quantized loop into the kick).
+constexpr double FollowedGridEarlierMs = 3.0;
+
+// A straight grid that is not set on its hits (HitBeforeTheClickMs below)
+// is given out this much later than the place the onsets peak at: the
+// middle track then 1.4 ms before rekordbox's straight grid measured to
+// the microsecond, nine in ten early.
+constexpr double StraightGridLaterMs = 1.2;
+
+// A straight grid is set this much before the click of its hits: the
+// moment the audio from 2 to 8 kHz rises fastest around a beat, where the
+// beats of a track agree on that moment to within 5 ms (hitPlace() says
+// how it is measured). By 5 ms at most. rekordbox's straight grids keep
+// to the click; 0.7 ms before it puts 787 of 1106 straight grids within
+// 1 ms of rekordbox's, where the onsets alone put 425 there. Followed
+// grids are not set so: each of their beats is set on its own onset.
+constexpr double HitBeforeTheClickMs = 0.7;
+
 // ---------------------------------------------------------------- filters
 
 struct Biquad

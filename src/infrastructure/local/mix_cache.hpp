@@ -38,8 +38,8 @@ namespace seabass::infrastructure::local
 // under /media/me/STICK still reads on Windows under H:\, and are
 // compared as path keys (application::normalizedPathKey). An entry is
 // trusted only while the file's size and mtime (as Unix time) both still
-// match and it was measured under today's musicanalyze::experimental::MixRevision. A
-// save drops the entries of files that have gone. Values of a groove read
+// match and it was measured under the linked library's mix revision
+// (musicanalyze::experimental::mixRevision()). A save drops the entries of files that have gone. Values of a groove read
 // back are brought into 0 to 1; an entry with another value outside what
 // a measure gives (a lag past 100 ms, say) is not trusted; a file over
 // 64 MB is not read.

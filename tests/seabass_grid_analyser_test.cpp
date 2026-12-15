@@ -28,6 +28,12 @@ namespace
 {
 int failures = 0;
 
+// How much earlier than the place its onsets peak at the library gives a
+// followed grid out: its own calibration against rekordbox, private to
+// lib/musicanalyze/src/grid.cpp. A change there is a change of the grid
+// revision, and this follows it.
+constexpr double FollowedGridEarlierMs = 3.0;
+
 void check(bool ok, const std::string &what)
 {
     if (!ok) {
@@ -86,12 +92,12 @@ void movingPreset(const std::string &name, double within8, double within20)
     // Against the truth, the followed grid put back by what it is set
     // early by: that is calibration against rekordbox and not a distance
     // from the beat.
-    const BeatGridComparison c = compareBeatGrids(analysis.beats, track.beats, SeabassGridAnalyser::FollowedGridEarlierMs);
+    const BeatGridComparison c = compareBeatGrids(analysis.beats, track.beats, FollowedGridEarlierMs);
     check(c.tempo == TempoRelation::Same, name + ": the same tempo as the truth, beat for beat");
     // And as it is given out, it is that much earlier.
     const BeatGridComparison given = compareBeatGrids(analysis.beats, track.beats);
-    within(given.offset.medianMs - c.offset.medianMs, -SeabassGridAnalyser::FollowedGridEarlierMs - 1e-6,
-           -SeabassGridAnalyser::FollowedGridEarlierMs + 1e-6, name + ": given out early by what it is calibrated by");
+    within(given.offset.medianMs - c.offset.medianMs, -FollowedGridEarlierMs - 1e-6,
+           -FollowedGridEarlierMs + 1e-6, name + ": given out early by what it is calibrated by");
     check(c.candidateShape.kind == GridShapeKind::Moving, name + ": a grid that moves");
     check(analysis.followsTempo, name + ": said to follow the tempo");
     within(c.hits.within8Ms, within8, 1.0, name + ": true beats with one of ours within 8 ms");
@@ -511,7 +517,7 @@ void movingInARange(double fromBpm, double toBpm, TempoRange range, const std::s
     InMemoryPcmSource source(audio, rate);
     SeabassGridAnalyser analyser(range);
     const GridAnalysis analysis = analyser.analyse(source);
-    const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, SeabassGridAnalyser::FollowedGridEarlierMs);
+    const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, FollowedGridEarlierMs);
     check(c.tempo == TempoRelation::Same, what + ": the tempo, was " + tempoRelationName(c.tempo));
     check(c.candidateShape.kind == GridShapeKind::Moving, what + ": a grid that moves");
     within(c.hits.within20Ms, 0.9, 1.0, what + ": true beats with one of ours within 20 ms");
@@ -572,7 +578,7 @@ void wanderingDrummer(double offTheGridASecond, double offTheGridLoud, bool theG
     InMemoryPcmSource source(audio, rate);
     SeabassGridAnalyser analyser;
     const GridAnalysis analysis = analyser.analyse(source);
-    const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, SeabassGridAnalyser::FollowedGridEarlierMs);
+    const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, FollowedGridEarlierMs);
     const std::string name = theGridToo ? "a wandering drummer at 96" : "a wandering drummer at 96 among much off his grid";
     check(c.tempo == TempoRelation::Same, name + ": the tempo, was " + tempoRelationName(c.tempo));
     if (theGridToo) {
@@ -608,7 +614,7 @@ void stabsBetweenTheBeatsForASection()
     InMemoryPcmSource source(audio, rate);
     SeabassGridAnalyser analyser;
     const GridAnalysis analysis = analyser.analyse(source);
-    const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, SeabassGridAnalyser::FollowedGridEarlierMs);
+    const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, FollowedGridEarlierMs);
     check(c.tempo == TempoRelation::Same, std::string("stabs between the beats for a section: the tempo, was ") + tempoRelationName(c.tempo));
     check(c.candidateShape.kind == GridShapeKind::Moving, "stabs between the beats for a section: followed");
     within(c.hits.within20Ms, 0.75, 1.0, "stabs between the beats for a section: the grid stays on the kick");
@@ -647,7 +653,7 @@ void drummerWhoFallsBehindForAWhile()
     InMemoryPcmSource source(audio, rate);
     SeabassGridAnalyser analyser;
     const GridAnalysis analysis = analyser.analyse(source);
-    const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, SeabassGridAnalyser::FollowedGridEarlierMs);
+    const BeatGridComparison c = compareBeatGrids(analysis.beats, truth, FollowedGridEarlierMs);
     const std::string name = "a drummer who falls behind for a while";
     check(c.tempo == TempoRelation::Same, name + ": the tempo, was " + tempoRelationName(c.tempo));
     check(c.candidateShape.kind == GridShapeKind::Moving, name + ": followed, though a straight grid explains most of it");

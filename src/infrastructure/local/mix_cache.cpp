@@ -390,7 +390,7 @@ MixCache::MixCache(std::string stickRoot) : m_stickRoot(normalizeSeparators(path
         const auto parsedMtime = parseLongLong(mtime->second);
         auto measures = measuresFrom(*fields);
         // Measured by other code: the next save leaves it out.
-        if (!parsedSize || !parsedMtime || !measures || measures->revision != musicanalyze::experimental::MixRevision) {
+        if (!parsedSize || !parsedMtime || !measures || measures->revision != musicanalyze::experimental::mixRevision()) {
             m_dirty = true;
             continue;
         }

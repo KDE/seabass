@@ -1,0 +1,75 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
+# Changes
+
+One section per version: what changed in the interface, and which
+revisions went up. The headers say how things are now; this file says how
+they came to be.
+
+## 0.9.0
+
+### Calibration values no longer in the headers
+
+The three values that place a found grid against the audio were
+`inline constexpr` in grid.hpp, so a caller compiled them in and could
+reason with other numbers than the linked library placed grids by. They
+are now private to grid.cpp, with the same values; a change to one is a
+change of `GridRevision`. How they were measured, as the headers said it:
+
+**FollowedGridEarlierMs = 3.0.** A followed grid is given out this much
+earlier than the place the onsets peak at. Calibration against rekordbox,
+whose own two ways of analyzing differ by as much: measured against the
+start of the hit in the audio on 100 tracks of varied music, its straight
+grids sit 4.9 ms before it at the median and inside the hit on a quarter
+of the tracks, its beat-by-beat grids 6.2 ms before it and inside the hit
+on none. Our straight grids are 2 ms earlier than its straight ones as
+they are; our followed grids were 3.4 ms later than its beat-by-beat
+ones. Early is the safe side: a late grid cuts a quantized loop into the
+kick. rekordbox's beat-by-beat grids are on whole milliseconds as it
+means them (the section that holds the rest of each millisecond, PQT2, is
+zero for nearly every beat of such a grid), so this stands as measured;
+its straight grids are not, see below.
+
+**StraightGridLaterMs = 1.2.** A straight grid that is not set on its hits
+(HitBeforeTheClickMs below) is given out this much later than the place
+the onsets peak at. Calibration against rekordbox's straight grids on the
+tuning half of a collection of 1475 tracks: as measured, ours sit 2.2 ms
+before its grids at the median, tightly (half of the tracks between 2.9
+and 1.4 ms), so that the 3 ms inside which a grid counts as rekordbox's
+cuts a quarter of them off. 0.7 ms later the middle track is 1.5 ms
+early, nine tracks in ten are still early, and no more are late by over
+3 ms than before. Those numbers were against rekordbox's beats in whole
+milliseconds, and its straight grids are not on whole milliseconds: PQTZ
+holds the millisecond and PQT2, in the .EXT, the thousandths of it, half
+a millisecond at the mean. Against its beats to the microsecond the same
+grids were 1.9 ms early at the middle and only 547 of 751 within 3 ms;
+1.2 ms later puts them where the lines above say: 1.4 ms early at the
+middle, nine in ten early, 591 within 3 ms.
+
+**HitBeforeTheClickMs = 0.7** (since GridRevision 3). A straight grid is
+set this much before the click of its hits: the moment the audio from 2
+to 8 kHz rises fastest around a beat, where the beats of a track agree on
+that moment to within 5 ms. By 5 ms at most. The onsets place a grid by
+the weight of a hit, and how far that is from its click differs from one
+kick to the next by a few milliseconds; rekordbox's straight grids keep
+to the click. Against the tuning halves of two libraries of electronic
+music, analyzed by two people's rekordbox (a collection of 1475 tracks and
+a stick of 1089), the click lies at rekordbox's beat and 0.6 ms after it
+at the middle track, and for half of the tracks within a quarter and a
+third of a millisecond of that. A grid placed by the onsets alone is 1.4
+and 0.8 ms before rekordbox's at the middle track, with half of the
+tracks spread over 1.3 and 2 ms. 0.7 ms: of the 1106 straight grids
+within 10 ms of rekordbox's in the two tuning halves, 787 are then within
+1 ms of it, where the onsets alone put 425 there, and half of each
+library's lie within 0.6 and 0.9 ms of each other; of all the grids of
+the two halves 1023 are within 3 ms (979). In the halves kept aside: 785
+of 1101 within 1 ms (450), and 1005 within 3 ms (992). Later than
+rekordbox's are 3 in a hundred of the first library's grids (10) and 26
+of the second's (30). At 0 ms, the middle of the first library, a few
+more of its grids come within 3 ms and four in ten of them are late:
+early is the safe side, as above. Followed grids are not set so: each of
+their beats is set on its own onset.
