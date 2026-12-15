@@ -4379,6 +4379,11 @@ if(TARGET seabass_edit)
     target_link_libraries(stick_list_order_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME stick_list_order_test COMMAND stick_list_order_test)
 
+    add_executable(slow_write_badge_test tests/slow_write_badge_test.cpp)
+    target_include_directories(slow_write_badge_test PRIVATE src)
+    target_link_libraries(slow_write_badge_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME slow_write_badge_test COMMAND slow_write_badge_test)
+
     add_executable(qt_workarounds_test
         src/gui/qt_workarounds.cpp
         tests/qt_workarounds_test.cpp

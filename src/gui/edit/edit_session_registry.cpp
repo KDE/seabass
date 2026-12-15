@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <filesystem>
 
+#include "gui/edit/stick_write_costs.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/database_read_copy.hpp"
@@ -239,6 +240,11 @@ void EditSessionRegistry::setMediaController(QObject *controller)
         // A landed save may have levelled the player's import record with
         // export.pdb: the stick card's "Sync Needed" badge is asked again.
         connect(this, &EditSessionRegistry::saveFinished, m_mediaController, &MediaController::refreshSyncNeeded);
+        // "Writes slowly" on the stick card, from what saves measured.
+        m_mediaController->setSlowWriteLookup([](const std::string &stickRoot, const std::string &stickLabel) {
+            const auto key = stickWriteKeyFor(stickRoot, stickLabel);
+            return key ? slowWriteWarningFor(*key) : std::nullopt;
+        });
     }
     emit mediaControllerChanged();
 }

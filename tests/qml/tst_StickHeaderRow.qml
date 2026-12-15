@@ -124,6 +124,50 @@ TestCase {
         verify(!findChild(unmounted, "syncNeededBadge").visible);
     }
 
+    // "Writes slowly" (SlowWriteRole): saves in this port write at half
+    // its usual speed or less. The tooltip says how slow, since when, what
+    // the other port still does when there is one, and what a stick this
+    // slow in every port may mean; a click opens USB Stick Performance.
+    function test_slowWriteBadgeLeadsToPerformance() {
+        const quiet = makeRow(makeStick({slowWrite: {}}));
+        verify(!findChild(quiet, "slowWriteBadge").visible, "no warning: no badge");
+        const unknown = makeRow(makeStick({}));
+        verify(!findChild(unknown, "slowWriteBadge").visible, "no answer yet: no badge");
+
+        const row = makeRow(makeStick({slowWrite: {nowMBps: 4.3, wasMBps: 11, untilMonth: "November"}}));
+        const badge = findChild(row, "slowWriteBadge");
+        verify(badge.visible);
+        compare(badge.label, "Writes slowly");
+        compare(badge.iconName, "dialog-warning");
+        compare(String(badge.badgeColor), String(Theme.warnIcon));
+        compare(badge.tooltipText,
+                "In this port it now writes about 4.3 MB/s; until November it wrote 11.0 MB/s here.\n\n"
+                + "Slow in every port? A stick that stays this slow is often wearing out: saves take longer, "
+                + "and it may start to lose files. Back it up, and think about moving the library to a new stick."
+                + "\n\nClick to open USB Stick Performance.");
+        verify(!/[\u2013\u2014]|--/.test(badge.tooltipText), "no dashes on screen");
+        const spy = createTemporaryObject(spyComponent, testCase, {target: row, signalName: "stickPerformanceRequested"});
+        mouseClick(badge);
+        tryCompare(spy, "count", 1, 2000);
+        compare(spy.signalArguments[0][0], "MAIN");
+        compare(spy.signalArguments[0][1], "/media/MAIN/PIONEER");
+        compare(spy.signalArguments[0][2], "/media/MAIN/Engine Library");
+        compare(spy.signalArguments[0][3], "/media/MAIN");
+
+        // Another port still writes fast: the port may be the cause.
+        const other = makeRow(makeStick({slowWrite: {nowMBps: 2, wasMBps: 9, untilMonth: "December 2025",
+                                                     otherMBps: 8.8}}));
+        const otherBadge = findChild(other, "slowWriteBadge");
+        verify(otherBadge.tooltipText.startsWith(
+            "In this port it now writes about 2.0 MB/s; until December 2025 it wrote 9.0 MB/s here.\n\n"
+            + "In the other port on this computer it still wrote 8.8 MB/s, so the port may be the cause: "
+            + "try the stick there first.\n\nSlow in every port?"), otherBadge.tooltipText);
+
+        // Not mounted: nothing to say.
+        const unmounted = makeRow(makeStick({mounted: false, slowWrite: {nowMBps: 2, wasMBps: 9, untilMonth: "May"}}));
+        verify(!findChild(unmounted, "slowWriteBadge").visible);
+    }
+
     function makeRow(stick, overrides, groundWidth) {
         // The newest on top: a click must land on the row just made.
         const groundProps = {z: ++testCase.grounds};

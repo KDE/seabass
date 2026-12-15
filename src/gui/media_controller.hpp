@@ -24,6 +24,7 @@
 #include "application/ports/removable_media_locator.hpp"
 #include "application/ports/removable_media_monitor.hpp"
 #include "application/ports/removable_media_mounter.hpp"
+#include "domain/stick_write_speed.hpp"
 
 namespace seabass::gui
 {
@@ -112,6 +113,13 @@ public:
         // Seabass open it (DetectedStick::libraryAccessDenied):
         // hasRekordbox and hasEngine stay false, and the card says why.
         LibraryAccessDeniedRole,
+        // "Writes slowly": saves in the port the stick is in now lately
+        // write at half that port's usual speed or less
+        // (domain::slowWriteWarningFor). A map with nowMBps, wasMBps,
+        // untilMonth and, when another port still wrote fast, otherMBps
+        // (MediaController::slowWriteBadge); empty for no warning. Read
+        // by the stick's slow-write request, never in data().
+        SlowWriteRole,
     };
 
     // What one stick's engine-update request found: the two roles above.
@@ -143,6 +151,11 @@ public:
     void setEngineUpdateStatus(const std::string &mountPoint, EngineUpdateStatus status);
     void forgetEngineUpdateStatus(const std::string &mountPoint);
     bool hasEngineUpdateStatus(const std::string &mountPoint) const { return m_engineUpdate.count(mountPoint) != 0; }
+    // The slow-write request's answer for the stick at `mountPoint` (an
+    // empty map for none): stored, and that row's SlowWriteRole says so.
+    void setSlowWrite(const std::string &mountPoint, QVariantMap badge);
+    void forgetSlowWrite(const std::string &mountPoint) { m_slowWrite.erase(mountPoint); }
+    bool hasSlowWrite(const std::string &mountPoint) const { return m_slowWrite.count(mountPoint) != 0; }
     const std::vector<application::DetectedStick> &sticks() const { return m_sticks; }
     int removableCount() const;
 
@@ -156,6 +169,7 @@ private:
     std::vector<bool> m_readOnly;
     // By mount point, filled by MediaController's requests.
     std::map<std::string, EngineUpdateStatus> m_engineUpdate;
+    std::map<std::string, QVariantMap> m_slowWrite;
 };
 
 template <typename Result>
@@ -253,6 +267,20 @@ public:
     // Also restarts every stick's engine-update request (EngineUpdateRole):
     // the save may have recorded a baseline or moved either catalog.
     Q_INVOKABLE void refreshSyncNeeded();
+
+    // Where "Writes slowly" comes from: the stick's write speed history in
+    // the port it is in now (gui/edit/stick_write_costs.hpp), which needs
+    // the edit library, so the edit session registry hands it in. Until
+    // then, and for a stick the lookup knows nothing of, no badge. Setting
+    // it asks every listed stick.
+    using SlowWriteLookup = std::function<std::optional<domain::SlowWriteWarning>(const std::string &stickRoot,
+                                                                                 const std::string &stickLabel)>;
+    void setSlowWriteLookup(SlowWriteLookup lookup);
+    // The badge's numbers: MB/s with one decimal place, and the month the
+    // stick last wrote at its usual speed in this port ("November", with
+    // the year when that is not `currentYear`: "November 2025"). Public
+    // for tests.
+    static QVariantMap slowWriteBadge(const domain::SlowWriteWarning &warning, int currentYear);
     // How often a listed stick's export.pdb and m.db are stat'ed for a
     // change made outside Seabass while it stays mounted (rekordbox
     // exported onto it, a player wrote m.db): a change restarts that
@@ -438,6 +466,9 @@ public:
     // and is mounted; `restart` supersedes one already running (after a
     // save), else a running one answers.
     void requestEngineUpdate(const application::DetectedStick &stick, bool restart);
+    // Starts the stick's slow-write request (SlowWriteRole) for a mounted
+    // stick, not an opened folder, once a lookup is set.
+    void requestSlowWrite(const application::DetectedStick &stick, bool restart);
     // export.pdb and Database2/m.db as a stat sees them: mtime and size.
     // What a stick's request was started against, so a rewrite outside
     // Seabass (rekordbox, a player) while the stick stays mounted asks it
@@ -469,6 +500,8 @@ public:
     // One request per stick, by mount point: kept after the stick goes
     // (cancelled then), so going away never waits for a worker.
     std::map<std::string, std::unique_ptr<AsyncRequest<EngineUpdateReading>>> m_engineUpdateRequests;
+    SlowWriteLookup m_slowWriteLookup;
+    std::map<std::string, std::unique_ptr<AsyncRequest<QVariantMap>>> m_slowWriteRequests;
     // By mount point, taken when the stick's request starts.
     std::map<std::string, CatalogStamp> m_catalogStamps;
     // Every CatalogStampInterval while a stick with both catalogs is

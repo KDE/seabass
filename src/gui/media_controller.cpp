@@ -15,7 +15,11 @@
 #include <QSettings>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <QDateTime>
+#include <QLocale>
+
 #include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <set>
 #include <filesystem>
@@ -145,6 +149,10 @@ QVariant DetectedStickListModel::data(const QModelIndex &index, int role) const
         return stick.isBrowsedBackup;
     case LibraryAccessDeniedRole:
         return stick.libraryAccessDenied;
+    case SlowWriteRole: {
+        const auto it = m_slowWrite.find(stick.mountPoint);
+        return stick.mounted && it != m_slowWrite.end() ? it->second : QVariantMap();
+    }
     case LibraryIdRole:
         return QString::fromStdString(stick.identity.libraryId());
     case HardwareSerialRole:
@@ -222,6 +230,7 @@ QHash<int, QByteArray> DetectedStickListModel::roleNames() const
         {SyncNeededRole, "syncNeeded"},
         {EngineUpdateRole, "engineUpdate"},
         {LibraryAccessDeniedRole, "libraryAccessDenied"},
+        {SlowWriteRole, "slowWrite"},
         {ReadOnlyRole, "readOnly"},
     };
 }
@@ -278,6 +287,17 @@ void DetectedStickListModel::setEngineUpdateStatus(const std::string &mountPoint
         if (m_sticks[row].mountPoint == mountPoint) {
             const QModelIndex at = index(static_cast<int>(row));
             emit dataChanged(at, at, {EngineUpdateRole, SyncNeededRole});
+        }
+    }
+}
+
+void DetectedStickListModel::setSlowWrite(const std::string &mountPoint, QVariantMap badge)
+{
+    m_slowWrite[mountPoint] = std::move(badge);
+    for (size_t row = 0; row < m_sticks.size(); ++row) {
+        if (m_sticks[row].mountPoint == mountPoint) {
+            const QModelIndex at = index(static_cast<int>(row));
+            emit dataChanged(at, at, {SlowWriteRole});
         }
     }
 }
@@ -489,6 +509,70 @@ void MediaController::refreshSyncNeeded()
 {
     for (const application::DetectedStick &stick : m_model.sticks()) {
         requestEngineUpdate(stick, true);
+        // The save measured the stick's writing too.
+        requestSlowWrite(stick, true);
+    }
+}
+
+void MediaController::setSlowWriteLookup(SlowWriteLookup lookup)
+{
+    m_slowWriteLookup = std::move(lookup);
+    for (const application::DetectedStick &stick : m_model.sticks()) {
+        requestSlowWrite(stick, true);
+    }
+}
+
+QVariantMap MediaController::slowWriteBadge(const domain::SlowWriteWarning &warning, int currentYear)
+{
+    const auto mbps = [](double bytesPerSec) { return std::round(bytesPerSec / 1e5) / 10.0; };
+    QVariantMap badge;
+    badge.insert(QStringLiteral("nowMBps"), mbps(warning.nowBytesPerSec));
+    badge.insert(QStringLiteral("wasMBps"), mbps(warning.baselineBytesPerSec));
+    // baselineUntilUtc is ISO 8601 ("2026-11-03T21:14:05Z"); a month name
+    // in English, as every other text in the app.
+    const QDateTime until = QDateTime::fromString(QString::fromStdString(warning.baselineUntilUtc), Qt::ISODate);
+    QString month;
+    if (until.isValid()) {
+        const QDate date = until.toUTC().date();
+        month = QLocale(QLocale::English).standaloneMonthName(date.month());
+        if (date.year() != currentYear) {
+            month += QLatin1Char(' ') + QString::number(date.year());
+        }
+    }
+    badge.insert(QStringLiteral("untilMonth"), month);
+    if (warning.otherPortBytesPerSec) {
+        badge.insert(QStringLiteral("otherMBps"), mbps(*warning.otherPortBytesPerSec));
+    }
+    return badge;
+}
+
+void MediaController::requestSlowWrite(const application::DetectedStick &stick, bool restart)
+{
+    if (!m_slowWriteLookup || !stick.mounted || stick.isFolder || stick.mountPoint.empty()) {
+        return;
+    }
+    auto &request = m_slowWriteRequests[stick.mountPoint];
+    if (!request) {
+        request = std::make_unique<AsyncRequest<QVariantMap>>(this, std::function<void()>());
+    }
+    const QString key = qtPathFromUtf8(stick.mountPoint);
+    const std::string mountPoint = stick.mountPoint;
+    // Off the GUI thread: the stick's hardware is read from sysfs and the
+    // history from a local file.
+    auto work = [lookup = m_slowWriteLookup, mountPoint, label = stick.label](application::CancellationToken) {
+        const auto warning = lookup(mountPoint, label);
+        return warning ? slowWriteBadge(*warning, QDate::currentDate().year()) : QVariantMap();
+    };
+    AsyncRequest<QVariantMap>::Ending ending{
+        [this, mountPoint](QVariantMap &&badge) { m_model.setSlowWrite(mountPoint, std::move(badge)); },
+        [mountPoint](const QString &error) {
+            qInfo("Writes slowly: no answer for %s: %s", mountPoint.c_str(), qUtf8Printable(error));
+        },
+        {}};
+    if (restart) {
+        request->restart(key, key, std::move(work), std::move(ending));
+    } else {
+        request->start(key, key, std::move(work), std::move(ending));
     }
 }
 
@@ -721,8 +805,12 @@ void MediaController::detect()
     }
     for (const std::string &mountPoint : forgetCatalogsOfSticksGone(m_model.sticks(), sticks)) {
         m_model.forgetEngineUpdateStatus(mountPoint);
+        m_model.forgetSlowWrite(mountPoint);
         m_catalogStamps.erase(mountPoint);
         if (const auto request = m_engineUpdateRequests.find(mountPoint); request != m_engineUpdateRequests.end()) {
+            request->second->cancel();
+        }
+        if (const auto request = m_slowWriteRequests.find(mountPoint); request != m_slowWriteRequests.end()) {
             request->second->cancel();
         }
         emit stickGone(qtPathFromUtf8(mountPoint));
@@ -735,6 +823,9 @@ void MediaController::detect()
     for (const application::DetectedStick &stick : m_model.sticks()) {
         if (!m_model.hasEngineUpdateStatus(stick.mountPoint)) {
             requestEngineUpdate(stick, false);
+        }
+        if (!m_model.hasSlowWrite(stick.mountPoint)) {
+            requestSlowWrite(stick, false);
         }
     }
     if (m_catalogStamps.empty()) {

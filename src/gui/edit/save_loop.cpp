@@ -261,9 +261,29 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // restores from, and says so.
         ctx.status(QStringLiteral("Saving an undo copy"));
         qCInfo(lcSave) << "loop: undo copy," << backupUnits << "file(s)";
+        // A save of playlist edits alone writes the stick's databases only
+        // from local scratch copies, at its commit, or straight on after
+        // the copy is joined (FormatWriteSession): so its undo copy can be
+        // taken while the changes are applied, instead of before. It is
+        // joined before anything of the stick's own is written, and once
+        // more after the last change, below.
+        const bool playlistEditsAlone = std::all_of(changes.begin(), changes.end(), [](const auto &change) {
+            if (change->playlistEdited().isEmpty()) {
+                return false;
+            }
+            const QStringList formats = change->formatsTouched();
+            return std::all_of(formats.begin(), formats.end(), [](const QString &format) {
+                return format == QLatin1String("rekordbox") || format == QLatin1String("engine")
+                    || format == QLatin1String("onelibrary");
+            });
+        });
         try {
-            ctx.backupAllNow(upfront, /*countFiles=*/true);
-            qCInfo(lcSave) << "loop: undo copy done";
+            if (playlistEditsAlone && ctx.startUndoCopyInBackground(upfront)) {
+                qCInfo(lcSave) << "loop: undo copy runs alongside the changes";
+            } else {
+                ctx.backupAllNow(upfront, /*countFiles=*/true);
+                qCInfo(lcSave) << "loop: undo copy done";
+            }
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
             // user nothing and protects everything.
@@ -533,6 +553,18 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // the last track's name still showing, those seconds read as a hang.
     // No count of its own: it is the last unit of the one bar, which
     // stays one short of full until the stick is committed.
+    // The undo copy that ran alongside the changes, if one did: complete
+    // before the held writes land and the commits write the stick. One
+    // that failed fails the save, which goes back whole; nothing of the
+    // stick's own was written before this.
+    try {
+        ctx.joinUndoCopy();
+    } catch (const std::exception &e) {
+        if (result.error.isEmpty()) {
+            result.error = QString::fromUtf8(e.what());
+        }
+        ctx.markSaveFailed();
+    }
     ctx.status(QStringLiteral("Committing changes to the stick"));
     ctx.progress().tick(backupUnits + changes.size());
     // The rows the changes held in memory, written once for the whole

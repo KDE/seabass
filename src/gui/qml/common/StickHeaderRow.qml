@@ -61,6 +61,9 @@ Rectangle {
     // Engine has not caught up with (engineUpdate "library"): Sync after
     // Rekordbox Export is where that is settled.
     signal rekordboxExportSyncRequested(string stickLabel, string rekordboxPath, string enginePath)
+    // The "Writes slowly" badge: USB Stick Performance is where the stick's
+    // speed is measured and its wear checked.
+    signal stickPerformanceRequested(string stickLabel, string rekordboxPath, string enginePath, string mountPoint)
 
     // How far the stick's name sits from this row's left edge, so the
     // pane can put its group heading and cards on the same line: read off
@@ -81,6 +84,27 @@ Rectangle {
     // "", "cues" or "library": DetectedStickListModel's EngineUpdateRole.
     readonly property string engineUpdate: root.hasRow ? String(root.row.engineUpdate || "") : ""
     readonly property bool libraryNeedsSync: root.engineUpdate === "library"
+    // Saves in this port lately write at half its usual speed or less:
+    // DetectedStickListModel's SlowWriteRole, with nowMBps, wasMBps,
+    // untilMonth and, when another port still writes fast, otherMBps.
+    readonly property var slowWrite: root.hasRow && root.row.slowWrite && root.row.slowWrite.nowMBps !== undefined
+        ? root.row.slowWrite : null
+    readonly property string slowWriteTooltip: {
+        if (!root.slowWrite) {
+            return "";
+        }
+        const w = root.slowWrite;
+        let text = "In this port it now writes about " + Number(w.nowMBps).toFixed(1) + " MB/s; until "
+            + w.untilMonth + " it wrote " + Number(w.wasMBps).toFixed(1) + " MB/s here.";
+        if (w.otherMBps !== undefined) {
+            text += "\n\nIn the other port on this computer it still wrote " + Number(w.otherMBps).toFixed(1)
+                + " MB/s, so the port may be the cause: try the stick there first.";
+        }
+        text += "\n\nSlow in every port? A stick that stays this slow is often wearing out: saves take longer, "
+            + "and it may start to lose files. Back it up, and think about moving the library to a new stick."
+            + "\n\nClick to open USB Stick Performance.";
+        return text;
+    }
     readonly property bool isSdCard: root.hasRow && root.row.isSdCard === true
     readonly property bool isFolder: root.hasRow && root.row.isFolder === true
     readonly property bool safeToUnplug: root.hasRow && root.row.safeToUnplug === true
@@ -292,6 +316,18 @@ Rectangle {
                                         root.syncRequested(root.label, rekordboxPath, enginePath);
                                     }
                                 }
+                            }
+                            StatusBadge {
+                                objectName: "slowWriteBadge"
+                                visible: root.mounted && root.slowWrite !== null
+                                label: "Writes slowly"
+                                badgeColor: Theme.warnIcon
+                                iconName: "dialog-warning"
+                                clickable: true
+                                tooltipText: root.slowWriteTooltip
+                                onClicked: root.stickPerformanceRequested(
+                                    root.label, root.hasRow ? String(root.row.rekordboxPath || "") : "",
+                                    root.hasRow ? String(root.row.enginePath || "") : "", root.mountPoint)
                             }
                         }
                     }

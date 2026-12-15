@@ -19,8 +19,10 @@
 #include <QStringList>
 
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -221,6 +223,33 @@ public:
     // backup made in the middle of the item loop must not tick at all,
     // or the items' own count would move under it.
     void backupAllNow(const std::vector<BackupTarget> &targets, bool countFiles = false);
+    // backupAllNow(targets) on a thread of its own, for a save whose live
+    // files are written only from local scratch copies until its commit:
+    // the undo copy is taken from the stick while the changes are applied
+    // to the copies, instead of before them. Same records, same files,
+    // same labels; only when they are registered moves, to joinUndoCopy().
+    // Until then backupOnce() of a file being copied protects it for the
+    // change and goes no further, and everything that would write the
+    // stick, read the records or use the store joins first: the stick's
+    // own files are not written before the undo copy is complete, exactly
+    // as before. Nothing ticks progress() until the join, which ticks the
+    // files at once. Returns false, having changed nothing, when it does
+    // not run alongside: this save holds a record already (an addition to
+    // it is the ordinary path's), or no thread could be had. The caller
+    // copies the ordinary way then. A copy that fails throws from the join.
+    bool startUndoCopyInBackground(const std::vector<BackupTarget> &targets);
+    // Waits for an undo copy startUndoCopyInBackground() began, and
+    // registers its records as backupAllNow() would have. Throws "could
+    // not back up before saving: ..." when it failed, after removing the
+    // records it had made; every later join answers the same. A no-op
+    // when none is running.
+    void joinUndoCopy();
+    // Tests: the undo copy running alongside waits this long before it
+    // copies anything, so what the save does meanwhile is certain to come
+    // first. Zero, the default, waits not at all.
+    static void setUndoCopyDelayForTesting(std::chrono::milliseconds delay);
+    // True while an undo copy runs that nobody has joined yet.
+    bool undoCopyRunning() const { return m_undoCopy.valid(); }
     // How many files backupAllNow(targets) would copy: the targets and
     // their WAL sidecars, each file once, less what this save already
     // backed up. The same rule backupAllNow() applies, so the progress
@@ -544,6 +573,31 @@ private:
         size_t files() const;
     };
     BackupPlan planBackup(const std::vector<BackupTarget> &targets) const;
+
+    // The undo copy startUndoCopyInBackground() began: per label, the
+    // record it made and the seconds and bytes it took, for the join.
+    struct UndoCopyDone
+    {
+        std::string label;
+        application::BackupRecord record;
+        std::vector<std::string> files;
+        std::vector<std::string> absent;
+        std::uintmax_t bytes = 0;
+        double seconds = 0.0;
+    };
+    std::future<std::vector<UndoCopyDone>> m_undoCopy;
+    // normalizedPathKey of every file that copy holds, until the join.
+    std::set<std::string> m_undoCopyPending;
+    size_t m_undoCopyFiles = 0;
+    // Set by a join that found the copy failed: what every later join throws.
+    std::optional<std::string> m_undoCopyFailed;
+    // The store's repair notes while the copy runs, for the log at the join:
+    // log() is not for two threads.
+    std::mutex m_undoCopyNotesMutex;
+    std::vector<std::string> m_undoCopyNotes;
+    // Joins without throwing, for the paths that report a failure already
+    // (rollbacks, discards); the failure stays for the next join to throw.
+    void joinUndoCopyQuietly() noexcept;
 
     application::CancellationToken m_cancel;
     application::ProgressReporter &m_progress;

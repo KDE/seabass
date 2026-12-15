@@ -127,6 +127,16 @@ FormatWriteSession::FormatWriteSession(std::string format, std::string catalogPa
         m_ctx.log().record(m_label + ": applying up to " + std::to_string(itemCountHint) + " " + m_format
                            + " update(s) to a local scratch copy first (" + pathToUtf8(m_scratchFilename) + " is "
                            + std::to_string(m_existingBytes) + " bytes)");
+    } else {
+        // Straight onto the stick's own database: never while the undo copy
+        // running alongside the save (SaveContext::
+        // startUndoCopyInBackground()) may still be reading it. Playlist
+        // edits alone reach export.pdb only through the rows the save holds
+        // (sharedPdbRows()), and every landing of those joins the copy
+        // first (SaveContext::landHeldWrites()): nothing to wait for here.
+        if (!(m_format == "rekordbox" && m_ctx.playlistEditsOnly(m_format))) {
+            m_ctx.joinUndoCopy();
+        }
     }
 
     // Items of a change that was rolled back are no longer in the copy.

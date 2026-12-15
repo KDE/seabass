@@ -71,6 +71,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -93,6 +94,7 @@
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
@@ -1624,6 +1626,210 @@ int main(int argc, char **argv)
             assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
         }
         std::cout << "case 3n (measured costs pick the route; a save times its edits, fold and big writes) OK\n";
+    }
+
+    const std::string undoAlongside = "taken while the changes were applied to local copies";
+
+    // 3o. A save of playlist edits alone takes its undo copy while the
+    //     changes are applied to the local copies: the copy is registered
+    //     after them, before the commit, and Undo Last Save restores from it.
+    if (wanted("3o")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_undo_alongside");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        // The copy waits, so the changes are certain to be applied first.
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(300));
+        SaveContext::WriteMeasurements m;
+        const SaveLoopResult saved = save(
+            {std::make_shared<CreatePlaylistChange>(p, e, "Fresh", All),
+             std::make_shared<AddToPlaylistChange>(p, e, "Fresh", s.file(A02), QStringLiteral("a02"), All),
+             std::make_shared<MoveInPlaylistChange>(p, e, "Q1", s.file(A05), QStringLiteral("a05"), 0, All)},
+            p, e, &m);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
+        requireSaved(saved);
+        const std::string log = logOf(s.root);
+        assert(contains(log, undoAlongside) && "the undo copy ran alongside the changes");
+        const size_t applied = log.find(engineCopy);
+        const size_t backedUp = log.find(": backed up ");
+        const size_t committed = log.find("committed the engine scratch copy (");
+        assert(applied != std::string::npos && backedUp != std::string::npos && committed != std::string::npos);
+        assert(applied < backedUp && "the changes were applied before the copy was registered");
+        // None of them waited for it: export.pdb's rows are held until the
+        // commit, and the later changes find the writer on the copy.
+        const size_t lastChange = log.find("playlist-move: moved ");
+        assert(lastChange != std::string::npos && lastChange < backedUp && "no change waited for the copy");
+        assert(m.oneLibraryEdits == 0 && m.engineEdits == 0 && "every edit went to a copy");
+        assert(backedUp < committed && "the copy was complete before the stick was committed");
+        // Before the reads below: reading the databases leaves their own.
+        assert(sidecarsOf(s).empty());
+        assert(playlistInThree(s, "Fresh") == (InThree{{"a02.mp3"}, {"a02.mp3"}, {"a02.mp3"}}));
+        const std::vector<std::string> q1{"a05.mp3", "a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+
+        requireSaved(testing::undoSave(saved, p, e));
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && after.oneLibrary == before.oneLibrary && after.engine == before.engine
+               && "Undo Last Save restored all three from the copy taken alongside");
+        std::cout << "case 3o (the undo copy runs alongside the changes, is complete before the commit, and Undo "
+                     "restores from it) OK\n";
+    }
+
+    // 3p. An undo copy alongside that fails fails the save: the stick's
+    //     catalogs are the bytes they were and no record is left behind.
+    //     A file where the backups folder goes is what makes it fail.
+    if (wanted("3p")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_undo_alongside_fails");
+        foldOneLibrary(s);
+        const Catalogs before = catalogsOf(s);
+        const fs::path backups = pathFromUtf8(infrastructure::backup::backupDirForStickRoot(pathToUtf8(s.root)));
+        fs::create_directories(backups.parent_path());
+        std::ofstream(backups) << "in the way";
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        const SaveLoopResult saved = save(
+            {std::make_shared<CreatePlaylistChange>(p, e, "Fresh", All),
+             std::make_shared<AddToPlaylistChange>(p, e, "Fresh", s.file(A02), QStringLiteral("a02"), All)},
+            p, e);
+        std::cerr << "3p error: " << saved.error.toStdString() << "\n";
+        assert(saved.error.contains(QStringLiteral("could not back up before saving")));
+        const std::string log = logOf(s.root);
+        assert(contains(log, "save: could not back up before saving")
+               && "the copy alongside failed, at its join, not the copy taken before");
+        assert(!contains(log, undoAlongside));
+        assert(!contains(log, "committed the engine scratch copy (")
+               && !contains(log, "committed the onelibrary scratch copy (") && "nothing committed");
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && after.oneLibrary == before.oneLibrary && after.engine == before.engine
+               && "the stick's catalogs untouched");
+        assert(fs::is_regular_file(backups) && "no records: the backups folder never came to be");
+        assert(sidecarsOf(s).empty());
+        std::cout << "case 3p (an undo copy alongside that fails fails the save, the stick untouched) OK\n";
+    }
+
+    // 3q. Measured slow to write, both databases are written straight on
+    //     the stick: the undo copy alongside is joined before the first of
+    //     those writes, so it holds the files as they were, and Undo Last
+    //     Save restores them. The copy waits long enough that a write not
+    //     waiting for it would land first.
+    if (wanted("3q")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_undo_alongside_direct");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        SaveContext::StickWriteCosts costs;
+        costs.measured.writeBytesPerSec = 0.5 * 1024 * 1024;
+        costs.measured.engineEditSeconds = 0.01;
+        costs.measured.oneLibraryEditSeconds = 0.01;
+        costs.measured.foldSeconds = 0.01;
+        SaveContext::setDefaultStickWriteCostsForTesting(costs);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(500));
+        const SaveLoopResult saved = save(
+            {std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
+             std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All)},
+            p, e);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
+        SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
+        requireSaved(saved);
+        const std::string log = logOf(s.root);
+        assert(!contains(log, engineCopy) && !contains(log, oneLibraryCopy) && "precondition: both written directly");
+        assert(contains(log, undoAlongside) && "precondition: the copy ran alongside");
+        const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+
+        requireSaved(testing::undoSave(saved, p, e));
+        const Catalogs after = catalogsOf(s);
+        assert(after.engine == before.engine && "m.db as it was: the copy was taken before the direct write");
+        assert(after.oneLibrary == before.oneLibrary && "exportLibrary.db as it was");
+        assert(after.pdb == before.pdb);
+        std::cout << "case 3q (written straight on the stick, the undo copy alongside is complete first: Undo "
+                     "restores the files as they were) OK\n";
+    }
+
+    // 3r. Measured slow to write but slow to edit OneLibrary: Engine is
+    //     written straight on the stick while OneLibrary goes through its
+    //     copy, so nothing on the OneLibrary side joins the undo copy and
+    //     Engine's own write must wait for it. Undo Last Save restores m.db
+    //     as it was.
+    if (wanted("3r")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_undo_alongside_engine_direct");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        SaveContext::StickWriteCosts costs;
+        costs.measured.writeBytesPerSec = 0.5 * 1024 * 1024;
+        costs.measured.engineEditSeconds = 0.01;
+        costs.measured.oneLibraryEditSeconds = 10.0;
+        costs.measured.foldSeconds = 10.0;
+        SaveContext::setDefaultStickWriteCostsForTesting(costs);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(500));
+        const SaveLoopResult saved = save(
+            {std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
+             std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All)},
+            p, e);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
+        SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
+        requireSaved(saved);
+        const std::string log = logOf(s.root);
+        assert(!contains(log, engineCopy) && "precondition: Engine written directly");
+        assert(contains(log, oneLibraryCopy) && "precondition: OneLibrary through its copy");
+        assert(contains(log, undoAlongside) && "precondition: the copy ran alongside");
+        const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+
+        requireSaved(testing::undoSave(saved, p, e));
+        const Catalogs after = catalogsOf(s);
+        assert(after.engine == before.engine && "m.db as it was: the copy was taken before Engine's direct write");
+        assert(after.oneLibrary == before.oneLibrary && after.pdb == before.pdb);
+        std::cout << "case 3r (Engine straight on the stick, OneLibrary through its copy: Engine's write waits for "
+                     "the undo copy, Undo restores m.db as it was) OK\n";
+    }
+
+    // 3s. The mirror of 3r: slow to edit Engine, so OneLibrary is written
+    //     straight on the stick while Engine goes through its copy, and
+    //     OneLibrary's own write must wait for the undo copy. Undo Last
+    //     Save restores exportLibrary.db as it was.
+    if (wanted("3s")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_undo_alongside_onelibrary_direct");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        SaveContext::StickWriteCosts costs;
+        costs.measured.writeBytesPerSec = 0.5 * 1024 * 1024;
+        costs.measured.engineEditSeconds = 10.0;
+        costs.measured.oneLibraryEditSeconds = 0.01;
+        costs.measured.foldSeconds = 0.01;
+        SaveContext::setDefaultStickWriteCostsForTesting(costs);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(500));
+        const SaveLoopResult saved = save(
+            {std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
+             std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All)},
+            p, e);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
+        SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
+        requireSaved(saved);
+        const std::string log = logOf(s.root);
+        assert(contains(log, engineCopy) && "precondition: Engine through its copy");
+        assert(!contains(log, oneLibraryCopy) && "precondition: OneLibrary written directly");
+        assert(contains(log, undoAlongside) && "precondition: the copy ran alongside");
+        const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+
+        requireSaved(testing::undoSave(saved, p, e));
+        const Catalogs after = catalogsOf(s);
+        assert(after.oneLibrary == before.oneLibrary
+               && "exportLibrary.db as it was: the copy was taken before its direct write");
+        assert(after.engine == before.engine && after.pdb == before.pdb);
+        std::cout << "case 3s (OneLibrary straight on the stick, Engine through its copy: OneLibrary's write "
+                     "waits for the undo copy, Undo restores exportLibrary.db as it was) OK\n";
     }
 
     std::cout << "held_playlist_saves_test: all cases passed\n";

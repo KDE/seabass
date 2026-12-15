@@ -12,6 +12,8 @@
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include <algorithm>
+#include <system_error>
+#include <thread>
 #include <fstream>
 #include <array>
 
@@ -51,7 +53,22 @@ SaveContext::SaveContext(application::CancellationToken cancel, application::Pro
 // Shared resources die here, after the finish hooks ran (see
 // runFinishHooks): a FormatWriteSession's scratch directory is removed
 // only once its commit hook has had its chance.
-SaveContext::~SaveContext() = default;
+SaveContext::~SaveContext()
+{
+    // An undo copy nobody joined: the save left before its live files were
+    // written (they never are before the join), so the records it made are
+    // copies of a stick that did not change, and nothing will undo from
+    // them. Waited for, then removed; never thrown out of a destructor.
+    if (m_undoCopy.valid()) {
+        try {
+            for (const UndoCopyDone &done : m_undoCopy.get()) {
+                m_backupStore->remove(done.record.id);
+            }
+        } catch (...) {
+            // A copy that failed has removed its own records.
+        }
+    }
+}
 
 SaveContext::EngineDbNotes::~EngineDbNotes()
 {
@@ -124,6 +141,12 @@ application::BackupStore &SaveContext::backupStore()
 
 infrastructure::backup::FilesystemBackupStore &SaveContext::archiveStore()
 {
+    // Never alongside the undo copy, which has the store to itself until
+    // the join. A failed copy does not throw from here: cleaning up after
+    // it is what the store is wanted for then.
+    if (m_undoCopy.valid()) {
+        joinUndoCopyQuietly();
+    }
     if (!m_backupStore) {
         m_backupStore = std::make_unique<infrastructure::backup::FilesystemBackupStore>(
             infrastructure::backup::backupDirForStickRoot(stickRoot()));
@@ -402,6 +425,7 @@ size_t SaveContext::countBackupFiles(const std::vector<BackupTarget> &targets) c
 
 void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool countFiles)
 {
+    joinUndoCopy();
     BackupPlan plan = planBackup(targets);
     std::vector<std::string> &labelOrder = plan.labelOrder;
     std::map<std::string, std::vector<std::string>> &byLabel = plan.byLabel;
@@ -528,8 +552,195 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
     }
 }
 
+namespace
+{
+// A background undo copy that failed: what failed, and what became of the
+// records it had made by then, for the log at the join.
+class UndoCopyFailed : public std::runtime_error
+{
+public:
+    UndoCopyFailed(const std::string &what, int made, int removed, std::vector<std::string> stayed)
+        : std::runtime_error(what), made(made), removed(removed), stayed(std::move(stayed))
+    {
+    }
+    int made;
+    int removed;
+    std::vector<std::string> stayed;
+};
+}  // namespace
+
+namespace
+{
+std::chrono::milliseconds &undoCopyDelayForTesting()
+{
+    static std::chrono::milliseconds delay{0};
+    return delay;
+}
+}  // namespace
+
+void SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds delay)
+{
+    undoCopyDelayForTesting() = delay;
+}
+
+bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &targets)
+{
+    joinUndoCopy();
+    if (!m_recordByLabel.empty()) {
+        return false;
+    }
+    infrastructure::backup::FilesystemBackupStore &store = archiveStore();
+    BackupPlan plan = planBackup(targets);
+    std::set<std::string> pending;
+    for (const auto &entry : plan.byLabel) {
+        for (const std::string &file : entry.second) {
+            pending.insert(application::normalizedPathKey(file));
+        }
+    }
+    for (const auto &entry : plan.absentByLabel) {
+        for (const std::string &file : entry.second) {
+            pending.insert(application::normalizedPathKey(file));
+        }
+    }
+    {
+        const std::lock_guard<std::mutex> lock(m_undoCopyNotesMutex);
+        m_undoCopyNotes.clear();
+    }
+    store.setFileProgress({});
+    store.setArchiveRepairLog([this](const std::string &note) {
+        const std::lock_guard<std::mutex> lock(m_undoCopyNotesMutex);
+        m_undoCopyNotes.push_back(note);
+    });
+    const size_t files = plan.files();
+    try {
+        // The thread touches the store and the files, nothing of this
+        // object: the records are registered at the join, on this thread.
+        m_undoCopy = std::async(std::launch::async, [&store, plan = std::move(plan),
+                                                     delay = undoCopyDelayForTesting()]() mutable {
+            if (delay.count() > 0) {
+                std::this_thread::sleep_for(delay);
+            }
+            std::vector<UndoCopyDone> done;
+            try {
+                for (const std::string &label : plan.labelOrder) {
+                    UndoCopyDone copy;
+                    copy.label = label;
+                    copy.files = plan.byLabel[label];
+                    copy.absent = plan.absentByLabel[label];
+                    copy.bytes = bytesOf(copy.files);
+                    const auto started = std::chrono::steady_clock::now();
+                    // The absent files in the same manifest write as the
+                    // copies, as backupAllNow() notes them.
+                    copy.record = store.backup(copy.files, label, copy.absent);
+                    copy.seconds = secondsSince(started);
+                    done.push_back(copy);
+                }
+            } catch (const std::exception &e) {
+                // As backupAllNow() does: the records made here go, counted.
+                int removed = 0;
+                std::vector<std::string> stayed;
+                for (const UndoCopyDone &copy : done) {
+                    if (store.remove(copy.record.id)) {
+                        ++removed;
+                    } else {
+                        stayed.push_back(copy.record.id);
+                    }
+                }
+                throw UndoCopyFailed(e.what(), static_cast<int>(done.size()), removed, std::move(stayed));
+            }
+            return done;
+        });
+    } catch (const std::system_error &) {
+        // No thread: nothing started, nothing changed but the log hook.
+        store.setArchiveRepairLog([this](const std::string &note) { log().record("save: " + note); });
+        return false;
+    }
+    m_undoCopyPending = std::move(pending);
+    m_undoCopyFiles = files;
+    return true;
+}
+
+void SaveContext::joinUndoCopy()
+{
+    if (m_undoCopyFailed) {
+        throw std::runtime_error(*m_undoCopyFailed);
+    }
+    if (!m_undoCopy.valid()) {
+        return;
+    }
+    // Moved out first: every path below is past the copy, and the store's
+    // accessor must not try to join it again.
+    std::future<std::vector<UndoCopyDone>> copy = std::move(m_undoCopy);
+    std::vector<UndoCopyDone> done;
+    std::optional<std::string> failure;
+    try {
+        done = copy.get();
+    } catch (const UndoCopyFailed &e) {
+        failure = e.what();
+        if (e.made > 0) {
+            log().record("backup failed: removed " + std::to_string(e.removed) + " of " + std::to_string(e.made)
+                         + " record(s) this save had already made");
+        }
+        for (const std::string &id : e.stayed) {
+            log().record("backup failed: record " + id + " could NOT be removed and is still on the stick");
+        }
+    } catch (const std::exception &e) {
+        failure = e.what();
+    } catch (...) {
+        failure = "unknown error";
+    }
+    m_backupStore->setArchiveRepairLog([this](const std::string &note) { log().record("save: " + note); });
+    std::vector<std::string> notes;
+    {
+        const std::lock_guard<std::mutex> lock(m_undoCopyNotesMutex);
+        notes.swap(m_undoCopyNotes);
+    }
+    for (const std::string &note : notes) {
+        log().record("save: " + note);
+    }
+    m_undoCopyPending.clear();
+    if (failure) {
+        m_undoCopyFailed = "could not back up before saving: " + *failure;
+        log().record("save: " + *m_undoCopyFailed);
+        throw std::runtime_error(*m_undoCopyFailed);
+    }
+    for (const UndoCopyDone &made : done) {
+        noteWriteMeasured(made.bytes, made.seconds);
+        m_recordByLabel[made.label] = made.record.id;
+        m_backups.push_back({pathToQString(pathFromUtf8(made.record.path).parent_path()),
+                             QString::fromStdString(made.record.id)});
+        log().record(made.label + ": backed up " + std::to_string(made.files.size()) + " file(s) -> "
+                     + made.record.path);
+        for (const std::string &file : made.absent) {
+            log().record(made.label + ": " + pathToUtf8(pathFromUtf8(file).filename())
+                         + " is not there yet; undoing this save removes it");
+        }
+        for (const std::string &file : made.files) {
+            m_backedUp[application::normalizedPathKey(file)] = made.record.id;
+        }
+        for (const std::string &file : made.absent) {
+            m_backedUp[application::normalizedPathKey(file)] = made.record.id;
+        }
+    }
+    // Before the first catalog file is written, as backupAllNow() notes it:
+    // nothing of the stick's own is written before this join.
+    noteSaveInProgress();
+    log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)
+                 + " file(s) taken while the changes were applied to local copies");
+}
+
+void SaveContext::joinUndoCopyQuietly() noexcept
+{
+    try {
+        joinUndoCopy();
+    } catch (...) {
+        // Kept in m_undoCopyFailed for the next join to throw.
+    }
+}
+
 void SaveContext::discardBackupsTakenThisSave()
 {
+    joinUndoCopyQuietly();
     if (m_recordByLabel.empty()) {
         return;
     }
@@ -593,6 +804,12 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     // written again by every later change, and each of those needs its own
     // copy to roll back to.
     protectForThisChange(file);
+    // In the undo copy running alongside: that copy is the one for the
+    // whole save, registered at the join, before the stick is written.
+    if (!file.empty() && m_undoCopyPending.contains(application::normalizedPathKey(file))) {
+        return false;
+    }
+    joinUndoCopy();
     // See backupAllNow()'s own comment: keyed by normalizedPathKey(), not
     // the raw string, so a file already backed up under one spelling of
     // its path is recognised under another.
@@ -635,6 +852,7 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
 
 void SaveContext::noteMoved(const std::string &from, const std::string &to, const std::string &label)
 {
+    joinUndoCopy();
     std::error_code sizeEc;
     const std::uintmax_t size = fs::file_size(pathFromUtf8(from), sizeEc);
     if (sizeEc) {
@@ -1088,6 +1306,8 @@ bool SaveContext::setAsideMixedSidecars(const std::string &dbPath, const std::se
 
 std::optional<QString> SaveContext::rollBackChange(bool skipped)
 {
+    // Puts files back onto the stick: never under the undo copy reading them.
+    joinUndoCopyQuietly();
     // Which registered databases this save actually wrote -- asked now,
     // because the next line destroys the writers that know.
     std::set<std::string> written;
@@ -1176,6 +1396,7 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
 
 std::optional<QString> SaveContext::rollBackSave()
 {
+    joinUndoCopyQuietly();
     // Every writer closed before anything goes back, for the reason
     // rollBackChange() gives; the write sessions too, whose finish hooks
     // have run by now and whose scratch copies are not coming back.
@@ -1294,6 +1515,7 @@ void SaveContext::onLandHeldWrites(std::function<void()> land)
 
 void SaveContext::landHeldWrites()
 {
+    joinUndoCopy();
     for (auto &land : m_landHeldWrites) {
         land();
     }
@@ -1311,6 +1533,18 @@ SaveContext::FinishOutcome SaveContext::runFinishHooks(bool ok)
         return outcome;
     }
     m_hooksRan = true;
+    // The commits write the stick: the undo copy is complete first. One
+    // that failed fails the save here, if nothing has already, and the
+    // hooks then commit nothing.
+    try {
+        joinUndoCopy();
+    } catch (const std::exception &e) {
+        if (!m_saveFailed && !outcome.error) {
+            outcome.error = QString::fromUtf8(e.what());
+        }
+        m_saveFailed = true;
+        ok = false;
+    }
     std::vector<std::function<void(bool)>> hooks = m_finishFirstHooks;
     hooks.insert(hooks.end(), m_finishHooks.begin(), m_finishHooks.end());
     hooks.insert(hooks.end(), m_finishLastHooks.begin(), m_finishLastHooks.end());
@@ -1354,6 +1588,7 @@ SaveContext::FinishOutcome SaveContext::runFinishHooks(bool ok)
 
 std::vector<UndoableBackup> SaveContext::takeBackups()
 {
+    joinUndoCopyQuietly();
     return std::move(m_backups);
 }
 

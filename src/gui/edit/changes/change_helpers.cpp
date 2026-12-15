@@ -545,12 +545,24 @@ infrastructure::onelibrary::OneLibraryCueWriter &sharedOneLibraryWriter(
             session.noteItemApplied();
         }
     }
+    // Whether the writer this change gets is on the stick's own file: a
+    // new one unless it is being pointed at the copy, one made by an
+    // earlier change of the save wherever that change put it.
+    bool onLiveFile = scratch == nullptr;
+    if (const auto *existing = existingOneLibraryWriter(ctx, pioneerRoot)) {
+        onLiveFile = application::normalizedPathKey(existing->dbPath())
+            == application::normalizedPathKey(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot));
+    }
     // A playlist edit written straight into the stick's exportLibrary.db:
     // the save measures this change's time as OneLibrary's per-edit cost.
-    if (!scratch && !realStickRoot && ctx.playlistEditsOnly("onelibrary")) {
+    if (onLiveFile && !realStickRoot && ctx.playlistEditsOnly("onelibrary")) {
         ctx.noteOneLibraryEditDirect();
     }
-    const bool onLiveFile = scratch == nullptr;
+    // The stick's own exportLibrary.db is opened and written: the undo copy
+    // running alongside the save is complete first.
+    if (onLiveFile) {
+        ctx.joinUndoCopy();
+    }
     const std::string writtenDb = scratch ? infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(scratch->writeRoot())
                                           : infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot);
     // On the copy, the stick the analysis files are on is still the real

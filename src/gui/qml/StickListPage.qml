@@ -830,6 +830,8 @@ Page {
                                 root.syncRequested(stickLabel, rekordboxPath, enginePath)
                             onRekordboxExportSyncRequested: (stickLabel, rekordboxPath, enginePath) =>
                                 root.rekordboxExportSyncRequested(stickLabel, rekordboxPath, enginePath)
+                            onStickPerformanceRequested: (stickLabel, rekordboxPath, enginePath, mountPoint) =>
+                                root.stickPerformanceRequested(stickLabel, rekordboxPath, enginePath, mountPoint)
                         }
 
                         GroupHeading {
