@@ -17,6 +17,8 @@
 #   SUSE_CORES=6     cores for building and testing, and the -j of both
 #   SUSE_TURN=900    seconds of building before another waiter gets the lock
 #   SUSE_KEEP=1      keep the build tree (about 3 GB) also when all is green
+#   SUSE_ALL_STYLES=1  also run the lanes labelled extra_style (QML under org.kde.desktop and FluentWinUI3);
+#                    by default they are left out here, mekka's gate.sh runs them (tools/test-quick.sh)
 # Runs on mekka, from ~/Seabass/builds; this copy in tools/ is the one to change.
 B=/home/sebas/Seabass/builds
 S=$B/suse-ci                       # shared: ccache, the image's stamp, the rerun script
@@ -119,6 +121,9 @@ one() {
     && git clone -q --depth 1 https://invent.kde.org/sysadmin/ci-utilities.git $bd/seabass/ci-utilities \
     && git clone -q --depth 1 https://invent.kde.org/sysadmin/repo-metadata.git $bd/seabass/ci-utilities/repo-metadata \
     || { echo "NO SOURCE, nothing run"; return; }
+  # The job and the rerun both read .kde-ci.yml from the clone: leave the extra style lanes out of both.
+  [ "${SUSE_ALL_STYLES:-0}" = 1 ] || sed -i "s|^  ctest-arguments: '|  ctest-arguments: '-LE extra_style |" $bd/seabass/.kde-ci.yml
+  grep -n "^  ctest-arguments" $bd/seabass/.kde-ci.yml
   cp $S/rerun.py $bd/tmp/rerun.py
   echo "cores $CORES, ci-utilities $(git -C $bd/seabass/ci-utilities log -1 --format='%h of %cs')"
   trap 'docker rm -f '$c' > /dev/null 2>&1' EXIT
