@@ -28,9 +28,12 @@
 #include <functional>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "application/path_key.hpp"
 #include "domain/sync_planning.hpp"
@@ -42,6 +45,7 @@
 #include "gui/edit/pending_change.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -199,6 +203,65 @@ public:
 private:
     QString m_id;
     fs::path m_file;
+    std::function<void()> m_after;
+};
+
+// Writes `text` into each of `files`, backed up first, and succeeds. Not
+// a playlist tree edit: beside one it is the first half of the save.
+class WritesChange : public seabass::gui::PendingChange
+{
+public:
+    WritesChange(QString id, std::vector<fs::path> files, std::string text)
+        : m_id(std::move(id)), m_files(std::move(files)), m_text(std::move(text))
+    {
+    }
+    QString id() const override { return m_id; }
+    QString description() const override { return m_id; }
+    QString unit() const override { return QStringLiteral("tracks"); }
+    QStringList formatsTouched() const override { return {}; }
+    std::vector<seabass::gui::BackupTarget> filesToBackup(seabass::gui::SaveContext &) const override
+    {
+        std::vector<seabass::gui::BackupTarget> targets;
+        for (const fs::path &file : m_files) {
+            targets.push_back({seabass::pathToUtf8(file), "Cue edit"});
+        }
+        return targets;
+    }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &) override
+    {
+        for (const fs::path &file : m_files) {
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << m_text;
+        }
+        return seabass::gui::ChangeOutcome::success();
+    }
+
+private:
+    QString m_id;
+    std::vector<fs::path> m_files;
+    std::string m_text;
+};
+
+// A playlist tree edit that writes its files, then runs `after` and fails:
+// the second half of a save in two halves, with a way to stop its own
+// roll back.
+class TreeWritesThenFailsChange : public WritesChange
+{
+public:
+    TreeWritesThenFailsChange(QString id, std::vector<fs::path> files, std::function<void()> after)
+        : WritesChange(std::move(id), std::move(files), "written by the second half"), m_after(std::move(after))
+    {
+    }
+    bool reshapesPlaylistTree() const override { return true; }
+    seabass::gui::ChangeOutcome apply(seabass::gui::SaveContext &ctx) override
+    {
+        WritesChange::apply(ctx);
+        if (m_after) {
+            m_after();
+        }
+        return seabass::gui::ChangeOutcome::failure(QStringLiteral("the catalog refused"));
+    }
+
+private:
     std::function<void()> m_after;
 };
 
@@ -1529,6 +1592,117 @@ int main(int argc, char **argv)
         registry.setQueuedImports(&second, 0);
         assert(registry.queuedImports() == 0 && changed.count() == 4);
         std::cout << "case 27 (queued imports counted over every queue) OK\n";
+    }
+
+    // Case 28: one click saved in two halves, and the second half stops
+    // the way a pulled stick or a crash leaves it: failed, its own roll
+    // back failed too. The stick's note of the save in progress names the
+    // records of both halves, the first half's first, so a session opened
+    // after a restart (a new registry: nothing kept in memory) takes it up
+    // and Undo Last Save puts the stick back as it was before the click.
+    // `both` is backed up by each half; the first half's copy is the one
+    // from before the click, so it must be restored last.
+    {
+        const fs::path stick = scratch / "stick-two-halves-interrupted";
+        fs::remove_all(stick);
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P001";
+        fs::create_directories(anlz);
+        const fs::path both = anlz / "ANLZ0000.DAT";
+        const fs::path blocked = anlz / "ANLZ0000.EXT";
+        std::ofstream(both, std::ios::binary) << "before the click";
+        std::ofstream(blocked, std::ios::binary) << "before the click";
+        const std::string backupDir =
+            seabass::infrastructure::backup::backupDirForStickRoot(seabass::pathToUtf8(stick));
+        const QString id = QStringLiteral("stick-two-halves-interrupted");
+        const auto readFile = [](const fs::path &file) {
+            std::ifstream in(file, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        };
+        {
+            EditSessionRegistry registry(lockStoreIn(locks));
+            LibraryEditSession *session =
+                registry.openSession(id, QStringLiteral("TH"), seabass::gui::pathToQString(stick / "PIONEER"));
+            // A non-empty folder where the file was: no roll back can put
+            // the file back over it.
+            const auto block = [&] {
+                fs::remove(blocked);
+                fs::create_directories(blocked);
+                std::ofstream(blocked / "in-the-way") << "x";
+            };
+            assert(session->stage(std::make_unique<WritesChange>(QStringLiteral("test:first-half"),
+                                                                 std::vector<fs::path>{both}, "written by the first half")));
+            assert(session->stage(std::make_unique<TreeWritesThenFailsChange>(
+                QStringLiteral("test:second-half"), std::vector<fs::path>{both, blocked}, block)));
+            QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+            session->save();
+            if (finished.count() == 0) {
+                finished.wait(60000);
+            }
+            assert(finished.count() == 1);
+            const QVariantMap summary = finished.takeFirst().at(0).toMap();
+            assert(!summary.value("error").toString().isEmpty() && "the second half failed");
+
+            // Every record on the stick is one of this click's, and the
+            // note names them all, in the order they were made.
+            std::vector<std::string> made;
+            for (const auto &record : seabass::infrastructure::backup::FilesystemBackupStore(backupDir).list()) {
+                made.push_back(record.id);
+            }
+            const std::vector<std::string> noted = seabass::infrastructure::backup::interruptedSaveRecords(backupDir);
+            std::vector<std::string> inMemory;
+            for (const auto &backup : session->lastSaveBackups()) {
+                inMemory.push_back(backup.id.toStdString());
+            }
+            const auto join = [](const std::vector<std::string> &ids) {
+                std::string text;
+                for (const std::string &one : ids) {
+                    text += one + " ";
+                }
+                return text;
+            };
+            std::cerr << "case 28: records " << join(made) << "| noted " << join(noted) << "| in memory "
+                      << join(inMemory) << "\n";
+            if (made.size() < 2 || noted.size() != made.size()) {
+                std::cerr << "case 28: the note does not name the records of both halves\n";
+                return 1;
+            }
+            assert(noted == inMemory && "the note and this session's undo name the same records, in one order");
+            assert(session->canUndo() && session->interruptedSave());
+            session->discard();
+            registry.closeSession(id);
+        }
+        // The folder put in the way goes, as the user clearing the stick
+        // would; the files are as the failed save left them.
+        fs::remove_all(blocked);
+        std::ofstream(blocked, std::ios::binary) << "written by the second half";
+        assert(readFile(both) != "before the click" && "precondition: the click changed the stick");
+        {
+            EditSessionRegistry registry(lockStoreIn(locks));
+            LibraryEditSession *later =
+                registry.openSession(id, QStringLiteral("TH"), seabass::gui::pathToQString(stick / "PIONEER"));
+            assert(later->canUndo() && later->interruptedSave() && "the session after the restart takes the note up");
+            QSignalSpy undone(later, &LibraryEditSession::saveFinished);
+            later->undoLastSave();
+            if (undone.count() == 0) {
+                undone.wait(60000);
+            }
+            assert(undone.count() == 1);
+            const QVariantMap summary = undone.takeFirst().at(0).toMap();
+            if (!summary.value("error").toString().isEmpty()) {
+                std::cerr << "case 28: the undo failed: " << summary.value("error").toString().toStdString() << "\n";
+                return 1;
+            }
+            if (readFile(both) != "before the click" || readFile(blocked) != "before the click") {
+                std::cerr << "case 28: after the undo the files read \"" << readFile(both) << "\" and \""
+                          << readFile(blocked) << "\", not as before the click\n";
+                return 1;
+            }
+            registry.closeSession(id);
+        }
+        std::error_code ec;
+        fs::remove_all(stick, ec);
+        std::cout << "case 28 (an interrupted second half: the note names both halves, a later session undoes the "
+                     "click) OK\n";
     }
 
     std::cout << "edit_session_registry_test: all cases passed\n";

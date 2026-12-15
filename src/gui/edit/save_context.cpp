@@ -115,14 +115,19 @@ application::OperationLog &SaveContext::log()
 // The session removes the note when the save finishes.
 void SaveContext::noteSaveInProgress()
 {
-    std::vector<std::string> ids;
+    // The second half of one click names the first half's records first:
+    // they are the older ones, and the session that takes the note up
+    // restores the last named first, so the files come back as they were
+    // before the click (LibraryEditSession::adoptInterruptedSave()).
+    std::vector<std::string> ids = m_spareOfThisClick;
     for (const UndoableBackup &backup : m_backups) {
         ids.push_back(backup.id.toStdString());
     }
     const std::string backupDir = infrastructure::backup::backupDirForStickRoot(stickRoot());
     if (ids.empty()) {
-        // Every record this save made is gone again: nothing to undo from,
-        // and no note to say otherwise.
+        // Every record this save made is gone again, and no earlier half
+        // of the same click made any: nothing to undo from, and no note to
+        // say otherwise.
         infrastructure::backup::clearSaveInProgress(backupDir);
         return;
     }
@@ -298,7 +303,7 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         // are the undo the user has just been offered.
         // With them the first half's, when this is the second half of
         // one click: Undo restores both.
-        std::set<std::string> thisSave = m_spareOfThisClick;
+        std::set<std::string> thisSave(m_spareOfThisClick.begin(), m_spareOfThisClick.end());
         for (const UndoableBackup &backup : m_backups) {
             thisSave.insert(backup.id.toStdString());
         }

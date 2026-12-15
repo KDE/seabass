@@ -909,11 +909,12 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     const std::string speedLabel = m_stickLabel.toStdString();
 
     // The second half of one click spares the first half's records when
-    // the stick is tight: Undo Last Save restores them too.
-    std::set<std::string> spare;
+    // the stick is tight, and names them in the stick's note of a save in
+    // progress: Undo Last Save restores them too, after a crash as well.
+    std::vector<std::string> spare;
     if (m_savingHalf == SaveHalf::Second) {
         for (const UndoableBackup &backup : m_lastBackups) {
-            spare.insert(backup.id.toStdString());
+            spare.push_back(backup.id.toStdString());
         }
     }
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
