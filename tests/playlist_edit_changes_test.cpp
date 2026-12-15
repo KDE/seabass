@@ -1593,6 +1593,69 @@ int main(int argc, char **argv)
     }
     std::cout << "case 22 (every node's own titles, folders included, from Engine and OneLibrary) OK\n";
 
+    // 22c. The paths come in the order the players show them, not
+    //      alphabetically: Engine by its nextListId chain, OneLibrary by
+    //      sequenceNo. A broken Engine chain loses and doubles nothing.
+    {
+        const std::string enginePath = pathToUtf8(library);
+        const std::string mdbPath = pathToUtf8(library / "Database2" / "m.db");
+        const auto at = [](const PlaylistPathsRead &read, const std::string &path) {
+            const auto found = std::find(read.paths.begin(), read.paths.end(), path);
+            return found == read.paths.end() ? -1 : static_cast<int>(found - read.paths.begin());
+        };
+        const auto count = [](const PlaylistPathsRead &read, const std::string &path) {
+            return std::count(read.paths.begin(), read.paths.end(), path);
+        };
+        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Zulu");
+        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Alpha");
+        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Mike");
+        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Zulu/Child B");
+        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Zulu/Child A");
+        PlaylistPathsRead engine = playlistPathsIn("engine", enginePath);
+        assert(engine.error.empty());
+        // "Ord Zulu" holds only children, so it is a folder and no playlist to list.
+        assert(at(engine, "Ord Zulu/Child B") >= 0 && at(engine, "Ord Zulu/Child B") < at(engine, "Ord Alpha")
+               && at(engine, "Ord Alpha") < at(engine, "Ord Mike") && "Engine: the order they were made in");
+        assert(at(engine, "Ord Zulu/Child B") >= 0 && at(engine, "Ord Zulu/Child B") < at(engine, "Ord Zulu/Child A")
+               && "Engine: children in their own chain order");
+        assert(at(engine, "Ord Zulu/Child A") < at(engine, "Ord Alpha") && "Engine: a folder's children follow it");
+        const std::filesystem::path chainBackup = library / "Database2" / "m.db.before-chain-break";
+        std::filesystem::copy_file(mdbPath, chainBackup, std::filesystem::copy_options::overwrite_existing);
+        {
+            // The chain broken: Zulu points at no row, and Alpha's link is
+            // cut. Every playlist is still listed exactly once.
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(mdbPath.c_str(), &db) == SQLITE_OK);
+            char *sqlError = nullptr;
+            const int sqlResult = sqlite3_exec(db, "UPDATE Playlist SET nextListId = 999999 WHERE title = 'Ord Zulu';"
+                                                   "UPDATE Playlist SET nextListId = 999998 WHERE title = 'Ord Alpha';",
+                                               nullptr, nullptr, &sqlError);
+            if (sqlResult != SQLITE_OK) {
+                std::cerr << "breaking the chain: " << (sqlError ? sqlError : "?") << "\n";
+            }
+            assert(sqlResult == SQLITE_OK);
+            sqlite3_close(db);
+        }
+        engine = playlistPathsIn("engine", enginePath);
+        assert(engine.error.empty());
+        for (const char *path : {"Ord Alpha", "Ord Mike", "Ord Zulu/Child B", "Ord Zulu/Child A"}) {
+            assert(count(engine, path) == 1 && "a broken Engine chain loses and doubles nothing");
+        }
+        // Later cases write to this library: put the whole chain back.
+        std::filesystem::copy_file(chainBackup, mdbPath, std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::remove(chainBackup);
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", "Ord Zulu", false);
+            w.createPlaylist("", "Ord Alpha", false);
+        }
+        const PlaylistPathsRead oneLibrary = playlistPathsIn("onelibrary", pathToUtf8(pioneer));
+        assert(oneLibrary.error.empty());
+        assert(at(oneLibrary, "Ord Zulu") >= 0 && at(oneLibrary, "Ord Zulu") < at(oneLibrary, "Ord Alpha")
+               && "OneLibrary: by sequenceNo, not by name");
+    }
+    std::cout << "case 22c (paths in the players' order, a broken Engine chain loses nothing) OK\n";
+
     // 22b. A "/" in a title never makes a create or a rename act on the
     //      wrong Engine playlist (#324). A top-level "YA/YB" and a folder
     //      YA holding YB spell one path: a create or rename addressing it

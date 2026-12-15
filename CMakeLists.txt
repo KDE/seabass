@@ -575,6 +575,7 @@ add_library(seabass_core STATIC
     src/domain/engine_overview.cpp
     src/domain/hidden_engine_cues.cpp
     src/domain/playlist_sync.cpp
+    src/domain/playlist_tree_order.cpp
     src/domain/tracks_in_no_playlist.cpp
     src/domain/cue_beat_alignment.cpp
     src/domain/cue_origins.cpp
@@ -855,6 +856,7 @@ add_library(seabass_core_testing STATIC
     src/domain/engine_cue_translation.cpp
     src/domain/hidden_engine_cues.cpp
     src/domain/playlist_sync.cpp
+    src/domain/playlist_tree_order.cpp
     src/domain/rekordbox_baseline.cpp
     src/domain/engine_update_planning.cpp
     src/domain/tracks_in_no_playlist.cpp
@@ -3228,6 +3230,11 @@ add_executable(playlist_sync_test tests/playlist_sync_test.cpp)
 target_link_libraries(playlist_sync_test PRIVATE seabass_core_testing)
 target_include_directories(playlist_sync_test PRIVATE src)
 add_test(NAME playlist_sync_test COMMAND playlist_sync_test)
+
+add_executable(playlist_tree_order_test tests/playlist_tree_order_test.cpp)
+target_link_libraries(playlist_tree_order_test PRIVATE seabass_core_testing)
+target_include_directories(playlist_tree_order_test PRIVATE src)
+add_test(NAME playlist_tree_order_test COMMAND playlist_tree_order_test)
 
 add_executable(phased_progress_test tests/phased_progress_test.cpp)
 target_link_libraries(phased_progress_test PRIVATE seabass_core_testing)

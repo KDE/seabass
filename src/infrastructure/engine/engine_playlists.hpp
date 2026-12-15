@@ -232,6 +232,12 @@ std::vector<std::string> engineRenamedTitlesOf(const std::string &engineLibraryP
 // when the library cannot be opened.
 std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &engineLibraryPath);
 
+// The same playlists, in the order the player shows them: folders before
+// what they hold, siblings by the Playlist table's nextListId chain, and a
+// chain that is broken or loops loses and repeats none (the rest follows,
+// by id). Throws when the library cannot be opened.
+std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const std::string &engineLibraryPath);
+
 // The ids of every track some playlist in the library holds.
 std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLibraryPath);
 

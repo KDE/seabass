@@ -10,6 +10,8 @@
 #include "gui/unsupported_schema.hpp"
 
 #include <QDateTime>
+#include <QSettings>
+#include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
@@ -31,6 +33,8 @@
 #include "domain/track_matching.hpp"
 #include "domain/track_scope.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/seabass_settings.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/local_file_url.hpp"
 #include "gui/qt_path.hpp"
@@ -521,6 +525,7 @@ ScanTaskResult runScanTask(LibraryCatalogCache *catalogCache, QString format, QS
         tracksResult.playlistPaths = std::move(playlists.paths);
         for (auto &node : playlists.nodes) {
             if (!node.titles.empty()) {
+                tracksResult.playlistNodes.push_back({node.path, node.titles.back(), static_cast<int>(node.titles.size()) - 1, node.folder});
                 tracksResult.playlistOwnNames.emplace_back(std::move(node.path), std::move(node.titles.back()));
             }
         }
@@ -789,11 +794,32 @@ void ScanController::publishTracks(ScanTaskResult &result)
     }
     m_scannedPlaylistNames.clear();
     m_scannedPlaylistTrackCounts.clear();
-    for (const auto &name : uniquePlaylistNames) {
-        QString qName = QString::fromStdString(name);
-        m_scannedPlaylistNames << qName;
-        m_scannedPlaylistTrackCounts[qName] = countByPlaylist[name];
+    m_scannedTreeRows.clear();
+    // The players' order first: each node as its library lists it, folders
+    // before what they hold. A folder that holds tracks of its own (Engine's
+    // can) is a playlist as well; one that holds none is a row, not a
+    // playlist. Twins spelling one path are one row.
+    std::set<std::string> placed;
+    const auto place = [&](const std::string &path, const std::string &own, int depth, bool folder, bool playlist) {
+        if (!placed.insert(path).second) {
+            return;
+        }
+        m_scannedTreeRows.push_back({QString::fromStdString(path), QString::fromStdString(own), depth, folder, playlist});
+        if (playlist) {
+            m_scannedPlaylistNames << QString::fromStdString(path);
+            m_scannedPlaylistTrackCounts[QString::fromStdString(path)] = countByPlaylist[path];
+        }
+    };
+    for (const auto &node : result.playlistNodes) {
+        const bool playlist = !node.folder || countByPlaylist[node.path] > 0;
+        place(node.path, node.ownName, node.depth, node.folder, playlist);
     }
+    // What only the tracks name (the library's tree does not list it), by
+    // name, at the end.
+    for (const auto &name : uniquePlaylistNames) {
+        place(name, name, 0, false, true);
+    }
+    loadCollapsedPlaylistFolders();
     // The fallback art first: the thumbnails take the covers as the rows
     // serve them, borrowed ones included.
     m_model.setFallbackArtwork(std::move(result.fallbackArtwork));
@@ -865,6 +891,76 @@ void ScanController::rebuildPlaylistNames()
         m_playlistTrackCounts[shown] = m_scannedPlaylistTrackCounts.value(name);
         m_playlistThumbnails[shown] = m_scannedPlaylistThumbnails.value(name, QString());
     }
+    m_playlistTreeRows.clear();
+    m_playlistTreeRows.reserve(static_cast<qsizetype>(m_scannedTreeRows.size()));
+    for (const ScannedTreeRow &row : m_scannedTreeRows) {
+        const QString shown = aliasedPlaylistName(m_playlistAliases, row.path);
+        // The own title as playlistOwnName() works it out, here once per row
+        // rather than a walk of every node per call.
+        QString shownOwn = shown;
+        QString shownParent;
+        if (row.path.size() != row.ownName.size()) {
+            const QString parent = row.path.left(row.path.size() - row.ownName.size() - 1);
+            shownParent = aliasedPlaylistName(m_playlistAliases, parent);
+            const QString shownPrefix = shownParent + QLatin1Char('/');
+            shownOwn = shown.startsWith(shownPrefix) ? shown.mid(shownPrefix.size())
+                                                      : shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);  // path-ok: display only, strips a parent from a shown name
+        }
+        m_playlistTreeRows.append(QVariantMap{{QStringLiteral("path"), shown},
+                                              {QStringLiteral("key"), row.path},
+                                              {QStringLiteral("name"), shownOwn},
+                                              {QStringLiteral("depth"), row.depth},
+                                              {QStringLiteral("folder"), row.folder},
+                                              {QStringLiteral("playlist"), row.playlist},
+                                              {QStringLiteral("parent"), shownParent}});
+    }
+}
+
+QString ScanController::collapsedFoldersSettingsKey() const
+{
+    // The stick by its identity (a strong one when the stick list has it),
+    // then the catalog: a stick's rekordbox and Engine trees are not one.
+    const QString root = stickRootOf(m_scanPath);
+    auto *registry = EditSessionRegistry::instance();
+    const QString identity = registry != nullptr ? registry->probeStickIdentity(root).id : QString();
+    const QString stick = identity.isEmpty() ? root : identity;
+    const QString name = stick + QLatin1Char('|') + m_scanFormat;
+    return QStringLiteral("playlistFolders/closed/") + QString::fromLatin1(QUrl::toPercentEncoding(name));
+}
+
+void ScanController::loadCollapsedPlaylistFolders()
+{
+    QStringList closed;
+    if (!m_scanPath.isEmpty()) {
+        const QSettings settings = openSeabassSettings();
+        closed = settings.value(collapsedFoldersSettingsKey()).toStringList();
+    }
+    if (closed != m_collapsedPlaylistFolders) {
+        m_collapsedPlaylistFolders = closed;
+        emit collapsedPlaylistFoldersChanged();
+    }
+}
+
+void ScanController::setPlaylistFolderCollapsed(const QString &path, bool collapsed)
+{
+    if (path.isEmpty() || m_collapsedPlaylistFolders.contains(path) == collapsed) {
+        return;
+    }
+    if (collapsed) {
+        m_collapsedPlaylistFolders << path;
+    } else {
+        m_collapsedPlaylistFolders.removeAll(path);
+    }
+    if (!m_scanPath.isEmpty()) {
+        QSettings settings = openSeabassSettings();
+        const QString key = collapsedFoldersSettingsKey();
+        if (m_collapsedPlaylistFolders.isEmpty()) {
+            settings.remove(key);
+        } else {
+            settings.setValue(key, m_collapsedPlaylistFolders);
+        }
+    }
+    emit collapsedPlaylistFoldersChanged();
 }
 
 QString ScanController::playlistOwnName(const QString &shown) const
@@ -882,9 +978,9 @@ QString ScanController::playlistOwnName(const QString &shown) const
         }
         const QString parent = scanned.left(scanned.size() - own.size() - 1);
         const QString shownParent = aliasedPlaylistName(m_playlistAliases, parent) + QLatin1Char('/');
-        return shown.startsWith(shownParent) ? shown.mid(shownParent.size()) : shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);
+        return shown.startsWith(shownParent) ? shown.mid(shownParent.size()) : shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);  // path-ok: display only, strips a parent from a shown name
     }
-    return shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);
+    return shown.mid(shown.lastIndexOf(QLatin1Char('/')) + 1);  // path-ok: display only, strips a parent from a shown name
 }
 
 void ScanController::collectPlaylistThumbnails(const std::vector<domain::Track> &tracks)

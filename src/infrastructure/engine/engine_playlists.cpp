@@ -23,6 +23,7 @@
 #include <sqlite3.h>
 
 #include "application/path_key.hpp"
+#include "domain/playlist_tree_order.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -662,6 +663,106 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
     const PlaylistIdByParentAndTitle ids = readPlaylistIdsOf(read.rootUtf8());
     for (const auto &root : db.root_playlists()) {
         collectPlaylists(root, "", {}, 0, ids, out);
+    }
+    std::map<std::string, int> spellings;
+    for (const auto &playlist : out) {
+        ++spellings[playlist.path];
+    }
+    for (auto &playlist : out) {
+        playlist.countAtPath = spellings[playlist.path];
+    }
+    return out;
+}
+
+namespace
+{
+
+struct EnginePlaylistRawRow
+{
+    std::int64_t id = 0;
+    std::int64_t parentId = 0;
+    std::int64_t nextId = 0;
+    std::string title;
+};
+
+// Every Playlist row of m.db under `databaseRoot`, as stored. An Engine 1.x
+// library has (id, title) only, every playlist at the top level.
+std::vector<EnginePlaylistRawRow> readEnginePlaylistRows(const std::string &databaseRoot)
+{
+    std::vector<EnginePlaylistRawRow> rows;
+    std::filesystem::path dbFile = pathFromUtf8(databaseRoot) / "Database2" / "m.db";
+    std::error_code existsError;
+    bool flat = false;
+    if (!std::filesystem::exists(dbFile, existsError)) {
+        dbFile = pathFromUtf8(databaseRoot) / "m.db";
+        flat = true;
+    }
+    sqlite3 *db = nullptr;
+    const std::string file = pathToUtf8(dbFile);
+    if (sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
+        sqlite3_busy_timeout(db, 5000);
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(db,
+                               flat ? "SELECT id, 0, 0, title FROM Playlist;"
+                                    : "SELECT id, parentListId, nextListId, title FROM Playlist;",
+                               -1, &stmt, nullptr)
+            == SQLITE_OK) {
+            while (sqlite3_step(stmt) == SQLITE_ROW) {
+                const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
+                rows.push_back({sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1),
+                                sqlite3_column_int64(stmt, 2), title ? title : ""});
+            }
+            sqlite3_finalize(stmt);
+        }
+    }
+    sqlite3_close(db);
+    return rows;
+}
+
+}  // namespace
+
+std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const std::string &engineLibraryPath)
+{
+    // The same open as listEnginePlaylists, so an unreadable library
+    // fails the same way.
+    const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
+    [[maybe_unused]] auto db = openEngineForReading(read);
+    const std::vector<EnginePlaylistRawRow> rows = readEnginePlaylistRows(read.rootUtf8());
+
+    std::vector<domain::EngineChainRow> chain;
+    chain.reserve(rows.size());
+    for (const auto &row : rows) {
+        chain.push_back({row.id, row.parentId, row.nextId});
+    }
+    const std::map<std::int64_t, std::int64_t> position = domain::engineSiblingOrder(chain);
+    std::vector<domain::PlaylistOrderRow> order;
+    order.reserve(rows.size());
+    for (const auto &row : rows) {
+        const auto found = position.find(row.id);
+        order.push_back({row.id, row.parentId, found != position.end() ? found->second : 0});
+    }
+
+    std::map<std::int64_t, std::size_t> byId;
+    std::set<std::int64_t> hasChildren;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        byId.emplace(rows[i].id, i);
+        hasChildren.insert(rows[i].parentId);
+    }
+
+    std::vector<domain::EnginePlaylistInfo> out;
+    out.reserve(rows.size());
+    for (const domain::PlaylistOrderSlot &slot : domain::flattenPlaylistTree(order)) {
+        const EnginePlaylistRawRow &row = rows[slot.index];
+        std::vector<std::string> titles{row.title};
+        int guard = 0;
+        for (auto p = row.parentId; p != 0 && byId.count(p) && guard < 64; p = rows[byId.at(p)].parentId, ++guard) {
+            titles.insert(titles.begin(), rows[byId.at(p)].title);
+        }
+        std::string spelled;
+        for (std::size_t i = 0; i < titles.size(); ++i) {
+            spelled += (i ? "/" : "") + titles[i];
+        }
+        out.push_back(domain::EnginePlaylistInfo{spelled, hasChildren.count(row.id) > 0, 1, titles, row.id});
     }
     std::map<std::string, int> spellings;
     for (const auto &playlist : out) {

@@ -336,24 +336,142 @@ ListView {
     // A new playlist made only where a library lacks it (Own Recordings')
     // that the library shown has already is listed once, as the stick's
     // row; its controller refuses a rename or delete of it until Save.
-    property var allNames: root.fixedRows.map(row => row.name)
-        .concat((root.canCreate ? root.newPlaylists.filter(name => !root.listedAsTheSticks(name)) : [])
-                .concat(scanController.playlistNames)
-                .filter(name => root.fixedPlaylists.indexOf(name) < 0))
     function listedAsTheSticks(name) {
         return root.pendingRevision >= 0 && root.isMadeWhereMissing(name)
             && root.scanController.playlistNames.indexOf(name) >= 0;
     }
-    model: root.searchQuery.length === 0
-        ? allNames
-        : allNames.filter((n, i) => i < root.fixedRowCount || n.toLowerCase().includes(root.searchQuery.toLowerCase()))
+
+    // The stick's playlists as a tree, in the order the players show them:
+    // {path (the name shown), key (as scanned: what the closed folders are
+    // remembered by), name (its own title), depth, folder, playlist,
+    // parent}. A controller that publishes no tree (or a list of plain
+    // names) gives a flat one, the full names at the top level.
+    readonly property var treeRows: {
+        const rows = root.scanController.playlistTreeRows ?? [];
+        if (rows.length > 0) {
+            return rows;
+        }
+        return (root.scanController.playlistNames ?? []).map(n => ({
+            path: n, key: n, name: n, depth: 0, folder: false, playlist: true, parent: ""
+        }));
+    }
+    readonly property var treeRowByPath: {
+        const byPath = new Map();
+        for (const row of root.treeRows) {
+            byPath.set(row.path, row);
+        }
+        return byPath;
+    }
+    // Whether the list has any folder: the rows without one then keep a
+    // chevron's room, so every name stands on one left line.
+    readonly property bool hasFolders: root.treeRows.some(row => row.folder || row.depth > 0)
+    readonly property bool filtering: root.searchQuery.length > 0
+    // The folders the user closed (by key); while a filter is on every
+    // folder is held open and this is left as it is.
+    readonly property var closedFolders: new Set(root.scanController.collapsedPlaylistFolders ?? [])
+    function isFolderOpen(row) {
+        return root.filtering || !root.closedFolders.has(row.key);
+    }
+    // The paths of the tree rows to list. Unfiltered: every row but those
+    // inside a closed folder. Filtered: every row whose path holds the
+    // query, searched through closed folders too, and the folders above
+    // them; a folder without a match is left out.
+    readonly property var treePaths: {
+        const rows = root.treeRows;
+        const out = [];
+        if (!root.filtering) {
+            let hiddenBelow = -1;
+            for (const row of rows) {
+                if (hiddenBelow >= 0 && row.depth > hiddenBelow) {
+                    continue;
+                }
+                hiddenBelow = -1;
+                out.push(row.path);
+                if (row.folder && root.closedFolders.has(row.key)) {
+                    hiddenBelow = row.depth;
+                }
+            }
+            return out;
+        }
+        const query = root.searchQuery.toLowerCase();
+        const keep = new Array(rows.length).fill(false);
+        const above = [];
+        for (let i = 0; i < rows.length; ++i) {
+            above.length = rows[i].depth;
+            if (rows[i].path.toLowerCase().includes(query)) {
+                keep[i] = true;
+                for (const j of above) {
+                    keep[j] = true;
+                }
+            }
+            above.push(i);
+        }
+        for (let i = 0; i < rows.length; ++i) {
+            if (keep[i]) {
+                out.push(rows[i].path);
+            }
+        }
+        return out;
+    }
+    // The shown playlist's folders, by path: a closed one among them
+    // wears the current row's outline, quieter.
+    readonly property var shownFolders: {
+        const folders = new Set();
+        const rows = root.treeRows;
+        const at = rows.findIndex(row => row.path === root.shownPlaylist);
+        if (at < 0 || root.shownPlaylist.length === 0) {
+            return folders;
+        }
+        let depth = rows[at].depth;
+        for (let i = at - 1; i >= 0 && depth > 0; --i) {
+            if (rows[i].depth < depth) {
+                folders.add(rows[i].path);
+                depth = rows[i].depth;
+            }
+        }
+        return folders;
+    }
+    // Opens or closes a folder and remembers it. Not while a filter holds
+    // every folder open: the remembered state stays as it was.
+    function toggleFolder(row) {
+        if (root.filtering || !row.folder) {
+            return;
+        }
+        root.scanController.setPlaylistFolderCollapsed(row.key, root.closedFolders.has(row.key) ? false : true);
+    }
+    // The playlist shown moved into a closed folder (a pick, a staged new
+    // playlist found again): that folder, and those above it, open and
+    // stay open. Not on any other change, so a folder the user closed over
+    // the playlist shown stays closed across a scan.
+    onShownPlaylistChanged: {
+        const rows = root.treeRows;
+        const at = root.shownPlaylist.length > 0 ? rows.findIndex(row => row.path === root.shownPlaylist) : -1;
+        let depth = at >= 0 ? rows[at].depth : 0;
+        for (let i = at - 1; i >= 0 && depth > 0; --i) {
+            if (rows[i].depth < depth) {
+                depth = rows[i].depth;
+                if (rows[i].folder && root.closedFolders.has(rows[i].key)) {
+                    root.scanController.setPlaylistFolderCollapsed(rows[i].key, false);
+                }
+            }
+        }
+    }
+
+    model: {
+        const query = root.searchQuery.toLowerCase();
+        const staged = root.canCreate ? root.newPlaylists.filter(name => !root.listedAsTheSticks(name)) : [];
+        return root.fixedRows.map(row => row.name)
+            .concat(root.filtering ? staged.filter(name => name.toLowerCase().includes(query)) : staged)
+            .concat(root.treePaths.filter(name => root.fixedPlaylists.indexOf(name) < 0));
+    }
     // A fixed row shown is that row: the filter never hides one.
     // Unfiltered, the row selectedIndex names, as always (it counts "All
     // tracks" as the one row before the stick's playlists). Filtered, the
     // row of the playlist shown, found by name below the fixed rows in
     // the list as it is narrowed, or none (-1) while the filter hides it;
     // clearing the filter changes searchQuery, so selectedIndex is taken
-    // again (#106).
+    // again (#106). With folders the rows are not the playlists' places
+    // any more: found by name, none while a closed folder holds it.
     currentIndex: {
         // Taken again whenever the rows change, as the view moves its
         // current index itself when its model is replaced.
@@ -364,7 +482,7 @@ ListView {
         }
         // A playlist a fixed row stands for is not among the rows, and
         // the places after it are not selectedIndex's: found by name.
-        if (root.searchQuery.length === 0 && root.fixedPlaylists.length === 0) {
+        if (!root.filtering && root.fixedPlaylists.length === 0 && !root.hasFolders) {
             return root.selectedIndex > 0 ? root.selectedIndex + root.fixedRowCount - 1 : root.selectedIndex;
         }
         return root.shownPlaylist.length > 0 ? rows.indexOf(root.shownPlaylist, root.fixedRowCount) : -1;
@@ -381,6 +499,23 @@ ListView {
         // delegate the same broken way).
         required property string modelData
         name: modelData
+        // The tree row the path is, none for a fixed row or a staged new
+        // playlist, which are no part of the stick's tree.
+        readonly property var treeRow: isFixed || isNew ? undefined : root.treeRowByPath.get(modelData)
+        // A folder that holds no tracks of its own: a row to open and
+        // close, no playlist.
+        readonly property bool folderOnly: treeRow !== undefined && treeRow.folder && !treeRow.playlist
+        depth: treeRow !== undefined ? treeRow.depth : 0
+        label: treeRow !== undefined ? treeRow.name : ""
+        isFolder: treeRow !== undefined && treeRow.folder
+        expanded: isFolder && root.isFolderOpen(treeRow)
+        reserveChevron: root.hasFolders
+        // An Engine folder that holds tracks is a playlist too: its row
+        // picks it, and only the chevron opens and closes.
+        chevronClickable: isFolder && !folderOnly && !root.filtering
+        onChevronClicked: root.toggleFolder(treeRow)
+        quietCurrent: isFolder && !isCurrent && !expanded && root.shownFolders.has(modelData)
+        showsCount: !folderOnly
         // A fixed row's kind ("all", "recordings"), "" for a playlist: by
         // its place, as a stick playlist may have a fixed row's name.
         readonly property string fixedKind: root.fixedKindAt(index)
@@ -389,7 +524,7 @@ ListView {
         readonly property bool isRecordings: fixedKind === "recordings"
         // The stick playlist the row is: its own name, or the playlist a
         // fixed row stands for ("" for none, "All tracks" among them).
-        readonly property string playlist: isFixed ? root.fixedPlaylistAt(index) : modelData
+        readonly property string playlist: isFixed ? root.fixedPlaylistAt(index) : (folderOnly ? "" : modelData)
         readonly property bool hasPlaylist: playlist.length > 0
         // Staged to be created: not on the stick yet, so no count, no
         // summary, nothing to delete or rename; its menu takes it back.
@@ -403,7 +538,7 @@ ListView {
         count: isAll ? root.scanController.totalTrackCount + (root.scanController.importAwaitingReadCount ?? 0)
             : isRecordings ? (root.scanController.recordingCount ?? 0)
                 + (hasPlaylist ? (root.scanController.playlistTrackCounts[playlist] ?? 0) : 0)
-            : isNew ? 0 : (root.scanController.playlistTrackCounts[modelData] ?? 0)
+            : isNew || folderOnly ? 0 : (root.scanController.playlistTrackCounts[modelData] ?? 0)
         // By the row shown, not ListView.isCurrentItem: a scan rebuilds
         // the model, and the view then puts its current index back at the
         // first row while the page keeps showing the playlist it opened on.
@@ -412,18 +547,18 @@ ListView {
         onDropTargetChanged: root.noteDropTarget(playlist, dropTarget)
         // A fixed row that is a playlist shows its delete as that
         // playlist's row would, and takes nothing while it waits.
-        pendingDelete: (!isFixed || (!isAll && hasPlaylist)) && !isNew && root.pendingRevision >= 0
+        pendingDelete: (!isFixed || (!isAll && hasPlaylist)) && !isNew && !folderOnly && root.pendingRevision >= 0
             && root.isPendingDelete(playlist)
         // "All tracks" changes by the tracks an import brings, a fixed
         // row's playlist as that playlist.
-        edited: !isFixed ? !isNew && root.pendingRevision >= 0 && root.isEdited(modelData)
+        edited: !isFixed ? !isNew && !folderOnly && root.pendingRevision >= 0 && root.isEdited(modelData)
             : isAll ? countChange !== 0 : hasPlaylist && root.pendingRevision >= 0 && root.isEdited(playlist)
-        pendingRename: !isFixed && !isNew && root.pendingRevision >= 0 && root.isRenamed(modelData)
-        countChange: root.pendingRevision >= 0 && (!isRecordings || hasPlaylist)
+        pendingRename: !isFixed && !isNew && !folderOnly && root.pendingRevision >= 0 && root.isRenamed(modelData)
+        countChange: root.pendingRevision >= 0 && !folderOnly && (!isRecordings || hasPlaylist)
             ? root.trackCountChange(isAll ? "" : playlist) : 0
         showsThumbnail: true
-        iconName: isRecordings ? "media-record" : ""
-        checkable: root.checkable
+        iconName: isRecordings ? "media-record" : folderOnly ? (expanded ? "folder-open" : "folder") : ""
+        checkable: root.checkable && !folderOnly
         checkState: root.checkable && root.checkRevision >= 0 ? root.checkStateOf(isAll ? "" : modelData) : Qt.Unchecked
         checkEnabled: root.checkable && root.checksEnabled && root.checkRevision >= 0 && root.checkEnabledFor(isAll ? "" : modelData)
         // What the box shows, in words, and what a click does next: the
@@ -445,7 +580,7 @@ ListView {
         // press or the wheel there, and what to show for it. Own
         // Recordings sums up its playlist's tracks, once the stick has
         // that playlist; the recordings no library lists are left out.
-        readonly property bool hasSummary: !isNew && (!isRecordings
+        readonly property bool hasSummary: !isNew && !folderOnly && (!isRecordings
             || (hasPlaylist && root.scanController.playlistNames.indexOf(playlist) >= 0))
         function summaryFor() {
             return root.scanController.playlistSummary(isAll ? "" : playlist);
@@ -458,6 +593,7 @@ ListView {
         // before it or has filtered out.
         onPicked: isNew ? root.newPlaylistPicked(modelData)
             : isFixed && !isAll ? root.fixedRowPicked(fixedKind)
+            : folderOnly ? root.toggleFolder(treeRow)
             : root.playlistPicked(isAll ? 0 : root.scanController.playlistNames.indexOf(modelData) + 1, modelData)
         acceptsTrackDrop: root.trackDropsEnabled && hasPlaylist && !pendingDelete
             && (playlist !== root.shownPlaylist || root.droppedTrackPlaylists.indexOf(playlist) < 0)
@@ -468,6 +604,9 @@ ListView {
         acceptsFileDrop: root.fileDropsEnabled && !pendingDelete && (isAll || hasPlaylist)
         onFilesDropped: urls => root.filesDropped(isAll ? "" : playlist, urls)
         onContextRequested: {
+            if (folderOnly) {
+                return;
+            }
             if (!isFixed) {
                 root.playlistContextRequested(modelData, this);
             } else if (isAll || hasPlaylist) {

@@ -200,6 +200,17 @@ struct ScanTaskResult
     // counts any playlist with children as a folder, and it can still be
     // renamed (#328).
     std::vector<std::pair<std::string, std::string>> playlistOwnNames;
+    // Every node, folders included, in the order the players show them
+    // (folders before what they hold, siblings in the library's own
+    // order), with the depth it sits at. What the sidebar draws as a tree.
+    struct PlaylistNodeRow
+    {
+        std::string path;
+        std::string ownName;
+        int depth = 0;
+        bool folder = false;
+    };
+    std::vector<PlaylistNodeRow> playlistNodes;
     // Only on the Tracks result: why the catalog's playlists could not be
     // read, empty when they could, or the catalog holds none: the sidebar
     // says so where the playlists would be, rather than listing none
@@ -281,6 +292,16 @@ class ScanController : public QObject
     // Why the playlists of the last scan could not be read.
     Q_PROPERTY(QString playlistReadError READ playlistReadError NOTIFY playlistNamesChanged)
     Q_PROPERTY(QVariantMap playlistTrackCounts READ playlistTrackCounts NOTIFY playlistNamesChanged)
+    // The sidebar's tree: one row per playlist in playlistNames and per
+    // folder, in the players' order, as {path, name, depth, folder, playlist,
+    // parent}. path is the name shown (what playlistNames holds for a
+    // playlist), name its own title, parent the folder's path ("" at the top
+    // level); playlist is false for a folder that holds no tracks of its own,
+    // which is no playlist and is not in playlistNames.
+    Q_PROPERTY(QVariantList playlistTreeRows READ playlistTreeRows NOTIFY playlistNamesChanged)
+    // The folders the user closed in this stick's library, by path as shown;
+    // remembered across scans and restarts. A folder not listed is open.
+    Q_PROPERTY(QStringList collapsedPlaylistFolders READ collapsedPlaylistFolders NOTIFY collapsedPlaylistFoldersChanged)
     // Each playlist's small cover for the sidebar, {name: source}, the
     // library's own under "" for "All tracks": an
     // "image://playlist-thumb/<id>" URL (PlaylistThumbnailProvider) made
@@ -359,6 +380,8 @@ public:
     bool playlistsUnreadable() const { return m_playlistsUnreadable; }
     QString playlistReadError() const { return m_playlistReadError; }
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
+    QVariantList playlistTreeRows() const { return m_playlistTreeRows; }
+    QStringList collapsedPlaylistFolders() const { return m_collapsedPlaylistFolders; }
     QVariantMap playlistThumbnails() const { return m_playlistThumbnails; }
     int totalTrackCount() const { return static_cast<int>(m_allTracks.size()); }
     bool cuesPending() const { return m_cuesPending; }
@@ -595,6 +618,8 @@ public:
     // path's last one. A staged rename counts. Where the scan knows no
     // such playlist (one staged to be made), the text after the last "/".
     Q_INVOKABLE QString playlistOwnName(const QString &shown) const;
+    // Opens or closes a folder of the sidebar, and remembers it.
+    Q_INVOKABLE void setPlaylistFolderCollapsed(const QString &path, bool collapsed);
 
     // The tracks of a playlist as the drag contract has them (TrackDragItem:
     // sourceId, filePath, title, artist, durationSeconds, bpm, key,
@@ -626,6 +651,7 @@ signals:
     void scanProgressChanged();
     void errorMessageChanged();
     void playlistNamesChanged();
+    void collapsedPlaylistFoldersChanged();
     void scanCancelled();
     void cuesPendingChanged();
     // Each time the list is published: once for Engine and OneLibrary,
@@ -684,6 +710,22 @@ private:
     // spelling one path) collapse and the last one read wins: harmless,
     // since a rename of twins is refused at Save.
     QVariantMap m_scannedPlaylistOwnNames;
+    // The sidebar's rows as scanned, before the aliases: folders and
+    // playlists in the players' order, then playlists only tracks name.
+    struct ScannedTreeRow
+    {
+        QString path;
+        QString ownName;
+        int depth = 0;
+        bool folder = false;
+        bool playlist = true;
+    };
+    std::vector<ScannedTreeRow> m_scannedTreeRows;
+    QVariantList m_playlistTreeRows;
+    QStringList m_collapsedPlaylistFolders;
+    // Where the closed folders are kept: by stick, catalog and folder.
+    QString collapsedFoldersSettingsKey() const;
+    void loadCollapsedPlaylistFolders();
     // By the name the catalog has (m_scannedPlaylistThumbnails) and by
     // the name shown, renames applied (m_playlistThumbnails).
     QVariantMap m_scannedPlaylistThumbnails;

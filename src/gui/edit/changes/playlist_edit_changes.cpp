@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <set>
 
+#include "domain/playlist_tree_order.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
@@ -71,6 +72,24 @@ std::vector<std::pair<Node, std::string>> spelledPaths(const std::vector<Node> &
         spelled.emplace_back(n, std::move(path));
     }
     return spelled;
+}
+
+// `tree` in the order the players show it: a folder, then what it holds,
+// siblings by `orderOf` (rekordbox sort_order, OneLibrary sequenceNo).
+template<typename Node, typename OrderOf>
+std::vector<Node> inPlayerOrder(const std::vector<Node> &tree, OrderOf orderOf)
+{
+    std::vector<domain::PlaylistOrderRow> rows;
+    rows.reserve(tree.size());
+    for (const auto &n : tree) {
+        rows.push_back({static_cast<std::int64_t>(n.id), static_cast<std::int64_t>(n.parentId), orderOf(n)});
+    }
+    std::vector<Node> ordered;
+    ordered.reserve(tree.size());
+    for (const domain::PlaylistOrderSlot &slot : domain::flattenPlaylistTree(rows)) {
+        ordered.push_back(tree[slot.index]);
+    }
+    return ordered;
 }
 
 // Each node's titles from the top level down, in the tree's order, with
@@ -573,14 +592,15 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
         };
         if (catalog == "rekordbox") {
             const infrastructure::rekordbox::PdbRowWriter rows(exportPdbOf(path));
-            take(titleChains(rows.playlistTree()));
+            take(titleChains(inPlayerOrder(rows.playlistTree(), [](const auto &n) { return static_cast<std::int64_t>(n.sortOrder); })));
         } else if (catalog == "onelibrary") {
             // From a read copy, not a writer on the live file: a writer's
             // open costs a fifth of a second on a stick, and this runs
             // after every save that edited a playlist.
-            take(titleChains(infrastructure::onelibrary::oneLibraryPlaylistTree(path)));
+            take(titleChains(inPlayerOrder(infrastructure::onelibrary::oneLibraryPlaylistTree(path),
+                                           [](const auto &n) { return static_cast<std::int64_t>(n.sequenceNo); })));
         } else if (catalog == "engine") {
-            for (const auto &info : infrastructure::engine::listEnginePlaylists(path)) {
+            for (const auto &info : infrastructure::engine::listEnginePlaylistsInPlayerOrder(path)) {
                 if (!info.folder) {
                     read.paths.push_back(info.path);
                 }

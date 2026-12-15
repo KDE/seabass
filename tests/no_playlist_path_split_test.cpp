@@ -66,7 +66,7 @@ const std::map<std::string, int> &allowlist()
         {"src/gui/qml/AnonymizeLibraryPage.qml", 1},
         {"src/gui/qml/DuplicatesPage.qml", 1},
         {"src/gui/qml/LibraryHealthHubPage.qml", 1},
-        {"src/gui/scan_controller.cpp", 4},
+        {"src/gui/scan_controller.cpp", 2},
         {"src/infrastructure/engine/engine_artwork.cpp", 2},
         {"src/infrastructure/engine/engine_playlists.cpp", 2},
         {"src/infrastructure/engine/libdjinterop_engine_reader.cpp", 1},

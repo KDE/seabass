@@ -57,6 +57,27 @@ Rectangle {
     // no covers to show (Browse's Own Recordings).
     property string iconName: ""
     signal picked()
+    // The playlist tree (PlaylistListView): the depth the row sits at, one
+    // indent step per level, whether it is a folder (a chevron before the
+    // name, pointing down while it is open), and, in a list that has
+    // folders, room for the chevron on the rows that have none so every
+    // name keeps one left line. `label` is the text shown when it is not
+    // the whole name (a playlist in a folder shows its own title). A flat
+    // list, such as the "This Playlist" popup, sets none of this.
+    property int depth: 0
+    property string label: ""
+    property bool isFolder: false
+    property bool expanded: true
+    property bool reserveChevron: false
+    // The chevron is a click target of its own (an Engine folder that holds
+    // tracks is a playlist as well, and its row selects it).
+    property bool chevronClickable: false
+    signal chevronClicked()
+    // A folder that holds the playlist shown while it is closed: the
+    // current row's outline, quieter.
+    property bool quietCurrent: false
+    // A folder's own row has no count.
+    property bool showsCount: true
     // A tick box before the name, where the host picks playlists to act
     // on (Beat Grids & Waveforms): checkState is the host's (Qt.Unchecked,
     // Qt.PartiallyChecked, Qt.Checked), and a click asks for the whole
@@ -90,8 +111,9 @@ Rectangle {
     color: mouseArea.pressed ? Theme.rowPressed
         : rowHover.hovered ? Theme.rowHover
         : (root.index % 2 === 0 ? Theme.rowEven : Theme.rowOdd)
-    border.color: root.isCurrent || root.dropTarget || root.fileDropTarget ? Theme.accent : "transparent"
-    border.width: root.isCurrent || root.dropTarget || root.fileDropTarget ? 2 : 0
+    border.color: root.isCurrent || root.dropTarget || root.fileDropTarget ? Theme.accent
+        : root.quietCurrent ? Qt.alpha(Theme.accent, 0.45) : "transparent"
+    border.width: root.isCurrent || root.dropTarget || root.fileDropTarget ? 2 : root.quietCurrent ? 1 : 0
     radius: Theme.cornerRadius
 
     MouseArea {
@@ -111,12 +133,36 @@ Rectangle {
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 8
+        anchors.leftMargin: 8 + root.depth * Theme.iconSizeSmall
         // Clear of the list's scrollbar (BigScrollBar, 10 px, drawn over
         // the content): the track counts are right-aligned, so without
         // this the bar sat on top of the numbers.
         anchors.rightMargin: 8 + Theme.scaled(10)
         spacing: 6
+        // The chevron of a folder, or the room for one in a list that has
+        // folders. Made only for a folder.
+        Loader {
+            objectName: "playlistRowChevron"
+            active: root.isFolder
+            visible: root.isFolder || root.reserveChevron
+            Layout.preferredWidth: root.isFolder || root.reserveChevron ? Theme.iconSizeSmall : 0
+            Layout.preferredHeight: Theme.iconSizeSmall
+            Layout.alignment: Qt.AlignVCenter
+            sourceComponent: Item {
+                SeabassIcon {
+                    anchors.centerIn: parent
+                    iconName: root.expanded ? "arrow-down" : "arrow-right"
+                    size: Theme.iconSizeSmall * 0.75
+                    color: Theme.textMuted
+                }
+                MouseArea {
+                    objectName: "playlistRowChevronArea"
+                    anchors.fill: parent
+                    enabled: root.chevronClickable
+                    onClicked: root.chevronClicked()
+                }
+            }
+        }
         SeabassCheckBox {
             id: rowCheck
             objectName: "playlistRowCheck"
@@ -170,7 +216,7 @@ Rectangle {
         }
         Label {
             objectName: "playlistRowName"
-            text: root.name
+            text: root.label.length > 0 ? root.label : root.name
             Layout.fillWidth: true
             elide: Text.ElideRight
             font.strikeout: root.pendingDelete
@@ -180,6 +226,7 @@ Rectangle {
         }
         Label {
             objectName: "playlistRowCount"
+            visible: root.showsCount
             text: root.pendingNew ? (root.countChange > 0 ? qsTr("new (%1)").arg(root.countChange) : qsTr("new"))
                 : root.tracksEdited ? qsTr("%1 (%2)").arg(root.count).arg(root.count + root.countChange)
                 : root.count
