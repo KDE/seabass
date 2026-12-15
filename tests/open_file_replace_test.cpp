@@ -398,7 +398,83 @@ int main()
         check(!writer.commit() && writer.commitRefusal().find("export.pdb") != std::string::npos
                   && writer.commitRefusal().find("another program has it open") != std::string::npos,
               "export.pdb open for good is named: " + writer.commitRefusal());
+        check(writer.commitRefusal().ends_with("close that program and save again"), "with what to do");
         check(read(stick.pdb) == bytes, "and left as it was");
+    }
+    // The re-read before that write. Whatever stops it, nothing is written.
+    {
+        enum class Why { HeldForGood, HeldShortly, Gone, Short, Changed };
+        for (const Why why : {Why::HeldForGood, Why::HeldShortly, Why::Gone, Why::Short, Why::Changed}) {
+#if !defined(__linux__)
+            if (why == Why::Short) {
+                continue;  // no file here that reads other than its size says
+            }
+#endif
+            const Stick stick("pdb_read_again");
+            fs::copy_file(fs::path(SEABASS_SOURCE_DIR) / "tests/fixtures/anonymized_library/rekordbox/rekordbox/export.pdb",
+                          stick.pdb, fs::copy_options::overwrite_existing);
+            const std::string bytes = read(stick.pdb);
+            infrastructure::rekordbox::PdbRowWriter writer(pathToUtf8(stick.pdb));
+            bool edited = false;
+            for (uint32_t id = 1; id < 5000 && !edited; ++id) {
+                std::string refusal;
+                edited = writer.setTrackComment(id, "again", &refusal);
+            }
+            check(edited, "a comment is changed in export.pdb");
+            std::string theirs = bytes;
+            std::optional<infrastructure::NeverWait> atOnce;
+            int tries = 0;
+            if (why == Why::HeldForGood || why == Why::HeldShortly) {
+                const auto held = [&, shortly = why == Why::HeldShortly](const std::string &path) {
+                    return path == pathToUtf8(stick.pdb) && (!shortly || ++tries < 6);
+                };
+                infrastructure::fileIsUnreadableForTesting() = held;
+                infrastructure::fileIsOpenForTesting() = held;
+                if (why == Why::HeldForGood) {
+                    atOnce.emplace();
+                }
+            } else if (why == Why::Gone) {
+                fs::remove(stick.pdb);
+            } else if (why == Why::Short) {
+                // Says it holds nothing, and reads as something.
+                fs::remove(stick.pdb);
+                fs::create_symlink("/proc/version", stick.pdb);
+            } else {
+                theirs[theirs.size() / 2] = static_cast<char>(theirs[theirs.size() / 2] ^ 0x5a);
+                write(stick.pdb, theirs);
+            }
+            const bool written = writer.commit();
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            infrastructure::fileIsOpenForTesting() = nullptr;
+            const std::string said = writer.commitRefusal();
+            const auto says = [&said](const char *part) { return said.find(part) != std::string::npos; };
+            const bool unread = says("export.pdb could not be read again before writing it, so nothing was written");
+            switch (why) {
+            case Why::HeldForGood:
+                check(!written && unread && says("another program has it open, close that program and save again")
+                          && read(stick.pdb) == bytes,
+                      "held as it is read again: " + said);
+                break;
+            case Why::HeldShortly:
+                check(written && tries > 1 && read(stick.pdb) != bytes, "let go of, it is read and written: " + said);
+                break;
+            case Why::Gone:
+                check(!written && unread && says("check the stick and save again") && !says("another program")
+                          && !fs::exists(stick.pdb),
+                      "not there any more: " + said);
+                break;
+            case Why::Short:
+                check(!written && unread && says("check the stick and save again") && fs::is_symlink(stick.pdb),
+                      "a read that does not fit its size is no content: " + said);
+                break;
+            case Why::Changed:
+                check(!written && says("changed on the stick after Seabass read it")
+                          && says("open the stick again to see what is on it now") && read(stick.pdb) == theirs,
+                      "changed: " + said);
+                break;
+            }
+            check(!fs::exists(pathToUtf8(stick.pdb) + ".tmp-seabass-write"), "no temporary file is left");
+        }
     }
     {
         // Written by the other program while Seabass waits for it.

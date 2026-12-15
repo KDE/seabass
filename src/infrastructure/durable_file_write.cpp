@@ -744,6 +744,11 @@ bool lastReplaceFoundFileOpen()
     return refused != Refused::No;
 }
 
+bool lastReplaceFoundFileChanged()
+{
+    return refused == Refused::FileChanged;
+}
+
 std::string lastReplaceNote()
 {
     switch (refused) {

@@ -375,7 +375,15 @@ std::string readWholeFile(const std::string &path)
     }
     std::ostringstream oss;
     oss << ifs.rdbuf();
-    return oss.str();
+    std::string bytes = oss.str();
+    // A read that stops halfway ends the copy as the end of the file does:
+    // part of a file must not pass for all of it.
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(pathFromUtf8(path), ec);
+    if (!oss || ifs.bad() || ec || bytes.size() != size) {
+        throw std::runtime_error("could not read all of " + path);
+    }
+    return bytes;
 }
 
 // Rejects a file too small/implausible to even hold a real root header,
@@ -1066,7 +1074,6 @@ PdbRowWriter::PdbRowWriter(std::string pdbPath, Format format)
     : m_format(format), m_pdbPath(std::move(pdbPath)), m_buffer(readWholeFile(m_pdbPath))
 {
     validateLooksLikeRealPdb(m_buffer);
-    m_originalFileSize = fs::file_size(pathFromUtf8(m_pdbPath));
     // Hashed here, before any edit method mutates m_buffer in
     // place -- this is the pristine baseline commit() re-derives a fresh
     // on-disk read against, never m_buffer's later (edited) state.
@@ -4791,21 +4798,29 @@ bool PdbRowWriter::commit()
     // Staleness check: if the real file changed since we read it,
     // something else touched it in the meantime -- our in-memory copy is
     // no longer a safe base to overwrite it with. What it holds is the
-    // signal, hashed from a real re-read; its size is only the cheap first
-    // look. Not its time: that stays the same on Windows for an in-process
-    // rewrite of identical length, and moves on FAT without any change.
-    std::error_code statEc;
-    auto currentSize = fs::file_size(pathFromUtf8(m_pdbPath), statEc);
-    bool statMismatch = statEc || currentSize != m_originalFileSize;
-    bool checksumMismatch = true;
-    try {
-        checksumMismatch = infrastructure::hashing::Sha256::of(readWholeFile(m_pdbPath)) != m_originalDigest;
-    } catch (const std::exception &) {
-        checksumMismatch = true;  // couldn't even re-read it -- treat as stale, not as "unchanged"
+    // signal, hashed from a real re-read. Not its time: that stays the same
+    // on Windows for an in-process rewrite of identical length, and moves on
+    // FAT without any change.
+    // One that cannot be read whole is neither: nobody knows what it holds.
+    const std::string name = pathToUtf8(pathFromUtf8(m_pdbPath).filename());
+    const std::string closeIt = "; another program has it open, close that program and save again";
+    bool unchanged = false;
+    const bool readAgain = readWhileOpen(m_pdbPath, [&] {
+        try {
+            unchanged = infrastructure::hashing::Sha256::of(readWholeFile(m_pdbPath)) == m_originalDigest;
+            return true;
+        } catch (const std::exception &) {
+            return false;
+        }
+    });
+    if (readAgain ? !unchanged : lastReplaceFoundFileChanged()) {
+        m_commitRefusal = name + " changed on the stick after Seabass read it, so the edits made to the copy read "
+                          "then were not written over it; open the stick again to see what is on it now";
+        return false;
     }
-    if (statMismatch || checksumMismatch) {
-        m_commitRefusal = "export.pdb changed on the stick after Seabass read it, so the edits made to the copy read "
-                          "then were not written over it";
+    if (!readAgain) {
+        m_commitRefusal = name + " could not be read again before writing it, so nothing was written"
+                          + (lastReplaceFoundFileOpen() ? closeIt : "; check the stick and save again");
         return false;
     }
 
@@ -4826,12 +4841,15 @@ bool PdbRowWriter::commit()
     }
 
     if (!writeFileDurablyAtomic(m_pdbPath, m_buffer)) {
-        // export.pdb or exportExt.pdb, by its name when it is the open one.
-        const std::string note = lastReplaceNote();
-        m_commitRefusal = note.empty()
-            ? "export.pdb could not be written to the stick (writing the new copy beside it, or putting "
-              "it in the old one's place, failed); the file on the stick is as it was"
-            : pathToUtf8(pathFromUtf8(m_pdbPath).filename()) + " could not be written to the stick" + note;
+        if (lastReplaceFoundFileChanged()) {
+            m_commitRefusal = name + " could not be written to the stick" + lastReplaceNote()
+                              + "; open the stick again to see what is on it now";
+        } else if (lastReplaceFoundFileOpen()) {
+            m_commitRefusal = name + " could not be written to the stick" + closeIt;
+        } else {
+            m_commitRefusal = name + " could not be written to the stick (writing the new copy beside it, or putting "
+                              "it in the old one's place, failed); the file on the stick is as it was";
+        }
         return false;
     }
     WorkCounters::instance().notePdbWriterCommit();

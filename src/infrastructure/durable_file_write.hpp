@@ -71,6 +71,8 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
 
 // `attempt` (to read `path`) at once, and only when that fails through
 // retryWhileOpen(): most programs that have a file open let others read it.
+// Off Windows nothing can tell that a file is held, so there a read that
+// works on a later try always counts as a wait (openFileWaits()).
 bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt);
 
 // How many tries have failed for an open file in the functions above and in
@@ -152,6 +154,8 @@ std::function<void(const std::string &path)> &letGoOfFile();
 // that was because of another program, which had the file open to the end
 // or changed it while Seabass waited.
 bool lastReplaceFoundFileOpen();
+// Of the two, that the other program changed it.
+bool lastReplaceFoundFileChanged();
 // " (another program has it open)", or that it changed it; nothing for any
 // other failure. For the end of a message that names the file.
 std::string lastReplaceNote();

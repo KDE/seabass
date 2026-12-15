@@ -1041,7 +1041,6 @@ private:
     // rows") set, as on every page rekordbox deleted from. A row already
     // absent is left alone. `presentFlagsOffset` and `bit` locate it.
     void deleteRowAt(uint32_t pageIndex, size_t presentFlagsOffset, uint16_t bit);
-    std::uintmax_t m_originalFileSize = 0;
     // The SHA-256 of m_buffer as originally read (before any edits mutate it
     // in place), checked at commit() against a *fresh* read of the real
     // file. The file's time is not asked: on Windows an in-process write
