@@ -448,6 +448,9 @@ int main(int argc, char **argv)
     const auto offer = [&](const QVariantList &files, const QString &playlist, bool create, int atIndex = -1) {
         const int before = results.count();
         const QString errorBefore = controller.errorMessage();
+        // The UI offers only with no result open: its result dialog is modal
+        // and closes first (ScanPage.qml).
+        controller.resultClosed();
         if (!controller.importFiles(pioneer, engine, files, playlist, create, atIndex)) {
             return false;
         }
@@ -4583,21 +4586,36 @@ int main(int argc, char **argv)
             assert(controller.errorMessage().startsWith(session->stickName() + QLatin1String(" was removed."))
                    && controller.errorMessage().contains(QLatin1String("not imported: Pulled waiting."))
                    && "what the pulled stick took along is said by name");
+            assert(controller.errorMessage().endsWith(QLatin1String("Plug ") + session->stickName()
+                                                      + QLatin1String(" back in, then offer them again to import them."))
+                   && "the next step starts with the stick");
             session->setStickPresent(true, strength);
             assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
             session->discard();
 
-            // Stopped, then taken out to the last: the stop text goes too.
+            // Stopped, then taken out one by one: the stop text names
+            // only what still waits, and goes with the last.
+            const fs::path third = computer / "Pulled third";
+            writeWav(third / "Pulled third a.wav", 44100, 97);
             assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(running)}, QStringLiteral("Pulled"),
                                           true));
             assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(waiting)}, QStringLiteral("Pulled"),
                                           true));
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(third)}, QStringLiteral("Pulled"),
+                                          true));
             controller.cancel();
             assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
             QCoreApplication::processEvents();
-            assert(controller.queuePaused() && controller.errorMessage().contains(QLatin1String("Still waiting: Pulled waiting.")));
+            assert(controller.queuePaused()
+                   && controller.errorMessage().contains(QLatin1String("Still waiting: Pulled waiting, Pulled third.")));
             assert(controller.errorMessage().contains(
                 QLatin1String("Press Start again in the import panel, or take any of them out with Don't import.")));
+            assert(controller.dropQueued(controller.queue().at(0).toMap().value("id").toInt()));
+            std::cerr << "  one taken out: said '" << controller.errorMessage().toStdString() << "'" << std::endl;
+            assert(controller.queuePaused() && queueNames() == QLatin1String("Pulled third"));
+            assert(controller.errorMessage().contains(QLatin1String("Still waiting: Pulled third."))
+                   && !controller.errorMessage().contains(QLatin1String("Pulled waiting"))
+                   && "the one taken out is no longer said to wait");
             assert(controller.dropQueued(controller.queue().at(0).toMap().value("id").toInt()));
             assert(controller.queue().isEmpty() && !controller.queuePaused());
             assert(controller.errorMessage().isEmpty() && "nothing waits, so nothing is said to wait");
@@ -4605,6 +4623,210 @@ int main(int argc, char **argv)
             assert(session->pendingCount() == 0);
             std::cout << "case 29f (a pulled stick drops its queue and says so; a stopped queue emptied by hand "
                          "says nothing more) OK\n";
+        }
+
+        // 29g. An offer while the last one's result is still open waits
+        //      for it, even with nothing else in the queue: started at
+        //      once, its result would take the open one's place.
+        {
+            assert(session->pendingCount() == 0 && controller.queue().isEmpty());
+            const fs::path direct = computer / "Direct";
+            writeWav(direct / "Direct a.wav", 44100, 98);
+            const int before = results.count();
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "notes.txt")},
+                                          QStringLiteral("Direct"), true));
+            assert(waitFor(&controller, &TrackImportController::resultReady, [&] { return results.count() > before; }));
+            settle();
+            assert(controller.lastResult().value("notImported").toList().size() == 1 && controller.stagedCount() == 0);
+            assert(!controller.busy() && controller.queue().isEmpty());
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(direct)}, QStringLiteral("Direct"),
+                                          true));
+            std::cerr << "  offered with a result open: busy " << controller.busy() << ", queue '"
+                      << queueNames().toStdString() << "'" << std::endl;
+            assert(!controller.busy() && queueNames() == QLatin1String("Direct") && controller.queueWaitsForResult()
+                   && "the open result is not replaced: the offer waits");
+            assert(controller.lastResult().value("notImported").toList().size() == 1);
+            const int before2 = results.count();
+            controller.resultClosed();
+            assert(waitFor(&controller, &TrackImportController::resultReady, [&] { return results.count() > before2; }));
+            assert(controller.queue().isEmpty() && controller.stagedCount() == 1);
+            session->discard();
+            assert(session->pendingCount() == 0);
+            std::cout << "case 29g (an offer while a result is open waits for it, the queue empty or not) OK\n";
+        }
+
+        // 29h. A quit that waits for its save starts nothing from the
+        //      queue: the next offer would stage behind the quit summary.
+        //      The quit given up, the queue goes on.
+        {
+            assert(session->pendingCount() == 0 && controller.queue().isEmpty());
+            const fs::path first = computer / "Quit first";
+            writeWav(first / "Quit first a.wav", 44100, 99);
+            const fs::path waits = computer / "Quit waits";
+            writeWav(waits / "Quit waits a.wav", 44100, 100);
+            assert(offer(QVariantList{pathToQString(first)}, QStringLiteral("Quit"), true));
+            assert(controller.stagedCount() == 1 && controller.savesInBackground());
+            std::atomic<bool> copying{false};
+            std::atomic<bool> copyGoesOn{false};
+            std::atomic<bool> heldOnce{false};
+            formatWriteSessionObserverForTesting() = [&](const std::string &, int) {
+                if (heldOnce.exchange(true)) {
+                    return;
+                }
+                copying.store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (!copyGoesOn.load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            };
+            finished.clear();
+            session->saveInBackground();
+            {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (!copying.load() && std::chrono::steady_clock::now() < until) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                }
+            }
+            assert(copying.load());
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(waits)}, QStringLiteral("Quit"),
+                                          false));
+            assert(queueNames() == QLatin1String("Quit waits"));
+            EditSessionRegistry::instance()->setQuitAfterSave(true);
+            copyGoesOn.store(true);
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            formatWriteSessionObserverForTesting() = {};
+            assert(session->lastSummary().value("error").toString().isEmpty());
+            settle();
+            std::cerr << "  saved under a quit: busy " << controller.busy() << ", queue '" << queueNames().toStdString()
+                      << "'" << std::endl;
+            assert(!controller.busy() && queueNames() == QLatin1String("Quit waits")
+                   && "a quit waiting for its save starts nothing new");
+            const int before = results.count();
+            EditSessionRegistry::instance()->setQuitAfterSave(false);
+            assert(waitFor(&controller, &TrackImportController::resultReady, [&] { return results.count() > before; }));
+            assert(controller.queue().isEmpty() && controller.stagedCount() == 1);
+            session->discard();
+            assert(session->pendingCount() == 0);
+            std::cout << "case 29h (a quit waiting for its save starts nothing from the queue; given up, it goes "
+                         "on) OK\n";
+        }
+
+        // The queue's head held reading the stick: an open result holds
+        // `heads` in the queue, closed, the first is read and held there.
+        const auto headHeldReading = [&](const QStringList &heads, std::atomic<bool> &readGoesOn) {
+            assert(session->pendingCount() == 0 && controller.queue().isEmpty());
+            const int before = results.count();
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "notes.txt")},
+                                          QStringLiteral("Held"), true));
+            assert(waitFor(&controller, &TrackImportController::resultReady, [&] { return results.count() > before; }));
+            for (const QString &head : heads) {
+                const fs::path at = computer / head.toStdString();
+                writeWav(at / (head.toStdString() + " a.wav"), 44100, 101);
+                assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(at)}, QStringLiteral("Held"),
+                                              true));
+            }
+            assert(queueNames() == heads.join(QLatin1String(", ")) && !controller.busy());
+            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+            infrastructure::StickReadSnapshots::instance().forget();
+            auto reading = std::make_shared<std::atomic<bool>>(false);
+            infrastructure::StickReadSnapshots::copyHookForTesting() = [reading, &readGoesOn]() {
+                reading->store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (!readGoesOn.load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            };
+            controller.resultClosed();
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            while (!reading->load() && std::chrono::steady_clock::now() < until) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            }
+            assert(reading->load() && controller.busy() && controller.progressStep() != QLatin1String("analysis"));
+        };
+
+        // 29i. A queue dropped while the head goes back into it quietly
+        //      (a save met its read) is still said by name: nothing that
+        //      waited goes without a word.
+        {
+            std::atomic<bool> readGoesOn{false};
+            headHeldReading({QStringLiteral("Quiet head"), QStringLiteral("Quiet next")}, readGoesOn);
+            assert(queueNames() == QLatin1String("Quiet next"));
+            QStringList said;
+            bool switchedOff = false;
+            const auto listening = QObject::connect(&controller, &TrackImportController::errorMessageChanged, [&] {
+                if (!controller.errorMessage().isEmpty()) {
+                    said << controller.errorMessage();
+                }
+            });
+            // Switched off while the head's staging is quiet: its busy
+            // ends inside it.
+            const auto switching = QObject::connect(&controller, &TrackImportController::busyChanged, [&] {
+                if (!controller.busy() && !switchedOff) {
+                    switchedOff = true;
+                    controller.setExperimentalEnabled(false);
+                }
+            });
+            auto saveEntered = std::make_shared<std::atomic<bool>>(false);
+            auto saveGoesOn = std::make_shared<std::atomic<bool>>(false);
+            finished.clear();
+            assert(session->stageAll({std::make_shared<HoldingChange>(saveEntered, saveGoesOn, false)}));
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return saveEntered->load(); }));
+            readGoesOn.store(true);
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            infrastructure::StickReadSnapshots::copyHookForTesting() = nullptr;
+            saveGoesOn->store(true);
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            settle();
+            QObject::disconnect(listening);
+            QObject::disconnect(switching);
+            std::cerr << "  switched off in a quiet staging: said '" << said.join(QLatin1String(" | ")).toStdString()
+                      << "'" << std::endl;
+            assert(switchedOff);
+            assert(std::any_of(said.begin(), said.end(),
+                               [](const QString &m) { return m.contains(QLatin1String("not imported: Quiet next")); })
+                   && "the queue dropped during the quiet staging is said by name");
+            assert(controller.queue().isEmpty());
+            controller.setExperimentalEnabled(true);
+            session->unstageAll({QStringLiteral("addcue:test-hold")});
+            session->discard();
+            assert(session->pendingCount() == 0);
+            std::cout << "case 29i (a queue dropped during a quiet staging is still said by name) OK\n";
+        }
+
+        // 29j. A save that met the head's read and then failed: the head
+        //      goes back into the queue, and the queue stops there with a
+        //      word, as it would had anything else waited.
+        {
+            std::atomic<bool> readGoesOn{false};
+            headHeldReading({QStringLiteral("Failed head")}, readGoesOn);
+            assert(controller.queue().isEmpty());
+            auto saveEntered = std::make_shared<std::atomic<bool>>(false);
+            auto saveGoesOn = std::make_shared<std::atomic<bool>>(true);
+            finished.clear();
+            assert(session->stageAll({std::make_shared<HoldingChange>(saveEntered, saveGoesOn, true)}));
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            assert(!session->lastSummary().value("error").toString().isEmpty()
+                   || session->lastSummary().value("rolledBack").toBool());
+            assert(controller.busy() && "the head still reads");
+            readGoesOn.store(true);
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            infrastructure::StickReadSnapshots::copyHookForTesting() = nullptr;
+            settle();
+            std::cerr << "  failed save met the head: queue '" << queueNames().toStdString() << "', paused "
+                      << controller.queuePaused() << ", said '" << controller.errorMessage().toStdString() << "'"
+                      << std::endl;
+            assert(queueNames() == QLatin1String("Failed head") && controller.queuePaused()
+                   && "back in the queue, which stopped");
+            assert(controller.errorMessage().contains(QLatin1String("Still waiting: Failed head."))
+                   && "the stop is said, the head by name");
+            assert(controller.dropQueued(controller.queue().at(0).toMap().value("id").toInt()));
+            assert(controller.queue().isEmpty() && !controller.queuePaused() && controller.errorMessage().isEmpty());
+            session->unstageAll({QStringLiteral("addcue:test-hold")});
+            session->discard();
+            assert(session->pendingCount() == 0);
+            std::cout << "case 29j (a failed save that met the head's read stops the queue it went back into) OK\n";
         }
     }
 

@@ -429,7 +429,8 @@ private:
     // `fromQueue`: the queue's head, which does not wait behind the rest.
     bool start(ImportRequest request, bool replacesStaged = false, bool joinsFirst = false, bool fromQueue = false);
     // The offer waits in the queue rather than starting now: a save of
-    // its stick writes, another offer is prepared, or others wait.
+    // its stick writes, another offer is prepared, the last one's result
+    // is still open with nothing waiting for Save, or others wait.
     bool shouldQueue(const ImportRequest &request) const;
     // Starts the queue's head when nothing is prepared or written and
     // nothing waits for Save; pumpSoon() does it from the event loop, once
@@ -439,7 +440,7 @@ private:
     // Stops the queue, `why` and what still waits in errorMessage.
     void stopQueue(const QString &why);
     // Drops the queue, `why` and what was dropped in errorMessage.
-    void clearQueue(const QString &why);
+    void clearQueue(const QString &why, const QString &next = {});
     // onPrepared()'s staging, without what the queue makes of it. True
     // when the offer was staged and its result told (resultReady()),
     // false when it was cancelled or failed. `quiet`: a failure is not
@@ -564,6 +565,9 @@ private:
     // The offer being prepared came from the queue: put back at its front
     // when a save met its read.
     std::optional<QueuedImport> m_runningFromQueue;
+    // The queue stopped while only its head ran: it stops when the head
+    // goes back into it.
+    bool m_stopOnRequeue = false;
 };
 
 }  // namespace seabass::gui
