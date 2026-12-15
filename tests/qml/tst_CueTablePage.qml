@@ -495,8 +495,15 @@ TestCase {
             }
             return files;
         };
-        // A playlist of four or more different files.
+        // A playlist of four or more different files that all three
+        // libraries have (the list is in the players' order, not by name,
+        // so the first one is not always in every library).
+        const inRekordbox = stickFixture.playlistsIn(t.stick, "rekordbox");
+        const inEngine = stickFixture.playlistsIn(t.stick, "engine");
         const playlist = scan.playlistNames.filter(n => {
+            if (inRekordbox.indexOf(n) < 0 || inEngine.indexOf(n) < 0) {
+                return false;
+            }
             if (scan.playlistTrackCounts[n] < 4) {
                 return false;
             }

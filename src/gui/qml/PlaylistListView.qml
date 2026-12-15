@@ -641,10 +641,11 @@ ListView {
         }
         return {intoPath: into, parentTitles: parentTitles, before: before, lineY: lineY, lineDepth: lineDepth};
     }
-    // Below the last row (the empty part of the list, the entries under
-    // it): last at the top level, so a row can leave an open folder that
-    // is the last one at the top level. Nothing when the last row is no
-    // tree row, or the row dragged already is last at the top level.
+    // A drop below the last row, in the empty part of the list: the row
+    // goes last at the top level. This is how a row leaves an open folder
+    // that is itself last at the top level, as no gap between rows is
+    // left below it. Null when the last row is not a playlist row, or the
+    // row dragged is last at the top level already.
     function planDropBelowTheRows(rows, si, y) {
         const last = root.count - 1;
         const item = last >= root.fixedRowCount ? root.itemAtIndex(last) : null;

@@ -74,6 +74,11 @@ struct PlaylistWhereabouts
     // leaves that library alone; a rekordbox or OneLibrary folder holding
     // playlists is listed here too.
     QStringList holdingOthers;
+    // The ones where the node at that path holds tracks of its own (only
+    // Engine DJ is asked: a rekordbox or OneLibrary playlist takes tracks
+    // whatever it holds now). An Engine row holding tracks is a playlist,
+    // and one holding tracks and playlists is left as it is.
+    QStringList holdingTracks;
     // Asked with a file: the libraries on the stick with a row for it,
     // looked up as AddToPlaylistChange looks it up (export.pdb by its path
     // on the stick, OneLibrary's content rows, Engine's tracks by the path
@@ -632,11 +637,12 @@ private:
 // that is missing, is no folder, or is the node or lies inside it; a
 // sibling of the node's title in the target; a `before` the target lacks;
 // (Engine) smart playlists filed under a node that changes parent.
-// Engine has no folder type: a target holding others is a folder, one
-// with tracks and no children is refused, and an empty childless one is
-// a folder only when a CreateFolderChange earlier in this save made it,
-// or rekordbox or OneLibrary has a folder of those titles; else refused.
-// Nothing moved anywhere is a skip.
+// Engine has no folder type: a target holding tracks is refused (a
+// playlist, or a mix of tracks and playlists Seabass leaves as it is);
+// an empty childless one is what rekordbox or OneLibrary on the stick
+// call it, and on Engine alone it is undecided, so it takes the move.
+// No library having the playlist fails, so nothing staged after it runs;
+// in its place already everywhere is a skip.
 class MovePlaylistChange : public PendingChange
 {
 public:
@@ -679,8 +685,9 @@ private:
 // has a folder of that name at the top level is left alone; one with a
 // playlist of that name there refuses the whole change, nothing written.
 // Engine's top-level playlist of that name: left alone when it holds
-// others, or is empty and rekordbox or OneLibrary has the folder;
-// refused when it holds tracks, or is empty with no such folder beside it.
+// only others, or is empty and rekordbox or OneLibrary has the folder;
+// refused when it holds tracks, and as a name clash when it is empty
+// with no such folder beside it.
 // A name that is empty (trimmed), or holds "/" or ";", fails. Created
 // nowhere is a skip.
 class CreateFolderChange : public PendingChange

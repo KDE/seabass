@@ -209,6 +209,12 @@ int setEngineTrackPath(const std::string &databaseRoot, const std::string &realL
 int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::string &playlistPath,
                               ReadFor purpose = ReadFor::Writing);
 
+// How many tracks the playlists spelling `playlistPath` hold between them
+// (Engine keeps tracks on a row that holds others as well). Read live by
+// default, as enginePlaylistCountAtPath() is.
+int enginePlaylistTracksAtPath(const std::string &engineLibraryPath, const std::string &playlistPath,
+                               ReadFor purpose = ReadFor::Writing);
+
 // The path `playlistPath` would spell with its leaf renamed to `newName`,
 // from the tree's own parent links: a title that itself holds a "/" makes
 // the last '/' of the spelled path not the segment separator, so cutting

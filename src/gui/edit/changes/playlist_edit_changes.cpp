@@ -527,6 +527,12 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 const int count = infrastructure::engine::enginePlaylistCountAtPath(engine, playlist,
                                                                                     infrastructure::ReadFor::Reading);
                 note("engine", count, false, count > 0 && enginePlaylistsBelow(engine, playlist));
+                if (count > 0
+                    && infrastructure::engine::enginePlaylistTracksAtPath(engine, playlist,
+                                                                          infrastructure::ReadFor::Reading)
+                           > 0) {
+                    where.holdingTracks << QStringLiteral("engine");
+                }
             } catch (const std::exception &) {
                 unreadable("engine");
             }
@@ -2078,19 +2084,6 @@ struct MovePlan
     std::optional<std::int64_t> beforeId;
 };
 
-// The Engine playlists CreateFolderChange made in this save, by id: each
-// is a folder still empty, which a move later in the same save may go
-// into (Engine has no folder type to tell it from an empty playlist).
-struct EngineFoldersMade {
-    std::set<std::int64_t> ids;
-};
-constexpr const char *EngineFoldersMadeKey = "engine-folders-made";
-EngineFoldersMade &engineFoldersMade(SaveContext &ctx)
-{
-    return ctx.sharedForWholeSave<EngineFoldersMade>(EngineFoldersMadeKey,
-                                                     [] { return std::make_unique<EngineFoldersMade>(); });
-}
-
 }  // namespace
 
 MovePlaylistChange::MovePlaylistChange(QString pioneerRoot, QString enginePath, std::vector<std::string> playlist,
@@ -2178,13 +2171,22 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
     // and nothing is written anywhere.
     std::vector<std::string> refused;
     std::vector<std::string> leftAlone;
+    // How many libraries looked, and how many of them lack the playlist:
+    // moved nowhere because no library has it is a failure, so nothing
+    // staged after it, named by the tree it would have left, runs.
+    int looked = 0;
+    int lacking = 0;
+    // A library's own refusal already says the target is a playlist.
+    bool playlistSaid = false;
     // A rekordbox or OneLibrary tree (both nodes have id, parentId,
     // isFolder, name): the node, the target folder and the sibling to land
     // before, each found by titles, never by a spelled path.
     const auto planTree = [&](const std::string &library, const auto &tree) {
         MovePlan plan;
+        ++looked;
         const auto nodes = playlistNodesByTitles(tree, m_playlist);
         if (nodes.empty()) {
+            ++lacking;
             leftAlone.push_back(library + " has no such playlist");
             return plan;
         }
@@ -2209,6 +2211,7 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             if (!parents.front().isFolder) {
                 refused.push_back(library + "'s \"" + target + "\" is a playlist, not a folder, so nothing can go "
                                   + "inside it; choose a folder");
+                playlistSaid = true;
                 return plan;
             }
             plan.parentId = static_cast<std::int64_t>(parents.front().id);
@@ -2261,15 +2264,18 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
         plan.write = true;
         return plan;
     };
-    // The target is a folder in rekordbox's or OneLibrary's tree: what
-    // tells an empty Engine playlist of those titles apart as a folder.
-    bool folderElsewhere = false;
-    const auto noteFolder = [&](const auto &tree) {
+    // What rekordbox's or OneLibrary's tree calls the target: their flag
+    // decides what an empty Engine row of those titles is. The library
+    // that names it a playlist names which.
+    std::string playlistElsewhere;
+    const auto noteFolder = [&](const std::string &library, const auto &tree) {
         if (m_parent.empty()) {
             return;
         }
         const auto parents = playlistNodesByTitles(tree, m_parent);
-        folderElsewhere = folderElsewhere || (parents.size() == 1 && parents.front().isFolder);
+        if (parents.size() == 1 && !parents.front().isFolder && playlistElsewhere.empty()) {
+            playlistElsewhere = library;
+        }
     };
     MovePlan pdbPlan;
     MovePlan oneLibraryPlan;
@@ -2280,13 +2286,13 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel);
             const auto &tree = sharedPdbRows(ctx, session).playlistTree();
             pdbPlan = planTree("rekordbox", tree);
-            noteFolder(tree);
+            noteFolder("rekordbox", tree);
         }
         if (m_libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), TreeMoveLabel);
             const auto &tree = sharedOneLibraryWriter(ctx, pioneer).playlistTree();
             oneLibraryPlan = planTree("OneLibrary", tree);
-            noteFolder(tree);
+            noteFolder("OneLibrary", tree);
         }
         if (m_libraries.contains(QStringLiteral("engine"))) {
             namespace engine = infrastructure::engine;
@@ -2301,7 +2307,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 return engine::enginePlaylistIdsByTitles(root, titles);
             };
             const std::string where = m_parent.empty() ? target : "\"" + target + "\"";
+            ++looked;
             if (ids.empty()) {
+                ++lacking;
                 leftAlone.push_back("Engine DJ has no such playlist");
             } else if (ids.size() > 1) {
                 refused.push_back("Engine DJ has " + std::to_string(ids.size()) + " of that name in one folder; "
@@ -2322,23 +2330,29 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                     } else if (inside) {
                         refused.push_back("a folder cannot go inside itself or one of its own folders; choose a "
                                           "folder outside it");
-                    } else if (engine::enginePlaylistPathsBelowId(root, parents.front()).empty()
-                               && !engine::engineTrackIdsInPlaylistById(root, parents.front()).empty()) {
-                        // Engine has no folder type: a playlist holding
-                        // others is one, one with tracks and no children
-                        // is a playlist.
-                        refused.push_back("Engine DJ's \"" + target + "\" is a playlist with tracks, not a folder, "
-                                          + "so nothing can go inside it; choose a folder");
-                    } else if (engine::enginePlaylistPathsBelowId(root, parents.front()).empty() && !folderElsewhere
-                               && engineFoldersMade(ctx).ids.count(parents.front()) == 0) {
-                        // An empty one is a folder only when this save
-                        // made it as one, or rekordbox or OneLibrary has
-                        // a folder there.
-                        refused.push_back("Engine DJ's \"" + target + "\" is an empty playlist, and Engine DJ cannot "
-                                          + "tell that from an empty folder; make a new folder and move into it in the "
-                                          + "same Save");
                     } else {
-                        plan.parentId = parents.front();
+                        // Engine has no folder type. A row holding tracks
+                        // is a playlist, and one holding playlists too is
+                        // a mix Seabass leaves as it is. An empty row is
+                        // what rekordbox or OneLibrary call it, else
+                        // undecided until the first thing goes in.
+                        const bool children = !engine::enginePlaylistPathsBelowId(root, parents.front()).empty();
+                        const bool tracks = !engine::engineTrackIdsInPlaylistById(root, parents.front()).empty();
+                        if (tracks && !children) {
+                            refused.push_back("Engine DJ's \"" + target + "\" is a playlist with tracks, not a "
+                                              + "folder, so nothing can go inside it; choose a folder");
+                        } else if (tracks) {
+                            refused.push_back("Engine DJ's \"" + target + "\" holds tracks as well as playlists, and "
+                                              + "Seabass leaves such a row as it is; choose a folder");
+                        } else if (!children && !playlistElsewhere.empty()) {
+                            if (!playlistSaid) {
+                                refused.push_back(playlistElsewhere + " has \"" + target + "\" as a playlist, and that "
+                                                  + "decides for Engine DJ's empty \"" + target
+                                                  + "\"; choose a folder");
+                            }
+                        } else {
+                            plan.parentId = parents.front();
+                        }
                     }
                     plan.write = plan.write && plan.parentId != 0;
                 }
@@ -2391,7 +2405,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 ctx.log().record("playlist-tree-move: \"" + name + "\" not moved anywhere: " + why);
                 joined += (joined.empty() ? "" : "; ") + why;
             }
-            return ChangeOutcome::failure(QStringLiteral("\"%1\" is not moved, nothing was changed: %2.")
+            return ChangeOutcome::failure(QStringLiteral("\"%1\" is not moved, nothing was changed: %2. Discard the "
+                                                         "staged changes, then stage the move again once that is "
+                                                         "done.")
                                               .arg(QString::fromStdString(name), QString::fromStdString(joined)));
         }
         if (pdbPlan.write) {
@@ -2426,6 +2442,14 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
     }
     for (const auto &why : leftAlone) {
         ctx.log().record("playlist-tree-move: \"" + name + "\" not moved there: " + why);
+    }
+    if (done == 0 && looked > 0 && lacking == looked) {
+        ctx.log().record("playlist-tree-move: \"" + name + "\" is in no library, failed");
+        return ChangeOutcome::failure(QStringLiteral("\"%1\" is not moved, nothing was changed: no library on the "
+                                                     "stick has it any more, so what was staged after it cannot "
+                                                     "follow. Discard the staged changes, then stage them again from "
+                                                     "the stick as it is now.")
+                                          .arg(QString::fromStdString(name)));
     }
     if (done == 0) {
         ctx.log().record("playlist-tree-move: \"" + name + "\" moved nowhere, skipped");
@@ -2542,18 +2566,20 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
             const std::string root = session.writeRoot();
             const auto ids = infrastructure::engine::enginePlaylistIdsByTitles(root, {m_name});
             engineWrite = ids.empty();
-            // Engine has no folder type: a playlist holding others is the
-            // folder; one with tracks and no children is a playlist; an
-            // empty one is the folder only where rekordbox or OneLibrary
-            // has that folder (else it is a playlist nothing tells apart).
+            // Engine has no folder type: a row holding tracks is a
+            // playlist; one holding only playlists is the folder; an empty
+            // one is the folder where rekordbox or OneLibrary has it, and
+            // else a row of that name, so a name clash.
             if (!ids.empty()) {
                 const bool childless = infrastructure::engine::enginePlaylistPathsBelowId(root, ids.front()).empty();
-                if (childless && !infrastructure::engine::engineTrackIdsInPlaylistById(root, ids.front()).empty()) {
+                if (!infrastructure::engine::engineTrackIdsInPlaylistById(root, ids.front()).empty()) {
                     refused.push_back("Engine DJ has a playlist of that name at the top level; rename it, or choose "
                                       "another name for the folder");
                 } else if (childless && !folderElsewhere) {
-                    refused.push_back("Engine DJ has an empty playlist of that name at the top level, which it "
-                                      "cannot tell from a folder; rename it, or choose another name for the folder");
+                    if (refused.empty()) {
+                        refused.push_back("Engine DJ already has \"" + m_name + "\" at the top level; choose another "
+                                          + "name for the folder");
+                    }
                 } else {
                     leftAlone.push_back("Engine DJ has that folder already");
                 }
@@ -2565,7 +2591,9 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
                 ctx.log().record("folder-create: \"" + m_name + "\" not created anywhere: " + why);
                 joined += (joined.empty() ? "" : "; ") + why;
             }
-            return ChangeOutcome::failure(QStringLiteral("The folder \"%1\" is not created, nothing was changed: %2.")
+            return ChangeOutcome::failure(QStringLiteral("The folder \"%1\" is not created, nothing was changed: %2. "
+                                                         "Discard the staged changes, then create the folder again "
+                                                         "once that is done.")
                                               .arg(QString::fromStdString(m_name), QString::fromStdString(joined)));
         }
         if (pdbWrite) {
@@ -2583,8 +2611,7 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
         if (engineWrite) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderLabel);
-            engineFoldersMade(ctx).ids.insert(
-                infrastructure::engine::createEnginePlaylist(session.writeRoot(), std::vector<std::string>{m_name}));
+            infrastructure::engine::createEnginePlaylist(session.writeRoot(), std::vector<std::string>{m_name});
             session.noteItemApplied();
             ++done;
         }

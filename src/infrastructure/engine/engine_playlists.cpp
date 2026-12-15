@@ -530,7 +530,30 @@ void countSpelled(const djinterop::playlist &pl, const std::string &prefix, cons
     }
 }
 
+void tracksSpelled(const djinterop::playlist &pl, const std::string &prefix, const std::string &wanted, int &count)
+{
+    const std::string spelled = prefix.empty() ? pl.name() : prefix + "/" + pl.name();
+    if (spelled == wanted) {
+        count += static_cast<int>(pl.tracks().size());
+    }
+    for (const auto &child : pl.children()) {
+        tracksSpelled(child, spelled, wanted, count);
+    }
+}
+
 }  // namespace
+
+int enginePlaylistTracksAtPath(const std::string &engineLibraryPath, const std::string &playlistPath, ReadFor purpose)
+{
+    // Opened as enginePlaylistCountAtPath() opens it (#110).
+    const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath, StickDatabaseRead::IfNoCopy::Make, purpose);
+    auto db = openEngineForReading(read, purpose);
+    int count = 0;
+    for (const auto &root : db.root_playlists()) {
+        tracksSpelled(root, "", playlistPath, count);
+    }
+    return count;
+}
 
 int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::string &playlistPath, ReadFor purpose)
 {

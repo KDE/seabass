@@ -3037,6 +3037,18 @@ TestCase {
         compare(t.session.pendingCount, waiting, "nothing staged beside the import");
         compare(edits.stagedTreeEdits().length, 0);
 
+        // A playlist edit staged after the import: both are named, not only
+        // the one staged first.
+        compare(edited(edits, edits.createPlaylist(t.pioneer, t.engine, "Fresh Picks")), "");
+        compare(t.session.pendingCount, waiting + 1);
+        const both = "Tracks to import and other playlist edits are waiting to be saved. Save or discard them "
+            + "first, then move playlists or create folders.";
+        compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Picked"], [], "")), both);
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Crate")), both);
+        compare(t.session.pendingCount, waiting + 1, "nothing staged beside the import and the new playlist");
+        edits.dropNewPlaylist("Fresh Picks");
+        compare(t.session.pendingCount, waiting, "the new playlist taken back");
+
         // The other way round: a new folder waiting, the import refused.
         importer.dropStaged();
         compare(t.session.pendingCount, 0);
@@ -3099,12 +3111,90 @@ TestCase {
         const summary = saveStick(t.stick);
         compare(summary.error, "", JSON.stringify(summary));
         compare(t.session.pendingCount, 0);
+        // Three moves of one playlist are one playlist moved.
+        tryCompare(edits, "lastSavedSummary", "2 playlists saved: 1 folder created, 1 moved", 10000);
         for (const format of ["rekordbox", "onelibrary"]) {
             const paths = stickFixture.playlistsIn(t.stick, format);
             verify(paths.indexOf("Crate/Picked") >= 0, format + ": " + JSON.stringify(paths));
             verify(paths.indexOf("Picked") < 0, format + ": not at the top level too");
         }
         edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // A folder takes playlists and folders, a playlist takes tracks, and
+    // what is known at staging is refused there, not at Save: a move into
+    // a playlist or into nothing, a track into a folder made as one, a
+    // move into a playlist made as one.
+    function test_aMoveOrAddThatBreaksTheTreeIsRefusedAtStaging() {
+        const t = ownStick(["rekordbox", "onelibrary", "engine"]);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        const intoPlaylist = edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Picked"], ["Own Recordings"], ""));
+        verify(intoPlaylist.indexOf("\"Own Recordings\" is a playlist in ") === 0, intoPlaylist);
+        verify(intoPlaylist.indexOf("a playlist takes only tracks. Choose a folder to move into.") > 0, intoPlaylist);
+        compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Picked"], ["Nowhere"], "")),
+                "There is no folder \"Nowhere\" on the stick. Create it first, then move into it.");
+        compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
+
+        // A new folder waits alone (other edits wait for its Save).
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Box")), "");
+        compare(saveStick(t.stick).error, "");
+        compare(edited(edits, edits.createPlaylist(t.pioneer, t.engine, "Fresh")), "");
+        compare(saveStick(t.stick).error, "");
+        compare(edits.addToPlaylist(t.pioneer, t.engine, "Box", t.file, "Picked track"), false);
+        compare(edits.errorMessage, "\"Box\" was made as a folder, and a folder takes only playlists and folders, "
+                                    + "no tracks. Choose a playlist to add the track to.");
+        compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Picked"], ["Fresh"], "")),
+                "\"Fresh\" was made as a playlist, and a playlist takes only tracks. Choose a folder to move into.");
+        compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
+        // The folder made takes the move.
+        compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Picked"], ["Box"], "")), "");
+        compare(t.session.pendingCount, 1);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // On a stick with Engine alone, a row holding tracks is a playlist and
+    // an empty row is undecided: the move into it is staged, a new folder
+    // of its name is a clash, both told at staging.
+    function test_anEngineOnlyRowIsToldApartAtStaging() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        // The fixture's Engine was anonymized apart from the other two
+        // libraries, so its playlist takes one of Engine's own tracks.
+        compare(stickFixture.fillEnginePlaylist(stick, "Full", 1), 1);
+        compare(stickFixture.plantPlaylist(stick, "Empty", ["engine"], 0).length, 0);
+        compare(stickFixture.plantPlaylist(stick, "Mover", ["engine"], 0).length, 0);
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Mover") >= 0, "precondition: planted in Engine");
+        for (const name of ["export.pdb", "exportLibrary.db"]) {
+            for (const suffix of ["", "-wal", "-shm"]) {
+                const file = stick + "/PIONEER/rekordbox/" + name + suffix;
+                if (stickFixture.fileExists(file)) {
+                    verify(browseFixture.removeFile(file), file);
+                }
+            }
+        }
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        compare(edited(edits, edits.movePlaylist(pioneer, engine, ["Mover"], ["Full"], "")),
+                "\"Full\" is a playlist with tracks in Engine, not a folder, and a playlist takes only tracks. "
+                + "Choose a folder to move into.");
+        compare(edited(edits, edits.createFolder(pioneer, engine, "Full")),
+                "There is already a playlist \"Full\" with tracks in Engine. Rename it, or choose another name for "
+                + "the folder.");
+        compare(edited(edits, edits.createFolder(pioneer, engine, "Empty")),
+                "Engine already has \"Empty\" at the top level. Choose another name for the folder.");
+        compare(session.pendingCount, 0, JSON.stringify(session.pendingDescriptions));
+        compare(edited(edits, edits.movePlaylist(pioneer, engine, ["Mover"], ["Empty"], "")), "");
+        compare(session.pendingCount, 1);
+        compare(saveStick(stick).error, "");
+        const paths = stickFixture.playlistsIn(stick, "engine");
+        verify(paths.indexOf("Empty/Mover") >= 0, JSON.stringify(paths));
+        verify(paths.indexOf("Mover") < 0, "not at the top level too");
+        edits.discardLeftOverEdits(pioneer, engine);
     }
 
     // A track of the row taken out of it leaves the stick playlist only:

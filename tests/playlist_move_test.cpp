@@ -542,9 +542,62 @@ std::vector<std::string> split(const std::string &path)
 }
 
 std::shared_ptr<PendingChange> move(const Stick &k, const std::string &node, const std::string &parent,
-                                    const std::string &before)
+                                    const std::string &before, int staging = 0)
 {
-    return std::make_shared<MovePlaylistChange>(k.pioneerQ, k.libraryQ, split(node), split(parent), before, k.list);
+    return std::make_shared<MovePlaylistChange>(k.pioneerQ, k.libraryQ, split(node), split(parent), before, k.list,
+                                                staging);
+}
+
+std::shared_ptr<PendingChange> folder(const Stick &k, const std::string &name)
+{
+    return std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, name, k.list);
+}
+
+// Presses Cancel while the save runs, between the changes around it.
+class CancelHere : public PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("test:cancel-here"); }
+    QString description() const override { return QStringLiteral("Cancel here"); }
+    QString unit() const override { return QStringLiteral("cancels"); }
+    QStringList formatsTouched() const override { return {}; }
+    bool writesRows() const override { return false; }
+    ChangeOutcome apply(SaveContext &) override
+    {
+        g_token.cancel();
+        return ChangeOutcome::success();
+    }
+};
+
+// The ids a save applied, in order.
+QStringList idsOf(const std::vector<std::shared_ptr<PendingChange>> &changes)
+{
+    QStringList out;
+    for (const auto &c : changes) {
+        out << c->id();
+    }
+    return out;
+}
+
+void sameEverywhere(const Stick &k, const Stick::Snap &got, const Stick::Snap &want, const std::string &what)
+{
+    if (k.libs.pdb) {
+        same(got.pdb, want.pdb, what + ": export.pdb");
+    }
+    if (k.libs.ol) {
+        same(got.ol, want.ol, what + ": OneLibrary");
+    }
+    if (k.libs.engine) {
+        same(got.engine, want.engine, what + ": Engine");
+    }
+}
+
+// Every library's expectation through one function of its snapshot and
+// whether it has folder nodes (Engine has none).
+template<typename F>
+Stick::Snap expect(const Stick::Snap &was, F f)
+{
+    return Stick::Snap{f(was.pdb, true), f(was.ol, true), f(was.engine, false)};
 }
 
 // One move, saved, then each library compared in full with the expectation.
@@ -690,7 +743,8 @@ int main(int argc, char **argv)
         made.push_back(k.root);
         expectRefused(k, "into itself", {move(k, "F1", "F1", "")},
                       {"\"F1\" is not moved, nothing was changed",
-                       "a folder cannot go inside itself or one of its own folders; choose a folder outside it"});
+                       "a folder cannot go inside itself or one of its own folders; choose a folder outside it",
+                       "Discard the staged changes, then stage the move again once that is done."});
         expectMove(k, "refusals: F2 into F1", "F2", "F1", "");
         expectRefused(k, "into its own folder", {move(k, "F1", "F1/F2", "")},
                       {"a folder cannot go inside itself or one of its own folders"});
@@ -698,12 +752,11 @@ int main(int argc, char **argv)
                       {"rekordbox's \"Q1\" is a playlist, not a folder, so nothing can go inside it; choose a folder",
                        "OneLibrary's \"Q1\" is a playlist",
                        "Engine DJ's \"Q1\" is a playlist with tracks, not a folder"});
-        // P3 is an empty playlist everywhere: Engine refuses it too, as
-        // nothing there tells it from an empty folder and no other library
-        // calls it one.
+        // P3 is an empty playlist everywhere: rekordbox and OneLibrary
+        // say so, and their word decides for Engine's empty row too.
         expectRefused(k, "into an empty playlist", {move(k, "P2", "P3", "")},
-                      {"rekordbox's \"P3\" is a playlist, not a folder",
-                       "Engine DJ's \"P3\" is an empty playlist, and Engine DJ cannot tell that from an empty folder"});
+                      {"rekordbox's \"P3\" is a playlist, not a folder", "OneLibrary's \"P3\" is a playlist"},
+                      {"Engine DJ"});
         expectRefused(k, "before a sibling not there", {move(k, "P2", "", "Nope")},
                       {"has no \"Nope\" in the top level to place it before"});
         expectRefused(k, "into a folder nowhere", {move(k, "P2", "Nope", "")},
@@ -825,7 +878,8 @@ int main(int argc, char **argv)
                       {"The folder \"P2\" is not created, nothing was changed",
                        "rekordbox has a playlist of that name at the top level; rename it, or choose another name for "
                        "the folder",
-                       "Engine DJ has a playlist of that name at the top level"});
+                       "Engine DJ has a playlist of that name at the top level",
+                       "Discard the staged changes, then create the folder again once that is done."});
         expectRefused(k, "create with a slash",
                       {std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, "A/B", k.list)},
                       {"\"A/B\" cannot be a folder name"});
@@ -885,24 +939,17 @@ int main(int argc, char **argv)
         const Stick k = stick(libs.pdb ? "stacked" : "stacked-engine", libs);
         made.push_back(k.root);
         const auto was = k.snap(tag + " (before)");
-        // Engine alone cannot tell the empty F2 from an empty playlist
-        // (case 11), so there the moves go into a folder the same Save
-        // makes.
-        const std::string into = libs.pdb ? "F2" : "M";
-        std::vector<std::shared_ptr<PendingChange>> stack;
-        if (!libs.pdb) {
-            stack.push_back(std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, "M", k.list));
-        }
-        for (auto c : {move(k, "Q1", "F1", ""), move(k, "F1/Q1", into, ""), move(k, "P2", into, "")}) {
-            stack.push_back(c);
-        }
+        // On Engine alone the empty F2 is undecided until something goes
+        // in (case 11): the first move makes it a folder.
+        const std::string into = "F2";
+        std::vector<std::shared_ptr<PendingChange>> stack{move(k, "Q1", "F1", "", 1), move(k, "F1/Q1", into, "", 2),
+                                                          move(k, "P2", into, "", 3)};
         const SaveLoopResult r = save(k, stack);
-        check(r.error.isEmpty() && static_cast<std::size_t>(r.appliedIds.size()) == stack.size() && r.skippedIds.isEmpty(),
-              tag + ": all applied (got \"" + r.error.toStdString() + "\")");
+        check(r.error.isEmpty() && r.appliedIds == idsOf(stack) && r.skippedIds.isEmpty(),
+              tag + ": all applied, each by its own id (got \"" + r.error.toStdString() + "\")");
         const auto now = k.snap(tag + " (after)");
         const auto expected = [&](const Snapshot &s) {
-            const Snapshot from = libs.pdb ? s : created(s, "M", false);
-            return moved(moved(moved(from, "Q1", "F1", ""), "F1/Q1", into, ""), "P2", into, "");
+            return moved(moved(moved(s, "Q1", "F1", ""), "F1/Q1", into, ""), "P2", into, "");
         };
         if (libs.pdb) {
             same(now.pdb, expected(was.pdb), tag + ": export.pdb");
@@ -928,33 +975,38 @@ int main(int argc, char **argv)
     }
     std::cout << "case 10 (stacked moves, a new folder moved and moved into) done\n";
 
-    // 11. An empty Engine playlist with no children is no folder Seabass
-    //     can tell: nothing there marks a folder. It takes a move only when
-    //     rekordbox or OneLibrary call it a folder, or when this Save made
-    //     it; a folder is not created over it.
+    // 11. One semantic on every stick: a folder takes playlists and
+    //     folders, a playlist takes tracks. Engine has no folder flag, so
+    //     where rekordbox or OneLibrary is on the stick their flag decides
+    //     what an Engine row is; on Engine alone an empty childless row is
+    //     undecided until the first thing goes in, and a row holding
+    //     tracks is a playlist. A folder is not laid over a row of its
+    //     name: that is a name clash.
     {
-        // Engine only: a folder made in one Save, moved into in the next,
-        // is refused; so is a folder over the empty playlist P3.
         const Stick k = stick("engine-empty", Libs{false, false, true});
         made.push_back(k.root);
-        const SaveLoopResult c = save(k, {std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, "M", k.list)});
+        const SaveLoopResult c = save(k, {folder(k, "M")});
         check(c.error.isEmpty() && c.appliedIds.size() == 1, "Engine only, a folder alone: created (got \""
                                                                   + c.error.toStdString() + "\")");
-        expectRefused(k, "Engine only, into a folder from an earlier Save", {move(k, "P2", "M", "")},
-                      {"\"P2\" is not moved, nothing was changed",
-                       "Engine DJ's \"M\" is an empty playlist, and Engine DJ cannot tell that from an empty folder; "
-                       "make a new folder and move into it in the same Save"});
-        expectRefused(k, "Engine only, into an empty playlist", {move(k, "P2", "P3", "")},
-                      {"Engine DJ's \"P3\" is an empty playlist"});
-        expectRefused(k, "Engine only, a folder over an empty playlist",
-                      {std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, "P3", k.list)},
-                      {"The folder \"P3\" is not created, nothing was changed",
-                       "Engine DJ has an empty playlist of that name at the top level, which it cannot tell from a "
-                       "folder; rename it, or choose another name for the folder"});
-        // F2 is an empty Engine playlist too: refused alike.
-        expectRefused(k, "Engine only, into F2", {move(k, "Q1", "F2", "")}, {"Engine DJ's \"F2\" is an empty playlist"});
-        // A folder that holds something is one: F1 takes a move.
-        expectMove(k, "Engine only, into a folder with children", "P2", "F1", "");
+        expectMove(k, "Engine only, into a folder from an earlier Save", "P2", "M", "");
+        expectMove(k, "Engine only, into the empty P3", "Q1", "P3", "");
+        expectMove(k, "Engine only, into the empty F2", "P3", "F2", "");
+        expectRefused(k, "Engine only, into a playlist with tracks", {move(k, "F1/F1A", "M/P2", "")},
+                      {"Engine DJ's \"M/P2\" is a playlist with tracks, not a folder, so nothing can go inside it",
+                       "Discard the staged changes"});
+        // F2 now holds P3, so it is the folder: a create of it is a skip.
+        const auto wasF2 = k.snap("Engine only, F2 again (before)");
+        const SaveLoopResult f = save(k, {folder(k, "F2")});
+        check(f.error.isEmpty() && f.skippedIds.size() == 1,
+              "Engine only, a folder over a row holding playlists: skipped (got \"" + f.error.toStdString() + "\")");
+        same(k.snap("Engine only, F2 again (after)").engine, wasF2.engine, "Engine only, F2 again: Engine unchanged");
+        const SaveLoopResult e = save(k, {folder(k, "Lone")});
+        check(e.error.isEmpty() && e.appliedIds.size() == 1 && e.skippedIds.isEmpty(),
+              "Engine only, a lone new empty folder: created (got \"" + e.error.toStdString() + "\")");
+        expectRefused(k, "Engine only, a folder over an empty row of that name", {folder(k, "Lone")},
+                      {"The folder \"Lone\" is not created, nothing was changed",
+                       "Engine DJ already has \"Lone\" at the top level; choose another name for the folder",
+                       "Discard the staged changes, then create the folder again once that is done."});
     }
     {
         // All three: a folder made in one Save takes a move in the next,
@@ -962,26 +1014,207 @@ int main(int argc, char **argv)
         // (a folder there, an empty playlist in Engine) is a skip.
         const Stick k = stick("engine-known", Libs{});
         made.push_back(k.root);
-        const SaveLoopResult c = save(k, {std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, "M", k.list)});
+        const SaveLoopResult c = save(k, {folder(k, "M")});
         check(c.error.isEmpty() && c.appliedIds.size() == 1, "all three, a folder alone: created");
         expectMove(k, "all three, into a folder from an earlier Save", "P2", "M", "");
         const auto was = k.snap("all three, F2 again (before)");
-        const SaveLoopResult s = save(k, {std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, "F2", k.list)});
+        const SaveLoopResult s = save(k, {folder(k, "F2")});
         check(s.error.isEmpty() && s.skippedIds.size() == 1, "all three, F2 again: skipped (got \""
                                                                  + s.error.toStdString() + "\")");
         const auto now = k.snap("all three, F2 again (after)");
         same(now.engine, was.engine, "all three, F2 again: Engine unchanged");
     }
     {
-        // Engine and OneLibrary, where OneLibrary has P3 as a playlist: no
-        // library calls it a folder, so Engine refuses with the others.
+        // Engine and OneLibrary, where OneLibrary has P3 as a playlist:
+        // its word decides, and Engine adds no refusal of its own.
         const Stick k = stick("engine-ol", Libs{false, true, true});
         made.push_back(k.root);
         expectRefused(k, "OneLibrary and Engine, into an empty playlist", {move(k, "P2", "P3", "")},
-                      {"OneLibrary's \"P3\" is a playlist, not a folder", "Engine DJ's \"P3\" is an empty playlist"});
+                      {"OneLibrary's \"P3\" is a playlist, not a folder"}, {"Engine DJ"});
         expectMove(k, "OneLibrary and Engine, into F2", "Q1", "F2", "");
     }
-    std::cout << "case 11 (an empty Engine playlist is no folder) done\n";
+    {
+        // OneLibrary lacks the playlist moved but has the target as a
+        // playlist: its flag still decides for Engine's empty row.
+        const Stick k = stick("engine-ol-lacking", Libs{false, true, true});
+        made.push_back(k.root);
+        infrastructure::engine::createEnginePlaylist(pathToUtf8(k.library), "OnlyEngine");
+        expectRefused(k, "OneLibrary lacking the playlist, into its playlist P3", {move(k, "OnlyEngine", "P3", "")},
+                      {"OneLibrary has \"P3\" as a playlist, and that decides for Engine DJ's empty \"P3\"; choose "
+                       "a folder"});
+    }
+    {
+        // A mixed Engine row (tracks and playlists) is left alone: nothing
+        // is moved into it.
+        const Stick k = stick("engine-mixed", Libs{false, false, true});
+        made.push_back(k.root);
+        {
+            auto db = djinterop::engine::load_database(pathToUtf8(k.library));
+            auto f1 = db.root_playlist_by_name("F1");
+            const auto t = db.track_by_id(k.engineId.at(A01.relative));
+            check(f1 && t, "mixed: F1 and a01 found");
+            if (f1 && t) {
+                f1->add_track_back(*t);
+            }
+        }
+        expectRefused(k, "Engine only, into a row with tracks and playlists", {move(k, "P2", "F1", "")},
+                      {"Engine DJ's \"F1\" holds tracks as well as playlists, and Seabass leaves such a row as it "
+                       "is; choose a folder"});
+        // Moving one of its own playlists out still works.
+        expectMove(k, "Engine only, out of a mixed row", "F1/F1B", "", "");
+    }
+    std::cout << "case 11 (one semantic on every stick) done\n";
+
+    // 12. Engine only: a folder's playlists all moved out, then one moved
+    //     back and another moved in, in one Save; and an emptied folder
+    //     from an earlier Save takes its playlist back in the next.
+    {
+        const Stick k = stick("engine-out-in", Libs{false, false, true});
+        made.push_back(k.root);
+        const auto was = k.snap("out and in (before)");
+        const std::vector<std::shared_ptr<PendingChange>> stack{
+            move(k, "F1/F1A", "", "", 1), move(k, "F1/F1B", "", "", 2), move(k, "F1A", "F1", "", 3),
+            move(k, "P2", "F1", "", 4)};
+        const SaveLoopResult r = save(k, stack);
+        check(r.error.isEmpty() && r.appliedIds == idsOf(stack) && r.skippedIds.isEmpty(),
+              "out and in: all four applied (got \"" + r.error.toStdString() + "\")");
+        same(k.snap("out and in (after)").engine,
+             moved(moved(moved(moved(was.engine, "F1/F1A", "", ""), "F1/F1B", "", ""), "F1A", "F1", ""), "P2", "F1",
+                   ""),
+             "out and in: Engine");
+        const SaveLoopResult o = save(k, {move(k, "F1/F1A", "", "", 5), move(k, "F1/P2", "", "", 6)});
+        check(o.error.isEmpty() && o.appliedIds.size() == 2, "out: F1 emptied (got \"" + o.error.toStdString() + "\")");
+        expectMove(k, "back into the folder emptied by an earlier Save", "F1A", "F1", "");
+        std::cout << "case 12 (Engine only, moved out, then back in) done\n";
+    }
+
+    // 13. A swap of two playlists, and a move there and back, in one Save,
+    //     on all three libraries.
+    {
+        const Stick k = stick("swap");
+        made.push_back(k.root);
+        const auto was = k.snap("swap (before)");
+        // F1/F1B and P2 trade places.
+        const std::vector<std::shared_ptr<PendingChange>> swap{move(k, "P2", "F1", "F1B", 1),
+                                                               move(k, "F1/F1B", "", "F2", 2)};
+        const SaveLoopResult r = save(k, swap);
+        check(r.error.isEmpty() && r.appliedIds == idsOf(swap) && r.skippedIds.isEmpty(),
+              "swap: both applied (got \"" + r.error.toStdString() + "\")");
+        const auto swapped = k.snap("swap (after)");
+        sameEverywhere(k, swapped, expect(was, [](const Snapshot &s, bool) {
+                           return moved(moved(s, "P2", "F1", "F1B"), "F1/F1B", "", "F2");
+                       }),
+                       "swap");
+        check(swapped.pdb.count("F1/P2") && swapped.pdb.count("F1B") && swapped.pdb.at("F1B").index == 2,
+              "swap: F1B is where P2 was, P2 is in F1");
+        // There and back: Q1 into F2, then back before P2's old place.
+        const std::vector<std::shared_ptr<PendingChange>> back{move(k, "Q1", "F2", "", 3),
+                                                               move(k, "F2/Q1", "", "F1B", 4)};
+        const SaveLoopResult b = save(k, back);
+        check(b.error.isEmpty() && b.appliedIds == idsOf(back) && b.skippedIds.isEmpty(),
+              "there and back: both applied (got \"" + b.error.toStdString() + "\")");
+        sameEverywhere(k, k.snap("there and back (after)"), swapped, "there and back: as it was");
+        std::cout << "case 13 (a swap, there and back) done\n";
+    }
+
+    // 14. A change that fails halfway through a stack sends the whole save
+    //     back, in all three libraries; what is staged after it never runs.
+    //     A second Save goes through.
+    {
+        const Stick k = stick("midstack");
+        made.push_back(k.root);
+        const auto was = k.snap("mid stack (before)");
+        const std::vector<std::shared_ptr<PendingChange>> stack{move(k, "Q1", "F1", "", 1),
+                                                                move(k, "P2", "Nope", "", 2), move(k, "P3", "F2", "", 3)};
+        const SaveLoopResult r = save(k, stack);
+        check(!r.error.isEmpty() && r.error.contains(QStringLiteral("has no folder \"Nope\"")),
+              "mid stack: the save fails on the second (got \"" + r.error.toStdString() + "\")");
+        check(!r.appliedIds.contains(stack[2]->id()), "mid stack: the third never ran");
+        sameEverywhere(k, k.snap("mid stack (after)"), was, "mid stack: all put back");
+
+        // A write that fails at the end (export.pdb lands last), after
+        // three moves landed in OneLibrary and Engine.
+        const fs::path obstacle = k.pioneer / "rekordbox" / "export.pdb.tmp-seabass-write";
+        fs::create_directories(obstacle / "in the way");
+        const std::vector<std::shared_ptr<PendingChange>> three{move(k, "Q1", "F1", "", 4), move(k, "F1/Q1", "F2", "", 5),
+                                                                move(k, "P3", "F2", "", 6)};
+        const SaveLoopResult f = save(k, three);
+        fs::remove_all(obstacle);
+        check(!f.error.isEmpty(), "stack, pdb in the way: the save fails");
+        sameEverywhere(k, k.snap("stack, pdb in the way (after)"), was, "stack, pdb in the way: all put back");
+
+        // Q1 moves into F2, then P3 into F2: the second Save goes through.
+        const std::vector<std::shared_ptr<PendingChange>> again{move(k, "Q1", "F1", "", 7), move(k, "F1/Q1", "F2", "", 8),
+                                                                move(k, "P3", "F2", "", 9)};
+        const SaveLoopResult g = save(k, again);
+        check(g.error.isEmpty() && g.appliedIds == idsOf(again), "the second Save goes through (got \""
+                                                                     + g.error.toStdString() + "\")");
+        sameEverywhere(k, k.snap("second Save (after)"), expect(was, [](const Snapshot &s, bool) {
+                           return moved(moved(moved(s, "Q1", "F1", ""), "F1/Q1", "F2", ""), "P3", "F2", "");
+                       }),
+                       "the second Save");
+        std::cout << "case 14 (a failure mid stack, then a second Save) done\n";
+    }
+
+    // 15. A move of a playlist no library has fails, and stops what is
+    //     staged after it, which was named by the tree that move leaves.
+    {
+        const Stick k = stick("missing");
+        made.push_back(k.root);
+        expectRefused(k, "a playlist no library has",
+                      {move(k, "Gone", "F2", "", 1), move(k, "F2/Gone", "F1", "", 2)},
+                      {"\"Gone\" is not moved, nothing was changed: no library on the stick has it any more, so "
+                       "what was staged after it cannot follow",
+                       "Discard the staged changes"});
+        std::cout << "case 15 (a playlist no library has stops the rest) done\n";
+    }
+
+    // 16. Cancel halfway through a stack: what landed before the cancel
+    //     stays, the rest does not run, and a second Save of the rest,
+    //     named by the tree the first part left, goes through.
+    {
+        const Stick k = stick("cancel");
+        made.push_back(k.root);
+        const auto was = k.snap("cancel (before)");
+        const auto first = move(k, "Q1", "F1", "", 1);
+        const auto second = move(k, "F1/Q1", "F2", "", 2);
+        const SaveLoopResult r = save(k, {first, std::make_shared<CancelHere>(), second});
+        g_token = application::CancellationToken();
+        check(r.cancelled && r.appliedIds.contains(first->id()) && !r.appliedIds.contains(second->id()),
+              "cancel: the first landed, the second did not run (got \"" + r.error.toStdString() + "\")");
+        const auto half = expect(was, [](const Snapshot &s, bool) { return moved(s, "Q1", "F1", ""); });
+        sameEverywhere(k, k.snap("cancel (after)"), half, "cancel: the first move only");
+        const SaveLoopResult g = save(k, {second});
+        check(g.error.isEmpty() && g.appliedIds.size() == 1 && g.skippedIds.isEmpty(),
+              "cancel, the rest saved: applied (got \"" + g.error.toStdString() + "\")");
+        sameEverywhere(k, k.snap("cancel, the rest (after)"),
+                       expect(was, [](const Snapshot &s, bool) {
+                           return moved(moved(s, "Q1", "F1", ""), "F1/Q1", "F2", "");
+                       }),
+                       "cancel, the rest");
+        std::cout << "case 16 (cancel mid stack) done\n";
+    }
+
+    // 17. A new folder moved into F2, a playlist moved into it there, then
+    //     the folder moved back out, on all three, in one Save: each named
+    //     by the tree the earlier ones leave.
+    {
+        const Stick k = stick("new-stack");
+        made.push_back(k.root);
+        const auto was = k.snap("new stack (before)");
+        const std::vector<std::shared_ptr<PendingChange>> stack{folder(k, "N"), move(k, "N", "F2", "", 1),
+                                                                move(k, "P2", "F2/N", "", 2),
+                                                                move(k, "F2/N", "", "F1", 3)};
+        const SaveLoopResult r = save(k, stack);
+        check(r.error.isEmpty() && r.appliedIds == idsOf(stack) && r.skippedIds.isEmpty(),
+              "new stack: all applied (got \"" + r.error.toStdString() + "\")");
+        sameEverywhere(k, k.snap("new stack (after)"), expect(was, [](const Snapshot &s, bool f) {
+                           return moved(moved(moved(created(s, "N", f), "N", "F2", ""), "P2", "F2/N", ""), "F2/N", "",
+                                        "F1");
+                       }),
+                       "new stack");
+        std::cout << "case 17 (a new folder through a stack of moves) done\n";
+    }
 
     if (g_failures != 0) {
         std::cerr << "playlist_move_test: " << g_failures << " check(s) failed\n";

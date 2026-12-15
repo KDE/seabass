@@ -476,11 +476,26 @@ private:
     // after one address the playlist by its new name, and are counted
     // under the old one with the rename, as one playlist.
     std::map<QString, QString> m_appliedRenames;
+    // The moves this save applied, the path each put a node at to the path
+    // it had before the save, and those first paths: a node moved twice
+    // in one save is said once.
+    std::map<QString, QString> m_appliedMovedTo;
+    std::set<QString> m_appliedMoveNodes;
     QString m_lastSavedSummary;
     std::set<QString> m_staged;  // change ids
-    // Counts the moves asked, so each staged move has its own change id
-    // (the session replaces a change staged under the same id).
-    int m_moveStagings = 0;
+    // The folders made on this stick in this session, by the path they
+    // were made at: what the person made a thing as decides it on every
+    // library, also on Engine DJ where an empty folder reads as an empty
+    // playlist. No track goes into one. Forgotten with the session's stick.
+    QStringList m_madeFolders;
+    // The same for the playlists made: nothing is moved into one.
+    QStringList m_madePlaylists;
+    // Why nothing can be moved into `target` ("Folder/Sub", empty for the
+    // top level), as the stick (`into`) and this session tell; empty when
+    // it can, or when only Save can tell (a move or new folder waits).
+    QString moveTargetRefusal(const QString &target, const PlaylistWhereabouts &into) const;
+    // A move or a new folder is staged on this stick, by any controller.
+    bool treeEditWaiting() const;
     // Set while movePlaylist or createFolder attaches the session: every
     // other edit is refused while one of theirs is staged.
     bool m_treeEdit = false;
