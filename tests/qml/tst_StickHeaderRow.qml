@@ -241,6 +241,43 @@ TestCase {
         compare(named(makeRow(makeStick({capacityBytes: 0})), "stickCapacityLabel").visible, false);
     }
 
+    // A small grey line beside the size, green for the share that is free.
+    function test_aMountedStickShowsHowMuchIsFree() {
+        const row = makeRow(makeStick({capacityBytes: 32 * 1000 * 1000 * 1000,
+                                       totalBytes: 32 * 1000 * 1000 * 1000,
+                                       freeBytes: 8 * 1000 * 1000 * 1000}));
+        const line = named(row, "stickFreeLine");
+        verify(line !== null, "the row has a free-space line");
+        compare(line.visible, true);
+        verify(line.width > 0 && line.width <= Theme.scaled(80), "it is small: " + line.width);
+        const fill = named(row, "stickFreeFill");
+        compare(fill.width, Math.round(line.width / 4), "a quarter is free");
+        compare(line.freeText, Theme.humanBytes(8 * 1000 * 1000 * 1000) + " free");
+        saveScreenshot(row, "stick-header-free-space");
+    }
+
+    function test_theFreeLineIsFullWhenNothingIsUsedAndEmptyWhenFull() {
+        const total = 32 * 1000 * 1000 * 1000;
+        const empty = makeRow(makeStick({totalBytes: total, freeBytes: total}));
+        compare(named(empty, "stickFreeFill").width, named(empty, "stickFreeLine").width);
+        const full = makeRow(makeStick({totalBytes: total, freeBytes: 0}));
+        compare(named(full, "stickFreeLine").visible, true);
+        compare(named(full, "stickFreeFill").width, 0);
+        // More free than there is room: the line never runs past its end.
+        const odd = makeRow(makeStick({totalBytes: total, freeBytes: 2 * total}));
+        compare(named(odd, "stickFreeFill").width, named(odd, "stickFreeLine").width);
+    }
+
+    // No line rather than an empty one when the size is not known, and none
+    // on a stick that is not mounted: what it said last may be stale.
+    function test_theFreeLineIsLeftOutWhenUnknownOrNotMounted() {
+        compare(named(makeRow(makeStick({})), "stickFreeLine").visible, false);
+        compare(named(makeRow(makeStick({totalBytes: 0, freeBytes: 0})), "stickFreeLine").visible, false);
+        const total = 32 * 1000 * 1000 * 1000;
+        compare(named(makeRow(makeStick({mounted: false, totalBytes: total, freeBytes: total / 2})),
+                      "stickFreeLine").visible, false);
+    }
+
     // What is on the stick is shown as labels, one per catalog, and only
     // for the catalogs that are there.
     function test_theRowLabelsEachCatalogOnTheStick() {

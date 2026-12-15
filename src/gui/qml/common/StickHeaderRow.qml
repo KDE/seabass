@@ -114,6 +114,9 @@ Rectangle {
     // Hidden rather than shown as "0 B" when the locator could not read
     // a capacity, which happens for a drive with no partition table.
     readonly property real capacityBytes: root.hasRow && root.row.capacityBytes ? Number(root.row.capacityBytes) : 0
+    // Free space on the stick, 0/0 while it is not known (not mounted).
+    readonly property real freeBytes: root.hasRow && root.row.freeBytes ? Number(root.row.freeBytes) : 0
+    readonly property real totalBytes: root.hasRow && root.row.totalBytes ? Number(root.row.totalBytes) : 0
     readonly property bool hasKnownLibrary: root.hasRekordbox || root.hasEngine
 
     // One size for the icons in this row, the header's size.
@@ -240,6 +243,41 @@ Rectangle {
                                 text: Theme.humanBytes(root.capacityBytes)
                                 color: Theme.textMuted
                                 font.pointSize: Theme.baseFontPointSize * 0.9
+                            }
+                            // How much of the stick is free: a short grey
+                            // line, the free share of it green. The figure
+                            // is in the tooltip. Gone while unknown.
+                            Rectangle {
+                                id: freeLine
+                                objectName: "stickFreeLine"
+                                readonly property string freeText: qsTr("%1 free").arg(Theme.humanBytes(root.freeBytes))
+                                visible: root.mounted && root.totalBytes > 0
+                                Layout.alignment: Qt.AlignVCenter
+                                Layout.leftMargin: Theme.tightSpacing
+                                Layout.preferredWidth: Math.round(Theme.scaled(72))
+                                Layout.preferredHeight: 3
+                                radius: 1.5
+                                color: Theme.border
+                                Rectangle {
+                                    objectName: "stickFreeFill"
+                                    height: parent.height
+                                    radius: parent.radius
+                                    color: Theme.good
+                                    width: root.totalBytes > 0
+                                        ? Math.round(parent.width * Math.min(1, root.freeBytes / root.totalBytes)) : 0
+                                }
+                                // Taller than the line, so it can be hit.
+                                MouseArea {
+                                    id: freeLineHover
+                                    anchors.centerIn: parent
+                                    width: parent.width
+                                    height: Math.round(Theme.scaled(16))
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.NoButton
+                                }
+                                ToolTip.visible: freeLineHover.containsMouse
+                                ToolTip.delay: 400
+                                ToolTip.text: freeLine.freeText
                             }
                             Item { Layout.fillWidth: true }
                         }

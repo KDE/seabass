@@ -105,7 +105,7 @@ Page {
     // the stick row and the cards get the new object.
     readonly property var rowRoles: ["label", "mountPoint", "devicePath", "mounted", "hasRekordbox", "hasEngine",
         "hasOneLibrary", "syncNeeded", "engineUpdate", "slowWrite", "rekordboxPath", "enginePath", "isSdCard", "isFolder", "isBrowsedBackup", "libraryAccessDenied", "libraryId",
-        "safeToUnplug", "readOnly", "capacityBytes"]
+        "safeToUnplug", "readOnly", "capacityBytes", "freeBytes", "totalBytes"]
     property var rows: []
     property bool rowsLoaded: false
     // The mount points that were mounted at the last copy, so a stick

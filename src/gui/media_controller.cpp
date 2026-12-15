@@ -202,6 +202,10 @@ QVariant DetectedStickListModel::data(const QModelIndex &index, int role) const
         }
         return true;
     }
+    case FreeBytesRole:
+        return static_cast<size_t>(index.row()) < m_space.size() ? m_space[static_cast<size_t>(index.row())].second : 0;
+    case TotalBytesRole:
+        return static_cast<size_t>(index.row()) < m_space.size() ? m_space[static_cast<size_t>(index.row())].first : 0;
     default:
         return {};
     }
@@ -232,6 +236,8 @@ QHash<int, QByteArray> DetectedStickListModel::roleNames() const
         {LibraryAccessDeniedRole, "libraryAccessDenied"},
         {SlowWriteRole, "slowWrite"},
         {ReadOnlyRole, "readOnly"},
+        {FreeBytesRole, "freeBytes"},
+        {TotalBytesRole, "totalBytes"},
     };
 }
 
@@ -270,7 +276,117 @@ std::string rowKey(const application::DetectedStick &stick)
     return !stick.devicePath.empty() ? stick.devicePath : stick.mountPoint;
 }
 
+// {total, free} of the filesystem a mounted stick is on, {0, 0} when that
+// is not known: not mounted, a folder library (not a stick), or the query
+// failed. Unknown must not read as "a disk with nothing free".
+std::pair<qulonglong, qulonglong> spaceFor(const application::DetectedStick &stick)
+{
+    if (!stick.mounted || stick.isFolder || stick.mountPoint.empty()) {
+        return {0, 0};
+    }
+    std::error_code ec;
+    const auto info = std::filesystem::space(pathFromUtf8(stick.mountPoint), ec);
+    if (ec || info.capacity == 0 || info.capacity == static_cast<std::uintmax_t>(-1)
+        || info.available == static_cast<std::uintmax_t>(-1)) {
+        return {0, 0};
+    }
+    return {static_cast<qulonglong>(info.capacity), static_cast<qulonglong>(std::min(info.available, info.capacity))};
+}
+
 }  // namespace
+
+// Has a filesystem of its own to ask: a mounted stick, not a folder.
+static bool hasSpaceToRead(const application::DetectedStick &stick)
+{
+    return stick.mounted && !stick.isFolder && !stick.mountPoint.empty();
+}
+
+void DetectedStickListModel::requestSpace(const application::DetectedStick &stick)
+{
+    const std::string key = rowKey(stick);
+    if (!hasSpaceToRead(stick)) {
+        applySpace(key, stick.mountPoint, {0, 0});  // nothing is read for it
+        return;
+    }
+    if (const auto pending = m_spacePending.find(key); pending != m_spacePending.end()) {
+        // Its reading is still out. Not a second thread on a stick that
+        // may never answer: it is asked again when this one lands.
+        pending->second = true;
+        return;
+    }
+    m_spacePending[key] = false;
+    using Space = std::pair<qulonglong, qulonglong>;
+    auto *watcher = new QFutureWatcher<Space>(this);
+    connect(watcher, &QFutureWatcher<Space>::finished, this, [this, watcher, key, mountPoint = stick.mountPoint] {
+        // A reader that threw has no answer: unknown, not a crash.
+        QString thrown;
+        const Space space = takeResult(*watcher, &thrown);
+        if (!thrown.isEmpty()) {
+            qInfo("Free space: no answer for %s: %s", mountPoint.c_str(), qUtf8Printable(thrown));
+        }
+        watcher->deleteLater();
+        const auto pending = m_spacePending.find(key);
+        const bool again = pending != m_spacePending.end() && pending->second;
+        if (pending != m_spacePending.end()) {
+            m_spacePending.erase(pending);
+        }
+        applySpace(key, mountPoint, space);
+        if (again) {
+            // Asked meanwhile (a save landed, the stick came back): this
+            // reading may be from before that.
+            for (const application::DetectedStick &known : m_sticks) {
+                if (rowKey(known) == key) {
+                    requestSpace(application::DetectedStick(known));
+                    break;
+                }
+            }
+        }
+    });
+    // Nothing of the model goes to the worker: it may outlive the row
+    // and, on a stick that stopped answering, the model.
+    watcher->setFuture(QtConcurrent::run([reader = m_spaceReader, stick]() -> Space {
+        return reader ? reader(stick) : spaceFor(stick);
+    }));
+}
+
+// A reading landed, or there is none to make. It counts only for the row
+// it was asked for, still on the mount point it was asked at: a stick
+// pulled, or mounted elsewhere, meanwhile gets nothing from it.
+void DetectedStickListModel::applySpace(const std::string &key, const std::string &mountPoint,
+                                        std::pair<qulonglong, qulonglong> space)
+{
+    for (size_t row = 0; row < m_sticks.size() && row < m_space.size(); ++row) {
+        const application::DetectedStick &stick = m_sticks[row];
+        if (rowKey(stick) != key || stick.mountPoint != mountPoint) {
+            continue;
+        }
+        if (!hasSpaceToRead(stick)) {
+            space = {0, 0};
+        }
+        if (m_space[row] != space) {
+            m_space[row] = space;
+            // Free space moves on nearly every write. It is not the
+            // stick changing: the row says so for its two roles only,
+            // and the read copies of its databases stay.
+            const QModelIndex at = index(static_cast<int>(row));
+            emit dataChanged(at, at, {FreeBytesRole, TotalBytesRole});
+        }
+        return;
+    }
+}
+
+void DetectedStickListModel::setSpaceReader(SpaceReader reader)
+{
+    m_spaceReader = std::move(reader);
+}
+
+void DetectedStickListModel::refreshFreeSpace()
+{
+    const std::vector<application::DetectedStick> sticks = m_sticks;
+    for (const application::DetectedStick &stick : sticks) {
+        requestSpace(stick);
+    }
+}
 
 void DetectedStickListModel::refreshRole(int role)
 {
@@ -357,6 +473,7 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
             beginRemoveRows(QModelIndex(), row, row);
             m_sticks.erase(m_sticks.begin() + row);
             m_readOnly.erase(m_readOnly.begin() + row);
+            m_space.erase(m_space.begin() + row);
             endRemoveRows();
             sticksChanged = true;
         }
@@ -385,6 +502,12 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
                 && have.capacityBytes == stick.capacityBytes
                 && have.hasNoFilesystem == stick.hasNoFilesystem && have.rootEntries == stick.rootEntries
                 && have.identity.libraryId() == stick.identity.libraryId();
+            if (have.mountPoint != stick.mountPoint || have.mounted != stick.mounted) {
+                // Another filesystem now, or none: the old numbers are
+                // not its numbers. Unknown until its own reading lands;
+                // the row says so below, as a changed stick.
+                m_space[static_cast<size_t>(row)] = {0, 0};
+            }
             if (!sameRow || wasReadOnly != nowReadOnly) {
                 *existing = stick;
                 m_readOnly[static_cast<size_t>(row)] = nowReadOnly;
@@ -398,10 +521,13 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
         beginInsertRows(QModelIndex(), row, row);
         m_sticks.insert(m_sticks.begin() + row, stick);
         m_readOnly.insert(m_readOnly.begin() + row, readOnlyFor(stick));
+        // Unknown, no line, until its reading lands: never "nothing free".
+        m_space.insert(m_space.begin() + row, {0, 0});
         endInsertRows();
         sticksChanged = true;
         after = row;
     }
+    refreshFreeSpace();
 
     if (sticksChanged) {
         // A stick gone, come or remounted: no read copy of its databases
@@ -507,6 +633,8 @@ std::vector<std::string> forgetCatalogsOfSticksGone(const std::vector<applicatio
 // lands, so the badge does not blink.
 void MediaController::refreshSyncNeeded()
 {
+    // The same moment moves the free space too (the stick card's line).
+    m_model.refreshFreeSpace();
     for (const application::DetectedStick &stick : m_model.sticks()) {
         requestEngineUpdate(stick, true);
         // The save measured the stick's writing too.

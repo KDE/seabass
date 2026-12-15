@@ -5305,6 +5305,16 @@ if(TARGET seabass_edit)
     set_tests_properties(engine_update_role_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    # The stick card's free-space line: the model's freeBytes and
+    # totalBytes roles, and that moved free space alone is not a changed
+    # stick (two roles' dataChanged, not the whole row's).
+    add_executable(stick_free_space_role_test tests/stick_free_space_role_test.cpp)
+    target_include_directories(stick_free_space_role_test PRIVATE src tests)
+    target_link_libraries(stick_free_space_role_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing
+        seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
+    add_test(NAME stick_free_space_role_test COMMAND stick_free_space_role_test)
+    set_tests_properties(stick_free_space_role_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     add_executable(stick_backup_paths_test tests/stick_backup_paths_test.cpp)
     target_include_directories(stick_backup_paths_test PRIVATE src)
     target_link_libraries(stick_backup_paths_test PRIVATE Qt6::Core)

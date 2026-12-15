@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <functional>
 #include <QAbstractListModel>
 #include <QFutureWatcher>
 #include <QHash>
@@ -120,6 +121,15 @@ public:
         // (MediaController::slowWriteBadge); empty for no warning. Read
         // by the stick's slow-write request, never in data().
         SlowWriteRole,
+        // The mounted filesystem's own size and free space, for the stick
+        // card's free-space line (fs::space on the mount point). Both 0 when not
+        // known: unmounted, a folder, the query failed, or no reading has
+        // landed yet. Read on a worker thread, once per refresh and after
+        // a save (refreshFreeSpace), never in data() and never on the GUI
+        // thread: a stick that stopped answering holds the query for as
+        // long as the kernel keeps retrying, and the window with it.
+        FreeBytesRole,
+        TotalBytesRole,
     };
 
     // What one stick's engine-update request found: the two roles above.
@@ -146,6 +156,16 @@ public:
     // Says every row's `role` may read differently now, without a reset:
     // for a role looked up when asked, after what it looks at changed.
     void refreshRole(int role);
+    // Asks every mounted stick for its free space again; the rows where
+    // it moved tell the view once their reading lands. After a save.
+    void refreshFreeSpace();
+    // True while a free-space reading is still out.
+    bool spaceReadsPending() const { return !m_spacePending.empty(); }
+    // What answers {total, free} bytes for a stick, in place of the
+    // filesystem's own answer: a test's way to move the free space, or
+    // to hold it. Called on a worker thread.
+    using SpaceReader = std::function<std::pair<qulonglong, qulonglong>(const application::DetectedStick &)>;
+    void setSpaceReader(SpaceReader reader);
     // The request's answer for the stick mounted at `mountPoint`: stored,
     // and that row's two roles say so. forget drops it, for a stick gone.
     void setEngineUpdateStatus(const std::string &mountPoint, EngineUpdateStatus status);
@@ -167,6 +187,15 @@ private:
     // Parallel to m_sticks: filled once per refresh so a delegate reading
     // the role does not pay a statvfs() per binding evaluation.
     std::vector<bool> m_readOnly;
+    // Also parallel to m_sticks: {total, free} bytes, {0, 0} when unknown.
+    std::vector<std::pair<qulonglong, qulonglong>> m_space;
+    SpaceReader m_spaceReader;
+    // The rows (rowKey) with a reading out, and whether to ask again
+    // when it lands. One reading per stick at a time: a stick that never
+    // answers holds one thread, however often it is asked.
+    std::map<std::string, bool> m_spacePending;
+    void requestSpace(const application::DetectedStick &stick);
+    void applySpace(const std::string &key, const std::string &mountPoint, std::pair<qulonglong, qulonglong> space);
     // By mount point, filled by MediaController's requests.
     std::map<std::string, EngineUpdateStatus> m_engineUpdate;
     std::map<std::string, QVariantMap> m_slowWrite;
