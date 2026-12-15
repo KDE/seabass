@@ -187,6 +187,7 @@ int main()
         {"mix.hpp", "bool kicksAlike(", {"a", "b", "toleranceMs"}},
         {"analysis.hpp", "Analysis analyze(", {"samples", "sampleRateHz", "range"}},
         {"analysis.hpp", "Analysis finish()", {}},
+        {"error.hpp", "const char *errorString(", {"error"}},
         {"version.hpp", "const char *version()", {}},
         {"version.hpp", "Revisions revisions()", {}},
     };

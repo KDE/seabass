@@ -24,6 +24,7 @@ project(musicanalyze VERSION ${_musicanalyze_version} LANGUAGES CXX)
 # Static only for now: nothing is marked for export from a shared library.
 add_library(musicanalyze STATIC
     src/analysis.cpp
+    src/error.cpp
     src/grid.cpp
     src/key.cpp
     src/mix.cpp

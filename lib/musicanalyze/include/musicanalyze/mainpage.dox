@@ -16,6 +16,7 @@ The public headers:
 - waveform.hpp: the three-band waveform, its meter and its reduction
 - mix.hpp: the kick and groove measures on a given beat grid
 - beat.hpp: one beat of a beat grid
+- error.hpp: why a part has no result, one AnalysisError for every part
 - version.hpp: the library's version and what made a result
 
 \section threads Threads, reentrancy and exceptions
