@@ -1403,7 +1403,7 @@ TestCase {
     }
 
     // A track dragged onto the row goes into its playlist: made first in
-    // every library that lacks it (staged as "Create new playlist" stages
+    // every library that lacks it (staged as "New Playlist..." stages
     // one), whichever library is browsed, then the add, which then goes
     // into every library.
     function test_aDraggedTrackGoesIntoThePlaylist() {

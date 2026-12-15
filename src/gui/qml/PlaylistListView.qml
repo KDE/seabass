@@ -119,7 +119,7 @@ ListView {
         }
     }
     // Files held at the lower or upper edge of a list with more rows than
-    // fit scroll it, so that every row and "Create new playlist" below
+    // fit scroll it, so that every row and "New Playlist..." below
     // the last can be reached without letting go. An edge is a scroll
     // zone only while there is somewhere to scroll to: at the list's end
     // the rows under it take the drop again.
@@ -1031,7 +1031,7 @@ ListView {
                 }
                 Label {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: qsTr("Create new playlist")
+                    text: qsTr("New Playlist...")
                     color: Theme.textMuted
                 }
             }

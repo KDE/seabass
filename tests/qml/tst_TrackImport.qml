@@ -256,7 +256,7 @@ TestCase {
     }
 
     // Files held at the lower edge of a list longer than its room scroll
-    // it down to "Create new playlist"; at the end the edge is no scroll
+    // it down to "New Playlist..."; at the end the edge is no scroll
     // zone any more, so the row under it takes the drop.
     function test_filesHeldAtAnEdgeScrollTheList() {
         const page = makePage(true);

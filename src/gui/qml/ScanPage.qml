@@ -1999,7 +1999,7 @@ Page {
         // because OK is still disabled when the name is empty, and that
         // helper passes over a disabled button.
         severity: SeabassDialog.Question
-        title: qsTr("Create new playlist")
+        title: qsTr("New Playlist")
         headline: qsTr("It is made in every library on this stick.")
         detailText: qsTr("Nothing changes until you Save.")
         standardButtons: Dialog.Ok | Dialog.Cancel

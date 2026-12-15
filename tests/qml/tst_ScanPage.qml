@@ -1192,7 +1192,7 @@ TestCase {
         tryCompare(row, "visible", true);
         const rowTop = row.mapToItem(list.contentItem, 0, 0).y;
         verify(rowTop >= list.contentItem.childrenRect.y + 32 - 1, "after the playlists: " + rowTop);
-        compare(row.contentItem.children[1].text, "Create new playlist");
+        compare(row.contentItem.children[1].text, "New Playlist...");
         mouseClick(row);
         const dialog = findChild(page, "createPlaylistDialog");
         tryCompare(dialog, "opened", true);
@@ -1610,7 +1610,7 @@ TestCase {
         cleanupExperimental();
     }
 
-    // "New Folder..." beside "Create new playlist": it asks for a name, OK
+    // "New Folder..." beside "New Playlist...": it asks for a name, OK
     // only once there is one, and stages a top-level folder through the
     // edit controller.
     function test_newFolderAsksForANameAndStagesIt() {

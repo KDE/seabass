@@ -349,7 +349,7 @@ TestCase {
         compare(t.session.pendingCount, 0);
     }
 
-    // Browse's "Create new playlist" and "Add to" with the real
+    // Browse's "New Playlist..." and "Add to" with the real
     // controller: names it refuses; the one it takes is staged, and so is
     // a track added to it, which Browse's list shows in it, flagged, before
     // anything is written; Save makes both in every library on the copy
