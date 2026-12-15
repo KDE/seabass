@@ -401,6 +401,28 @@ int main()
         check(writer.commitRefusal().ends_with("close that program and save again"), "with what to do");
         check(read(stick.pdb) == bytes, "and left as it was");
     }
+    // Files it cannot start from say which they are.
+    {
+        const Stick stick("pdb_not_whole");
+        const auto said = [&] {
+            try {
+                infrastructure::rekordbox::PdbRowWriter writer(pathToUtf8(stick.pdb));
+            } catch (const std::exception &e) {
+                return std::string(e.what());
+            }
+            return std::string("(opened)");
+        };
+        write(stick.pdb, "");
+        check(said().find("file too small to hold a root header") != std::string::npos, "an empty export.pdb: " + said());
+#if defined(__linux__)
+        fs::remove(stick.pdb);
+        fs::create_symlink("/proc/version", stick.pdb);
+        const std::string part = said();
+        check(part.find("could not read all of") != std::string::npos && part.find(" bytes came, its size is 0; ") != std::string::npos
+                  && part.ends_with("check the stick and try again"),
+              "one that reads other than its size: " + part);
+#endif
+    }
     // The re-read before that write. Whatever stops it, nothing is written.
     {
         enum class Why { HeldForGood, HeldShortly, Gone, Short, Changed };
@@ -448,7 +470,7 @@ int main()
             infrastructure::fileIsOpenForTesting() = nullptr;
             const std::string said = writer.commitRefusal();
             const auto says = [&said](const char *part) { return said.find(part) != std::string::npos; };
-            const bool unread = says("export.pdb could not be read again before writing it, so nothing was written");
+            const bool unread = says("export.pdb could not be read again before writing it, so it was not written");
             switch (why) {
             case Why::HeldForGood:
                 check(!written && unread && says("another program has it open, close that program and save again")

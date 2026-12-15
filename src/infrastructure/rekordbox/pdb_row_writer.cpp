@@ -380,8 +380,15 @@ std::string readWholeFile(const std::string &path)
     // part of a file must not pass for all of it.
     std::error_code ec;
     const std::uintmax_t size = fs::file_size(pathFromUtf8(path), ec);
-    if (!oss || ifs.bad() || ec || bytes.size() != size) {
-        throw std::runtime_error("could not read all of " + path);
+    // An empty file sets only failbit: it is told by its size below.
+    if (ec) {
+        throw std::runtime_error("could not read all of " + path + ": its size is not known (" + ec.message()
+                                 + "); check the stick and try again");
+    }
+    if (oss.bad() || ifs.bad() || bytes.size() != size) {
+        throw std::runtime_error("could not read all of " + path + ": " + std::to_string(bytes.size())
+                                 + " bytes came, its size is " + std::to_string(size)
+                                 + "; check the stick and try again");
     }
     return bytes;
 }
@@ -4813,13 +4820,14 @@ bool PdbRowWriter::commit()
             return false;
         }
     });
+    // A wait in a save also sees a change by itself (SaveContext::WaitWatch).
     if (readAgain ? !unchanged : lastReplaceFoundFileChanged()) {
         m_commitRefusal = name + " changed on the stick after Seabass read it, so the edits made to the copy read "
                           "then were not written over it; open the stick again to see what is on it now";
         return false;
     }
     if (!readAgain) {
-        m_commitRefusal = name + " could not be read again before writing it, so nothing was written"
+        m_commitRefusal = name + " could not be read again before writing it, so it was not written"
                           + (lastReplaceFoundFileOpen() ? closeIt : "; check the stick and save again");
         return false;
     }
