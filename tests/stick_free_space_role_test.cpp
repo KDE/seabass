@@ -318,6 +318,7 @@ int main(int argc, char **argv)
         Latch latch;
         std::atomic<bool> onGuiThread{false};
         std::atomic<bool> fail{false};
+        std::atomic<bool> mute{false};
         QThread *const gui = QThread::currentThread();
         const std::string c = seabass::pathToUtf8(scratch / "c");
         model.setStickReader([&](const seabass::application::DetectedStick &stick) {
@@ -329,7 +330,12 @@ int main(int argc, char **argv)
                 if (fail) {
                     throw std::runtime_error("the stick went away");
                 }
-                return Reading{1000, 250, true};
+                if (mute) {
+                    // Size and free space, but no word on read-only: a
+                    // statvfs that failed, which throws nothing.
+                    return Reading{1000, 250, false, false};
+                }
+                return Reading{1000, 250, true, true, true};
             }
             return Reading{1000, 700, false};
         });
@@ -361,8 +367,20 @@ int main(int argc, char **argv)
                   && !flag(model, 0, DetectedStickListModel::ReadOnlyRole),
               "a reading that failed leaves the stick not known, never writable");
 
-        // Asked again, it answers: read-only, said for its two roles.
+        // Nor does a reading that could not ask: no exception, numbers
+        // and all, but no word on read-only. Not known, never writable.
         fail = false;
+        mute = true;
+        model.refreshFreeSpace();
+        check(settle(model), "the mute reading lands");
+        check(role(model, 0, DetectedStickListModel::TotalBytesRole) == 1000, "its numbers are shown");
+        check(!flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole)
+                  && !flag(model, 0, DetectedStickListModel::ReadOnlyRole),
+              "a filesystem that did not say leaves the stick not known, never writable");
+        check(!flag(model, 0, DetectedStickListModel::HasOneLibraryRole), "no OneLibrary seen yet");
+
+        // Asked again, it answers: read-only, said for its two roles.
+        mute = false;
         std::vector<QList<int>> changes;
         QObject::connect(&model, &QAbstractItemModel::dataChanged, &model,
                          [&](const QModelIndex &from, const QModelIndex &, const QList<int> &roles) {
@@ -374,9 +392,19 @@ int main(int argc, char **argv)
         check(settle(model), "the reading lands");
         check(flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole) && flag(model, 0, DetectedStickListModel::ReadOnlyRole),
               "once the stick answers the row says read-only");
-        const QList<int> flagRoles{DetectedStickListModel::ReadOnlyRole, DetectedStickListModel::ReadOnlyKnownRole};
-        check(std::find(changes.begin(), changes.end(), flagRoles) != changes.end(),
+        check(std::any_of(changes.begin(), changes.end(),
+                          [](const QList<int> &roles) {
+                              return roles.size() == 2 && roles.contains(DetectedStickListModel::ReadOnlyRole)
+                                     && roles.contains(DetectedStickListModel::ReadOnlyKnownRole);
+                          }),
               "and says so for the two read-only roles");
+        check(flag(model, 0, DetectedStickListModel::HasOneLibraryRole),
+              "the same reading says the stick carries a OneLibrary export");
+        check(std::any_of(changes.begin(), changes.end(),
+                          [](const QList<int> &roles) {
+                              return roles == QList<int>{DetectedStickListModel::HasOneLibraryRole};
+                          }),
+              "said for that role");
 
         // A refresh of a stick that stays where it is keeps the answer
         // while it is asked again.

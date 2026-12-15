@@ -169,13 +169,18 @@ public:
     // True while a reading is still out.
     bool readingsPending() const { return !m_readingPending.empty(); }
     // What one reading of a mounted stick's filesystem says: its size,
-    // what is free (both 0 for unknown) and whether it is mounted
-    // read-only.
+    // what is free (both 0 for unknown), whether it is mounted
+    // read-only, whether that last question got an answer at all (a
+    // failing stick answers the first two and not this one: then
+    // readOnly says nothing, and the row stays "not known"), and whether
+    // the stick carries a OneLibrary export.
     struct StickReading
     {
         qulonglong totalBytes = 0;
         qulonglong freeBytes = 0;
         bool readOnly = false;
+        bool readOnlyRead = true;
+        bool hasOneLibrary = false;
     };
     // What answers that for a stick, in place of the filesystem's own
     // answer: a test's way to move the numbers, or to hold them. Called
@@ -205,6 +210,10 @@ private:
     // has said it yet for where the stick is mounted now.
     std::vector<bool> m_readOnly;
     std::vector<bool> m_readOnlyKnown;
+    // Also parallel: whether the last reading found a OneLibrary export
+    // on the stick. Read with the rest, off the GUI thread: data() asks
+    // the filesystem nothing.
+    std::vector<bool> m_hasOneLibrary;
     // Also parallel to m_sticks: {total, free} bytes, {0, 0} when unknown.
     std::vector<std::pair<qulonglong, qulonglong>> m_space;
     StickReader m_stickReader;

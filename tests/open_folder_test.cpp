@@ -13,6 +13,7 @@
 // below are about the folder rows this test opened, found by path, so a
 // machine with sticks and a machine with none both pass.
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QSettings>
 #include <QStringList>
 #include <QStandardPaths>
@@ -453,10 +454,21 @@ int main(int argc, char **argv)
         const auto *model = controller.sticksModel();
         const int row = rowForMountPoint(*model, pathToUtf8(withOneLibrary));
         assert(row >= 0);
+        // The file is looked for by the row's reading, off this thread.
+        const auto readingsLanded = [model] {
+            QElapsedTimer clock;
+            clock.start();
+            while (model->readingsPending() && clock.elapsed() < 20000) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            }
+            return !model->readingsPending();
+        };
+        assert(readingsLanded());
         assert(model->data(model->index(row), DetectedStickListModel::HasOneLibraryRole).toBool());
         assert(controller.openFolder(pathToQString(rbOnly)).isEmpty());
         const int plain = rowForMountPoint(*model, pathToUtf8(rbOnly));
         assert(plain >= 0);
+        assert(readingsLanded());
         assert(!model->data(model->index(plain), DetectedStickListModel::HasOneLibraryRole).toBool());
         std::cout << "case 12 (hasOneLibrary follows exportLibrary.db) OK\n";
     }

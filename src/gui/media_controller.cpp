@@ -162,10 +162,12 @@ QVariant DetectedStickListModel::data(const QModelIndex &index, int role) const
     case CapacityBytesRole:
         return QVariant::fromValue(static_cast<qulonglong>(stick.capacityBytes));
     case HasOneLibraryRole:
-        // Looked up when asked rather than kept by the locator: one file
-        // test, and only the stick card asks.
-        return stick.rekordboxPath.has_value()
-               && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(*stick.rekordboxPath);
+        // What the stick's last reading found. Not looked up here: this
+        // runs on the GUI thread, for every role of a row at every
+        // change, and a file test on a stick that stopped answering
+        // would hold the window.
+        return static_cast<size_t>(index.row()) < m_hasOneLibrary.size()
+               && m_hasOneLibrary[static_cast<size_t>(index.row())];
     case SyncNeededRole:
     case EngineUpdateRole: {
         // The request's answer (MediaController::requestEngineUpdate);
@@ -370,7 +372,11 @@ void DetectedStickListModel::requestReading(const application::DetectedStick &st
             return reader(stick);
         }
         const auto space = spaceFor(stick);
-        return {space.first, space.second, infrastructure::media::isMountedReadOnly(stick.mountPoint)};
+        // No answer is not "writable": the row stays not known.
+        const std::optional<bool> readOnly = infrastructure::media::mountedReadOnly(stick.mountPoint);
+        const bool oneLibrary = stick.rekordboxPath.has_value()
+                                && infrastructure::onelibrary::OneLibraryCueWriter::existsFor(*stick.rekordboxPath);
+        return {space.first, space.second, readOnly.value_or(false), readOnly.has_value(), oneLibrary};
     }));
 }
 
@@ -400,6 +406,18 @@ void DetectedStickListModel::applyReading(const std::string &key, const std::str
         if (!answered) {
             // What the row knew stays; what it did not know, it still
             // does not. The next refresh asks again.
+            return;
+        }
+        const bool oneLibrary = hasFilesystemToRead(stick) && reading.hasOneLibrary;
+        if (row < m_hasOneLibrary.size() && m_hasOneLibrary[row] != oneLibrary) {
+            m_hasOneLibrary[row] = oneLibrary;
+            emit dataChanged(at, at, {HasOneLibraryRole});
+        }
+        if (hasFilesystemToRead(stick) && !reading.readOnlyRead) {
+            // The filesystem did not say (a failing stick, a mount that
+            // went away). That is not "writable": as a reading that
+            // failed, it leaves the row where it was.
+            qInfo("Stick reading: %s did not say whether it is read-only", mountPoint.c_str());
             return;
         }
         const bool readOnly = hasFilesystemToRead(stick) && reading.readOnly;
@@ -518,6 +536,7 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
             m_sticks.erase(m_sticks.begin() + row);
             m_readOnly.erase(m_readOnly.begin() + row);
             m_readOnlyKnown.erase(m_readOnlyKnown.begin() + row);
+            m_hasOneLibrary.erase(m_hasOneLibrary.begin() + row);
             m_space.erase(m_space.begin() + row);
             endRemoveRows();
             sticksChanged = true;
@@ -556,6 +575,7 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
                 // stopped answering would hold the window).
                 m_readOnly[static_cast<size_t>(row)] = false;
                 m_readOnlyKnown[static_cast<size_t>(row)] = !hasFilesystemToRead(stick);
+                m_hasOneLibrary[static_cast<size_t>(row)] = false;
             }
             if (!sameRow) {
                 *existing = stick;
@@ -571,6 +591,7 @@ void DetectedStickListModel::setSticks(std::vector<application::DetectedStick> s
         // Not known until its reading lands, and not "writable" either.
         m_readOnly.insert(m_readOnly.begin() + row, false);
         m_readOnlyKnown.insert(m_readOnlyKnown.begin() + row, !hasFilesystemToRead(stick));
+        m_hasOneLibrary.insert(m_hasOneLibrary.begin() + row, false);
         // Unknown, no line, until its reading lands: never "nothing free".
         m_space.insert(m_space.begin() + row, {0, 0});
         endInsertRows();

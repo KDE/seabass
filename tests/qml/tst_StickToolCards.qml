@@ -382,7 +382,8 @@ TestCase {
         const writers = {
             "explore": ["USB Stick Performance"],
             "sync": ["Sync Cue Points", "Restore Metadata", "Create Engine Library"],
-            "maintain": ["Clean Up Duplicates", "Clean Up Stray Cues", "Align Cue Points", "Free Up Space"],
+            "maintain": ["Clean Up Duplicates", "Cues on Duplicate Copies", "Clean Up Stray Cues", "Align Cue Points",
+                 "Clean Up Recordings", "Free Up Space"],
         };
         for (const group in writers) {
             const cards = makeCards(makeStick({readOnly: false, readOnlyKnown: false, hasEngine: false}), group, {});
@@ -398,6 +399,22 @@ TestCase {
             }
             compare(health.count, 0, "a click on a card that waits opens nothing");
             compare(explain.count, 0, "and blames no other instance");
+        }
+        // The two that need both catalogs, on a stick that has them.
+        const bothCatalogs = makeCards(makeStick({readOnly: false, readOnlyKnown: false}), "sync", {});
+        for (const title of ["Sync after Rekordbox Export", "Beat Grids & Waveforms"]) {
+            const c = card(bothCatalogs, title);
+            verify(c !== null && c.visible, title + " missing");
+            compare(c.readOnly, true, title + " must not open while the stick is not known to be writable");
+            verify(c.readOnlyReason.indexOf("still checking") >= 0, title + " should say it is still checking");
+        }
+        // An empty stick's card for making it a backup writes too.
+        const empty = makeCards(emptyStick({readOnly: false, readOnlyKnown: false}), "backup",
+                                {"/media/SPARE": makeAdvice({cloneSource: mainCloneSource(true)})});
+        for (const title of ["Create Backup USB Stick", "Restore Backup"]) {
+            const c = card(empty, title);
+            verify(c !== null && c.visible, title + " missing");
+            compare(c.readOnly, true, title + " must not open while the stick is not known to be writable");
         }
         // The answer is in: the same cards open.
         const known = makeCards(makeStick({readOnly: false, readOnlyKnown: true, hasEngine: false}), "sync", {});

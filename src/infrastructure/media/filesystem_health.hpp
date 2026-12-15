@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <optional>
 #include <string>
 
 namespace seabass::infrastructure::media
@@ -19,6 +20,11 @@ namespace seabass::infrastructure::media
 // instead ("the stick is read-only"), and asked of a save's own failure
 // it names the reason rather than the file that happened to be first.
 bool isMountedReadOnly(const std::string &path);
+
+// The same question for a caller that must tell "not read-only" from
+// "could not ask": no value when the filesystem gave no answer (the
+// stick is failing, or went away). isMountedReadOnly() says false then.
+std::optional<bool> mountedReadOnly(const std::string &path);
 
 // The device behind a mount point ("/dev/sdb1", "disk4s1", "E:"), or
 // empty when it cannot be told. Only used to talk to the platform's own

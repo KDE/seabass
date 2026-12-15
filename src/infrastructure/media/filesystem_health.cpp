@@ -33,18 +33,23 @@ using process::runCommand;
 
 bool isMountedReadOnly(const std::string &path)
 {
+    return mountedReadOnly(path).value_or(false);
+}
+
+std::optional<bool> mountedReadOnly(const std::string &path)
+{
     if (path.empty()) {
-        return false;
+        return std::nullopt;
     }
 #ifdef _WIN32
     // The volume the path sits on, which for a stick is its drive root.
     wchar_t root[MAX_PATH] = {};
     if (::GetVolumePathNameW(pathFromUtf8(path).c_str(), root, MAX_PATH) == 0) {
-        return false;
+        return std::nullopt;
     }
     DWORD flags = 0;
     if (::GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0) == 0) {
-        return false;
+        return std::nullopt;
     }
     return (flags & FILE_READ_ONLY_VOLUME) != 0;
 #else
@@ -52,7 +57,7 @@ bool isMountedReadOnly(const std::string &path)
     if (::statvfs(path.c_str(), &info) != 0) {
         // Unreadable is not the same as read-only, and guessing either way
         // would put a wrong sentence in front of the user.
-        return false;
+        return std::nullopt;
     }
     return (info.f_flag & ST_RDONLY) != 0;
 #endif
