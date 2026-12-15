@@ -256,7 +256,9 @@ int main()
         // No sample rate: nothing, and why.
         domain::InMemoryPcmSource broken({0.1f, 0.2f}, 0);
         const auto none = domain::waveformFromPcm(broken, &error);
-        assert(none.entries.empty() && !error.empty());
+        assert(none.entries.empty() && none.error == musicanalyze::AnalysisError::NoSampleRate);
+        // The source's own words for it, as before.
+        assert(!broken.error().empty() && error == broken.error());
         std::cout << "case 5 (a source read in pieces gives the same entries; its error is passed on) OK\n";
     }
 
@@ -321,11 +323,15 @@ int main()
             }
         }
         for (const int rate : {100, 3000, 4000, 7999}) {
-            assert(domain::waveformFromSamples(sine(60, 1.0, 1.0, rate), rate).entries.empty());
+            const auto tooLow = domain::waveformFromSamples(sine(60, 1.0, 1.0, rate), rate);
+            assert(tooLow.entries.empty() && tooLow.error == musicanalyze::AnalysisError::SampleRateTooLow);
         }
         domain::InMemoryPcmSource slow(sine(60, 1.0, 1.0, 4000), 4000);
         std::string error;
-        assert(domain::waveformFromPcm(slow, &error).entries.empty() && !error.empty());
+        const auto fromSlow = domain::waveformFromPcm(slow, &error);
+        assert(fromSlow.entries.empty() && fromSlow.error == musicanalyze::AnalysisError::SampleRateTooLow);
+        // The words the person has always been shown.
+        assert(error == "the sample rate is too low for a waveform");
         std::cout << "case 7 (a tone in its band at 8, 22.05, 48, 96 and 192 kHz; under 8 kHz nothing, and why) OK\n";
     }
 

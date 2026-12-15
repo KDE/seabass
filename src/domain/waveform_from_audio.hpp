@@ -28,27 +28,15 @@ using musicanalyze::WaveformLowestSampleRateHz;
 using musicanalyze::WaveformLowMidEdgeHz;
 using musicanalyze::WaveformMidHighEdgeHz;
 
-// The waveform of a source, read to its end in pieces; a source whose
-// rate is too low gives an empty waveform and says so in `error`. The
-// source's error, if it stopped on one, goes into `error` (when given)
-// and the waveform covers what was read: a caller must check it, since a
-// track cut short by a decode error is not the whole track.
+// The waveform of a source, read to its end in pieces; a source with no
+// sample rate, or one too low, gives an empty waveform (its `error` says
+// which) and says so in `error`. The source's error, if it stopped on
+// one, goes into `error` (when given) and the waveform covers what was
+// read: a caller must check it, since a track cut short by a decode error
+// is not the whole track.
 inline AudioWaveform waveformFromPcm(PcmSource &source, std::string *error = nullptr)
 {
-    const int rate = source.sampleRate();
-    if (rate <= 0) {
-        if (error != nullptr) {
-            *error = source.error().empty() ? std::string("the source has no sample rate") : source.error();
-        }
-        return {};
-    }
-    if (rate < WaveformLowestSampleRateHz) {
-        if (error != nullptr) {
-            *error = "the sample rate is too low for a waveform";
-        }
-        return {};
-    }
-    musicanalyze::WaveformMeter meter(rate);
+    musicanalyze::WaveformMeter meter(source.sampleRate());
     std::vector<float> chunk(16384);
     for (;;) {
         const std::size_t got = source.read(chunk);
@@ -57,10 +45,17 @@ inline AudioWaveform waveformFromPcm(PcmSource &source, std::string *error = nul
         }
         meter.feed(std::span<const float>(chunk.data(), got));
     }
+    AudioWaveform waveform = meter.finish();
     if (error != nullptr) {
-        *error = source.error();
+        if (waveform.error == musicanalyze::AnalysisError::NoSampleRate) {
+            *error = source.error().empty() ? std::string("the source has no sample rate") : source.error();
+        } else if (waveform.error == musicanalyze::AnalysisError::SampleRateTooLow) {
+            *error = "the sample rate is too low for a waveform";
+        } else {
+            *error = source.error();
+        }
     }
-    return meter.finish();
+    return waveform;
 }
 
 }  // namespace seabass::domain
