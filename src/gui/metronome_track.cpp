@@ -26,19 +26,40 @@ namespace
 {
 
 // Why the analysis gave no grid, in the words this page has always shown.
+// Every error listed and no default, so a new one does not build here
+// until it is placed (an error, not a warning: the project builds without
+// -Wall).
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wswitch"
+#endif
 QString noGridText(musicanalyze::AnalysisError error)
 {
     switch (error) {
+    case musicanalyze::AnalysisError::None:
+        return {};
     case musicanalyze::AnalysisError::NoSampleRate:
         return QStringLiteral("no sample rate");
     case musicanalyze::AnalysisError::NoSamples:
         return QStringLiteral("no samples");
     case musicanalyze::AnalysisError::SampleRateTooLow:
         return QStringLiteral("the sample rate is too low for a beat grid");
-    default:
+    // The grid never gives the mix measures' errors, and this page never
+    // finishes an analyzer twice: the library's own words, should one come.
+    case musicanalyze::AnalysisError::SampleRateUnsupported:
+    case musicanalyze::AnalysisError::TooShort:
+    case musicanalyze::AnalysisError::TooLong:
+    case musicanalyze::AnalysisError::GridNotUsable:
+    case musicanalyze::AnalysisError::NoBeatFound:
+    case musicanalyze::AnalysisError::GridDoesNotFit:
+    case musicanalyze::AnalysisError::AlreadyFinished:
         return QString::fromUtf8(musicanalyze::errorString(error));
     }
+    return QString::fromUtf8(musicanalyze::errorString(error));
 }
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 }  // namespace
 
