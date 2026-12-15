@@ -5,7 +5,7 @@
 # The tests a change can affect, for the runs between changes. The gate runs
 # everything; this is a shortcut that errs towards more.
 #
-#   tools/affected-tests.sh <build-dir> <base-ref> [--run] [--list] [--commit REV | --files FILE]
+#   tools/affected-tests.sh <build-dir> <base-ref> [--run] [--list] [--commit REV | --files FILE] [-- ctest arguments]
 #
 # Looks at `git diff <base-ref>` (so the commits up to HEAD and the uncommitted
 # changes; untracked files too). Prints a ctest -R regex, one anchored name per
@@ -36,13 +36,14 @@ fi
 build=$1
 base=$2
 shift 2
-run=0 list=0 commit= filesfrom=
+run=0 list=0 commit= filesfrom= ctestargs=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --run) run=1 ;;
         --list) list=1 ;;
         --commit) commit=$2; shift ;;
         --files) filesfrom=$2; shift ;;
+        --) shift; ctestargs=("$@"); break ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -312,7 +313,7 @@ rest=${out#*$'\t'}
 case $kind in
     FULL)
         echo "full quick lane: $rest" >&2
-        if [[ $run == 1 ]]; then exec "$here/test-quick.sh" "$build"; fi
+        if [[ $run == 1 ]]; then exec "$here/test-quick.sh" "$build" "${ctestargs[@]}"; fi
         if [[ $list == 1 ]]; then ctest --test-dir "$build" -N -LE extra_style | sed -n 's/^ *Test *#[0-9]*: //p'; else echo '.'; fi
         ;;
     NONE)
@@ -322,8 +323,9 @@ case $kind in
         IFS=$'\t' read -r -a names <<<"$rest"
         echo "${#names[@]} tests selected" >&2
         if [[ $list == 1 ]]; then printf '%s\n' "${names[@]}"; exit 0; fi
-        regex="^($(printf '%s\n' "${names[@]}" | sed 's/[][.*^$+?(){}|\\]/\\&/g' | paste -sd'|'))\$"
-        if [[ $run == 1 ]]; then exec ctest --test-dir "$build" -R "$regex"; fi
+        # test names are [A-Za-z0-9_.+-]: only the dot and the plus mean something else in a regex
+        regex="^($(printf '%s\n' "${names[@]}" | sed -e 's/[.+]/\\&/g' | paste -sd'|'))\$"
+        if [[ $run == 1 ]]; then exec ctest --test-dir "$build" -R "$regex" "${ctestargs[@]}"; fi
         echo "$regex"
         ;;
     *) echo "affected-tests.sh: unexpected: $out" >&2; exit 1 ;;
