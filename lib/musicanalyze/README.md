@@ -41,7 +41,8 @@ const musicanalyze::Analysis found = musicanalyze::analyze(samples, 44100);
 for (const musicanalyze::Beat &beat : found.grid.beats) {
     // beat.timeMs, from the first sample
 }
-// found.bpm, found.grid.followsTempo, found.grid.error
+// found.bpm, found.grid.followsTempo
+// found.grid.isValid(), else found.grid.error says why (musicanalyze::AnalysisError)
 // found.key.key (with musicanalyze::keyName()), found.key.margin
 // found.waveform.entries: 150 a second, low / mid / high / overall
 // found.revisions: which code made each part
@@ -63,6 +64,9 @@ Each part can be called on its own, whole or in pieces:
 `gridFromSamples()` and `BeatGridAnalyzer` (grid.hpp), `keyFromSamples()`
 and `KeyAnalyzer` (key.hpp), `waveformFromSamples()` and `WaveformMeter`
 (waveform.hpp). The headers say what each listens to and how it decides.
+Each result's `error` says why there is none, as one `AnalysisError`
+for every part (error.hpp); `isValid()` is the check, and
+`errorString()` gives a text for a log, not for comparing.
 Decoding is the caller's: the library takes samples, not files.
 
 ## Mixing measures (experimental)
@@ -161,7 +165,7 @@ strict C++20 whatever the project around it uses.
 
 Two things are numbered, in `include/musicanalyze/version.hpp`:
 
-- The library's **version** (0.7.0) is about its interface. Before 1.0 a
+- The library's **version** (0.8.0) is about its interface. Before 1.0 a
   new minor version may change it.
 - A **revision** each for the grid, the key and the waveform is about
   results: it goes up with every change after which the same audio can

@@ -47,16 +47,16 @@ public:
         }
         if (!source.error().empty()) {
             GridAnalysis failed;
-            failed.error = source.error();
+            failed.failure = source.error();
             return failed;
         }
-        return analyser.finish();
+        return GridAnalysis(analyser.finish());
     }
 
     // The same analysis of samples the caller holds already (mono, on the
     // timeline the beats come back on). No samples, or no sample rate:
     // the error says so.
-    GridAnalysis analyseSamples(std::span<const float> samples, int sampleRateHz) const
+    musicanalyze::GridAnalysis analyseSamples(std::span<const float> samples, int sampleRateHz) const
     {
         return musicanalyze::gridFromSamples(samples, sampleRateHz, m_range);
     }

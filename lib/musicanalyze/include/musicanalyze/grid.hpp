@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "musicanalyze/beat.hpp"
+#include "musicanalyze/error.hpp"
 
 namespace musicanalyze
 {
@@ -75,12 +76,20 @@ struct GridAnalysis
     /// A followed grid is the one to look at before trusting it: on music
     /// with a steady tempo it is rarely needed.
     bool followsTempo = false;
-    /// Empty when the analyzer ran. Audio it could not work on is reported
-    /// here rather than as an empty grid, which would read as "no beats in
-    /// this track" (speech, ambience). Audio too short to repeat itself
-    /// (under 4 s, or under four beats of the range's slowest tempo) is
-    /// no error: it has no beats, as speech has none.
-    std::string error;
+    /// AnalysisError::None when the analyzer ran. Audio it could not work
+    /// on is reported here rather than as an empty grid, which would read
+    /// as "no beats in this track" (speech, ambience): NoSampleRate,
+    /// SampleRateTooLow, NoSamples, or AlreadyFinished from a spent
+    /// BeatGridAnalyzer. Audio too short to repeat itself (under 4 s, or
+    /// under four beats of the range's slowest tempo) is no error: it has
+    /// no beats, as speech has none.
+    AnalysisError error = AnalysisError::None;
+
+    /// \brief Whether the analyzer ran.
+    /// \return True where `error` is AnalysisError::None; the grid may
+    /// still have no beats.
+    /// \since 0.8
+    bool isValid() const { return error == AnalysisError::None; }
 };
 
 /// A followed grid is given out this much earlier than the place the
@@ -168,8 +177,9 @@ constexpr int GridLowestSampleRateHz = 8000;
 /// GridLowestSampleRateHz is an error.
 /// \param range Which tempos may come out; the default suits most music.
 /// \return The grid analysis. No samples, no sample rate, or one under
-/// GridLowestSampleRateHz: `error` says so. Audio too short to repeat
-/// itself is no error: it has no beats, and `error` stays empty.
+/// GridLowestSampleRateHz: `error` says so (NoSamples, NoSampleRate,
+/// SampleRateTooLow). Audio too short to repeat itself is no error: it
+/// has no beats, and `error` stays AnalysisError::None.
 /// \since 0.1
 /// \details
 /// What it listens to: the audio from 30 Hz to 5 kHz in five bands, the
@@ -244,7 +254,8 @@ GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, T
 /// once). What is held meanwhile is a few seconds of audio and what was
 /// heard so far (about 45 MB, and 4.2 MB a minute of music), and never the
 /// track. No sample rate or one too low, or nothing fed: the error says
-/// so.
+/// so. A second finish(), or one of an analyzer moved from, gives
+/// AnalysisError::AlreadyFinished; a feed() after finish() is ignored.
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are
@@ -273,7 +284,8 @@ public:
     void feed(std::span<const float> samples);
     /// \brief The grid of everything fed; the analyzer is spent after it.
     /// \return The grid analysis; `error` says so where no sample rate was
-    /// given, or it was too low, or nothing was fed.
+    /// given, or it was too low, or nothing was fed, or the analyzer was
+    /// spent already (AnalysisError::AlreadyFinished).
     /// \since 0.2
     GridAnalysis finish();
 

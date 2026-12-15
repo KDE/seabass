@@ -48,7 +48,7 @@ std::optional<musicanalyze::MixMeasures> listenForMix(const std::vector<domain::
     const int rate = decoder->sampleRate();
     if (!musicanalyze::mixSampleRateTaken(rate)) {
         musicanalyze::MixMeasures refused;
-        refused.error = "unsupported sample rate";
+        refused.error = musicanalyze::AnalysisError::SampleRateUnsupported;
         return refused;
     }
     musicanalyze::MixMeter meter(rate);
@@ -66,7 +66,7 @@ std::optional<musicanalyze::MixMeasures> listenForMix(const std::vector<domain::
         // known at half an hour.
         if (seconds > musicanalyze::MixLongestSeconds) {
             musicanalyze::MixMeasures refused;
-            refused.error = "too long";
+            refused.error = musicanalyze::AnalysisError::TooLong;
             return refused;
         }
         const auto held = MixListenBaseBytes

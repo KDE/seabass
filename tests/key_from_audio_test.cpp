@@ -261,14 +261,14 @@ void nothingToReadAKeyFrom()
 {
     const int rate = 44100;
     const KeyAnalysis none = keyFromSamples({}, rate);
-    check(!none.key && !none.error.empty(), "no samples: no key, and an error");
+    check(!none.key && none.error == musicanalyze::AnalysisError::NoSamples, "no samples: no key, and an error");
     const KeyAnalysis noRate = keyFromSamples(progression(0, false, rate, 0.0, 4.0), 0);
-    check(!noRate.key && !noRate.error.empty(), "no sample rate: no key, and an error");
+    check(!noRate.key && noRate.error == musicanalyze::AnalysisError::NoSampleRate, "no sample rate: no key, and an error");
     // Under a second and a half there is no frame to read.
     const KeyAnalysis brief = keyFromSamples(std::vector<float>(static_cast<std::size_t>(rate), 0.1f), rate);
-    check(!brief.key && brief.error.empty(), "one second: no key, and that is no error");
+    check(!brief.key && brief.isValid(), "one second: no key, and that is no error");
     const KeyAnalysis silence = keyFromSamples(std::vector<float>(static_cast<std::size_t>(rate) * 10, 0.0f), rate);
-    check(!silence.key && silence.error.empty(), "silence: no key, and that is no error");
+    check(!silence.key && silence.isValid(), "silence: no key, and that is no error");
     // A sample that is no number is silence for that sample.
     std::vector<float> slipped = progression(9, true, rate);
     slipped[5000] = std::numeric_limits<float>::quiet_NaN();
@@ -281,7 +281,7 @@ void nothingToReadAKeyFrom()
     check(found(thenSilence, rate) == "Em", "E minor and then two minutes of silence: found " + found(thenSilence, rate));
     // A sample rate too low for the five octaves is said to be one.
     const KeyAnalysis slow = keyFromSamples(std::vector<float>(40000, 0.1f), 4000);
-    check(!slow.key && !slow.error.empty(), "4 kHz: no key, and an error that says why");
+    check(!slow.key && slow.error == musicanalyze::AnalysisError::SampleRateTooLow, "4 kHz: no key, and an error that says why");
     check(!pitchPicture(std::vector<float>(40000, 0.1f), 4000).has_value(), "4 kHz: no picture");
     const KeyAnalysis sure = keyFromSamples(progression(9, true, rate), rate);
     check(sure.margin > 0.0, "the margin of a clear key is above zero");

@@ -160,8 +160,8 @@ int main(int argc, char **argv)
     }
 
     const musicanalyze::Analysis found = musicanalyze::analyze(audio.mono, audio.sampleRateHz);
-    if (!found.grid.error.empty()) {
-        std::fprintf(stderr, "no grid: %s\n", found.grid.error.c_str());
+    if (!found.grid.isValid()) {
+        std::fprintf(stderr, "no grid: %s\n", musicanalyze::errorString(found.grid.error));
         return 1;
     }
 

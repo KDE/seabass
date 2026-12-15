@@ -5,6 +5,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "domain/beat_grid.hpp"
@@ -18,10 +19,24 @@ namespace seabass::domain
 // source's timeline (sample 0 at 0 ms), and how sure it is (0 to 1; an
 // analyser that cannot say gives 0, and the benchmark reports it beside
 // the score and never weighs by it). The analysis library's type, which
-// the baseline analysers the benchmark compares it with fill as well. A
-// source that failed (PcmSource::error) is reported in its `error`
-// rather than as an empty grid.
-using musicanalyze::GridAnalysis;
+// the baseline analysers the benchmark compares it with fill as well,
+// and beside it why there is no grid in words: a source that failed
+// (PcmSource::error) and a baseline analyser that would not run have no
+// place among the library's own errors. `failure` is the one to check:
+// the library's `error` stays None where the source failed.
+struct GridAnalysis : musicanalyze::GridAnalysis
+{
+    GridAnalysis() = default;
+    // The library's result, its error (if any) put into words for a
+    // report.
+    explicit GridAnalysis(musicanalyze::GridAnalysis analysis)
+        : musicanalyze::GridAnalysis(std::move(analysis)), failure(musicanalyze::errorString(error))
+    {
+    }
+    // Empty when the analyser ran; otherwise why not, for a report and
+    // not for comparing.
+    std::string failure;
+};
 
 // A beat grid analyser over the PcmSource port, so it runs on generated
 // samples in a test exactly as on a decoded file in the app.

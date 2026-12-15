@@ -15,7 +15,7 @@ namespace
 
 bool measured(const musicanalyze::MixMeasures *m)
 {
-    return m != nullptr && m->error.empty();
+    return m != nullptr && m->isValid();
 }
 
 }  // namespace

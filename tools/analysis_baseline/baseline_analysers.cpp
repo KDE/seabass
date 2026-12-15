@@ -35,7 +35,7 @@ public:
         domain::GridAnalysis analysis;
         const QmBeats tracked = trackQueenMaryBeats(source);
         if (!tracked.error.empty()) {
-            analysis.error = tracked.error;
+            analysis.failure = tracked.error;
             return analysis;
         }
         analysis.beats.reserve(tracked.beatFrames.size());
@@ -56,7 +56,7 @@ public:
         domain::GridAnalysis analysis;
         const QmBeats tracked = trackQueenMaryBeats(source);
         if (!tracked.error.empty()) {
-            analysis.error = tracked.error;
+            analysis.failure = tracked.error;
             return analysis;
         }
         // An empty grid where Mixxx makes none: the track has no tempo

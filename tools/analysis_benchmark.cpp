@@ -627,7 +627,7 @@ public:
         domain::GridAnalysis analysis;
         const std::vector<float> samples = domain::readAllSamples(source);
         if (!source.error().empty() || samples.empty()) {
-            analysis.error = source.error().empty() ? "no samples" : source.error();
+            analysis.failure = source.error().empty() ? "no samples" : source.error();
             return analysis;
         }
         analysis.beats = m_truth;
@@ -916,8 +916,8 @@ int synthMode(int argc, char **argv)
                 const domain::KeyAnalysis key = domain::keyFromSamples(track.samples, track.sampleRate);
                 const std::string preset = spec.keyName.substr(0, spec.keyName.find(' ')) + (spec.minor ? "m" : "");
                 const std::string found = key.key ? domain::keyName(*key.key) : std::string("none");
-                if (!key.error.empty()) {
-                    std::printf("%-24s %-24s failed: %s\n", name.c_str(), analyserName.c_str(), key.error.c_str());
+                if (!key.isValid()) {
+                    std::printf("%-24s %-24s failed: %s\n", name.c_str(), analyserName.c_str(), musicanalyze::errorString(key.error));
                     ++failures;
                 } else {
                     std::printf("%-24s %-24s key %s, the preset's %s: %s\n", name.c_str(), analyserName.c_str(),
@@ -944,8 +944,8 @@ int synthMode(int argc, char **argv)
         for (const auto &analyser : analysers) {
             domain::InMemoryPcmSource source(track.samples, track.sampleRate);
             const domain::GridAnalysis analysis = analyser->analyse(source);
-            if (!analysis.error.empty()) {
-                std::printf("%-24s %-24s failed: %s\n", name.c_str(), analyser->name().c_str(), analysis.error.c_str());
+            if (!analysis.failure.empty()) {
+                std::printf("%-24s %-24s failed: %s\n", name.c_str(), analyser->name().c_str(), analysis.failure.c_str());
                 ++failures;
                 continue;
             }
@@ -1238,7 +1238,7 @@ std::vector<AudioResult> analyseJob(const AudioJob &job, const std::vector<std::
         if (name == "seabass-key") {
             const domain::KeyAnalysis key = domain::keyFromSamples(samples, rate);
             result.analyseMs = msSince(analyseStart);
-            result.error = key.error;
+            result.error = musicanalyze::errorString(key.error);
             result.keyFound = key.key ? domain::keyName(*key.key) : std::string();
             result.keyMargin = key.key ? key.margin : -1.0;
         } else if (result.key) {
@@ -1249,8 +1249,8 @@ std::vector<AudioResult> analyseJob(const AudioJob &job, const std::vector<std::
         } else {
             const domain::GridAnalysis grid = makeGridAnalyser(name)->analyse(source);
             result.analyseMs = msSince(analyseStart);
-            result.error = grid.error;
-            if (grid.error.empty()) {
+            result.error = grid.failure;
+            if (grid.failure.empty()) {
                 result.comparison = domain::compareBeatGrids(grid.beats, job.reference);
                 result.confidence = grid.confidence;
                 writeBeats(beatsDir, job.rekordboxId, name, grid.beats);

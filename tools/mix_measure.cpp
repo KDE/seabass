@@ -146,7 +146,7 @@ int main(int argc, char **argv)
     }
     std::printf("{\"error\":\"%s\",\"lag\":%s,\"spread\":%s,\"without_body\":%.4f,\"steady\":%s,\"offset\":%.3f,"
                 "\"beat\":%.4f,\"low_end\":%s,\"onset\":%s,\"bar\":%s,\"on_beat\":%s%s,\"seconds\":%.3f,\"groove\":%s}\n",
-                m->error.c_str(), number(m->kickLagMs).c_str(), number(m->kickSpreadMs).c_str(), m->kickWithoutBodyShare,
+                musicanalyze::errorString(m->error), number(m->kickLagMs).c_str(), number(m->kickSpreadMs).c_str(), m->kickWithoutBodyShare,
                 m->kickSteady ? "true" : "false", m->gridOffsetMs, m->beatMs, number(m->kickLowEndMs).c_str(),
                 number(m->kickOnsetMs).c_str(), m->barKnown ? "true" : "false", share(m->gridOnBeatRatio).c_str(), fit.c_str(), seconds, groove.c_str());
     return 0;

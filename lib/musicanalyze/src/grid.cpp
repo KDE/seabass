@@ -3034,12 +3034,14 @@ GridAnalysis BeatGridAnalyzer::finish()
 {
     if (!m_state || !m_state->hasRate || !m_state->any || !m_state->listener) {
         GridAnalysis failed;
-        if (m_state && !m_state->hasRate) {
-            failed.error = "no sample rate";
-        } else if (!m_state || !m_state->any) {
-            failed.error = "no samples";
+        if (!m_state) {
+            failed.error = AnalysisError::AlreadyFinished;
+        } else if (!m_state->hasRate) {
+            failed.error = AnalysisError::NoSampleRate;
+        } else if (!m_state->any) {
+            failed.error = AnalysisError::NoSamples;
         } else {
-            failed.error = "the sample rate is too low for a beat grid";
+            failed.error = AnalysisError::SampleRateTooLow;
         }
         m_state.reset();
         return failed;

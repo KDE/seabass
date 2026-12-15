@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <utility>
 
 namespace musicanalyze
@@ -162,18 +163,22 @@ std::size_t waveformEntryCount(std::uint64_t sampleCount, int sampleRateHz)
     return static_cast<std::size_t>((sampleCount * WaveformEntriesPerSecond + rate - 1) / rate);
 }
 
-class WaveformMeter::State : public Meter
+class WaveformMeter::State
 {
 public:
-    using Meter::Meter;
+    explicit State(int sampleRateHz) : rate(sampleRateHz)
+    {
+        if (sampleRateHz >= WaveformLowestSampleRateHz) {
+            meter.emplace(sampleRateHz);
+        }
+    }
+    // Empty where the sample rate is too low, or none.
+    std::optional<Meter> meter;
+    int rate;
+    bool any = false;
 };
 
-WaveformMeter::WaveformMeter(int sampleRateHz)
-{
-    if (sampleRateHz >= WaveformLowestSampleRateHz) {
-        m_state = std::make_unique<State>(sampleRateHz);
-    }
-}
+WaveformMeter::WaveformMeter(int sampleRateHz) : m_state(std::make_unique<State>(sampleRateHz)) {}
 
 WaveformMeter::~WaveformMeter() = default;
 WaveformMeter::WaveformMeter(WaveformMeter &&) noexcept = default;
@@ -181,17 +186,28 @@ WaveformMeter &WaveformMeter::operator=(WaveformMeter &&) noexcept = default;
 
 void WaveformMeter::feed(std::span<const float> samples)
 {
-    if (m_state) {
-        m_state->feed(samples);
+    if (m_state && !samples.empty()) {
+        m_state->any = true;
+        if (m_state->meter) {
+            m_state->meter->feed(samples);
+        }
     }
 }
 
 AudioWaveform WaveformMeter::finish()
 {
+    AudioWaveform waveform;
     if (!m_state) {
-        return {};
+        waveform.error = AnalysisError::AlreadyFinished;
+    } else if (m_state->rate <= 0) {
+        waveform.error = AnalysisError::NoSampleRate;
+    } else if (!m_state->any) {
+        waveform.error = AnalysisError::NoSamples;
+    } else if (!m_state->meter) {
+        waveform.error = AnalysisError::SampleRateTooLow;
+    } else {
+        waveform = m_state->meter->finish();
     }
-    AudioWaveform waveform = m_state->finish();
     m_state.reset();
     return waveform;
 }

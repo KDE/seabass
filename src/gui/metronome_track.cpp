@@ -22,6 +22,26 @@
 namespace seabass::gui
 {
 
+namespace
+{
+
+// Why the analysis gave no grid, in the words this page has always shown.
+QString noGridText(musicanalyze::AnalysisError error)
+{
+    switch (error) {
+    case musicanalyze::AnalysisError::NoSampleRate:
+        return QStringLiteral("no sample rate");
+    case musicanalyze::AnalysisError::NoSamples:
+        return QStringLiteral("no samples");
+    case musicanalyze::AnalysisError::SampleRateTooLow:
+        return QStringLiteral("the sample rate is too low for a beat grid");
+    default:
+        return QString::fromUtf8(musicanalyze::errorString(error));
+    }
+}
+
+}  // namespace
+
 MetronomeTrack::MetronomeTrack(QObject *parent)
     : QObject(parent)
 {
@@ -150,8 +170,8 @@ MetronomeTrack::Result MetronomeTrack::analyseFile(const QString &path, const mu
     analyzerNs += inAnalyzer.nsecsElapsed();
     result.analysisMs = static_cast<double>(analyzerNs) / 1e6;
     result.wholeMs = static_cast<double>(whole.nsecsElapsed()) / 1e6;
-    if (!found.grid.error.empty()) {
-        result.error = QString::fromStdString(found.grid.error);
+    if (!found.grid.isValid()) {
+        result.error = noGridText(found.grid.error);
         return result;
     }
     result.beatsMs.reserve(found.grid.beats.size());

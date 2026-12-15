@@ -12,7 +12,7 @@
 /// The major version.
 #define MUSICANALYZE_VERSION_MAJOR 0
 /// The minor version.
-#define MUSICANALYZE_VERSION_MINOR 7
+#define MUSICANALYZE_VERSION_MINOR 8
 /// The patch version.
 #define MUSICANALYZE_VERSION_PATCH 0
 
@@ -77,7 +77,7 @@ struct Revisions
 };
 
 /// \brief The version of the library that is linked.
-/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.7.0"),
+/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.8.0"),
 /// where the lines above are those of the headers a caller was built with.
 /// \since 0.1
 const char *version();

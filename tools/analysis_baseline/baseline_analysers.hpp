@@ -59,7 +59,7 @@ struct KeyAnalysis
     // As CamelotKey::parse reads it: "Am", "Db", "F#m". Empty when the
     // analyser found none.
     std::string key;
-    // Empty when the analyser ran; see GridAnalysis::error.
+    // Empty when the analyser ran; see GridAnalysis::failure.
     std::string error;
 };
 

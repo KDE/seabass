@@ -89,24 +89,24 @@ int main()
         check(!cache.lookup(audio).has_value(), "an empty cache knows nothing");
         cache.store(audio, sample());
         musicanalyze::MixMeasures refused;
-        refused.error = "too short";
+        refused.error = musicanalyze::AnalysisError::TooShort;
         cache.store(other, refused);
         const std::string offBeat = writeFile(root / "Contents" / "c" / "off.mp3", "a third file");
         musicanalyze::MixMeasures notFitting;
-        notFitting.error = "grid does not fit";
+        notFitting.error = musicanalyze::AnalysisError::GridDoesNotFit;
         notFitting.gridOnBeatRatio = 0.0000123456;
         cache.store(offBeat, notFitting);
         // A ratio a hair under the cut, refused: it reads back under it,
         // not rounded up onto it.
         const std::string nearTheCut = writeFile(root / "Contents" / "c" / "near.mp3", "a fourth file");
         musicanalyze::MixMeasures justUnder;
-        justUnder.error = "grid does not fit";
+        justUnder.error = musicanalyze::AnalysisError::GridDoesNotFit;
         justUnder.gridOnBeatRatio = musicanalyze::MixOnBeatRatioBelow - 3.0e-7;
         cache.store(nearTheCut, justUnder);
         // Another refusal keeps its error alone, a ratio beside it or not.
         const std::string tooShort = writeFile(root / "Contents" / "c" / "short.mp3", "a fifth file");
         musicanalyze::MixMeasures shortWithRatio;
-        shortWithRatio.error = "too short";
+        shortWithRatio.error = musicanalyze::AnalysisError::TooShort;
         shortWithRatio.gridOnBeatRatio = 1.5;
         cache.store(tooShort, shortWithRatio);
         cache.store(elsewhere, sample());
@@ -129,13 +129,13 @@ int main()
             check(got->gridOnBeatRatio && *got->gridOnBeatRatio == 2.5, "the on-beat ratio");
             check(closeTo(got->groove[2][2], 0.12346, 1e-7), "the groove, to 5 decimals");
             check(got->groove[0][95] == 0.0f, "a value under the fifth decimal is 0");
-            check(got->revision == musicanalyze::MixRevision && got->error.empty(), "revision, no error");
+            check(got->revision == musicanalyze::MixRevision && got->isValid(), "revision, no error");
         }
         const auto refusedBack = reloaded.lookup(other);
-        check(refusedBack && refusedBack->error == "too short" && !refusedBack->kickLagMs && !refusedBack->gridOnBeatRatio,
+        check(refusedBack && refusedBack->error == musicanalyze::AnalysisError::TooShort && !refusedBack->kickLagMs && !refusedBack->gridOnBeatRatio,
               "the error alone");
         const auto notFittingBack = reloaded.lookup(offBeat);
-        check(notFittingBack && notFittingBack->error == "grid does not fit" && notFittingBack->gridOnBeatRatio
+        check(notFittingBack && notFittingBack->error == musicanalyze::AnalysisError::GridDoesNotFit && notFittingBack->gridOnBeatRatio
                   && closeTo(*notFittingBack->gridOnBeatRatio, 0.0000123456, 1e-12),
               "a grid that does not fit keeps its on-beat ratio");
         const auto justUnderBack = reloaded.lookup(nearTheCut);
@@ -144,7 +144,7 @@ int main()
                   && musicanalyze::gridOffTheBeat(*justUnderBack),
               "a ratio a hair under the cut reads back exactly, still under it");
         const auto tooShortBack = reloaded.lookup(tooShort);
-        check(tooShortBack && tooShortBack->error == "too short" && !tooShortBack->gridOnBeatRatio,
+        check(tooShortBack && tooShortBack->error == musicanalyze::AnalysisError::TooShort && !tooShortBack->gridOnBeatRatio,
               "another refusal keeps its error alone");
     }
 

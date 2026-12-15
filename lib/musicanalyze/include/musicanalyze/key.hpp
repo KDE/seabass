@@ -13,6 +13,8 @@
 #include <span>
 #include <string>
 
+#include "musicanalyze/error.hpp"
+
 namespace musicanalyze
 {
 
@@ -51,9 +53,17 @@ struct KeyAnalysis
     /// How far the best key's score is above the second best's: larger is
     /// surer. Not a probability; for telling a clear case from a close one.
     double margin = 0.0;
-    /// Why there is no key, where that is not the music's doing: no
-    /// samples, no sample rate, or one under KeyLowestSampleRateHz.
-    std::string error;
+    /// Why there is no key, where that is not the music's doing:
+    /// NoSamples, NoSampleRate, SampleRateTooLow (under
+    /// KeyLowestSampleRateHz), or AlreadyFinished from a spent
+    /// KeyAnalyzer.
+    AnalysisError error = AnalysisError::None;
+
+    /// \brief Whether the key was looked for.
+    /// \return True where `error` is AnalysisError::None; `key` may still
+    /// be empty.
+    /// \since 0.8
+    bool isValid() const { return error == AnalysisError::None; }
 };
 
 /// \brief The musical key of a track.
@@ -113,7 +123,9 @@ KeyAnalysis keyFromSamples(std::span<const float> samples, int sampleRateHz);
 /// one keyFromSamples() reads from the pieces joined (which is this, fed
 /// once), and what is held meanwhile is bounded, whatever the length:
 /// some 1.3 MB, 1.4 MB at 8 kHz (a second and a half of audio, the drum
-/// separation's last 18 short frames, and the sums).
+/// separation's last 18 short frames, and the sums). A second finish(),
+/// or one of an analyzer moved from, gives AnalysisError::AlreadyFinished;
+/// a feed() after finish() is ignored.
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are
@@ -141,7 +153,8 @@ public:
     void feed(std::span<const float> samples);
     /// \brief The key of everything fed; the analyzer is spent after it.
     /// \return The key analysis; `error` says so where no sample rate was
-    /// given, or it was too low, or nothing was fed.
+    /// given, or it was too low, or nothing was fed, or the analyzer was
+    /// spent already (AnalysisError::AlreadyFinished).
     /// \since 0.2
     KeyAnalysis finish();
 

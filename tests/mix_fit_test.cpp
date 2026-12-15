@@ -85,7 +85,7 @@ void kicksAlikeKeepsOnlyThoseWithinTheTolerance()
     const MixMeasures tooLate = kick(40.0 + KickAlikeToleranceMs + 0.1);
     const MixMeasures unsteady = kick(40.0, false);
     MixMeasures refused;
-    refused.error = "too short";
+    refused.error = musicanalyze::AnalysisError::TooShort;
     MixMeasures steadyNoLag = kick(40.0);
     steadyNoLag.kickLagMs.reset();
     const std::vector<const MixMeasures *> candidates{&tooLate, &later, nullptr, &unsteady, &earlier, &refused, &steadyNoLag};

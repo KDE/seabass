@@ -39,8 +39,8 @@ struct Analysis
     /// close call.
     KeyAnalysis key;
     /// 150 entries a second. Empty where the sample rate is too low to
-    /// measure one (WaveformLowestSampleRateHz); the grid does not depend
-    /// on it.
+    /// measure one (WaveformLowestSampleRateHz), and its `error` says so;
+    /// the grid does not depend on it.
     AudioWaveform waveform;
     /// What made each part (version.hpp): to be kept beside the result
     /// by whoever stores it.
@@ -49,7 +49,7 @@ struct Analysis
 
 /// \brief The one call for a whole track's audio.
 /// \param samples Mono audio, full scale 1.0; read once and not kept. No
-/// samples is an error in the grid part and in the key part.
+/// samples is an error in the grid, the key and the waveform part.
 /// \param sampleRateHz The rate of `samples`, in Hz.
 /// \param range Which tempo is the beat where half or double would do as
 /// well: the default suits most music; drum and bass at its faster tempo

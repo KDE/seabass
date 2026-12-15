@@ -77,6 +77,7 @@
 #include <string>
 
 #include "musicanalyze/beat.hpp"
+#include "musicanalyze/error.hpp"
 
 namespace musicanalyze
 {
@@ -113,7 +114,7 @@ inline constexpr int MixLowestRateHz = 22050;
 inline constexpr int MixHighestRateHz = 192000;
 /// The shortest audio measured, in seconds.
 inline constexpr double MixShortestSeconds = 30.0;
-/// The longest audio kept, in seconds; past it finish() says "too long".
+/// The longest audio kept, in seconds; past it finish() says AnalysisError::TooLong.
 inline constexpr double MixLongestSeconds = 30.0 * 60.0;
 /// The fewest beats a grid must have to be measured.
 inline constexpr std::size_t MixFewestBeats = 64;
@@ -135,7 +136,7 @@ inline constexpr int GrooveSteps = 96;
 /// step the band's rises there as a share of the band's own.
 using GroovePicture = std::array<std::array<float, GrooveSteps>, GrooveBands>;
 
-/// What the rules that refuse a grid as "grid does not fit" measured: kept
+/// What the rules that refuse a grid as GridDoesNotFit measured: kept
 /// on a measured result and on one refused so, so that refusals can be
 /// counted at another threshold. None where a rule was not reached (audio
 /// refused before it, or nothing to divide by).
@@ -228,31 +229,36 @@ struct MixMeasures
     /// Whether the grid said which beat is the downbeat.
     bool barKnown = false;
 
-    /// Empty where measured. Otherwise why not, and nothing else is set:
-    /// "too short" (under MixShortestSeconds or MixFewestBeats), "too long"
-    /// (over MixLongestSeconds), "unsupported sample rate", "grid not
-    /// usable" (a time that is no number, out of reach, or before the one
-    /// before it), "no beat found" (no attack stands out on the grid; a
-    /// held chord with a slow swell is still measured),
-    /// "grid does not fit" (the attacks far from it, or it half a beat out
-    /// by its on-beat ratio or the low end), "finished" (finish() asked
-    /// twice, or of a meter moved from).
-    std::string error;
+    /// AnalysisError::None where measured. Otherwise why not, and nothing
+    /// else is set: TooShort (under MixShortestSeconds or MixFewestBeats),
+    /// TooLong (over MixLongestSeconds), SampleRateUnsupported,
+    /// GridNotUsable (a time that is no number, out of reach, or before
+    /// the one before it), NoBeatFound (no attack stands out on the grid;
+    /// a held chord with a slow swell is still measured), GridDoesNotFit
+    /// (the attacks far from it, or it half a beat out by its on-beat
+    /// ratio or the low end), AlreadyFinished (finish() asked twice, or of
+    /// a meter moved from).
+    AnalysisError error = AnalysisError::None;
     /// Whether the grid is on the beat or half a beat out, from the
     /// picture: the geometric mean of MixGridFit::bandOnTheBeat over the
     /// bands 70-150, 150-400 and 400-1500 Hz (those of them there, two at
     /// least; none where fewer). Over 1, on the beat; under
     /// MixOnBeatRatioBelow, half a beat out (gridOffTheBeat()). Kept where
-    /// measured, and where refused as "grid does not fit".
+    /// measured, and where refused as GridDoesNotFit.
     std::optional<double> gridOnBeatRatio;
-    /// Set where measured, and where refused as "grid does not fit".
+    /// Set where measured, and where refused as GridDoesNotFit.
     MixGridFit gridFit;
     /// The MixRevision the measures were made under.
     int revision = MixRevision;
+
+    /// \brief Whether the track was measured.
+    /// \return True where `error` is AnalysisError::None.
+    /// \since 0.8
+    bool isValid() const { return error == AnalysisError::None; }
 };
 
 /// A grid whose on-beat ratio is under this is half a beat out, and is
-/// refused as "grid does not fit"; the ratio is kept either way, so a
+/// refused as GridDoesNotFit; the ratio is kept either way, so a
 /// caller may judge it otherwise.
 /// \details
 /// Measured on pictures of revision 4 on
@@ -295,14 +301,14 @@ bool gridOffTheBeat(const MixMeasures &m);
 /// \param sampleRateHz The rate to ask about, in Hz.
 /// \return True where MixLowestRateHz to MixHighestRateHz and near a
 /// multiple of 50 Hz; a caller can ask before it decodes a whole file for
-/// "unsupported sample rate".
+/// AnalysisError::SampleRateUnsupported.
 /// \since 0.5
 bool mixSampleRateTaken(int sampleRateHz);
 
 /// \brief Measures a track handed over whole.
 /// \param samples Mono audio, full scale 1.0; read once and not kept.
 /// \param sampleRateHz The rate of `samples`, in Hz; a rate not taken is
-/// the error "unsupported sample rate".
+/// the error AnalysisError::SampleRateUnsupported.
 /// \param beats The track's grid, every beat's time in ms from the first
 /// sample, in order; beatInBar 1 to 4 on every beat lets the picture start
 /// on the downbeat.
@@ -316,7 +322,7 @@ MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::sp
 /// the one measureMix() makes of the pieces joined, to the last digit.
 /// Past `longestSeconds` (a caller may ask for less than
 /// MixLongestSeconds; anything else, a number or not, is
-/// MixLongestSeconds) nothing more is kept and finish() says "too long".
+/// MixLongestSeconds) nothing more is kept and finish() says TooLong.
 /// A rate not taken keeps nothing and finish() says so.
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may

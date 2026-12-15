@@ -12,8 +12,11 @@
 #include <fstream>
 #include <limits>
 #include <locale>
+#include <optional>
 #include <sstream>
+#include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "application/path_key.hpp"
@@ -71,8 +74,49 @@ constexpr double MostLagMs = 100.0;
 constexpr double MostOffsetMs = 100.0;
 constexpr double MostLowEndMs = 200.0;
 constexpr double MostBeatMs = 5000.0;
-// The refusal that keeps the grid's on-beat ratio beside its error.
-constexpr const char *NotFitting = "grid does not fit";
+// How each refusal is spelled in the file: the words the measures gave
+// before they had an AnalysisError, so a line written then reads back as
+// the same refusal. Not musicanalyze::errorString(), which is for a log
+// and may be reworded; these are the file's own and stay as they are.
+constexpr std::pair<musicanalyze::AnalysisError, const char *> StoredErrors[] = {
+    {musicanalyze::AnalysisError::TooShort, "too short"},
+    {musicanalyze::AnalysisError::TooLong, "too long"},
+    {musicanalyze::AnalysisError::SampleRateUnsupported, "unsupported sample rate"},
+    {musicanalyze::AnalysisError::GridNotUsable, "grid not usable"},
+    {musicanalyze::AnalysisError::NoBeatFound, "no beat found"},
+    {musicanalyze::AnalysisError::GridDoesNotFit, "grid does not fit"},
+    {musicanalyze::AnalysisError::AlreadyFinished, "finished"},
+    {musicanalyze::AnalysisError::NoSampleRate, "no sample rate"},
+    {musicanalyze::AnalysisError::SampleRateTooLow, "sample rate too low"},
+    {musicanalyze::AnalysisError::NoSamples, "no samples"},
+};
+
+// The file's word for an error: empty for none.
+std::string storedError(musicanalyze::AnalysisError error)
+{
+    for (const auto &[known, spelled] : StoredErrors) {
+        if (known == error) {
+            return spelled;
+        }
+    }
+    return {};
+}
+
+// The error a stored word stands for: None for an empty one, nothing for a
+// word the cache does not know (a line from a later Seabass, or edited by
+// hand), which is then not trusted rather than read as measured.
+std::optional<musicanalyze::AnalysisError> errorStored(const std::string &spelled)
+{
+    if (spelled.empty()) {
+        return musicanalyze::AnalysisError::None;
+    }
+    for (const auto &[known, word] : StoredErrors) {
+        if (spelled == word) {
+            return known;
+        }
+    }
+    return std::nullopt;
+}
 
 // Not std::stod: that follows the global C locale, which Qt sets from
 // the environment, and a comma locale would stop at the '.'.
@@ -145,19 +189,23 @@ std::optional<musicanalyze::MixMeasures> measuresFrom(const std::map<std::string
         return std::nullopt;
     }
     m.revision = static_cast<int>(*parsedRevision);
-    m.error = text("error").value_or("");
+    const auto error = errorStored(text("error").value_or(""));
+    if (!error) {
+        return std::nullopt;
+    }
+    m.error = *error;
     // The grid's on-beat ratio, kept on a grid refused as not fitting too
     // (and on no other refusal): a ratio of rises, above 0 and of any size
     // (audio with nothing near the half beats reads as high as a float
     // holds).
-    if ((m.error.empty() || m.error == NotFitting) && text("onbeat") && !text("onbeat")->empty()) {
+    if ((m.isValid() || m.error == musicanalyze::AnalysisError::GridDoesNotFit) && text("onbeat") && !text("onbeat")->empty()) {
         const auto ratio = parseDouble(*text("onbeat"));
         if (!ratio || !(*ratio > 0.0)) {
             return std::nullopt;
         }
         m.gridOnBeatRatio = ratio;
     }
-    if (!m.error.empty()) {
+    if (!m.isValid()) {
         return m;
     }
     // Each value within what a measure can give, with room: one outside
@@ -381,18 +429,18 @@ std::string MixCache::lineFor(const std::string &relativePath, long long sizeByt
                                               {"size", std::to_string(sizeBytes)},
                                               {"mtime", std::to_string(mtimeSeconds)},
                                               {"revision", std::to_string(measures.revision)},
-                                              {"error", measures.error}};
+                                              {"error", storedError(measures.error)}};
     // The on-beat ratio where measured or refused as not fitting, to every
     // digit a double holds, so it reads back the same: one a hair under
     // MixOnBeatRatioBelow is not read back on it.
-    if (measures.gridOnBeatRatio && (measures.error.empty() || measures.error == NotFitting)) {
+    if (measures.gridOnBeatRatio && (measures.isValid() || measures.error == musicanalyze::AnalysisError::GridDoesNotFit)) {
         std::ostringstream oss;
         oss.imbue(std::locale::classic());
         oss.precision(std::numeric_limits<double>::max_digits10);
         oss << *measures.gridOnBeatRatio;
         fields["onbeat"] = oss.str();
     }
-    if (measures.error.empty()) {
+    if (measures.isValid()) {
         fields["lag"] = measures.kickLagMs ? toText(*measures.kickLagMs, 3) : std::string();
         fields["spread"] = measures.kickSpreadMs ? toText(*measures.kickSpreadMs, 3) : std::string();
         fields["nobody"] = toText(measures.kickWithoutBodyShare, 4);

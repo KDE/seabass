@@ -809,12 +809,14 @@ void KeyAnalyzer::feed(std::span<const float> samples)
 KeyAnalysis KeyAnalyzer::finish()
 {
     KeyAnalysis analysis;
-    if (m_state && !m_state->hasRate) {
-        analysis.error = "no sample rate";
-    } else if (!m_state || !m_state->any) {
-        analysis.error = "no samples";
+    if (!m_state) {
+        analysis.error = AnalysisError::AlreadyFinished;
+    } else if (!m_state->hasRate) {
+        analysis.error = AnalysisError::NoSampleRate;
+    } else if (!m_state->any) {
+        analysis.error = AnalysisError::NoSamples;
     } else if (!m_state->reader) {
-        analysis.error = "the sample rate is too low to read a key";
+        analysis.error = AnalysisError::SampleRateTooLow;
     } else {
         analysis = keyOf(pictureOf(m_state->reader->finish()));
     }

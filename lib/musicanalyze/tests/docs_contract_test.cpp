@@ -188,6 +188,10 @@ int main()
         {"analysis.hpp", "Analysis analyze(", {"samples", "sampleRateHz", "range"}},
         {"analysis.hpp", "Analysis finish()", {}},
         {"error.hpp", "const char *errorString(", {"error"}},
+        {"grid.hpp", "bool isValid() const", {}},
+        {"key.hpp", "bool isValid() const", {}},
+        {"waveform.hpp", "bool isValid() const", {}},
+        {"mix.hpp", "bool isValid() const", {}},
         {"version.hpp", "const char *version()", {}},
         {"version.hpp", "Revisions revisions()", {}},
     };

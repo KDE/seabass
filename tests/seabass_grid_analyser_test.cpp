@@ -57,7 +57,7 @@ void constantPreset(const std::string &name, double trueBpm)
 {
     const synth::SynthTrack track = synth::renderSynthTrack(*synth::synthPreset(name));
     const GridAnalysis analysis = analysed(track);
-    check(analysis.error.empty(), name + ": no error");
+    check(analysis.failure.empty(), name + ": no error");
     const BeatGridComparison c = compareBeatGrids(analysis.beats, track.beats);
     check(c.tempo == TempoRelation::Same, name + ": the same tempo as the truth");
     check(c.candidateShape.kind == GridShapeKind::Constant, name + ": one constant grid");
@@ -82,7 +82,7 @@ void movingPreset(const std::string &name, double within8, double within20)
 {
     const synth::SynthTrack track = synth::renderSynthTrack(*synth::synthPreset(name));
     const GridAnalysis analysis = analysed(track);
-    check(analysis.error.empty(), name + ": no error");
+    check(analysis.failure.empty(), name + ": no error");
     // Against the truth, the followed grid put back by what it is set
     // early by: that is calibration against rekordbox and not a distance
     // from the beat.
@@ -109,7 +109,7 @@ void noBeat()
     InMemoryPcmSource quiet(silence, rate);
     SeabassGridAnalyser analyser;
     const GridAnalysis fromSilence = analyser.analyse(quiet);
-    check(fromSilence.error.empty(), "silence: not an error");
+    check(fromSilence.failure.empty(), "silence: not an error");
     check(fromSilence.beats.empty(), "silence: no beats");
 
     std::vector<float> tone(static_cast<std::size_t>(rate) * 20);
@@ -118,7 +118,7 @@ void noBeat()
     }
     InMemoryPcmSource steady(tone, rate);
     const GridAnalysis fromTone = analyser.analyse(steady);
-    check(fromTone.error.empty(), "a steady tone: not an error");
+    check(fromTone.failure.empty(), "a steady tone: not an error");
     check(fromTone.beats.empty(), "a steady tone: no beats");
 
     // Two seconds of audio are too few beats to say anything.
@@ -128,7 +128,7 @@ void noBeat()
 
     // A source that fails is an error, not a track without beats.
     InMemoryPcmSource broken({}, 0);
-    check(!analyser.analyse(broken).error.empty(), "a source without a rate: an error");
+    check(!analyser.analyse(broken).failure.empty(), "a source without a rate: an error");
 }
 
 // Audio with nothing regular in it: whatever the analyser makes of it, it
@@ -144,7 +144,7 @@ void nothingRegular()
         return static_cast<double>(state) / 4294967296.0;
     };
     const auto sane = [rate](const GridAnalysis &analysis, std::size_t samples, const std::string &what) {
-        check(analysis.error.empty(), what + ": not an error");
+        check(analysis.failure.empty(), what + ": not an error");
         const double lengthMs = 1000.0 * static_cast<double>(samples) / rate;
         bool ordered = true;
         for (std::size_t i = 0; i < analysis.beats.size(); ++i) {
@@ -782,7 +782,7 @@ void aSampleThatIsNoNumber()
     track.samples[track.samples.size() / 3] = std::numeric_limits<float>::quiet_NaN();
     track.samples[track.samples.size() / 2] = std::numeric_limits<float>::infinity();
     const GridAnalysis analysis = analysed(track);
-    check(analysis.error.empty(), "a sample that is no number: not an error");
+    check(analysis.failure.empty(), "a sample that is no number: not an error");
     const BeatGridComparison c = compareBeatGrids(analysis.beats, track.beats);
     check(c.tempo == TempoRelation::Same, "a sample that is no number: the grid all the same");
     within(c.offset.medianMs, -6.0, 0.0, "a sample that is no number: on the beat");
@@ -798,7 +798,7 @@ void theOneCall()
     const synth::SynthTrack house = synth::renderSynthTrack(*synth::synthPreset("house-124"));
     const AudioAnalysis one = analyseAudio(house.samples, house.sampleRate);
     const GridAnalysis fromSource = analysed(house);
-    check(one.grid.error.empty(), "the one call: no error");
+    check(one.grid.isValid(), "the one call: no error");
     check(one.grid.beats.size() == fromSource.beats.size() && !one.grid.beats.empty(),
           "the one call: as many beats as the analyser gives a source");
     bool same = one.grid.beats.size() == fromSource.beats.size();
@@ -827,7 +827,7 @@ void theOneCall()
     check(sameRead, "the one call on a source: what the samples give, to the last digit");
     InMemoryPcmSource noRate(house.samples, 0);
     const AudioAnalysis unread = analyseAudio(noRate, TempoRange{}, &sourceError);
-    check(!sourceError.empty() && !unread.grid.error.empty() && unread.grid.beats.empty(), "the one call on a source that failed: its error, and no grid");
+    check(!sourceError.empty() && !unread.grid.isValid() && unread.grid.beats.empty(), "the one call on a source that failed: its error, and no grid");
 
     const synth::SynthTrack drummer = synth::renderSynthTrack(*synth::synthPreset("live-drummer-96"));
     const AudioAnalysis followed = analyseAudio(drummer.samples, drummer.sampleRate);
@@ -845,7 +845,7 @@ void theOneCall()
     within(analyseAudio(fast, rate, TempoRange{40.0, 80.0}).bpm, 40.0, 80.0, "the one call: the same kick in 40 to 80");
 
     const AudioAnalysis nothing = analyseAudio({}, rate);
-    check(!nothing.grid.error.empty() && nothing.grid.beats.empty() && nothing.bpm == 0.0 && nothing.waveform.entries.empty(),
+    check(!nothing.grid.isValid() && nothing.grid.beats.empty() && nothing.bpm == 0.0 && nothing.waveform.entries.empty(),
           "the one call: no samples is an error, no grid, no tempo and no waveform");
 }
 

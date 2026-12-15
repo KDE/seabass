@@ -757,7 +757,7 @@ void theOneCallIsItsParts()
     const Audio audio = house(44100, 126.0, 30.0, 0.25);
     const Analysis all = analyze(audio.samples, audio.rate);
     const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
-    check(all.grid.error.empty() && all.grid.beats.size() > 50, "the one call finds the beats of a kick on every beat");
+    check(all.grid.isValid() && all.grid.beats.size() > 50, "the one call finds the beats of a kick on every beat");
     bool sameBeats = all.grid.beats.size() == grid.beats.size();
     for (std::size_t i = 0; sameBeats && i < grid.beats.size(); ++i) {
         sameBeats = all.grid.beats[i].timeMs == grid.beats[i].timeMs && all.grid.beats[i].beatInBar == grid.beats[i].beatInBar;
@@ -780,32 +780,110 @@ void theOneCallIsItsParts()
 void whatCannotBeAnalyzedSaysSo()
 {
     const std::vector<float> some(44100, 0.1f);
-    const auto blamesTheRate = [](const std::string &error) { return error.find("sample rate") != std::string::npos; };
-    check(gridFromSamples({}, 44100).error == "no samples", "no samples: the grid says so, and does not blame the sample rate");
-    check(blamesTheRate(gridFromSamples(some, 0).error), "no sample rate: the grid says so");
-    check(blamesTheRate(gridFromSamples(some, -44100).error), "a sample rate under 0: the grid says so");
-    check(blamesTheRate(gridFromSamples({}, 0).error), "no sample rate and no samples: the grid names the rate");
-    check(blamesTheRate(gridFromSamples(some, 4000).error), "4 kHz: the grid says so");
-    check(blamesTheRate(gridFromSamples(some, GridLowestSampleRateHz - 1).error), "one under the lowest rate: the grid says so");
-    check(gridFromSamples(std::vector<float>(8000 * 20, 0.0f), GridLowestSampleRateHz).error.empty(), "8 kHz: a grid is looked for");
-    check(keyFromSamples({}, 44100).error == "no samples", "no samples: the key says so, and does not blame the sample rate");
-    check(blamesTheRate(keyFromSamples(some, 0).error), "no sample rate: the key says so");
-    check(blamesTheRate(keyFromSamples(some, 4000).error), "4 kHz: the key says so");
-    check(blamesTheRate(keyFromSamples(some, KeyLowestSampleRateHz - 1).error), "one under the lowest rate: the key says so");
-    check(keyFromSamples(some, KeyLowestSampleRateHz).error.empty(), "8 kHz: a key is looked for");
-    check(waveformFromSamples(some, 4000).entries.empty(), "4 kHz: no waveform");
-    check(waveformFromSamples(some, WaveformLowestSampleRateHz - 1).entries.empty() && !waveformFromSamples(some, WaveformLowestSampleRateHz).entries.empty(),
+    check(gridFromSamples({}, 44100).error == AnalysisError::NoSamples, "no samples: the grid says so, and does not blame the sample rate");
+    check(gridFromSamples(some, 0).error == AnalysisError::NoSampleRate, "no sample rate: the grid says so");
+    check(gridFromSamples(some, -44100).error == AnalysisError::NoSampleRate, "a sample rate under 0: the grid says so");
+    check(gridFromSamples({}, 0).error == AnalysisError::NoSampleRate, "no sample rate and no samples: the grid names the rate");
+    check(gridFromSamples(some, 4000).error == AnalysisError::SampleRateTooLow, "4 kHz: the grid says so");
+    check(gridFromSamples(some, GridLowestSampleRateHz - 1).error == AnalysisError::SampleRateTooLow,
+          "one under the lowest rate: the grid says so");
+    check(gridFromSamples(std::vector<float>(8000 * 20, 0.0f), GridLowestSampleRateHz).isValid(), "8 kHz: a grid is looked for");
+    check(keyFromSamples({}, 44100).error == AnalysisError::NoSamples, "no samples: the key says so, and does not blame the sample rate");
+    check(keyFromSamples(some, 0).error == AnalysisError::NoSampleRate, "no sample rate: the key says so");
+    check(keyFromSamples({}, 0).error == AnalysisError::NoSampleRate, "no sample rate and no samples: the key names the rate");
+    check(keyFromSamples(some, 4000).error == AnalysisError::SampleRateTooLow, "4 kHz: the key says so");
+    check(keyFromSamples(some, KeyLowestSampleRateHz - 1).error == AnalysisError::SampleRateTooLow,
+          "one under the lowest rate: the key says so");
+    check(keyFromSamples(some, KeyLowestSampleRateHz).isValid(), "8 kHz: a key is looked for");
+    const AudioWaveform low = waveformFromSamples(some, 4000);
+    check(low.entries.empty() && low.error == AnalysisError::SampleRateTooLow, "4 kHz: no waveform, and it says why");
+    const AudioWaveform justUnder = waveformFromSamples(some, WaveformLowestSampleRateHz - 1);
+    const AudioWaveform lowest = waveformFromSamples(some, WaveformLowestSampleRateHz);
+    check(justUnder.entries.empty() && justUnder.error == AnalysisError::SampleRateTooLow && !lowest.entries.empty() && lowest.isValid(),
           "a waveform from the lowest rate on, and none one under it");
+    check(waveformFromSamples(some, 0).error == AnalysisError::NoSampleRate, "no sample rate: the waveform says so");
+    check(waveformFromSamples({}, 0).error == AnalysisError::NoSampleRate, "no sample rate and no samples: the waveform names the rate");
+    check(waveformFromSamples({}, 44100).error == AnalysisError::NoSamples, "no samples: the waveform says so");
+    check(waveformFromSamples(std::vector<float>(44100, 0.0f), 44100).isValid(), "silence: a waveform, and no error");
     // Three seconds of a kick on every beat: too short to repeat itself,
     // which is no beats and nobody's error.
     const Audio shortTrack = house(44100, 126.0, 3.0, 0.25);
     const GridAnalysis tooShort = gridFromSamples(shortTrack.samples, shortTrack.rate);
-    check(tooShort.error.empty() && tooShort.beats.empty(), "three seconds of music: no beats, and no error");
+    check(tooShort.isValid() && tooShort.beats.empty(), "three seconds of music: no beats, and no error");
     const Analysis nothing = analyze({}, 44100);
-    check(!nothing.grid.error.empty() && nothing.bpm == 0.0 && !nothing.key.key && nothing.waveform.entries.empty(),
+    check(!nothing.grid.isValid() && nothing.bpm == 0.0 && !nothing.key.key && nothing.waveform.entries.empty(),
           "the one call on no samples: an error, and nothing made up");
     const Analysis quiet = analyze(std::vector<float>(44100 * 20, 0.0f), 44100);
-    check(quiet.grid.error.empty() && quiet.grid.beats.empty() && !quiet.key.key, "silence: no beats, no key, and no error");
+    check(quiet.grid.isValid() && quiet.grid.beats.empty() && !quiet.key.key, "silence: no beats, no key, and no error");
+}
+
+// A spent analyzer says so the same way in every part: a second
+// finish(), a finish() after a feed() that came after the first, and a
+// finish() of one moved from all give AlreadyFinished, and never a
+// result that reads as music without beats or key.
+void aSpentAnalyzerSaysSo()
+{
+    const Audio audio = house(44100, 126.0, 10.0, 0.25);
+    const std::span<const float> samples(audio.samples);
+    {
+        BeatGridAnalyzer grid(audio.rate);
+        grid.feed(samples);
+        check(grid.finish().isValid(), "grid: the first finish() analyzes");
+        check(grid.finish().error == AnalysisError::AlreadyFinished, "grid: a second finish() says the analyzer is spent");
+        grid.feed(samples);
+        check(grid.finish().error == AnalysisError::AlreadyFinished, "grid: a feed() after finish() changes nothing");
+        BeatGridAnalyzer from(audio.rate);
+        BeatGridAnalyzer to = std::move(from);
+        from.feed(samples);
+        check(from.finish().error == AnalysisError::AlreadyFinished, "grid: one moved from is spent");
+    }
+    {
+        KeyAnalyzer key(audio.rate);
+        key.feed(samples);
+        check(key.finish().isValid(), "key: the first finish() reads the key");
+        check(key.finish().error == AnalysisError::AlreadyFinished, "key: a second finish() says the analyzer is spent");
+        key.feed(samples);
+        check(key.finish().error == AnalysisError::AlreadyFinished, "key: a feed() after finish() changes nothing");
+        KeyAnalyzer from(audio.rate);
+        KeyAnalyzer to = std::move(from);
+        from.feed(samples);
+        check(from.finish().error == AnalysisError::AlreadyFinished, "key: one moved from is spent");
+    }
+    {
+        WaveformMeter waveform(audio.rate);
+        waveform.feed(samples);
+        const AudioWaveform first = waveform.finish();
+        check(first.isValid() && !first.entries.empty(), "waveform: the first finish() measures");
+        const AudioWaveform second = waveform.finish();
+        check(second.error == AnalysisError::AlreadyFinished && second.entries.empty(),
+              "waveform: a second finish() says the meter is spent");
+        waveform.feed(samples);
+        check(waveform.finish().error == AnalysisError::AlreadyFinished, "waveform: a feed() after finish() changes nothing");
+        WaveformMeter from(audio.rate);
+        WaveformMeter to = std::move(from);
+        from.feed(samples);
+        check(from.finish().error == AnalysisError::AlreadyFinished, "waveform: one moved from is spent");
+    }
+    {
+        Analyzer all(audio.rate);
+        all.feed(samples);
+        const Analysis first = all.finish();
+        check(first.grid.isValid() && first.key.isValid() && first.waveform.isValid(), "the one analyzer: the first finish() analyzes");
+        const Analysis second = all.finish();
+        check(second.grid.error == AnalysisError::AlreadyFinished && second.key.error == AnalysisError::AlreadyFinished
+                  && second.waveform.error == AnalysisError::AlreadyFinished,
+              "the one analyzer: a second finish() says every part is spent");
+    }
+}
+
+void anErrorHasAText()
+{
+    check(std::string(errorString(AnalysisError::None)).empty(), "no error: no text");
+    for (const AnalysisError error : {AnalysisError::NoSampleRate, AnalysisError::SampleRateTooLow, AnalysisError::SampleRateUnsupported,
+                                      AnalysisError::NoSamples, AnalysisError::TooShort, AnalysisError::TooLong, AnalysisError::GridNotUsable,
+                                      AnalysisError::NoBeatFound, AnalysisError::GridDoesNotFit, AnalysisError::AlreadyFinished}) {
+        check(!std::string(errorString(error)).empty(), "every error has a text for a log (" + std::to_string(static_cast<int>(error)) + ")");
+    }
 }
 
 void theRangeIsMadeValid()
@@ -889,7 +967,7 @@ void audioInPiecesIsTheAudioWhole()
         inPieces(audio, grid);
         const GridAnalysis pieces = grid.finish();
         check(whole.beats.size() > 80 && sameGrid(whole, pieces), "a grid fed in pieces is the grid of the whole, to the digit" + at);
-        check(!grid.finish().error.empty(), "a grid analyzer that has given its grid is spent" + at);
+        check(!grid.finish().isValid(), "a grid analyzer that has given its grid is spent" + at);
     }
     const Audio tune = chords(44100, {{57, 60, 64}, {50, 53, 57}, {52, 56, 59}, {57, 60, 64}}, 30.0);
     const KeyAnalysis wholeKey = keyFromSamples(tune.samples, tune.rate);
@@ -912,13 +990,13 @@ void audioInPiecesIsTheAudioWhole()
           "an analysis fed in pieces is the analysis of the whole, to the digit");
 
     BeatGridAnalyzer none(44100);
-    check(!none.finish().error.empty(), "a grid analyzer fed nothing says so");
+    check(none.finish().error == AnalysisError::NoSamples, "a grid analyzer fed nothing says so");
     BeatGridAnalyzer noRate(0);
     noRate.feed(track.samples);
-    check(noRate.finish().error.find("sample rate") != std::string::npos, "a grid analyzer without a sample rate says so");
+    check(noRate.finish().error == AnalysisError::NoSampleRate, "a grid analyzer without a sample rate says so");
     KeyAnalyzer noRateKey(0);
     noRateKey.feed(track.samples);
-    check(noRateKey.finish().error.find("sample rate") != std::string::npos, "a key analyzer without a sample rate says so");
+    check(noRateKey.finish().error == AnalysisError::NoSampleRate, "a key analyzer without a sample rate says so");
     // Fed again after it has given its result, each is as one fed
     // nothing: an error or an empty result, and never the old one again.
     BeatGridAnalyzer spentGrid(track.rate);
@@ -927,7 +1005,8 @@ void audioInPiecesIsTheAudioWhole()
     spentGrid.feed(track.samples);
     const GridAnalysis afterSpent = spentGrid.finish();
     const GridAnalysis andAgain = spentGrid.finish();
-    check(!afterSpent.error.empty() && afterSpent.beats.empty() && !andAgain.error.empty() && andAgain.beats.empty(),
+    check(afterSpent.error == AnalysisError::AlreadyFinished && afterSpent.beats.empty() && andAgain.error == AnalysisError::AlreadyFinished
+              && andAgain.beats.empty(),
           "a grid analyzer that has given its grid is spent, fed again or not");
     WaveformMeter spentMeter(track.rate);
     spentMeter.feed(track.samples);
@@ -936,20 +1015,20 @@ void audioInPiecesIsTheAudioWhole()
     check(spentMeter.finish().entries.empty(), "a meter that has given its waveform is spent");
     analyzer.feed(track.samples);
     const Analysis again = analyzer.finish();
-    check(!again.grid.error.empty() && again.grid.beats.empty() && again.bpm == 0.0 && !again.key.key && !again.key.error.empty()
+    check(!again.grid.isValid() && again.grid.beats.empty() && again.bpm == 0.0 && !again.key.key && !again.key.isValid()
               && again.waveform.entries.empty(),
           "an analyzer that has given its analysis is spent: errors, and nothing made up");
     KeyAnalyzer slowKey(4000);
     slowKey.feed(track.samples);
-    check(slowKey.finish().error.find("sample rate") != std::string::npos, "a key analyzer at 4 kHz says it is the sample rate");
+    check(slowKey.finish().error == AnalysisError::SampleRateTooLow, "a key analyzer at 4 kHz says it is the sample rate");
     KeyAnalyzer spent(44100);
     spent.feed(track.samples);
-    check(spent.finish().error.empty(), "a key analyzer at 44.1 kHz reads a track");
+    check(spent.finish().isValid(), "a key analyzer at 44.1 kHz reads a track");
     spent.feed(track.samples);
-    check(spent.finish().error == "no samples", "a key analyzer that has given its key is spent, and does not blame the sample rate");
+    check(spent.finish().error == AnalysisError::AlreadyFinished, "a key analyzer that has given its key is spent, and says so");
     Analyzer nothing(44100);
     const Analysis empty = nothing.finish();
-    check(!empty.grid.error.empty() && !empty.key.error.empty() && empty.waveform.entries.empty() && empty.bpm == 0.0,
+    check(!empty.grid.isValid() && !empty.key.isValid() && empty.waveform.entries.empty() && empty.bpm == 0.0,
           "an analyzer fed nothing: errors, and nothing made up");
 }
 
@@ -988,7 +1067,7 @@ void everySampleRateGivesTheGrid()
         const std::string at = " at " + std::to_string(rate) + " Hz";
         const Audio audio = house(rate, 126.0, 40.0, 0.25);
         const Analysis analysis = analyze(audio.samples, audio.rate);
-        check(analysis.grid.error.empty() && !analysis.grid.followsTempo && std::abs(analysis.bpm - 126.0) < 0.01,
+        check(analysis.grid.isValid() && !analysis.grid.followsTempo && std::abs(analysis.bpm - 126.0) < 0.01,
               "the tempo is 126" + at + ": " + number(analysis.bpm, 4));
         double farthest = 0.0;
         const bool sameCount = analysis.grid.beats.size() == expected.beats.size();
@@ -998,7 +1077,7 @@ void everySampleRateGivesTheGrid()
         check(sameCount && farthest < 0.3,
               "the beats are where 44.1 kHz has them" + at + ": " + std::to_string(analysis.grid.beats.size()) + " beats for "
                   + std::to_string(expected.beats.size()) + ", farthest by " + number(farthest, 3) + " ms");
-        check(analysis.waveform.entries.size() == 6000 && analysis.key.error.empty(), "a waveform of 40 s and a key looked for" + at);
+        check(analysis.waveform.entries.size() == 6000 && analysis.key.isValid(), "a waveform of 40 s and a key looked for" + at);
     }
 
     const auto withClicks = [](int rate) {
@@ -1037,7 +1116,7 @@ void aStraightGridIsSetOnItsClicks()
     const auto placed = [&](double clickAfterMs, double scatterMs) {
         const Audio audio = clicking(44100, bpm, 40.0, first, clickAfterMs, scatterMs);
         const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
-        check(grid.error.empty() && !grid.followsTempo && grid.beats.size() > 80,
+        check(grid.isValid() && !grid.followsTempo && grid.beats.size() > 80,
               "a kick with a click " + number(clickAfterMs, 0) + " ms after it begins has its straight grid");
         return afterTheKicks(grid, bpm, first);
     };
@@ -1141,7 +1220,7 @@ void aTempoIsHeardThoughNoHitIsOnTheMillisecond()
         }
         withOne += nearest <= 25.0 ? 1 : 0;
     }
-    check(grid.error.empty() && grid.followsTempo, "a loosely played passage under hits that keep no time is followed");
+    check(grid.isValid() && grid.followsTempo, "a loosely played passage under hits that keep no time is followed");
     check(beats.size() > 150 && 10 * withOne >= 6 * beats.size(),
           "its grid is on the beats: " + std::to_string(withOne) + " of " + std::to_string(beats.size()) + " played beats have one of ours within 25 ms");
     check(20 * grid.beats.size() >= 19 * beats.size() && 20 * grid.beats.size() <= 21 * beats.size(),
@@ -1162,7 +1241,7 @@ void whatKeepsNoTimeIsNoRhythm()
                 addBurst(audio, 0.5 * (where.next() + 1.0) * 99.0, 0.6, 0.12, i % 2 == 0, sound);
             }
             const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
-            check(grid.error.empty() && !grid.followsTempo && grid.confidence == 0.0,
+            check(grid.isValid() && !grid.followsTempo && grid.confidence == 0.0,
                   std::to_string(aSecond) + " hits a second that keep no time: no grid followed, and none sure (confidence "
                       + number(grid.confidence, 3) + ")");
         }
@@ -1173,7 +1252,7 @@ void whatKeepsNoTimeIsNoRhythm()
         sample = static_cast<float>(0.3 * noise.next());
     }
     const GridAnalysis grid = gridFromSamples(hiss.samples, hiss.rate);
-    check(grid.error.empty() && !grid.followsTempo && grid.confidence == 0.0,
+    check(grid.isValid() && !grid.followsTempo && grid.confidence == 0.0,
           "noise: no grid followed, and none sure (confidence " + number(grid.confidence, 3) + ")");
 }
 
@@ -1205,7 +1284,7 @@ void aGridKeepsToTheDrumsThroughAPassageWithoutThem()
         const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
         const std::size_t onKicks = within25(grid, kicks);
         const std::size_t onLeftOut = within25(grid, leftOut);
-        check(grid.error.empty() && grid.followsTempo, "drums beside a looser line, a passage without them and the drums again are followed");
+        check(grid.isValid() && grid.followsTempo, "drums beside a looser line, a passage without them and the drums again are followed");
         check(kicks.size() > 200 && 10 * onKicks >= 9 * kicks.size(),
               "the grid is the drums' and not the looser line's: " + std::to_string(onKicks) + " of " + std::to_string(kicks.size())
                   + " kicks have a beat within 25 ms");
@@ -1240,7 +1319,7 @@ void tempoMapsWithinAQuarterAreFollowed()
         std::vector<double> kicks;
         const Audio audio = byTempoMap(44100, {{120.0, 124.0, 124.0}}, kicks);
         const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
-        check(grid.error.empty() && !grid.followsTempo && std::abs(usualBpm(grid.beats) - 124.0) < 0.05,
+        check(grid.isValid() && !grid.followsTempo && std::abs(usualBpm(grid.beats) - 124.0) < 0.05,
               "a tempo that holds is one straight grid at it: " + number(usualBpm(grid.beats), 3) + " BPM");
         check(withABeat(grid, kicks, 15.0) == kicks.size(), "and every kick has a beat within 15 ms: "
                                                               + std::to_string(withABeat(grid, kicks, 15.0)) + " of " + std::to_string(kicks.size()));
@@ -1249,7 +1328,7 @@ void tempoMapsWithinAQuarterAreFollowed()
         std::vector<double> kicks;
         const Audio audio = byTempoMap(44100, {{32.0, 120.0, 120.0}, {24.0, 120.0, 128.0}, {32.0, 128.0, 128.0}}, kicks);
         const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
-        check(grid.error.empty() && grid.followsTempo && withABeat(grid, kicks, 25.0) == kicks.size(),
+        check(grid.isValid() && grid.followsTempo && withABeat(grid, kicks, 25.0) == kicks.size(),
               "a tempo that climbs from 120 to 128 is followed on every kick: " + std::to_string(withABeat(grid, kicks, 25.0)) + " of "
                   + std::to_string(kicks.size()) + " within 25 ms");
     }
@@ -1258,7 +1337,7 @@ void tempoMapsWithinAQuarterAreFollowed()
         const Audio audio = byTempoMap(44100, {{32.0, 128.0, 128.0}, {32.0, 106.0, 106.0}}, kicks);
         const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
         // A bar after the jump may pass before the grid is on again.
-        check(grid.error.empty() && grid.followsTempo && withABeat(grid, kicks, 25.0) + 4 >= kicks.size(),
+        check(grid.isValid() && grid.followsTempo && withABeat(grid, kicks, 25.0) + 4 >= kicks.size(),
               "a jump from 128 to 106 is followed within a bar: " + std::to_string(withABeat(grid, kicks, 25.0)) + " of "
                   + std::to_string(kicks.size()) + " kicks within 25 ms");
     }
@@ -1285,7 +1364,7 @@ void tempoMapsWithinAQuarterAreFollowed()
             }
             onAKick += nearest <= 25.0 ? 1 : 0;
         }
-        check(grid.error.empty() && withABeat(grid, slow, 25.0) + 2 >= slow.size(),
+        check(grid.isValid() && withABeat(grid, slow, 25.0) + 2 >= slow.size(),
               "87 then 174: every kick of the slower part has a beat: " + std::to_string(withABeat(grid, slow, 25.0)) + " of "
                   + std::to_string(slow.size()));
         check(inTheFastPart > 50 && onAKick == inTheFastPart,
@@ -1335,7 +1414,7 @@ void aTempoThatHoldsIsNotFollowedOffItsBeats()
         const Audio audio = snareBetweenTheBeats(44100, 124.0, 300.0, 0.25, made.snare, made.outro, made.seed, kicks);
         const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
         const std::size_t onABeat = withABeatNear(grid, kicks, 10.0);
-        check(grid.error.empty() && !grid.followsTempo && kicks.size() > 550 && onABeat == kicks.size(),
+        check(grid.isValid() && !grid.followsTempo && kicks.size() > 550 && onABeat == kicks.size(),
               "a drum machine under a snare between the beats (gain " + number(made.snare, 1) + ", the last " + number(made.outro, 2)
                   + " without kicks, noise " + std::to_string(made.seed) + ") keeps its straight grid on the kicks: "
                   + std::to_string(onABeat) + " of " + std::to_string(kicks.size()) + " kicks have a beat within 10 ms, follows "
@@ -1357,7 +1436,7 @@ void aJumpAcrossAPauseIsFollowedThoughTheTempoHolds()
             const Audio audio = pausedOffTheBeat(44100, 124.0, 240.0, 0.25, pause, hats, kicks);
             const GridAnalysis grid = gridFromSamples(audio.samples, audio.rate);
             const std::size_t onABeat = withABeatNear(grid, kicks, 10.0);
-            check(grid.error.empty() && grid.followsTempo && kicks.size() > 450 && 20 * onABeat >= 19 * kicks.size(),
+            check(grid.isValid() && grid.followsTempo && kicks.size() > 450 && 20 * onABeat >= 19 * kicks.size(),
                   "a drum machine that pauses for " + number(pause, 2) + " beats" + (hats ? " (with hats)" : "")
                       + " is followed across the pause: " + std::to_string(onABeat) + " of " + std::to_string(kicks.size())
                       + " kicks have a beat within 10 ms, follows " + (grid.followsTempo ? "1" : "0"));
@@ -1677,6 +1756,8 @@ int main(int argc, char **argv)
     theKeyIsTheSameLoudOrQuiet();
     theRangeIsMadeValid();
     whatCannotBeAnalyzedSaysSo();
+    aSpentAnalyzerSaysSo();
+    anErrorHasAText();
     theOneCallIsItsParts();
     piecesGiveTheWhole();
     audioInPiecesIsTheAudioWhole();

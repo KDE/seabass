@@ -220,7 +220,7 @@ void analysers()
         domain::InMemoryPcmSource source(track.samples, track.sampleRate);
         const domain::GridAnalysis analysis = analyser->analyse(source);
         const std::string what = std::string(e.preset) + ", " + e.analyser;
-        check(analysis.error.empty(), what + ": ran (" + analysis.error + ")");
+        check(analysis.failure.empty(), what + ": ran (" + analysis.failure + ")");
         const domain::BeatGridComparison c = domain::compareBeatGrids(analysis.beats, track.beats);
         check(c.tempo == domain::TempoRelation::Same,
               what + ": the same tempo, got " + domain::tempoRelationName(c.tempo));
@@ -246,7 +246,7 @@ void failingSource()
     domain::InMemoryPcmSource broken({0.0f, 0.0f}, 0);
     for (const std::string &name : baseline::baselineGridAnalyserNames()) {
         domain::InMemoryPcmSource source({0.0f, 0.0f}, 0);
-        check(!baseline::makeBaselineGridAnalyser(name)->analyse(source).error.empty(), name + ": a failed source is an error");
+        check(!baseline::makeBaselineGridAnalyser(name)->analyse(source).failure.empty(), name + ": a failed source is an error");
     }
     check(!baseline::makeBaselineKeyAnalyser("qm-key")->analyse(broken).error.empty(), "qm-key: a failed source is an error");
 }

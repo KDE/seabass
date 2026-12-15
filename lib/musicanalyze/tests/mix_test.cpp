@@ -342,7 +342,7 @@ void theLagIsTheBodyAfterTheClick()
         Recipe recipe;
         recipe.lagMs = lag;
         const MixMeasures m = measured(make(recipe));
-        check(m.error.empty(), "lag " + number(lag) + ": measured (" + m.error + ")");
+        check(m.isValid(), "lag " + number(lag) + ": measured (" + std::string(errorString(m.error)) + ")");
         check(m.kickLagMs && std::abs(*m.kickLagMs - lag) <= 2.0, "lag " + number(lag) + " ms measured as " + lagText(m));
         check(m.kickSteady, "lag " + number(lag) + ": a steady kick");
     }
@@ -377,7 +377,7 @@ void aFallingLowNoteIsNoKick()
     recipe.body = false;
     recipe.fallingSub = true;
     const MixMeasures m = measured(make(recipe));
-    check(m.error.empty(), "measured (" + m.error + ")");
+    check(m.isValid(), "measured (" + std::string(errorString(m.error)) + ")");
     check(!m.kickSteady && !m.kickLagMs, "a falling low note: no kick (lag " + lagText(m) + ")");
     check(m.kickWithoutBodyShare > 0.8, "no body on the beats (share " + number(m.kickWithoutBodyShare) + ")");
 }
@@ -387,7 +387,7 @@ void clicksAloneAreNoKick()
     Recipe recipe;
     recipe.body = false;
     const MixMeasures m = measured(make(recipe));
-    check(m.error.empty() && !m.kickSteady, "clicks without a body: no steady kick (lag " + lagText(m) + ")");
+    check(m.isValid() && !m.kickSteady, "clicks without a body: no steady kick (lag " + lagText(m) + ")");
 }
 
 void silenceIsNothing()
@@ -396,7 +396,7 @@ void silenceIsNothing()
     Track track = make(recipe);
     std::fill(track.samples.begin(), track.samples.end(), 0.0f);
     const MixMeasures m = measured(track);
-    check(m.error.empty(), "silence: no error (" + m.error + ")");
+    check(m.isValid(), "silence: no error (" + std::string(errorString(m.error)) + ")");
     check(!m.kickLagMs && !m.kickSteady && !m.hasGroove, "silence: no kick and no groove");
 }
 
@@ -442,14 +442,14 @@ void aGridThatDoesNotFitIsRefused()
     const Track track = make(recipe);
     for (const double ms : {75.0, -75.0, 120.0}) {
         const MixMeasures m = measureMix(track.samples, track.rate, shifted(track.beats, ms));
-        check(m.error == "grid does not fit" && !m.kickLagMs && !m.hasGroove,
-              "grid " + number(ms) + " ms from the attacks: refused (" + m.error + ")");
+        check(m.error == AnalysisError::GridDoesNotFit && !m.kickLagMs && !m.hasGroove,
+              "grid " + number(ms) + " ms from the attacks: refused (" + std::string(errorString(m.error)) + ")");
     }
     // Half a beat out: the clicks of the hats are where the grid is, and
     // the kicks' bodies half a beat away from it.
     const double half = 30000.0 / recipe.bpm;
     const MixMeasures m = measureMix(track.samples, track.rate, shifted(track.beats, half));
-    check(m.error == "grid does not fit", "a grid half a beat out: refused (" + m.error + ")");
+    check(m.error == AnalysisError::GridDoesNotFit, "a grid half a beat out: refused (" + std::string(errorString(m.error)) + ")");
 }
 
 // Whether the on-beat ratio refused a grid and the older rules did not:
@@ -459,7 +459,7 @@ void aGridThatDoesNotFitIsRefused()
 bool refusedByTheRatioAlone(const MixMeasures &m)
 {
     const MixGridFit &f = m.gridFit;
-    return m.error == "grid does not fit" && gridOffTheBeat(m) && f.refusedByTheOnBeatRatio && !f.refusedAtTheReachsEdge
+    return m.error == AnalysisError::GridDoesNotFit && gridOffTheBeat(m) && f.refusedByTheOnBeatRatio && !f.refusedAtTheReachsEdge
            && !f.refusedByTheLookout && !f.refusedByTheLowEnd && f.kicksWithinReach && f.lowOnTheBeat && f.lowInBothPlaces;
 }
 
@@ -470,7 +470,7 @@ std::string gridFitText(const MixMeasures &m)
            + ", low end " + number(f.lowOnTheBeat.value_or(-1.0)) + " of " + number(f.lowInBothPlaces.value_or(-1.0))
            + ", refused by edge/lookout/low/ratio " + std::to_string(f.refusedAtTheReachsEdge)
            + std::to_string(f.refusedByTheLookout) + std::to_string(f.refusedByTheLowEnd)
-           + std::to_string(f.refusedByTheOnBeatRatio) + "; " + m.error;
+           + std::to_string(f.refusedByTheOnBeatRatio) + "; " + std::string(errorString(m.error));
 }
 
 // Four on the floor with a hat AND a bass note on every off-beat, the
@@ -489,9 +489,9 @@ void aGridHalfABeatOutOnOffBeatBassIsRefused()
         recipe.bassBetween = true;
         const Track track = make(recipe);
         const MixMeasures on = measured(track);
-        check(on.error.empty() && on.kickSteady && on.gridOnBeatRatio && *on.gridOnBeatRatio > 1.0,
+        check(on.isValid() && on.kickSteady && on.gridOnBeatRatio && *on.gridOnBeatRatio > 1.0,
               number(bpm) + " BPM, off-beat hats and bass, on its grid: measured, on the beat ("
-                  + number(on.gridOnBeatRatio.value_or(-1.0)) + "; " + on.error + ")");
+                  + number(on.gridOnBeatRatio.value_or(-1.0)) + "; " + std::string(errorString(on.error)) + ")");
         const double half = 30000.0 / bpm;
         for (const double ms : {half, -half}) {
             const MixMeasures out = measureMix(track.samples, track.rate, shifted(track.beats, ms));
@@ -515,9 +515,9 @@ void aSubUnderTheOffBeatHatIsNoKick()
     recipe.bassBetween = true;
     const Track track = make(recipe);
     const MixMeasures on = measured(track);
-    check(on.error.empty() && on.gridOnBeatRatio && *on.gridOnBeatRatio > 1.0,
+    check(on.isValid() && on.gridOnBeatRatio && *on.gridOnBeatRatio > 1.0,
           "a thin kick and an off-beat sub, on its grid: measured (" + number(on.gridOnBeatRatio.value_or(-1.0)) + "; "
-              + on.error + ")");
+              + std::string(errorString(on.error)) + ")");
     const MixMeasures out = measureMix(track.samples, track.rate, shifted(track.beats, 240.0));
     check(refusedByTheRatioAlone(out),
           "a thin kick and an off-beat sub, half a beat out: refused by the on-beat ratio alone (" + gridFitText(out) + ")");
@@ -532,11 +532,11 @@ void aGridThatIsNoGridIsRefused()
     for (const auto &[name, value] : {std::pair<std::string, double>{"not a number", nan}, {"infinite", inf}, {"far", 1e300}}) {
         std::vector<Beat> beats = track.beats;
         beats[10].timeMs = value;
-        check(measureMix(track.samples, track.rate, beats).error == "grid not usable", "a beat " + name + ": refused");
+        check(measureMix(track.samples, track.rate, beats).error == AnalysisError::GridNotUsable, "a beat " + name + ": refused");
     }
     std::vector<Beat> unsorted = track.beats;
     std::swap(unsorted[20], unsorted[21]);
-    check(measureMix(track.samples, track.rate, unsorted).error == "grid not usable", "beats out of order: refused");
+    check(measureMix(track.samples, track.rate, unsorted).error == AnalysisError::GridNotUsable, "beats out of order: refused");
 }
 
 bool same(const MixMeasures &a, const MixMeasures &b)
@@ -585,7 +585,7 @@ void everyRateGivesTheLag()
         recipe.rate = rate;
         const MixMeasures other = measured(make(recipe));
         const std::string name = std::to_string(rate);
-        check(other.error.empty(), name + " Hz: measured (" + other.error + ")");
+        check(other.isValid(), name + " Hz: measured (" + std::string(errorString(other.error)) + ")");
         check(at44.kickLagMs && other.kickLagMs && std::abs(*at44.kickLagMs - *other.kickLagMs) <= 0.5,
               "44100 and " + name + " Hz: the same lag (" + lagText(other) + ")");
         check(lowest(at44.groove, other.groove) > 0.99, "44100 and " + name + " Hz: the same picture");
@@ -601,8 +601,8 @@ void aRateNotTakenIsRefused()
     for (const int rate : {8000, 16000, 384000, 0, -44100, 44101}) {
         MixMeter meter(rate);
         meter.feed(track.samples);
-        check(meter.finish(track.beats).error == "unsupported sample rate", std::to_string(rate) + " Hz: refused");
-        check(measureMix(track.samples, rate, track.beats).error == "unsupported sample rate",
+        check(meter.finish(track.beats).error == AnalysisError::SampleRateUnsupported, std::to_string(rate) + " Hz: refused");
+        check(measureMix(track.samples, rate, track.beats).error == AnalysisError::SampleRateUnsupported,
               std::to_string(rate) + " Hz whole: refused");
     }
 }
@@ -717,13 +717,13 @@ void whatCannotBeMeasuredSaysSo()
     recipe.bpm = 180.0;
     const Track tooShort = make(recipe);
     check(tooShort.beats.size() >= 64, "the short track has beats enough");
-    check(measured(tooShort).error == "too short", "under 30 s: too short");
+    check(measured(tooShort).error == AnalysisError::TooShort, "under 30 s: too short");
 
     recipe.seconds = 40.0;
     recipe.bpm = 90.0;
     const Track fewBeats = make(recipe);
     check(fewBeats.beats.size() < 64, "the slow track has under 64 beats");
-    check(measured(fewBeats).error == "too short", "under 64 beats: too short");
+    check(measured(fewBeats).error == AnalysisError::TooShort, "under 64 beats: too short");
 
     // Past the meter's limit, fed in pieces as a decoder gives them: a
     // limit of 40 s here, so the test holds 40 s and not half an hour.
@@ -735,14 +735,14 @@ void whatCannotBeMeasuredSaysSo()
     for (std::size_t from = 0; from < all.size(); from += 44100) {
         limited.feed(all.subspan(from, std::min<std::size_t>(44100, all.size() - from)));
     }
-    check(limited.finish(long45.beats).error == "too long", "past the limit: too long");
+    check(limited.finish(long45.beats).error == AnalysisError::TooLong, "past the limit: too long");
     MixMeter enough(long45.rate, 50.0);
     enough.feed(all);
     const MixMeasures measuredWithin = enough.finish(long45.beats);
-    check(measuredWithin.error.empty(), "within the limit: measured (" + measuredWithin.error + ")");
+    check(measuredWithin.isValid(), "within the limit: measured (" + std::string(errorString(measuredWithin.error)) + ")");
     // Spent: nothing more is taken, and a second answer says so.
     enough.feed(all);
-    check(enough.finish(long45.beats).error == "finished", "finish() twice: says so");
+    check(enough.finish(long45.beats).error == AnalysisError::AlreadyFinished, "finish() twice: says so");
 }
 
 void kicksAlikeAreWithinTheTolerance()
@@ -873,7 +873,7 @@ void softKicksUnderLoudSixteenthsAreTaken()
     recipe.clickGain = 0.15;
     recipe.sixteenthHats = 0.6;
     const MixMeasures m = measured(make(recipe));
-    check(m.error.empty(), "soft kicks, loud sixteenths: measured (" + m.error + ")");
+    check(m.isValid(), "soft kicks, loud sixteenths: measured (" + std::string(errorString(m.error)) + ")");
 }
 
 // Soft kicks under loud hats a 32nd after them (62.5 ms at 120 BPM,
@@ -887,8 +887,8 @@ void loudThirtySecondsDoNotMoveTheGrid()
     recipe.hatGain = 0.6;
     recipe.hatAt = 0.125;
     const MixMeasures m = measured(make(recipe));
-    check(m.error.empty() && std::abs(m.gridOffsetMs) <= 2.0,
-          "soft kicks, loud 32nds: the grid on the kicks (offset " + number(m.gridOffsetMs) + " ms, " + m.error + ")");
+    check(m.isValid() && std::abs(m.gridOffsetMs) <= 2.0,
+          "soft kicks, loud 32nds: the grid on the kicks (offset " + number(m.gridOffsetMs) + " ms, " + std::string(errorString(m.error)) + ")");
     recipe.hatGain = 0.0;
     const MixMeasures plain = measured(make(recipe));
     check(m.hasGroove && plain.hasGroove && bandCorrelation(m.groove, plain.groove, 0) > 0.95,
@@ -909,9 +909,9 @@ void loudThirtySecondsBeforeTheBeatDoNotMoveTheGrid()
     recipe.hatGain = 0.6;
     recipe.hatAt = 0.875;
     const MixMeasures m = measured(make(recipe));
-    check(m.error.empty() && std::abs(m.gridOffsetMs) <= 2.0,
+    check(m.isValid() && std::abs(m.gridOffsetMs) <= 2.0,
           "soft kicks, loud 32nds before: the grid on the kicks (offset " + number(m.gridOffsetMs) + " ms, "
-              + m.error + ")");
+              + std::string(errorString(m.error)) + ")");
     recipe.hatGain = 0.0;
     const MixMeasures plain = measured(make(recipe));
     check(m.hasGroove && plain.hasGroove && bandCorrelation(m.groove, plain.groove, 0) > 0.95,
@@ -928,9 +928,9 @@ void aDecoderOffsetIsInsideTheReach()
     const MixMeasures on = measured(track);
     for (const double ms : {52.0, 56.0, 58.0, 59.0, 64.0, -52.0, -56.0, -58.0, -59.0, -64.0}) {
         const MixMeasures off = measureMix(track.samples, track.rate, shifted(track.beats, ms));
-        check(off.error.empty() && off.kickLagMs && on.kickLagMs && std::abs(*off.kickLagMs - *on.kickLagMs) <= 0.5
+        check(off.isValid() && off.kickLagMs && on.kickLagMs && std::abs(*off.kickLagMs - *on.kickLagMs) <= 0.5
                   && lowest(on.groove, off.groove) > 0.99,
-              "grid " + number(ms) + " ms off: the same as on it (" + off.error + ")");
+              "grid " + number(ms) + " ms off: the same as on it (" + std::string(errorString(off.error)) + ")");
     }
 }
 
@@ -943,8 +943,8 @@ void noBeatIsSaid()
     const Track pad = make(recipe);
     for (const double ms : {0.0, 75.0}) {
         const MixMeasures m = measureMix(pad.samples, pad.rate, shifted(pad.beats, ms));
-        check(m.error == "no beat found" && !m.kickLagMs && !m.hasGroove,
-              "a held chord, grid moved " + number(ms) + " ms: no beat found (" + m.error + ")");
+        check(m.error == AnalysisError::NoBeatFound && !m.kickLagMs && !m.hasGroove,
+              "a held chord, grid moved " + number(ms) + " ms: no beat found (" + std::string(errorString(m.error)) + ")");
     }
     // Where the line lies (AttacksStandOutAtLeast, 1.25): four minutes of
     // noise with faint clicks on the beats, which stand out 1.22 at a
@@ -954,10 +954,10 @@ void noBeatIsSaid()
     noisy.seconds = 240.0;
     noisy.padNoise = 0.5;
     noisy.padClicks = 0.02;
-    check(measured(make(noisy)).error == "no beat found", "clicks standing out just under the line: no beat");
+    check(measured(make(noisy)).error == AnalysisError::NoBeatFound, "clicks standing out just under the line: no beat");
     noisy.padClicks = 0.024;
     const MixMeasures over = measured(make(noisy));
-    check(over.error != "no beat found", "and just over it: measured (" + over.error + ")");
+    check(over.error != AnalysisError::NoBeatFound, "and just over it: measured (" + std::string(errorString(over.error)) + ")");
 }
 
 // An 808-like kick, whose pitch falls into the lowest band 60 ms after
@@ -968,7 +968,7 @@ void anEightOhEightIsAKick()
     Recipe recipe;
     recipe.eightOhEight = true;
     const MixMeasures m = measured(make(recipe));
-    check(m.error.empty() && m.kickLowEndMs && *m.kickLowEndMs > 0.0,
+    check(m.isValid() && m.kickLowEndMs && *m.kickLowEndMs > 0.0,
           "an 808: led by its kick (low end " + (m.kickLowEndMs ? number(*m.kickLowEndMs) : std::string("none")) + ")");
     check(kickLastStep(m) >= 5, "its window reaches past the click: " + std::to_string(kickLastStep(m)));
     check(lowAwayFromTheKicks(m) < MixNoBassBelow, "and it is no bass (" + number(lowAwayFromTheKicks(m)) + ")");
@@ -983,7 +983,7 @@ void aSwellingChordIsStillMeasured()
     recipe.padOnly = true;
     recipe.padSwell = true;
     const MixMeasures m = measured(make(recipe));
-    check(m.error.empty(), "a swelling chord: measured, a known weakness (" + m.error + ")");
+    check(m.isValid(), "a swelling chord: measured, a known weakness (" + std::string(errorString(m.error)) + ")");
 }
 
 // The kick's window is in steps of the track's own beat: at 60 BPM a
@@ -1000,8 +1000,8 @@ void theCutFollowsTheTempo()
         const MixMeasures kickOnly = measured(make(recipe));
         recipe.bassBetween = true;
         const MixMeasures withBass = measured(make(recipe));
-        check(kickOnly.error.empty() && kickOnly.kickLowEndMs,
-              "at " + number(bpm) + " BPM: measured (" + kickOnly.error + ")");
+        check(kickOnly.isValid() && kickOnly.kickLowEndMs,
+              "at " + number(bpm) + " BPM: measured (" + std::string(errorString(kickOnly.error)) + ")");
         check(lowAwayFromTheKicks(kickOnly) < MixNoBassBelow,
               "at " + number(bpm) + " BPM a kick alone is no bass (" + number(lowAwayFromTheKicks(kickOnly)) + ")");
         check(lowAwayFromTheKicks(withBass) >= MixNoBassBelow,
@@ -1115,7 +1115,7 @@ void hugeValuesStayInRange()
         }
     }
     check(finite && (!m.kickLagMs || std::isfinite(*m.kickLagMs)), "samples near a float's largest: all finite");
-    check(m.error.empty() && m.hasGroove, "and measured as audio (" + m.error + ")");
+    check(m.isValid() && m.hasGroove, "and measured as audio (" + std::string(errorString(m.error)) + ")");
     MixMeasures edited = measured(make(recipe));
     edited.kickLowEndMs = 1.0e300;
     check(kickLastStep(edited) == 11, "a low end past any beat: the latest window");
@@ -1212,7 +1212,7 @@ void aWholeTrackTooLongIsRefusedAtOnce()
     const auto started = std::chrono::steady_clock::now();
     const MixMeasures m = measureMix(std::span<const float>(untouched.get(), count), MixRate, beats);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    check(m.error == "too long" && seconds < 0.5, "over half an hour whole: refused at once (" + number(seconds) + " s)");
+    check(m.error == AnalysisError::TooLong && seconds < 0.5, "over half an hour whole: refused at once (" + number(seconds) + " s)");
 #if defined(__linux__)
     // Nothing of it held either: the process grew by far less than the
     // 159 MB it is (kB on Linux).
@@ -1229,14 +1229,14 @@ void aMeterIsSafeToMisuse()
     MixMeter moved = std::move(meter);
     const std::vector<float> some(1000, 0.1f);
     meter.feed(some);
-    check(meter.finish({}).error == "finished", "a meter moved from: says it is spent");
+    check(meter.finish({}).error == AnalysisError::AlreadyFinished, "a meter moved from: says it is spent");
     // A limit that is no number, or none, is the longest.
     for (const double limit : {std::numeric_limits<double>::quiet_NaN(), -1.0, 0.0}) {
         Recipe recipe;
         const Track track = make(recipe);
         MixMeter limited(track.rate, limit);
         limited.feed(track.samples);
-        check(limited.finish(track.beats).error.empty(), "a limit of " + number(limit) + " is no limit of nothing");
+        check(limited.finish(track.beats).isValid(), "a limit of " + number(limit) + " is no limit of nothing");
     }
 }
 
@@ -1306,7 +1306,7 @@ std::string lineFor(const std::string &name, const MixMeasures &m)
 {
     std::ostringstream out;
     out << std::setprecision(9);
-    out << name << " error=" << (m.error.empty() ? "-" : m.error) << " lag=";
+    out << name << " error=" << (m.isValid() ? "-" : errorString(m.error)) << " lag=";
     if (m.kickLagMs) {
         out << *m.kickLagMs << " spread=" << *m.kickSpreadMs;
     } else {

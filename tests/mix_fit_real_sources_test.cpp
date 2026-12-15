@@ -257,7 +257,7 @@ int main(int argc, char **argv)
               + ", " + controller.problem().toStdString() + ")");
     for (const auto &c : three) {
         const auto *m = controller.measuresFor(c.filePath);
-        check(m && m->error.empty(), "measured: " + (m ? m->error : std::string("nothing")));
+        check(m && m->isValid(), "measured: " + (m ? std::string(musicanalyze::errorString(m->error)) : std::string("nothing")));
         check(m && m->kickLagMs && std::abs(*m->kickLagMs - 40.0) <= 3.0,
               "the body 40 ms after the click: " + (m && m->kickLagMs ? std::to_string(*m->kickLagMs) : std::string("none")));
     }

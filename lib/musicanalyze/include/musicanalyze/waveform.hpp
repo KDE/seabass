@@ -13,6 +13,8 @@
 #include <span>
 #include <vector>
 
+#include "musicanalyze/error.hpp"
+
 namespace musicanalyze
 {
 
@@ -45,7 +47,8 @@ constexpr double WaveformMidHighEdgeHz = 2000.0;
 /// The lowest sample rate a waveform is measured at. Below it the 2 kHz
 /// edge comes too near half the rate, and at 4 kHz and under the filters
 /// no longer hold: every level would stick at 1. No file a DJ plays is
-/// sampled that low, so such a source gives an empty waveform.
+/// sampled that low, so such a source gives an empty waveform and the
+/// error AnalysisError::SampleRateTooLow.
 constexpr int WaveformLowestSampleRateHz = 8000;
 
 /// One entry: each level 0 to 1.
@@ -73,6 +76,17 @@ struct AudioWaveform
     int sampleRateHz = 0;
     /// How many samples the entries cover.
     std::uint64_t sampleCount = 0;
+    /// Why there are no entries, where that is not the audio's doing:
+    /// NoSampleRate, NoSamples, SampleRateTooLow (under
+    /// WaveformLowestSampleRateHz), or AlreadyFinished from a spent
+    /// WaveformMeter. Silence is no error: its entries are all 0.
+    /// \since 0.8
+    AnalysisError error = AnalysisError::None;
+
+    /// \brief Whether the waveform was measured.
+    /// \return True where `error` is AnalysisError::None.
+    /// \since 0.8
+    bool isValid() const { return error == AnalysisError::None; }
 };
 
 /// \brief How many entries `sampleCount` samples make.
@@ -88,10 +102,11 @@ std::size_t waveformEntryCount(std::uint64_t sampleCount, int sampleRateHz);
 /// \brief Measures a waveform in one pass.
 /// \param samples Mono audio, full scale 1.0; read once and not kept.
 /// \param sampleRateHz The rate of `samples`, in Hz.
-/// \return The waveform. A rate under WaveformLowestSampleRateHz gives an
-/// empty waveform. A sample that is no number (a decoder's slip) counts
-/// as silence: left in, the filters would carry it through the rest of
-/// the track.
+/// \return The waveform. No samples, no sample rate, or one under
+/// WaveformLowestSampleRateHz gives an empty waveform, and `error` says
+/// which. A sample that is no number (a decoder's slip) counts as
+/// silence: left in, the filters would carry it through the rest of the
+/// track.
 /// \since 0.1
 AudioWaveform waveformFromSamples(std::span<const float> samples, int sampleRateHz);
 
@@ -101,7 +116,9 @@ AudioWaveform waveformFromSamples(std::span<const float> samples, int sampleRate
 /// the one waveformFromSamples() makes of the pieces joined, and what is
 /// held meanwhile is the waveform so far and no audio. A rate under
 /// WaveformLowestSampleRateHz: nothing is measured and finish() gives an
-/// empty waveform.
+/// empty waveform with the error AnalysisError::SampleRateTooLow. A second
+/// finish(), or one of a meter moved from, gives
+/// AnalysisError::AlreadyFinished; a feed() after finish() is ignored.
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are
@@ -127,8 +144,9 @@ public:
     /// \since 0.1
     void feed(std::span<const float> samples);
     /// \brief The waveform of everything fed; the meter is spent after it.
-    /// \return The waveform; empty where the sample rate was under
-    /// WaveformLowestSampleRateHz.
+    /// \return The waveform; empty, and `error` says why, where there was
+    /// no sample rate, it was under WaveformLowestSampleRateHz, nothing was
+    /// fed, or the meter was spent already.
     /// \since 0.1
     AudioWaveform finish();
 

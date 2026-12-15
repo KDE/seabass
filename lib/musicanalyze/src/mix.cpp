@@ -868,7 +868,7 @@ std::vector<double> climbAfter(const std::vector<double> &level, std::ptrdiff_t 
     return climb;
 }
 
-MixMeasures refused(const char *why, const MixGridFit &fit = {})
+MixMeasures refused(AnalysisError why, const MixGridFit &fit = {})
 {
     MixMeasures result;
     result.error = why;
@@ -879,14 +879,14 @@ MixMeasures refused(const char *why, const MixGridFit &fit = {})
 MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
 {
     if (grid.size() < MixFewestBeats || static_cast<double>(audio.size()) < MixShortestSeconds * MixRate) {
-        return refused("too short");
+        return refused(AnalysisError::TooShort);
     }
     // Every time a number, in reach, and none before the one before it:
     // the rounding below and the steps between beats rely on it.
     for (std::size_t k = 0; k < grid.size(); ++k) {
         const double ms = grid[k].timeMs;
         if (!std::isfinite(ms) || std::abs(ms) > FarthestBeatMs || (k > 0 && ms < grid[k - 1].timeMs)) {
-            return refused("grid not usable");
+            return refused(AnalysisError::GridNotUsable);
         }
     }
     MixMeasures result;
@@ -904,7 +904,7 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
         }
         result.beatMs = quantile(intervals, 0.5);
         if (!(result.beatMs > 0.0)) {
-            return refused("grid not usable");
+            return refused(AnalysisError::GridNotUsable);
         }
     }
     for (const Beat &beat : grid) {
@@ -977,7 +977,7 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
                 wideMean += value / static_cast<double>(wide.size());
             }
             if (!(*std::max_element(wide.begin(), wide.end()) >= AttacksStandOutAtLeast * wideMean)) {
-                return refused("no beat found");
+                return refused(AnalysisError::NoBeatFound);
             }
             // The offset is where the attacks rise most within the reach,
             // unless the attacks there have little body behind them and the
@@ -1186,7 +1186,7 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
         fit.refusedByTheLowEnd = onTheBeat + halfAway >= LowInBothPlacesAtLeast && onTheBeat < LowOnTheBeatBelow * halfAway;
     }
     if (fit.refusedAtTheReachsEdge || fit.refusedByTheLookout || fit.refusedByTheLowEnd || fit.refusedByTheOnBeatRatio) {
-        MixMeasures out = refused("grid does not fit", fit);
+        MixMeasures out = refused(AnalysisError::GridDoesNotFit, fit);
         out.gridOnBeatRatio = result.gridOnBeatRatio;
         return out;
     }
@@ -1336,16 +1336,16 @@ void MixMeter::feed(std::span<const float> samples)
 MixMeasures MixMeter::finish(std::span<const Beat> beats)
 {
     if (!m_state) {
-        return refused("finished");
+        return refused(AnalysisError::AlreadyFinished);
     }
     State &s = *m_state;
     MixMeasures result;
     if (s.finished) {
-        result.error = "finished";
+        result.error = AnalysisError::AlreadyFinished;
     } else if (!s.taken) {
-        result.error = "unsupported sample rate";
+        result.error = AnalysisError::SampleRateUnsupported;
     } else if (s.tooLong) {
-        result.error = "too long";
+        result.error = AnalysisError::TooLong;
     } else {
         s.resampler.finish(s.audio);
         result = measure(s.audio, beats);
@@ -1364,7 +1364,7 @@ MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::sp
 {
     // Refused before anything is held of it.
     if (rateTaken(sampleRateHz) && static_cast<double>(samples.size()) > MixLongestSeconds * sampleRateHz) {
-        return refused("too long");
+        return refused(AnalysisError::TooLong);
     }
     MixMeter meter(sampleRateHz);
     meter.feed(samples);
