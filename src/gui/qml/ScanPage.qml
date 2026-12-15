@@ -5033,24 +5033,48 @@ Page {
                                             property string refusal: ""
                                             // A click made before the stick's index was read: the
                                             // rating it asks for (-1 for none), 0 for no click waiting.
+                                            // The track is kept with it, taken when the click is made:
+                                            // a row is reused for another track while the stick is read.
                                             property int queued: 0
-                                            // Stages `target` through the controller without touching
-                                            // its errorMessage, which is the details pane's; a refusal
-                                            // stays with the row, in its tooltip.
-                                            function rate(target) {
-                                                rowStars.refusal = root.trackEditController.rateTrack(root.rekordboxPath, root.enginePath,
-                                                    trackDelegate.filePath, trackDelegate.title,
-                                                    trackDelegate.rating > 0 ? trackDelegate.rating : -1, target);
+                                            property string queuedFile: ""
+                                            property string queuedTitle: ""
+                                            property int queuedOriginal: -1
+                                            // Stages `target` for the track given through the controller
+                                            // without touching its errorMessage, which is the details
+                                            // pane's; a refusal stays with the row, in its tooltip, if
+                                            // the row still shows that track.
+                                            function rate(file, title, original, target) {
+                                                const refusal = root.trackEditController.rateTrack(root.rekordboxPath, root.enginePath,
+                                                    file, title, original, target);
+                                                rowStars.refusal = file === trackDelegate.filePath ? refusal : "";
+                                            }
+                                            // Answers the click that waited for the read: the rating is
+                                            // staged, or the row says why it was not.
+                                            function answerQueued() {
+                                                const target = rowStars.queued;
+                                                rowStars.queued = 0;
+                                                const limit = root.trackEditController.commentLimit;
+                                                if (limit.failed === true) {
+                                                    if (rowStars.queuedFile === trackDelegate.filePath) {
+                                                        rowStars.refusal = limit.refusal + " Open the track's details and choose Read Again.";
+                                                    }
+                                                    return;
+                                                }
+                                                rowStars.rate(rowStars.queuedFile, rowStars.queuedTitle, rowStars.queuedOriginal, target);
                                             }
                                             Connections {
                                                 target: rowStars.queued !== 0 && root.hasTrackEditing ? root.trackEditController : null
                                                 ignoreUnknownSignals: true
                                                 function onCommentLimitChanged() {
-                                                    if (!root.trackEditController.indexReading) {
-                                                        const target = rowStars.queued;
-                                                        rowStars.queued = 0;
-                                                        rowStars.rate(target);
+                                                    const controller = root.trackEditController;
+                                                    if (controller.indexReading) {
+                                                        // The read this click waited for went stale (a save
+                                                        // landed) and none was started again: ask for it. A
+                                                        // read that is running is not started twice.
+                                                        controller.readIndex(root.rekordboxPath, root.enginePath);
+                                                        return;
                                                     }
+                                                    rowStars.answerQueued();
                                                 }
                                             }
                                             Row {
@@ -5086,32 +5110,48 @@ Page {
                                                 onPositionChanged: mouse => rowStars.hoveredStar = rowStarsArea.starAt(mouse.x)
                                                 onEntered: rowStars.hoveredStar = 0
                                                 onExited: rowStars.hoveredStar = 0
+                                                // A press pulled off the stars and let go outside them,
+                                                // or taken over by the list as it scrolls, leaves no
+                                                // preview behind (no exit is sent then).
+                                                onCanceled: rowStars.hoveredStar = 0
+                                                onReleased: mouse => {
+                                                    if (mouse.x < 0 || mouse.y < 0 || mouse.x > rowStarsArea.width || mouse.y > rowStarsArea.height) {
+                                                        rowStars.hoveredStar = 0;
+                                                    }
+                                                }
                                                 onClicked: mouse => {
                                                     const controller = root.trackEditController;
                                                     const stars = rowStarsArea.starAt(mouse.x);
                                                     // The current star takes the rating back.
                                                     const target = (rowStars.shown > 0 ? rowStars.shown : -1) === stars ? -1 : stars;
                                                     rowStars.refusal = "";
+                                                    // The click has been answered by the pointer: the stars
+                                                    // show what is staged, not the preview of this star.
+                                                    rowStars.hoveredStar = 0;
                                                     if (controller.indexReading) {
                                                         // The stick's index is not read yet: the click is kept
                                                         // and lands once it is. The read is asked for without
                                                         // showing this track, so an open details pane stays
                                                         // as it is.
+                                                        rowStars.queuedFile = trackDelegate.filePath;
+                                                        rowStars.queuedTitle = trackDelegate.title;
+                                                        rowStars.queuedOriginal = trackDelegate.rating > 0 ? trackDelegate.rating : -1;
                                                         rowStars.queued = target;
                                                         controller.readIndex(root.rekordboxPath, root.enginePath);
                                                         return;
                                                     }
-                                                    rowStars.rate(target);
+                                                    rowStars.rate(trackDelegate.filePath, trackDelegate.title,
+                                                        trackDelegate.rating > 0 ? trackDelegate.rating : -1, target);
                                                 }
-                                                ToolTip.visible: rowStars.refusal.length > 0 && containsMouse
-                                                ToolTip.delay: 0
-                                                ToolTip.text: rowStars.refusal
                                             }
-                                            // Rated or not, what the stars say, for a
-                                            // row that cannot be rated here.
-                                            ToolTip.visible: !rowStars.editable && starsHover.hovered
-                                            ToolTip.delay: 400
-                                            ToolTip.text: rowStars.shown > 0
+                                            // What the last refused click said, also when the stars
+                                            // can no longer be clicked (the stick could not be read);
+                                            // else, for a row that cannot be rated here, what the
+                                            // stars say.
+                                            ToolTip.visible: (rowStars.refusal.length > 0 || !rowStars.editable) && starsHover.hovered
+                                            ToolTip.delay: rowStars.refusal.length > 0 ? 0 : 400
+                                            ToolTip.text: rowStars.refusal.length > 0 ? rowStars.refusal
+                                                : rowStars.shown > 0
                                                 ? "Rated " + rowStars.shown + (rowStars.shown === 1 ? " star" : " stars") : "Not rated"
                                             HoverHandler { id: starsHover }
                                         }

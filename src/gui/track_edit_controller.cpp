@@ -42,6 +42,7 @@ TrackEditController::TrackEditController(QObject *parent) : QObject(parent)
         }
         if (m_hold) {
             m_held = std::move(read);
+            emit holdIndexForTestingChanged();
             return;
         }
         takeRead(std::move(read));
@@ -190,6 +191,7 @@ void TrackEditController::invalidate()
     m_index = {};
     m_indexState = IndexState::None;
     m_held.reset();
+    emit holdIndexForTestingChanged();
     if (!m_shownFile.isEmpty()) {
         buildIndex();
     }

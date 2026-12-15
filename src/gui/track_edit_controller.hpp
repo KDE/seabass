@@ -62,6 +62,8 @@ class TrackEditController : public QObject
     // the pane in its "reading" state.
     Q_PROPERTY(bool holdIndexForTesting READ holdIndexForTesting WRITE setHoldIndexForTesting NOTIFY
                    holdIndexForTestingChanged)
+    // Test seam: true once a read finished and is held back (see above).
+    Q_PROPERTY(bool indexHeldForTesting READ indexHeldForTesting NOTIFY holdIndexForTestingChanged)
     // Test seam: how many reads of the stick this controller has started.
     Q_PROPERTY(int indexBuildsForTesting READ indexBuildsForTesting NOTIFY commentLimitChanged)
 
@@ -74,6 +76,7 @@ public:
     QVariantMap commentLimit() const { return m_commentLimit; }
     bool indexReading() const { return m_indexState == IndexState::None || m_indexState == IndexState::Building; }
     bool holdIndexForTesting() const { return m_hold; }
+    bool indexHeldForTesting() const { return m_held.has_value(); }
     void setHoldIndexForTesting(bool hold);
     int indexBuildsForTesting() const { return m_builds; }
     // Test seam: run by every read of the stick, on its worker thread,

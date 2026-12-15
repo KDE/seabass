@@ -86,9 +86,13 @@ TestCase {
         failOnWarning(/ReferenceError/);
     }
     property string lastPlaylistBefore: ""
+    // The row size the settings had, put back after every test (the stars
+    // tests set their own).
+    readonly property int savedRowSize: realAppSettings.trackRowSize
     function cleanup() {
         EditSessionRegistry.discardAll();
         realPlayback.stop();
+        realAppSettings.trackRowSize = savedRowSize;
     }
 
     // A fresh stick, its rekordbox tracks read, and a pane over it.
@@ -911,6 +915,17 @@ TestCase {
         tryVerify(() => !t.controller.hasStagedRating(b.filePath), 30000, "the current star takes the rating back");
         moveOff(t, rowB);
         compare(litStars(rowB).length, 0);
+        // The pointer stays over the star it clicked: the row shows the
+        // rating gone, not the preview of the star under the pointer.
+        clickRowStar(rowB, 4);
+        tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "staged for the next step");
+        const star4 = findChild(rowB, "rowStar4");
+        mouseMove(star4, star4.width / 2, star4.height / 2);
+        tryVerify(() => findChild(rowB, "rowStars").hoveredStar === 4, 30000, "the pointer is on star 4");
+        mouseClick(star4);
+        tryVerify(() => !t.controller.hasStagedRating(b.filePath), 30000, "clicked away with the pointer still there");
+        tryCompare(findChild(rowB, "rowStars"), "hoveredStar", 0);
+        compare(litStars(rowB).length, 0, "no star stays lit under the pointer");
         clickRowStar(rowB, 4);
         tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "staged again");
         // The panel on B shows the row's rating, with the pending mark.
@@ -973,6 +988,20 @@ TestCase {
         const current = t.list.currentIndex;
         const hadTrack = realPlayback.hasTrack;
         const loaded = realPlayback.currentFilePath;
+        // A press on a star and a pull away from it: the stars keep the
+        // press, so no drag of the track begins and nothing is rated.
+        const star5 = findChild(row, "rowStar5");
+        atRest(star5);
+        mousePress(star5, star5.width / 2, star5.height / 2);
+        for (let dx = 10; dx <= 120; dx += 10) {
+            mouseMove(star5, star5.width / 2 + dx, star5.height / 2);
+            compare(t.page.dragging, false, "no drag began while pulling");
+        }
+        mouseRelease(star5, star5.width / 2 + 120, star5.height / 2);
+        compare(t.page.dragging, false, "no drag began");
+        compare(t.controller.hasStagedRating(a.filePath), false, "a pull away from the star rates nothing");
+        compare(t.page.trackPanelOpen, false, "and opens nothing");
+        moveOff(t, row);
         clickRowStar(row, 5);
         tryVerify(() => t.controller.hasStagedRating(a.filePath), 30000);
         compare(t.page.trackPanelOpen, false, "the details stay closed");
@@ -1116,6 +1145,55 @@ TestCase {
         compare(area.cursorShape, Qt.ArrowCursor, "no pointing hand");
         verify(findChild(row, "rowStar3").visible, "the stars are shown");
         compare(t.page.trackPanelOpen, false);
+    }
+
+    // A click made while the stick is read, a save landing meanwhile: the
+    // read it waited for goes stale, and with no track shown in the
+    // details nothing asks for another. The click asks again, and lands
+    // once, on its own track and with its own value.
+    function test_17b_aClickWaitingForAStaleReadIsNotLeftStuck() {
+        const t = starsPage();
+        const all = tracks(t.env).filter(x => x.filePath && x.rating <= 0);
+        const b = all[1];
+        const c = all[2];
+        t.controller.holdIndexForTesting = true;
+        compare(t.controller.indexReading, true);
+        clickRowStar(rowFor(t, b.filePath), 4);
+        compare(t.controller.hasStagedRating(b.filePath), false, "nothing is staged before the read");
+        tryVerify(() => t.controller.indexHeldForTesting, 30000, "the read has finished and is held back");
+        // The save: the index is dropped; no track is shown, so the
+        // controller does not read it again by itself.
+        t.controller.invalidate();
+        t.controller.holdIndexForTesting = false;
+        tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "the click landed after the read was asked for again");
+        compare(t.controller.stagedRating(b.filePath), 4, "with its own value");
+        compare(t.controller.hasStagedRating(c.filePath), false, "and on no other track");
+        compare(EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(t.env.stick + "/PIONEER")).pendingCount, 1);
+        compare(findChild(rowFor(t, b.filePath), "rowStars").queued, 0, "no click is left waiting");
+    }
+
+    // The read the click waited for fails: the row says so, in words
+    // that say what happened, why and what to do, and shows them under
+    // the pointer although its stars can no longer be clicked.
+    function test_17c_aClickWhoseReadFailsIsAnsweredOnTheRow() {
+        const t = starsPage();
+        const b = tracks(t.env).filter(x => x.filePath && x.rating <= 0)[1];
+        verify(stickFixture.writeText(t.env.stick + "/Engine Library/Database2/m.db", "not a database"),
+               "Engine's database replaced by something unreadable");
+        const row = rowFor(t, b.filePath);
+        const stars = findChild(row, "rowStars");
+        clickRowStar(row, 3);
+        tryVerify(() => stars.refusal.length > 0, 30000, "the row has an answer");
+        compare(t.controller.hasStagedRating(b.filePath), false, "nothing was staged");
+        verify(stars.refusal.indexOf("could not read the Engine library") >= 0, "what happened: " + stars.refusal);
+        verify(stars.refusal.indexOf("Read Again") >= 0, "what to do next: " + stars.refusal);
+        verify(stars.refusal.indexOf("\u2014") < 0 && stars.refusal.indexOf("--") < 0, "no dashes");
+        tryVerify(() => !stars.editable, 30000, "the stars cannot be clicked any more");
+        const star = findChild(row, "rowStar2");
+        atRest(star);
+        mouseMove(star, star.width / 2, star.height / 2);
+        tryVerify(() => stars.ToolTip.visible, 30000, "the answer is shown under the pointer");
+        compare(stars.ToolTip.text, stars.refusal, "the tooltip says it");
     }
 
     // Below Large the stars are not built at all.
