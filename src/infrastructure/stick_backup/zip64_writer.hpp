@@ -193,9 +193,9 @@ public:
 
     // Joins the hashing thread, if there is one, and frees its buffers;
     // the next large entry starts a new one. Not while an entry is open.
-    // Abandoning an entry and
-    // finish() do this themselves; ArchiveUpdater::releaseHashThread() does it for a
-    // cancelled backup that waits for keep or discard between entries.
+    // Abandoning an entry and finish() do this themselves;
+    // ArchiveUpdater::releaseHashThread() does it for a cancelled backup
+    // that waits for keep or discard between entries.
     void releaseHashThread();
 
     // Carried entries followed by every entry added so far (excluding an

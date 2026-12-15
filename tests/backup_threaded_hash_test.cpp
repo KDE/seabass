@@ -540,28 +540,32 @@ int main()
     // of untouched anonymous memory, which all read the kernel's one zero
     // page, so nothing near 4 GiB is allocated; hashed inline, so nothing
     // is copied. The CRC it must give comes from zlib's crc32_combine.
+    // Not on Windows, which has no mmap; there the case is left out when
+    // compiling rather than skipped at run time. Elsewhere a failed mmap
+    // fails the test: a skip would pass without checking anything.
     {
-        const std::size_t size = (std::size_t{4} << 30) + 4097;
+        static_assert(sizeof(std::size_t) >= 8, "a span past 4 GiB needs a 64-bit size_t");
+        const std::uint64_t size = (std::uint64_t{4} << 30) + 4097;
         void *mapped = mmap(nullptr, size, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (mapped == MAP_FAILED) {
-            std::cout << "case 12 skipped: no 4 GiB of address space\n";
-        } else {
-            const std::vector<Bytef> zeros(16 * MiB, 0);
-            const uLong crcBlock = ::crc32(0L, zeros.data(), static_cast<uInt>(zeros.size()));
-            uLong expected = ::crc32(0L, Z_NULL, 0);
-            for (std::size_t done = 0; done + zeros.size() <= size; done += zeros.size()) {
-                expected = ::crc32_combine(expected, crcBlock, static_cast<z_off_t>(zeros.size()));
-            }
-            expected = ::crc32(expected, zeros.data(), static_cast<uInt>(size % zeros.size()));
-
-            BackgroundChecksum inline_(8u << 20, Sha256::Implementation::Automatic, false);
-            inline_.feed(std::span<const std::byte>(static_cast<const std::byte *>(mapped), size));
-            const auto got = inline_.finish();
-            munmap(mapped, size);
-            assert(got.bytes == size);
-            assert(got.crc32 == static_cast<std::uint32_t>(expected) && "the CRC covers all 4 GiB + 4097 bytes");
-            std::cout << "case 12 (a span past 4 GiB gets the CRC of all of it) OK\n";
+            std::cerr << "case 12: no 4 GiB of address space for the mapping\n";
+            return 1;
         }
+        const std::vector<Bytef> zeros(16 * MiB, 0);
+        const uLong crcBlock = ::crc32(0L, zeros.data(), static_cast<uInt>(zeros.size()));
+        uLong expected = ::crc32(0L, Z_NULL, 0);
+        for (std::size_t done = 0; done + zeros.size() <= size; done += zeros.size()) {
+            expected = ::crc32_combine(expected, crcBlock, static_cast<z_off_t>(zeros.size()));
+        }
+        expected = ::crc32(expected, zeros.data(), static_cast<uInt>(size % zeros.size()));
+
+        BackgroundChecksum inline_(8u << 20, Sha256::Implementation::Automatic, false);
+        inline_.feed(std::span<const std::byte>(static_cast<const std::byte *>(mapped), size));
+        const auto got = inline_.finish();
+        munmap(mapped, size);
+        assert(got.bytes == size);
+        assert(got.crc32 == static_cast<std::uint32_t>(expected) && "the CRC covers all 4 GiB + 4097 bytes");
+        std::cout << "case 12 (a span past 4 GiB gets the CRC of all of it) OK\n";
     }
 #endif
 
@@ -579,8 +583,10 @@ int main()
             const BackupManifest manifest = f.manifest();
             PosixArchiveFile destination(compacted, PosixArchiveFile::OpenMode::ReadWrite);
             const int threadsBefore = hashThreads();
+            BackgroundChecksum::resetLargestBufferForTesting();
             const CompactionResult result = compactArchive(reader, manifest, destination);
             assert(!result.cancelled && result.entries > 0);
+            assert(BackgroundChecksum::largestBufferForTesting() > 0 && "compaction hashed on the thread");
             assert(hashThreads() == threadsBefore && "compaction's writer is gone, and its thread with it");
         }
         assert(BackupStick::verify(compacted).ok);
