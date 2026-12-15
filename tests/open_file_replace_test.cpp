@@ -22,6 +22,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -732,7 +733,8 @@ int main()
         check(read(stick.pdb) == "theirs" && result.error.contains("another program changed export.pdb"),
               "export.pdb written before the commit stays theirs: " + result.error.toStdString());
     }
-    // Seabass's own writes are nobody else's: m.db and its log in place,
+    // Seabass's own writes are nobody else's: m.db and its log in place
+    // (emptied: a copy is taken only of an m.db without rows in a log),
     // then two changes through the scratch copy. Nor is another time on
     // the same bytes: FAT gives m.db one when a connection to it closes.
     for (const bool fails : {false, true}) {
@@ -757,7 +759,7 @@ int main()
             };
             const SaveLoopResult result = stick.save({
                 change(stick.db, [&](SaveContext &) {
-                    (void)writes(wal, "wal after");
+                    (void)writes(wal, "");
                     return writes(stick.db, direct);
                 }),
                 scratch(direct, "first"),
@@ -1162,6 +1164,46 @@ int main()
         check(waited > 0 && result.error.contains("refused on purpose") != changed,
               "a held m.db is waited for before it is copied: " + result.error.toStdString());
         check(read(stick.db) == (changed ? "theirs" : stick.dbBefore), "and m.db is as the other program left it");
+    }
+    // A batch of files renamed at its end waits for an open one as a single
+    // replace does, and says what was in the way when it may not wait.
+    for (const bool waits : {true, false}) {
+        const Stick stick("batch_held");
+        const fs::path first = stick.engine / "Artwork" / "a.jpg";
+        const fs::path second = stick.engine / "Artwork" / "b.jpg";
+        write(first, "old a");
+        write(second, "old b");
+        const OpenElsewhere other(second, waits ? 300ms : ForGood);
+        std::optional<infrastructure::NeverWait> atOnce;
+        if (!waits) {
+            atOnce.emplace();
+        }
+        infrastructure::DeferredDurableWrites batch;
+        check(batch.write(pathToUtf8(first), "new a") && batch.write(pathToUtf8(second), "new b"), "the batch is written");
+        std::string error;
+        check(batch.commit(error) == waits, "the batch lands once the file is let go: " + error);
+        check(read(second) == (waits ? "new b" : "old b"), "the open file holds " + read(second));
+        check(waits || error.contains("(another program has it open)"), "the error says why: " + error);
+        check(!fs::exists(pathToUtf8(second) + ".tmp-seabass-write"), "no temporary file is left");
+    }
+    // Let go of as a read begins: what that read finds is what counts, not
+    // what the file held while the other program still had it.
+    {
+        const Stick stick("let_go_as_read");
+        bool asked = false;
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &) {
+            if (!std::exchange(asked, true)) {
+                write(stick.db, "theirs");
+            }
+            return false;
+        };
+        std::string found;
+        check(infrastructure::readWhileOpen(pathToUtf8(stick.db), [&] {
+            found = read(stick.db);
+            return true;
+        }), "the file is read");
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        check(asked && found == "theirs", "the read finds what the other program left: " + found);
     }
     std::cout << (failures == 0 ? "all passed\n" : "FAILED\n");
     return failures == 0 ? 0 : 1;

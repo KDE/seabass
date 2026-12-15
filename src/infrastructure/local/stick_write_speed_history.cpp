@@ -111,7 +111,7 @@ void StickWriteSpeedHistory::writeAll(const std::vector<Line> &lines) const
     }
     std::error_code ec;
     fs::create_directories(m_path.parent_path(), ec);
-    if (!infrastructure::writeFileDurablyAtomic(pathToUtf8(m_path), out.str())) {
+    if (!infrastructure::writeFileDurablyAtomic(pathToUtf8(m_path), out.str(), infrastructure::WhenOpen::Fail)) {
         throw std::runtime_error("could not write " + pathToUtf8(m_path));
     }
 }

@@ -582,7 +582,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
 // Renames `from` over `target`. `from` may be the open one too: a virus
 // scanner looks at a file that has just been written.
 bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen,
-                 const std::function<MayReplace()> &mayReplace)
+                 const std::function<MayReplace()> &mayReplace, std::error_code *error = nullptr)
 {
     // `mayReplace` alone says whether the target changed meanwhile: a time
     // that moved on the same bytes is no change to it (#271).
@@ -596,6 +596,9 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
         [&] {
             std::error_code ec;
             fs::rename(from, target, ec);
+            if (error) {
+                *error = ec;
+            }
             return !ec;
         },
         whenOpen != WhenOpen::Fail, stillFine, mayReplace);
@@ -624,6 +627,13 @@ OpenFileWaitWatcher::OpenFileWaitWatcher() : m_outer(std::exchange(waitWatcher, 
 OpenFileWaitWatcher::~OpenFileWaitWatcher()
 {
     waitWatcher = m_outer;
+}
+
+NeverWait::NeverWait() : m_outer(std::exchange(mayWait, false)) {}
+
+NeverWait::~NeverWait()
+{
+    mayWait = m_outer;
 }
 
 void neverWaitOnThisThread()
@@ -672,9 +682,11 @@ bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt
 {
     // The attempt is made even for a file a test holds, as on Windows,
     // where the copy only fails after what the attempt looked at first.
+    // Held or not is what it was when the attempt began: asked after it, a
+    // file let go of in between would pass with what was read before.
     const auto read = [&] {
-        const bool done = attempt();
-        return done && !unreadableForTesting(path);
+        const bool held = unreadableForTesting(path);
+        return attempt() && !held;
     };
     if (read()) {
         return true;
@@ -1001,14 +1013,14 @@ bool DeferredDurableWrites::commit(std::string &error)
     // rollback takes those away, and the rest of the temps go here.
     for (std::size_t i = 0; i < m_entries.size(); ++i) {
         std::error_code ec;
-        fs::rename(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), ec);
-        if (ec) {
+        if (!replaceFile(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), WhenOpen::Wait, {}, &ec)) {
             const std::string path = m_entries[i].path;
+            const std::string why = ec.message() + lastReplaceNote();
             m_entries.erase(m_entries.begin(), m_entries.begin() + static_cast<std::ptrdiff_t>(i));
             for (const std::string &file : firstFiles) {
                 fsyncDirectoryContaining(file);
             }
-            return failWith(path, ec.message());
+            return failWith(path, why);
         }
     }
     // The names are durable only once their folders are: a folder that

@@ -46,6 +46,19 @@ constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 // The GUI thread says this of itself once: nothing is tried again there.
 void neverWaitOnThisThread();
 bool mayWaitOnThisThread();
+// The same while one lives: for work beside a save, on a thread where
+// nobody would be told what it waits for and Cancel would not end it.
+class NeverWait
+{
+public:
+    NeverWait();
+    ~NeverWait();
+    NeverWait(const NeverWait &) = delete;
+    NeverWait &operator=(const NeverWait &) = delete;
+
+private:
+    bool m_outer;
+};
 
 // Whether somebody has `path` open, so that it cannot be replaced, moved
 // or removed now. Windows only; false elsewhere, for a file that is not
