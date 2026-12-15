@@ -582,6 +582,9 @@ ListView {
         const si = rows.findIndex(r => r.path === source.path);
         const at = root.indexAt(root.width / 2, y);
         const item = at >= root.fixedRowCount ? root.itemAtIndex(at) : null;
+        if (si >= 0 && at < 0) {
+            return root.planDropBelowTheRows(rows, si, y);
+        }
         if (si < 0 || item === null || item === undefined || item.treeRow === undefined || item.isNew) {
             return null;
         }
@@ -638,9 +641,25 @@ ListView {
         }
         return {intoPath: into, parentTitles: parentTitles, before: before, lineY: lineY, lineDepth: lineDepth};
     }
+    // Below the last row (the empty part of the list, the entries under
+    // it): last at the top level, so a row can leave an open folder that
+    // is the last one at the top level. Nothing when the last row is no
+    // tree row, or the row dragged already is last at the top level.
+    function planDropBelowTheRows(rows, si, y) {
+        const last = root.count - 1;
+        const item = last >= root.fixedRowCount ? root.itemAtIndex(last) : null;
+        if (item === null || item === undefined || item.treeRow === undefined || y < item.y + item.height) {
+            return null;
+        }
+        if (rows[si].depth === 0 && root.nextSiblingName(rows, si).length === 0) {
+            return null;
+        }
+        return {intoPath: "", parentTitles: [], before: "", lineY: item.y + item.height, lineDepth: 0};
+    }
     function beginRowDrag(row) {
         root.dragRow = row ?? null;
         root.dropPlan = null;
+        root.folderToOpen = null;
         root.closeSummary();
     }
     function moveRowDrag(scenePosition) {
@@ -664,15 +683,35 @@ ListView {
         if (at < 0) {
             return;
         }
+        const titles = root.titlesAt(rows, at);
         // The folder it goes into opens, so the row dropped is not lost
-        // from sight.
+        // from sight: once the host has staged the move (it shows among
+        // treeEdits), not on a refusal.
         if (plan.intoPath.length > 0) {
             const folder = root.treeRowByPath.get(plan.intoPath);
             if (folder !== undefined && root.closedFolders.has(folder.key)) {
-                root.scanController.setPlaylistFolderCollapsed(folder.key, false);
+                root.folderToOpen = {key: folder.key, titles: titles, parent: plan.parentTitles,
+                                     count: root.stagedMoveCount(titles, plan.parentTitles)};
             }
         }
-        root.treeMoveRequested(root.titlesAt(rows, at), plan.parentTitles, plan.before);
+        root.treeMoveRequested(titles, plan.parentTitles, plan.before);
+    }
+    // A closed folder a drop goes into, waiting for the move to be staged:
+    // {key, titles, parent, count (such moves staged before the drop)}.
+    property var folderToOpen: null
+    function stagedMoveCount(titles, parent) {
+        const same = (a, b) => (a ?? []).join("\u001f") === b.join("\u001f");
+        return (root.treeEdits ?? []).filter(e => e.kind === "move" && same(e.titles, titles)
+                                             && same(e.parent, parent)).length;
+    }
+    onTreeEditsChanged: {
+        const wait = root.folderToOpen;
+        if (wait !== null && root.stagedMoveCount(wait.titles, wait.parent) > wait.count) {
+            root.folderToOpen = null;
+            if (root.closedFolders.has(wait.key)) {
+                root.scanController.setPlaylistFolderCollapsed(wait.key, false);
+            }
+        }
     }
     // Where it goes: an insertion line, and the row dragged, by its name.
     Rectangle {

@@ -11,7 +11,8 @@ import SeabassGui
 // entry, a row dragged onto a folder or between rows (what it asks of the
 // host, the drop mark), drag off while the filter is on, a click that is
 // still a click, and the staged moves and new folders shown before Save.
-// Against a stand-in controller; the page's own wiring is in tst_ScanPage.
+// Against a stand-in controller, and a moved row dragged again against the
+// real one; the page's own wiring is in tst_ScanPage.
 TestCase {
     id: testCase
     name: "PlaylistFolderEditing"
@@ -65,8 +66,16 @@ TestCase {
             property int folderAsks: 0
             onPlaylistPicked: (index, name) => picked = picked.concat([index + ":" + name])
             onNewFolderRequested: folderAsks++
-            onTreeMoveRequested: (titles, parentTitles, before) => moves = moves.concat(
-                [titles.join("/") + " > " + parentTitles.join("/") + " > " + before])
+            // Like the page: the move is staged later (after a lookup), and
+            // shows among treeEdits; refuseMoves stands for a refusal.
+            property bool refuseMoves: false
+            onTreeMoveRequested: (titles, parentTitles, before) => {
+                moves = moves.concat([titles.join("/") + " > " + parentTitles.join("/") + " > " + before]);
+                if (!refuseMoves) {
+                    Qt.callLater(() => treeEdits = treeEdits.concat(
+                        [{kind: "move", titles: titles, parent: parentTitles, before: before}]));
+                }
+            }
         }
     }
 
@@ -157,7 +166,18 @@ TestCase {
         m.fake.collapsedPlaylistFolders = ["Sets"];
         dragDrop(m.list, "Solo", "Sets", 0.5);
         compare(m.list.moves.join(), "Solo > Sets > ");
-        compare(m.fake.collapsedPlaylistFolders.length, 0);
+        // Once staged.
+        tryVerify(() => m.fake.collapsedPlaylistFolders.length === 0, 2000, "the folder opens");
+    }
+
+    function test_aClosedFolderStaysClosedWhenTheMoveIsRefused() {
+        const m = makeList({refuseMoves: true});
+        m.fake.collapsedPlaylistFolders = ["Sets"];
+        dragDrop(m.list, "Solo", "Sets", 0.5);
+        compare(m.list.moves.join(), "Solo > Sets > ");
+        wait(50);
+        compare(m.fake.collapsedPlaylistFolders.join(), "Sets");
+        compare(m.fake.toggled.length, 0);
     }
 
     function test_aFolderCanBeDroppedIntoAFolder() {
@@ -223,6 +243,32 @@ TestCase {
         dragDrop(m.list, "Solo", "Empty", 0.9);
         // A folder's lower edge: "Empty" holds nothing, so after it.
         compare(m.list.moves.join(), "Solo >  > ");
+    }
+
+    // Below the rows, past an open folder that is last at the top level:
+    // last at the top level, not last in that folder.
+    function test_droppedBelowTheRowsItGoesLastAtTheTopLevel() {
+        const m = makeList();
+        m.fake.playlistTreeRows = [node("Solo", 0, false, true), node("Sets", 0, true, false),
+                                   node("Sets/Warmup", 1, false, true), node("Sets/Peak", 1, false, true)];
+        waitForRendering(m.list);
+        const below = at(m.list, "Sets/Peak", 1);
+        dragStart(m.list, "Sets/Warmup");
+        mouseMove(m.list, below.x, below.y + 4, 20, Qt.LeftButton);
+        mouseMove(m.list, below.x, below.y + 10, 20, Qt.LeftButton);
+        const line = findChild(m.list, "playlistDropLine");
+        verify(line.visible, "an insertion line");
+        compare(line.x, 8, "at the margin");
+        drop(m.list);
+        compare(m.list.moves.join(), "Sets/Warmup >  > ");
+        // Now last at the top level: there already.
+        // The rows are made again once it is staged: asked afresh.
+        tryVerify(() => m.list.treeRowByPath.get("Sets/Warmup").depth === 0, 2000, "staged");
+        dragStart(m.list, "Sets/Warmup");
+        mouseMove(m.list, below.x, below.y + 4, 20, Qt.LeftButton);
+        mouseMove(m.list, below.x, below.y + 10, 20, Qt.LeftButton);
+        drop(m.list);
+        compare(m.list.moves.length, 1);
     }
 
     function test_whereItAlreadyIsOrIntoItselfAsksNothing() {
@@ -349,6 +395,82 @@ TestCase {
                             {kind: "move", titles: ["Solo"], parent: ["Fresh"], before: ""}];
         compare(names(m.list), "All tracks|Sets|Sets/Warmup|Sets/Peak|Crate|Crate/Inner|Empty|Fresh|Solo");
         compare(row(m.list, "Solo").depth, 1);
+    }
+
+    // ---- Against the real playlist edit controller, on a stick copy ----
+
+    // tests/qml/ -> tests/fixtures/anonymized_library.
+    readonly property string fixtureRoot: {
+        const url = Qt.resolvedUrl("../fixtures/anonymized_library").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+    Component {
+        id: realEditsComponent
+        PlaylistEditController {}
+    }
+    // Wired like the page: a drag asks the controller, the rows show what
+    // it has staged.
+    Component {
+        id: realListComponent
+        PlaylistListView {
+            id: realList
+            width: 300
+            height: 400
+            canCreate: true
+            treeDragEnabled: true
+            property var edits: null
+            property string pioneer: ""
+            property string engine: ""
+            treeEdits: edits !== null && edits.pendingRevision >= 0 ? edits.stagedTreeEdits() : []
+            onTreeMoveRequested: (titles, parentTitles, before) => edits.movePlaylist(pioneer, engine, titles,
+                                                                                      parentTitles, before)
+        }
+    }
+
+    // A row moved and not saved yet is dragged again, into and out of a
+    // folder that is still to be made, by the pointer like a user: every
+    // move is staged, none refused, and the rows follow each one.
+    function test_aMovedRowIsDraggedAgainBeforeSave() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        compare(stickFixture.plantPlaylist(stick, "Picked", ["rekordbox", "onelibrary"], 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "Crate"), edits.errorMessage);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        const fake = createTemporaryObject(fakeScanComponent, testCase, {
+            playlistTreeRows: [node("Picked", 0, false, true)], playlistTrackCounts: ({"Picked": 1})});
+        const list = createTemporaryObject(realListComponent, testCase, {
+            scanController: fake, edits: edits, pioneer: pioneer, engine: engine});
+        waitForRendering(list);
+        compare(names(list), "All tracks|Picked|Crate");
+        const moved = (depth, count) => {
+            tryCompare(edits, "busy", false, 60000);
+            compare(edits.errorMessage, "");
+            tryCompare(session, "pendingCount", count, 5000);
+            tryVerify(() => list.treeRowByPath.get("Picked").depth === depth, 2000, "at depth " + depth);
+            verify(row(list, "Picked").pendingMove);
+            compare(row(list, "Picked").depth, depth);
+        };
+        dragDrop(list, "Picked", "Crate", 0.5);
+        moved(1, 2);
+        // Moved, and dragged again: out of the folder, before it.
+        dragDrop(list, "Picked", "Crate", 0.1);
+        moved(0, 3);
+        compare(names(list), "All tracks|Picked|Crate");
+        // And back in.
+        dragDrop(list, "Picked", "Crate", 0.5);
+        moved(1, 4);
+        compare(names(list), "All tracks|Crate|Picked");
+        compare(JSON.stringify(edits.stagedTreeEdits().map(e => e.kind === "folder" ? e.name
+                                                         : e.titles.join("/") + ">" + e.parent.join("/"))),
+                JSON.stringify(["Crate", "Picked>Crate", "Crate/Picked>", "Picked>Crate"]));
+        edits.discardLeftOverEdits(pioneer, engine);
     }
 
     function test_noStagedEditsLeaveTheRowsAsTheyAre() {

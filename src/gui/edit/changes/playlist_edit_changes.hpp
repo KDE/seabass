@@ -632,14 +632,21 @@ private:
 // that is missing, is no folder, or is the node or lies inside it; a
 // sibling of the node's title in the target; a `before` the target lacks;
 // (Engine) smart playlists filed under a node that changes parent.
+// Engine has no folder type: a target holding others is a folder, one
+// with tracks and no children is refused, and an empty childless one is
+// a folder only when a CreateFolderChange earlier in this save made it,
+// or rekordbox or OneLibrary has a folder of those titles; else refused.
 // Nothing moved anywhere is a skip.
 class MovePlaylistChange : public PendingChange
 {
 public:
     MovePlaylistChange(QString pioneerRoot, QString enginePath, std::vector<std::string> playlist,
-                       std::vector<std::string> parent, std::string before, QStringList libraries);
+                       std::vector<std::string> parent, std::string before, QStringList libraries,
+                       int staging = 0);
 
-    static QString idFor(const std::vector<std::string> &playlist);
+    // `staging` above 0 tells apart moves of one node staged one after
+    // another (moves stack): each keeps its own id.
+    static QString idFor(const std::vector<std::string> &playlist, int staging = 0);
 
     QString id() const override;
     QString owner() const override;
@@ -662,6 +669,7 @@ private:
     std::vector<std::string> m_parent;
     std::string m_before;
     QStringList m_libraries;
+    int m_staging = 0;
 };
 
 // Creates an empty folder named `name` at the top level, last there, in
@@ -670,6 +678,9 @@ private:
 // into a folder once something is moved into it. A library that already
 // has a folder of that name at the top level is left alone; one with a
 // playlist of that name there refuses the whole change, nothing written.
+// Engine's top-level playlist of that name: left alone when it holds
+// others, or is empty and rekordbox or OneLibrary has the folder;
+// refused when it holds tracks, or is empty with no such folder beside it.
 // A name that is empty (trimmed), or holds "/" or ";", fails. Created
 // nowhere is a skip.
 class CreateFolderChange : public PendingChange

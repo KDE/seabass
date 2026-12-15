@@ -17,6 +17,7 @@
 #include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -290,7 +291,6 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                     m_trackDeletes.clear();
                     m_madeWhereMissing.clear();
                     m_requests.clear();
-                    m_treeMoves.clear();
                     ++m_pendingRevision;
                     emit pendingChanged();
                 }
@@ -329,13 +329,41 @@ bool titlesWithin(const std::vector<std::string> &inner, const std::vector<std::
 
 QString PlaylistEditController::treeEditRefusal(bool treeEdit) const
 {
+    // Everything waiting on this stick: what other controllers staged (a
+    // file drop's import, another page's playlist edit) as well as ours.
+    // Moves and new folders replay over the stick as it is; an edit or an
+    // import checked against the stick before them would land somewhere
+    // else.
+    // A track's own fields (a title, an analysis) name no playlist path,
+    // and are left out.
+    static const QStringList pathKinds{QStringLiteral("add-to-playlist"),    QStringLiteral("remove-from-playlist"),
+                                       QStringLiteral("move-in-playlist"),   QStringLiteral("place-in-playlist"),
+                                       QStringLiteral("rename-playlist"),    QStringLiteral("create-playlist"),
+                                       QStringLiteral("delete-playlist"),    QStringLiteral("delete-playlist-tracks"),
+                                       QStringLiteral("import-track")};
+    QStringList ids = m_session ? m_session->pendingIds() : QStringList();
     for (const QString &id : m_staged) {
-        if (isTreeEditId(id) != treeEdit) {
-            return treeEdit ? QStringLiteral("Other playlist edits are waiting to be saved. Save or discard them "
-                                             "first, then move playlists or create folders.")
-                            : QStringLiteral("A playlist or folder move or a new folder is waiting to be saved. Save "
-                                             "or discard it first, then edit playlists.");
+        if (!ids.contains(id)) {
+            ids << id;
         }
+    }
+    for (const QString &id : std::as_const(ids)) {
+        if (isTreeEditId(id) == treeEdit) {
+            continue;
+        }
+        if (treeEdit && m_staged.count(id) == 0 && !pathKinds.contains(id.section(QLatin1Char(':'), 1, 1))) {
+            continue;
+        }
+        if (!treeEdit) {
+            return QStringLiteral("A playlist or folder move or a new folder is waiting to be saved. Save or discard "
+                                  "it first, then edit playlists.");
+        }
+        if (id.startsWith(ImportTrackChange::idFor(std::string()))) {
+            return QStringLiteral("Tracks to import are waiting to be saved. Save or discard them first, then move "
+                                  "playlists or create folders.");
+        }
+        return QStringLiteral("Other playlist edits are waiting to be saved. Save or discard them first, then move "
+                              "playlists or create folders.");
     }
     return {};
 }
@@ -372,51 +400,21 @@ bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QS
     if (!attached) {
         return false;
     }
-    const QString id = MovePlaylistChange::idFor(playlist);
-    // By value: the lookup's turn comes after this returns.
-    const auto taken = [=, this]() -> QString {
-        if (m_staged.count(id) > 0) {
-            return QStringLiteral("\"%1\" is already waiting to be moved. Save first, then move it again.")
-                .arg(playlistTitles.back());
-        }
-        for (const auto &[movedId, moved] : m_treeMoves) {
-            if (m_staged.count(movedId) == 0) {
-                continue;
-            }
-            const QString movedName = QString::fromStdString(moved.back());
-            if (titlesWithin(playlist, moved)) {
-                return QStringLiteral("\"%1\" is inside \"%2\", which is waiting to be moved. Save first, then "
-                                      "move what is inside it.")
-                    .arg(playlistTitles.back(), movedName);
-            }
-            if (titlesWithin(parent, moved)) {
-                return QStringLiteral("The folder \"%1\" is waiting to be moved. Save first, then move something "
-                                      "into it.")
-                    .arg(movedName);
-            }
-        }
-        return {};
-    };
-    if (const QString refusal = taken(); !refusal.isEmpty()) {
-        setErrorMessage(refusal);
-        return false;
-    }
+    // Moves stack: one id per move asked, each replayed over the tree as
+    // the moves before it leave it (in the list and at Save).
+    const int staging = ++m_moveStagings;
+    const QString id = MovePlaylistChange::idFor(playlist, staging);
     lookUp(rekordboxPath, enginePath, playlistTitles.join(QLatin1Char('/')).toStdString(),
            [=, this](const PlaylistWhereabouts &where) {
-               if (const QString refusal = taken(); !refusal.isEmpty()) {
-                   setErrorMessage(refusal);
-                   return;
-               }
                if (where.onStick.isEmpty()) {
                    setErrorMessage(QStringLiteral("This stick has no library to move a playlist in."));
                    return;
                }
                if (!m_session->stage(std::make_unique<MovePlaylistChange>(rekordboxPath, enginePath, playlist, parent,
-                                                                          before, where.onStick))) {
+                                                                          before, where.onStick, staging))) {
                    return;  // the session reported why (another page's edits)
                }
                m_staged.insert(id);
-               m_treeMoves[id] = playlist;
                record(id, {QStringLiteral("move-playlist"), playlistTitles.join(PlaylistFileSeparator), QString(),
                            parentTitles.join(PlaylistFileSeparator), -1, beforeSibling});
                ++m_pendingRevision;
@@ -464,8 +462,9 @@ bool PlaylistEditController::createFolder(const QString &rekordboxPath, const QS
         }
         // A playlist of that name at the top level of rekordbox or
         // OneLibrary: refused here already. Engine's playlist of that name
-        // is told apart at Save (one holding tracks is refused, an empty
-        // one is the folder).
+        // is told apart at Save (one holding others is the folder, one
+        // holding tracks is refused, an empty one is the folder only where
+        // rekordbox or OneLibrary has that folder).
         QStringList playlists;
         for (const QString &library : where.having) {
             if (library != QLatin1String("engine") && !where.folders.contains(library)) {

@@ -260,11 +260,13 @@ public:
     // `parentTitles` the folder (empty: the top level), `beforeSibling`
     // the title it lands before in that folder (empty: last). Every check
     // against the libraries is made at Save, before the first write; here
-    // only what can be told from the titles, and what is staged: a move of
-    // the node, or of a folder above it or above the target, already
-    // waiting. Moves and new folders are not staged beside other playlist
-    // edits, and the reverse: the other edits name playlists by their
-    // paths before the save, which a move changes.
+    // only what can be told from the titles. Moves stack: the titles name
+    // the tree as the moves and new folders staged before leave it (as
+    // the list shows it), and Save applies them in that order. Moves and
+    // new folders are not staged beside other playlist edits or tracks to
+    // import, and the reverse: those name playlists by their paths before
+    // the save, which a move changes. Only Discard takes a staged move
+    // back, with everything else staged.
     Q_INVOKABLE bool movePlaylist(const QString &rekordboxPath, const QString &enginePath,
                                   const QStringList &playlistTitles, const QStringList &parentTitles,
                                   const QString &beforeSibling);
@@ -476,9 +478,9 @@ private:
     std::map<QString, QString> m_appliedRenames;
     QString m_lastSavedSummary;
     std::set<QString> m_staged;  // change ids
-    // The titles of each node a staged move moves, by change id (still
-    // staged only while its id is in m_staged).
-    std::map<QString, std::vector<std::string>> m_treeMoves;
+    // Counts the moves asked, so each staged move has its own change id
+    // (the session replaces a change staged under the same id).
+    int m_moveStagings = 0;
     // Set while movePlaylist or createFolder attaches the session: every
     // other edit is refused while one of theirs is staged.
     bool m_treeEdit = false;
