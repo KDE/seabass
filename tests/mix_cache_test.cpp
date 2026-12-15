@@ -129,7 +129,7 @@ int main()
             check(got->gridOnBeatRatio && *got->gridOnBeatRatio == 2.5, "the on-beat ratio");
             check(got->groove && closeTo((*got->groove)[2][2], 0.12346, 1e-7), "the groove, to 5 decimals");
             check(got->groove && (*got->groove)[0][95] == 0.0f, "a value under the fifth decimal is 0");
-            check(got->revision == musicanalyze::experimental::MixRevision && got->isValid(), "revision, no error");
+            check(got->revision == musicanalyze::experimental::mixRevision() && got->isValid(), "revision, no error");
         }
         const auto refusedBack = reloaded.lookup(other);
         check(refusedBack && refusedBack->error == musicanalyze::AnalysisError::TooShort && !refusedBack->kickLagMs && !refusedBack->gridOnBeatRatio,
@@ -249,28 +249,33 @@ int main()
         check(!MixCache(seabass::pathToUtf8(root)).lookup(audio).has_value(), "mtime changed: stale");
     }
 
-    // An entry of another revision is not trusted, and the next save
-    // leaves it out.
-    {
+    // An entry of another revision, older or newer than the linked
+    // library's mixRevision(), is not trusted, and the next save leaves
+    // it out: the cache compares with mixRevision(), not the header's
+    // MixRevision, so this does too.
+    for (const int delta : {-1, +1}) {
+        const std::string which = delta < 0 ? "an older revision" : "a newer revision";
         MixCache cache(seabass::pathToUtf8(root));
         cache.store(audio, sample());
-        check(cache.save(), "stored once more");
+        check(cache.save(), "stored once more for " + which);
         const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
         std::ifstream in(file, std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         in.close();
-        const std::string now = "\"revision\":\"" + std::to_string(musicanalyze::experimental::MixRevision) + "\"";
-        const std::string before = "\"revision\":\"" + std::to_string(musicanalyze::experimental::MixRevision - 1) + "\"";
+        const int linked = musicanalyze::experimental::mixRevision();
+        const std::string now = "\"revision\":\"" + std::to_string(linked) + "\"";
+        const std::string stored = "\"revision\":\"" + std::to_string(linked + delta) + "\"";
+        check(text.find(now) != std::string::npos, "stored at mixRevision() before " + which);
         for (std::size_t at = text.find(now); at != std::string::npos; at = text.find(now, at)) {
-            text.replace(at, now.size(), before);
+            text.replace(at, now.size(), stored);
         }
         writeFile(file, text);
-        MixCache older(seabass::pathToUtf8(root));
-        check(!older.lookup(audio).has_value() && !older.lookup(other).has_value(), "another revision: not trusted");
-        check(older.dirty() && older.save(), "dropped at the next save");
+        MixCache changed(seabass::pathToUtf8(root));
+        check(!changed.lookup(audio).has_value() && !changed.lookup(other).has_value(), which + ": not trusted, measured again");
+        check(changed.dirty() && changed.save(), which + ": dropped at the next save");
         std::ifstream again(file, std::ios::binary);
         const std::string left((std::istreambuf_iterator<char>(again)), std::istreambuf_iterator<char>());
-        check(left.empty(), "nothing of it is left: " + left);
+        check(left.empty(), which + ": nothing of it is left: " + left);
     }
 
     // A torn line costs its own entry only.
