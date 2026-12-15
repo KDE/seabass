@@ -27,6 +27,13 @@
 # tracks (a2f37: 0:00.080 to 1:01.000, ab36e6: 0:00.173 to 0:45.000) and
 # recorded where each had been, a cue origins file per track. Those cues
 # stay now, the memory cues go to free pads, and there is nothing to record.
+# Changed 2026-12-15, deliberately: a save that makes a new backup record
+# notes the files it declares absent (the cue origins file of #192) in the
+# same manifest write that names the record's copies, where it wrote the
+# manifest once for the copies and again for the absent line. The manifest
+# is still written durably (temp file, fsync, rename, folder sync), once,
+# with the same lines. Sync, Copy Cues, Merge Cues, the repair and Clean
+# Up each went 1 lower, the +1 #192 gave them for that entry.
 engine.cues 123
 engine.opensPerBatch 1
 engine.tracks 103
@@ -35,18 +42,18 @@ engine.tracksWithCues 99
 engine.writeRefusals 0
 matrix.addCue.durableWritesPerSave 5
 matrix.addCue.pdbParses 1
-matrix.cleanup.durableWritesPerSave 8
+matrix.cleanup.durableWritesPerSave 7
 matrix.cleanup.pdbParses 2
-matrix.copyCues.durableWritesPerSave 6
+matrix.copyCues.durableWritesPerSave 5
 matrix.deleteOrphan.durableWritesPerSave 3
 matrix.deviceSetting.durableWritesPerSave 4
-matrix.mergeCues.durableWritesPerSave 6
-matrix.repair.durableWritesPerSave 8
+matrix.mergeCues.durableWritesPerSave 5
+matrix.repair.durableWritesPerSave 7
 matrix.repair.pdbParses 1
 matrix.strayCue.durableWritesPerSave 13
 matrix.strayCue.encryptedOpensPerSave 2
 matrix.strayCue.pdbParsesPerSave 1
-matrix.sync.durableWritesPerSave 4
+matrix.sync.durableWritesPerSave 3
 matrix.sync.engineOpens 1
 onelibrary.tracks 100
 rekordbox.cues 131
