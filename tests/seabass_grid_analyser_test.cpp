@@ -30,8 +30,11 @@ int failures = 0;
 
 // How much earlier than the place its onsets peak at the library gives a
 // followed grid out: its own calibration against rekordbox, private to
-// lib/musicanalyze/src/grid.cpp. A change there is a change of the grid
-// revision, and this follows it.
+// lib/musicanalyze/src/grid.cpp. Mirrored here on purpose, and kept local
+// rather than exported from the library: it is a tripwire. A change of
+// the value in grid.cpp is a change of the grid revision
+// (musicanalyze::GridRevision), and this test fails until the mirror is
+// changed with it, so the two never move apart unnoticed.
 constexpr double FollowedGridEarlierMs = 3.0;
 
 void check(bool ok, const std::string &what)
