@@ -145,6 +145,12 @@ TestCase {
     // it: the repair takes its hold on that id.
     readonly property string pageLibraryId: EditSessionRegistry.libraryIdForPath("/nonexistent/TESTSTICK")
 
+    // The library whose direct-write hold a test has taken
+    // (tryEnterDirectWrite), so cleanup() releases it even when the test
+    // fails half way and would otherwise leave the stick held for every
+    // later test.
+    property string heldDirectWriteLibrary: ""
+
     // Check and Repair takes the stick's edit lock like every other direct
     // write (#250): while another task of this window holds the stick, no
     // repair starts. Without the hold the repair would run beside it.
@@ -155,6 +161,7 @@ TestCase {
         verify(pageLibraryId.length > 0, "the page's stick has a library id");
         verify(EditSessionRegistry.tryEnterDirectWrite(pageLibraryId, "TESTSTICK"),
                "the other task takes the stick");
+        testCase.heldDirectWriteLibrary = pageLibraryId;
         // The stand-in goes in before the first press, so a press that
         // gets past the refusal never reaches the real repair either.
         controllerFixture.makeFilesystemRepairSucceedWhenFinished();
@@ -165,6 +172,7 @@ TestCase {
                 "the repair does not start beside another task's hold");
         compare(repairFinishedSpy.count, 0, "and never reports an outcome");
         EditSessionRegistry.leaveDirectWrite(pageLibraryId);
+        testCase.heldDirectWriteLibrary = "";
         // Once the other task is done, the same press goes ahead.
         controller.repairStickFilesystem();
         compare(controller.repairingFilesystem, true);
@@ -250,8 +258,8 @@ TestCase {
     // changed.
     function test_aRepairRefusesAnotherStickMountedAtTheScannedPath() {
         controllerFixture.setStickStrongIdAt("/nonexistent/SWAPPEDSTICK", "uuid-A");
-        var page = createTemporaryObject(swappedStickPageComponent, testCase);
-        var controller = page.consistencyController;
+        const page = createTemporaryObject(swappedStickPageComponent, testCase);
+        const controller = page.consistencyController;
         tryCompare(controller, "busy", false);  // the scan of stick A has run
         // A different stick is at the same path now.
         controllerFixture.setStickStrongIdAt("/nonexistent/SWAPPEDSTICK", "uuid-B");
@@ -267,6 +275,50 @@ TestCase {
         controllerFixture.finishFilesystemRepair();
         controllerFixture.restoreFilesystemRepair();
         controllerFixture.restoreStickIdentityProbe();
+    }
+
+    // While a scan is running, neither "Remove Lock" (which re-runs a
+    // refused repair) nor Check and Repair starts the repair, and the page
+    // says a scan is running instead of going nowhere silently.
+    function test_aRepairWhileAScanIsRunningSaysSoAndStartsNothing() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        const controller = page.consistencyController;
+        tryCompare(controller, "busy", false);
+        verify(pageLibraryId.length > 0, "the page's stick has a library id");
+        // Another Seabass has the stick, so the first press is refused and
+        // the lock dialog offers "Remove Lock", which runs the repair again.
+        controllerFixture.holdLibraryAsAnotherInstance(pageLibraryId);
+        // The stand-in goes in before the first press, so a press that
+        // gets past the busy check never reaches the real repair either.
+        controllerFixture.makeFilesystemRepairSucceedWhenFinished();
+        lockRefusedSpy.clear();
+        lockRefusedSpy.target = controller;
+        repairFinishedSpy.clear();
+        repairFinishedSpy.target = controller;
+        controller.repairStickFilesystem();
+        tryCompare(lockRefusedSpy, "count", 1);
+        const dialog = findChild(page, "lockedDialog");
+        verify(dialog !== null, "the page has the lock dialog");
+        tryCompare(dialog, "opened", true);
+        verify(controller.errorMessage !== "A scan is running. Start the repair once it has finished.",
+               "precondition: the refusal did not already say a scan is running");
+        // A scan starts here and nothing below waits for its answer, so
+        // the presses after it land while the scan is still running.
+        controller.scan("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "");
+        compare(controller.busy, true, "precondition: the scan is running");
+        findChild(dialog, "removeLockButton").clicked();
+        compare(controller.busy, true, "precondition: the scan is still running after Remove Lock");
+        compare(controller.repairingFilesystem, false, "Remove Lock does not start the repair during a scan");
+        compare(controller.errorMessage, "A scan is running. Start the repair once it has finished.",
+                "Remove Lock says a scan is running instead of going nowhere");
+        // The lock is gone now, so only the running scan stands between
+        // a direct press and the repair.
+        controller.repairStickFilesystem();
+        compare(controller.repairingFilesystem, false, "the repair does not start during a scan");
+        compare(repairFinishedSpy.count, 0, "and never reports an outcome");
+        compare(controller.errorMessage, "A scan is running. Start the repair once it has finished.",
+                "the page says a scan is running instead of going nowhere");
+        tryVerify(() => !controller.busy, 300000, "the scan finishes");
     }
 
     SignalSpy {
@@ -1547,6 +1599,10 @@ TestCase {
         controllerFixture.restoreFilesystemRepair();
         controllerFixture.releaseOtherInstanceHold();
         controllerFixture.restoreStickIdentityProbe();
+        if (testCase.heldDirectWriteLibrary.length > 0) {
+            EditSessionRegistry.leaveDirectWrite(testCase.heldDirectWriteLibrary);
+            testCase.heldDirectWriteLibrary = "";
+        }
         if (testCase.toleranceSaved) {
             testCase.toleranceSaved = false;
             const tolerance = createTemporaryObject(toleranceComponent, testCase);
