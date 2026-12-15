@@ -2019,8 +2019,10 @@ int main(int argc, char **argv)
     //     put its own copy of the file aside: a copy that holds them proves
     //     nothing. Written straight on the stick, so that no scratch copy's
     //     own check stands in for this one; and then through scratch copies.
-    enum class Theirs { Time, Bytes, BytesBeforeTheCopy };
-    for (const Theirs theirs : {Theirs::Time, Theirs::Bytes, Theirs::BytesBeforeTheCopy}) {
+    // Nor does the save go on when they were gone again by the time it looks:
+    // the copy a rollback puts back would still hold them.
+    enum class Theirs { Time, Bytes, BytesBeforeTheCopy, ThereAndBack };
+    for (const Theirs theirs : {Theirs::Time, Theirs::Bytes, Theirs::BytesBeforeTheCopy, Theirs::ThereAndBack}) {
         const bool goesOn = theirs == Theirs::Time;
         if (!wanted(goesOn ? "3w" : "3x")) {
             continue;
@@ -2028,14 +2030,20 @@ int main(int argc, char **argv)
         // Through scratch copies as well, where the copy is taken again after
         // the last change. Not for bytes there before the save's own copy:
         // a scratch copy made of them holds them, and nothing is lost.
-        for (const int run : {0, 1, 2, 3}) {
+        // Runs 4 to 7: held as soon as the save begins, with the undo copy
+        // not delayed, as it is in the app. The save then waits for the file
+        // before it can put its own copy aside.
+        for (const int run : {0, 1, 2, 3, 4, 5, 6, 7}) {
             const bool engineHeld = run % 2 == 1;
-            const bool scratch = run >= 2;
-            if (scratch && theirs == Theirs::BytesBeforeTheCopy) {
+            const bool scratch = run % 4 >= 2;
+            const bool atOnce = run >= 4;
+            const bool beforeTheCopy = theirs == Theirs::BytesBeforeTheCopy || theirs == Theirs::ThereAndBack;
+            if (beforeTheCopy && (scratch || atOnce)) {
                 continue;
             }
             const std::string name = std::string("held_saves_let_go_") + std::to_string(static_cast<int>(theirs))
-                + (engineHeld ? "_mdb" : "_pdb") + (scratch ? "_scratch" : "");
+                + (engineHeld ? "_mdb" : "_pdb") + (scratch ? "_scratch" : "")
+                + (atOnce ? "_at_once" : "");
             const ThreeStick s = threeStick(pdbFixtures, olFixture, name);
             foldOneLibrary(s);
             levelImportRecord(s);
@@ -2058,6 +2066,7 @@ int main(int argc, char **argv)
             std::uint64_t waitsAtFirst = 0;
             bool waiting = false;
             bool gone = false;
+            bool begun = false;
             const auto isHeld = [&](const std::string &path) {
                 if (path != pathToUtf8(held)) {
                     return false;
@@ -2066,16 +2075,17 @@ int main(int argc, char **argv)
                     met = true;
                     return true;
                 }
-                if (!met || gone) {
+                if (gone || !(atOnce ? begun : met.load())) {
                     return false;
                 }
                 if (!std::exchange(waiting, true)) {
                     waitsAtFirst = infrastructure::openFileWaits();
                 }
-                if (infrastructure::openFileWaits() - waitsAtFirst < 3) {
+                if (infrastructure::openFileWaits() - waitsAtFirst < 3 || !met) {
                     return true;
                 }
                 gone = true;
+                // Flipped once more, the bytes are what they were.
                 if (theirs != Theirs::BytesBeforeTheCopy) {
                     letGo();
                 }
@@ -2096,12 +2106,15 @@ int main(int argc, char **argv)
             SaveContext::setDefaultStickWriteCostsForTesting(costs);
             // The copy waits, so the save has put its own copies aside and
             // read the rows of export.pdb before it.
-            SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(500));
-            const SaveLoopResult saved = save({std::make_shared<ChangedAsTheSaveBegins>(
-                                                  p, e, s.file(A10),
-                                                  theirs == Theirs::BytesBeforeTheCopy ? std::function<void()>(letGo)
-                                                                                       : std::function<void()>())},
-                                              p, e);
+            SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(atOnce ? 0 : 500));
+            const auto asItBegins = [&] {
+                begun = true;
+                if (beforeTheCopy) {
+                    letGo();
+                }
+            };
+            const SaveLoopResult saved =
+                save({std::make_shared<ChangedAsTheSaveBegins>(p, e, s.file(A10), asItBegins)}, p, e);
             SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
             SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
             infrastructure::fileIsUnreadableForTesting() = nullptr;
@@ -2110,7 +2123,9 @@ int main(int argc, char **argv)
             std::cerr << name << ": " << (saved.error.isEmpty() ? "saved" : saved.error.toStdString()) << "\n";
             assert(met && gone && "precondition: both the copy alongside and the save met the held file");
             assert(contains(log, "the undo copy met an open file and is taken again"));
-            assert(contains(log, engineCopy) == scratch && contains(log, oneLibraryCopy) == scratch
+            // Found changed before the first change ran, no route is taken yet.
+            assert(((atOnce && !goesOn)
+                    || (contains(log, engineCopy) == scratch && contains(log, oneLibraryCopy) == scratch))
                    && "precondition: both databases straight on the stick, or both through a copy");
             assert(sidecarsOf(s).empty());
             if (goesOn) {
@@ -2129,6 +2144,8 @@ int main(int argc, char **argv)
         std::cout << (goesOn ? "case 3w (another time on the same bytes is no change: the save goes on) OK\n"
                       : theirs == Theirs::Bytes
                           ? "case 3x (other bytes of the same size stop the save and stay) OK\n"
+                      : theirs == Theirs::ThereAndBack
+                          ? "case 3x (nor does it go on when only the save's own copy holds them) OK\n"
                           : "case 3x (and so they do when the save's own copy holds them) OK\n");
     }
 

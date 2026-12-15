@@ -677,6 +677,7 @@ private:
     {
         std::string path;
         infrastructure::StickDatabaseStamp::File before;
+        std::string whole;  // the hash of all it held then, if it was taken
     };
 
     // The undo copy startUndoCopyInBackground() began: per label, the
@@ -709,11 +710,13 @@ private:
     void retakeUndoCopy();
     // Whether `path`, stamped `before` and `now`, only has another time on
     // the same bytes: FAT rounds a time, and a program that closes a file
-    // may set it. Told from the copy the save put aside as it began, and
-    // only until the undo copy is there: after that the save writes these
-    // files itself. False when there is no such copy, or no telling.
+    // may set it. Told from the hash taken as the undo copy alongside began,
+    // before any change read the file, or for a file too large for that from
+    // a copy known to be from then. The copy a rollback puts back has to hold
+    // the same. Only until the undo copy is there: after that the save writes
+    // these files itself. False when there is no telling.
     bool onlyTimeMoved(const std::string &path, const infrastructure::StickDatabaseStamp::File &before,
-                       const infrastructure::StickDatabaseStamp::File &now) const;
+                       const infrastructure::StickDatabaseStamp::File &now);
     // The store's repair notes while the copy runs, for the log at the join:
     // log() is not for two threads.
     std::mutex m_undoCopyNotesMutex;
@@ -786,6 +789,7 @@ private:
         // began (m_undoCopyBefore), as its stamp says right before and right
         // after it was taken: not one another program changed in between.
         bool asUndoCopyBegan = false;
+        std::string copyHash;  // of all the copy holds, once asked for
     };
     // Puts every checkpoint in `checkpoints` back, newest first, the
     // cue-origins files after all others: copies over, files that did not

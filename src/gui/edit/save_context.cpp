@@ -667,6 +667,27 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
             }
         }
     }
+    // What each holds as well, the smallest first, up to the budget. No
+    // change has read them yet, so this is what the save's edits start from.
+    // It costs the stick little: the first change copies the same files
+    // aside right after this, from what the system has just read.
+    std::vector<std::pair<std::uintmax_t, Copied *>> bySize;
+    for (Copied &file : before) {
+        bySize.emplace_back(file.before.size, &file);
+    }
+    std::sort(bySize.begin(), bySize.end());
+    std::uintmax_t left = infrastructure::WholeFileStampBudget;
+    for (const auto &[size, file] : bySize) {
+        if (!file->before.present || size > left) {
+            continue;
+        }
+        left -= size;
+        const fs::path path = pathFromUtf8(file->path);
+        const auto whole = infrastructure::stampWholeFile(path, true).db;
+        if (whole.headRead && infrastructure::StickDatabaseStamp::fileStamp(path, 100) == file->before) {
+            file->whole = whole.head;
+        }
+    }
     try {
         // The thread touches the store and the files, nothing of this
         // object: the records are registered at the join, on this thread.
@@ -791,7 +812,7 @@ void SaveContext::retakeUndoCopy()
 }
 
 bool SaveContext::onlyTimeMoved(const std::string &path, const infrastructure::StickDatabaseStamp::File &before,
-                                const infrastructure::StickDatabaseStamp::File &now) const
+                                const infrastructure::StickDatabaseStamp::File &now)
 {
     if (!m_undoCopy.valid() && !m_undoCopyOwed && !m_undoCopyRetaking) {
         return false;
@@ -801,15 +822,30 @@ bool SaveContext::onlyTimeMoved(const std::string &path, const infrastructure::S
         return false;
     }
     const std::string key = application::normalizedPathKey(path);
-    const auto kept = std::find_if(m_saveCheckpoints.begin(), m_saveCheckpoints.end(), [&key](const Checkpoint &c) {
-        return c.asUndoCopyBegan && application::normalizedPathKey(c.original) == key;
+    const auto began = std::find_if(m_undoCopyBefore.begin(), m_undoCopyBefore.end(), [&key](const Copied &file) {
+        return application::normalizedPathKey(file.path) == key;
     });
-    if (kept == m_saveCheckpoints.end()) {
+    std::string was = began != m_undoCopyBefore.end() ? began->whole : std::string();
+    const auto kept = std::find_if(m_saveCheckpoints.begin(), m_saveCheckpoints.end(), [&key](const Checkpoint &c) {
+        return application::normalizedPathKey(c.original) == key;
+    });
+    if (kept != m_saveCheckpoints.end()) {
+        // Nobody writes the local copy: hashed once.
+        if (kept->copyHash.empty() && !kept->copy.empty()) {
+            kept->copyHash = infrastructure::stampWholeFile(pathFromUtf8(kept->copy), true).db.head;
+        }
+        if (was.empty() && kept->asUndoCopyBegan) {
+            was = kept->copyHash;
+        }
+        if (kept->copyHash != was) {
+            return false;
+        }
+    }
+    if (was.empty()) {
         return false;
     }
     const auto live = infrastructure::stampWholeFile(pathFromUtf8(path), true).db;
-    const auto copy = infrastructure::stampWholeFile(pathFromUtf8(kept->copy), true).db;
-    return live.headRead && copy.headRead && !live.head.empty() && live.head == copy.head;
+    return live.headRead && live.head == was;
 }
 
 void SaveContext::collectUndoCopy()
@@ -1221,10 +1257,15 @@ void SaveContext::stopIfCopiedFilesChanged()
     if (m_waitsSeen == infrastructure::openFileWaits()) {
         return;
     }
-    for (const auto &[key, copied] : m_copied) {
+    for (auto &[key, copied] : m_copied) {
         const fs::path path = pathFromUtf8(copied.path);
         const auto now = infrastructure::StickDatabaseStamp::fileStamp(path, 100);
-        if (!now.sameAsFarAsRead(copied.before) && !onlyTimeMoved(copied.path, copied.before, now)) {
+        if (now.sameAsFarAsRead(copied.before)) {
+            continue;
+        }
+        if (onlyTimeMoved(copied.path, copied.before, now)) {
+            copied.before = now;  // not hashed again after the next wait
+        } else {
             throw std::runtime_error(pathToUtf8(path.filename())
                                      + " was changed by another program while Seabass waited for an open file. Open "
                                        "the stick again to see what is on it now.");
