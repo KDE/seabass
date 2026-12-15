@@ -139,9 +139,24 @@ ListView {
             return false;
         }
         scrollBoxIntoView(box);
+        keptInView = box;
         box.forceActiveFocus(step > 0 ? Qt.TabFocusReason : Qt.BacktabFocusReason);
         return true;
     }
+
+    // The box the walk last scrolled to. A page can change the list's
+    // height after that (a header folding or unfolding eases over a few
+    // hundred milliseconds), and a box put at the bottom of a list that
+    // then gets shorter is left below the bottom margin. So the box is
+    // scrolled to again whenever the height changes while it still has
+    // the keyboard, until the user scrolls on their own.
+    property Item keptInView: null
+    onHeightChanged: {
+        if (keptInView && keptInView.activeFocus) {
+            scrollBoxIntoView(keptInView);
+        }
+    }
+    onMovementStarted: keptInView = null
 
     // Scrolls so the box is wholly in view and clear of the bottom margin
     // the floating Save button floats over: positionViewAtIndex(Contain)

@@ -801,6 +801,34 @@ TestCase {
         wait(0);
     }
 
+    // The list gets shorter after the walk has scrolled to a box (the
+    // page header unfolding eases over a few hundred milliseconds): the
+    // box that has the keyboard stays in view above the bottom margin.
+    function test_theFocusedBoxStaysInViewWhenTheListGetsShorter() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        for (let i = 0; i < 60; ++i) {
+            fake.plans.append(fakePlan(i, false));
+        }
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        const list = findChild(page, "plansList");
+        verify(list !== null);
+        tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
+        const below = createTemporaryObject(belowButtonComponent, testCase, {});
+        verify(below !== null);
+        below.forceActiveFocus(Qt.OtherFocusReason);
+        TabWalk.press(testCase, -1);
+        const box = findChild(list.itemAtIndex(59), "groupIncluded");
+        verify(box !== null && box.activeFocus, "the last box has the keyboard");
+        verify(TabWalk.inView(list, box), "the last box is in view");
+        page.height = 500;
+        tryVerify(() => list.height < 500, 2000, "the list got shorter");
+        tryVerify(() => TabWalk.inView(list, box), 2000, "the box is still in view above the bottom margin");
+        page.destroy();
+        wait(0);
+    }
+
     // Staged and unstaged groups mixed: the staged row's Unstage button
     // is part of the walk, in its place (#268).
     function test_tabWalksStagedAndUnstagedRowsMixed() {
