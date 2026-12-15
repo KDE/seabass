@@ -3197,6 +3197,68 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // A stick with Engine alone: the fixture's rekordbox and OneLibrary
+    // files go, so every row is Engine's.
+    function engineOnlyStick() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        for (const name of ["export.pdb", "exportLibrary.db"]) {
+            for (const suffix of ["", "-wal", "-shm"]) {
+                const file = stick + "/PIONEER/rekordbox/" + name + suffix;
+                if (stickFixture.fileExists(file)) {
+                    verify(browseFixture.removeFile(file), file);
+                }
+            }
+        }
+        const t = {stick: stick, pioneer: stick + "/PIONEER", engine: stick + "/Engine Library"};
+        t.session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(t.pioneer));
+        verify(t.session !== null);
+        return t;
+    }
+
+    // What a thing was made as follows it when it is renamed and saved:
+    // on Engine alone a renamed new folder still takes no track, or the
+    // track would make it a playlist there.
+    function test_aRenamedNewFolderStillTakesNoTrack() {
+        const t = engineOnlyStick();
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Box")), "");
+        compare(saveStick(t.stick).error, "");
+        compare(edited(edits, edits.renamePlaylist(t.pioneer, t.engine, "Box", "Crate")), "");
+        compare(saveStick(t.stick).error, "");
+        verify(stickFixture.playlistsIn(t.stick, "engine").indexOf("Crate") >= 0, "precondition: renamed in Engine");
+        compare(edits.addToPlaylist(t.pioneer, t.engine, "Crate", t.stick + "/Contents/any.mp3", "Any track"), false);
+        compare(edits.errorMessage, "\"Crate\" was made as a folder, and a folder takes only playlists and folders, "
+                                    + "no tracks. Choose a playlist to add the track to.");
+        compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // A new folder deleted and a playlist made under its name: the last
+    // one made decides. The playlist takes tracks and no move.
+    function test_aDeletedNewFolderIsForgotten() {
+        const t = engineOnlyStick();
+        compare(stickFixture.plantPlaylist(t.stick, "Mover", ["engine"], 0).length, 0);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+        compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "X")), "");
+        compare(saveStick(t.stick).error, "");
+        compare(edited(edits, edits.deletePlaylist(t.pioneer, t.engine, "X")), "");
+        compare(saveStick(t.stick).error, "");
+        verify(stickFixture.playlistsIn(t.stick, "engine").indexOf("X") < 0, "precondition: deleted in Engine");
+        compare(edited(edits, edits.createPlaylist(t.pioneer, t.engine, "X")), "");
+        compare(saveStick(t.stick).error, "");
+        compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Mover"], ["X"], "")),
+                "\"X\" was made as a playlist, and a playlist takes only tracks. Choose a folder to move into.");
+        compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
+        const added = edits.addToPlaylist(t.pioneer, t.engine, "X", t.stick + "/Contents/any.mp3", "Any track");
+        verify(edits.errorMessage.indexOf("was made as a folder") < 0, edits.errorMessage);
+        verify(added, "the add goes to its lookup");
+        tryCompare(edits, "busy", false, 60000);
+        edits.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
     // A track of the row taken out of it leaves the stick playlist only:
     // the track stays in every library. The recordings have no place in
     // the playlist, so a place in the list past its tracks is its end.

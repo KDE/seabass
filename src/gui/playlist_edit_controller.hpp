@@ -483,13 +483,19 @@ private:
     std::set<QString> m_appliedMoveNodes;
     QString m_lastSavedSummary;
     std::set<QString> m_staged;  // change ids
-    // The folders made on this stick in this session, by the path they
-    // were made at: what the person made a thing as decides it on every
-    // library, also on Engine DJ where an empty folder reads as an empty
-    // playlist. No track goes into one. Forgotten with the session's stick.
-    QStringList m_madeFolders;
-    // The same for the playlists made: nothing is moved into one.
-    QStringList m_madePlaylists;
+    // What was made on this stick in this session, a folder (true) or a
+    // playlist (false), by the path it has now: what the person made a
+    // thing as decides it on every library, also on Engine DJ where an
+    // empty folder reads as an empty playlist. No track goes into a folder
+    // made, nothing is moved into a playlist made. The last one made at a
+    // path wins; a saved rename or move takes its entries along, a saved
+    // delete drops them, Undo Last Save and the session's stick going
+    // forget them all.
+    std::map<QString, bool> m_madeAsFolder;
+    // A saved rename or move of `from` to `to` (a delete when `to` is
+    // empty) applied to m_madeAsFolder: at and under `from`.
+    void moveMade(const QString &from, const QString &to);
+    bool madeAs(const QString &path, bool folder) const;
     // Why nothing can be moved into `target` ("Folder/Sub", empty for the
     // top level), as the stick (`into`) and this session tell; empty when
     // it can, or when only Save can tell (a move or new folder waits).

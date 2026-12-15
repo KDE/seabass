@@ -2417,16 +2417,24 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             if (pdbPlan.beforeId) {
                 before = static_cast<uint32_t>(*pdbPlan.beforeId);
             }
+            // Each writer throws for whatever it cannot do; false is only
+            // "it is in that place already", and that library is left as
+            // it is, said per library in the log below.
             if (rows.movePlaylist(static_cast<uint32_t>(pdbPlan.id), static_cast<uint32_t>(pdbPlan.parentId), before)) {
                 rows.endEdit();
                 session.noteItemApplied();
                 ++done;
+            } else {
+                leftAlone.push_back("rekordbox has it in that place already");
             }
         }
-        if (oneLibraryPlan.write
-            && sharedOneLibraryWriter(ctx, pioneer)
-                   .movePlaylistUnder(oneLibraryPlan.id, oneLibraryPlan.parentId, oneLibraryPlan.beforeId)) {
-            ++done;
+        if (oneLibraryPlan.write) {
+            if (sharedOneLibraryWriter(ctx, pioneer)
+                    .movePlaylistUnder(oneLibraryPlan.id, oneLibraryPlan.parentId, oneLibraryPlan.beforeId)) {
+                ++done;
+            } else {
+                leftAlone.push_back("OneLibrary has it in that place already");
+            }
         }
         if (enginePlan.write) {
             FormatWriteSession &session =
@@ -2435,6 +2443,8 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                                                                enginePlan.beforeId)) {
                 session.noteItemApplied();
                 ++done;
+            } else {
+                leftAlone.push_back("Engine DJ has it in that place already");
             }
         }
     } catch (const std::exception &e) {

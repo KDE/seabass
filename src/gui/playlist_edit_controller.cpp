@@ -226,21 +226,41 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
             emit waitingAdditionsDropped();
         }
         m_session = session;
-        m_madeFolders.clear();
-        m_madePlaylists.clear();
+        m_madeAsFolder.clear();
         // Whatever the page took at the other stick's save is not this one's.
         emit saveWroteNothing();
         if (m_session) {
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
+                // Whoever staged them: the id alone says what goes.
+                if (changeId == QLatin1String("undo:last-save")) {
+                    m_madeAsFolder.clear();
+                }
+                if (const QString deletePrefix = DeletePlaylistChange::idFor(std::string());
+                    changeId.startsWith(deletePrefix)) {
+                    moveMade(changeId.mid(deletePrefix.size()), QString());
+                }
                 if (m_staged.erase(changeId) > 0) {
                     if (const QString folderPrefix = CreateFolderChange::idFor(std::string());
-                        changeId.startsWith(folderPrefix) && !m_madeFolders.contains(changeId.mid(folderPrefix.size()))) {
-                        m_madeFolders << changeId.mid(folderPrefix.size());
+                        changeId.startsWith(folderPrefix)) {
+                        m_madeAsFolder[changeId.mid(folderPrefix.size())] = true;
                     }
                     if (const QString playlistPrefix = CreatePlaylistChange::idFor(std::string());
-                        changeId.startsWith(playlistPrefix)
-                        && !m_madePlaylists.contains(changeId.mid(playlistPrefix.size()))) {
-                        m_madePlaylists << changeId.mid(playlistPrefix.size());
+                        changeId.startsWith(playlistPrefix)) {
+                        m_madeAsFolder[changeId.mid(playlistPrefix.size())] = false;
+                    }
+                    if (changeId.startsWith(RenamePlaylistChange::idFor(std::string()))) {
+                        for (const Rename &r : m_renames) {
+                            if (r.id == changeId) {
+                                moveMade(r.from, r.to);
+                            }
+                        }
+                    }
+                    if (const auto it = m_requests.find(changeId);
+                        changeId.startsWith(MovePlaylistChange::idFor({})) && it != m_requests.end()) {
+                        const QString from = it->second.playlist.split(PlaylistFileSeparator).join(QLatin1Char('/'));
+                        QStringList to = it->second.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts);
+                        to << it->second.playlist.section(PlaylistFileSeparator, -1);
+                        moveMade(from, to.join(QLatin1Char('/')));
                     }
                     noteApplied(changeId);
                     forgetUnstagedNewPlaylists();
@@ -472,10 +492,10 @@ QString PlaylistEditController::moveTargetRefusal(const QString &target, const P
     // What the person made it as in this session decides, on every
     // library: Engine DJ cannot tell an empty folder from an empty
     // playlist by the row itself.
-    if (m_madeFolders.contains(target)) {
+    if (madeAs(target, true)) {
         return {};
     }
-    if (m_madePlaylists.contains(target)) {
+    if (madeAs(target, false)) {
         return QStringLiteral("\"%1\" was made as a playlist, and a playlist takes only tracks. Choose a folder to "
                               "move into.")
             .arg(target);
@@ -924,7 +944,7 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
         setErrorMessage(refusal);
         return false;
     }
-    if (m_madeFolders.contains(playlist)) {
+    if (madeAs(playlist, true)) {
         setErrorMessage(QStringLiteral("\"%1\" was made as a folder, and a folder takes only playlists and folders, "
                                        "no tracks. Choose a playlist to add the track to.")
                             .arg(playlist));
@@ -1911,6 +1931,35 @@ QVariantMap PlaylistEditController::pendingRenames() const
 bool PlaylistEditController::within(const QString &path, const QString &folder)
 {
     return path == folder || path.startsWith(folder + QLatin1Char('/'));
+}
+
+void PlaylistEditController::moveMade(const QString &from, const QString &to)
+{
+    if (from.isEmpty()) {
+        return;
+    }
+    std::map<QString, bool> moved;
+    for (auto it = m_madeAsFolder.begin(); it != m_madeAsFolder.end();) {
+        if (within(it->first, from)) {
+            if (!to.isEmpty()) {
+                moved[to + it->first.mid(from.size())] = it->second;
+            }
+            it = m_madeAsFolder.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    // What was made at the paths they land on is gone (a move or rename
+    // into a taken name is refused): the newest write wins.
+    for (const auto &[path, folder] : moved) {
+        m_madeAsFolder[path] = folder;
+    }
+}
+
+bool PlaylistEditController::madeAs(const QString &path, bool folder) const
+{
+    const auto it = m_madeAsFolder.find(path);
+    return it != m_madeAsFolder.end() && it->second == folder;
 }
 
 QString PlaylistEditController::stickPathOf(const QString &shown) const

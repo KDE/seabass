@@ -5527,8 +5527,8 @@ Page {
                     objectName: "folderTracksEmptyState"
                     visible: root.folderShown && !root.folderTracksLoaded && !scanController.busy
                     iconName: "folder"
-                    text: "The tracks under this folder are not listed yet."
-                    actionText: "Show All Tracks Under This Folder"
+                    text: qsTr("The tracks under this folder are not listed yet.")
+                    actionText: qsTr("Show All Tracks Under This Folder")
                     onActionTriggered: root.loadFolderTracks()
                 }
                 EmptyState {
@@ -5536,11 +5536,11 @@ Page {
                     visible: trackListView.count === 0 && !scanController.busy
                         && !(root.folderShown && !root.folderTracksLoaded)
                     iconName: "edit-find"
-                    text: searchField.text.length === 0 ? (root.showingRecordings ? "No recordings found."
-                        : root.folderShown ? "No tracks under this folder." : "No tracks found.")
-                        : root.showingRecordings ? "No recordings match."
-                        : root.shownPlaylist.length > 0 ? "No tracks in this playlist match."
-                        : "No tracks match."
+                    text: searchField.text.length === 0 ? (root.showingRecordings ? qsTr("No recordings found.")
+                        : root.folderShown ? qsTr("No tracks under this folder.") : qsTr("No tracks found."))
+                        : root.showingRecordings ? qsTr("No recordings match.")
+                        : root.shownPlaylist.length > 0 ? qsTr("No tracks in this playlist match.")
+                        : qsTr("No tracks match.")
                 }
 
                 // Dropping a track of the playlist shown between two rows

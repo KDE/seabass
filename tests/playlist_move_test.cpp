@@ -22,11 +22,13 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,6 +43,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
@@ -714,6 +717,16 @@ int main(int argc, char **argv)
         same(now.pdb, was.pdb, "reorder, in place: export.pdb unchanged");
         same(now.ol, was.ol, "reorder, in place: OneLibrary unchanged");
         same(now.engine, was.engine, "reorder, in place: Engine unchanged");
+        // Each library says it had nothing to do, in the stick's log.
+        std::ifstream in(infrastructure::paths::stickOperationLog(k.root), std::ios::binary);
+        std::stringstream logged;
+        logged << in.rdbuf();
+        for (const char *library : {"rekordbox", "OneLibrary", "Engine DJ"}) {
+            check(logged.str().find("playlist-tree-move: \"F1/F1A\" not moved there: " + std::string(library)
+                                    + " has it in that place already")
+                      != std::string::npos,
+                  std::string("reorder, in place: the log says so for ") + library);
+        }
         std::cout << "case 2 (reorder first, middle, last, in a folder) done\n";
     }
 
