@@ -258,8 +258,8 @@ Rectangle {
                     text: modelData.text
                     font.pointSize: Theme.fontSmall
                     onClicked: root.actionTriggered(modelData.key)
-                    Keys.onReturnPressed: root.actionTriggered(modelData.key)
-                    Keys.onEnterPressed: root.actionTriggered(modelData.key)
+                    Keys.onReturnPressed: event => root.actionTriggered(modelData.key)
+                    Keys.onEnterPressed: event => root.actionTriggered(modelData.key)
                 }
             }
             IconToolButton {

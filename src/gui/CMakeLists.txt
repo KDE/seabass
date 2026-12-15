@@ -148,6 +148,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/ConfirmationToast.qml
     qml/common/FadeStackView.qml
     qml/common/ListenCloseGuard.qml
+    qml/common/QueueCloseGuard.qml
     qml/common/LockedLibraryDialog.qml
     qml/common/StickRemovedDialog.qml
     qml/common/StickGoneDialog.qml

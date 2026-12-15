@@ -134,16 +134,12 @@ ApplicationWindow {
         }
         // Imports waiting their turn in a queue are dropped by a close:
         // asked first, as unsaved changes are.
-        if (EditSessionRegistry.queuedImports > 0) {
+        if (queueCloseGuard.askIfQueued()) {
             close.accepted = false;
-            queueCloseDialog.open();
         }
     }
     function queuedImportsText() {
-        const count = EditSessionRegistry.queuedImports;
-        return count === 1 ? "One import is waiting its turn. It is not imported if the window closes."
-                           : "%1 imports are waiting their turn. They are not imported if the window closes."
-                                 .arg(count);
+        return queueCloseGuard.textFor(EditSessionRegistry.queuedImports);
     }
 
     // A save that landed whole as its page was left (Save in the unsaved-
@@ -211,16 +207,11 @@ ApplicationWindow {
     }
 
     // Closing while imports wait their turn (TrackImportController's
-    // queue): they would go without a word.
-    MessageDialog {
-        id: queueCloseDialog
-        objectName: "queueCloseDialog"
-        severity: SeabassDialog.Warning
-        title: "Imports waiting"
-        headline: window.queuedImportsText()
-        acceptText: "Close anyway"
-        rejectText: "Keep open"
-        onAccepted: window.quitNow()
+    // queue): they would go without a word. Close anyway closes again, so
+    // unsaved changes and running writes are still asked about.
+    QueueCloseGuard {
+        id: queueCloseGuard
+        onCloseRequested: window.close()
     }
 
     OperationSummaryDialog {
