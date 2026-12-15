@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/local/browsed_backup_root.hpp"
+#include "infrastructure/entry_holds_bytes.hpp"
 #include "application/human_bytes.hpp"
 #include "application/path_key.hpp"
 #include "application/use_cases/backup_stick.hpp"
@@ -208,7 +209,7 @@ struct OpenedArchive
         // take an error_code and neither answer distinguishes "not there"
         // from "I could not look". It decides whether to open at all; the
         // authoritative answer is taken from the opened file below.
-        existedBefore = fs::exists(options.archivePath, ec) && fs::file_size(options.archivePath, ec) > 0;
+        existedBefore = infrastructure::entryHoldsBytes(options.archivePath);
         if (!recover && !existedBefore) {
             // Nothing to read yet (a first backup's preview, or verify of
             // an archive that is not there). Opening read-write here used

@@ -614,6 +614,11 @@ int main(int argc, char **argv)
         writeFile(BackupStick::journalPathFor(b), "another archive's");
         stays();
         fs::remove(BackupStick::journalPathFor(b));
+        // A folder where the journal would be: Linux and Windows alike
+        // count it as something there, so the name is not taken over it.
+        fs::create_directory(BackupStick::journalPathFor(b));
+        stays();
+        fs::remove(BackupStick::journalPathFor(b));
 #if !defined(_WIN32)
         // A journal the system cannot look at: a link to itself.
         fs::create_symlink(BackupStick::journalPathFor(b), BackupStick::journalPathFor(b));

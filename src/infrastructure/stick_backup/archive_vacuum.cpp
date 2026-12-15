@@ -14,6 +14,7 @@
 #include <unordered_set>
 
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/entry_holds_bytes.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_stats.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
@@ -483,8 +484,7 @@ VacuumedSet vacuumDbSet(const Zip64Reader &source, std::size_t mainIndex, const 
     {
         fs::path outputWal = outputPath;
         outputWal += "-wal";
-        std::error_code walEc;
-        if (fs::exists(outputWal, walEc) && fs::file_size(outputWal, walEc) > 0) {
+        if (entryHoldsBytes(outputWal)) {
             throw ArchiveFormatError("the vacuumed copy of " + name + " still has a log beside it");
         }
     }

@@ -33,6 +33,7 @@
 #include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/entry_holds_bytes.hpp"
 #include "infrastructure/local/stick_performance_history.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
@@ -1252,7 +1253,7 @@ bool StickBackupController::renameArchiveTo(const QString &target)
     const fs::path toJournal = BackupStick::journalPathFor(to);
     if (infrastructure::isSymlinkOrJunction(to, ec) || ec
         || fs::symlink_status(to, ec).type() != fs::file_type::not_found
-        || (fs::exists(toJournal, ec) && fs::file_size(toJournal, ec) > 0) || ec) {
+        || infrastructure::entryHoldsBytes(toJournal)) {
         // Someone else's archive already has this name. The collision
         // path handles choosing another; silently overwriting here would
         // destroy a backup.

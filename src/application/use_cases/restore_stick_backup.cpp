@@ -9,6 +9,7 @@
 
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/entry_holds_bytes.hpp"
 #include "infrastructure/fs_remove.hpp"
 
 #include <zlib.h>
@@ -229,7 +230,7 @@ struct Opened
     std::optional<JournalRecord> unfinishedUpdate(const fs::path &journalPath, bool thorough) const
     {
         std::error_code ec;
-        if (!fs::exists(journalPath, ec) || fs::file_size(journalPath, ec) == 0) {
+        if (!infrastructure::entryHoldsBytes(journalPath)) {
             return std::nullopt;
         }
         const JournalState state = journal::read(PosixArchiveFile(journalPath, PosixArchiveFile::OpenMode::ReadOnly));
@@ -273,7 +274,7 @@ struct Opened
             archive = std::make_unique<PosixArchiveFile>(archivePath, PosixArchiveFile::OpenMode::ReadOnly);
             const fs::path journalPath = journal::journalPathFor(archivePath);
             std::error_code ec;
-            const bool journalPresent = fs::exists(journalPath, ec) && fs::file_size(journalPath, ec) > 0;
+            const bool journalPresent = infrastructure::entryHoldsBytes(journalPath);
             bool recovered = false;
             // Opening a link for writing would change the permissions of
             // the file it points to, and a rollback would shorten it.
