@@ -185,6 +185,40 @@ int main(int argc, char **argv)
 
     // Case 1: through a scratch copy, 40 tracks cost what 5 do.
     {
+        // Every flush of the images comes before their renames: when the
+        // filesystem or one of its files is flushed, no cover is at its
+        // name yet.
+        const std::vector<std::pair<std::string, std::string>> *watched = nullptr;
+        int flushesAfterARename = 0;
+        int fileFlushesSeen = 0;
+        const auto anyCoverAtItsName = [&] {
+            if (watched == nullptr) {
+                return false;
+            }
+            for (const auto &[file, bytes] : *watched) {
+                if (!file.empty() && fs::exists(pathFromUtf8(file))) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        infrastructure::setFilesystemFlushForTests([&](const std::string &path, std::error_code &) {
+            // Only the images' own flush: the save flushes the stick again
+            // after the scratch copy is back, covers renamed by then.
+            const bool images = watched != nullptr
+                && pathFromUtf8(path).lexically_normal()
+                    == pathFromUtf8(watched->front().first).parent_path().lexically_normal();
+            if (images && anyCoverAtItsName()) {
+                ++flushesAfterARename;
+            }
+            return infrastructure::FilesystemFlush::Done;
+        });
+        infrastructure::setFileFlushObserverForTests([&](const std::string &) {
+            ++fileFlushesSeen;
+            if (anyCoverAtItsName()) {
+                ++flushesAfterARename;
+            }
+        });
         SaveLoopResult savedFew;
         const Repair few = makeRepair(fixture, "flush_count_few", 5, 5000);
         const WorkCountersSnapshot fewCounts = countedSave(few, savedFew);
@@ -192,7 +226,12 @@ int main(int argc, char **argv)
 
         SaveLoopResult savedMany;
         const Repair many = makeRepair(fixture, "flush_count_many", 40, 5000);
+        watched = &many.images;
         const WorkCountersSnapshot manyCounts = countedSave(many, savedMany);
+        infrastructure::setFilesystemFlushForTests({});
+        infrastructure::setFileFlushObserverForTests({});
+        assert(fileFlushesSeen > 0 && "the file flush was seen");
+        assert(flushesAfterARename == 0 && "no flush of the images after a rename");
         if (!savedMany.error.isEmpty()) {
             std::cerr << "save: " << savedMany.error.toStdString() << "\n";
         }
@@ -339,10 +378,10 @@ int main(int argc, char **argv)
         const Repair repair = makeRepair(fixture, "flush_count_folder_sync_failed", 5, 5000);
         const std::string dbBefore = testing::fileBytes(pathFromUtf8(repair.stick.db));
         const auto namesBefore = artworkNames(repair.stick);
-        const std::string artworkFolder = pathToUtf8(repair.stick.engine / "Artwork");
+        const fs::path artworkFolder = (repair.stick.engine / "Artwork").lexically_normal();
         int failedForArtwork = 0;
         infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
-            if (folder != artworkFolder) {
+            if (pathFromUtf8(folder).lexically_normal() != artworkFolder) {
                 return std::error_code();
             }
             ++failedForArtwork;

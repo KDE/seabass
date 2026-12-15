@@ -51,6 +51,20 @@ namespace fs = std::filesystem;
 namespace
 {
 
+FileFlushObserverForTests &fileFlushObserverForTests()
+{
+    static FileFlushObserverForTests observer;
+    return observer;
+}
+
+void noteFileFlush(const fs::path &path)
+{
+    WorkCounters::instance().noteFileFlush();
+    if (const FileFlushObserverForTests &observer = fileFlushObserverForTests()) {
+        observer(pathToUtf8(path));
+    }
+}
+
 #if defined(_WIN32)
 
 // The private halves take the fs::path: on Windows its c_str() is the
@@ -84,7 +98,7 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool /*clos
 // flush needs no file to itself.
 bool flushWrittenFile(const fs::path &path, std::error_code &error)
 {
-    WorkCounters::instance().noteFileFlush();
+    noteFileFlush(path);
     HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
@@ -319,7 +333,7 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
 // filesystem after syncfs(), for the device's write cache.
 bool flushWrittenFile(const fs::path &path, std::error_code &error)
 {
-    WorkCounters::instance().noteFileFlush();
+    noteFileFlush(path);
     const int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
     if (fd < 0) {
         error = std::error_code(errno, std::generic_category());
@@ -645,7 +659,7 @@ bool DeferredDurableWrites::commit(std::string &error)
         std::error_code flushError;
         const FilesystemFlush flushed = flushFilesystemOfChecked(folder, flushError);
         if (flushed == FilesystemFlush::Failed) {
-            return failWith(m_entries.front().path, flushError ? flushError.message() : std::string());
+            return failWith(firstFiles[f], flushError ? flushError.message() : std::string());
         }
 #if !defined(_WIN32) && !defined(__APPLE__)
         if (flushed == FilesystemFlush::Done) {
@@ -854,6 +868,11 @@ FilesystemFlushForTests &filesystemFlushForTests()
 void setFilesystemFlushForTests(FilesystemFlushForTests flush)
 {
     filesystemFlushForTests() = std::move(flush);
+}
+
+void setFileFlushObserverForTests(FileFlushObserverForTests observer)
+{
+    fileFlushObserverForTests() = std::move(observer);
 }
 
 FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error)

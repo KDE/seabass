@@ -160,9 +160,15 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
 
 // For tests only: asked with the folder before each folder flush above; a
 // non-empty answer fails that flush with it, an empty one lets it run.
-// {} takes it away again.
+// {} takes it away again. Set only while no save runs.
 using DirectorySyncFailureForTests = std::function<std::error_code(const std::string &folder)>;
 void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure);
+
+// For tests only: told the file each time a DeferredDurableWrites batch
+// flushes one of its files on its own, before the flush. {} takes it away
+// again. Set only while no save runs.
+using FileFlushObserverForTests = std::function<void(const std::string &file)>;
+void setFileFlushObserverForTests(FileFlushObserverForTests observer);
 
 // Writes out everything still pending for the filesystem `path` is on, and
 // returns once it is on the device. The durable writes above each flush
@@ -184,7 +190,8 @@ enum class FilesystemFlush { Done, Unsupported, Failed };
 FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error);
 
 // For tests only: stands in for the system's flush, answering as
-// flushFilesystemOfChecked() does. {} puts the real one back.
+// flushFilesystemOfChecked() does. {} puts the real one back. Set only
+// while no save runs.
 using FilesystemFlushForTests = std::function<FilesystemFlush(const std::string &path, std::error_code &error)>;
 void setFilesystemFlushForTests(FilesystemFlushForTests flush);
 // Closing a file that was written costs a tenth of a second on a FAT stick
