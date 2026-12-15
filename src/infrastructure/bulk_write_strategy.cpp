@@ -5,6 +5,7 @@
 #include "infrastructure/bulk_write_strategy.hpp"
 
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -172,7 +173,7 @@ double closeSecondsOnFilesystemOf(const std::filesystem::path &path)
     }
     std::ostringstream text;
     text << in.rdbuf();
-    return closeSecondsFromMountInfo(text.str(), real.generic_string());
+    return closeSecondsFromMountInfo(text.str(), pathToGenericUtf8(real));
 #else
     (void)path;
     return 0.0;
