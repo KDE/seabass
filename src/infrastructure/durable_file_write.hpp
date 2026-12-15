@@ -82,7 +82,8 @@ std::uint64_t openFileWaits();
 
 // While one lives, a file found open on this thread is tried again past
 // ReplaceRetryFor (WhenOpen::Fail apart) for as long as `keepWaiting` says
-// so; it is asked at every try. Once the file is done with, or given up
+// so; it is asked at every try. Once it says no the wait ends, but not
+// before ReplaceRetryFor while a PuttingBack lives. Once the file is done with, or given up
 // on, `over` is called.
 class WaitForOpenFiles
 {

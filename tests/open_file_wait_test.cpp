@@ -276,6 +276,29 @@ int main(int argc, char **argv)
     ended([&] { return read(db) == "before"; }, "Cancel goes back");
     other.close();
 
+    // Cancel and quitting end that wait at its next try, not once the 5 s
+    // every replace has are over: the notice comes after one of them, so
+    // half of the 5 s is far from both.
+    for (const bool quits : {false, true}) {
+        const std::string what = quits ? "quitting" : "Cancel";
+        write(db, "before");
+        start(openThenReplace());
+        check(noticeSays("carries on as soon as"), "open halfway, for " + what);
+        const auto told = std::chrono::steady_clock::now();
+        if (quits) {
+            PrefetchRegistry::instance().beginShutdown();
+        } else {
+            session->cancelWrite();
+        }
+        ended([&] { return read(db) == "before"; }, what + " goes back");
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - told);
+        check(took < infrastructure::ReplaceRetryFor / 2, what + " ends the wait: " + std::to_string(took.count()) + " ms");
+        other.close();
+        if (quits) {
+            PrefetchRegistry::instance().resetForTesting();
+        }
+    }
+
     // Going back.
     writeThenFail();
     check(noticeSays("as it was") && session->waitingToPutBack(), "open while it goes back: it says so");
@@ -284,6 +307,15 @@ int main(int argc, char **argv)
     check(registry.onlyWaitingToPutBack(), "the window may be closed");
     other.close();
     ended([&] { return read(db) == "before"; }, "let go, it is back as it was");
+
+    // Quitting leaves a file that goes back the rest of its 5 s.
+    writeThenFail();
+    check(noticeSays("as it was"), "open while it goes back, and Seabass quits");
+    PrefetchRegistry::instance().beginShutdown();
+    check(!waitUntil(done, 1s), "it is still tried");
+    other.close();
+    ended([&] { return read(db) == "before"; }, "let go in time, it is back as it was");
+    PrefetchRegistry::instance().resetForTesting();
 
     writeThenFail();
     check(noticeSays("as it was"), "open while it goes back again");

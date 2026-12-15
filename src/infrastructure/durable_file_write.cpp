@@ -576,7 +576,13 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
         if (!isOpen) {
             continue;  // let go just now, or never the reason: once more
         }
-        if (!longer.goesOn(pathToUtf8(files.front())) && std::chrono::steady_clock::now() >= deadline) {
+        // Told to stop (Cancel, Seabass quits, the stick went), the wait ends
+        // here, except while putting back: that keeps its ReplaceRetryFor,
+        // since giving up leaves the stick half put back and a virus scanner
+        // has usually let go by then.
+        const bool goesOn = longer.goesOn(pathToUtf8(files.front()));
+        const bool keepsItsTime = !longer.policy || puttingBack;
+        if (!goesOn && (!keepsItsTime || std::chrono::steady_clock::now() >= deadline)) {
             return false;
         }
         std::this_thread::sleep_for(pause);
