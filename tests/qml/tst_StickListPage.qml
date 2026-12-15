@@ -408,6 +408,29 @@ TestCase {
         tryCompare(badge(), "visible", false, 2000, "settled: gone again");
     }
 
+    // "Writes slowly" reaches the card through the page's own copy of the
+    // model's row, on a stick with a library and on one without, both
+    // when the answer is there at load and when it lands later. The card
+    // is tested alone in tst_StickHeaderRow; here the page has to hand
+    // the role on.
+    function test_theSlowWriteBadgeFollowsTheModel() {
+        const warning = {nowMBps: 4.3, wasMBps: 11, untilMonth: "November"};
+        for (const make of [makeStick, noLibrary]) {
+            const there = make({slowWrite: warning});
+            const loaded = makePage(makeModel([there]), {});
+            verify(findRowObject(loaded, there.mountPoint, "slowWriteBadge").visible, there.label + ": at load");
+
+            const late = make({slowWrite: {}});
+            const model = makeModel([late]);
+            const page = makePage(model, {});
+            const badge = () => findRowObject(page, late.mountPoint, "slowWriteBadge");
+            verify(badge() !== null);
+            compare(badge().visible, false, late.label + ": no answer yet");
+            model.set(0, {slowWrite: warning});
+            tryCompare(badge(), "visible", true, 2000, late.label + ": the answer landed");
+        }
+    }
+
     // A card below the fold is scrolled into view before a test clicks
     // it (Live.scrollIntoView): a click at the centre of a card outside
     // the pane lands on nothing. A short window, as a laptop with the
