@@ -62,6 +62,60 @@ private:
     bool m_owed = true;
 };
 
+// Many files made durable together instead of one by one. Each write()
+// puts the bytes under a temp name beside the file and flushes nothing;
+// commit() flushes the filesystem once for all of them, then renames each
+// into place and flushes each folder once. Six flushes a file become two
+// or three for the whole batch, which is what a save that writes an image
+// per track can afford on a disk where a flush takes 10 ms.
+//
+// The same promise as writeFileDurablyAtomic() at each name: until
+// commit() has flushed them, nothing is at the name but what was there
+// before (a temp is never renamed unflushed), so a pull or a crash leaves
+// at most a stray temp. What it does not promise is the order: every file
+// of the batch becomes visible together, at commit(), not one by one. A
+// caller that names a file somewhere else (a database row) commits the
+// batch before it commits that.
+//
+// A batch that is not committed takes its temps away (discard(), and the
+// destructor), so a save that fails leaves nothing of it behind.
+class DeferredDurableWrites
+{
+public:
+    DeferredDurableWrites();
+    ~DeferredDurableWrites();
+    DeferredDurableWrites(const DeferredDurableWrites &) = delete;
+    DeferredDurableWrites &operator=(const DeferredDurableWrites &) = delete;
+
+    // Writes `data` under the temp name of `path`. False, with the temp
+    // gone, if the write failed. A `path` already in the batch is kept as
+    // it was (true): a batch holds one file per name.
+    bool write(const std::string &path, const std::string &data);
+    // Whether `path` is in the batch, written and not yet renamed.
+    bool pending(const std::string &path) const;
+    // How many files the batch holds.
+    std::size_t size() const;
+    // Takes away the temps of every file after the first `count`, in the
+    // order they were written: what a change that was rolled back wrote.
+    void keepFirst(std::size_t count);
+    // Takes away every temp.
+    void discard();
+    // Makes every file durable at its name. False, with `error` saying
+    // what could not be written and why, when the flush, a close or a
+    // rename failed; then no file of the batch is left at its name unless
+    // it was renamed whole and flushed, and every temp is gone.
+    bool commit(std::string &error);
+
+private:
+    struct Entry
+    {
+        std::string path;
+        std::string temp;
+    };
+    std::vector<Entry> m_entries;
+    std::uint64_t m_failedClosesBefore = 0;
+};
+
 // Appends `data` to the file at `path`, creating it if needed, and
 // makes it durable before returning: the write goes through O_APPEND
 // (so a second process appending to the same file cannot overwrite this
@@ -136,9 +190,10 @@ void setFilesystemFlushForTests(FilesystemFlushForTests flush);
 // file: a close drops every POSIX lock this process holds on the file,
 // including SQLite's own, from any descriptor.
 //
-// `fd` is a file already flushed, with `name` its path (the name it will
-// have, if it is a temp) and `firstBytes` the start of what it holds. An
-// SQLite file by either is closed here and now.
+// `fd` is a file already flushed, or one of a DeferredDurableWrites batch,
+// which flushes it later, after the closes, with `name` its path (the name
+// it will have, if it is a temp) and `firstBytes` the start of what it
+// holds. An SQLite file by either is closed here and now.
 #if !defined(_WIN32)
 void closeLater(int fd, const std::string &name, std::string_view firstBytes);
 #endif

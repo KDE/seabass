@@ -16,6 +16,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
+#include "infrastructure/durable_file_write.hpp"
 
 struct sqlite3;
 struct sqlite3_blob;
@@ -475,10 +476,18 @@ ArtworkBytes artworkBytesOnStick(const std::vector<domain::Track> &tracks, const
 // (ALBUM_ART_ID_NONE), and never a row that keeps image bytes of its own.
 // Only the row a track of this call just left is looked at: a row nothing
 // used before the repair is not this repair's to judge, and is left alone.
+//
+// `deferredImages`: where the images go when `databaseFile` is a scratch
+// copy. Each is then written into the batch, unflushed, and lands at its
+// name only when the caller commits the batch, which it does before the
+// scratch copy goes onto the stick: no row on the stick ever names an
+// image that is not there whole. Null: each image is written durably
+// here, before the row that names it, as a database on the stick needs.
 ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vector<ArtworkEntry> &entries,
                             const std::function<void(const std::string &)> &beforeWrite,
                             const std::string &databaseFile, const ArtworkSourceReader &readOtherSource,
-                            const LeftArtworkRows &leftRows);
+                            const LeftArtworkRows &leftRows,
+                            infrastructure::DeferredDurableWrites *deferredImages = nullptr);
 ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vector<ArtworkEntry> &entries,
                             const std::function<void(const std::string &)> &beforeWrite = {},
                             const std::string &databaseFile = {},

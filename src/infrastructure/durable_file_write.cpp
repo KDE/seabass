@@ -56,7 +56,9 @@ namespace
 // wchar_t* the W calls want, on POSIX the char* open() wants. The public
 // std::string paths are UTF-8 by the rule in utf8_path.hpp and are
 // converted once, at the entry points below.
-bool writeFileDurably(const fs::path &path, const std::string &data, bool /*closeLaterAllowed*/)
+// `flush` false: written and closed, and left to the cache (a
+// DeferredDurableWrites batch flushes it later, flushWrittenFile()).
+bool writeFileDurably(const fs::path &path, const std::string &data, bool /*closeLaterAllowed*/, bool flush = true)
 {
     HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
@@ -65,12 +67,27 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool /*clos
     DWORD written = 0;
     BOOL ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
     if (ok && written == data.size()) {
-        ok = FlushFileBuffers(h) != 0;
+        ok = flush ? FlushFileBuffers(h) != 0 : TRUE;
     } else {
         ok = FALSE;
     }
-    CloseHandle(h);
+    if (!CloseHandle(h)) {
+        ok = FALSE;
+    }
     return ok != 0;
+}
+
+// Flushes a file written earlier without a flush: where the filesystem as
+// a whole cannot be flushed, a batch flushes its files one by one.
+bool flushWrittenFile(const fs::path &path)
+{
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    const BOOL ok = FlushFileBuffers(h);
+    const BOOL closed = CloseHandle(h);
+    return ok != 0 && closed != 0;
 }
 
 bool appendDurably(const fs::path &path, const std::string &data)
@@ -189,10 +206,13 @@ private:
             if (const unsigned delay = m_delayMs.load(); delay > 0) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(delay));
             }
-            // The file was flushed before it came here, so what close()
-            // says about the data has been said by fsync() already. A
-            // failure is still counted and said (never retried: on Linux
-            // the descriptor is gone whatever close() returned).
+            // Most files were flushed before they came here, so what
+            // close() says about the data has been said by fsync() already.
+            // A file of a DeferredDurableWrites batch was not: the batch
+            // flushes after every close is done (flushFilesystemOfChecked()
+            // drains first) and fails if any close failed meanwhile. A
+            // failure is counted and said (never retried: on Linux the
+            // descriptor is gone whatever close() returned).
             if (::close(fd) != 0) {
                 const int error = errno;
                 WorkCounters::instance().noteFailedDeferredClose();
@@ -244,7 +264,9 @@ bool mayCloseLater(const std::string &name, std::string_view firstBytes)
     return true;
 }
 
-bool writeFileDurably(const fs::path &path, const std::string &data, bool closeLaterAllowed)
+// `flush` false: written and handed on to be closed, and left to the cache
+// (a DeferredDurableWrites batch flushes it later, with the filesystem).
+bool writeFileDurably(const fs::path &path, const std::string &data, bool closeLaterAllowed, bool flush = true)
 {
     int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) {
@@ -262,7 +284,7 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
         p += n;
         remaining -= static_cast<size_t>(n);
     }
-    if (ok) {
+    if (ok && flush) {
 #if defined(__APPLE__)
         // fsync() on macOS does not flush the drive's write cache;
         // F_FULLFSYNC does. Fall back to fsync where a filesystem
@@ -276,6 +298,25 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
         DeferredCloses::instance().add(fd);
     } else {
         ::close(fd);
+    }
+    return ok;
+}
+
+// Flushes a file written earlier without a flush, for a batch whose
+// filesystem could not be flushed as a whole.
+bool flushWrittenFile(const fs::path &path)
+{
+    const int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+#if defined(__APPLE__)
+    bool ok = ::fcntl(fd, F_FULLFSYNC) == 0 || ::fsync(fd) == 0;
+#else
+    bool ok = ::fsync(fd) == 0;
+#endif
+    if (::close(fd) != 0) {
+        ok = false;
     }
     return ok;
 }
@@ -436,6 +477,142 @@ bool writeFileDurablyAtomic(const std::string &path, const std::string &data)
 bool writeFileDurablyAtomicDirectoryLater(const std::string &path, const std::string &data)
 {
     return writeAtomic(path, data, DirectorySync::Later);
+}
+
+DeferredDurableWrites::DeferredDurableWrites()
+    : m_failedClosesBefore(WorkCounters::instance().snapshot().failedDeferredCloses)
+{
+}
+
+DeferredDurableWrites::~DeferredDurableWrites()
+{
+    discard();
+}
+
+bool DeferredDurableWrites::write(const std::string &path, const std::string &data)
+{
+    if (pending(path)) {
+        return true;
+    }
+    const fs::path target = pathFromUtf8(path);
+    fs::path tempPath = target;
+    tempPath += ".tmp-seabass-write";
+#if defined(_WIN32)
+    const bool closeLaterAllowed = false;
+#else
+    const bool closeLaterAllowed = mayCloseLater(path, data);
+#endif
+    // Noted before the write: a temp that fails halfway is still taken away.
+    m_entries.push_back({path, pathToUtf8(tempPath)});
+    if (!writeFileDurably(tempPath, data, closeLaterAllowed, /*flush=*/false)) {
+        keepFirst(m_entries.size() - 1);
+        return false;
+    }
+    return true;
+}
+
+bool DeferredDurableWrites::pending(const std::string &path) const
+{
+    return std::any_of(m_entries.begin(), m_entries.end(), [&](const Entry &e) { return e.path == path; });
+}
+
+std::size_t DeferredDurableWrites::size() const
+{
+    return m_entries.size();
+}
+
+void DeferredDurableWrites::keepFirst(std::size_t count)
+{
+    if (count >= m_entries.size()) {
+        return;
+    }
+    // A descriptor still being closed is no reason to keep the name:
+    // POSIX removes a name with the file open.
+    for (std::size_t i = count; i < m_entries.size(); ++i) {
+        std::error_code ec;
+        fs::remove(pathFromUtf8(m_entries[i].temp), ec);
+    }
+    m_entries.resize(count);
+}
+
+void DeferredDurableWrites::discard()
+{
+    keepFirst(0);
+}
+
+bool DeferredDurableWrites::commit(std::string &error)
+{
+    error.clear();
+    if (m_entries.empty()) {
+        return true;
+    }
+    const auto failWith = [&](const std::string &path, const std::string &why) {
+        error = "could not write " + path + (why.empty() ? std::string() : " (" + why + ")");
+        discard();
+        return false;
+    };
+    // Each folder once, in the order first written, by its first file.
+    std::vector<std::string> folders;
+    std::vector<std::string> firstFiles;
+    for (const Entry &e : m_entries) {
+        const std::string folder = pathToUtf8(pathFromUtf8(e.path).parent_path());
+        if (std::find(folders.begin(), folders.end(), folder) == folders.end()) {
+            folders.push_back(folder);
+            firstFiles.push_back(e.path);
+        }
+    }
+    // The flush. It waits for every close first (flushFilesystemOfChecked()),
+    // and a write the device lost is said here, since none was flushed on
+    // its own: Linux keeps an error of writeback for a later syncfs() to
+    // say, macOS answers it on the volume's full sync.
+    bool flushedEach = false;
+    for (const std::string &folder : folders) {
+        std::error_code flushError;
+        const FilesystemFlush flushed = flushFilesystemOfChecked(folder, flushError);
+        if (flushed == FilesystemFlush::Failed) {
+            return failWith(m_entries.front().path, flushError ? flushError.message() : std::string());
+        }
+        if (flushed == FilesystemFlush::Unsupported && !flushedEach) {
+            // Windows: no flush of a whole volume without elevation. Each
+            // file then, as writeFileDurablyAtomic() does.
+            flushedEach = true;
+            for (const Entry &e : m_entries) {
+                if (!flushWrittenFile(pathFromUtf8(e.temp))) {
+                    return failWith(e.path, std::string());
+                }
+            }
+        }
+    }
+    // A close that failed may have been one of these files', and its data
+    // is then in doubt: the batch fails rather than guess which.
+    if (WorkCounters::instance().snapshot().failedDeferredCloses != m_failedClosesBefore) {
+        return failWith(m_entries.front().path, "a file could not be closed");
+    }
+    // Every temp is on the device: now the names. A rename that fails
+    // leaves the ones before it at their names, whole; the caller's own
+    // rollback takes those away, and the rest of the temps go here.
+    for (std::size_t i = 0; i < m_entries.size(); ++i) {
+        std::error_code ec;
+        fs::rename(pathFromUtf8(m_entries[i].temp), pathFromUtf8(m_entries[i].path), ec);
+        if (ec) {
+            const std::string path = m_entries[i].path;
+            m_entries.erase(m_entries.begin(), m_entries.begin() + static_cast<std::ptrdiff_t>(i));
+            for (const std::string &file : firstFiles) {
+                fsyncDirectoryContaining(file);
+            }
+            return failWith(path, ec.message());
+        }
+    }
+    for (const std::string &file : firstFiles) {
+        fsyncDirectoryContaining(file);
+    }
+    for (const Entry &e : m_entries) {
+        if (isAnalysisFilePath(e.path) || isExportPdbPath(e.path) || isEngineDbPath(e.path)) {
+            noteAnalysisFileWritten(e.path);
+        }
+    }
+    m_entries.clear();
+    return true;
 }
 
 PendingDirectorySync::PendingDirectorySync(std::string filePath)

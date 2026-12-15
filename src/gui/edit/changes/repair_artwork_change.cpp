@@ -8,8 +8,10 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/artwork_rescue_sources.hpp"
+#include "infrastructure/durable_file_write.hpp"
 
 #include <map>
+#include <stdexcept>
 #include <memory>
 #include <string>
 #include <vector>
@@ -155,6 +157,56 @@ std::vector<BackupTarget> RepairArtworkChange::filesToBackup(SaveContext &) cons
     return {{databaseOf(m_enginePath), Label}};
 }
 
+namespace
+{
+// The images of a save through a scratch copy, written unflushed and made
+// durable together before the copy goes onto the stick. Per image, the
+// durable write cost a flush of the file, a rename and a flush of Artwork/:
+// about 32 of a 100 second 1,467 track repair with the temporary folder on
+// a disk. `landed`: how many of them belong to changes that landed; a
+// change rolled back takes the ones it wrote away again.
+struct DeferredImages
+{
+    infrastructure::DeferredDurableWrites writes;
+    std::size_t landed = 0;
+};
+
+infrastructure::DeferredDurableWrites &deferredImages(SaveContext &ctx)
+{
+    // Held by the hooks as well as by the save, like the tally above.
+    using Held = std::shared_ptr<DeferredImages>;
+    bool created = false;
+    Held &images = ctx.sharedForWholeSave<Held>("artwork-repair:images", [&]() {
+        created = true;
+        return std::make_unique<Held>(std::make_shared<DeferredImages>());
+    });
+    if (created) {
+        ctx.onChangeEnd([held = images](bool landed) {
+            if (landed) {
+                held->landed = held->writes.size();
+            } else {
+                held->writes.keepFirst(held->landed);
+            }
+        });
+        // Before any scratch copy is committed: the copy names these
+        // images, so they are on the stick whole first, or the save fails
+        // and nothing is committed. A failed save takes its temps away.
+        ctx.onFinishFirst([&ctx, held = images](bool) {
+            if (ctx.saveFailed()) {
+                held->writes.discard();
+                return;
+            }
+            std::string error;
+            if (!held->writes.commit(error)) {
+                ctx.log().record("artwork: " + error);
+                throw std::runtime_error(error);
+            }
+        });
+    }
+    return images->writes;
+}
+}  // namespace
+
 ChangeOutcome RepairArtworkChange::apply(SaveContext &ctx)
 {
     // The one write session for this database and save: the first track
@@ -175,9 +227,13 @@ ChangeOutcome RepairArtworkChange::apply(SaveContext &ctx)
     infrastructure::engine::LeftArtworkRows leftRows;
     leftRows.remove = true;
     leftRows.beforeRemove = [&ctx](const std::string &file) { ctx.backupOnce(file, Label); };
+    //
+    // Through a scratch copy, nothing on the stick names an image before
+    // the copy is committed, so the images wait for that too (above).
     const auto repair = infrastructure::engine::repairArtwork(
         m_enginePath.toStdString(), {m_entry}, [&ctx](const std::string &file) { ctx.protectForThisChange(file); },
-        database, m_rescue ? m_rescue->reader() : infrastructure::engine::ArtworkSourceReader{}, leftRows);
+        database, m_rescue ? m_rescue->reader() : infrastructure::engine::ArtworkSourceReader{}, leftRows,
+        session.usesScratch() ? &deferredImages(ctx) : nullptr);
     if (!repair.error.empty()) {
         return ChangeOutcome::failure(QString::fromStdString(repair.error));
     }

@@ -1215,7 +1215,8 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
 ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vector<ArtworkEntry> &entries,
                             const std::function<void(const std::string &)> &beforeWrite,
                             const std::string &databaseFileOverride,
-                            const ArtworkSourceReader &readOtherSource, const LeftArtworkRows &leftRows)
+                            const ArtworkSourceReader &readOtherSource, const LeftArtworkRows &leftRows,
+                            infrastructure::DeferredDurableWrites *deferredImages)
 {
     ArtworkRepair result;
     const fs::path db = databaseFileOverride.empty() ? databaseFile(engineLibraryPath) : pathFromUtf8(databaseFileOverride);
@@ -1614,7 +1615,10 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
                 // the right name is exactly what this repair exists to fix,
                 // and skipping it because something is there would write the
                 // row, report success, and leave the player showing nothing.
-                if (!fs::is_regular_file(destination, ec) || !isImageARepairCanName(destination)) {
+                // An image already in the batch is not at its name yet, and
+                // is the same bytes (the name is their hash).
+                const bool inBatch = deferredImages && deferredImages->pending(pathToUtf8(destination));
+                if (!inBatch && (!fs::is_regular_file(destination, ec) || !isImageARepairCanName(destination))) {
                     if (beforeWrite) {
                         beforeWrite(pathToUtf8(destination));
                     }
@@ -1626,8 +1630,12 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
                     // then on, the page would call the library healthy, the
                     // player would show a broken cover, and no rescan could
                     // ever surface it -- worse than not having copied it.
+                    // Into the batch, the promise is the same, kept at its
+                    // commit (DeferredDurableWrites).
                     const std::string destinationUtf8 = pathToUtf8(destination);
-                    if (!writeFileDurablyAtomic(destinationUtf8, bytes)) {
+                    const bool written = deferredImages ? deferredImages->write(destinationUtf8, bytes)
+                                                        : writeFileDurablyAtomic(destinationUtf8, bytes);
+                    if (!written) {
                         return fail("could not write " + destinationUtf8);
                     }
                     result.filesWritten.push_back(destinationUtf8);
