@@ -922,6 +922,21 @@ void theRangeIsMadeValid()
     check(none.lowestBpm == 70.0 && none.highestBpm == 180.0, "what is no range is the default one");
     check(GridOptions{}.shape == GridShape::FollowTempo, "a whole BPM and straight grids only when asked for");
 
+    // No range resets the range alone, never the shape asked for beside
+    // it: kicks nudged for stretches are followed in the default shape,
+    // and with no range and StraightOnly the grid is straight, in the
+    // default range.
+    {
+        std::vector<double> beats;
+        const Audio nudged = nudgedForStretches(44100, 124.0, 240.0, 30.0, 2, beats);
+        check(analyzeBeatGrid(nudged.samples, nudged.rate).shape == GridShape::FollowTempo,
+              "no range keeps what was asked beside it: followed when nothing is asked");
+        const BeatGridAnalysis straight =
+            analyzeBeatGrid(nudged.samples, nudged.rate, {.tempoRange = {.lowestBpm = -1.0, .highestBpm = 0.0}, .shape = GridShape::StraightOnly});
+        check(straight.isValid() && straight.shape == GridShape::StraightOnly, "no range keeps what was asked beside it: straight only");
+        check(straight.tempoRange == TempoRange{}, "no range keeps what was asked beside it: the default range");
+    }
+
     // The result says which range it was found in: the one asked for, made
     // valid, and the default from an analyzer that is spent.
     const Audio audio = house(44100, 126.0, 12.0, 0.25);

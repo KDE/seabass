@@ -448,6 +448,13 @@ void tempoRanges()
     check(lowered.lowestBpm == 120.0 && lowered.highestBpm == 240.0, "a range too high has its bottom brought down");
     const TempoRange clamped = SeabassGridAnalyser({.tempoRange = {.lowestBpm = 5.0, .highestBpm = 1000.0}}).tempoRange();
     check(clamped.lowestBpm == 40.0 && clamped.highestBpm == 240.0, "a range is kept between 40 and 240 BPM");
+    // No range resets the range alone: the shape asked for beside it is
+    // kept.
+    const GridOptions noRange = SeabassGridAnalyser({.tempoRange = {.lowestBpm = -1.0, .highestBpm = 0.0},
+                                                     .shape = musicanalyze::GridShape::StraightOnly})
+                                    .options();
+    check(noRange.tempoRange == TempoRange{}, "no range: the default one");
+    check(noRange.shape == musicanalyze::GridShape::StraightOnly, "no range keeps the shape asked for beside it");
 }
 
 // A tempo or its double, in doubt the double. A kick and a quieter snare
