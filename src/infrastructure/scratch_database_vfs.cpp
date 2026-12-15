@@ -223,7 +223,54 @@ int fileUnfetch(sqlite3_file *file, sqlite3_int64 offset, void *page)
     return m->iVersion >= 3 && m->xUnfetch ? m->xUnfetch(realOf(file), offset, page) : SQLITE_OK;
 }
 
-const sqlite3_io_methods g_methods = {
+// One table per version of the methods, so a file claims no more than the
+// real one it wraps: SQLite asks for shared memory or memory mapping only
+// where iVersion says they are there.
+const sqlite3_io_methods g_methodsV1 = {
+    1,
+    fileClose,
+    fileRead,
+    fileWrite,
+    fileTruncate,
+    fileSync,
+    fileSize,
+    fileLock,
+    fileUnlock,
+    fileCheckReservedLock,
+    fileControl,
+    fileSectorSize,
+    fileDeviceCharacteristics,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+};
+
+const sqlite3_io_methods g_methodsV2 = {
+    2,
+    fileClose,
+    fileRead,
+    fileWrite,
+    fileTruncate,
+    fileSync,
+    fileSize,
+    fileLock,
+    fileUnlock,
+    fileCheckReservedLock,
+    fileControl,
+    fileSectorSize,
+    fileDeviceCharacteristics,
+    fileShmMap,
+    fileShmLock,
+    fileShmBarrier,
+    fileShmUnmap,
+    nullptr,
+    nullptr,
+};
+
+const sqlite3_io_methods g_methodsV3 = {
     3,
     fileClose,
     fileRead,
@@ -245,6 +292,14 @@ const sqlite3_io_methods g_methods = {
     fileUnfetch,
 };
 
+const sqlite3_io_methods *methodsLike(const sqlite3_io_methods *real)
+{
+    if (real->iVersion >= 3) {
+        return &g_methodsV3;
+    }
+    return real->iVersion == 2 ? &g_methodsV2 : &g_methodsV1;
+}
+
 int vfsOpen(sqlite3_vfs *, const char *name, sqlite3_file *file, int flags, int *outFlags)
 {
     File *own = reinterpret_cast<File *>(file);
@@ -255,7 +310,7 @@ int vfsOpen(sqlite3_vfs *, const char *name, sqlite3_file *file, int flags, int 
     // A file the default VFS left methods on is closed through them, even
     // after a failed open; one it left none on is never touched again.
     if (own->real->pMethods != nullptr) {
-        own->base.pMethods = &g_methods;
+        own->base.pMethods = methodsLike(own->real->pMethods);
     }
     return rc;
 }

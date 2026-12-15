@@ -19,7 +19,7 @@ std::string WorkCountersSnapshot::describe() const
         << " pdb writer opens=" << pdbWriterOpens << " pdb writer commits=" << pdbWriterCommits
         << " backup manifest writes=" << backupManifestWrites
         << " failed deferred closes=" << failedDeferredCloses << " sqlite syncs=" << sqliteSyncs
-        << " filesystem flushes=" << filesystemFlushes;
+        << " filesystem flushes=" << filesystemFlushes << " file flushes=" << fileFlushes;
     return out.str();
 }
 
@@ -42,7 +42,8 @@ WorkCountersSnapshot WorkCounters::snapshot() const
             m_backupManifestWrites.load(std::memory_order_relaxed),
             m_failedDeferredCloses.load(std::memory_order_relaxed),
             m_sqliteSyncs.load(std::memory_order_relaxed),
-            m_filesystemFlushes.load(std::memory_order_relaxed)};
+            m_filesystemFlushes.load(std::memory_order_relaxed),
+            m_fileFlushes.load(std::memory_order_relaxed)};
 }
 
 void WorkCounters::reset()
@@ -59,6 +60,7 @@ void WorkCounters::reset()
     m_failedDeferredCloses.store(0, std::memory_order_relaxed);
     m_sqliteSyncs.store(0, std::memory_order_relaxed);
     m_filesystemFlushes.store(0, std::memory_order_relaxed);
+    m_fileFlushes.store(0, std::memory_order_relaxed);
 }
 
 }  // namespace seabass::infrastructure

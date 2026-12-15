@@ -208,6 +208,12 @@ int main(int argc, char **argv)
         assert(manyCounts.durableFileWrites == fewCounts.durableFileWrites && "no durable write per image");
         assert(manyCounts.directorySyncs == fewCounts.directorySyncs && "no folder flush per image");
         assert(manyCounts.filesystemFlushes == fewCounts.filesystemFlushes && "one filesystem flush per save");
+        // And one file flush for it: syncfs() leaves vfat's and exFAT's
+        // data in the device's write cache, a file's fsync takes it out.
+        assert(manyCounts.fileFlushes == fewCounts.fileFlushes && "no file flush per image");
+#if defined(__linux__)
+        assert(manyCounts.fileFlushes == 1 && "the device's write cache flushed once, after syncfs()");
+#endif
 
         // And every image is there, whole, under its own name, with no
         // temp beside it.
@@ -229,6 +235,8 @@ int main(int argc, char **argv)
         const WorkCountersSnapshot counts = countedSave(direct, saved);
         assert(saved.error.isEmpty() && saved.appliedIds.size() == 5);
         assert(counts.durableFileWrites >= 5 && "one durable write per image without a scratch copy");
+        // The stick's own m.db is no scratch copy: SQLite flushes it.
+        assert(counts.sqliteSyncs > 0 && "the stick's m.db is flushed by SQLite");
         std::cout << "case 2 (straight to the stick, a durable write per image) OK\n";
     }
 
@@ -321,6 +329,39 @@ int main(int argc, char **argv)
         assert(testing::fileBytes(pathFromUtf8(repair.stick.db)) == dbBefore && "m.db is as it was");
         assert(artworkNames(repair.stick) == namesBefore && "Artwork/ as it was, no temp in it");
         std::cout << "case 5 (a save that fails later commits no cover) OK\n";
+    }
+
+    // Case 6: the images are flushed and renamed, but their folder cannot
+    // be flushed, so their names may not survive a pull. The save fails
+    // and says what it could not write, and its rollback takes the covers
+    // away again: m.db is as it was, Artwork/ too.
+    {
+        const Repair repair = makeRepair(fixture, "flush_count_folder_sync_failed", 5, 5000);
+        const std::string dbBefore = testing::fileBytes(pathFromUtf8(repair.stick.db));
+        const auto namesBefore = artworkNames(repair.stick);
+        const std::string artworkFolder = pathToUtf8(repair.stick.engine / "Artwork");
+        int failedForArtwork = 0;
+        infrastructure::setDirectorySyncFailureForTests([&](const std::string &folder) {
+            if (folder != artworkFolder) {
+                return std::error_code();
+            }
+            ++failedForArtwork;
+            return std::error_code(EIO, std::generic_category());
+        });
+        SaveLoopResult saved;
+        countedSave(repair, saved);
+        infrastructure::setDirectorySyncFailureForTests({});
+        std::cerr << "the failed save says: " << saved.error.toStdString() << "\n";
+        assert(failedForArtwork >= 1 && "the folder flush was asked for");
+        assert(!saved.error.isEmpty() && "a folder that cannot be flushed fails the save");
+        assert(saved.error.contains(QStringLiteral("could not write")) && "and says what it could not write");
+        assert(saved.appliedIds.isEmpty() && "nothing is reported as saved");
+        assert(testing::fileBytes(pathFromUtf8(repair.stick.db)) == dbBefore && "m.db is as it was");
+        for (const auto &[file, bytes] : repair.images) {
+            assert(!fs::exists(pathFromUtf8(file)) && "no cover of the failed save at its name");
+        }
+        assert(artworkNames(repair.stick) == namesBefore && "Artwork/ as it was, no temp in it");
+        std::cout << "case 6 (a folder that cannot be flushed fails the save and takes the covers away) OK\n";
     }
 
     std::cout << "artwork_repair_flush_count_test: all cases passed\n";

@@ -39,6 +39,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -78,16 +79,27 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool /*clos
 }
 
 // Flushes a file written earlier without a flush: where the filesystem as
-// a whole cannot be flushed, a batch flushes its files one by one.
-bool flushWrittenFile(const fs::path &path)
+// a whole cannot be flushed, a batch flushes its files one by one. Shared
+// every way: a virus scanner or the search indexer may have it open, and a
+// flush needs no file to itself.
+bool flushWrittenFile(const fs::path &path, std::error_code &error)
 {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    WorkCounters::instance().noteFileFlush();
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
+        error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
         return false;
     }
-    const BOOL ok = FlushFileBuffers(h);
-    const BOOL closed = CloseHandle(h);
-    return ok != 0 && closed != 0;
+    BOOL ok = FlushFileBuffers(h);
+    if (!ok) {
+        error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+    }
+    if (!CloseHandle(h) && ok) {
+        error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+        ok = FALSE;
+    }
+    return ok != 0;
 }
 
 bool appendDurably(const fs::path &path, const std::string &data)
@@ -302,12 +314,15 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
     return ok;
 }
 
-// Flushes a file written earlier without a flush, for a batch whose
-// filesystem could not be flushed as a whole.
-bool flushWrittenFile(const fs::path &path)
+// Flushes a file written earlier without a flush: for a batch whose
+// filesystem could not be flushed as a whole, and on Linux once per
+// filesystem after syncfs(), for the device's write cache.
+bool flushWrittenFile(const fs::path &path, std::error_code &error)
 {
+    WorkCounters::instance().noteFileFlush();
     const int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
     if (fd < 0) {
+        error = std::error_code(errno, std::generic_category());
         return false;
     }
 #if defined(__APPLE__)
@@ -315,7 +330,11 @@ bool flushWrittenFile(const fs::path &path)
 #else
     bool ok = ::fsync(fd) == 0;
 #endif
-    if (::close(fd) != 0) {
+    if (!ok) {
+        error = std::error_code(errno, std::generic_category());
+    }
+    if (::close(fd) != 0 && ok) {
+        error = std::error_code(errno, std::generic_category());
         ok = false;
     }
     return ok;
@@ -377,17 +396,44 @@ bool appendDurably(const fs::path &path, const std::string &data)
 
 #endif
 
+DirectorySyncFailureForTests &directorySyncFailureForTests()
+{
+    static DirectorySyncFailureForTests failure;
+    return failure;
+}
+
+std::error_code injectedDirectorySyncFailure(const std::string &filePath)
+{
+    const DirectorySyncFailureForTests &failure = directorySyncFailureForTests();
+    if (!failure) {
+        return {};
+    }
+    return failure(pathToUtf8(pathFromUtf8(filePath).parent_path()));
+}
+
 }  // namespace
+
+void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure)
+{
+    directorySyncFailureForTests() = std::move(failure);
+}
 
 #if defined(_WIN32)
 
-void fsyncDirectoryContaining(const std::string &)
+bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *error)
 {
     WorkCounters::instance().noteDirectorySync();
+    if (const std::error_code failed = injectedDirectorySyncFailure(filePath)) {
+        if (error) {
+            *error = failed;
+        }
+        return false;
+    }
     // No direct equivalent needed on Windows: FlushFileBuffers on the
     // file itself already forces the data durable, and MoveFileEx-based
     // renames (what std::filesystem::rename uses here) don't have the
     // same "directory entry update" durability gap POSIX rename does.
+    return true;
 }
 
 #else
@@ -396,18 +442,32 @@ void fsyncDirectoryContaining(const std::string &)
 // isn't enough by itself -- the directory entry the rename just updated
 // also needs to be flushed, or a crash right after a successful rename
 // can still lose that update on some filesystems/media.
-void fsyncDirectoryContaining(const std::string &filePath)
+bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *error)
 {
     WorkCounters::instance().noteDirectorySync();
+    if (const std::error_code failed = injectedDirectorySyncFailure(filePath)) {
+        if (error) {
+            *error = failed;
+        }
+        return false;
+    }
     fs::path dir = pathFromUtf8(filePath).parent_path();
     if (dir.empty()) {
         dir = ".";
     }
-    int dirFd = ::open(dir.c_str(), O_RDONLY);
-    if (dirFd >= 0) {
-        ::fsync(dirFd);
-        ::close(dirFd);
+    const int dirFd = ::open(dir.c_str(), O_RDONLY | O_CLOEXEC);
+    if (dirFd < 0) {
+        if (error) {
+            *error = std::error_code(errno, std::generic_category());
+        }
+        return false;
     }
+    bool ok = ::fsync(dirFd) == 0;
+    if (!ok && error) {
+        *error = std::error_code(errno, std::generic_category());
+    }
+    ::close(dirFd);
+    return ok;
 }
 
 #endif
@@ -564,21 +624,55 @@ bool DeferredDurableWrites::commit(std::string &error)
     // The flush. It waits for every close first (flushFilesystemOfChecked()),
     // and a write the device lost is said here, since none was flushed on
     // its own: Linux keeps an error of writeback for a later syncfs() to
-    // say, macOS answers it on the volume's full sync.
+    // say, macOS answers it on the volume's full sync. Each filesystem
+    // once: folders on the same device share one flush.
+#if !defined(_WIN32)
+    std::vector<dev_t> flushedDevices;
+#endif
     bool flushedEach = false;
-    for (const std::string &folder : folders) {
+    for (std::size_t f = 0; f < folders.size(); ++f) {
+        const std::string &folder = folders[f];
+#if !defined(_WIN32)
+        struct stat folderStat {};
+        const bool knownDevice = ::stat(pathFromUtf8(folder).c_str(), &folderStat) == 0;
+        if (knownDevice) {
+            if (std::find(flushedDevices.begin(), flushedDevices.end(), folderStat.st_dev) != flushedDevices.end()) {
+                continue;
+            }
+            flushedDevices.push_back(folderStat.st_dev);
+        }
+#endif
         std::error_code flushError;
         const FilesystemFlush flushed = flushFilesystemOfChecked(folder, flushError);
         if (flushed == FilesystemFlush::Failed) {
             return failWith(m_entries.front().path, flushError ? flushError.message() : std::string());
         }
+#if !defined(_WIN32) && !defined(__APPLE__)
+        if (flushed == FilesystemFlush::Done) {
+            // syncfs() wrote the data out, but on vfat and exFAT it leaves
+            // it in the device's write cache: neither filesystem sends a
+            // cache flush from syncfs(), only from a file's fsync. One file
+            // of this filesystem then, which flushes the cache for all of
+            // them; the rest of its data is already written, so this costs
+            // one flush, not one per file.
+            const std::string &firstTemp =
+                std::find_if(m_entries.begin(), m_entries.end(), [&](const Entry &e) {
+                    return e.path == firstFiles[f];
+                })->temp;
+            std::error_code fileError;
+            if (!flushWrittenFile(pathFromUtf8(firstTemp), fileError)) {
+                return failWith(firstFiles[f], fileError ? fileError.message() : std::string());
+            }
+        }
+#endif
         if (flushed == FilesystemFlush::Unsupported && !flushedEach) {
             // Windows: no flush of a whole volume without elevation. Each
             // file then, as writeFileDurablyAtomic() does.
             flushedEach = true;
             for (const Entry &e : m_entries) {
-                if (!flushWrittenFile(pathFromUtf8(e.temp))) {
-                    return failWith(e.path, std::string());
+                std::error_code fileError;
+                if (!flushWrittenFile(pathFromUtf8(e.temp), fileError)) {
+                    return failWith(e.path, fileError ? fileError.message() : std::string());
                 }
             }
         }
@@ -603,8 +697,16 @@ bool DeferredDurableWrites::commit(std::string &error)
             return failWith(path, ec.message());
         }
     }
+    // The names are durable only once their folders are: a folder that
+    // cannot be flushed fails the batch, and the caller's rollback takes
+    // the renamed files away again (every temp is renamed by now).
     for (const std::string &file : firstFiles) {
-        fsyncDirectoryContaining(file);
+        std::error_code syncError;
+        if (!fsyncDirectoryContaining(file, &syncError)) {
+            m_entries.clear();
+            error = "could not write " + file + (syncError ? " (" + syncError.message() + ")" : std::string());
+            return false;
+        }
     }
     for (const Entry &e : m_entries) {
         if (isAnalysisFilePath(e.path) || isExportPdbPath(e.path) || isEngineDbPath(e.path)) {

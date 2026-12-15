@@ -5695,6 +5695,11 @@ if(TARGET seabass_edit)
     set_tests_properties(artwork_repair_flush_count_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    add_executable(scratch_database_vfs_test tests/scratch_database_vfs_test.cpp)
+    target_include_directories(scratch_database_vfs_test PRIVATE src tests)
+    target_link_libraries(scratch_database_vfs_test PRIVATE seabass_edit Qt6::Core SQLite::SQLite3)
+    add_test(NAME scratch_database_vfs_test COMMAND scratch_database_vfs_test)
+
     add_executable(import_track_change_test tests/import_track_change_test.cpp)
     target_include_directories(import_track_change_test PRIVATE src tests)
     target_link_libraries(import_track_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)

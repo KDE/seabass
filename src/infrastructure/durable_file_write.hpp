@@ -72,7 +72,12 @@ private:
 // The same promise as writeFileDurablyAtomic() at each name: until
 // commit() has flushed them, nothing is at the name but what was there
 // before (a temp is never renamed unflushed), so a pull or a crash leaves
-// at most a stray temp. What it does not promise is the order: every file
+// at most a stray temp. Flushed means past the device's write cache too:
+// Linux's syncfs() writes the data out but sends no cache flush on vfat or
+// exFAT, so after it commit() also fsyncs one file per filesystem, which
+// does (fat_file_fsync()). After the renames the folders are flushed, and
+// a folder that cannot be fails the commit: the names are durable only
+// through it. What it does not promise is the order: every file
 // of the batch becomes visible together, at commit(), not one by one. A
 // caller that names a file somewhere else (a database row) commits the
 // batch before it commits that.
@@ -101,9 +106,10 @@ public:
     // Takes away every temp.
     void discard();
     // Makes every file durable at its name. False, with `error` saying
-    // what could not be written and why, when the flush, a close or a
-    // rename failed; then no file of the batch is left at its name unless
-    // it was renamed whole and flushed, and every temp is gone.
+    // what could not be written and why, when a flush, a close, a rename
+    // or a folder flush failed; then every temp is gone, and a file of the
+    // batch is at its name only if it was flushed whole before its rename.
+    // Taking those away is the caller's rollback.
     bool commit(std::string &error);
 
 private:
@@ -145,7 +151,18 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
 // no equivalent gap). Exposed for callers that do their own rename -- the
 // stick backup's compaction replaces a multi-GB archive by rename and
 // cannot go through writeFileDurablyAtomic()'s in-memory buffer.
-void fsyncDirectoryContaining(const std::string &filePath);
+//
+// False, with `error` (when given) saying why, if the folder could not be
+// opened or flushed. Most callers flush the folder as a last step and go
+// on either way; a DeferredDurableWrites batch, whose renames are durable
+// only through this flush, fails on it.
+bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *error = nullptr);
+
+// For tests only: asked with the folder before each folder flush above; a
+// non-empty answer fails that flush with it, an empty one lets it run.
+// {} takes it away again.
+using DirectorySyncFailureForTests = std::function<std::error_code(const std::string &folder)>;
+void setDirectorySyncFailureForTests(DirectorySyncFailureForTests failure);
 
 // Writes out everything still pending for the filesystem `path` is on, and
 // returns once it is on the device. The durable writes above each flush

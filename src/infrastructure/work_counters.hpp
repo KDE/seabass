@@ -40,6 +40,7 @@ struct WorkCountersSnapshot
     std::uint64_t failedDeferredCloses = 0;
     std::uint64_t sqliteSyncs = 0;
     std::uint64_t filesystemFlushes = 0;
+    std::uint64_t fileFlushes = 0;
 
     std::string describe() const;
 };
@@ -97,6 +98,10 @@ public:
     // A whole filesystem flushed (flushFilesystemOfChecked()): once for a
     // batch of files written without a flush apiece, never once per file.
     void noteFilesystemFlush() { m_filesystemFlushes.fetch_add(1, std::memory_order_relaxed); }
+    // A file of a DeferredDurableWrites batch flushed on its own: the one
+    // per filesystem that takes the device's write cache with it, or each
+    // file where the filesystem could not be flushed as a whole.
+    void noteFileFlush() { m_fileFlushes.fetch_add(1, std::memory_order_relaxed); }
 
     WorkCountersSnapshot snapshot() const;
     void reset();
@@ -114,6 +119,7 @@ private:
     std::atomic<std::uint64_t> m_failedDeferredCloses{0};
     std::atomic<std::uint64_t> m_sqliteSyncs{0};
     std::atomic<std::uint64_t> m_filesystemFlushes{0};
+    std::atomic<std::uint64_t> m_fileFlushes{0};
 };
 
 }  // namespace seabass::infrastructure
