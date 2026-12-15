@@ -77,7 +77,8 @@
 //    w. let go of with another time on the same bytes: the save goes on;
 //    x. with other bytes of the same size, then or before the save put its
 //    own copy aside: left;
-//    y. rows landing between two changes wait for the undo copy alongside.
+//    y. rows landing between two changes wait for the undo copy alongside;
+//    z. export.pdb changed while its landing waited is named as changed.
 
 #include <algorithm>
 #include <atomic>
@@ -651,6 +652,24 @@ public:
         if (m_then) {
             m_then();
         }
+    }
+
+private:
+    std::function<void()> m_then;
+};
+
+class ThenAtItsEnd : public AddToPlaylistChange
+{
+public:
+    ThenAtItsEnd(const QString &pioneer, const QString &engine, const std::string &file, std::function<void()> then)
+        : AddToPlaylistChange(pioneer, engine, "Q1", file, QStringLiteral("a10"), All), m_then(std::move(then))
+    {
+    }
+    ChangeOutcome apply(SaveContext &ctx) override
+    {
+        ChangeOutcome outcome = AddToPlaylistChange::apply(ctx);
+        m_then();
+        return outcome;
     }
 
 private:
@@ -2033,17 +2052,29 @@ int main(int argc, char **argv)
         // Runs 4 to 7: held as soon as the save begins, with the undo copy
         // not delayed, as it is in the app. The save then waits for the file
         // before it can put its own copy aside.
-        for (const int run : {0, 1, 2, 3, 4, 5, 6, 7}) {
-            const bool engineHeld = run % 2 == 1;
-            const bool scratch = run % 4 >= 2;
-            const bool atOnce = run >= 4;
+        // Runs 8 and 9: m.db over the bytes the save may hash as it begins,
+        // as a real one mostly is. Held at once, nothing says what it held,
+        // so the save stops, the known limit, and hashes nothing for it. Not
+        // before the save had its own copy of then, that copy says it. Run
+        // 10: the save's own copy does not read. Asked once, then it stops.
+        for (const int run : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {
+            const bool overBudget = run == 8 || run == 9;
+            const bool copyUnreadable = run == 10;
+            const bool engineHeld = run % 2 == 1 || run >= 8;
+            const bool scratch = run < 8 && run % 4 >= 2;
+            const bool atOnce = run >= 4 && run != 9;
+            const bool lands = goesOn && run != 8 && run != 10;
+            if (run >= 8 && !goesOn) {
+                continue;
+            }
             const bool beforeTheCopy = theirs == Theirs::BytesBeforeTheCopy || theirs == Theirs::ThereAndBack;
             if (beforeTheCopy && (scratch || atOnce)) {
                 continue;
             }
             const std::string name = std::string("held_saves_let_go_") + std::to_string(static_cast<int>(theirs))
                 + (engineHeld ? "_mdb" : "_pdb") + (scratch ? "_scratch" : "")
-                + (atOnce ? "_at_once" : "");
+                + (atOnce ? "_at_once" : "") + (overBudget ? "_over_budget" : "")
+                + (copyUnreadable ? "_copy_unreadable" : "");
             const ThreeStick s = threeStick(pdbFixtures, olFixture, name);
             foldOneLibrary(s);
             levelImportRecord(s);
@@ -2067,7 +2098,12 @@ int main(int argc, char **argv)
             bool waiting = false;
             bool gone = false;
             bool begun = false;
+            int ownCopyHashed = 0;
             const auto isHeld = [&](const std::string &path) {
+                if (contains(path, "seabass-save-checkpoint-")) {
+                    ++ownCopyHashed;
+                    return copyUnreadable;
+                }
                 if (path != pathToUtf8(held)) {
                     return false;
                 }
@@ -2107,6 +2143,9 @@ int main(int argc, char **argv)
             // The copy waits, so the save has put its own copies aside and
             // read the rows of export.pdb before it.
             SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(atOnce ? 0 : 500));
+            if (overBudget) {
+                SaveContext::setUndoCopyHashBudgetForTesting(fs::file_size(held) - 1);
+            }
             const auto asItBegins = [&] {
                 begun = true;
                 if (beforeTheCopy) {
@@ -2115,6 +2154,7 @@ int main(int argc, char **argv)
             };
             const SaveLoopResult saved =
                 save({std::make_shared<ChangedAsTheSaveBegins>(p, e, s.file(A10), asItBegins)}, p, e);
+            SaveContext::setUndoCopyHashBudgetForTesting(std::nullopt);
             SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
             SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
             infrastructure::fileIsUnreadableForTesting() = nullptr;
@@ -2124,11 +2164,23 @@ int main(int argc, char **argv)
             assert(met && gone && "precondition: both the copy alongside and the save met the held file");
             assert(contains(log, "the undo copy met an open file and is taken again"));
             // Found changed before the first change ran, no route is taken yet.
-            assert(((atOnce && !goesOn)
+            assert(((atOnce && !lands)
                     || (contains(log, engineCopy) == scratch && contains(log, oneLibraryCopy) == scratch))
                    && "precondition: both databases straight on the stick, or both through a copy");
             assert(sidecarsOf(s).empty());
-            if (goesOn) {
+            assert((overBudget || contains(log, "file(s), " + std::to_string(before.pdb.size() + before.engine.size()
+                                                                             + before.oneLibrary.size())
+                                                    + " bytes, in "))
+                   && "what was hashed, and how long it took, is in the log");
+            if (run >= 8) {
+                std::cerr << name << ": the save's own copy was read " << ownCopyHashed << " time(s) to hash it\n";
+                assert(ownCopyHashed == (run == 8 ? 0 : 1) && "hashed only where it can tell something, and once");
+                assert(lands
+                       || saved.error.contains(QStringLiteral("m.db was changed by another program while Seabass waited "
+                                                              "for an open file. Open the stick again to see what is on "
+                                                              "it now.")));
+            }
+            if (lands) {
                 requireSaved(saved);
                 const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
                 assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
@@ -2173,6 +2225,54 @@ int main(int argc, char **argv)
         assert(after.pdb == before.pdb && "the undo copy holds export.pdb as it was before the save");
         assert(after.oneLibrary == before.oneLibrary && after.engine == before.engine);
         std::cout << "case 3y (rows that land between changes wait for the undo copy) OK\n";
+    }
+
+    // 3z. export.pdb held as its rows land, after the undo copy is there, and
+    //     changed before it is let go: the wait itself sees that, and the
+    //     refusal says changed, not open.
+    if (wanted("3z")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_changed_at_the_landing");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        const std::string pdb = pathToUtf8(s.pioneer / "rekordbox" / "export.pdb");
+        std::string theirs = before.pdb;
+        theirs[theirs.size() / 2] = static_cast<char>(theirs[theirs.size() / 2] ^ 0x5a);
+        const auto savesThread = std::this_thread::get_id();
+        bool landing = false;
+        bool gone = false;
+        std::uint64_t waitsBefore = 0;
+        const auto isHeld = [&](const std::string &path) {
+            if (path != pdb || std::this_thread::get_id() != savesThread || !landing || gone) {
+                return false;
+            }
+            if (infrastructure::openFileWaits() - waitsBefore < 3) {
+                return true;
+            }
+            gone = true;
+            const auto time = fs::last_write_time(pdb);
+            std::ofstream(pdb, std::ios::binary | std::ios::trunc) << theirs;
+            fs::last_write_time(pdb, time + std::chrono::seconds(10));
+            return false;
+        };
+        infrastructure::fileIsUnreadableForTesting() = isHeld;
+        infrastructure::fileIsOpenForTesting() = isHeld;
+        const SaveLoopResult saved = save({std::make_shared<ThenAtItsEnd>(p, e, s.file(A10), [&] {
+                                              landing = true;
+                                              waitsBefore = infrastructure::openFileWaits();
+                                          })},
+                                          p, e);
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        std::cerr << "3z error: " << saved.error.toStdString() << "\n";
+        assert(gone && "precondition: the landing met the held file");
+        assert(saved.error.contains(QStringLiteral("export.pdb changed on the stick after Seabass read it"))
+               && saved.error.contains(QStringLiteral("open the stick again to see what is on it now")));
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == theirs && after.oneLibrary == before.oneLibrary && after.engine == before.engine);
+        std::cout << "case 3z (export.pdb changed while its landing waited is named as changed) OK\n";
     }
 
     // 3s. The mirror of 3r: slow to edit Engine, so OneLibrary is written

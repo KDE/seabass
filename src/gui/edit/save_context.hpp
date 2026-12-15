@@ -278,6 +278,9 @@ public:
     // copies anything, so what the save does meanwhile is certain to come
     // first. Zero, the default, waits not at all.
     static void setUndoCopyDelayForTesting(std::chrono::milliseconds delay);
+    // How many bytes the start of that copy may hash instead of
+    // infrastructure::WholeFileStampBudget; none, that.
+    static void setUndoCopyHashBudgetForTesting(std::optional<std::uintmax_t> bytes);
     // How many files backupAllNow(targets) would copy: the targets and
     // their WAL sidecars, each file once, less what this save already
     // backed up. The same rule backupAllNow() applies, so the progress
@@ -789,7 +792,8 @@ private:
         // began (m_undoCopyBefore), as its stamp says right before and right
         // after it was taken: not one another program changed in between.
         bool asUndoCopyBegan = false;
-        std::string copyHash;  // of all the copy holds, once asked for
+        // Of all the copy holds, once asked for; empty when it did not read.
+        std::optional<std::string> copyHash;
     };
     // Puts every checkpoint in `checkpoints` back, newest first, the
     // cue-origins files after all others: copies over, files that did not

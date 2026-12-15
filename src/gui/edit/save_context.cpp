@@ -13,6 +13,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
 #include <algorithm>
+#include <cmath>
 #include <system_error>
 #include <thread>
 #include <fstream>
@@ -623,11 +624,22 @@ std::chrono::milliseconds &undoCopyDelayForTesting()
     static std::chrono::milliseconds delay{0};
     return delay;
 }
+
+std::optional<std::uintmax_t> &undoCopyHashBudgetForTesting()
+{
+    static std::optional<std::uintmax_t> bytes;
+    return bytes;
+}
 }  // namespace
 
 void SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds delay)
 {
     undoCopyDelayForTesting() = delay;
+}
+
+void SaveContext::setUndoCopyHashBudgetForTesting(std::optional<std::uintmax_t> bytes)
+{
+    undoCopyHashBudgetForTesting() = bytes;
 }
 
 bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &targets)
@@ -676,17 +688,26 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
         bySize.emplace_back(file.before.size, &file);
     }
     std::sort(bySize.begin(), bySize.end());
-    std::uintmax_t left = infrastructure::WholeFileStampBudget;
+    const std::uintmax_t budget = undoCopyHashBudgetForTesting().value_or(infrastructure::WholeFileStampBudget);
+    std::uintmax_t left = budget;
+    std::size_t hashed = 0;
+    const auto hashStarted = std::chrono::steady_clock::now();
     for (const auto &[size, file] : bySize) {
         if (!file->before.present || size > left) {
             continue;
         }
         left -= size;
+        ++hashed;
         const fs::path path = pathFromUtf8(file->path);
         const auto whole = infrastructure::stampWholeFile(path, true).db;
         if (whole.headRead && infrastructure::StickDatabaseStamp::fileStamp(path, 100) == file->before) {
             file->whole = whole.head;
         }
+    }
+    if (hashed > 0) {
+        log().record("save: hashed " + std::to_string(hashed) + " of " + std::to_string(before.size()) + " file(s), "
+                     + std::to_string(budget - left) + " bytes, in "
+                     + std::to_string(std::llround(secondsSince(hashStarted) * 1000.0)) + " ms before the undo copy");
     }
     try {
         // The thread touches the store and the files, nothing of this
@@ -829,20 +850,21 @@ bool SaveContext::onlyTimeMoved(const std::string &path, const infrastructure::S
     const auto kept = std::find_if(m_saveCheckpoints.begin(), m_saveCheckpoints.end(), [&key](const Checkpoint &c) {
         return application::normalizedPathKey(c.original) == key;
     });
-    if (kept != m_saveCheckpoints.end()) {
-        // Nobody writes the local copy: hashed once.
-        if (kept->copyHash.empty() && !kept->copy.empty()) {
+    const bool hasCopy = kept != m_saveCheckpoints.end();
+    if (was.empty() && !(hasCopy && kept->asUndoCopyBegan)) {
+        return false;  // nothing says what it held: no file is hashed for that
+    }
+    if (hasCopy) {
+        // Nobody writes the local copy: hashed once, read or not.
+        if (!kept->copyHash) {
             kept->copyHash = infrastructure::stampWholeFile(pathFromUtf8(kept->copy), true).db.head;
         }
-        if (was.empty() && kept->asUndoCopyBegan) {
-            was = kept->copyHash;
+        if (was.empty()) {
+            was = *kept->copyHash;
         }
-        if (kept->copyHash != was) {
+        if (was.empty() || *kept->copyHash != was) {
             return false;
         }
-    }
-    if (was.empty()) {
-        return false;
     }
     const auto live = infrastructure::stampWholeFile(pathFromUtf8(path), true).db;
     return live.headRead && live.head == was;
