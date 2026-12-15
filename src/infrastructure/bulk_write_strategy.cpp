@@ -48,7 +48,8 @@ constexpr double ConservativePerItemWriteSeconds = 0.2;
 // written on a vfat mount with "flush" (fs/fat/file.c: msleep(100)).
 constexpr double FatFlushCloseSeconds = 0.1;
 
-// Used only when nothing measured this stick's speed. Deliberately
+// The write speed until a save has measured one on this stick, and the
+// read speed too when nothing measured that. Deliberately
 // pessimistic: guessing a stick is slower than it really is just costs a
 // few direct writes' worth of time by not taking the whole-file route;
 // guessing it's faster than it really is could make the whole-file route
@@ -69,11 +70,13 @@ bool shouldUseWholeFileReplace(const BulkWriteStrategyInputs &inputs)
         return false;
     }
 
-    // Write: what saves measured, else the Performance page's read speed
-    // (a stick rarely writes faster than it reads), else the fallback.
-    // Read: the Performance page's figure, else the write estimate.
-    const double write = inputs.measuredWriteBytesPerSec.value_or(
-        inputs.knownSequentialBytesPerSec.value_or(FallbackSequentialBytesPerSec));
+    // Write: what saves measured, else the fallback. Not the Performance
+    // page's read speed: a USB 3 stick that reads at 120 MB/s may write at
+    // 10, and a copy planned at its read speed would take ten times what
+    // the estimate said -- and, the copy route taken, no direct edit would
+    // come along to show it. Read: the Performance page's figure, else
+    // the write estimate.
+    const double write = inputs.measuredWriteBytesPerSec.value_or(FallbackSequentialBytesPerSec);
     const double read = inputs.knownSequentialBytesPerSec.value_or(write);
     if (write <= 0.0 || read <= 0.0) {
         return false;

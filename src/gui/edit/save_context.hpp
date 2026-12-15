@@ -176,9 +176,13 @@ public:
 
     // What this save measured of the stick's writing, recorded after it
     // (stick_write_costs.hpp). Only what crossed the stick counts: a
-    // write of at least kMeasuredWriteMinBytes (an Undo archive, a
-    // scratch copy's commit), a playlist edit written straight into the
-    // stick's database, OneLibrary's fold after such edits.
+    // scratch copy's commit of at least kMeasuredWriteMinBytes, a
+    // playlist edit written straight into the stick's database,
+    // OneLibrary's fold after such edits. Not an Undo archive: its bytes
+    // are read from the stick, deflated and written back, maybe while a
+    // scratch copy is read too, so its rate is no write speed, and a
+    // route that takes it in parallel or not would move the figure the
+    // "Writes slowly" badge compares.
     static constexpr std::uintmax_t kMeasuredWriteMinBytes = 1024 * 1024;
     struct WriteMeasurements
     {
@@ -192,8 +196,9 @@ public:
         int folds = 0;
     };
     const WriteMeasurements &writeMeasurements() const { return m_measured; }
-    // `bytes` written to the stick in `seconds`; smaller writes are left
-    // out, their time is mostly the filesystem's own bookkeeping.
+    // A scratch copy's commit: `bytes` written to the stick in `seconds`;
+    // smaller writes are left out, their time is mostly the filesystem's
+    // own bookkeeping.
     void noteWriteMeasured(std::uintmax_t bytes, double seconds);
     void noteFoldMeasured(double seconds);
     // An Engine playlist edit written straight into the stick's m.db:
@@ -205,9 +210,14 @@ public:
     // exportLibrary.db.
     void noteOneLibraryEditDirect() { m_changeOneLibraryDirect = true; }
     // The save loop, after a change that landed: `seconds` it took,
-    // checkpoints included. What of it was neither an Engine edit nor a
-    // big write counts as its OneLibrary edit, when it made one.
+    // checkpoints included. What of it was neither an Engine edit nor
+    // time that was no edit (a backup, a wait for the undo copy, a big
+    // write) counts as its OneLibrary edit, when it made one.
     void noteChangeMeasured(double seconds);
+    // Seconds of the change running that were no edit of its own: a
+    // backup it made, its wait for the undo copy and that copy's
+    // registration, a big write. Nothing outside a change.
+    void noteChangeTimeNotEdit(double seconds);
 
     // Backs `file` up under `label` unless this save already did; records
     // the backup for undo. Returns true when a backup was made now.
@@ -550,12 +560,14 @@ private:
     std::optional<infrastructure::backup::StickSpace> m_spaceForTesting;
     StickWriteCosts m_writeCosts;
     WriteMeasurements m_measured;
-    // The change running: its Engine edits, its big writes, whether it
-    // wrote exportLibrary.db directly. Reset by beginChange().
+    // The change running: its Engine edits, its time that was no edit
+    // (noteChangeTimeNotEdit()), whether it wrote exportLibrary.db
+    // directly. Reset by beginChange().
     std::optional<std::chrono::steady_clock::time_point> m_engineEditStart;
+    double m_engineEditNotEditBefore = 0.0;
     double m_changeEngineSeconds = 0.0;
     int m_changeEngineEdits = 0;
-    double m_changeWriteSeconds = 0.0;
+    double m_changeNotEditSeconds = 0.0;
     bool m_changeOneLibraryDirect = false;
 
     // The -wal / -journal beside a SQLite database, when they exist and
@@ -575,15 +587,13 @@ private:
     BackupPlan planBackup(const std::vector<BackupTarget> &targets) const;
 
     // The undo copy startUndoCopyInBackground() began: per label, the
-    // record it made and the seconds and bytes it took, for the join.
+    // record it made, for the join.
     struct UndoCopyDone
     {
         std::string label;
         application::BackupRecord record;
         std::vector<std::string> files;
         std::vector<std::string> absent;
-        std::uintmax_t bytes = 0;
-        double seconds = 0.0;
     };
     std::future<std::vector<UndoCopyDone>> m_undoCopy;
     // normalizedPathKey of every file that copy holds, until the join.

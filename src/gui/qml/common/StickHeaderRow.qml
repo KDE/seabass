@@ -94,10 +94,13 @@ Rectangle {
             return "";
         }
         const w = root.slowWrite;
-        let text = "In this port it now writes about " + Number(w.nowMBps).toFixed(1) + " MB/s; until "
-            + w.untilMonth + " it wrote " + Number(w.wasMBps).toFixed(1) + " MB/s here.";
+        // No month (a baseline whose date did not parse): no "until".
+        const until = w.untilMonth ? "until " + w.untilMonth + " it wrote " : "it used to write ";
+        let text = "In this port it now writes about " + Number(w.nowMBps).toFixed(1) + " MB/s; " + until
+            + Number(w.wasMBps).toFixed(1) + " MB/s here.";
         if (w.otherMBps !== undefined) {
-            text += "\n\nIn the other port on this computer it still wrote " + Number(w.otherMBps).toFixed(1)
+            // The fastest of however many other ports, so "another", not "the other".
+            text += "\n\nIn another port on this computer it still wrote " + Number(w.otherMBps).toFixed(1)
                 + " MB/s, so the port may be the cause: try the stick there first.";
         }
         text += "\n\nSlow in every port? A stick that stays this slow is often wearing out: saves take longer, "

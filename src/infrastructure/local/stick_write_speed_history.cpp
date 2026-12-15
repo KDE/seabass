@@ -4,11 +4,15 @@
 
 #include "infrastructure/local/stick_write_speed_history.hpp"
 
+#include <chrono>
 #include <fstream>
 #include <locale>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/app_data_directory.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -128,6 +132,27 @@ void StickWriteSpeedHistory::append(const std::string &stickIdentifier,
 {
     if (samples.empty()) {
         return;
+    }
+    // Two Seabass windows saving at once would each read the file, add
+    // their own samples and write it whole: the later write would drop the
+    // earlier one's. A lock beside the file makes read-and-write one step.
+    // A save that finds it held waits a little (the other only rewrites a
+    // small file) and then gives up rather than hold up the save; the
+    // caller logs that and loses this save's samples, nothing else.
+    std::error_code ec;
+    fs::create_directories(m_path.parent_path(), ec);
+    fs::path lockPath = m_path;
+    lockPath += ".lock";
+    std::unique_ptr<backup::StickWriteLock> lock;
+    for (int attempt = 0; !lock; ++attempt) {
+        try {
+            lock = std::make_unique<backup::StickWriteLock>(lockPath);
+        } catch (const backup::StickBusyError &) {
+            if (attempt >= kLockAttempts) {
+                throw std::runtime_error("another Seabass is writing " + pathToUtf8(m_path));
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(kLockRetryMs));
+        }
     }
     auto lines = readAll();
     for (const auto &sample : samples) {

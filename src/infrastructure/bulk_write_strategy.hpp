@@ -18,10 +18,11 @@ struct BulkWriteStrategyInputs
     std::uintmax_t existingFileBytes = 0;
     // The stick's read speed as the USB Stick Performance page measured
     // it (infrastructure::local::StickPerformanceHistory), when it has.
+    // Only ever the read side of the copy: never taken for its write.
     std::optional<double> knownSequentialBytesPerSec;
     // What earlier saves measured of this stick in this port
-    // (domain::measuredWriteCostsFor): write speed over writes of a
-    // megabyte or more, seconds per playlist edit written directly, and
+    // (domain::measuredWriteCostsFor): write speed over scratch commits
+    // of a megabyte or more, seconds per playlist edit written directly, and
     // seconds OneLibrary's WAL fold took. Each unset when not measured.
     std::optional<double> measuredWriteBytesPerSec;
     std::optional<double> measuredEditSeconds;

@@ -114,6 +114,12 @@ std::optional<WriteSpeedSample> nextBaseline(const std::vector<WriteSpeedSample>
 std::optional<SlowWriteWarning> slowWriteWarningFor(const std::vector<WriteSpeedSample> &samples,
                                                     const StickPort &where, const std::string &nowUtc)
 {
+    // No port known (macOS and Windows give none yet): every save lands
+    // under the same "" whichever socket the stick sat in, so "this port"
+    // and "another port" would be claims the history cannot back.
+    if (where.port.empty()) {
+        return std::nullopt;
+    }
     int found = 0;
     const auto now = recentMedian(samples, where, WriteSpeedSample::kWrite, kWriteSpeedMedianOf, &found);
     if (!now || found < kWriteSpeedMedianOf) {

@@ -7,16 +7,21 @@
 // file they are kept in.
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "domain/stick_write_speed.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/local/stick_write_speed_history.hpp"
 #include "scratch_path.hpp"
 
@@ -163,6 +168,13 @@ void testSlowWriteWarning()
     addWrites(alike, "3-2", 3, 6 * MB, 18);
     w = slowWriteWarningFor(alike, here, "2026-12-22T00:00:00Z");
     assert(w && !w->otherPortBytesPerSec);
+
+    // No port known (macOS, Windows): the same slow history says nothing,
+    // since a "this port" tooltip would be a guess.
+    std::vector<WriteSpeedSample> portless;
+    portless.push_back(WriteSpeedSample{"2026-11-20T12:00:00Z", "", 480.0, WriteSpeedSample::kBaseline, 10 * MB});
+    addWrites(portless, "", 10, 2 * MB, 11);
+    assert(!slowWriteWarningFor(portless, StickPort{"", 480.0}, "2026-12-22T00:00:00Z"));
 }
 
 void testHistoryFile(const fs::path &root)
@@ -206,6 +218,43 @@ void testHistoryFile(const fs::path &root)
     assert(StickWriteSpeedHistory(file).forStick("A").size() == a.size());
 }
 
+// Two instances: while one holds the history's lock, the other's append
+// waits for it instead of writing over what the first is about to write.
+void testHistoryLock(const fs::path &root)
+{
+    using seabass::infrastructure::backup::StickWriteLock;
+    using seabass::infrastructure::local::StickWriteSpeedHistory;
+    const fs::path file = root / "write-speed-lock" / "history.tsv";
+    fs::create_directories(file.parent_path());
+    fs::path lockPath = file;
+    lockPath += ".lock";
+
+    auto held = std::make_unique<StickWriteLock>(lockPath);
+    std::atomic<bool> done{false};
+    std::thread other([&] {
+        StickWriteSpeedHistory(file).append("A", {sample("2026-12-01", "2-1", WriteSpeedSample::kFold, 0.4)});
+        done = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    assert(!done && "append waits while another instance holds the lock");
+    assert(StickWriteSpeedHistory(file).forStick("A").empty());
+    held.reset();
+    other.join();
+    assert(StickWriteSpeedHistory(file).forStick("A").size() == 1);
+
+    // Held past the wait: it gives up with an error, and writes nothing.
+    held = std::make_unique<StickWriteLock>(lockPath);
+    bool threw = false;
+    try {
+        StickWriteSpeedHistory(file).append("A", {sample("2026-12-02", "2-1", WriteSpeedSample::kFold, 0.5)});
+    } catch (const std::runtime_error &) {
+        threw = true;
+    }
+    assert(threw);
+    held.reset();
+    assert(StickWriteSpeedHistory(file).forStick("A").size() == 1);
+}
+
 }  // namespace
 
 int main()
@@ -216,6 +265,7 @@ int main()
     testBaseline();
     testSlowWriteWarning();
     testHistoryFile(root);
+    testHistoryLock(root);
     std::cout << "stick_write_speed_test: ok\n";
     return 0;
 }

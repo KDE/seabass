@@ -1589,7 +1589,8 @@ int main(int argc, char **argv)
             assert(contains(log, oneLibraryCopy));
             assert(m.engineEdits == 1 && m.engineEditSeconds > 0.0 && "the direct Engine edit was timed");
             assert(m.oneLibraryEdits == 0 && m.folds == 0 && "OneLibrary went through its copy: no edit to time");
-            assert(m.writeBytes >= mdb && m.writeSeconds > 0.0 && "the Undo copy of m.db was timed");
+            std::cerr << "3n: " << m.writeBytes << " byte(s) measured written, m.db " << mdb << "\n";
+            assert(m.writeBytes < mdb && "the Undo copy of m.db is no write speed sample");
             assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
         }
         {
@@ -1794,7 +1795,9 @@ int main(int argc, char **argv)
     // 3s. The mirror of 3r: slow to edit Engine, so OneLibrary is written
     //     straight on the stick while Engine goes through its copy, and
     //     OneLibrary's own write must wait for the undo copy. Undo Last
-    //     Save restores exportLibrary.db as it was.
+    //     Save restores exportLibrary.db as it was. That wait is no part
+    //     of the edit the save measures: the copy waits 1.5 s, far longer
+    //     than an edit of the fixture takes.
     if (wanted("3s")) {
         const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_undo_alongside_onelibrary_direct");
         foldOneLibrary(s);
@@ -1808,11 +1811,12 @@ int main(int argc, char **argv)
         costs.measured.oneLibraryEditSeconds = 0.01;
         costs.measured.foldSeconds = 0.01;
         SaveContext::setDefaultStickWriteCostsForTesting(costs);
-        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(500));
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(1500));
+        SaveContext::WriteMeasurements m;
         const SaveLoopResult saved = save(
             {std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
              std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All)},
-            p, e);
+            p, e, &m);
         SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
         SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
         requireSaved(saved);
@@ -1820,6 +1824,10 @@ int main(int argc, char **argv)
         assert(contains(log, engineCopy) && "precondition: Engine through its copy");
         assert(!contains(log, oneLibraryCopy) && "precondition: OneLibrary written directly");
         assert(contains(log, undoAlongside) && "precondition: the copy ran alongside");
+        std::cerr << "3s: " << m.oneLibraryEdits << " OneLibrary edit(s) in " << m.oneLibraryEditSeconds << " s\n";
+        assert(m.oneLibraryEdits == 2 && "both direct OneLibrary edits were timed");
+        assert(m.oneLibraryEditSeconds / m.oneLibraryEdits < 0.5
+               && "the wait for the undo copy is not counted as OneLibrary's edit time");
         const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
         assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
 

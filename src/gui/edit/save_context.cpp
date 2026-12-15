@@ -215,8 +215,13 @@ void SaveContext::noteWriteMeasured(std::uintmax_t bytes, double seconds)
     }
     m_measured.writeBytes += bytes;
     m_measured.writeSeconds += seconds;
-    if (m_inChange) {
-        m_changeWriteSeconds += seconds;
+    noteChangeTimeNotEdit(seconds);
+}
+
+void SaveContext::noteChangeTimeNotEdit(double seconds)
+{
+    if (m_inChange && seconds > 0.0) {
+        m_changeNotEditSeconds += seconds;
     }
 }
 
@@ -233,6 +238,7 @@ void SaveContext::noteEngineEditStarted()
 {
     if (m_inChange) {
         m_engineEditStart = std::chrono::steady_clock::now();
+        m_engineEditNotEditBefore = m_changeNotEditSeconds;
     }
 }
 
@@ -241,7 +247,10 @@ void SaveContext::noteEngineEditDone()
     if (!m_inChange || !m_engineEditStart) {
         return;
     }
-    m_changeEngineSeconds += secondsSince(*m_engineEditStart);
+    // Less what of it was a backup or a wait for the undo copy: counted
+    // apart (noteChangeTimeNotEdit()), and not the edit's own.
+    const double edit = secondsSince(*m_engineEditStart) - (m_changeNotEditSeconds - m_engineEditNotEditBefore);
+    m_changeEngineSeconds += std::max(0.0, edit);
     ++m_changeEngineEdits;
     m_engineEditStart.reset();
 }
@@ -251,7 +260,7 @@ void SaveContext::noteChangeMeasured(double seconds)
     m_measured.engineEditSeconds += m_changeEngineSeconds;
     m_measured.engineEdits += m_changeEngineEdits;
     if (m_changeOneLibraryDirect) {
-        const double rest = seconds - m_changeEngineSeconds - m_changeWriteSeconds;
+        const double rest = seconds - m_changeEngineSeconds - m_changeNotEditSeconds;
         if (rest > 0.0) {
             m_measured.oneLibraryEditSeconds += rest;
             ++m_measured.oneLibraryEdits;
@@ -470,7 +479,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
                 // durable rewrite of it is a writable close the kernel
                 // waits a tenth of a second at.
                 record = archiveStore().backup(files, label, absent);
-                noteWriteMeasured(bytesOf(files), secondsSince(started));
+                noteChangeTimeNotEdit(secondsSince(started));
                 madeHere.push_back(record.id);
                 m_recordByLabel[label] = record.id;
                 m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
@@ -478,7 +487,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
                 noteSaveInProgress();
             } else if (!files.empty()) {
                 record = archiveStore().addToArchive(existing->second, files, absent);
-                noteWriteMeasured(bytesOf(files), secondsSince(started));
+                noteChangeTimeNotEdit(secondsSince(started));
             } else {
                 // Nothing to copy into the record this save already has;
                 // only absent files to note in it. Logged by its id.
@@ -627,12 +636,9 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
                     copy.label = label;
                     copy.files = plan.byLabel[label];
                     copy.absent = plan.absentByLabel[label];
-                    copy.bytes = bytesOf(copy.files);
-                    const auto started = std::chrono::steady_clock::now();
                     // The absent files in the same manifest write as the
                     // copies, as backupAllNow() notes them.
                     copy.record = store.backup(copy.files, label, copy.absent);
-                    copy.seconds = secondsSince(started);
                     done.push_back(copy);
                 }
             } catch (const std::exception &e) {
@@ -668,6 +674,11 @@ void SaveContext::joinUndoCopy()
     if (!m_undoCopy.valid()) {
         return;
     }
+    // The wait and the registration are not the edit of a change that
+    // joins: timed whole, and left out of its time (noteChangeMeasured()).
+    // The copy's own seconds are not: it ran alongside, mostly while
+    // nothing waited for it.
+    const auto joinStarted = std::chrono::steady_clock::now();
     // Moved out first: every path below is past the copy, and the store's
     // accessor must not try to join it again.
     std::future<std::vector<UndoCopyDone>> copy = std::move(m_undoCopy);
@@ -705,7 +716,6 @@ void SaveContext::joinUndoCopy()
         throw std::runtime_error(*m_undoCopyFailed);
     }
     for (const UndoCopyDone &made : done) {
-        noteWriteMeasured(made.bytes, made.seconds);
         m_recordByLabel[made.label] = made.record.id;
         m_backups.push_back({pathToQString(pathFromUtf8(made.record.path).parent_path()),
                              QString::fromStdString(made.record.id)});
@@ -727,6 +737,7 @@ void SaveContext::joinUndoCopy()
     noteSaveInProgress();
     log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)
                  + " file(s) taken while the changes were applied to local copies");
+    noteChangeTimeNotEdit(secondsSince(joinStarted));
 }
 
 void SaveContext::joinUndoCopyQuietly() noexcept
@@ -836,14 +847,14 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     const auto started = std::chrono::steady_clock::now();
     if (existing == m_recordByLabel.end()) {
         record = archiveStore().backup({file}, label);
-        noteWriteMeasured(bytesOf({file}), secondsSince(started));
+        noteChangeTimeNotEdit(secondsSince(started));
         m_recordByLabel[label] = record.id;
         m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
                              QString::fromStdString(record.id)});
         noteSaveInProgress();
     } else {
         record = archiveStore().addToArchive(existing->second, {file});
-        noteWriteMeasured(bytesOf({file}), secondsSince(started));
+        noteChangeTimeNotEdit(secondsSince(started));
     }
     log().record(label + ": backed up " + pathToUtf8(pathFromUtf8(file).filename()) + " -> " + record.path);
     m_backedUp[application::normalizedPathKey(file)] = record.id;
@@ -990,7 +1001,8 @@ void SaveContext::beginChange(const std::vector<BackupTarget> &declared)
     m_engineEditStart.reset();
     m_changeEngineSeconds = 0.0;
     m_changeEngineEdits = 0;
-    m_changeWriteSeconds = 0.0;
+    m_changeNotEditSeconds = 0.0;
+    m_engineEditNotEditBefore = 0.0;
     m_changeOneLibraryDirect = false;
     for (const BackupTarget &target : declared) {
         protectForThisChange(target.file);

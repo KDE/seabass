@@ -160,8 +160,16 @@ TestCase {
         const otherBadge = findChild(other, "slowWriteBadge");
         verify(otherBadge.tooltipText.startsWith(
             "In this port it now writes about 2.0 MB/s; until December 2025 it wrote 9.0 MB/s here.\n\n"
-            + "In the other port on this computer it still wrote 8.8 MB/s, so the port may be the cause: "
+            + "In another port on this computer it still wrote 8.8 MB/s, so the port may be the cause: "
             + "try the stick there first.\n\nSlow in every port?"), otherBadge.tooltipText);
+
+        // No month known: no "until" with nothing after it.
+        const undated = makeRow(makeStick({slowWrite: {nowMBps: 3, wasMBps: 10, untilMonth: ""}}));
+        const undatedBadge = findChild(undated, "slowWriteBadge");
+        verify(undatedBadge.tooltipText.startsWith(
+            "In this port it now writes about 3.0 MB/s; it used to write 10.0 MB/s here.\n\nSlow in every port?"),
+            undatedBadge.tooltipText);
+        verify(!/  /.test(undatedBadge.tooltipText), "no double space");
 
         // Not mounted: nothing to say.
         const unmounted = makeRow(makeStick({mounted: false, slowWrite: {nowMBps: 2, wasMBps: 9, untilMonth: "May"}}));

@@ -19,7 +19,7 @@ namespace seabass::domain
 struct WriteSpeedSample
 {
     // The kinds a save records. kWrite: bytes per second over the save's
-    // writes of a megabyte or more (Undo archive, scratch commit).
+    // scratch commits of a megabyte or more (not Undo archives).
     // kEngineEdit, kOneLibraryEdit: seconds one playlist edit took written
     // straight into that database on the stick. kFold: seconds OneLibrary's
     // WAL fold took after such edits. kBaseline: the port's best write

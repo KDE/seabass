@@ -248,6 +248,26 @@ int main()
         std::cout << "case 9 (measured write speed, edit cost and fold decide) OK\n";
     }
 
+    // Until a save has measured how the stick writes, the Performance
+    // page's read speed is no write speed: a USB 3 stick that reads at
+    // 120 MB/s, ten edits at 0.3 s on a 100 MB exportLibrary.db. At its
+    // read speed the copy would look like 2.5 s against 3 s; written at
+    // the 5 MB/s fallback it is over 20 s, so the edits go straight in.
+    // A measured write speed decides as soon as there is one.
+    {
+        constexpr double MB = 1024.0 * 1024.0;
+        BulkWriteStrategyInputs usb3;
+        usb3.anyItemCount = true;
+        usb3.itemCount = 10;
+        usb3.existingFileBytes = 100ull * 1024 * 1024;
+        usb3.knownSequentialBytesPerSec = 120.0 * MB;
+        usb3.measuredEditSeconds = 0.3;
+        assert(!shouldUseWholeFileReplace(usb3) && "the read speed is not taken as the write speed");
+        usb3.measuredWriteBytesPerSec = 200.0 * MB;
+        assert(shouldUseWholeFileReplace(usb3) && "a measured write speed decides");
+        std::cout << "case 8 (no write speed measured: the fallback, not the read speed) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }
