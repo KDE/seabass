@@ -1449,8 +1449,9 @@ TestCase {
         const play = findChild(item, "rowPlayButton");
         mouseMove(page, 1, 1);
         compare(play.visible, false, "hidden until the row is hovered");
-        mouseMove(item, item.width / 2, item.height / 2);
-        tryCompare(play, "visible", true);
+        // Repeated until the hover lands, as for the stage button's tip.
+        tryVerify(() => { mouseMove(item, item.width / 2, item.height / 2); return play.visible; }, 5000,
+                  "the row's play key shows on hover");
         mouseClick(play);
         tryCompare(realPlayback, "currentSourceId", track.sourceId);
         compare(realPlayback.currentFormat, track.side);
@@ -1481,8 +1482,9 @@ TestCase {
         item.playTrack = Object.assign({}, rowData(page, row, "playTrack"), {filePath: ""});
         const cover = findChild(item, "rowCoverSlot");
         const key = findChild(item, "rowPlayButton");
-        mouseMove(cover, cover.width / 2, cover.height / 2);
-        tryCompare(key, "visible", true);
+        // Repeated until the hover lands, as for the stage button's tip.
+        tryVerify(() => { mouseMove(cover, cover.width / 2, cover.height / 2); return key.visible; }, 5000,
+                  "the cover's key shows on hover");
         compare(key.enabled, false, "nothing to play");
         tryVerify(() => cover.ToolTip.visible, 2000, "the cover says why");
         compare(cover.ToolTip.text, "No audio file on the stick for this track");
