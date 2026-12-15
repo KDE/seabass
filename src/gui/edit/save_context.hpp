@@ -705,7 +705,15 @@ private:
     // own thread, where nobody would hear of it and Cancel would not end
     // it: the next joinUndoCopy() takes it again on the save's thread.
     bool m_undoCopyOwed = false;
+    bool m_undoCopyRetaking = false;
     void retakeUndoCopy();
+    // Whether `path`, stamped `before` and `now`, only has another time on
+    // the same bytes: FAT rounds a time, and a program that closes a file
+    // may set it. Told from the copy the save put aside as it began, and
+    // only until the undo copy is there: after that the save writes these
+    // files itself. False when there is no such copy, or no telling.
+    bool onlyTimeMoved(const std::string &path, const infrastructure::StickDatabaseStamp::File &before,
+                       const infrastructure::StickDatabaseStamp::File &now) const;
     // The store's repair notes while the copy runs, for the log at the join:
     // log() is not for two threads.
     std::mutex m_undoCopyNotesMutex;
@@ -774,6 +782,10 @@ private:
         // own (m_saveCheckpoints holds it too, in m_saveCheckpointDir): a
         // change that drops this checkpoint must not delete the copy.
         bool keptForSave = false;
+        // The copy holds the file as it was when the undo copy alongside
+        // began (m_undoCopyBefore), as its stamp says right before and right
+        // after it was taken: not one another program changed in between.
+        bool asUndoCopyBegan = false;
     };
     // Puts every checkpoint in `checkpoints` back, newest first, the
     // cue-origins files after all others: copies over, files that did not

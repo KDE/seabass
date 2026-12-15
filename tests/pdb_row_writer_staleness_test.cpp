@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -141,6 +142,38 @@ int main()
         // still be on disk, not overwritten by the writer's stale buffer.
         assert(readFile(pdbPath) == tampered);
         std::cout << "case 2 (external same-length in-process rewrite: commit refused, disk untouched) OK\n";
+    }
+
+    // Another time on the same bytes: a program that had the file open
+    // closed it (#271). Nothing to be stale about.
+    {
+        fs::path pdbPath = freshFixtureCopy(scratch);
+        const std::string pristine = readFile(pdbPath);
+        PdbRowWriter writer(seabass::pathToUtf8(pdbPath));
+        const bool edited = writer.overwriteTrackText(1, titleOverride("staleness probe time"));
+        assert(edited);
+        fs::last_write_time(pdbPath, fs::last_write_time(pdbPath) + std::chrono::seconds(10));
+        const bool committed = writer.commit();
+        assert(committed);
+        assert(readFile(pdbPath) != pristine);
+        std::cout << "case 3 (another time on the same bytes: commit succeeds) OK\n";
+    }
+
+    // And the other way round: other bytes under the time the file had.
+    {
+        fs::path pdbPath = freshFixtureCopy(scratch);
+        const auto time = fs::last_write_time(pdbPath);
+        PdbRowWriter writer(seabass::pathToUtf8(pdbPath));
+        const bool edited = writer.overwriteTrackText(1, titleOverride("staleness probe bytes"));
+        assert(edited);
+        std::string tampered = readFile(pdbPath);
+        tampered[tampered.size() / 2] = static_cast<char>(tampered[tampered.size() / 2] ^ 0xFF);
+        writeFile(pdbPath, tampered);
+        fs::last_write_time(pdbPath, time);
+        const bool committed = writer.commit();
+        assert(!committed);
+        assert(readFile(pdbPath) == tampered);
+        std::cout << "case 4 (other bytes under the same time and length: commit refused) OK\n";
     }
 
     fs::remove_all(scratch);

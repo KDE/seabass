@@ -736,22 +736,35 @@ void SaveContext::retakeUndoCopy()
 {
     m_undoCopyOwed = false;
     m_undoCopyPending.clear();
+    struct Retaking
+    {
+        bool &on;
+        explicit Retaking(bool &flag) : on(flag) { on = true; }
+        ~Retaking() { on = false; }
+    } retaking{m_undoCopyRetaking};
     const auto started = std::chrono::steady_clock::now();
     try {
         // Times its own archives for the change running.
         const double notEditBefore = m_changeNotEditSeconds;
         backupAllNow(m_undoCopyTargets);
         std::string changed;
-        for (const Copied &file : m_undoCopyBefore) {
+        for (Copied &file : m_undoCopyBefore) {
             const std::string key = application::normalizedPathKey(databaseOf(file.path));
             // Compared by its commit (mayReplace()), which knows a time that
             // moved on the same bytes is no change.
             if (m_scratchSources.contains(key) && m_redirects.contains(key)) {
                 continue;
             }
-            const auto differs = [&file] {
-                return !infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file.path), 100)
-                            .sameAsFarAsRead(file.before);
+            const auto differs = [this, &file] {
+                const auto now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file.path), 100);
+                if (now.sameAsFarAsRead(file.before)) {
+                    return false;
+                }
+                if (!onlyTimeMoved(file.path, file.before, now)) {
+                    return true;
+                }
+                file.before = now;  // not hashed again by the second look
+                return false;
             };
             // Again once the stick is known to be there: one that went is
             // nobody's change.
@@ -774,6 +787,28 @@ void SaveContext::retakeUndoCopy()
     log().record("save: undo copy of " + std::to_string(m_undoCopyFiles)
                  + " file(s) taken again, after another program had one of them open");
     noteChangeTimeNotEdit(secondsSince(started));
+}
+
+bool SaveContext::onlyTimeMoved(const std::string &path, const infrastructure::StickDatabaseStamp::File &before,
+                                const infrastructure::StickDatabaseStamp::File &now) const
+{
+    if (!m_undoCopy.valid() && !m_undoCopyOwed && !m_undoCopyRetaking) {
+        return false;
+    }
+    if (!before.present || !now.present || now.size != before.size
+        || (before.headRead && now.headRead && now.head != before.head)) {
+        return false;
+    }
+    const std::string key = application::normalizedPathKey(path);
+    const auto kept = std::find_if(m_saveCheckpoints.begin(), m_saveCheckpoints.end(), [&key](const Checkpoint &c) {
+        return c.asUndoCopyBegan && application::normalizedPathKey(c.original) == key;
+    });
+    if (kept == m_saveCheckpoints.end()) {
+        return false;
+    }
+    const auto live = infrastructure::stampWholeFile(pathFromUtf8(path), true).db;
+    const auto copy = infrastructure::stampWholeFile(pathFromUtf8(kept->copy), true).db;
+    return live.headRead && copy.headRead && !live.head.empty() && live.head == copy.head;
 }
 
 void SaveContext::collectUndoCopy()
@@ -1179,7 +1214,8 @@ void SaveContext::stopIfCopiedFilesChanged()
     }
     for (const auto &[key, copied] : m_copied) {
         const fs::path path = pathFromUtf8(copied.path);
-        if (!infrastructure::StickDatabaseStamp::fileStamp(path, 100).sameAsFarAsRead(copied.before)) {
+        const auto now = infrastructure::StickDatabaseStamp::fileStamp(path, 100);
+        if (!now.sameAsFarAsRead(copied.before) && !onlyTimeMoved(copied.path, copied.before, now)) {
             throw std::runtime_error(pathToUtf8(path.filename())
                                      + " was changed by another program while Seabass waited for an open file. Open "
                                        "the stick again to see what is on it now.");
@@ -1292,6 +1328,16 @@ void SaveContext::protectFile(const std::string &file)
             // read either: waited for like the databases, so that the save
             // names it and carries on by itself when it is let go (#271).
             std::error_code copyEc;
+            // What the undo copy alongside found, if it holds this file too.
+            const auto began = std::find_if(m_undoCopyBefore.begin(), m_undoCopyBefore.end(), [&](const Copied &file) {
+                return firstInSave && m_undoCopyPending.contains(key)
+                       && application::normalizedPathKey(file.path) == key;
+            });
+            const auto asItBegan = [&] {
+                return began != m_undoCopyBefore.end()
+                       && infrastructure::StickDatabaseStamp::fileStamp(memberPath, 100) == began->before;
+            };
+            const bool asItBeganBefore = asItBegan();
             const bool copied = infrastructure::readWhileOpen(member, [&] {
                 copyEc.clear();
                 fs::copy_file(memberPath, copy, fs::copy_options::overwrite_existing, copyEc);
@@ -1302,6 +1348,7 @@ void SaveContext::protectFile(const std::string &file)
                                          + (copyEc ? ": " + copyEc.message() : std::string())
                                          + infrastructure::lastReplaceNote());
             }
+            checkpoint.asUndoCopyBegan = asItBeganBefore && asItBegan();
         }
         if (firstInSave) {
             // Only once the copy exists: a copy that threw above leaves the
@@ -1564,10 +1611,18 @@ bool SaveContext::WaitWatch::compare(const std::function<bool(const Stamp &)> &w
 {
     std::vector<std::string> changed;
     m_unsettled = false;
-    const auto differs = [](const Stamp &stamp) {
-        return !stampOf(stamp.path, stamp.head).sameAsFarAsRead(stamp.before);
+    const auto differs = [this](Stamp &stamp) {
+        const auto now = stampOf(stamp.path, stamp.head);
+        if (now.sameAsFarAsRead(stamp.before)) {
+            return false;
+        }
+        if (!m_ctx.onlyTimeMoved(stamp.path, stamp.before, now)) {
+            return true;
+        }
+        stamp.before = now;  // not hashed again at every try
+        return false;
     };
-    for (const Stamp &stamp : m_stamps) {
+    for (Stamp &stamp : m_stamps) {
         if (which(stamp) && differs(stamp)) {
             if (!m_ctx.stickIsThere()) {
                 m_unsettled = true;

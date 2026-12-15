@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::infrastructure::rekordbox
@@ -1041,17 +1042,13 @@ private:
     // absent is left alone. `presentFlagsOffset` and `bit` locate it.
     void deleteRowAt(uint32_t pageIndex, size_t presentFlagsOffset, uint16_t bit);
     std::uintmax_t m_originalFileSize = 0;
-    std::filesystem::file_time_type m_originalMtime;
-    // A whole-file CRC32 of m_buffer as originally read (before any
-    // edits mutate it in place), checked at commit() against a *fresh*
-    // read of the real file -- filesystem size/mtime alone are a known-
-    // insufficient staleness signal on Windows: an in-process write that
-    // doesn't change the file's length leaves both blind there (proven
-    // empirically -- same finding, same fix, as
-    // OneLibraryCueWriter::checkNotStale(), which this class's own
-    // staleness convention was originally the model for). Kept alongside
-    // size/mtime as a cheap pre-filter, not a replacement.
-    std::uint32_t m_originalChecksum = 0;
+    // The SHA-256 of m_buffer as originally read (before any edits mutate it
+    // in place), checked at commit() against a *fresh* read of the real
+    // file. The file's time is not asked: on Windows an in-process write
+    // that keeps the length leaves it as it was (proven empirically), and on
+    // FAT it moves on the same bytes when another program closes the file,
+    // which is no change (#271).
+    infrastructure::hashing::Sha256Digest m_originalDigest{};
 };
 
 }  // namespace seabass::infrastructure::rekordbox

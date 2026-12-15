@@ -73,7 +73,10 @@
 //    n. to s. the measured route, and the undo copy taken alongside;
 //    t. that copy meeting a file another program has open: taken again on
 //       the save's own thread; u. changed by that program before: left;
-//    v. what waited for an open file is not measured as the stick's speed.
+//    v. what waited for an open file is not measured as the stick's speed;
+//    w. let go of with another time on the same bytes: the save goes on;
+//    x. with other bytes of the same size, then or before the save put its
+//    own copy aside: left.
 
 #include <algorithm>
 #include <atomic>
@@ -634,6 +637,25 @@ private:
 // loop: SaveContext::rollBackChange(true) drops every writer of the save,
 // the scratch copy's OneLibrary writer with them, while the save's
 // FormatWriteSessions stay (they are kept for the whole save).
+class ChangedAsTheSaveBegins : public AddToPlaylistChange
+{
+public:
+    ChangedAsTheSaveBegins(const QString &pioneer, const QString &engine, const std::string &file, std::function<void()> then)
+        : AddToPlaylistChange(pioneer, engine, "Q1", file, QStringLiteral("a10"), All), m_then(std::move(then))
+    {
+    }
+    void beforeSave(SaveContext &ctx) override
+    {
+        AddToPlaylistChange::beforeSave(ctx);
+        if (m_then) {
+            m_then();
+        }
+    }
+
+private:
+    std::function<void()> m_then;
+};
+
 class MeetsDamagedRow : public PendingChange
 {
 public:
@@ -1969,6 +1991,127 @@ int main(int argc, char **argv)
             }
         }
         std::cout << "case 3v (what waited for an open file does not count as the stick's speed, the rest does) OK\n";
+    }
+
+    // 3w. The undo copy alongside met a file held with no sharing, and the
+    //     other program lets go of it as the save waits: with another time
+    //     on the same bytes, as FAT may give it at a close, the save goes
+    //     on. 3x: with other bytes of the same size the save stops and
+    //     leaves the file. So it does when they were there before the save
+    //     put its own copy of the file aside: a copy that holds them proves
+    //     nothing. Written straight on the stick, so that no scratch copy's
+    //     own check stands in for this one; and then through scratch copies.
+    enum class Theirs { Time, Bytes, BytesBeforeTheCopy };
+    for (const Theirs theirs : {Theirs::Time, Theirs::Bytes, Theirs::BytesBeforeTheCopy}) {
+        const bool goesOn = theirs == Theirs::Time;
+        if (!wanted(goesOn ? "3w" : "3x")) {
+            continue;
+        }
+        // Through scratch copies as well, where the copy is taken again after
+        // the last change. Not for bytes there before the save's own copy:
+        // a scratch copy made of them holds them, and nothing is lost.
+        for (const int run : {0, 1, 2, 3}) {
+            const bool engineHeld = run % 2 == 1;
+            const bool scratch = run >= 2;
+            if (scratch && theirs == Theirs::BytesBeforeTheCopy) {
+                continue;
+            }
+            const std::string name = std::string("held_saves_let_go_") + std::to_string(static_cast<int>(theirs))
+                + (engineHeld ? "_mdb" : "_pdb") + (scratch ? "_scratch" : "");
+            const ThreeStick s = threeStick(pdbFixtures, olFixture, name);
+            foldOneLibrary(s);
+            levelImportRecord(s);
+            const Catalogs before = catalogsOf(s);
+            const QString p = s.pioneerQ();
+            const QString e = s.libraryQ();
+            const fs::path held = engineHeld ? engineDb(s) : s.pioneer / "rekordbox" / "export.pdb";
+            std::string left = engineHeld ? before.engine : before.pdb;
+            const auto letGo = [&] {
+                const auto time = fs::last_write_time(held);
+                if (!goesOn) {
+                    left[left.size() / 2] = static_cast<char>(left[left.size() / 2] ^ 0x5a);
+                    std::ofstream(held, std::ios::binary | std::ios::trunc) << left;
+                }
+                // FAT keeps a time to two seconds.
+                fs::last_write_time(held, time + std::chrono::seconds(10));
+            };
+            const auto savesThread = std::this_thread::get_id();
+            std::atomic<bool> met{false};
+            std::uint64_t waitsAtFirst = 0;
+            bool waiting = false;
+            bool gone = false;
+            const auto isHeld = [&](const std::string &path) {
+                if (path != pathToUtf8(held)) {
+                    return false;
+                }
+                if (std::this_thread::get_id() != savesThread) {
+                    met = true;
+                    return true;
+                }
+                if (!met || gone) {
+                    return false;
+                }
+                if (!std::exchange(waiting, true)) {
+                    waitsAtFirst = infrastructure::openFileWaits();
+                }
+                if (infrastructure::openFileWaits() - waitsAtFirst < 3) {
+                    return true;
+                }
+                gone = true;
+                if (theirs != Theirs::BytesBeforeTheCopy) {
+                    letGo();
+                }
+                return false;
+            };
+            infrastructure::fileIsUnreadableForTesting() = isHeld;
+            infrastructure::fileIsOpenForTesting() = isHeld;
+            SaveContext::StickWriteCosts costs;
+            costs.measured.writeBytesPerSec = 0.5 * 1024 * 1024;
+            costs.measured.engineEditSeconds = 0.01;
+            costs.measured.oneLibraryEditSeconds = 0.01;
+            costs.measured.foldSeconds = 0.01;
+            if (scratch) {
+                costs.measured.writeBytesPerSec = 30.0 * 1024 * 1024;
+                costs.measured.engineEditSeconds = 0.5;
+                costs.measured.oneLibraryEditSeconds = 0.5;
+            }
+            SaveContext::setDefaultStickWriteCostsForTesting(costs);
+            // The copy waits, so the save has put its own copies aside and
+            // read the rows of export.pdb before it.
+            SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(500));
+            const SaveLoopResult saved = save({std::make_shared<ChangedAsTheSaveBegins>(
+                                                  p, e, s.file(A10),
+                                                  theirs == Theirs::BytesBeforeTheCopy ? std::function<void()>(letGo)
+                                                                                       : std::function<void()>())},
+                                              p, e);
+            SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
+            SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
+            infrastructure::fileIsUnreadableForTesting() = nullptr;
+            infrastructure::fileIsOpenForTesting() = nullptr;
+            const std::string log = logOf(s.root);
+            std::cerr << name << ": " << (saved.error.isEmpty() ? "saved" : saved.error.toStdString()) << "\n";
+            assert(met && gone && "precondition: both the copy alongside and the save met the held file");
+            assert(contains(log, "the undo copy met an open file and is taken again"));
+            assert(contains(log, engineCopy) == scratch && contains(log, oneLibraryCopy) == scratch
+                   && "precondition: both databases straight on the stick, or both through a copy");
+            assert(sidecarsOf(s).empty());
+            if (goesOn) {
+                requireSaved(saved);
+                const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+                assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+                requireSaved(testing::undoSave(saved, p, e));
+            } else {
+                assert(saved.error.contains(QStringLiteral("changed")) && "the save stops");
+            }
+            const Catalogs after = catalogsOf(s);
+            assert(after.pdb == (engineHeld ? before.pdb : left) && "export.pdb");
+            assert(after.engine == (engineHeld ? left : before.engine) && "m.db");
+            assert(after.oneLibrary == before.oneLibrary && "exportLibrary.db");
+        }
+        std::cout << (goesOn ? "case 3w (another time on the same bytes is no change: the save goes on) OK\n"
+                      : theirs == Theirs::Bytes
+                          ? "case 3x (other bytes of the same size stop the save and stay) OK\n"
+                          : "case 3x (and so they do when the save's own copy holds them) OK\n");
     }
 
     // 3s. The mirror of 3r: slow to edit Engine, so OneLibrary is written
