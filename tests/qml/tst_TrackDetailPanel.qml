@@ -481,4 +481,69 @@ TestCase {
         tryCompare(view, "damageRemark", "", 10000, "nothing for the clean track");
         compare(view.damageAtMs, -1, "no marker");
     }
+
+    // A stand-in for the TrackEditController's staging: values by file,
+    // and the revision that changes whenever one of them does.
+    Component {
+        id: fakeEditController
+        QtObject {
+            id: fake
+            property int pendingRevision: 0
+            property string errorMessage: ""
+            property var commentLimit: ({filePath: "", known: false, reading: true, failed: false, editable: false,
+                                         refusal: "", limited: false, units: 0, asciiOnly: false, reason: ""})
+            // Plain data, not properties: the real controller's staged
+            // values are in C++, and only pendingRevision says they changed.
+            readonly property var box: ({ratings: {}, comments: {}})
+            function stageRating(file, stars) {
+                fake.box.ratings[file] = stars;
+                fake.pendingRevision += 1;
+            }
+            function stageComment(file, text) {
+                fake.box.comments[file] = text;
+                fake.pendingRevision += 1;
+            }
+            function hasStagedRating(file) { return file in fake.box.ratings; }
+            function stagedRating(file) { return fake.box.ratings[file]; }
+            function hasStagedComment(file) { return file in fake.box.comments; }
+            function stagedComment(file) { return fake.box.comments[file]; }
+            function lookUpTrack() {}
+            function clearError() {}
+            function noteDroppedComment() {}
+            function invalidate() {}
+        }
+    }
+
+    // A staged rating staged again with another value is shown at once:
+    // the pane read the revision only for "is there one", so a 3 staged as
+    // 4 kept showing 3.
+    function test_aRestagedRatingIsShown() {
+        const panel = makePanel();
+        const controller = createTemporaryObject(fakeEditController, testCase);
+        panel.trackEditController = controller;
+        const track = makeDelegate();
+        track.filePath = "/media/MAIN/Contents/a.mp3";
+        panel.showFor(track);
+        compare(panel.shownRating, 4, "the stick's rating");
+        controller.stageRating(track.filePath, 3);
+        compare(panel.shownRating, 3, "staged 3");
+        controller.stageRating(track.filePath, 5);
+        compare(panel.shownRating, 5, "staged again as 5");
+        controller.stageRating(track.filePath, 1);
+        compare(panel.shownRating, 1, "and again as 1");
+    }
+
+    function test_aRestagedCommentIsShown() {
+        const panel = makePanel();
+        const controller = createTemporaryObject(fakeEditController, testCase);
+        panel.trackEditController = controller;
+        const track = makeDelegate();
+        track.filePath = "/media/MAIN/Contents/a.mp3";
+        panel.showFor(track);
+        compare(panel.shownComment, "Big room, drop at 1:04");
+        controller.stageComment(track.filePath, "first words");
+        compare(panel.shownComment, "first words");
+        controller.stageComment(track.filePath, "other words");
+        compare(panel.shownComment, "other words", "staged again with another text");
+    }
 }

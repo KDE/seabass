@@ -205,12 +205,17 @@ Pane {
     readonly property bool ratingPending: panel.trackEditController !== null
         && panel.trackEditController.pendingRevision >= 0
         && panel.trackEditController.hasStagedRating(panel.trackFilePath)
-    readonly property int shownRating: panel.ratingPending
+    // The staged value is read from the controller, which says it changed
+    // only by pendingRevision: read here, not just for "is there one", so a
+    // staged 3 staged again as 4 is shown.
+    readonly property int shownRating: panel.trackEditController !== null
+        && panel.trackEditController.pendingRevision >= 0 && panel.ratingPending
         ? panel.trackEditController.stagedRating(panel.trackFilePath) : panel.trackRating
     readonly property bool commentPending: panel.trackEditController !== null
         && panel.trackEditController.pendingRevision >= 0
         && panel.trackEditController.hasStagedComment(panel.trackFilePath)
-    readonly property string shownComment: panel.commentPending
+    readonly property string shownComment: panel.trackEditController !== null
+        && panel.trackEditController.pendingRevision >= 0 && panel.commentPending
         ? panel.trackEditController.stagedComment(panel.trackFilePath) : panel.trackComment
     readonly property var commentLimit: panel.trackEditController !== null
         && panel.trackEditController.commentLimit.filePath === panel.trackFilePath
