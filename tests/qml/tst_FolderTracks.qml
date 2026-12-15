@@ -389,13 +389,13 @@ TestCase {
         const stack = cardChild(card, "folderStack");
         const timer = cardChild(card, "folderFlipTimer");
         verify(!timer.running);
-        compare(timer.interval, 900);
+        compare(timer.interval, 1300);
         compare(stack.flipIndex, 0);
         stack.hovering = true;
         verify(timer.running);
         timer.triggered();
         tryCompare(stack, "flipIndex", 1);
-        tryCompare(stack, "opacity", 1);
+        tryCompare(stack, "slide", 0);
         stack.advance();
         compare(stack.flipIndex, 2);
         stack.advance();

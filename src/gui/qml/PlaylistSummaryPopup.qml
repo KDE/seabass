@@ -268,8 +268,9 @@ PanelPopup {
                 Layout.fillWidth: true
                 spacing: Theme.rowSpacing
 
-                // A folder: its playlists' mosaics stacked, the front one
-                // the first; the pointer on the stack flips through them.
+                // A folder: its playlists' mosaics as a cover flow, the
+                // first in front and the next ones turned away at its
+                // sides; the pointer on it slides through them.
                 Item {
                     id: folderStack
                     objectName: "folderStack"
@@ -279,26 +280,30 @@ PanelPopup {
                     Layout.preferredHeight: implicitHeight
                     readonly property int layers: Math.min(3, popup.folderCovers.length)
                     readonly property real mosaicSize: Theme.scaled(72)
-                    readonly property real step: Theme.scaled(9)
-                    readonly property real depthOffset: Math.max(0, layers - 1) * step
-                    implicitWidth: mosaicSize + depthOffset
-                    implicitHeight: mosaicSize + depthOffset
+                    // What a side cover shows beyond the front one's edge.
+                    readonly property real side: layers > 1 ? Theme.scaled(16) : 0
+                    // How far a side cover's centre stands from the middle.
+                    readonly property real shift: side + mosaicSize * 0.25
+                    implicitWidth: mosaicSize + 2 * side
+                    implicitHeight: mosaicSize
                     // The playlist whose mosaic is in front.
                     property int flipIndex: 0
+                    // The way to the next one, 0 at rest and 1 on arrival.
+                    property real slide: 0
                     property bool hovering: stackHover.hovered
-                    readonly property var opacities: [1.0, 0.75, 0.45]
                     function flip() {
                         if (popup.folderCovers.length < 2) {
                             return;
                         }
-                        flipDip.restart();
+                        flipSlide.restart();
                     }
                     function advance() {
+                        folderStack.slide = 0;
                         folderStack.flipIndex = (folderStack.flipIndex + 1) % popup.folderCovers.length;
                     }
                     function reset() {
-                        flipDip.stop();
-                        folderStack.opacity = 1;
+                        flipSlide.stop();
+                        folderStack.slide = 0;
                         folderStack.flipIndex = 0;
                     }
                     onHoveringChanged: {
@@ -314,40 +319,55 @@ PanelPopup {
                     HoverHandler { id: stackHover }
                     Timer {
                         objectName: "folderFlipTimer"
-                        interval: 900
+                        interval: 1300
                         repeat: true
                         running: folderStack.visible && folderStack.hovering && popup.folderCovers.length > 1
                         onTriggered: folderStack.flip()
                     }
-                    // The front mosaic goes to the back as the next comes
-                    // forward: a short dip of the stack, the change in it.
+                    // Every cover moves one place to the left: the right
+                    // one turns to face front, the front one turns away.
                     SequentialAnimation {
-                        id: flipDip
+                        id: flipSlide
                         NumberAnimation {
-                            target: folderStack; property: "opacity"; to: 0.55
-                            duration: Theme.shortTransitionDuration / 2; easing.type: Easing.InOutCubic
+                            target: folderStack; property: "slide"; from: 0; to: 1
+                            duration: 420; easing.type: Easing.InOutCubic
                         }
                         ScriptAction { script: folderStack.advance() }
-                        NumberAnimation {
-                            target: folderStack; property: "opacity"; to: 1
-                            duration: Theme.shortTransitionDuration / 2; easing.type: Easing.InOutCubic
-                        }
                     }
+                    // Four places: left, front, right and the one coming in.
+                    // A place's cover at the slide's end is its left
+                    // neighbour's at the start, so arriving shows no jump.
                     Repeater {
-                        model: folderStack.layers
+                        model: folderStack.layers > 1 ? 4 : folderStack.layers
                         delegate: PlaylistCoverMosaic {
+                            id: flowCover
                             required property int index
                             objectName: "folderMosaic" + index
-                            // Depth 0 is the front: the lowest and right-most.
-                            readonly property int depth: folderStack.layers - 1 - index
-                            x: index * folderStack.step
-                            y: index * folderStack.step
-                            z: index
+                            readonly property int place: folderStack.layers > 1 ? index - 1 : 0
+                            // Where it stands: 0 in front, 1 one to the right.
+                            readonly property real at: place - folderStack.slide
+                            readonly property real away: Math.abs(at)
+                            readonly property real near: Math.min(1, away)
+                            readonly property int coverCount: popup.folderCovers.length
+                            x: (folderStack.width - width) / 2
+                               + (at < 0 ? -1 : 1) * (near + Math.max(0, away - 1) * 0.4) * folderStack.shift
+                            y: 0
+                            z: 100 - Math.round(away * 10)
                             width: folderStack.mosaicSize
                             height: folderStack.mosaicSize
                             implicitWidth: folderStack.mosaicSize
-                            opacity: folderStack.opacities[depth]
-                            covers: (popup.folderCovers[(folderStack.flipIndex + depth) % popup.folderCovers.length] || {}).artwork || []
+                            scale: 1 - 0.24 * near
+                            opacity: away <= 1 ? 1 - 0.4 * away : Math.max(0, 0.6 * (2 - away))
+                            visible: opacity > 0
+                            transform: Rotation {
+                                origin.x: flowCover.width / 2
+                                origin.y: flowCover.height / 2
+                                axis { x: 0; y: 1; z: 0 }
+                                angle: -55 * Math.max(-1, Math.min(1, flowCover.at))
+                            }
+                            covers: coverCount === 0 ? []
+                                : (popup.folderCovers[(((folderStack.flipIndex + place) % coverCount) + coverCount) % coverCount]
+                                   || {}).artwork || []
                         }
                     }
                     // No playlist: the folder alone.
@@ -365,7 +385,7 @@ PanelPopup {
                         width: Theme.scaled(22)
                         height: width
                         radius: width / 2
-                        z: 10
+                        z: 200
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         color: Theme.primary
