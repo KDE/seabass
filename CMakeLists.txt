@@ -2133,6 +2133,10 @@ if(SEABASS_GUI AND Qt6_FOUND)
             TIMEOUT ${_seabass_qml_file_timeout}
             PROCESSORS 1)
 
+        # The lanes under a second style (desktop style, Fluent, and the
+        # storm's desktop-style lane) carry the label extra_style besides
+        # their own: tools/test-quick.sh leaves them out (-LE extra_style)
+        # for the runs between changes, the gate runs everything.
         # The same suite again, under the style the Linux build actually
         # starts with. The pinned lane above compares pixels like with
         # like across machines; this one answers a different question --
@@ -2170,7 +2174,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 # 900 s, which killed Round 11's run near its end; that was
                 # one entry, and is now 99 with the bounds above.
                 seabass_add_qml_test_files(seabass_qml_desktop_style_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml"
-                    LABELS qml
+                    LABELS qml extra_style
                     ENVIRONMENT "QT_QPA_PLATFORM=xcb;QSG_RHI_BACKEND=opengl;LIBGL_ALWAYS_SOFTWARE=1;QT_QUICK_CONTROLS_STYLE=org.kde.desktop;SEABASS_SHADER_EXPECTED=1;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/qml-desktop-style-config;SEABASS_SCREENSHOT_DIR=${CMAKE_CURRENT_BINARY_DIR}/screenshots-desktop-style;SEABASS_IGNORE_REMOVABLE_MEDIA=1"
                     TIMEOUT ${_seabass_qml_file_timeout}
                     PROCESSORS 1)
@@ -2202,7 +2206,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                     "XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/qml-fluent-style-config"
                     "SEABASS_SCREENSHOT_DIR=${CMAKE_CURRENT_BINARY_DIR}/screenshots-fluent-style")
                 seabass_add_qml_test_files(seabass_qml_fluent_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml"
-                    LABELS qml
+                    LABELS qml extra_style
                     ENVIRONMENT ${_seabass_qml_fluent_env}
                     TIMEOUT ${_seabass_qml_file_timeout}
                     PROCESSORS 1
@@ -2256,7 +2260,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/screenshots-storm-desktop-style")
                 seabass_add_qml_test_files(seabass_qml_storm_desktop_style_tests
                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml-storm"
-                    LABELS storm
+                    LABELS storm extra_style
                     ENVIRONMENT "QT_QPA_PLATFORM=xcb;QSG_RHI_BACKEND=opengl;LIBGL_ALWAYS_SOFTWARE=1;QT_QUICK_CONTROLS_STYLE=org.kde.desktop;SEABASS_SHADER_EXPECTED=1;XDG_CONFIG_HOME=${CMAKE_CURRENT_BINARY_DIR}/qml-desktop-style-config;SEABASS_SCREENSHOT_DIR=${CMAKE_CURRENT_BINARY_DIR}/screenshots-storm-desktop-style;SEABASS_IGNORE_REMOVABLE_MEDIA=1;SEABASS_STORM_SEEDS=0"
                     TIMEOUT 1200
                     PROCESSORS 1
