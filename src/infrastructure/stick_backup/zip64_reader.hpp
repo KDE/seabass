@@ -59,6 +59,17 @@ public:
     // directory's -- tools like unzip trust the local name).
     std::uint64_t dataOffset(std::size_t index) const;
 
+    // Runs dataOffset's checks for the given entries ahead of time, in
+    // order of their local headers, reading the headers of nearby entries
+    // in one read of at most `chunkBytes`, instead of two small reads per
+    // entry. A header that passes fills the entry's slot. One that fails
+    // is left alone: dataOffset reads it again on its own and throws the
+    // same error, at the same entry, as without this call. Stops between
+    // reads when `stop` returns true. I/O errors throw.
+    static constexpr std::size_t HeaderReadChunkBytes = 4u << 20;
+    void prefetchLocalHeaders(std::vector<std::size_t> indices, std::size_t chunkBytes = HeaderReadChunkBytes,
+                              const std::function<bool()> &stop = {}) const;
+
     // For entries written with a data descriptor: the descriptor after the
     // data must carry the central directory's CRC and sizes. Our own
     // restore never reads it, but third-party tools do, and a zeroed one
@@ -102,6 +113,10 @@ public:
 
 private:
     Zip64Reader(const ArchiveFile &file, ArchiveLayout layout, std::vector<CentralEntry> entries);
+    // dataOffset's checks on a local header already read; `readName`
+    // gives the local name's bytes, asked for only once the header passed.
+    std::uint64_t checkedDataOffset(const CentralEntry &entry, std::span<const std::byte> header,
+                                    const std::function<std::vector<std::byte>(std::uint16_t)> &readName) const;
 
     const ArchiveFile *m_file;
     ArchiveLayout m_layout;

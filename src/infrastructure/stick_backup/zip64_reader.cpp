@@ -313,7 +313,17 @@ std::uint64_t Zip64Reader::dataOffset(std::size_t index) const
     if (m_dataOffsets[index]) {
         return *m_dataOffsets[index];
     }
-    std::vector<std::byte> header = readRange(*m_file, entry.localHeaderOffset, LocalFileHeaderSize);
+    const std::vector<std::byte> header = readRange(*m_file, entry.localHeaderOffset, LocalFileHeaderSize);
+    const std::uint64_t offset = checkedDataOffset(entry, header, [&](std::uint16_t nameLength) {
+        return readRange(*m_file, entry.localHeaderOffset + LocalFileHeaderSize, nameLength);
+    });
+    m_dataOffsets[index] = offset;
+    return offset;
+}
+
+std::uint64_t Zip64Reader::checkedDataOffset(const CentralEntry &entry, std::span<const std::byte> header,
+                                             const std::function<std::vector<std::byte>(std::uint16_t)> &readName) const
+{
     if (readU32(header, 0) != LocalFileHeaderSignature) {
         throw ArchiveFormatError("bad local header signature for " + entry.name);
     }
@@ -342,12 +352,78 @@ std::uint64_t Zip64Reader::dataOffset(std::size_t index) const
     if (nameLength != entry.name.size()) {
         throw ArchiveFormatError("local header name length differs from the central directory for " + entry.name);
     }
-    std::vector<std::byte> localName = readRange(*m_file, entry.localHeaderOffset + LocalFileHeaderSize, nameLength);
+    const std::vector<std::byte> localName = readName(nameLength);
     if (std::string_view(reinterpret_cast<const char *>(localName.data()), localName.size()) != entry.name) {
         throw ArchiveFormatError("local header name differs from the central directory for " + entry.name);
     }
-    m_dataOffsets[index] = offset;
     return offset;
+}
+
+void Zip64Reader::prefetchLocalHeaders(std::vector<std::size_t> indices, std::size_t chunkBytes,
+                                       const std::function<bool()> &stop) const
+{
+    std::erase_if(indices, [&](std::size_t i) { return i >= m_entries.size() || m_dataOffsets[i].has_value(); });
+    std::sort(indices.begin(), indices.end(), [&](std::size_t a, std::size_t b) {
+        return m_entries[a].localHeaderOffset < m_entries[b].localHeaderOffset;
+    });
+    // Everything a header check reads lies before the central directory.
+    // A header that would reach past it is left to dataOffset, which
+    // reads it the old way and fails as it always did.
+    const std::uint64_t limit = m_layout.centralDirectoryOffset;
+    auto headerEnd = [&](std::size_t i) -> std::optional<std::uint64_t> {
+        const CentralEntry &entry = m_entries[i];
+        const std::uint64_t length = LocalFileHeaderSize + entry.name.size();
+        if (entry.localHeaderOffset > limit || length > limit - entry.localHeaderOffset) {
+            return std::nullopt;
+        }
+        return entry.localHeaderOffset + length;
+    };
+    // Headers further apart than this are read separately: the bytes
+    // between them (the entries' data) would be read for nothing.
+    const std::uint64_t maxGap = chunkBytes / 4;
+    std::vector<std::byte> buffer;
+    std::size_t first = 0;
+    while (first < indices.size()) {
+        if (stop && stop()) {
+            return;
+        }
+        const std::optional<std::uint64_t> firstEnd = headerEnd(indices[first]);
+        if (!firstEnd) {
+            ++first;
+            continue;
+        }
+        const std::uint64_t start = m_entries[indices[first]].localHeaderOffset;
+        std::uint64_t end = *firstEnd;
+        std::size_t last = first + 1;
+        for (; last < indices.size(); ++last) {
+            const std::optional<std::uint64_t> nextEnd = headerEnd(indices[last]);
+            const std::uint64_t nextStart = m_entries[indices[last]].localHeaderOffset;
+            if (!nextEnd || *nextEnd - start > chunkBytes || (nextStart > end && nextStart - end > maxGap)) {
+                break;
+            }
+            end = std::max(end, *nextEnd);
+        }
+        buffer.resize(static_cast<std::size_t>(end - start));
+        m_file->readAt(start, buffer);
+        for (std::size_t k = first; k < last; ++k) {
+            const CentralEntry &entry = m_entries[indices[k]];
+            const std::size_t at = static_cast<std::size_t>(entry.localHeaderOffset - start);
+            const std::span<const std::byte> header(buffer.data() + at, LocalFileHeaderSize);
+            try {
+                // The name is asked for only once its length equals the
+                // central directory's, and the read covers that much.
+                m_dataOffsets[indices[k]] = checkedDataOffset(entry, header, [&](std::uint16_t nameLength) {
+                    const std::size_t nameAt = at + LocalFileHeaderSize;
+                    return std::vector<std::byte>(buffer.begin() + static_cast<std::ptrdiff_t>(nameAt),
+                                                  buffer.begin() + static_cast<std::ptrdiff_t>(nameAt + nameLength));
+                });
+            } catch (const ArchiveFormatError &) {
+                // Left unfilled: dataOffset reads this header again and
+                // throws the same error when the caller reaches it.
+            }
+        }
+        first = last;
+    }
 }
 
 bool Zip64Reader::verifyDataDescriptor(std::size_t index) const

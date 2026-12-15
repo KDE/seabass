@@ -188,6 +188,23 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
     if (!manifestIndex) {
         return fail("no manifest entry");
     }
+    if (!oldBackupPath()) {
+        // The entries checked by header alone (all of them carried, in an
+        // incremental backup) have their headers read in a few large
+        // sequential reads up front, not two small reads each in the loop
+        // below. The loop still asks dataOffset for every entry, in the
+        // same order: a header that failed here fails there, with the
+        // same message, and cancel and CRC failures come where they did.
+        std::vector<std::size_t> headerOnly;
+        for (std::size_t i = 0; i < reader->entries().size(); ++i) {
+            const CentralEntry &entry = reader->entries()[i];
+            if (entry.isDirectory || entry.localHeaderOffset < fromOffset) {
+                headerOnly.push_back(i);
+            }
+        }
+        reader->prefetchLocalHeaders(std::move(headerOnly), Zip64Reader::HeaderReadChunkBytes,
+                                     [cancel] { return cancel != nullptr && cancel->cancelled(); });
+    }
     for (std::size_t i = 0; i < reader->entries().size(); ++i) {
         const CentralEntry &entry = reader->entries()[i];
         if (cancel != nullptr && cancel->cancelled()) {

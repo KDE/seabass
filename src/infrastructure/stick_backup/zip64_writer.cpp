@@ -180,12 +180,11 @@ void Zip64Writer::EntrySink::writeSlice(std::span<const std::byte> bytes)
     appendOrDeflate(bytes);
 }
 
-// The code as it was before hashing moved to a thread, for BackupBench's
-// A/B runs (BB_OLD=1): everything inline, the span in one piece.
-// The old path, kept for the bench's A/B (BB_OLD=1) only: it hands the
-// whole span to deflateChunk, whose avail_in is 32 bits, so a deflated span
-// of 4 GiB or more is cut short here. The new path never passes deflate
-// more than one slice.
+// The code as it was before hashing moved to a thread, kept only for
+// BackupBench's A/B runs (BB_OLD=1): everything inline, the span in one
+// piece. That piece goes whole to deflateChunk, whose avail_in is 32 bits,
+// so a deflated span of 4 GiB or more is cut short here; the new path never
+// passes deflate more than one slice.
 void Zip64Writer::EntrySink::writeOld(std::span<const std::byte> bytes)
 {
     auto step = benchStart();

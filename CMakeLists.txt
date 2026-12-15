@@ -6760,6 +6760,14 @@ target_include_directories(backup_threaded_hash_test PRIVATE src)
 target_link_libraries(backup_threaded_hash_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_threaded_hash_test COMMAND backup_threaded_hash_test)
 
+# Reading the carried entries' local headers in large reads gives every
+# entry the same checks, and a damaged one the same error.
+add_executable(backup_carried_header_test tests/backup_carried_header_test.cpp)
+target_link_libraries(backup_carried_header_test PRIVATE seabass_core_testing)
+target_include_directories(backup_carried_header_test PRIVATE src)
+target_link_libraries(backup_carried_header_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_carried_header_test COMMAND backup_carried_header_test)
+
 # A stick or a folder that cannot be read is not one whose files were
 # deleted (#249).
 add_executable(backup_unreadable_stick_test tests/backup_unreadable_stick_test.cpp)
