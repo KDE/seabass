@@ -24,7 +24,9 @@ up: every result is the same as under 0.8.0.
   to compare stored measures with, rather than the header's
   `MixRevision`.
 - `MixGridFit`'s four `refused...` bools are one `GridRefusal refusals`
-  (flags, with `|`, `&`, `|=` and `hasRefusal()`).
+  (flags, with `|`, `&`, `|=`, `hasRefusal()` and `hasAnyRefusal()`;
+  `hasRefusal(refusals, GridRefusal::None)` is false, since None is no
+  refusal).
 - `MixMeasures`: `groove` is `std::optional<GrooveProfile>` (no more
   `hasGroove`), `kickSteady` is `isKickSteady`, `barKnown` is
   `hasDownbeat`, `beatMs` is `beatIntervalMs`.
@@ -65,6 +67,9 @@ up: every result is the same as under 0.8.0.
 - `pitchPicture()` is gone. The same values are `PitchProfile` (with
   `PitchProfileOctaves`) and come on `KeyAnalysis::pitchProfile`, from
   the whole and the streaming form alike.
+- `KeyAnalysis::pitchProfile` is present only where a key could be read
+  (wherever `key` is); `pitchPicture()` computed a picture of any audio,
+  a key in it or not.
 - `KeyAnalysis::revision`; `isKeySampleRateSupported()`.
 
 ### The waveform
