@@ -21,7 +21,7 @@ string(REPLACE ";" "." _musicanalyze_version "${_musicanalyze_version}")
 
 project(musicanalyze VERSION ${_musicanalyze_version} LANGUAGES CXX)
 
-# Static only for now: nothing is marked for export from a shared library.
+# Static for now; the headers mark what a shared build (#309) exports.
 add_library(musicanalyze STATIC
     src/analysis.cpp
     src/error.cpp
@@ -51,7 +51,13 @@ set_target_properties(musicanalyze PROPERTIES
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
     POSITION_INDEPENDENT_CODE ON
+    # Static for now; a shared build (#309) defines MUSICANALYZE_SHARED
+    # publicly (export.hpp). Every symbol not marked MUSICANALYZE_EXPORT is
+    # hidden either way, so the interface is what the headers mark.
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
 )
+target_compile_definitions(musicanalyze PRIVATE MUSICANALYZE_BUILDING)
 target_compile_features(musicanalyze PUBLIC cxx_std_20)
 
 # No multiply and add fused into one instruction (which rounds once where
@@ -191,6 +197,12 @@ if(MUSICANALYZE_TESTS)
     target_compile_definitions(musicanalyze_docs_test PRIVATE MUSICANALYZE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     set_target_properties(musicanalyze_docs_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     add_test(NAME musicanalyze_docs_test COMMAND musicanalyze_docs_test)
+    # Every public class and function carries MUSICANALYZE_EXPORT, and no
+    # class keeps an inline member or public data (docs/binary-compatibility.md).
+    add_executable(musicanalyze_export_lint tests/export_lint_test.cpp)
+    target_compile_definitions(musicanalyze_export_lint PRIVATE MUSICANALYZE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    set_target_properties(musicanalyze_export_lint PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    add_test(NAME musicanalyze_export_lint COMMAND musicanalyze_export_lint)
     # Every example runs: what the documentation points to keeps working.
     if(MUSICANALYZE_EXAMPLES)
         foreach(_musicanalyze_target IN LISTS _musicanalyze_example_targets)

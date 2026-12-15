@@ -208,11 +208,11 @@ int main()
     // Every streaming class says it is not thread safe, and shows in a
     // snippet how it is used from a thread of its own.
     const std::vector<ClassContract> classes = {
-        {"grid.hpp", "class BeatGridAnalyzer"},
-        {"key.hpp", "class KeyAnalyzer"},
-        {"waveform.hpp", "class WaveformMeter"},
-        {"experimental/mix.hpp", "class MixMeter"},
-        {"analysis.hpp", "class Analyzer"},
+        {"grid.hpp", "class MUSICANALYZE_EXPORT BeatGridAnalyzer"},
+        {"key.hpp", "class MUSICANALYZE_EXPORT KeyAnalyzer"},
+        {"waveform.hpp", "class MUSICANALYZE_EXPORT WaveformMeter"},
+        {"experimental/mix.hpp", "class MUSICANALYZE_EXPORT MixMeter"},
+        {"analysis.hpp", "class MUSICANALYZE_EXPORT Analyzer"},
     };
     for (const auto &c : classes) {
         const auto lines = linesOf(readFile(include + c.header));
@@ -271,6 +271,9 @@ int main()
         {"version.hpp", "const char *version()", {}},
         {"version.hpp", "int versionNumber()", {}},
         {"version.hpp", "Revisions revisions()", {}},
+        {"grid.hpp", "bool operator==(const TempoRange &other) const", {"other"}},
+        {"key.hpp", "bool operator==(const MusicalKey &other) const", {"other"}},
+        {"version.hpp", "bool operator==(const Revisions &other) const", {"other"}},
     };
     for (const auto &f : functions) {
         const auto lines = linesOf(readFile(include + f.header));

@@ -1689,6 +1689,13 @@ KeyAnalysis keyOf(const KeyDecision &decision)
 
 }  // namespace
 
+bool KeyAnalysis::isValid() const
+{
+    return error == AnalysisError::None;
+}
+
+bool MusicalKey::operator==(const MusicalKey &other) const = default;
+
 bool isKeySampleRateSupported(int sampleRateHz)
 {
     return sampleRateHz >= KeyLowestSampleRateHz;

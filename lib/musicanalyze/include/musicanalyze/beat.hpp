@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "musicanalyze/export.hpp"
+
 namespace musicanalyze
 {
 
@@ -16,7 +18,7 @@ namespace musicanalyze
 inline constexpr int UnknownBeatInBar = 0;
 
 /// One beat of a track's beat grid.
-struct Beat
+struct MUSICANALYZE_EXPORT Beat
 {
     /// From the first sample of the audio.
     double timeMs = 0.0;

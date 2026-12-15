@@ -85,6 +85,7 @@
 
 #include "musicanalyze/beat.hpp"
 #include "musicanalyze/error.hpp"
+#include "musicanalyze/export.hpp"
 
 namespace musicanalyze::experimental
 {
@@ -117,7 +118,7 @@ inline constexpr int MixRevision = 6;
 /// this, not with MixRevision in the header it was built with: with a
 /// library built apart from the caller the two can differ.
 /// \since 0.9
-int mixRevision();
+MUSICANALYZE_EXPORT int mixRevision();
 
 /// The rate the audio is resampled to while fed, and measured at.
 /// \since 0.9 (named MixRate before)
@@ -227,7 +228,7 @@ constexpr bool hasAnyRefusal(GridRefusal refusals)
 /// on a measured result and on one refused so, so that refusals can be
 /// counted at another threshold. None where a rule was not reached (audio
 /// refused before it, or nothing to divide by).
-struct MixGridFit
+struct MUSICANALYZE_EXPORT MixGridFit
 {
     /// The kicks (attack rises weighed by the low end's climb after them)
     /// at their best within 65 ms of the beats, against their best within
@@ -257,7 +258,7 @@ struct MixGridFit
 
 /// What measureMix() or MixMeter::finish() made of a track and its grid:
 /// the kick's lag, the groove picture, and why there is none.
-struct MixMeasures
+struct MUSICANALYZE_EXPORT MixMeasures
 {
     /// The median lag of the kick's body after its attack, over the beats
     /// that have a kick; none where fewer than 16 beats had a body in the
@@ -337,7 +338,7 @@ struct MixMeasures
     /// \brief Whether the track was measured.
     /// \return True where `error` is AnalysisError::None.
     /// \since 0.8
-    bool isValid() const { return error == AnalysisError::None; }
+    bool isValid() const;
 };
 
 /// A grid whose on-beat ratio is under this is half a beat out, and is
@@ -378,7 +379,7 @@ inline constexpr double MixOnBeatRatioBelow = 0.8;
 /// \return gridOnBeatRatio under MixOnBeatRatioBelow; false where there is
 /// no ratio.
 /// \since 0.5 (named gridOffTheBeat() until 0.9)
-bool isGridHalfBeatOut(const MixMeasures &measures);
+MUSICANALYZE_EXPORT bool isGridHalfBeatOut(const MixMeasures &measures);
 
 /// \brief Whether audio at this rate is measured.
 /// \param sampleRateHz The rate to ask about, in Hz.
@@ -386,7 +387,7 @@ bool isGridHalfBeatOut(const MixMeasures &measures);
 /// multiple of 50 Hz; a caller can ask before it decodes a whole file for
 /// AnalysisError::SampleRateUnsupported.
 /// \since 0.5 (named mixSampleRateTaken() until 0.9)
-bool isMixSampleRateSupported(int sampleRateHz);
+MUSICANALYZE_EXPORT bool isMixSampleRateSupported(int sampleRateHz);
 
 /// \brief Measures a track handed over whole.
 /// \param samples Mono audio, full scale 1.0; read once and not kept.
@@ -401,7 +402,7 @@ bool isMixSampleRateSupported(int sampleRateHz);
 /// for the streaming class. The default is never requested. Since 0.11.
 /// \return The measures; `error` says why there are none.
 /// \since 0.5
-MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::span<const Beat> beats, std::stop_token stop = {});
+MUSICANALYZE_EXPORT MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::span<const Beat> beats, std::stop_token stop = {});
 
 /// \brief The mix measures of audio that comes in pieces.
 ///
@@ -437,7 +438,7 @@ MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::sp
 /// Never share one instance between threads; cancel() is the one call
 /// that may come from another.
 /// \since 0.5
-class MixMeter
+class MUSICANALYZE_EXPORT MixMeter
 {
 public:
     /// \brief The mix meter for audio at `sampleRateHz`.
@@ -501,7 +502,7 @@ inline constexpr double MixNoBassBelow = 0.15;
 inline constexpr double MixNoSwingBelow = 0.2;
 
 /// How well two grooves fit, as grooveFit() scores them.
-struct GrooveFit
+struct MUSICANALYZE_EXPORT GrooveFit
 {
     /// Whether there was anything to compare: false, and every value 0,
     /// where either picture is empty (a refused or silent result).
@@ -548,7 +549,7 @@ struct GrooveFit
 /// \return kickLowEndMs in steps of beatIntervalMs / 24, two at least; the latest,
 /// eleven, where it is unknown (none, no number, or before the attack).
 /// \since 0.5
-int kickLastStep(const MixMeasures &measures);
+MUSICANALYZE_EXPORT int kickLastStep(const MixMeasures &measures);
 
 /// \brief How well two grooves fit: the best of the four ways one bar can
 /// lie over the other.
@@ -560,7 +561,7 @@ int kickLastStep(const MixMeasures &measures);
 /// without the step before each beat and the steps to `lastKickStep`, each
 /// row centered and scaled over the steps kept.
 /// \since 0.5
-GrooveFit grooveFit(const GrooveProfile &a, const GrooveProfile &b, int lastKickStep);
+MUSICANALYZE_EXPORT GrooveFit grooveFit(const GrooveProfile &a, const GrooveProfile &b, int lastKickStep);
 /// \brief The same, leaving out the wider of the two tracks' kicks.
 /// \param a The first track's measures.
 /// \param b The second track's measures.
@@ -569,13 +570,13 @@ GrooveFit grooveFit(const GrooveProfile &a, const GrooveProfile &b, int lastKick
 /// GrooveProfile, so the fit is not compared (GrooveFit::isCompared
 /// false) where either has none.
 /// \since 0.5
-GrooveFit grooveFit(const MixMeasures &a, const MixMeasures &b);
+MUSICANALYZE_EXPORT GrooveFit grooveFit(const MixMeasures &a, const MixMeasures &b);
 
 /// \brief A track's share of its lowest band's rises away from its own kicks.
 /// \param measures A measured result.
 /// \return The share: near 0 where its low end is its kicks alone.
 /// \since 0.5
-double lowAwayFromTheKicks(const MixMeasures &measures);
+MUSICANALYZE_EXPORT double lowAwayFromTheKicks(const MixMeasures &measures);
 
 /// \brief Whether two tracks' kicks are alike.
 /// \param a The first track's measures.
@@ -583,6 +584,6 @@ double lowAwayFromTheKicks(const MixMeasures &measures);
 /// \param toleranceMs How far apart the lags may be, in ms.
 /// \return Both kicks steady and their lags at most `toleranceMs` apart.
 /// \since 0.5 (named kicksAlike() until 0.9)
-bool areKicksAlike(const MixMeasures &a, const MixMeasures &b, double toleranceMs);
+MUSICANALYZE_EXPORT bool areKicksAlike(const MixMeasures &a, const MixMeasures &b, double toleranceMs);
 
 }  // namespace musicanalyze::experimental

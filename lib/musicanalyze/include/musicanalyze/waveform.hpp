@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "musicanalyze/error.hpp"
+#include "musicanalyze/export.hpp"
 #include "musicanalyze/version.hpp"
 
 namespace musicanalyze
@@ -59,10 +60,10 @@ inline constexpr int WaveformLowestSampleRateHz = 8000;
 /// \return True from WaveformLowestSampleRateHz up; a caller can ask before
 /// it decodes a whole file for AnalysisError::SampleRateTooLow.
 /// \since 0.9
-bool isWaveformSampleRateSupported(int sampleRateHz);
+MUSICANALYZE_EXPORT bool isWaveformSampleRateSupported(int sampleRateHz);
 
 /// One entry: each level 0 to 1.
-struct WaveformEntry
+struct MUSICANALYZE_EXPORT WaveformEntry
 {
     /// The low band's RMS level, times the square root of 2 so a full-scale
     /// sine in that band reads 1; louder clips at 1.
@@ -78,7 +79,7 @@ struct WaveformEntry
 
 /// A waveform as measured: its entries, and the audio they came from.
 /// \since 0.9 (named AudioWaveform before)
-struct Waveform
+struct MUSICANALYZE_EXPORT Waveform
 {
     /// Entry i covers the samples from i * rate / 150 (rounded down) to
     /// the next entry's first, so the last one may be short.
@@ -100,7 +101,7 @@ struct Waveform
     /// \brief Whether the waveform was measured.
     /// \return True where `error` is AnalysisError::None.
     /// \since 0.8
-    bool isValid() const { return error == AnalysisError::None; }
+    bool isValid() const;
 };
 
 /// \brief How many entries `sampleCount` samples make.
@@ -111,7 +112,7 @@ struct Waveform
 /// PVBR, on 1309 of 1312 MP3 tracks measured (the other three are one
 /// entry short, all on an exact boundary).
 /// \since 0.1
-std::size_t waveformEntryCount(std::uint64_t sampleCount, int sampleRateHz);
+MUSICANALYZE_EXPORT std::size_t waveformEntryCount(std::uint64_t sampleCount, int sampleRateHz);
 
 /// \brief Measures a waveform in one pass.
 /// \param samples Mono audio, full scale 1.0; read once and not kept.
@@ -126,7 +127,7 @@ std::size_t waveformEntryCount(std::uint64_t sampleCount, int sampleRateHz);
 /// silence: left in, the filters would carry it through the rest of the
 /// track.
 /// \since 0.1 (named waveformFromSamples() until 0.9)
-Waveform measureWaveform(std::span<const float> samples, int sampleRateHz, std::stop_token stop = {});
+MUSICANALYZE_EXPORT Waveform measureWaveform(std::span<const float> samples, int sampleRateHz, std::stop_token stop = {});
 
 /// \brief The waveform of audio that comes in pieces.
 ///
@@ -162,7 +163,7 @@ Waveform measureWaveform(std::span<const float> samples, int sampleRateHz, std::
 /// Never share one instance between threads; cancel() is the one call
 /// that may come from another.
 /// \since 0.1
-class WaveformMeter
+class MUSICANALYZE_EXPORT WaveformMeter
 {
 public:
     /// \brief The waveform meter for audio at `sampleRateHz`.
@@ -221,6 +222,6 @@ private:
 /// mean of its own PWV7 over the same span (correlation 0.96, 0.81, 0.74
 /// for low, mid and high over 200 tracks) more closely than the peak
 /// (0.88, 0.49, 0.48).
-std::vector<WaveformEntry> reduceWaveform(std::span<const WaveformEntry> entries, std::size_t columns);
+MUSICANALYZE_EXPORT std::vector<WaveformEntry> reduceWaveform(std::span<const WaveformEntry> entries, std::size_t columns);
 
 }  // namespace musicanalyze

@@ -10,6 +10,7 @@
 #include <span>
 #include <stop_token>
 
+#include "musicanalyze/export.hpp"
 #include "musicanalyze/grid.hpp"
 #include "musicanalyze/key.hpp"
 #include "musicanalyze/version.hpp"
@@ -23,7 +24,7 @@ namespace musicanalyze
 /// decoded track and wants it analyzed. What is analyzed how is decided
 /// here, so a caller gets every improvement by building against a newer
 /// version and changes nothing.
-struct Analysis
+struct MUSICANALYZE_EXPORT Analysis
 {
     /// The beat grid, on the samples' timeline: sample 0 at 0 ms. Its
     /// `error` says why there is none; no beats and no error is a track
@@ -65,7 +66,7 @@ struct Analysis
 ///
 /// A free function with no shared state: reentrant, calls from several
 /// threads at once are safe, each on its own audio.
-Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {}, std::stop_token stop = {});
+MUSICANALYZE_EXPORT Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {}, std::stop_token stop = {});
 
 /// The same of audio that comes in pieces, a decoder's buffers say: feed()
 /// them in order, of any length, then finish(). The result is the one
@@ -102,7 +103,7 @@ Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOpt
 /// Never share one instance between threads; cancel() is the one call
 /// that may come from another.
 /// \since 0.2 (named Analyser until 0.3)
-class Analyzer
+class MUSICANALYZE_EXPORT Analyzer
 {
 public:
     /// \brief Analyzes audio at `sampleRateHz`, the grid looked for with `options`.

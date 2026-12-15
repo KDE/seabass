@@ -16,6 +16,7 @@
 #include <string>
 
 #include "musicanalyze/error.hpp"
+#include "musicanalyze/export.hpp"
 #include "musicanalyze/version.hpp"
 
 namespace musicanalyze
@@ -49,7 +50,7 @@ enum class Mode {
 
 /// A musical key: its tonic and its mode. Set the fields by name:
 /// `MusicalKey{.tonic = PitchClass::A, .mode = Mode::Minor}`.
-struct MusicalKey
+struct MUSICANALYZE_EXPORT MusicalKey
 {
     /// The tonic.
     /// \since 0.9 (an int 0 to 11 before)
@@ -57,8 +58,11 @@ struct MusicalKey
     /// Major or minor.
     /// \since 0.9 (the bool minor before)
     Mode mode = Mode::Major;
-    /// Equal when tonic and mode are.
-    bool operator==(const MusicalKey &other) const = default;
+    /// \brief Whether two keys are the same.
+    /// \param other The key to compare with.
+    /// \return True where tonic and mode are equal.
+    /// \since 0.11 (defaulted in the header before)
+    bool operator==(const MusicalKey &other) const;
 };
 
 /// \brief The key as rekordbox spells it.
@@ -67,7 +71,7 @@ struct MusicalKey
 /// libraries the references were read from. A tonic outside the twelve (a
 /// value cast from a number) is counted around them.
 /// \since 0.1
-std::string keyName(MusicalKey key);
+MUSICANALYZE_EXPORT std::string keyName(MusicalKey key);
 
 /// The lowest sample rate a key is read at: under it the top of the five
 /// octaves would be missing or folded. No file a DJ plays is sampled that
@@ -79,7 +83,7 @@ inline constexpr int KeyLowestSampleRateHz = 8000;
 /// \return True from KeyLowestSampleRateHz up; a caller can ask before it
 /// decodes a whole file for AnalysisError::SampleRateTooLow.
 /// \since 0.9
-bool isKeySampleRateSupported(int sampleRateHz);
+MUSICANALYZE_EXPORT bool isKeySampleRateSupported(int sampleRateHz);
 
 /// The octaves a pitch profile holds, from C2.
 inline constexpr int PitchProfileOctaves = 5;
@@ -94,7 +98,7 @@ using PitchProfile = std::array<double, 12 * PitchProfileOctaves>;
 
 /// What the key analyzer read of a track: the key, how sure of it, and
 /// why there is none.
-struct KeyAnalysis
+struct MUSICANALYZE_EXPORT KeyAnalysis
 {
     /// Empty when no key could be read: audio shorter than one frame (a
     /// second to a second and a half, by the sample rate), or nothing
@@ -121,7 +125,7 @@ struct KeyAnalysis
     /// \return True where `error` is AnalysisError::None; `key` may still
     /// be empty.
     /// \since 0.8
-    bool isValid() const { return error == AnalysisError::None; }
+    bool isValid() const;
 };
 
 /// \brief The musical key of a track.
@@ -195,7 +199,7 @@ struct KeyAnalysis
 /// exactly; other rates come down to between 8 and 16.5 kHz and are read
 /// with the frequencies of that rate (measured: the seven tracks of the
 /// test music that exist at 44.1 and at 48 kHz).
-KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz, std::stop_token stop = {});
+MUSICANALYZE_EXPORT KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz, std::stop_token stop = {});
 
 /// \brief The key of audio that comes in pieces.
 ///
@@ -233,7 +237,7 @@ KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz, std::st
 /// Never share one instance between threads; cancel() is the one call
 /// that may come from another.
 /// \since 0.2 (named KeyAnalyser until 0.3)
-class KeyAnalyzer
+class MUSICANALYZE_EXPORT KeyAnalyzer
 {
 public:
     /// \brief The key analyzer for audio at `sampleRateHz`.

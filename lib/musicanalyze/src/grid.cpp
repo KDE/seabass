@@ -3203,6 +3203,13 @@ std::size_t threadCacheBytes() noexcept
     return bytes;
 }
 
+bool BeatGridAnalysis::isValid() const
+{
+    return error == AnalysisError::None;
+}
+
+bool TempoRange::operator==(const TempoRange &other) const = default;
+
 bool isBeatGridSampleRateSupported(int sampleRateHz)
 {
     return sampleRateHz >= GridLowestSampleRateHz;

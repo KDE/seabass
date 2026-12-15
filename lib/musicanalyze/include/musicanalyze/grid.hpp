@@ -17,6 +17,7 @@
 #include "musicanalyze/beat.hpp"
 #include "musicanalyze/cache.hpp"
 #include "musicanalyze/error.hpp"
+#include "musicanalyze/export.hpp"
 #include "musicanalyze/version.hpp"
 
 namespace musicanalyze
@@ -41,7 +42,7 @@ namespace musicanalyze
 ///
 /// Set the ends by name, so a field added later cannot take a number meant
 /// for another: `TempoRange{.lowestBpm = 88, .highestBpm = 175}`.
-struct TempoRange
+struct MUSICANALYZE_EXPORT TempoRange
 {
     /// The lowest tempo the analysis may give out.
     double lowestBpm = 70.0;
@@ -55,8 +56,11 @@ struct TempoRange
     /// this.
     /// \since 0.9 (the free function usableTempoRange() before)
     TempoRange normalized() const;
-    /// Equal when both ends are.
-    bool operator==(const TempoRange &other) const = default;
+    /// \brief Whether two ranges are the same.
+    /// \param other The range to compare with.
+    /// \return True where both ends are equal.
+    /// \since 0.11 (defaulted in the header before)
+    bool operator==(const TempoRange &other) const;
 };
 
 /// The shape of a grid: one tempo from the first beat to the last, or one
@@ -90,7 +94,7 @@ enum class GridShape {
 /// the fields by name:
 /// `GridOptions{.tempoRange = {.lowestBpm = 88, .highestBpm = 175}, .shape = GridShape::PreferWholeBpm}`.
 /// \since 0.9
-struct GridOptions
+struct MUSICANALYZE_EXPORT GridOptions
 {
     /// The tempos the grid may have; the default suits most music.
     TempoRange tempoRange;
@@ -101,7 +105,7 @@ struct GridOptions
 /// What the analyzer makes of a track: every beat it found, sample 0 of
 /// the audio at 0 ms, how sure it is, and what made it.
 /// \since 0.9 (named GridAnalysis before)
-struct BeatGridAnalysis
+struct MUSICANALYZE_EXPORT BeatGridAnalysis
 {
     /// Every beat found, in order, sample 0 of the audio at 0 ms.
     std::vector<Beat> beats;
@@ -141,7 +145,7 @@ struct BeatGridAnalysis
     /// \return True where `error` is AnalysisError::None; the grid may
     /// still have no beats.
     /// \since 0.8
-    bool isValid() const { return error == AnalysisError::None; }
+    bool isValid() const;
 };
 
 /// The lowest sample rate a grid is found at. The highest of the bands
@@ -155,7 +159,7 @@ inline constexpr int GridLowestSampleRateHz = 8000;
 /// \return True from GridLowestSampleRateHz up; a caller can ask before it
 /// decodes a whole file for AnalysisError::SampleRateTooLow.
 /// \since 0.9
-bool isBeatGridSampleRateSupported(int sampleRateHz);
+MUSICANALYZE_EXPORT bool isBeatGridSampleRateSupported(int sampleRateHz);
 
 /// \brief The beat grid of a track.
 /// \param samples Mono audio, full scale 1.0, sample 0 at 0 ms of the beats
@@ -243,7 +247,7 @@ bool isBeatGridSampleRateSupported(int sampleRateHz);
 ///
 /// What it does not do yet: say which beat starts the bar (beatInBar is
 /// UnknownBeatInBar).
-BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {}, std::stop_token stop = {});
+MUSICANALYZE_EXPORT BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {}, std::stop_token stop = {});
 
 /// \brief The grid of audio that comes in pieces.
 ///
@@ -279,7 +283,7 @@ BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateH
 /// Never share one instance between threads; cancel() is the one call
 /// that may come from another.
 /// \since 0.2 (named BeatGridAnalyser until 0.3)
-class BeatGridAnalyzer
+class MUSICANALYZE_EXPORT BeatGridAnalyzer
 {
 public:
     /// \brief The grid analyzer for audio at `sampleRateHz`, working with `options`.
@@ -336,6 +340,6 @@ private:
 /// minute, not rounded; 0 without two beats. On a grid that follows the
 /// tempo it is the track's usual tempo, not the tempo everywhere.
 /// \since 0.1
-double usualBpm(std::span<const Beat> beats);
+MUSICANALYZE_EXPORT double usualBpm(std::span<const Beat> beats);
 
 }  // namespace musicanalyze

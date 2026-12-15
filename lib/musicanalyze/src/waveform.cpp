@@ -242,6 +242,11 @@ Waveform WaveformMeter::finish()
     return waveform;
 }
 
+bool Waveform::isValid() const
+{
+    return error == AnalysisError::None;
+}
+
 bool isWaveformSampleRateSupported(int sampleRateHz)
 {
     return sampleRateHz >= WaveformLowestSampleRateHz;

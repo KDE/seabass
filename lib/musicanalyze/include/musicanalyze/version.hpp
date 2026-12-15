@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "musicanalyze/export.hpp"
+
 /// The library's version: what its interface is. The only place it is
 /// written down; the build reads it from these three lines.
 /// The major version.
@@ -80,7 +82,7 @@ inline constexpr int WaveformRevision = 1;
 
 /// What made a result: one revision number a part (GridRevision,
 /// KeyRevision, WaveformRevision), to be kept beside a stored result.
-struct Revisions
+struct MUSICANALYZE_EXPORT Revisions
 {
     /// The grid's revision (GridRevision).
     int grid = 0;
@@ -88,20 +90,23 @@ struct Revisions
     int key = 0;
     /// The waveform's revision (WaveformRevision).
     int waveform = 0;
-    /// Equal when every part's revision is.
-    bool operator==(const Revisions &other) const = default;
+    /// \brief Whether two sets of revisions are the same.
+    /// \param other The revisions to compare with.
+    /// \return True where every part's revision is equal.
+    /// \since 0.11 (defaulted in the header before)
+    bool operator==(const Revisions &other) const;
 };
 
 /// \brief The version of the library that is linked.
 /// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.10.0"),
 /// where the lines above are those of the headers a caller was built with.
 /// \since 0.1
-const char *version();
+MUSICANALYZE_EXPORT const char *version();
 /// \brief The version of the library that is linked, as one number.
 /// \return MUSICANALYZE_VERSION as the library was built: compare it with
 /// MUSICANALYZE_VERSION_CHECK(), not the text of version().
 /// \since 0.9
-int versionNumber();
+MUSICANALYZE_EXPORT int versionNumber();
 /// \brief The revisions of the library that is linked.
 /// \return One revision number a part, of the library that is linked:
 /// the same as GridRevision, KeyRevision and WaveformRevision in the
@@ -110,6 +115,6 @@ int versionNumber();
 /// header's numbers. The experimental mix measures have their own,
 /// experimental::mixRevision() in experimental/mix.hpp.
 /// \since 0.1
-Revisions revisions();
+MUSICANALYZE_EXPORT Revisions revisions();
 
 }  // namespace musicanalyze

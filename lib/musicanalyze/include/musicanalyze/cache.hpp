@@ -9,6 +9,8 @@
 
 #include <cstddef>
 
+#include "musicanalyze/export.hpp"
+
 namespace musicanalyze
 {
 
@@ -43,7 +45,7 @@ enum class CachePolicy {
 /// called from inside a feed() or finish() on the same thread (it cannot
 /// be: neither calls back into the caller).
 /// \since 0.11
-void releaseThreadCache() noexcept;
+MUSICANALYZE_EXPORT void releaseThreadCache() noexcept;
 
 /// \brief What the calling thread's transform cache holds.
 /// \return The bytes held by the cache's arrays (their capacity, not the
@@ -51,6 +53,6 @@ void releaseThreadCache() noexcept;
 /// transformed since its start or since releaseThreadCache(). Never an
 /// error.
 /// \since 0.11
-std::size_t threadCacheBytes() noexcept;
+MUSICANALYZE_EXPORT std::size_t threadCacheBytes() noexcept;
 
 }  // namespace musicanalyze

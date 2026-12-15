@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "musicanalyze/export.hpp"
+
 namespace musicanalyze
 {
 
@@ -57,6 +59,6 @@ enum class AnalysisError {
 /// an empty one for AnalysisError::None. Not for comparing, and not
 /// translated: a caller that shows an error to a person words it itself.
 /// \since 0.8
-const char *errorString(AnalysisError error);
+MUSICANALYZE_EXPORT const char *errorString(AnalysisError error);
 
 }  // namespace musicanalyze

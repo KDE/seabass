@@ -1399,6 +1399,11 @@ MixMeasures MixMeter::finish(std::span<const Beat> beats)
     return result;
 }
 
+bool MixMeasures::isValid() const
+{
+    return error == AnalysisError::None;
+}
+
 bool isMixSampleRateSupported(int sampleRateHz)
 {
     return rateTaken(sampleRateHz);

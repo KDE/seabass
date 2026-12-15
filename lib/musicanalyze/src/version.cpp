@@ -18,6 +18,8 @@ const char *version()
         MUSICANALYZE_VERSION_PATCH);
 }
 
+bool Revisions::operator==(const Revisions &other) const = default;
+
 int versionNumber()
 {
     return MUSICANALYZE_VERSION;
