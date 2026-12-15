@@ -8,6 +8,8 @@
 #include "gui/main_thread_shared.hpp"
 #include "gui/sleep_inhibitor.hpp"
 
+#include <QHash>
+#include <QStringList>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "application/ports/progress_reporter.hpp"
@@ -62,6 +64,33 @@ QVariantMap diskToVariant(const DetectedStick &disk)
     }
     map["rootEntries"] = rootEntries;
     return map;
+}
+
+// Another partition of a disk already listed: the page shows the disk once,
+// and the warning about what a format erases has to hold for every
+// partition, so a mounted partition, a DJ library or any root entry of
+// any of them shows. Capacity stays the first entry's: every locator
+// reports the whole disk's size for each of its partitions.
+void mergePartitionInto(QVariant &entry, const DetectedStick &partition)
+{
+    QVariantMap map = entry.toMap();
+    const QString label = QString::fromStdString(partition.label);
+    QStringList labels = map["label"].toString().split(QStringLiteral(", "), Qt::SkipEmptyParts);
+    if (!label.isEmpty() && !labels.contains(label)) {
+        labels.push_back(label);
+    }
+    map["label"] = labels.join(QStringLiteral(", "));
+    map["mounted"] = map["mounted"].toBool() || partition.mounted;
+    map["hasNoFilesystem"] = false;
+    map["reportedFixed"] = map["reportedFixed"].toBool() || partition.reportedFixed;
+    map["hasDjLibrary"] = map["hasDjLibrary"].toBool() || partition.rekordboxPath.has_value()
+        || partition.enginePath.has_value();
+    QVariantList rootEntries = map["rootEntries"].toList();
+    for (const auto &name : partition.rootEntries) {
+        rootEntries.push_back(QString::fromStdString(name));
+    }
+    map["rootEntries"] = rootEntries;
+    entry = map;
 }
 
 // Runs entirely on a background thread (see FormatUsbController::format())
@@ -187,6 +216,7 @@ void FormatUsbController::refresh()
     // that QML could edit it.
     m_identities.clear();
     bool chosenStillThere = false;
+    QHash<QString, int> rowOfDisk;
     for (const auto &disk : locator->detect()) {
         // Formatting works on a whole disk. A drive listed without one (an
         // external drive off the USB bus, taken for its library; a card in
@@ -195,19 +225,25 @@ void FormatUsbController::refresh()
             continue;
         }
         const QString path = QString::fromStdString(disk.wholeDiskPath);
-        // First entry wins: one disk is listed once per partition, and
-        // they share a wholeDiskPath. Which of them the identity comes
-        // from does not matter to the use case (it compares against every
-        // entry for the disk), but overwriting per partition would make
-        // this map say something different on each refresh.
-        if (!m_identities.contains(path)) {
+        // One disk is listed once per partition, and they share a
+        // wholeDiskPath. A format takes the whole disk, so the page lists
+        // it once: the first partition's entry stands for the disk (which
+        // of them the identity comes from does not matter to the use case,
+        // it compares against every entry for the disk, but overwriting
+        // per partition would make this map say something different on
+        // each refresh), and the others are folded into it.
+        const auto seen = rowOfDisk.constFind(path);
+        if (seen == rowOfDisk.constEnd()) {
             m_identities[path] = disk.identity;
+            rowOfDisk.insert(path, static_cast<int>(disks.size()));
+            disks.push_back(diskToVariant(disk));
+        } else {
+            mergePartitionInto(disks[seen.value()], disk);
         }
         if (!m_chosenPath.isEmpty() && path == m_chosenPath
             && application::FormatUsbStick::sameDrive(m_chosenIdentity, disk.identity, disk.capacityBytes)) {
             chosenStillThere = true;
         }
-        disks.push_back(diskToVariant(disk));
     }
     setDisks(std::move(disks));
 

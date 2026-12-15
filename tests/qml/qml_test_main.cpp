@@ -4024,6 +4024,39 @@ public:
         return verdict;
     }
 
+    // What the Format USB page lists for one disk that carries two
+    // partitions (a live-ISO stick: a big iso9660 one and a tiny vfat
+    // one). The locators answer once per partition, each with the whole
+    // disk's capacity; a second, plain stick follows so the list is not
+    // trivially one entry. The stand-in sticks never reach a device.
+    Q_INVOKABLE QVariantList disksListedForAMultiPartitionStick()
+    {
+        using seabass::application::DetectedStick;
+        DetectedStick big;
+        big.devicePath = "/dev/seabass-test-sdx1";
+        big.wholeDiskPath = "/dev/seabass-test-sdx";
+        big.label = "neon-live";
+        big.capacityBytes = 15665000000ULL;
+        big.identity.hardwareSerial = "SERIAL-X";
+        big.identity.capacityBytes = big.capacityBytes;
+        DetectedStick small = big;
+        small.devicePath = "/dev/seabass-test-sdx2";
+        small.label = "EFIBOOT";
+        small.mounted = true;
+        small.rootEntries = {"EFI"};
+        DetectedStick other;
+        other.devicePath = "/dev/seabass-test-sdy1";
+        other.wholeDiskPath = "/dev/seabass-test-sdy";
+        other.label = "OTHER";
+        other.capacityBytes = 8000000000ULL;
+        seabass::infrastructure::media::setStandInSticksForTesting(
+            [big, small, other] { return std::vector<DetectedStick>{big, small, other}; });
+        seabass::gui::FormatUsbController controller;
+        controller.refresh();
+        seabass::infrastructure::media::setStandInSticksForTesting(nullptr);
+        return controller.disks();
+    }
+
     // Starts a format and leaves the page while it runs, which destroys
     // the controller mid-format. The controller holds the library's edit
     // lock as a member, so its destructor must wait for the format:

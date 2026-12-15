@@ -707,4 +707,21 @@ TestCase {
     function test_leavingThePageMidFormatWaitsForTheFormat() {
         compare(controllerFixture.leaveThePageMidFormat(), "");
     }
+
+    // A disk with several partitions is listed by the locators once per
+    // partition, but a format always takes the whole disk, so the page
+    // lists it once: the whole disk's size, mounted if any partition is,
+    // every partition's label, and the other disk untouched.
+    function test_oneEntryPerDiskForAMultiPartitionStick() {
+        const disks = controllerFixture.disksListedForAMultiPartitionStick();
+        compare(disks.length, 2, "two disks, not three partitions");
+        compare(disks[0].wholeDiskPath, "/dev/seabass-test-sdx");
+        compare(disks[0].capacityBytes, 15665000000);
+        compare(disks[0].label, "neon-live, EFIBOOT");
+        compare(disks[0].mounted, true, "mounted because one partition is");
+        compare(disks[0].rootEntries.length, 1);
+        compare(disks[1].wholeDiskPath, "/dev/seabass-test-sdy");
+        compare(disks[1].label, "OTHER");
+        compare(disks[1].mounted, false);
+    }
 }
