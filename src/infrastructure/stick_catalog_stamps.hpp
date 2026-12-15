@@ -86,6 +86,7 @@ inline constexpr std::uintmax_t WholeFileStampBudget = 32u << 20;
 inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool hash)
 {
     StickDatabaseStamp stamp;
+    const bool held = hash && unreadableForTesting(pathToUtf8(file));
     stamp.db = StickDatabaseStamp::fileStamp(file, 0);
     if (stamp.db.present && hash) {
         // A piece at a time: a whole m.db is hundreds of MB.
@@ -97,8 +98,7 @@ inline StickDatabaseStamp stampWholeFile(const std::filesystem::path &file, bool
             sha.update(std::string_view(buffer.data(), static_cast<std::size_t>(in.gcount())));
             read += static_cast<std::uintmax_t>(in.gcount());
         }
-        stamp.db.headRead = in.is_open() && !in.bad() && read == stamp.db.size
-                            && !unreadableForTesting(pathToUtf8(file));
+        stamp.db.headRead = in.is_open() && !in.bad() && read == stamp.db.size && !held;
         if (stamp.db.headRead) {
             stamp.db.head = hashing::toHex(sha.finish());
         }

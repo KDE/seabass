@@ -366,6 +366,8 @@ struct StickDatabaseStamp
     {
         File out;
         std::error_code ec;
+        // As it was when the stamp began, as readWhileOpen() asks.
+        const bool held = headBytes > 0 && unreadableForTesting(pathToUtf8(file));
         if (!std::filesystem::is_regular_file(file, ec)) {
             return out;
         }
@@ -378,7 +380,7 @@ struct StickDatabaseStamp
         std::ifstream in(file, std::ios::binary);
         std::string head(headBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(headBytes));
-        out.headRead = in.is_open() && !in.bad() && !unreadableForTesting(pathToUtf8(file));
+        out.headRead = in.is_open() && !in.bad() && !held;
         if (!out.headRead) {
             return out;
         }
