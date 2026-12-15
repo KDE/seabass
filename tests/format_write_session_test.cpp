@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <sstream>
 
 #include "application/ports/cancellation_token.hpp"
@@ -239,6 +240,41 @@ int main()
         backup::spaceMeterForTesting() = {};
         assert(!session.usesScratch());
         std::cout << "case 6 (temporary space in memory is counted by the memory) OK\n";
+    }
+
+    // 6b. An Undo archive made inside the Engine edit's window is not the
+    //     edit's time: backupOnce() of a big file that will not deflate
+    //     runs between noteEngineEditStarted() and noteEngineEditDone(),
+    //     and the edit keeps only the rest.
+    {
+        const fs::path engine = makeStick(root);
+        const fs::path big = engine / "Database2" / "big.bin";
+        {
+            std::mt19937 random(7);
+            std::string bytes(24 * 1024 * 1024, '\0');
+            for (char &c : bytes) {
+                c = static_cast<char>(random());
+            }
+            writeFile(big, bytes);
+        }
+        CancellationToken token;
+        SaveContext ctx(token, noProgress, {}, {}, seabass::gui::pathToQString(engine));
+        ctx.beginChange({});
+        const auto changeStarted = std::chrono::steady_clock::now();
+        ctx.noteEngineEditStarted();
+        const auto archiveStarted = std::chrono::steady_clock::now();
+        assert(ctx.backupOnce(seabass::pathToUtf8(big), "test"));
+        const double archive = std::chrono::duration<double>(std::chrono::steady_clock::now() - archiveStarted).count();
+        ctx.noteEngineEditDone();
+        const double change = std::chrono::duration<double>(std::chrono::steady_clock::now() - changeStarted).count();
+        ctx.noteChangeMeasured(change);
+        const auto &m = ctx.writeMeasurements();
+        std::cerr << "6b: archive " << archive << " s, Engine edit " << m.engineEditSeconds << " s of " << change
+                  << " s\n";
+        assert(m.engineEdits == 1);
+        assert(m.engineEditSeconds < change - 0.5 * archive && "the archive is not the Engine edit's time");
+        assert(!ctx.runFinishHooks(true).error);
+        std::cout << "case 6b (an archive in the Engine edit's window is not the edit) OK\n";
     }
 
     // 7. A direct save makes no scratch folder, not even for a moment: the

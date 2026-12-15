@@ -1589,8 +1589,13 @@ int main(int argc, char **argv)
             assert(contains(log, oneLibraryCopy));
             assert(m.engineEdits == 1 && m.engineEditSeconds > 0.0 && "the direct Engine edit was timed");
             assert(m.oneLibraryEdits == 0 && m.folds == 0 && "OneLibrary went through its copy: no edit to time");
-            std::cerr << "3n: " << m.writeBytes << " byte(s) measured written, m.db " << mdb << "\n";
-            assert(m.writeBytes < mdb && "the Undo copy of m.db is no write speed sample");
+            // The only write sample a save can take is a scratch commit:
+            // here OneLibrary's, of exportLibrary.db (or none, under the
+            // megabyte a sample needs). Never the Undo copy of m.db.
+            const auto exported = fs::file_size(oneLibraryDb(s));
+            std::cerr << "3n: " << m.writeBytes << " byte(s) measured written, m.db " << mdb << ", exportLibrary.db "
+                      << exported << "\n";
+            assert((m.writeBytes == 0 || m.writeBytes == exported) && "only the scratch commit is a write sample");
             assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
         }
         {

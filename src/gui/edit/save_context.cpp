@@ -179,20 +179,6 @@ double secondsSince(std::chrono::steady_clock::time_point start)
 {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
-
-// What an archive call was handed to copy, for its write speed: the
-// files' sizes before deflating, the bytes the stick had to take in
-// (read, deflated, written) in that time.
-std::uintmax_t bytesOf(const std::vector<std::string> &files)
-{
-    std::uintmax_t total = 0;
-    for (const std::string &file : files) {
-        std::error_code ec;
-        const auto size = fs::file_size(pathFromUtf8(file), ec);
-        total += ec ? 0 : size;
-    }
-    return total;
-}
 }  // namespace
 
 void SaveContext::setDefaultStickWriteCostsForTesting(const std::optional<StickWriteCosts> &costs)
