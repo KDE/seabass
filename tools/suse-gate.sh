@@ -122,7 +122,11 @@ one() {
     && git clone -q --depth 1 https://invent.kde.org/sysadmin/repo-metadata.git $bd/seabass/ci-utilities/repo-metadata \
     || { echo "NO SOURCE, nothing run"; return; }
   # The job and the rerun both read .kde-ci.yml from the clone: leave the extra style lanes out of both.
-  [ "${SUSE_ALL_STYLES:-0}" = 1 ] || sed -i "s|^  ctest-arguments: '|  ctest-arguments: '-LE extra_style |" $bd/seabass/.kde-ci.yml
+  if [ "${SUSE_ALL_STYLES:-0}" != 1 ]; then
+    sed -i "s|^  ctest-arguments: '|  ctest-arguments: '-LE extra_style |" $bd/seabass/.kde-ci.yml
+    grep -q "^  ctest-arguments: '-LE extra_style " $bd/seabass/.kde-ci.yml \
+      || { echo "NO LANE FILTER: the -LE extra_style edit of .kde-ci.yml did not land (is the ctest-arguments line still there?), nothing run; SUSE_ALL_STYLES=1 runs all lanes"; return 1; }
+  fi
   grep -n "^  ctest-arguments" $bd/seabass/.kde-ci.yml
   cp $S/rerun.py $bd/tmp/rerun.py
   echo "cores $CORES, ci-utilities $(git -C $bd/seabass/ci-utilities log -1 --format='%h of %cs')"

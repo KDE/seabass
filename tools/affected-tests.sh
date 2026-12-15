@@ -5,7 +5,7 @@
 # The tests a change can affect, for the runs between changes. The gate runs
 # everything; this is a shortcut that errs towards more.
 #
-#   tools/affected-tests.sh <build-dir> <base-ref> [--run] [--list] [--commit REV | --files FILE] [-- ctest arguments]
+#   tools/affected-tests.sh <build-dir> <base-ref> [--run] [--list] [-v] [--commit REV | --files FILE] [-- ctest arguments]
 #
 # Looks at `git diff <base-ref>` (so the commits up to HEAD and the uncommitted
 # changes; untracked files too). Prints a ctest -R regex, one anchored name per
@@ -23,10 +23,25 @@
 #     the chain; a C++ change reaches it where a QML file names a type from
 #     the C++ file's own object.
 # A .cpp stands for its same-named header too.
+#   - indirect users through the static seabass_core library: the library's
+#     own objects are read too (ninja deps again). An object that includes a
+#     changed header makes its own header changed in turn, down the chain, so
+#     a change to pdb_writer.cpp also reaches the tests that include what
+#     includes pdb_writer.hpp. This over-approximates (a library file is not
+#     necessarily used through its header) and errs towards more tests.
+#   - the lint tests (ctest label `lint`: the ones that read the source tree
+#     at run time) are added to every selection, and are the answer when only
+#     tools/ or tests/ files changed: no build dependency shows what they scan.
 # More than that is run: anything it cannot map (a file no test knows), any
 # CMakeLists.txt or *.cmake, a header that more than half of the tests
 # include, a missing build or deps. Then the answer is the whole quick lane
-# (tools/test-quick.sh: everything but the extra_style lanes) and --run does that.
+# (tools/test-quick.sh: everything but the extra_style lanes) and --run does that;
+# without --run, stdout is a ctest -R regex of exactly the quick lane's tests.
+# A C++ file under src/gui that no QML type's name maps to is also that
+# answer (controllers registered by context property, say): the QML side is
+# unknown. On Windows (MSVC) the objects are .obj and linked through response
+# files, which this does not read: the answer there is always the quick lane.
+# -v prints, on stderr, which changed file selected each test.
 set -euo pipefail
 
 if [[ $# -lt 2 || ! -d $1 ]]; then
@@ -36,11 +51,12 @@ fi
 build=$1
 base=$2
 shift 2
-run=0 list=0 commit= filesfrom= ctestargs=()
+run=0 list=0 verbose=0 commit= filesfrom= ctestargs=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --run) run=1 ;;
         --list) list=1 ;;
+        -v|--verbose) verbose=1 ;;
         --commit) commit=$2; shift ;;
         --files) filesfrom=$2; shift ;;
         --) shift; ctestargs=("$@"); break ;;
@@ -59,7 +75,7 @@ else
     files=$( { git -C "$root" diff --name-only "$base"; git -C "$root" ls-files -o --exclude-standard; } | sort -u)
 fi
 
-out=$(CHANGED="$files" ROOT="$root" python3 -I - "$build" <<'PY'
+out=$(CHANGED="$files" ROOT="$root" VERBOSE="$verbose" python3 -I - "$build" <<'PY'
 import json, os, re, subprocess, sys, collections
 
 build = os.path.realpath(sys.argv[1])
@@ -100,6 +116,10 @@ try:
 except Exception as e:
     full("no usable build directory (%s)" % e)
 
+if os.path.realpath(home) != os.path.realpath(root):
+    print("ERROR\tthe build directory belongs to %s, this script and its git diff to %s" % (home, root))
+    sys.exit(0)
+
 _rel = {}
 def rel(p, cwd=build):
     key = (p, cwd)
@@ -133,9 +153,6 @@ for m in re.finditer(r"^build (\S+): CXX_EXECUTABLE_LINKER__\S+ ([^\n]*)$", ninj
         if t.endswith(".o"):
             ins.append(t)
     exe_objs[os.path.normpath(os.path.join(build, m.group(1)))] = ins
-
-def tracked(p):
-    return os.path.isfile(os.path.join(home, p))
 
 ref_re = re.compile(r"[\w./-]+\.(?:sh|py|cmake|qml|js|json)\b")
 def scripts_named(rp, depth=2):
@@ -183,9 +200,10 @@ for t in tests:
             else:
                 files.add(r)
                 files |= scripts_named(r)
-    tinfo[name] = dict(files=files, qmlfile=qmlfile, qmlexe=qmlexe, extra="extra_style" in labels)
+    tinfo[name] = dict(files=files, qmlfile=qmlfile, qmlexe=qmlexe, extra="extra_style" in labels, lint="lint" in labels)
 
 universe = [n for n in tinfo if not tinfo[n]["extra"]]
+lint = [n for n in universe if tinfo[n]["lint"]]
 
 # ---- QML: who names whom
 qml_files = {}
@@ -215,6 +233,10 @@ words = re.compile(r"[A-Za-z_][\w.-]*")
 names_in = {}
 for p, tx in text.items():
     ws = set(words.findall(tx))
+    # Format.format, Foo.Bar, Foo.qml: each part names something too
+    for w in list(ws):
+        if "." in w or "-" in w:
+            ws.update(x for x in re.split(r"[.\-]", w) if x)
     # a file named in a string ("Foo.qml", "shader.frag.qsb") or a type used by name
     names_in[p] = ws
 used_by = collections.defaultdict(set)   # file -> files that name it
@@ -254,6 +276,34 @@ for fs_ in objdeps.values():
         if x.endswith((".hpp", ".h")):
             headers_named[os.path.basename(x)].add(x)
 
+# seabass_core and the other libraries: their objects (those no executable is
+# linked from) and the sources they were built from
+exe_obj_set = {o for os_ in exe_objs.values() for o in os_}
+lib_objs = []
+for o, ds in objdeps.items():
+    if o in exe_obj_set:
+        continue
+    m = re.search(r"\.dir/(.*)\.o$", o)
+    if m:
+        lib_objs.append((m.group(1), ds))
+def with_includers(keys):
+    # an object that includes a changed header stands for its own header too
+    keys = set(keys)
+    grew = True
+    while grew:
+        grew = False
+        for src, ds in lib_objs:
+            if ds & keys:
+                b = os.path.splitext(src)[0]
+                new = {b + ".hpp", b + ".h"}
+                for h in (os.path.basename(b) + ".hpp", os.path.basename(b) + ".h"):
+                    new |= headers_named.get(h, set())
+                new = {x for x in new if x in headers_named.get(os.path.basename(x), ())}
+                if not new <= keys:
+                    keys |= new
+                    grew = True
+    return keys
+
 # files no test names and no test builds from: not run by any test
 NOT_TESTED = re.compile(r"^tools/|/examples/|\.dox$")
 
@@ -267,6 +317,8 @@ for f in todo:
         # its header may sit elsewhere (include/<lib>/foo.hpp for src/foo.cpp)
         for h in (stem(f) + ".hpp", stem(f) + ".h"):
             keys |= headers_named.get(h, set())
+    if f.endswith((".cpp", ".cc", ".hpp", ".h")):
+        keys = with_includers(keys)
     hits = set()
     for n in universe:
         if keys & tinfo[n]["files"] or any(k.startswith(d) for k in keys for d in tinfo[n]["files"] if d.endswith("/")):
@@ -286,8 +338,11 @@ for f in todo:
         if not qfiles and ws:
             qfiles = None   # nothing in QML names it: say so below
     if qfiles is None:
-        # named by no QML file: the pages cannot reach it by name; keep the C++ hits
         qfiles = set()
+    if f.startswith("src/gui/") and f.endswith((".cpp", ".cc", ".hpp", ".h")) and not qfiles and f not in qml_files:
+        # no QML file names a type from it: it may still reach the pages by a
+        # context property or a registration under another name
+        full("%s is C++ under src/gui that no QML type's name maps to" % f)
     for n in universe:
         ti = tinfo[n]
         if ti["qmlfile"] and (ti["qmlfile"] in qfiles or f == ti["qmlfile"]):
@@ -301,20 +356,36 @@ for f in todo:
     selected |= hits
     for n in hits:
         why[n].add(f)
+# the tests that read the source tree: no dependency shows what they scan
+for n in lint:
+    why[n].add("(lint: always)")
+selected |= set(lint)
 if not selected:
     print("NONE\tno test names what changed")
     sys.exit(0)
+if os.environ.get("VERBOSE") == "1":
+    for n in sorted(selected):
+        sys.stderr.write("  %s <- %s\n" % (n, ", ".join(sorted(why[n]))))
 print("SEL\t" + "\t".join(sorted(selected)))
 PY
 )
 
 kind=${out%%$'\t'*}
 rest=${out#*$'\t'}
+# test names are [A-Za-z0-9_.+-]: only the dot and the plus mean something else in a regex
+regex_of() { echo "^($(printf '%s\n' "$@" | sed -e 's/[.+]/\\&/g' | paste -sd'|'))\$"; }
 case $kind in
+    ERROR)
+        echo "affected-tests.sh: $rest" >&2
+        exit 2
+        ;;
     FULL)
         echo "full quick lane: $rest" >&2
-        if [[ $run == 1 ]]; then exec "$here/test-quick.sh" "$build" "${ctestargs[@]}"; fi
-        if [[ $list == 1 ]]; then ctest --test-dir "$build" -N -LE extra_style | sed -n 's/^ *Test *#[0-9]*: //p'; else echo '.'; fi
+        # ${arr[@]+"${arr[@]}"}: an empty array is an unbound variable to bash 3.2 under set -u
+        if [[ $run == 1 ]]; then exec "$here/test-quick.sh" "$build" ${ctestargs[@]+"${ctestargs[@]}"}; fi
+        names=()
+        while IFS= read -r line; do names+=("$line"); done < <(ctest --test-dir "$build" -N -LE extra_style | sed -n 's/^ *Test *#[0-9]*: //p')
+        if [[ $list == 1 ]]; then printf '%s\n' ${names[@]+"${names[@]}"}; else regex_of ${names[@]+"${names[@]}"}; fi
         ;;
     NONE)
         echo "nothing to run: $rest" >&2
@@ -323,9 +394,8 @@ case $kind in
         IFS=$'\t' read -r -a names <<<"$rest"
         echo "${#names[@]} tests selected" >&2
         if [[ $list == 1 ]]; then printf '%s\n' "${names[@]}"; exit 0; fi
-        # test names are [A-Za-z0-9_.+-]: only the dot and the plus mean something else in a regex
-        regex="^($(printf '%s\n' "${names[@]}" | sed -e 's/[.+]/\\&/g' | paste -sd'|'))\$"
-        if [[ $run == 1 ]]; then exec ctest --test-dir "$build" -R "$regex" "${ctestargs[@]}"; fi
+        regex=$(regex_of "${names[@]}")
+        if [[ $run == 1 ]]; then exec ctest --test-dir "$build" -R "$regex" ${ctestargs[@]+"${ctestargs[@]}"}; fi
         echo "$regex"
         ;;
     *) echo "affected-tests.sh: unexpected: $out" >&2; exit 1 ;;

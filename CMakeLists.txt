@@ -8064,6 +8064,25 @@ if(GIT_EXECUTABLE AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
     set_tests_properties(fixtures_left_clean PROPERTIES FIXTURES_CLEANUP seabass_fixture_tree)
 endif()
 
+# The tests that read the source tree at run time (SEABASS_SOURCE_DIR) to
+# check it: a change to any file they scan can fail them, which no build
+# dependency shows. Label lint; tools/affected-tests.sh always runs them.
+foreach(_lint_test
+        analysis_file_writers_test edit_session_decline_wiring_test
+        kaitai_spec_matches_parser_test no_claude_trailers_test
+        no_em_dashes_test no_file_clock_conversions_test
+        no_float_charconv_test no_large_temp_files_test
+        no_manual_file_urls_test no_narrow_path_conversions_test
+        no_plain_checkboxes_test no_plain_dialogs_test
+        no_playlist_path_split_test no_raw_future_reads_test
+        no_raw_icon_toolbuttons_test no_silent_toggles_test
+        nothing_else_running_test onelibrary_writer_readback_handled_test
+        sleep_inhibit_wiring_test)
+    if(TEST ${_lint_test})
+        set_property(TEST ${_lint_test} APPEND PROPERTY LABELS lint)
+    endif()
+endforeach()
+
 endif()  # SEABASS_TESTS
 
 # The commit string is compiled into one tiny source only

@@ -25,7 +25,7 @@ which takes `-DSEABASS_STORM_TESTS=ON` (see "The storm").
 
 The QML suite runs again under `org.kde.desktop` and (a few files) under
 FluentWinUI3, and the storm has a desktop-style lane; those lanes carry the
-extra label `extra_style` besides their own. They are 137 of 971 tests and about a third of the
+extra label `extra_style` besides their own. They are 134 of 971 tests and about a third of the
 test time (4,700 of 13,200 s on mekka).
 
 ```
@@ -43,7 +43,18 @@ up to the full count, plus the three fixture tests ctest adds to any selection.
 uncommitted work) can affect, from what the build directory records: each
 test's own objects' header dependencies (`ninja -t deps`), the files its
 command and scripts name, and for QML tests the QML files that name the
-changed file down the chain. It needs a built build directory, and when unsure
+changed file down the chain. A library object (seabass_core and the like) that
+includes a changed header makes its own header changed in turn, so tests that
+reach a changed file only through that library are found too (an
+over-approximation). The tests that read the source tree at run time carry the
+ctest label `lint` (`ctest -L lint`); they are added to every selection and
+are the answer when only tools/ or tests/ files changed. A C++ file under
+src/gui that no QML type's name maps to gets the whole quick lane. Without
+`--run` the answer on stdout is always a ctest -R regex (for the whole quick
+lane too); `-v` says on stderr which changed file chose each test. It does not
+read MSVC builds (`.obj`, response files): on Windows the answer is always the
+quick lane. It stops with an error when the build directory belongs to another
+source tree. It needs a built build directory, and when unsure
 it answers with the whole quick lane (a CMake file, a header most tests
 include, a file no test knows). It is a shortcut for between changes, not a
 replacement for the gate.
