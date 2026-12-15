@@ -73,9 +73,11 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
 // retryWhileOpen(): most programs that have a file open let others read it.
 bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt);
 
-// How many tries have failed in the functions above and in the durable
-// writes, on this thread. Grown since it was last asked, time has passed in
-// which another program may have written the stick.
+// How many tries have failed for an open file in the functions above and in
+// the durable writes, on this thread: one seen open, or one that worked on a
+// later try. A try that fails for another reason, and fails again, does not
+// count. Grown since it was last asked, time has passed in which another
+// program may have written the stick.
 std::uint64_t openFileWaits();
 
 // While one lives, a file found open on this thread is tried again past

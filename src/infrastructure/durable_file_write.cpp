@@ -533,6 +533,7 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
     const auto deadline = std::chrono::steady_clock::now() + ReplaceRetryFor;
     auto pause = std::chrono::milliseconds(10);
     bool wasOpen = false;
+    bool uncounted = false;  // a failed try no open file was seen for
     for (bool first = true;; first = false) {
         if (!first) {
             // A stick that went is nobody's change. Looked at again once it
@@ -553,12 +554,16 @@ bool tryWhileOpen(const std::vector<fs::path> &files, const std::function<bool()
         if (may == MayReplace::Yes && !openForTesting() && watched.mayTry() && attempt()) {
             refused = Refused::No;
             watched.done = true;
+            // It worked the next time, so something was in the way: a file
+            // let go of before it was looked at counts as well.
+            waits += uncounted ? 1 : 0;
             return true;
         }
-        ++waits;
         watched.begin(files);
         const bool isOpen =
             std::any_of(files.begin(), files.end(), [](const fs::path &file) { return fileIsHeldOpen(pathToUtf8(file)); });
+        waits += isOpen ? 1 : 0;
+        uncounted = uncounted || !isOpen;
         if (!isOpen && !wasOpen && !first) {
             refused = Refused::No;
             return false;  // failed twice with the file free: something else
@@ -686,13 +691,19 @@ bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt
     // file let go of in between would pass with what was read before.
     const auto read = [&] {
         const bool held = unreadableForTesting(path);
+        waits += held ? 1 : 0;
         return attempt() && !held;
     };
+    const std::uint64_t before = waits;
     if (read()) {
         return true;
     }
-    ++waits;
-    return retryWhileOpen(path, read);
+    waits += waits == before && fileIsHeldOpen(path) ? 1 : 0;
+    const bool done = retryWhileOpen(path, read);
+    // Let go of between the read and the look: it worked the next time, so
+    // something was in the way. A plain read error is no wait.
+    waits += done && waits == before ? 1 : 0;
+    return done;
 }
 
 std::uint64_t openFileWaits()

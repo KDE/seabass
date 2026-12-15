@@ -1200,6 +1200,26 @@ int main()
               "a folder in the way is no open file: " + error);
         check(read(folder / "in it") == "x", "and stays");
     }
+    // What counts as having waited for an open file: one that is held, and
+    // one let go of before anybody looked; not a read that just fails.
+    {
+        const Stick stick("what_counts");
+        const std::string db = pathToUtf8(stick.db);
+        const auto counted = [&](const std::function<bool()> &attempt, bool works) {
+            const std::uint64_t before = infrastructure::openFileWaits();
+            check(infrastructure::readWhileOpen(db, attempt) == works, works ? "the read works" : "the read fails");
+            return infrastructure::openFileWaits() - before;
+        };
+        check(counted([] { return false; }, false) == 0, "a read error is no wait");
+        int tries = 0;
+        check(counted([&] { return ++tries > 1; }, true) > 0, "a read that works the next time was one");
+        int asked = 0;
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) { return path == db && ++asked < 3; };
+        check(counted([] { return true; }, true) > 0, "a file held with no sharing is one");
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        const OpenElsewhere other(stick.db, 100ms);
+        check(counted([&] { return !infrastructure::fileIsHeldOpen(db); }, true) > 0, "and so is one held open");
+    }
     // Let go of as a read begins: what that read finds is what counts, not
     // what the file held while the other program still had it.
     {
