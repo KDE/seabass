@@ -158,6 +158,14 @@ int main()
             {musicanalyze::AnalysisError::SampleRateUnsupported, "unsupported sample rate"},
             {musicanalyze::AnalysisError::GridNotUsable, "grid not usable"},
             {musicanalyze::AnalysisError::NoBeatFound, "no beat found"},
+            {musicanalyze::AnalysisError::NoSampleRate, "no sample rate"},
+            {musicanalyze::AnalysisError::NoSamples, "no samples"},
+            // The two words that are not errorString()'s ("the sample rate
+            // is too low", "already finished"), so they show it when
+            // lineFor() writes the log's text instead of the file's.
+            {musicanalyze::AnalysisError::SampleRateTooLow, "sample rate too low"},
+            {musicanalyze::AnalysisError::AlreadyFinished, "finished"},
+            // Last: the unknown word below replaces this one.
             {musicanalyze::AnalysisError::GridDoesNotFit, "grid does not fit"},
         };
         const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
