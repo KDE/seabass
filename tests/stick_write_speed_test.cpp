@@ -22,7 +22,9 @@
 
 #include "domain/stick_write_speed.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/local/stick_write_speed_history.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::domain;
@@ -255,6 +257,45 @@ void testHistoryLock(const fs::path &root)
     assert(StickWriteSpeedHistory(file).forStick("A").size() == 1);
 }
 
+// The history file open in another program (#271): it is worth no wait, so
+// the append gives up at its first try and loses this save's samples only.
+// Counted by the tries, not by a clock. The file is let go after a few, so
+// that an append that does wait ends, and is seen.
+void testHistoryNeverWaitsForAnOpenFile(const fs::path &root)
+{
+    namespace infrastructure = seabass::infrastructure;
+    using infrastructure::local::StickWriteSpeedHistory;
+    const fs::path file = root / "open" / "speeds.tsv";
+    StickWriteSpeedHistory(file).append("A", {sample("2026-12-01", "2-1", WriteSpeedSample::kFold, 0.4)});
+
+    const auto before = infrastructure::openFileWaits();
+    int asked = 0;
+    infrastructure::fileIsOpenForTesting() = [&, held = seabass::pathToUtf8(file)](const std::string &path) {
+        if (path != held) {
+            return false;
+        }
+        ++asked;
+        return infrastructure::openFileWaits() - before < 3;
+    };
+    bool threw = false;
+    try {
+        StickWriteSpeedHistory(file).append("A", {sample("2026-12-02", "2-1", WriteSpeedSample::kFold, 0.5)});
+    } catch (const std::runtime_error &) {
+        threw = true;
+    }
+    infrastructure::fileIsOpenForTesting() = nullptr;
+    const auto tries = infrastructure::openFileWaits() - before;
+    std::cerr << "open history file: asked " << asked << " time(s), " << tries << " failed tries\n";
+    assert(asked > 0 && "precondition: the append met the open file");
+    assert(tries == 1 && "one try, and no wait");
+    assert(threw && "the samples that were lost are said");
+    assert(StickWriteSpeedHistory(file).forStick("A").size() == 1 && "the file is as it was");
+
+    // Let go of, the next save's samples land.
+    StickWriteSpeedHistory(file).append("A", {sample("2026-12-03", "2-1", WriteSpeedSample::kFold, 0.6)});
+    assert(StickWriteSpeedHistory(file).forStick("A").size() == 2);
+}
+
 }  // namespace
 
 int main()
@@ -266,6 +307,7 @@ int main()
     testSlowWriteWarning();
     testHistoryFile(root);
     testHistoryLock(root);
+    testHistoryNeverWaitsForAnOpenFile(root);
     std::cout << "stick_write_speed_test: ok\n";
     return 0;
 }

@@ -72,7 +72,8 @@
 //       the rest goes back;
 //    n. to s. the measured route, and the undo copy taken alongside;
 //    t. that copy meeting a file another program has open: taken again on
-//       the save's own thread; u. changed by that program before: left.
+//       the save's own thread; u. changed by that program before: left;
+//    v. what waited for an open file is not measured as the stick's speed.
 
 #include <algorithm>
 #include <atomic>
@@ -102,6 +103,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_blob_check.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
@@ -1874,6 +1876,99 @@ int main(int argc, char **argv)
         assert(after.pdb == before.pdb && after.oneLibrary == before.oneLibrary && after.engine == before.engine
                && "Undo Last Save restored all three from the copy taken again");
         std::cout << "case 3t (an undo copy alongside that meets an open file is taken again by the save) OK\n";
+    }
+
+    // 3v. A save that waited for a file another program has open does not
+    //     count what waited as the stick's speed (#271). The scratch commit
+    //     of a large m.db; then, written straight on the stick, the first of
+    //     two playlist edits, with the second still timed. The same saves
+    //     without a wait count all of it. The file is let go once the save
+    //     has tried it twice, so nothing here leans on a clock.
+    if (wanted("3v")) {
+        const auto padded = [&](const std::string &name) {
+            ThreeStick s = threeStick(pdbFixtures, olFixture, name.c_str());
+            foldOneLibrary(s);
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(pathToUtf8(engineDb(s)).c_str(), &db) == SQLITE_OK);
+            assert(sqlite3_exec(db, "CREATE TABLE TestPadding (bytes BLOB); INSERT INTO TestPadding VALUES (zeroblob(3670016));",
+                                nullptr, nullptr, nullptr)
+                   == SQLITE_OK);
+            sqlite3_close(db);
+            return s;
+        };
+        const auto savesThread = std::this_thread::get_id();
+        for (const bool waits : {false, true}) {
+            const std::string suffix = waits ? "_waited" : "_free";
+            // Held until the save has found it so twice; only on the save's
+            // own thread, not by the undo copy alongside.
+            const auto holdUntilTriedTwice = [&](const ThreeStick &s) {
+                return [&, held = pathToUtf8(engineDb(s)), from = infrastructure::openFileWaits()](const std::string &path) {
+                    return waits && path == held && std::this_thread::get_id() == savesThread
+                        && infrastructure::openFileWaits() - from < 2;
+                };
+            };
+            {
+                const ThreeStick s = padded("held_saves_commit" + suffix);
+                SaveContext::StickWriteCosts costs;
+                costs.measured.writeBytesPerSec = 30.0 * 1024 * 1024;
+                costs.measured.engineEditSeconds = 0.5;
+                SaveContext::setDefaultStickWriteCostsForTesting(costs);
+                SaveContext::WriteMeasurements m;
+                const auto before = infrastructure::openFileWaits();
+                infrastructure::fileIsOpenForTesting() = holdUntilTriedTwice(s);
+                const SaveLoopResult saved =
+                    save({std::make_shared<AddToPlaylistChange>(s.pioneerQ(), s.libraryQ(), "Q1", s.file(A10),
+                                                                 QStringLiteral("a10"), All)},
+                         s.pioneerQ(), s.libraryQ(), &m);
+                infrastructure::fileIsOpenForTesting() = nullptr;
+                SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
+                requireSaved(saved);
+                const auto waited = infrastructure::openFileWaits() - before;
+                const std::string log = logOf(s.root);
+                assert(contains(log, "committed the engine scratch copy (") && "precondition: m.db through its copy");
+                assert((waited >= 2) == waits && (waits || waited == 0) && "precondition: the commit waited, or did not");
+                std::cerr << "3v" << suffix << ": " << m.writeBytes << " byte(s) measured in " << m.writeSeconds << " s\n";
+                if (waits) {
+                    assert(m.writeBytes == 0 && m.writeSeconds == 0.0 && "a commit that waited is no write sample");
+                } else {
+                    assert(m.writeBytes >= fs::file_size(engineDb(s)) && m.writeSeconds > 0.0
+                           && "a commit that did not wait is one");
+                }
+            }
+            {
+                const ThreeStick s = padded("held_saves_edit" + suffix);
+                const QString p = s.pioneerQ();
+                const QString e = s.libraryQ();
+                SaveContext::StickWriteCosts costs;
+                costs.measured.writeBytesPerSec = 0.5 * 1024 * 1024;
+                costs.measured.engineEditSeconds = 0.01;
+                costs.measured.oneLibraryEditSeconds = 0.01;
+                costs.measured.foldSeconds = 0.01;
+                SaveContext::setDefaultStickWriteCostsForTesting(costs);
+                SaveContext::WriteMeasurements m;
+                const auto before = infrastructure::openFileWaits();
+                infrastructure::fileIsUnreadableForTesting() = holdUntilTriedTwice(s);
+                const SaveLoopResult saved = save(
+                    {std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
+                     std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All)},
+                    p, e, &m);
+                infrastructure::fileIsUnreadableForTesting() = nullptr;
+                SaveContext::setDefaultStickWriteCostsForTesting(std::nullopt);
+                requireSaved(saved);
+                const auto waited = infrastructure::openFileWaits() - before;
+                const std::string log = logOf(s.root);
+                assert(!contains(log, engineCopy) && !contains(log, oneLibraryCopy) && "precondition: both direct");
+                assert((waited >= 2) == waits && (waits || waited == 0) && "precondition: the first edit waited, or did not");
+                std::cerr << "3v" << suffix << ": " << m.engineEdits << " Engine and " << m.oneLibraryEdits
+                          << " OneLibrary edit(s) measured\n";
+                const int counted = waits ? 1 : 2;
+                assert(m.engineEdits == counted && "an Engine edit that waited is not measured, the others are");
+                assert(m.oneLibraryEdits == counted && "a OneLibrary edit that waited is not measured, the others are");
+                const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+                assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+            }
+        }
+        std::cout << "case 3v (what waited for an open file does not count as the stick's speed, the rest does) OK\n";
     }
 
     // 3s. The mirror of 3r: slow to edit Engine, so OneLibrary is written
