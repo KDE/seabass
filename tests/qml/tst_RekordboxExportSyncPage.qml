@@ -624,8 +624,9 @@ TestCase {
         verify(stage.visible);
         compare(stage.enabled, false, "nothing to stage");
         compare(stage.tip, "Nothing is selected. Tick the rows to stage, or answer a conflict.");
-        mouseMove(stage);
-        tryVerify(() => findChild(page.header, "stageSlot").tipShown, 2000, "the disabled button says why on hover");
+        // One synthetic move is sometimes never delivered (seen on Qt 6.12
+        // under Xvfb), so the move is repeated until the hover lands.
+        tryVerify(() => { mouseMove(stage); return findChild(page.header, "stageSlot").tipShown; }, 2000, "the disabled button says why on hover");
         if (screenshotDir && screenshotDir.length > 0) {
             listOf(page).positionViewAtBeginning();
             // At the top the header unfolds; the picture waits for all of it.
