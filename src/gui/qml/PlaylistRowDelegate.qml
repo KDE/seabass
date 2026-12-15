@@ -58,17 +58,15 @@ Rectangle {
     property string iconName: ""
     signal picked()
     // The playlist tree (PlaylistListView): the depth the row sits at, one
-    // indent step per level, whether it is a folder (a chevron before the
-    // name, pointing down while it is open), and, in a list that has
-    // folders, room for the chevron on the rows that have none so every
-    // name keeps one left line. `label` is the text shown when it is not
-    // the whole name (a playlist in a folder shows its own title). A flat
-    // list, such as the "This Playlist" popup, sets none of this.
+    // indent step per level, and whether it is a folder (a chevron at the
+    // right end of the row, pointing down while it is open). `label` is
+    // the text shown when it is not the whole name (a playlist in a folder
+    // shows its own title). A flat list, such as the "This Playlist"
+    // popup, sets none of this.
     property int depth: 0
     property string label: ""
     property bool isFolder: false
     property bool expanded: true
-    property bool reserveChevron: false
     // The chevron is a click target of its own (an Engine folder that holds
     // tracks is a playlist as well, and its row selects it).
     property bool chevronClickable: false
@@ -152,30 +150,6 @@ Rectangle {
         // this the bar sat on top of the numbers.
         anchors.rightMargin: 8 + Theme.scaled(10)
         spacing: 6
-        // The chevron of a folder, or the room for one in a list that has
-        // folders. Made only for a folder.
-        Loader {
-            objectName: "playlistRowChevron"
-            active: root.isFolder
-            visible: root.isFolder || root.reserveChevron
-            Layout.preferredWidth: root.isFolder || root.reserveChevron ? Theme.iconSizeSmall : 0
-            Layout.preferredHeight: Theme.iconSizeSmall
-            Layout.alignment: Qt.AlignVCenter
-            sourceComponent: Item {
-                SeabassIcon {
-                    anchors.centerIn: parent
-                    iconName: root.expanded ? "arrow-down" : "arrow-right"
-                    size: Theme.iconSizeSmall * 0.75
-                    color: Theme.textMuted
-                }
-                MouseArea {
-                    objectName: "playlistRowChevronArea"
-                    anchors.fill: parent
-                    enabled: root.chevronClickable
-                    onClicked: root.chevronClicked()
-                }
-            }
-        }
         SeabassCheckBox {
             id: rowCheck
             objectName: "playlistRowCheck"
@@ -246,6 +220,31 @@ Rectangle {
             color: Qt.darker(Theme.textMuted, 1.3)
             font.pointSize: Theme.fontSmall
             horizontalAlignment: Text.AlignRight
+        }
+        // The chevron of a folder, at the right end of the row: a column
+        // of its own before the names would cost every row that width.
+        // Made only for a folder.
+        Loader {
+            objectName: "playlistRowChevron"
+            active: root.isFolder
+            visible: root.isFolder
+            Layout.preferredWidth: Theme.iconSizeSmall
+            Layout.preferredHeight: Theme.iconSizeSmall
+            Layout.alignment: Qt.AlignVCenter
+            sourceComponent: Item {
+                SeabassIcon {
+                    anchors.centerIn: parent
+                    iconName: root.expanded ? "arrow-down" : "arrow-right"
+                    size: Theme.iconSizeSmall * 0.75
+                    color: Theme.textMuted
+                }
+                MouseArea {
+                    objectName: "playlistRowChevronArea"
+                    anchors.fill: parent
+                    enabled: root.chevronClickable
+                    onClicked: root.chevronClicked()
+                }
+            }
         }
     }
 

@@ -436,8 +436,7 @@ ListView {
         }
         return byPath;
     }
-    // Whether the list has any folder: the rows without one then keep a
-    // chevron's room, so every name stands on one left line.
+    // Whether the list has any folder.
     readonly property bool hasFolders: root.treeRows.some(row => row.folder || row.depth > 0)
     readonly property bool filtering: root.searchQuery.length > 0
     // The folders the user closed (by key); while a filter is on every
@@ -777,11 +776,6 @@ ListView {
             anchors.rightMargin: Theme.rowSpacing
             spacing: Theme.rowSpacing
             opacity: 0.45
-            Item {
-                visible: root.hasFolders
-                Layout.preferredWidth: root.hasFolders ? Theme.iconSizeSmall : 0
-                Layout.preferredHeight: Theme.iconSizeSmall
-            }
             PlaylistThumbnail {
                 objectName: "playlistDropGhostThumbnail"
                 visible: root.dragRow !== null && !root.dragRow.folder
@@ -880,7 +874,6 @@ ListView {
         label: treeRow !== undefined ? treeRow.name : ""
         isFolder: treeRow !== undefined && treeRow.folder
         expanded: isFolder && root.isFolderOpen(treeRow)
-        reserveChevron: root.hasFolders
         // An Engine folder that holds tracks is a playlist too: its row
         // picks it, and only the chevron opens and closes.
         chevronClickable: isFolder && !folderOnly && !root.filtering

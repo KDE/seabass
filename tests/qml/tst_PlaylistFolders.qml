@@ -118,9 +118,21 @@ TestCase {
         const m = makeList();
         verify(row(m.list, "Sets").expanded);
         verify(findChild(row(m.list, "Sets"), "playlistRowChevron").visible);
-        // A playlist keeps the room, so the names share one left line.
-        verify(findChild(row(m.list, "Solo"), "playlistRowChevron").visible);
-        compare(findChild(row(m.list, "Solo"), "playlistRowChevron").active, false);
+        // It stands at the right end of the row, after the name, and a
+        // playlist keeps no room for one: no column before the names.
+        const sets = row(m.list, "Sets");
+        const chevron = findChild(sets, "playlistRowChevron");
+        const name = findChild(sets, "playlistRowName");
+        verify(chevron.mapToItem(sets, 0, 0).x >= name.mapToItem(sets, 0, 0).x + name.width,
+               "the chevron is right of the name");
+        verify(chevron.mapToItem(sets, 0, 0).x + chevron.width > sets.width * 0.8,
+               "and at the right end of the row");
+        const solo = row(m.list, "Solo");
+        verify(!findChild(solo, "playlistRowChevron").visible);
+        compare(findChild(solo, "playlistRowChevron").active, false);
+        compare(findChild(solo, "playlistRowName").mapToItem(solo, 0, 0).x,
+                findChild(sets, "playlistRowName").mapToItem(sets, 0, 0).x,
+                "top-level names share one left line");
         m.fake.collapsedPlaylistFolders = ["Sets"];
         verify(!row(m.list, "Sets").expanded);
     }
@@ -263,7 +275,6 @@ TestCase {
         compare(r.depth, 0);
         compare(r.label, "");
         verify(!r.isFolder);
-        verify(!r.reserveChevron);
         verify(r.showsCount);
         verify(!r.quietCurrent);
         verify(!findChild(r, "playlistRowChevron").visible);
