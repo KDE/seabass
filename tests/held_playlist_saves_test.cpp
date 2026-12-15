@@ -76,7 +76,8 @@
 //    v. what waited for an open file is not measured as the stick's speed;
 //    w. let go of with another time on the same bytes: the save goes on;
 //    x. with other bytes of the same size, then or before the save put its
-//    own copy aside: left.
+//    own copy aside: left;
+//    y. rows landing between two changes wait for the undo copy alongside.
 
 #include <algorithm>
 #include <atomic>
@@ -654,6 +655,13 @@ public:
 
 private:
     std::function<void()> m_then;
+};
+
+class LandsTheRowsBefore : public RemoveFromPlaylistChange
+{
+public:
+    using RemoveFromPlaylistChange::RemoveFromPlaylistChange;
+    bool sharesHeldWrites() const override { return false; }
 };
 
 class MeetsDamagedRow : public PendingChange
@@ -1874,12 +1882,22 @@ int main(int argc, char **argv)
         // The copy waits, so the rows of export.pdb are read before it.
         SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(500));
         const SaveLoopResult saved =
-            save({std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All)}, p, e);
+            save({std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
+                  std::make_shared<RemoveFromPlaylistChange>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All)},
+                 p, e);
         SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
         infrastructure::fileIsUnreadableForTesting() = nullptr;
         const std::string log = logOf(s.root);
         assert(refusedAlongside > 0 && "precondition: the copy alongside met the open file");
         assert(contains(log, "the undo copy met an open file and is taken again"));
+        // Owed when a change asked for it, and said so once, before it is
+        // there. Both changes ask for exportLibrary.db.
+        const std::string owed = "exportLibrary.db has no undo copy of its own yet";
+        const std::size_t said = log.find(owed);
+        assert(contains(log, "export.pdb has no undo copy of its own yet"));
+        assert(said != std::string::npos && log.find(owed, said + 1) == std::string::npos);
+        const std::size_t taken = log.find("file(s) taken again, after another program had one of them open");
+        assert(changes ? taken == std::string::npos : taken != std::string::npos && said < taken);
         assert(sidecarsOf(s).empty());
         if (changes) {
             std::cerr << "3u error: " << saved.error.toStdString() << "\n";
@@ -1891,7 +1909,7 @@ int main(int argc, char **argv)
             continue;
         }
         requireSaved(saved);
-        const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a03.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+        const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
         assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
         requireSaved(testing::undoSave(saved, p, e));
         const Catalogs after = catalogsOf(s);
@@ -2112,6 +2130,32 @@ int main(int argc, char **argv)
                       : theirs == Theirs::Bytes
                           ? "case 3x (other bytes of the same size stop the save and stay) OK\n"
                           : "case 3x (and so they do when the save's own copy holds them) OK\n");
+    }
+
+    // 3y. The rows of export.pdb land between two changes while the undo copy
+    //     alongside has yet to read the file: they wait for it, or it would
+    //     hold what this save wrote, and an Undo would keep that.
+    if (wanted("3y")) {
+        const ThreeStick s = threeStick(pdbFixtures, olFixture, "held_saves_landing_waits");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(1500));
+        const SaveLoopResult saved =
+            save({std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All),
+                  std::make_shared<LandsTheRowsBefore>(p, e, "Q1", s.file(A03), QStringLiteral("a03"), All)},
+                 p, e);
+        SaveContext::setUndoCopyDelayForTesting(std::chrono::milliseconds(0));
+        requireSaved(saved);
+        const std::vector<std::string> q1{"a01.mp3", "a02.mp3", "a04.mp3", "a05.mp3", "a10.mp3"};
+        assert(playlistInThree(s, "Q1") == (InThree{q1, q1, q1}));
+        requireSaved(testing::undoSave(saved, p, e));
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && "the undo copy holds export.pdb as it was before the save");
+        assert(after.oneLibrary == before.oneLibrary && after.engine == before.engine);
+        std::cout << "case 3y (rows that land between changes wait for the undo copy) OK\n";
     }
 
     // 3s. The mirror of 3r: slow to edit Engine, so OneLibrary is written

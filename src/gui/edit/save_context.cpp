@@ -711,6 +711,7 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
         return false;
     }
     m_undoCopyPending = std::move(pending);
+    m_undoCopyAwaited.clear();
     m_undoCopyFiles = files;
     m_undoCopyTargets = targets;
     m_undoCopyBefore = std::move(before);
@@ -970,7 +971,15 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     }
     // In the undo copy running alongside: that copy is the one for the
     // whole save, registered at the join, before the stick is written.
+    // Who asks may go on reading the file, but not write it: what writes a
+    // catalog of the stick joins the copy first (FormatWriteSession, the
+    // OneLibrary writer, landHeldWrites(), runFinishHooks()).
     if (m_undoCopyPending.contains(application::normalizedPathKey(file))) {
+        if (m_undoCopyAwaited.insert(application::normalizedPathKey(file)).second) {
+            log().record(label + ": " + pathToUtf8(pathFromUtf8(file).filename())
+                         + " has no undo copy of its own yet: it is in the one being taken, which is complete "
+                           "before the file is written");
+        }
         protectForThisChange(file);
         return false;
     }

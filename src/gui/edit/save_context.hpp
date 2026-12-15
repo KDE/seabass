@@ -278,8 +278,6 @@ public:
     // copies anything, so what the save does meanwhile is certain to come
     // first. Zero, the default, waits not at all.
     static void setUndoCopyDelayForTesting(std::chrono::milliseconds delay);
-    // True while an undo copy runs that nobody has joined yet.
-    bool undoCopyRunning() const { return m_undoCopy.valid(); }
     // How many files backupAllNow(targets) would copy: the targets and
     // their WAL sidecars, each file once, less what this save already
     // backed up. The same rule backupAllNow() applies, so the progress
@@ -693,6 +691,8 @@ private:
     std::future<std::vector<UndoCopyDone>> m_undoCopy;
     // normalizedPathKey of every file that copy holds, until the join.
     std::set<std::string> m_undoCopyPending;
+    // The ones of those a change asked a backup of meanwhile, each logged once.
+    std::set<std::string> m_undoCopyAwaited;
     size_t m_undoCopyFiles = 0;
     // Set by a join that found the copy failed: what every later join throws.
     std::optional<std::string> m_undoCopyFailed;
