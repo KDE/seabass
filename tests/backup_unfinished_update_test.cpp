@@ -338,6 +338,30 @@ void pulledOrDjSoftware(bool pulled)
     expect(most == 3, std::string(pulled ? "pulled" : "DJ software") + " late: all new music and its analysis is in it");
 }
 
+// Windows does not rename a folder while a file in it is open, and a
+// report comes while the backup still holds one. There the stick goes at
+// the backup's next look at it, before it opens the next file: the probe,
+// or the check that it is still there.
+struct StickPull {
+    fs::path stick;
+    fs::path away;
+    bool waits = false;
+    bool done = false;
+    void now()
+    {
+        std::error_code ec;
+        fs::rename(stick, away, ec);
+        done = !ec;
+        waits = !done;
+    }
+    void ifWaiting()
+    {
+        if (waits) {
+            now();
+        }
+    }
+};
+
 // A stick that lasts for two new files per run.
 void keepsDroppingOut()
 {
@@ -354,18 +378,33 @@ void keepsDroppingOut()
         writeFile(folder / "ANLZ0000.EXT", "e" + number);
     }
     const Files now = filesIn(f.stick);
-    f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
+    StickPull pull{f.stick, f.root / "pulled"};
+    f.options.stickStillThere = [&f, &pull] {
+        pull.ifWaiting();
+        return fs::exists(f.stick / "Contents");
+    };
+    f.options.probeInterval = std::chrono::milliseconds(0);
+    f.options.conflictingProcessProbe = [&pull] {
+        pull.ifWaiting();
+        return false;
+    };
     std::size_t before = old.size();
     for (int run = 1; run <= 7; ++run) {
-        f.options.onProgress = [&f](const BackupProgress &progress) {
-            if (progress.phase == BackupProgress::Phase::Reading && progress.filesDone == 2 && fs::exists(f.stick)) {
-                fs::rename(f.stick, f.root / "pulled");
+        pull.done = false;
+        f.options.onProgress = [&f, &pull](const BackupProgress &progress) {
+            if (progress.phase == BackupProgress::Phase::Reading && progress.filesDone == 2 && fs::exists(f.stick)
+                && !pull.waits) {
+                pull.now();
             }
         };
         BackupStick::execute(f.options);
-        fs::rename(f.root / "pulled", f.stick);
+        const std::string what = "keeps dropping out, run " + std::to_string(run) + ": ";
+        expect(pull.done, what + "the stick was pulled");
+        if (pull.done) {
+            fs::rename(f.root / "pulled", f.stick);
+        }
         const std::size_t held = f.restored().size();
-        expect(held == before + 2, "keeps dropping out, run " + std::to_string(run) + ": two files further");
+        expect(held == before + 2, what + "two files further");
         before = held;
         expect(RestoreStickBackup::describe(f.archive).wholeLibraryFrom.has_value(), "and the old library is still whole");
     }
@@ -642,7 +681,16 @@ void cloneSaysWhy()
         f.backUp();
         f.change();
         CancellationToken cancel;
-        f.options.stickStillThere = [&f] { return fs::exists(f.stick / "Contents"); };
+        StickPull pull{f.stick, f.root / "pulled"};
+        f.options.stickStillThere = [&f, &pull] {
+            pull.ifWaiting();
+            return fs::exists(f.stick / "Contents");
+        };
+        f.options.probeInterval = std::chrono::milliseconds(0);
+        f.options.conflictingProcessProbe = [&pull] {
+            pull.ifWaiting();
+            return false;
+        };
         CloneStickOptions clone;
         clone.cancel = cancel;
         clone.onProgress = [&](const CloneProgress &clone) {
@@ -653,8 +701,8 @@ void cloneSaysWhy()
             }
             if (!pulled) {
                 cancel.cancel();
-            } else if (progress.filesDone == 2) {
-                fs::rename(f.stick, f.root / "pulled");
+            } else if (progress.filesDone == 2 && !pull.waits) {
+                pull.now();
             }
         };
         clone.backup = f.options;
