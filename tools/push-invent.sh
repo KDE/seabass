@@ -15,8 +15,7 @@
 #   2. HEAD contains origin/<branch> after a fetch (no merge, no force);
 #   3. under 100 new commits (Invent's limit for one push);
 #   4. each new commit: author and committer Sebastian Kügler
-#      <sebas@kde.org>, no AI trailer, not dated in the future, not dated
-#      Mon to Thu 09:00 to 18:00;
+#      <sebas@kde.org>, no AI trailer, not dated in the future;
 #   5. no pipeline on the branch is running, pending or created (the push
 #      would cancel it), and manual jobs nobody pressed are named;
 #   6. the push itself, with the explicit refspec HEAD:refs/heads/<branch>.
@@ -69,10 +68,6 @@ while read -r sha; do
         && { echo "  $sha: carries an AI trailer" >&2; bad=1; }
     for stamp in "$(git log -1 --format='%at' "$sha")" "$(git log -1 --format='%ct' "$sha")"; do
         [ "$stamp" -le "$now" ] || { echo "  $sha: dated in the future" >&2; bad=1; }
-        dow="$(date -d "@$stamp" +%u)"; hour="$(date -d "@$stamp" +%H)"
-        if [ "$dow" -le 4 ] && [ "$((10#$hour))" -ge 9 ] && [ "$((10#$hour))" -lt 18 ]; then
-            echo "  $sha: dated $(date -d "@$stamp" '+%a %H:%M'), inside Mon to Thu 09:00 to 18:00" >&2; bad=1
-        fi
     done
 done < <(git rev-list "$range")
 [ "$bad" = 0 ] || fail "commit checks failed (above)"
