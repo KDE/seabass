@@ -2599,12 +2599,20 @@ public:
     // when empty, none at all for "none", a cover of its own for each
     // track for "distinct" (distinctArtwork(i)); another one is a stick
     // whose covers changed. extraPlaylist: one more playlist of that
-    // name, holding every track in scan order ("A|B": one each).
+    // name, holding every track in scan order ("A|B": one each; "A@2-4"
+    // holds tracks 2 to 4 only, "A@4-2" those in the opposite order).
     // The own titles of playlists the held scan lists, {path: title}: what
     // the stick's tree would say, for a stick that is not there (#328).
     Q_INVOKABLE void setPlaylistOwnNames(const QVariantMap &names)
     {
         seabass::gui::ScanController::setPlaylistOwnNamesForTesting(names);
+    }
+
+    // The tree nodes the held scan lists, [{path, ownName, depth, folder}]
+    // in the players' order: folders for a stick that is not there.
+    Q_INVOKABLE void setPlaylistNodes(const QVariantList &nodes)
+    {
+        seabass::gui::ScanController::setPlaylistNodesForTesting(nodes);
     }
 
     Q_INVOKABLE void holdCues(int trackCount, bool reversedPlaylist = false, bool withFiles = false,
@@ -2653,8 +2661,20 @@ public:
                         track.playlists.push_back({"Held Reversed", trackCount - 1 - i});
                     }
                     // "A|B": one more playlist each.
-                    for (const QString &name : QString::fromStdString(extra).split(QLatin1Char('|'), Qt::SkipEmptyParts)) {
-                        track.playlists.push_back({name.toStdString(), i});
+                    // "Name@a-b": only the tracks a to b (the other way
+                    // round when a is the larger), in that order.
+                    for (const QString &spec : QString::fromStdString(extra).split(QLatin1Char('|'), Qt::SkipEmptyParts)) {
+                        const qsizetype at = spec.indexOf(QLatin1Char('@'));
+                        if (at < 0) {
+                            track.playlists.push_back({spec.toStdString(), i});
+                            continue;
+                        }
+                        const QStringList range = spec.mid(at + 1).split(QLatin1Char('-'));
+                        const int from = range.value(0).toInt();
+                        const int to = range.value(1).toInt();
+                        if (i >= std::min(from, to) && i <= std::max(from, to)) {
+                            track.playlists.push_back({spec.left(at).toStdString(), std::abs(i - from)});
+                        }
                     }
                     // Engine names art that is not on the stick; the
                     // rekordbox copy of the same song has a real one.
@@ -2866,6 +2886,7 @@ public:
         m_gate.reset();
         seabass::gui::ScanController::setCatalogCacheForTesting(nullptr);
         seabass::gui::ScanController::setPlaylistOwnNamesForTesting({});
+        seabass::gui::ScanController::setPlaylistNodesForTesting({});
         if (!m_refusedPdb.empty()) {
             std::error_code ec;
             std::filesystem::permissions(seabass::pathFromUtf8(m_refusedPdb),

@@ -241,6 +241,10 @@ QVariant TrackListModel::data(const QModelIndex &index, int role) const
         const auto it = m_recordingRows.find(track.sourceId);
         return it == m_recordingRows.end() ? QString() : QString::fromStdString(it->second.inLibraryAs);
     }
+    case FolderPlaylistRole: {
+        const auto it = m_folderPlaylists.find(track.sourceId);
+        return it == m_folderPlaylists.end() ? QString() : it->second;
+    }
     default:
         return {};
     }
@@ -279,6 +283,7 @@ QHash<int, QByteArray> TrackListModel::roleNames() const
         {RecordingUnfinishedRole, "recordingUnfinished"},
         {RecordingHoldsNoAudioRole, "recordingHoldsNoAudio"},
         {RecordingInLibraryAsRole, "recordingInLibraryAs"},
+        {FolderPlaylistRole, "folderPlaylist"},
     };
 }
 
@@ -409,6 +414,7 @@ namespace
 
 LibraryCatalogCache *s_catalogCacheForTesting = nullptr;
 QVariantMap s_playlistOwnNamesForTesting;
+QVariantList s_playlistNodesForTesting;
 
 // Engine rows' fallback art: the same song's rekordbox art, matched on
 // title and artist. Borrowed for every Engine row the rekordbox side has
@@ -600,6 +606,11 @@ void ScanController::setCatalogCacheForTesting(LibraryCatalogCache *cache)
 void ScanController::setPlaylistOwnNamesForTesting(const QVariantMap &names)
 {
     s_playlistOwnNamesForTesting = names;
+}
+
+void ScanController::setPlaylistNodesForTesting(const QVariantList &nodes)
+{
+    s_playlistNodesForTesting = nodes;
 }
 
 ScanController::ScanController(QObject *parent) : QObject(parent), m_mixFit(new MixFitController(this))
@@ -810,6 +821,14 @@ void ScanController::publishTracks(ScanTaskResult &result)
             m_scannedPlaylistTrackCounts[QString::fromStdString(path)] = countByPlaylist[path];
         }
     };
+    for (qsizetype i = 0; i < s_playlistNodesForTesting.size(); ++i) {
+        const QVariantMap node = s_playlistNodesForTesting.at(i).toMap();
+        result.playlistNodes.insert(result.playlistNodes.begin() + i,
+                                    {node.value(QStringLiteral("path")).toString().toStdString(),
+                                     node.value(QStringLiteral("ownName")).toString().toStdString(),
+                                     node.value(QStringLiteral("depth")).toInt(),
+                                     node.value(QStringLiteral("folder")).toBool()});
+    }
     for (const auto &node : result.playlistNodes) {
         const bool playlist = !node.folder || countByPlaylist[node.path] > 0;
         place(node.path, node.ownName, node.depth, node.folder, playlist);
@@ -856,6 +875,8 @@ void ScanController::publishTracks(ScanTaskResult &result)
     // it threw that pick away, so the list showed every track under a
     // sidebar that said otherwise.
     m_currentPlaylistFilter.clear();
+    m_folderMode = false;
+    m_folderPlaylists.clear();
     setShowRecordings(false);
     setPlaylistsRead(result.playlistReadError);
     emit playlistNamesChanged();
@@ -1044,10 +1065,15 @@ void ScanController::setPlaylistAliases(const QVariantMap &aliases)
     // take-back, under the name it has now.
     const QString filterAfter = m_currentPlaylistFilter.isEmpty()
         ? QString() : aliasedPlaylistName(aliases, scannedPlaylistName(m_currentPlaylistFilter));
+    QStringList foldersAfter;
+    for (const QString &playlist : m_folderPlaylists) {
+        foldersAfter << aliasedPlaylistName(aliases, scannedPlaylistName(playlist));
+    }
     m_previousPlaylistAliases = m_playlistAliases;
     m_playlistAliases = aliases;
     m_model.setPlaylistAliases(aliases);
     m_currentPlaylistFilter = filterAfter;
+    m_folderPlaylists = foldersAfter;
     rebuildPlaylistNames();
     emit playlistNamesChanged();
     applyFilters();
@@ -1070,6 +1096,8 @@ void ScanController::setShowRecordings(bool show)
 
 void ScanController::showRecordings()
 {
+    m_folderMode = false;
+    m_folderPlaylists.clear();
     m_currentPlaylistFilter = m_recordingsPlaylist;
     setShowRecordings(true);
     applyFilters();
@@ -1237,7 +1265,18 @@ void ScanController::onRecordingsListed()
 void ScanController::filterByPlaylist(const QString &playlistName)
 {
     setShowRecordings(false);
+    m_folderMode = false;
+    m_folderPlaylists.clear();
     m_currentPlaylistFilter = playlistName;
+    applyFilters();
+}
+
+void ScanController::showFolderTracks(const QStringList &playlists)
+{
+    setShowRecordings(false);
+    m_folderMode = true;
+    m_folderPlaylists = playlists;
+    m_currentPlaylistFilter.clear();
     applyFilters();
 }
 
@@ -1660,7 +1699,27 @@ void ScanController::applyFilters(bool inPlace)
         emit importRowsChanged();
     }
 
-    if (m_currentPlaylistFilter.isEmpty() && !m_showRecordings) {
+    const bool folderShown = m_folderMode && !m_showRecordings;
+    std::unordered_map<std::string, QString> folderNames;
+    if (folderShown) {
+        // A folder's tracks, read only: nothing staged shows in it, and
+        // nothing is listed until a folder is asked for its tracks.
+        result.clear();
+        const FolderCollection folder = collectFolder(m_folderPlaylists);
+        QStringList titles;
+        for (const QString &playlist : m_folderPlaylists) {
+            titles << playlistOwnName(playlist);
+        }
+        result.reserve(folder.rows.size());
+        for (const FolderRow &row : folder.rows) {
+            result.push_back(*row.track);
+            QString text = titles.value(row.playlists.front());
+            if (row.playlists.size() > 1) {
+                text += QStringLiteral(" +") + QString::number(row.playlists.size() - 1);
+            }
+            folderNames[row.track->sourceId] = text;
+        }
+    } else if (m_currentPlaylistFilter.isEmpty() && !m_showRecordings) {
         // "All tracks": the new tracks at the end, as the library will
         // list them, and those the save wrote until the stick is read.
         for (const Listed &listed : importListed) {
@@ -1829,6 +1888,7 @@ void ScanController::applyFilters(bool inPlace)
     const int recordingsShown = static_cast<int>(std::count_if(
         result.begin(), result.end(), [&recordingRows](const domain::Track &t) { return recordingRows.count(t.sourceId) > 0; }));
     m_model.setRecordingRows(std::move(recordingRows));
+    m_model.setFolderPlaylists(std::move(folderNames));
     // The count before the rows: a binding the model's signals wake (the
     // drop gap's rowCount, the list's count less the recordings) reads it
     // with the rows it counts. Told after, when both are in place.
@@ -2125,11 +2185,127 @@ QVariantList ScanController::playlistTracks(const QString &playlist) const
     return result;
 }
 
-QVariantMap ScanController::playlistSummary(const QString &playlist) const
+QVariantList ScanController::folderTracks(const QStringList &playlists) const
+{
+    QVariantList result;
+    const FolderCollection folder = collectFolder(playlists);
+    QStringList titles;
+    for (const QString &playlist : playlists) {
+        titles << playlistOwnName(playlist);
+    }
+    for (const FolderRow &row : folder.rows) {
+        const domain::Track &track = *row.track;
+        QVariantMap m;
+        m["sourceId"] = QString::fromStdString(track.sourceId);
+        m["filePath"] = QString::fromStdString(track.filePath);
+        m["title"] = QString::fromStdString(track.title);
+        m["artist"] = QString::fromStdString(track.artist);
+        m["durationSeconds"] = track.durationSeconds;
+        m["bpm"] = track.bpm;
+        m["key"] = QString::fromStdString(track.key);
+        m["artworkPath"] = m_model.artworkFor(track);
+        m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(track);
+        m["streamingSource"] = QString::fromStdString(track.streamingSource);
+        QStringList memberOf;
+        for (const auto &membership : track.playlists) {
+            memberOf << aliasedPlaylistName(m_playlistAliases, QString::fromStdString(membership.name));
+        }
+        m["playlistNames"] = memberOf;
+        m["pendingAddition"] = false;
+        m["pendingMove"] = false;
+        QString text = titles.value(row.playlists.front());
+        if (row.playlists.size() > 1) {
+            text += QStringLiteral(" +") + QString::number(row.playlists.size() - 1);
+        }
+        m["folderPlaylist"] = text;
+        result.append(m);
+    }
+    return result;
+}
+
+ScanController::FolderCollection ScanController::collectFolder(const QStringList &playlists) const
+{
+    FolderCollection folder;
+    folder.perPlaylist.resize(static_cast<std::size_t>(playlists.size()));
+    // By scanned path: a staged rename lists a playlist under the new one.
+    std::unordered_map<std::string, std::vector<int>> wanted;
+    for (int k = 0; k < playlists.size(); ++k) {
+        wanted[scannedPlaylistName(playlists.at(k)).toStdString()].push_back(k);
+    }
+    // One pass over the library: each wanted playlist's members.
+    std::vector<std::vector<std::pair<int, const domain::Track *>>> members(static_cast<std::size_t>(playlists.size()));
+    for (const auto &track : m_allTracks) {
+        for (const auto &membership : track.playlists) {
+            const auto it = wanted.find(membership.name);
+            if (it == wanted.end()) {
+                continue;
+            }
+            for (const int k : it->second) {
+                members[static_cast<std::size_t>(k)].emplace_back(membership.position, &track);
+            }
+        }
+    }
+    // The players' order of the playlists, each in its own order, a track
+    // at its first place.
+    std::unordered_map<std::string, std::size_t> rowOf;
+    for (int k = 0; k < playlists.size(); ++k) {
+        auto &list = members[static_cast<std::size_t>(k)];
+        std::stable_sort(list.begin(), list.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+        std::unordered_set<std::string> here;
+        for (const auto &[position, track] : list) {
+            if (!here.insert(track->sourceId).second) {
+                continue;
+            }
+            folder.perPlaylist[static_cast<std::size_t>(k)].push_back(track);
+            const auto [at, added] = rowOf.emplace(track->sourceId, folder.rows.size());
+            if (added) {
+                folder.rows.push_back({track, {}});
+            }
+            folder.rows[at->second].playlists.push_back(k);
+        }
+    }
+    return folder;
+}
+
+QVariantMap ScanController::folderSummary(const QStringList &playlists) const
+{
+    const FolderCollection folder = collectFolder(playlists);
+    std::vector<std::pair<int, const domain::Track *>> entries;
+    entries.reserve(folder.rows.size());
+    for (const FolderRow &row : folder.rows) {
+        entries.emplace_back(0, row.track);
+    }
+    QVariantMap summary = summarize(entries);
+    QVariantList covers;
+    for (int k = 0; k < playlists.size(); ++k) {
+        covers << QVariantMap{{"name", playlistOwnName(playlists.at(k))},
+                              {"artwork", coversOf(folder.perPlaylist[static_cast<std::size_t>(k)])}};
+    }
+    summary["playlistCount"] = static_cast<int>(playlists.size());
+    summary["playlistCovers"] = covers;
+    return summary;
+}
+
+QVariantList ScanController::coversOf(const std::vector<const domain::Track *> &tracks) const
 {
     // Covers a summary shows: the popup's mosaic has room for four.
     constexpr int kSummaryCovers = 4;
+    QVariantList artwork;
+    std::set<QString> coversSeen;
+    for (const domain::Track *track : tracks) {
+        if (artwork.size() >= kSummaryCovers) {
+            break;
+        }
+        const QString source = m_model.artworkFor(*track);
+        if (!source.isEmpty() && coversSeen.insert(source).second) {
+            artwork << QVariantMap{{"source", source}, {"fallbackSource", m_model.fallbackArtworkFor(*track)}};
+        }
+    }
+    return artwork;
+}
 
+QVariantMap ScanController::playlistSummary(const QString &playlist) const
+{
     // By its scanned path: a staged rename lists it under the new one.
     const std::string name = scannedPlaylistName(playlist).toStdString();
     // In the playlist's own order, so the covers are the ones its first
@@ -2147,6 +2323,13 @@ QVariantMap ScanController::playlistSummary(const QString &playlist) const
         }
     }
     std::stable_sort(entries.begin(), entries.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    return summarize(entries);
+}
+
+QVariantMap ScanController::summarize(const std::vector<std::pair<int, const domain::Track *>> &entries) const
+{
+    // Covers a summary shows: the popup's mosaic has room for four.
+    constexpr int kSummaryCovers = 4;
 
     // Keyed by wheel position, minor (A) before major (B), so the pie's
     // slices go round the wheel and neighbouring keys sit side by side.

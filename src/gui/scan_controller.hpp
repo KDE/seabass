@@ -82,6 +82,10 @@ public:
         // holds the recording's audio (ScanController::recordingsPlaylist);
         // "" for a recording no library has, and for every library track.
         RecordingInLibraryAsRole,
+        // In a folder's list (ScanController::showFolderTracks): the name
+        // of the first playlist under the folder that holds the track,
+        // "Name +N" when N more do; "" everywhere else.
+        FolderPlaylistRole,
     };
 
     explicit TrackListModel(QObject *parent = nullptr);
@@ -135,6 +139,7 @@ public:
         std::string inLibraryAs;
     };
     void setRecordingRows(std::unordered_map<std::string, RecordingInfo> rows) { m_recordingRows = std::move(rows); }
+    void setFolderPlaylists(std::unordered_map<std::string, QString> names) { m_folderPlaylists = std::move(names); }
     // Staged renames, {scanned path: new path}: playlistNames serves the
     // new names.
     void setPlaylistAliases(QVariantMap aliases) { m_playlistAliases = std::move(aliases); }
@@ -171,6 +176,7 @@ private:
     std::set<std::string> m_importNewTracks;
     std::set<std::string> m_importAwaitingRead;
     std::unordered_map<std::string, RecordingInfo> m_recordingRows;
+    std::unordered_map<std::string, QString> m_folderPlaylists;
     QVariantMap m_playlistAliases;
 };
 
@@ -364,6 +370,10 @@ public:
     // Test seam: {scanned path: own title} added to what the scan read,
     // for a stick that is not there. Cleared by an empty map.
     static void setPlaylistOwnNamesForTesting(const QVariantMap &names);
+    // Test seam: the tree nodes {path, ownName, depth, folder} the held
+    // scan lists, for a stick that is not there; they come first, in this
+    // order. Cleared by an empty list.
+    static void setPlaylistNodesForTesting(const QVariantList &nodes);
 
     TrackListModel *tracksModel() { return &m_model; }
     MixFitController *mixFit() const { return m_mixFit; }
@@ -431,6 +441,23 @@ public:
 
     // playlistName empty shows every scanned track again.
     Q_INVOKABLE void filterByPlaylist(const QString &playlistName);
+    // A folder's list: every track of `playlists` (as playlistNames spells
+    // them, in the players' tree order), each once, at its first place, a
+    // playlist's tracks in its own order. Read only: no staged edit shows
+    // in it. The folderPlaylist role names the first playlist of a row,
+    // "Name +N" when N more hold it. An empty list shows no rows at all,
+    // which is how a folder is selected before its tracks are asked for.
+    // filterByPlaylist() and showRecordings() leave it.
+    Q_INVOKABLE void showFolderTracks(const QStringList &playlists);
+    // What playlistSummary() says of all the tracks of `playlists` (each
+    // once), and `playlistCount`, the number of playlists, and
+    // `playlistCovers`, [{name, artwork}] one per playlist in order: the
+    // playlist's own title and its covers as playlistSummary() has them.
+    Q_INVOKABLE QVariantMap folderSummary(const QStringList &playlists) const;
+    // The tracks folderSummary() sums up, as playlistTracks() lists a
+    // playlist's (the folder's pop-up reads them), each with `folderPlaylist`
+    // as the list's Playlist column has it. Nothing staged shows in them.
+    Q_INVOKABLE QVariantList folderTracks(const QStringList &playlists) const;
     // The list shows the tracks of recordingsPlaylist, as
     // filterByPlaylist() shows a playlist (what is staged into it
     // included), and the stick's recordings after them, a row each, newest
@@ -739,6 +766,26 @@ private:
     static QString scannedPlaylistName(const QVariantMap &aliases, const QString &shown);
     QString scannedPlaylistName(const QString &shown) const { return scannedPlaylistName(m_playlistAliases, shown); }
     QString m_currentPlaylistFilter;
+    // showFolderTracks(): the list is a folder's, of these playlists.
+    bool m_folderMode = false;
+    QStringList m_folderPlaylists;
+    // The tracks of playlists, each once, as a folder lists them.
+    struct FolderRow
+    {
+        const domain::Track *track = nullptr;
+        // Indexes into the playlists asked for, each once, ascending.
+        std::vector<int> playlists;
+    };
+    struct FolderCollection
+    {
+        std::vector<FolderRow> rows;
+        // Each playlist's own tracks in its own order (a track once).
+        std::vector<std::vector<const domain::Track *>> perPlaylist;
+    };
+    FolderCollection collectFolder(const QStringList &playlists) const;
+    // The summary of rows (position, track): playlistSummary() and folderSummary().
+    QVariantMap summarize(const std::vector<std::pair<int, const domain::Track *>> &entries) const;
+    QVariantList coversOf(const std::vector<const domain::Track *> &tracks) const;
     QVariantMap m_pendingAdditions;
     QVariantMap m_pendingMoves;
     // The track import's rows (setStagedImport()), read once per change:
