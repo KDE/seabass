@@ -64,6 +64,11 @@ TestCase {
             property bool queuePaused: false
             function dropQueued(id) { calls.push(["dropQueued", id]); return true; }
             function resumeQueue() { calls.push(["resumeQueue"]); }
+            // Held while a result is open; counted apart from calls, so
+            // the tests that compare calls need not know of it.
+            property bool queueWaitsForResult: false
+            property int resultsClosed: 0
+            function resultClosed() { resultsClosed++; }
             function releaseLanded() {
                 calls.push(["releaseLanded"]);
                 if ((stagedImport.landed ?? []).length > 0) {
@@ -470,12 +475,22 @@ TestCase {
         const drop = findChild(strip, "passiveProgressWaitingDrop_5");
         verify(drop !== null, "each waiting row has its button");
         tryCompare(drop, "visible", true);
-        // In the panel's scrolled list, perhaps below its fold.
-        drop.clicked();
+        // In the panel's scrolled list, perhaps below its fold: pressed
+        // from the keyboard, as it may be.
+        drop.forceActiveFocus();
+        tryCompare(drop, "activeFocus", true);
+        keyClick(Qt.Key_Return);
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["dropQueued", 5]]));
         fake.copying = false;
         fake.queue = [{id: 4, name: "Crate", playlist: "Peak"}];
         tryCompare(findChild(strip, "passiveProgressSummary"), "text", "The next import starts after Save: 1 waiting");
+        // Held by a result still open, it says so, and its bar has no
+        // count to show.
+        fake.queueWaitsForResult = true;
+        tryCompare(findChild(strip, "passiveProgressSummary"), "text",
+                   "The next import starts when the last one's result is closed: 1 waiting");
+        compare(strip.total, 0, "nothing counted: the bar shows it waits");
+        fake.queueWaitsForResult = false;
         compare(strip.visible, true, "the queue keeps the panel up");
         compare(findChild(strip, "passiveProgressCancel").visible, false, "nothing runs to cancel");
         fake.queue = [];
@@ -573,7 +588,13 @@ TestCase {
         const menu = findChild(page, "playlistMenu");
         const note = findChild(menu, "copyingNote");
         verify(note !== null, "the menu says why");
-        compare(note.contentItem.text, refusal);
+        // The imports of the same menu take files meanwhile: the note says
+        // so after the refusal, not only "try again".
+        compare(note.contentItem.text, refusal + " Import tracks and Import a folder still take files: they wait in "
+            + "the import panel and start after the copy.");
+        const trackNote = findChild(findChild(page, "allTracksMenu"), "copyingNote");
+        verify(trackNote !== null, "All tracks' menu says why too");
+        compare(trackNote.contentItem.text, refusal, "a menu without imports says only why");
         fake.copying = false;
         fake.copyRefusal = "";
         for (const name of names) {
@@ -703,6 +724,7 @@ TestCase {
         findChild(page, "importTakeBackButton").clicked();
         tryCompare(dialog, "visible", false);
         compare(JSON.stringify(fake.calls), JSON.stringify([["drop"]]));
+        compare(fake.resultsClosed, 1, "a closed result lets the queue go on");
 
         fake.resultReady();
         tryCompare(dialog, "opened", true);

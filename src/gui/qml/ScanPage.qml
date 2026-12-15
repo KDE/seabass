@@ -394,12 +394,16 @@ Page {
     // each edit menu says why (a disabled item takes no hover, so a
     // tooltip on it would never show).
     component CopyingNote: MenuItem {
+        id: copyingNote
         objectName: "copyingNote"
+        // What the menu still takes while the copy writes: said after why
+        // the rest waits.
+        property string stillTakes: ""
         visible: root.copyingToStick
         enabled: false
         height: visible ? implicitHeight : 0
         contentItem: Label {
-            text: root.copyRefusal
+            text: copyingNote.stillTakes.length > 0 ? root.copyRefusal + " " + copyingNote.stillTakes : root.copyRefusal
             wrapMode: Text.WordWrap
             color: Theme.textMuted
         }
@@ -615,6 +619,10 @@ Page {
         id: importResultDialog
         objectName: "importResultDialog"
         property var outcome: ({})
+        // Closed however it was (OK, a button, Escape): the import queue
+        // goes on. Held until then, so its next result takes no choice of
+        // this one's away.
+        onClosed: root.trackImportController.resultClosed()
         readonly property int staged: outcome.staged ?? 0
         readonly property var notImported: outcome.notImported ?? []
         readonly property int possibleDuplicates: outcome.possibleDuplicates ?? 0
@@ -1442,7 +1450,12 @@ Page {
         // Each of the items up to the separator is enabled only while it
         // is shown: the keys of a menu pass over a disabled item, not over
         // one that is merely hidden, and Return would trigger it.
-        CopyingNote {}
+        CopyingNote {
+            // Not the items' visible: a closed menu's items are never visible.
+            stillTakes: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
+                ? qsTr("Import tracks and Import a folder still take files: they wait in the import panel and start after the copy.")
+                : ""
+        }
         MenuItem {
             id: openPopupItem
             objectName: "openPlaylistPopupItem"
@@ -4199,12 +4212,14 @@ Page {
                 // own counts are in the panel. Until the work is counted
                 // (the stick read, the folders walked) how far it is cannot
                 // be told: the busy look. A copy's bar is the save's own.
+                // Only the queue waiting: for how long cannot be told,
+                // so the busy look rather than a bar that stands at 0.
                 done: copyDone ? 1
                     : queueOnly ? 0
                     : copying ? (writeSession !== null ? writeSession.writeCurrent : 0)
                     : root.trackImportController.progressFraction ?? 0
                 total: copyDone ? 1
-                    : queueOnly ? 1
+                    : queueOnly ? 0
                     : copying ? (writeSession !== null ? writeSession.writeTotal : 0)
                     : root.trackImportController.progressPlanned === true ? 1 : 0
                 // The keyboard back where it was when the run ends on it.
@@ -4239,7 +4254,9 @@ Page {
                 summary: copying ? root.trackImportController.copyText ?? ""
                     : copyDone ? root.copyDoneText
                     : queueOnly ? (queuePaused ? qsTr("The queue stopped: %1 waiting").arg(queue.length)
-                                               : qsTr("The next import starts after Save: %1 waiting").arg(queue.length))
+                                   : root.trackImportController.queueWaitsForResult === true
+                                   ? qsTr("The next import starts when the last one's result is closed: %1 waiting").arg(queue.length)
+                                   : qsTr("The next import starts after Save: %1 waiting").arg(queue.length))
                     : reanalysis
                     ? (reanalysingTrack.length > 0 ? qsTr("Analysing \"%1\" again").arg(reanalysingTrack)
                     : reanalysing.length > 0

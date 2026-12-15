@@ -1507,6 +1507,30 @@ int main(int argc, char **argv)
                      "refused while a background save writes) OK\n";
     }
 
+    // Case 27: the imports waiting in the import queues of every page are
+    // counted together, for the window's quit guard; an owner's 0 forgets
+    // it, and only a change of the total is signalled.
+    {
+        EditSessionRegistry registry(lockStoreIn(locks));
+        QSignalSpy changed(&registry, &EditSessionRegistry::queuedImportsChanged);
+        QObject first;
+        QObject second;
+        assert(registry.queuedImports() == 0);
+        registry.setQueuedImports(&first, 2);
+        registry.setQueuedImports(&second, 1);
+        if (registry.queuedImports() != 3) {
+            std::cerr << "case 27: queuedImports " << registry.queuedImports() << ", expected 3\n";
+            return 1;
+        }
+        registry.setQueuedImports(&first, 2);
+        assert(changed.count() == 2 && "the same count again is no change");
+        registry.setQueuedImports(&first, 0);
+        assert(registry.queuedImports() == 1);
+        registry.setQueuedImports(&second, 0);
+        assert(registry.queuedImports() == 0 && changed.count() == 4);
+        std::cout << "case 27 (queued imports counted over every queue) OK\n";
+    }
+
     std::cout << "edit_session_registry_test: all cases passed\n";
     return 0;
 }

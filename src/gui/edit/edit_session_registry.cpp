@@ -194,6 +194,28 @@ QString EditSessionRegistry::passiveWriteCloseText() const
     return {};
 }
 
+int EditSessionRegistry::queuedImports() const
+{
+    int count = 0;
+    for (const auto &[owner, queued] : m_queuedImports) {
+        count += queued;
+    }
+    return count;
+}
+
+void EditSessionRegistry::setQueuedImports(const QObject *owner, int count)
+{
+    const int before = queuedImports();
+    if (count > 0) {
+        m_queuedImports[owner] = count;
+    } else {
+        m_queuedImports.erase(owner);
+    }
+    if (queuedImports() != before) {
+        emit queuedImportsChanged();
+    }
+}
+
 QObject *EditSessionRegistry::mediaController() const
 {
     return m_mediaController;

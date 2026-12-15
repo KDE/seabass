@@ -57,6 +57,9 @@ class EditSessionRegistry : public QObject
     // "" when nothing holds.
     Q_PROPERTY(QString holdingActivity READ holdingActivity NOTIFY stateChanged)
     Q_PROPERTY(bool anyDirty READ anyDirty NOTIFY stateChanged)
+    // Imports waiting their turn in an import queue (TrackImportController),
+    // all pages together: closing the window drops them, so it asks first.
+    Q_PROPERTY(int queuedImports READ queuedImports NOTIFY queuedImportsChanged)
     Q_PROPERTY(QStringList lockedByOther READ lockedByOther NOTIFY locksChanged)
     Q_PROPERTY(QObject *mediaController READ mediaController WRITE setMediaController NOTIFY mediaControllerChanged)
     Q_PROPERTY(seabass::gui::LibraryEditSession *stickRemovedSession READ stickRemovedSession NOTIFY
@@ -89,6 +92,9 @@ public:
     // tracks in the background (LibraryEditSession::saveInBackground), or
     // empty when no such copy runs.
     Q_INVOKABLE QString passiveWriteCloseText() const;
+    int queuedImports() const;
+    // `owner`'s queue holds `count` imports now; 0 forgets it.
+    void setQueuedImports(const QObject *owner, int count);
     LibraryEditSession *stickRemovedSession() const { return m_stickRemovedSession; }
     bool quitAfterSave() const { return m_quitAfterSave; }
     void setQuitAfterSave(bool value);
@@ -285,6 +291,7 @@ signals:
     void mediaControllerChanged();
     void stickRemovedSessionChanged();
     void quitAfterSaveChanged();
+    void queuedImportsChanged();
     // Forwarded from every session, for the window's quit flow.
     void saveFinished(const QString &libraryId, const QVariantMap &summary);
     // enterDirectWrite() refused a browsed backup, or a library another
@@ -325,6 +332,7 @@ private:
     std::string m_instanceId;
     std::string m_hostName;
     std::map<QString, LibraryEditSession *> m_sessions;
+    std::map<const QObject *, int> m_queuedImports;
     std::map<QString, KeptSave> m_keptSaves;
     // libraryId -> its holds: how many writes are nested on it, the kind
     // of those (only Plain ones nest, so one kind says it for all), and

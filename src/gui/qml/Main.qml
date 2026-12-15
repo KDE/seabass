@@ -130,7 +130,20 @@ ApplicationWindow {
         if (EditSessionRegistry.anyDirty) {
             close.accepted = false;
             quitDialog.open();
+            return;
         }
+        // Imports waiting their turn in a queue are dropped by a close:
+        // asked first, as unsaved changes are.
+        if (EditSessionRegistry.queuedImports > 0) {
+            close.accepted = false;
+            queueCloseDialog.open();
+        }
+    }
+    function queuedImportsText() {
+        const count = EditSessionRegistry.queuedImports;
+        return count === 1 ? "One import is waiting its turn. It is not imported if the window closes."
+                           : "%1 imports are waiting their turn. They are not imported if the window closes."
+                                 .arg(count);
     }
 
     // A save that landed whole as its page was left (Save in the unsaved-
@@ -165,6 +178,7 @@ ApplicationWindow {
         objectName: "quitDialog"
         title: "Unsaved changes"
         message: "You have made changes to your library that are not saved to the USB stick yet."
+                 + (EditSessionRegistry.queuedImports > 0 ? " " + window.queuedImportsText() : "")
         saveText: "Save"
         discardText: "Discard Changes"
         onSaveRequested: {
@@ -194,6 +208,19 @@ ApplicationWindow {
         headline: ""
         showReject: false
         acceptText: "Understood"
+    }
+
+    // Closing while imports wait their turn (TrackImportController's
+    // queue): they would go without a word.
+    MessageDialog {
+        id: queueCloseDialog
+        objectName: "queueCloseDialog"
+        severity: SeabassDialog.Warning
+        title: "Imports waiting"
+        headline: window.queuedImportsText()
+        acceptText: "Close anyway"
+        rejectText: "Keep open"
+        onAccepted: window.quitNow()
     }
 
     OperationSummaryDialog {

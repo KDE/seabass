@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QThread>
 #include <QTimer>
@@ -118,6 +119,10 @@ TrackImportController::TrackImportController(QObject *parent)
     connect(&m_reanalysisWatcher, &QFutureWatcher<PreparedReanalysis>::finished, this,
             &TrackImportController::onReanalysed);
     connect(this, &TrackImportController::pendingChanged, this, &TrackImportController::copyChanged);
+    // The window's quit guard counts what waits in every queue.
+    connect(this, &TrackImportController::queueChanged, this, [this]() {
+        EditSessionRegistry::instance()->setQueuedImports(this, static_cast<int>(m_queue.size()));
+    });
 }
 
 TrackImportController::~TrackImportController()
@@ -133,6 +138,7 @@ TrackImportController::~TrackImportController()
     // reaches this object only through the progress sink's QPointer. Its
     // answer goes nowhere. endProcess() sees to it at the end of the
     // process.
+    EditSessionRegistry::instance()->setQueuedImports(this, 0);
     m_cancel.cancel();
     const auto deadline = std::chrono::steady_clock::now()
                           + (AsyncWorkers::instance().shuttingDown() ? std::chrono::milliseconds(0) : LetGoAfter);
@@ -158,7 +164,7 @@ void TrackImportController::setExperimentalEnabled(bool enabled)
         emit experimentalEnabledChanged();
         if (!enabled) {
             // Nothing new is staged: what waits for its turn goes.
-            clearQueue();
+            clearQueue(tr("Importing tracks was switched off in Preferences."));
         }
     }
 }
@@ -185,8 +191,11 @@ bool TrackImportController::dropQueued(int id)
     }
     m_queue.erase(it);
     if (m_queue.empty() && m_queuePaused) {
-        // Nothing left to start again.
+        // Nothing left to start again, and nothing still waiting to say.
         m_queuePaused = false;
+        if (m_errorMessage == m_queueStopText) {
+            setErrorMessage({});
+        }
     }
     emit queueChanged();
     return true;
@@ -203,14 +212,34 @@ void TrackImportController::resumeQueue()
     pumpSoon();
 }
 
-void TrackImportController::clearQueue()
+void TrackImportController::clearQueue(const QString &why)
 {
     if (m_queue.empty() && !m_queuePaused) {
         return;
     }
+    QStringList names;
+    for (const QueuedImport &queued : m_queue) {
+        names << queued.name;
+    }
     m_queue.clear();
     m_queuePaused = false;
+    if (!names.isEmpty()) {
+        // Nothing that waited goes without a word.
+        setErrorSource(QStringLiteral("import"));
+        setErrorMessage(tr("%1 These were waiting their turn and are not imported: %2. Offer them again to "
+                           "import them.")
+                            .arg(why, names.join(QStringLiteral(", "))));
+    }
     emit queueChanged();
+}
+
+void TrackImportController::resultClosed()
+{
+    if (m_resultOpen) {
+        m_resultOpen = false;
+        emit queueChanged();
+        pumpSoon();
+    }
 }
 
 void TrackImportController::stopQueue(const QString &why)
@@ -219,14 +248,16 @@ void TrackImportController::stopQueue(const QString &why)
         return;
     }
     m_queuePaused = true;
+    m_queueStopWhy = why;
     QStringList names;
     for (const QueuedImport &queued : m_queue) {
         names << queued.name;
     }
     setErrorSource(QStringLiteral("import"));
-    setErrorMessage(tr("%1 Still waiting: %2. Start the queue again from the import panel, or take folders out "
-                       "of it.")
-                        .arg(why, names.join(QStringLiteral(", "))));
+    m_queueStopText = tr("%1 Still waiting: %2. Press Start again in the import panel, or take any of them out "
+                         "with Don't import.")
+                          .arg(why, names.join(QStringLiteral(", ")));
+    setErrorMessage(m_queueStopText);
     emit queueChanged();
 }
 
@@ -239,12 +270,12 @@ void TrackImportController::pumpSoon()
 
 void TrackImportController::pumpQueue()
 {
-    if (m_queue.empty() || m_queuePaused || m_busy || !m_session || m_session->writing()
+    if (m_queue.empty() || m_queuePaused || m_resultOpen || m_busy || !m_session || m_session->writing()
         || m_session->pendingCount() > 0) {
         return;
     }
     if (!m_experimentalEnabled) {
-        clearQueue();
+        clearQueue(tr("Importing tracks is switched off in Preferences."));
         return;
     }
     QueuedImport next = std::move(m_queue.front());
@@ -267,7 +298,9 @@ bool TrackImportController::shouldQueue(const ImportRequest &request) const
     auto *registry = EditSessionRegistry::instance();
     const LibraryEditSession *session = registry->sessionFor(
         registry->libraryIdForPath(request.rekordboxPath.isEmpty() ? request.enginePath : request.rekordboxPath));
-    // Another stick's offer is no turn of this one's.
+    // Another stick's offer is no turn of this one's. No session at all
+    // (none attached yet, hard to reach while something runs) queues
+    // nothing either: start() then attaches it or says why it cannot.
     if (!session || session != m_session) {
         return false;
     }
@@ -332,8 +365,8 @@ void TrackImportController::cancel()
 
 void TrackImportController::setErrorMessage(const QString &message)
 {
-    if (!message.isEmpty()) {
-        ++m_errorsSaid;
+    if (m_keepUnsaid && !message.isEmpty()) {
+        return;
     }
     if (m_errorMessage != message || (!message.isEmpty() && m_shownErrorSource != m_errorSource)) {
         m_errorMessage = message;
@@ -528,8 +561,10 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
             refreshStagedImport();
         }
         m_session = session;
-        // The queue was of the stick that went.
-        clearQueue();
+        // The queue was of the stick that went, and so was the result it
+        // waited for.
+        m_resultOpen = false;
+        clearQueue(tr("The import panel moved on to another stick."));
         emit saveWritingChanged();
         emit copyChanged();
         if (m_session) {
@@ -537,6 +572,13 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
             connect(m_session, &LibraryEditSession::stateChanged, this, &TrackImportController::copyChanged);
             connect(m_session, &LibraryEditSession::pendingChanged, this, &TrackImportController::copyChanged);
             connect(m_session, &LibraryEditSession::stickPresenceChanged, this, &TrackImportController::copyChanged);
+            // A pulled stick takes its queue along: nothing of it could
+            // be read or written.
+            connect(m_session, &LibraryEditSession::stickPresenceChanged, this, [this]() {
+                if (m_session && !m_session->stickPresent()) {
+                    clearQueue(tr("%1 was removed.").arg(m_session->stickName()));
+                }
+            });
             connect(m_session, &LibraryEditSession::stateChanged, this, &TrackImportController::saveWritingChanged);
             // Stopped at once rather than after an analysis that would not
             // be used. During the analysis the stick has been read.
@@ -911,24 +953,46 @@ void TrackImportController::onPrepared()
     const std::optional<QueuedImport> head = std::exchange(m_runningFromQueue, std::nullopt);
     const bool saveMetRead = m_saveMetRead;
     const bool cancelled = m_cancel.cancelled() && !saveMetRead;
-    const int errorsBefore = m_errorsSaid;
-    stagePrepared();
-    if (head && saveMetRead && m_errorsSaid != errorsBefore) {
-        // A save began while it read the stick: it goes again, first, once
-        // that save is done, and nothing needs saying.
+    // A save that began while the queue's head read the stick: the head
+    // goes again, first, once that save is done, and nothing needs saying.
+    const bool requeue = head && saveMetRead;
+    const bool staged = stagePrepared(requeue);
+    const bool failed = !staged && !cancelled;
+    const bool wasOpen = m_resultOpen;
+    // An offer that left something to answer or to read (possible
+    // duplicates, files not imported, nothing staged) holds the queue
+    // until its result is closed (resultClosed()): the next offer's result
+    // would take its place, and its choice with it.
+    m_resultOpen = staged
+                   && (m_lastResult.value(QStringLiteral("possibleDuplicates")).toInt() > 0
+                       || !m_lastResult.value(QStringLiteral("notImported")).toList().isEmpty()
+                       || (m_lastResult.value(QStringLiteral("staged")).toInt() == 0
+                           && m_lastResult.value(QStringLiteral("addedToPlaylist")).toInt() == 0));
+    if (requeue && failed) {
         m_queue.push_front(*head);
-        setErrorMessage({});
         emit queueChanged();
+        if (m_queuePaused) {
+            // Stopped meanwhile (a copy that did not finish): said again,
+            // with this offer among those that wait.
+            stopQueue(m_queueStopWhy);
+        }
     } else if (cancelled) {
         stopQueue(tr("The import was cancelled, so the queue stopped."));
-    } else if (m_errorsSaid != errorsBefore) {
+    } else if (failed) {
         stopQueue(tr("The import before them did not go through, so the queue stopped: %1").arg(m_errorMessage));
+    } else if (m_resultOpen != wasOpen) {
+        emit queueChanged();
     }
     pumpSoon();
 }
 
-void TrackImportController::stagePrepared()
+bool TrackImportController::stagePrepared(bool quiet)
 {
+    // Kept unsaid while the offer goes back into the queue (onPrepared()):
+    // telling the person to offer the files again would have them offered
+    // twice.
+    m_keepUnsaid = quiet;
+    const auto unsaidOnlyHere = qScopeGuard([this]() { m_keepUnsaid = false; });
     QString thrown;
     PreparedImport prepared = takeResult(m_watcher, &thrown);
     const bool analysingAgain = std::exchange(m_analysingAgain, false);
@@ -939,12 +1003,12 @@ void TrackImportController::stagePrepared()
     setProgress({}, 0, 0, {});
     const bool saveMetRead = std::exchange(m_saveMetRead, false);
     if (m_cancel.cancelled() && !saveMetRead) {
-        return;
+        return false;
     }
     // Experimental features switched off while it was prepared: nothing
     // new is staged.
     if (!allowedToStage()) {
-        return;
+        return false;
     }
     // A save writing now takes the batch as it was staged: the new
     // analyses come too late for it, and once it has finished there is
@@ -952,7 +1016,7 @@ void TrackImportController::stagePrepared()
     if (analysingAgain && m_session && m_session->writing()) {
         setErrorMessage(tr("The tracks were being analysed again when the stick was saved: the save took the "
                            "tracks as they were, without the new analyses."));
-        return;
+        return false;
     }
     const auto sayBatchChanged = [this, analysingAgain]() {
         if (analysingAgain) {
@@ -971,11 +1035,11 @@ void TrackImportController::stagePrepared()
     if ((saveMetRead || !thrown.isEmpty() || !prepared.refusal.empty()) && m_session) {
         if (m_session->writing()) {
             setErrorMessage(tr("A save is writing to the stick. Try again when it has finished."));
-            return;
+            return false;
         }
         if (m_joining && m_staged != m_joined) {
             sayBatchChanged();
-            return;
+            return false;
         }
     }
     if (saveMetRead) {
@@ -983,19 +1047,19 @@ void TrackImportController::stagePrepared()
                                             "analysed again. Try again.")
                                        : tr("A save ran while the stick was being read, so the files were not "
                                             "added. Offer them again."));
-        return;
+        return false;
     }
     if (!thrown.isEmpty()) {
         setErrorMessage(tr("The import could not be prepared: %1").arg(thrown));
-        return;
+        return false;
     }
     if (!prepared.refusal.empty()) {
         setErrorMessage(QString::fromStdString(prepared.refusal));
-        return;
+        return false;
     }
     // The stick may have started a save, or taken an edit, meanwhile.
     if (!attachSession(m_preparing.rekordboxPath, m_preparing.enginePath)) {
-        return;
+        return false;
     }
     // The batch this one joins has to wait as it did: saved, taken back
     // or cut down meanwhile, what was prepared holds tracks that are on
@@ -1003,13 +1067,13 @@ void TrackImportController::stagePrepared()
     const bool joining = m_joining;
     if (joining && m_staged != m_joined) {
         sayBatchChanged();
-        return;
+        return false;
     }
     // Nothing but that batch may wait.
     if (m_session->pendingCount() != (joining ? static_cast<int>(m_staged.size()) : 0)) {
         setErrorMessage(tr("Edits were staged while the import was being prepared. Save or discard them, "
                                        "then import again."));
-        return;
+        return false;
     }
     if (joining && !prepared.staged.changes.empty()) {
         // The joined batch holds everything the waiting one does: that
@@ -1022,7 +1086,7 @@ void TrackImportController::stagePrepared()
         dropStaged();
         if (m_session->pendingCount() > 0) {
             setErrorMessage(tr("The import that waits could not be taken back to add to it."));
-            return;
+            return false;
         }
     }
     m_request = m_preparing;
@@ -1081,7 +1145,7 @@ void TrackImportController::stagePrepared()
             // The session said why (a lock another instance holds, a
             // browsed backup).
             setErrorMessage(tr("The import could not be staged on this stick."));
-            return;
+            return false;
         }
         m_sourceOf = std::move(sources);
         // Each row's cover as a file of the app's cache folder: the list
@@ -1149,6 +1213,7 @@ void TrackImportController::stagePrepared()
         {QStringLiteral("possibleDuplicates"), static_cast<int>(prepared.possibleDuplicates.size())},
     };
     emit resultReady();
+    return true;
 }
 
 bool TrackImportController::analyseUnanalysedAgain()

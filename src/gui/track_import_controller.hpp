@@ -56,6 +56,18 @@ class LibraryEditSession;
 // (`queuePaused`), and errorMessage names what still waits; resumeQueue()
 // starts it again.
 //
+// An offer that waits in the queue stays as it was offered: a later
+// offer for the same playlist does not join it (each is its own turn,
+// started with nothing staged, so what the person dropped is what they
+// see go in, in order, and taking one out takes no other). The next offer
+// starts only once the last one's result is closed (resultClosed()) if
+// that result still asks something or says something was left out
+// (possible duplicates, files not imported, nothing staged): otherwise
+// the next result would replace it. An offer whose stick read met a
+// save goes back to the front of the queue without a word. A pulled
+// stick, a switched session or Experimental switched off drops the
+// queue, and errorMessage names what was not imported.
+//
 // Analyse again (analyseAgain()): the tracks of a playlist, or of the
 // whole library ("All tracks", an empty playlist), or one track from its
 // row's menu (analyseTrackAgain()), analysed by Seabass
@@ -214,6 +226,10 @@ class TrackImportController : public QObject
     // The queue stopped at a failed or cancelled copy or offer: nothing of
     // it starts until resumeQueue().
     Q_PROPERTY(bool queuePaused READ queuePaused NOTIFY queueChanged)
+    // The last offer's result has something to answer or to read
+    // (possible duplicates, files not imported, nothing staged): the
+    // queue waits until the page has closed it (resultClosed()).
+    Q_PROPERTY(bool queueWaitsForResult READ queueWaitsForResult NOTIFY queueChanged)
     Q_PROPERTY(bool experimentalEnabled READ experimentalEnabled WRITE setExperimentalEnabled NOTIFY
                    experimentalEnabledChanged)
 
@@ -261,6 +277,10 @@ public:
     void setExperimentalEnabled(bool enabled);
     QVariantList queue() const;
     bool queuePaused() const { return m_queuePaused; }
+    bool queueWaitsForResult() const { return m_resultOpen && !m_queue.empty(); }
+    // The page has closed the last offer's result (resultReady()): the
+    // queue goes on.
+    Q_INVOKABLE void resultClosed();
     // Takes the offer `id` out of the queue; false for one it does not hold
     // (started already, or taken out).
     Q_INVOKABLE bool dropQueued(int id);
@@ -418,9 +438,13 @@ private:
     void pumpSoon();
     // Stops the queue, `why` and what still waits in errorMessage.
     void stopQueue(const QString &why);
-    void clearQueue();
-    // onPrepared()'s staging, without what the queue makes of it.
-    void stagePrepared();
+    // Drops the queue, `why` and what was dropped in errorMessage.
+    void clearQueue(const QString &why);
+    // onPrepared()'s staging, without what the queue makes of it. True
+    // when the offer was staged and its result told (resultReady()),
+    // false when it was cancelled or failed. `quiet`: a failure is not
+    // said (the offer goes back into the queue).
+    bool stagePrepared(bool quiet);
     // The request importFiles() and importMakingPlaylistWhereMissing()
     // make of what was offered; false, with errorMessage, for nothing.
     bool requestFor(const QVariantList &files, ImportRequest &request);
@@ -528,9 +552,14 @@ private:
         int id = 0;
     };
     std::deque<QueuedImport> m_queue;
-    // Counts the error messages set, so a run that said one is told apart.
-    int m_errorsSaid = 0;
     bool m_queuePaused = false;
+    // Why the queue stopped, and all that stopQueue() said of it.
+    QString m_queueStopWhy;
+    QString m_queueStopText;
+    // See queueWaitsForResult.
+    bool m_resultOpen = false;
+    // stagePrepared(quiet): errors are not said.
+    bool m_keepUnsaid = false;
     int m_nextQueueId = 1;
     // The offer being prepared came from the queue: put back at its front
     // when a save met its read.

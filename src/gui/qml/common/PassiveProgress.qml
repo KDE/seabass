@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -432,8 +434,8 @@ Rectangle {
                             font.pointSize: Theme.fontSmall
                             Accessible.name: qsTr("Don't import %1").arg(waitingRow.modelData.text)
                             onClicked: root.waitingDropped(waitingRow.modelData.key)
-                            Keys.onReturnPressed: root.waitingDropped(waitingRow.modelData.key)
-                            Keys.onEnterPressed: root.waitingDropped(waitingRow.modelData.key)
+                            Keys.onReturnPressed: event => root.waitingDropped(waitingRow.modelData.key)
+                            Keys.onEnterPressed: event => root.waitingDropped(waitingRow.modelData.key)
                         }
                     }
                 }
