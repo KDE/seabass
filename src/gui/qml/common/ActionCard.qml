@@ -41,6 +41,10 @@ Button {
     // read (Browse, Statistics) never set this.
     property bool readOnly: false
     property string readOnlyReason: "Another Seabass instance is editing this library"
+    // The READ ONLY badge, for a read-only state that is a finding. Off
+    // for one that only waits for an answer and passes in a moment: the
+    // card is closed all the same, without a badge flashing by.
+    property bool readOnlyMarked: true
     signal readOnlyClicked()
     // Why the card is disabled, in a few words ("No orphaned files"). A
     // disabled control gets no hover of its own, so the page that holds
@@ -150,7 +154,7 @@ Button {
                 }
                 Rectangle {
                     objectName: "readOnlyBadge"
-                    visible: card.readOnly
+                    visible: card.readOnly && card.readOnlyMarked
                     radius: 3
                     color: Theme.warnBg
                     border.color: Theme.warnBorder

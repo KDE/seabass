@@ -373,6 +373,40 @@ TestCase {
         compare(opened.count, 1);
     }
 
+    // Whether the stick is mounted read-only is read off the GUI thread.
+    // Until that answer is in, "not read-only" is not "writable": every
+    // card that writes is closed, says it is still checking, and wears no
+    // READ ONLY badge (it would flash by on every stick plugged in). A
+    // click opens nothing. The cards that only read stay ordinary.
+    function test_stickNotYetKnownWritableClosesWritingCards() {
+        const writers = {
+            "explore": ["USB Stick Performance"],
+            "sync": ["Sync Cue Points", "Restore Metadata", "Create Engine Library"],
+            "maintain": ["Clean Up Duplicates", "Clean Up Stray Cues", "Align Cue Points", "Free Up Space"],
+        };
+        for (const group in writers) {
+            const cards = makeCards(makeStick({readOnly: false, readOnlyKnown: false, hasEngine: false}), group, {});
+            const health = spyComponent.createObject(cards, {target: cards, signalName: "libraryHealthRequested"});
+            const explain = spyComponent.createObject(cards, {target: cards, signalName: "explainLockRequested"});
+            for (const title of writers[group]) {
+                const c = card(cards, title);
+                verify(c !== null && c.visible, title + " missing");
+                compare(c.readOnly, true, title + " must not open while the stick is not known to be writable");
+                verify(c.readOnlyReason.indexOf("still checking") >= 0, title + " should say it is still checking");
+                compare(Live.findByObjectName(c, "readOnlyBadge").visible, false, title + " wears no badge meanwhile");
+                c.readOnlyClicked();
+            }
+            compare(health.count, 0, "a click on a card that waits opens nothing");
+            compare(explain.count, 0, "and blames no other instance");
+        }
+        // The answer is in: the same cards open.
+        const known = makeCards(makeStick({readOnly: false, readOnlyKnown: true, hasEngine: false}), "sync", {});
+        compare(card(known, "Sync Cue Points").readOnly, false);
+        // Reading needs no answer.
+        const reading = makeCards(makeStick({readOnly: false, readOnlyKnown: false}), "explore", {});
+        compare(card(reading, "Browse Library").readOnly, false, "Browse only reads");
+    }
+
     // A stick the kernel mounted read-only takes no writes at all: every
     // writing card goes read-only and a click sends the user to Library
     // Health, where the repair lives; Library Health itself and the cards

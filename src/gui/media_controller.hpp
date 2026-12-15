@@ -130,6 +130,12 @@ public:
         // long as the kernel keeps retrying, and the window with it.
         FreeBytesRole,
         TotalBytesRole,
+        // Whether readOnly is an answer yet. The flag comes with the same
+        // reading as the free space, off the GUI thread; until it lands
+        // (and after a reading that failed) readOnly says false and this
+        // says false too, and nothing that writes may take that for
+        // "writable". An unmounted stick is known at once: nothing to ask.
+        ReadOnlyKnownRole,
     };
 
     // What one stick's engine-update request found: the two roles above.
@@ -156,16 +162,26 @@ public:
     // Says every row's `role` may read differently now, without a reset:
     // for a role looked up when asked, after what it looks at changed.
     void refreshRole(int role);
-    // Asks every mounted stick for its free space again; the rows where
-    // it moved tell the view once their reading lands. After a save.
+    // Asks every mounted stick for its free space and its read-only
+    // flag again; the rows where either moved tell the view once their
+    // reading lands. After a save.
     void refreshFreeSpace();
-    // True while a free-space reading is still out.
-    bool spaceReadsPending() const { return !m_spacePending.empty(); }
-    // What answers {total, free} bytes for a stick, in place of the
-    // filesystem's own answer: a test's way to move the free space, or
-    // to hold it. Called on a worker thread.
-    using SpaceReader = std::function<std::pair<qulonglong, qulonglong>(const application::DetectedStick &)>;
-    void setSpaceReader(SpaceReader reader);
+    // True while a reading is still out.
+    bool readingsPending() const { return !m_readingPending.empty(); }
+    // What one reading of a mounted stick's filesystem says: its size,
+    // what is free (both 0 for unknown) and whether it is mounted
+    // read-only.
+    struct StickReading
+    {
+        qulonglong totalBytes = 0;
+        qulonglong freeBytes = 0;
+        bool readOnly = false;
+    };
+    // What answers that for a stick, in place of the filesystem's own
+    // answer: a test's way to move the numbers, or to hold them. Called
+    // on a worker thread.
+    using StickReader = std::function<StickReading(const application::DetectedStick &)>;
+    void setStickReader(StickReader reader);
     // The request's answer for the stick mounted at `mountPoint`: stored,
     // and that row's two roles say so. forget drops it, for a stick gone.
     void setEngineUpdateStatus(const std::string &mountPoint, EngineUpdateStatus status);
@@ -184,18 +200,22 @@ signals:
 
 private:
     std::vector<application::DetectedStick> m_sticks;
-    // Parallel to m_sticks: filled once per refresh so a delegate reading
-    // the role does not pay a statvfs() per binding evaluation.
+    // Parallel to m_sticks: what the row's last reading said, so a
+    // delegate reading the role pays no statvfs(), and whether a reading
+    // has said it yet for where the stick is mounted now.
     std::vector<bool> m_readOnly;
+    std::vector<bool> m_readOnlyKnown;
     // Also parallel to m_sticks: {total, free} bytes, {0, 0} when unknown.
     std::vector<std::pair<qulonglong, qulonglong>> m_space;
-    SpaceReader m_spaceReader;
-    // The rows (rowKey) with a reading out, and whether to ask again
-    // when it lands. One reading per stick at a time: a stick that never
-    // answers holds one thread, however often it is asked.
-    std::map<std::string, bool> m_spacePending;
-    void requestSpace(const application::DetectedStick &stick);
-    void applySpace(const std::string &key, const std::string &mountPoint, std::pair<qulonglong, qulonglong> space);
+    StickReader m_stickReader;
+    // The mounts (rowKey and mount point) with a reading out, and
+    // whether to ask again when it lands. One reading per mount at a
+    // time: a stick that never answers holds one thread, however often
+    // it is asked, and does not hold up the same stick mounted elsewhere.
+    std::map<std::string, bool> m_readingPending;
+    void requestReading(const application::DetectedStick &stick);
+    // answered false: the reading failed, and says nothing.
+    void applyReading(const std::string &key, const std::string &mountPoint, StickReading reading, bool answered);
     // By mount point, filled by MediaController's requests.
     std::map<std::string, EngineUpdateStatus> m_engineUpdate;
     std::map<std::string, QVariantMap> m_slowWrite;

@@ -18,7 +18,15 @@
 // says "unknown" for that row and never "nothing free", fills in the
 // other rows, keeps one reading out for the stuck stick however often it
 // is asked, fills the row in once the stick answers, and gives nothing
-// to a row that was pulled or mounted elsewhere meanwhile.
+// to a row that was pulled or mounted elsewhere meanwhile. A reading
+// stuck on one mount does not hold up the same stick mounted elsewhere.
+//
+// The read-only flag comes with the same reading, so the same holds for
+// it: while the stick does not answer the row is "not known", which is
+// neither read-only nor writable; a reading that failed leaves it so; a
+// refresh of a stick that stays where it is does not forget the answer;
+// a stick mounted elsewhere is not known again; an unmounted one is
+// known at once.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -30,7 +38,9 @@
 #include <mutex>
 
 #include <filesystem>
+#include <algorithm>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -40,6 +50,7 @@
 
 namespace fs = std::filesystem;
 using seabass::gui::DetectedStickListModel;
+using Reading = DetectedStickListModel::StickReading;
 
 namespace {
 
@@ -68,6 +79,11 @@ qulonglong role(const DetectedStickListModel &model, int row, int which)
     return model.data(model.index(row), which).toULongLong();
 }
 
+bool flag(const DetectedStickListModel &model, int row, int which)
+{
+    return model.data(model.index(row), which).toBool();
+}
+
 // Lets the readings land: they come back through the event loop.
 bool waitFor(const std::function<bool()> &done)
 {
@@ -85,7 +101,7 @@ bool waitFor(const std::function<bool()> &done)
 
 bool settle(const DetectedStickListModel &model)
 {
-    return waitFor([&model] { return !model.spaceReadsPending(); });
+    return waitFor([&model] { return !model.readingsPending(); });
 }
 
 // A stick that does not answer until it is opened.
@@ -148,8 +164,8 @@ int main(int argc, char **argv)
     {
         DetectedStickListModel model;
         std::atomic<qulonglong> freeNow{250};
-        model.setSpaceReader([&freeNow](const seabass::application::DetectedStick &stick) {
-            return std::pair<qulonglong, qulonglong>{1000, stick.devicePath == "/dev/test-a" ? freeNow.load() : 700};
+        model.setStickReader([&freeNow](const seabass::application::DetectedStick &stick) {
+            return Reading{1000, stick.devicePath == "/dev/test-a" ? freeNow.load() : 700};
         });
         const std::vector<seabass::application::DetectedStick> sticks{stickAt("/dev/test-a", a), stickAt("/dev/test-b", b)};
         model.setSticks(sticks);
@@ -200,16 +216,16 @@ int main(int argc, char **argv)
         std::atomic<int> asked{0};
         std::atomic<bool> onGuiThread{false};
         QThread *const gui = QThread::currentThread();
-        model.setSpaceReader([&](const seabass::application::DetectedStick &stick) {
+        model.setStickReader([&](const seabass::application::DetectedStick &stick) {
             if (QThread::currentThread() == gui) {
                 onGuiThread = true;
             }
             if (stick.devicePath == "/dev/test-a") {
                 ++asked;
                 latch.wait();
-                return std::pair<qulonglong, qulonglong>{1000, 250};
+                return Reading{1000, 250};
             }
-            return std::pair<qulonglong, qulonglong>{1000, 700};
+            return Reading{1000, 700};
         });
         const std::vector<seabass::application::DetectedStick> sticks{stickAt("/dev/test-a", a), stickAt("/dev/test-b", b)};
         // With the reading made in setSticks this never returns: the
@@ -227,17 +243,14 @@ int main(int argc, char **argv)
         model.refreshFreeSpace();
         model.setSticks(sticks);
         model.refreshFreeSpace();
-        check(waitFor([&] { return role(model, 1, DetectedStickListModel::FreeBytesRole) == 700 && asked >= 1; })
-                  && asked == 1,
-              "asked again and again, the stuck stick still has one reading out");
-        check(model.spaceReadsPending(), "and that one is still out");
+        check(model.readingsPending(), "asked again and again, its reading is still out");
 
         latch.open();
         check(settle(model), "the stick answers and the readings land");
         check(role(model, 0, DetectedStickListModel::TotalBytesRole) == 1000
                   && role(model, 0, DetectedStickListModel::FreeBytesRole) == 250,
               "the row fills in once the stick answers");
-        check(asked == 2, "and it was asked once more, for what moved while it was stuck");
+        check(asked == 2, "one reading was out all that time, and one more for what moved while it was stuck");
         check(!onGuiThread, "no reading was made on the GUI thread");
     }
 
@@ -245,12 +258,12 @@ int main(int argc, char **argv)
     {
         DetectedStickListModel model;
         Latch latch;
-        model.setSpaceReader([&](const seabass::application::DetectedStick &stick) {
+        model.setStickReader([&](const seabass::application::DetectedStick &stick) {
             if (stick.mountPoint == a) {
                 latch.wait();
-                return std::pair<qulonglong, qulonglong>{1000, 250};
+                return Reading{1000, 250};
             }
-            return std::pair<qulonglong, qulonglong>{2000, stick.devicePath == "/dev/test-a" ? 900 : 700};
+            return Reading{2000, stick.devicePath == "/dev/test-a" ? 900 : 700};
         });
         std::vector<int> rows;
         QObject::connect(&model, &QAbstractItemModel::dataChanged, &model,
@@ -271,21 +284,125 @@ int main(int argc, char **argv)
         Latch latch;
         const std::string c = seabass::pathToUtf8(scratch / "c");
         fs::create_directories(scratch / "c");
-        model.setSpaceReader([&](const seabass::application::DetectedStick &stick) {
+        model.setStickReader([&](const seabass::application::DetectedStick &stick) {
             if (stick.mountPoint == a) {
                 latch.wait();
-                return std::pair<qulonglong, qulonglong>{1000, 250};
+                return Reading{1000, 250};
             }
-            return std::pair<qulonglong, qulonglong>{2000, 900};
+            return Reading{2000, 900};
+        });
+        bool sawLate = false;
+        QObject::connect(&model, &QAbstractItemModel::dataChanged, &model, [&] {
+            if (role(model, 0, DetectedStickListModel::TotalBytesRole) == 1000) {
+                sawLate = true;
+            }
         });
         model.setSticks({stickAt("/dev/test-a", a)});
         model.setSticks({stickAt("/dev/test-a", c)});  // the same stick, mounted elsewhere
         check(role(model, 0, DetectedStickListModel::TotalBytesRole) == 0, "mounted elsewhere: unknown until read there");
+        // The reading at the old mount point is still stuck.
+        check(waitFor([&] { return role(model, 0, DetectedStickListModel::TotalBytesRole) == 2000; }),
+              "the stuck reading at the old mount point does not hold up the reading at the new one");
+        check(model.readingsPending(), "the old one is still out");
         latch.open();
         check(settle(model), "the readings land");
         check(role(model, 0, DetectedStickListModel::TotalBytesRole) == 2000
                   && role(model, 0, DetectedStickListModel::FreeBytesRole) == 900,
               "the row shows the reading of where it is mounted now, not the late one");
+        check(!sawLate, "and never showed the late one, not for a moment");
+    }
+
+    // The read-only flag: the same reading, the same rules.
+    {
+        DetectedStickListModel model;
+        Latch latch;
+        std::atomic<bool> onGuiThread{false};
+        std::atomic<bool> fail{false};
+        QThread *const gui = QThread::currentThread();
+        const std::string c = seabass::pathToUtf8(scratch / "c");
+        model.setStickReader([&](const seabass::application::DetectedStick &stick) {
+            if (QThread::currentThread() == gui) {
+                onGuiThread = true;
+            }
+            if (stick.devicePath == "/dev/test-a" && stick.mountPoint == a) {
+                latch.wait();
+                if (fail) {
+                    throw std::runtime_error("the stick went away");
+                }
+                return Reading{1000, 250, true};
+            }
+            return Reading{1000, 700, false};
+        });
+        auto unmounted = stickAt("/dev/test-c", "");
+        unmounted.mounted = false;
+        const std::vector<seabass::application::DetectedStick> sticks{stickAt("/dev/test-a", a), stickAt("/dev/test-b", b),
+                                                                    unmounted};
+        // With the flag read in setSticks this never returns: the latch
+        // opens further down, on this same thread.
+        model.setSticks(sticks);
+        check(model.roleNames().value(DetectedStickListModel::ReadOnlyKnownRole) == "readOnlyKnown",
+              "the role is named readOnlyKnown");
+        check(!flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole)
+                  && !flag(model, 0, DetectedStickListModel::ReadOnlyRole),
+              "a stick that does not answer is not known: neither read-only nor writable");
+        check(flag(model, 2, DetectedStickListModel::ReadOnlyKnownRole)
+                  && !flag(model, 2, DetectedStickListModel::ReadOnlyRole),
+              "an unmounted stick is known at once: nothing to ask");
+        check(waitFor([&] { return flag(model, 1, DetectedStickListModel::ReadOnlyKnownRole); }),
+              "the other stick's answer lands meanwhile");
+        check(!flag(model, 1, DetectedStickListModel::ReadOnlyRole), "and it is writable");
+        check(!flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole), "the stuck stick is still not known");
+
+        // A reading that fails says nothing.
+        fail = true;
+        latch.open();
+        check(settle(model), "the failed reading lands");
+        check(!flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole)
+                  && !flag(model, 0, DetectedStickListModel::ReadOnlyRole),
+              "a reading that failed leaves the stick not known, never writable");
+
+        // Asked again, it answers: read-only, said for its two roles.
+        fail = false;
+        std::vector<QList<int>> changes;
+        QObject::connect(&model, &QAbstractItemModel::dataChanged, &model,
+                         [&](const QModelIndex &from, const QModelIndex &, const QList<int> &roles) {
+                             if (from.row() == 0) {
+                                 changes.push_back(roles);
+                             }
+                         });
+        model.refreshFreeSpace();
+        check(settle(model), "the reading lands");
+        check(flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole) && flag(model, 0, DetectedStickListModel::ReadOnlyRole),
+              "once the stick answers the row says read-only");
+        const QList<int> flagRoles{DetectedStickListModel::ReadOnlyRole, DetectedStickListModel::ReadOnlyKnownRole};
+        check(std::find(changes.begin(), changes.end(), flagRoles) != changes.end(),
+              "and says so for the two read-only roles");
+
+        // A refresh of a stick that stays where it is keeps the answer
+        // while it is asked again.
+        model.setSticks(sticks);
+        check(flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole) && flag(model, 0, DetectedStickListModel::ReadOnlyRole),
+              "a refresh does not forget what is known");
+        check(settle(model), "the readings land");
+
+        // Mounted elsewhere, it is another filesystem: not known again.
+        fs::create_directories(scratch / "c");
+        model.setSticks({stickAt("/dev/test-a", c), sticks[1], unmounted});
+        check(!flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole)
+                  && !flag(model, 0, DetectedStickListModel::ReadOnlyRole),
+              "mounted elsewhere: the old flag is not its flag");
+        check(settle(model), "the readings land");
+        check(flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole) && !flag(model, 0, DetectedStickListModel::ReadOnlyRole),
+              "and it is writable there once its own reading says so");
+
+        // Unmounted: known at once, and not read-only.
+        auto gone = stickAt("/dev/test-a", "");
+        gone.mounted = false;
+        model.setSticks({gone, sticks[1], unmounted});
+        check(flag(model, 0, DetectedStickListModel::ReadOnlyKnownRole) && !flag(model, 0, DetectedStickListModel::ReadOnlyRole),
+              "unmounted: nothing to ask, known at once");
+        check(settle(model), "the readings land");
+        check(!onGuiThread, "no reading was made on the GUI thread");
     }
 
     fs::remove_all(scratch);

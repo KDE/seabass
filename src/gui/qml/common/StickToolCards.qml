@@ -111,6 +111,12 @@ Item {
     // written until it has been checked, so every card that writes goes
     // read-only too and points at Library Health, which offers the repair.
     readonly property bool stickReadOnly: root.hasRow && root.row.readOnly === true
+    // Whether it is mounted read-only is read off the GUI thread and has
+    // not been answered yet (or the stick does not answer at all). Not
+    // known is not writable: the writing cards stay closed until it is,
+    // without the badge, which would flash by on every stick plugged in.
+    readonly property bool stickWriteUnknown: root.hasRow && root.row.readOnlyKnown === false
+    readonly property bool stickNotWritable: root.stickReadOnly || root.stickWriteUnknown
 
     readonly property bool hasKnownLibrary: root.hasRekordbox || root.hasEngine
     // Which cards a row may offer that write: a library, and not a stick
@@ -126,6 +132,13 @@ Item {
     readonly property string readOnlyNote:
         "This stick is mounted read-only: its filesystem needs checking. Library Health can do that."
     readonly property string lockNote: "Another Seabass instance is editing this library"
+    readonly property string checkingNote:
+        "Seabass is still checking whether this stick can be written to. This takes a moment; if it stays like this, the stick is not answering: unplug it and plug it in again."
+    // Why a writing card is closed, the stick's own reason first.
+    readonly property string writeBlockNote: root.stickReadOnly ? root.readOnlyNote
+        : root.stickWriteUnknown ? root.checkingNote : root.lockNote
+    // The badge is for a finding, not for an answer still on its way.
+    readonly property bool writeBlockMarked: root.stickReadOnly || root.lockedByOther
     // What the backup advisor found for this stick; null until it has looked.
     readonly property var advice: root.backupAdvisor && root.backupAdvisor.advice
         ? (root.backupAdvisor.advice[root.mountPoint] || null) : null
@@ -359,6 +372,8 @@ Item {
     function explainWriteBlock() {
         if (root.stickReadOnly) {
             root.libraryHealthRequested(root.label, root.rekordboxPath, root.enginePath);
+        } else if (root.stickWriteUnknown && !root.lockedByOther) {
+            // Nothing to open: the card's tooltip says what is going on.
         } else {
             root.explainLockRequested(root.libraryId);
         }
@@ -495,9 +510,14 @@ Item {
                 cardIcon: "speedometer"
                 // The write test has nowhere to write on a read-only
                 // stick, and half a benchmark is worse than none.
-                readOnly: root.stickReadOnly
-                readOnlyReason: root.readOnlyNote
-                onReadOnlyClicked: root.libraryHealthRequested(root.label, root.rekordboxPath, root.enginePath)
+                readOnly: root.stickNotWritable
+                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.checkingNote
+                readOnlyMarked: root.stickReadOnly
+                onReadOnlyClicked: {
+                    if (root.stickReadOnly) {
+                        root.libraryHealthRequested(root.label, root.rekordboxPath, root.enginePath);
+                    }
+                }
                 visible: root.group === "explore" && root.showPerformance
                 onClicked: root.stickPerformanceRequested(root.label, root.rekordboxPath, root.enginePath,
                                                           root.mountPoint)
@@ -511,8 +531,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Sync Cue Points"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Syncs cue points between Pioneer and Denon libraries"
                 cardIcon: "exchange-positions"
@@ -528,8 +549,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Sync after Rekordbox Export"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Bring the Engine library in line with the latest changes after a Rekordbox export"
                 cardIcon: "document-import"
@@ -543,8 +565,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Beat Grids & Waveforms"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Copy rekordbox's beat grids and waveforms into the Engine library"
                 cardIcon: "view-media-visualization"
@@ -584,8 +607,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Restore Metadata"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Put cues from this computer back on tracks that have lost them"
                 cardIcon: "document-import"
@@ -601,8 +625,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Create Engine Library"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Build a new Engine Library from this stick's DeviceLibrary export"
                 cardIcon: "server-database"
@@ -689,8 +714,9 @@ Item {
                 // A stick mounted read-only is the empty stick's reason
                 // too; a stick with a library keeps the rule its Backups
                 // page gave this card, the lock alone.
-                readOnly: root.lockedByOther || (!root.hasKnownLibrary && root.stickReadOnly)
-                readOnlyReason: root.stickReadOnly && !root.hasKnownLibrary ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || (!root.hasKnownLibrary && root.stickNotWritable)
+                readOnlyReason: !root.hasKnownLibrary && root.stickNotWritable ? root.writeBlockNote : root.lockNote
+                readOnlyMarked: root.lockedByOther || root.stickReadOnly
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: root.hasKnownLibrary
                     ? (root.currentArchivePath.length > 0
@@ -740,8 +766,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Create Backup USB Stick"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 // One candidate: its sentence. Several: say so, and the
                 // click asks which (cloneSourceDialog).
@@ -796,8 +823,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Clean Up Duplicates"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Remove redundant copies, keep the best one"
                     + (root.hasOneLibrary ? " (also updates OneLibrary)" : "")
@@ -814,8 +842,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Cues on Duplicate Copies"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Copies of a track whose cues differ: level the cues and keep every copy"
                 cardIcon: "edit-duplicate"
@@ -831,8 +860,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Clean Up Stray Cues"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Remove cues sitting at 0:00, almost always accidental"
                 cardIcon: "draw-eraser"
@@ -848,8 +878,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Align Cue Points"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: "Find cue points a little off the beat grid, and move them onto it"
                 cardIcon: "edit-find"
@@ -865,8 +896,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Clean Up Recordings"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: root.recordingsSubtitle
                 cardIcon: "media-record"
@@ -882,8 +914,9 @@ Item {
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
                 cardTitle: "Free Up Space"
-                readOnly: root.lockedByOther || root.stickReadOnly
-                readOnlyReason: root.stickReadOnly ? root.readOnlyNote : root.lockNote
+                readOnly: root.lockedByOther || root.stickNotWritable
+                readOnlyReason: root.writeBlockNote
+                readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
                 cardSubtitle: root.orphanedSummary.length > 0
                     ? root.orphanedSummary + " to delete"

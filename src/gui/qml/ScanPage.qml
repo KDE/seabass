@@ -58,7 +58,10 @@ Page {
             if (rekordbox.length === 0 && engine.length === 0) {
                 continue;
             }
-            if (stick.isBrowsedBackup || stick.readOnly || (!stick.mounted && !stick.isFolder)) {
+            // Not yet known to be writable (readOnlyKnown false, its
+            // reading is still out) is not a target either.
+            if (stick.isBrowsedBackup || stick.readOnly || stick.readOnlyKnown === false
+                || (!stick.mounted && !stick.isFolder)) {
                 continue;
             }
             const same = (rekordbox.length > 0 && rekordbox === root.rekordboxPath)
