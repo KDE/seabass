@@ -5053,13 +5053,14 @@ Page {
                                                     file, title, original, target);
                                                 rowStars.refusal = file === trackDelegate.filePath ? refusal : "";
                                             }
-                                            // The read failed for a click made here: the failure is
-                                            // shown from the controller's state, so it goes when Read
-                                            // Again succeeds.
-                                            property bool failedClick: false
+                                            // The read failed: the failure is shown from the
+                                            // controller's state, on every row, so it goes when Read
+                                            // Again succeeds. A page with rows has a stick path (a scan
+                                            // needs one), so the controller never fails here for want of
+                                            // a catalog path, the one failure Read Again cannot help.
                                             readonly property string failureText: {
                                                 const limit = root.hasTrackEditing ? root.trackEditController.commentLimit : null;
-                                                if (!rowStars.failedClick || !limit || limit.failed !== true) {
+                                                if (!limit || limit.failed !== true) {
                                                     return "";
                                                 }
                                                 return "The rating was not changed. " + limit.why
@@ -5078,7 +5079,7 @@ Page {
                                                 }
                                                 const limit = root.trackEditController.commentLimit;
                                                 if (limit.failed === true) {
-                                                    rowStars.failedClick = rowStars.queuedFile === trackDelegate.filePath;
+                                                    // The row says so from the controller's state.
                                                     return;
                                                 }
                                                 rowStars.rate(rowStars.queuedFile, rowStars.queuedTitle, rowStars.queuedOriginal, target);
@@ -5088,9 +5089,6 @@ Page {
                                                 ignoreUnknownSignals: true
                                                 function onCommentLimitChanged() {
                                                     const controller = root.trackEditController;
-                                                    if (controller.commentLimit.failed !== true) {
-                                                        rowStars.failedClick = false;
-                                                    }
                                                     // The controller reads again by itself when the read the
                                                     // click waited for went stale: only the answer is waited for.
                                                     if (rowStars.queued !== 0 && !controller.indexReading) {
@@ -5146,7 +5144,6 @@ Page {
                                                     // The current star takes the rating back.
                                                     const target = (rowStars.shown > 0 ? rowStars.shown : -1) === stars ? -1 : stars;
                                                     rowStars.refusal = "";
-                                                    rowStars.failedClick = false;
                                                     // The click has been answered by the pointer: the stars
                                                     // show what is staged, not the preview of this star.
                                                     rowStars.hoveredStar = 0;

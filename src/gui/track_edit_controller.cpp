@@ -8,7 +8,6 @@
 #include <QRegularExpression>
 #include <QtConcurrent/QtConcurrentRun>
 
-#include <cstring>
 #include <memory>
 
 #include "gui/edit/edit_session_registry.hpp"
@@ -20,9 +19,20 @@ namespace seabass::gui
 
 namespace
 {
-// What every failed read says after its reason; trackInfo() gives the
-// reason alone as "why".
-const char *const kNothingChanged = ", so nothing can be changed here.";
+// A failed read is kept as its reason alone, without a closing full stop.
+// The pane's text is the reason and what follows from it, put together
+// here and nowhere else; the row's "why" is the reason as a sentence.
+const char *const kConsequence = ", so nothing can be changed here.";
+
+QString paneText(const QString &reason)
+{
+    return reason + QLatin1String(kConsequence);
+}
+
+QString reasonSentence(const QString &reason)
+{
+    return reason + QLatin1Char('.');
+}
 
 std::function<void()> &buildGate()
 {
@@ -45,7 +55,7 @@ TrackEditController::TrackEditController(QObject *parent) : QObject(parent)
         if (!error.isEmpty()) {
             // The raw detail is for the log, not for the pane.
             qWarning().noquote() << "track details: the read of the stick's catalogs failed:" << error;
-            read.error = std::string("Seabass could not read this stick's catalogs") + kNothingChanged;
+            read.error = "Seabass could not read this stick's catalogs";
         }
         if (m_hold) {
             m_held = std::move(read);
@@ -92,14 +102,13 @@ void TrackEditController::takeRead(IndexRead read)
         m_indexWanted = false;
         m_index = std::move(read.index);
         m_indexState = IndexState::Ready;
-        m_indexError.clear();
+        m_indexReason.clear();
     } else {
         // Not kept: the next track shown reads the stick again.
         m_indexWanted = false;
         m_index = {};
         m_indexState = IndexState::Failed;
-        m_indexError = QString::fromStdString(read.error.empty() ? std::string("Seabass could not read this stick") + kNothingChanged
-                                                                 : read.error);
+        m_indexReason = QString::fromStdString(read.error.empty() ? std::string("Seabass could not read this stick") : read.error);
     }
     publish();
 }
@@ -128,12 +137,8 @@ QVariantMap TrackEditController::trackInfo(const QString &filePath) const
         limit = m_index.limitFor(rows);
         refusal = rows.refusal();
     } else if (m_indexState == IndexState::Failed) {
-        refusal = m_indexError.toStdString();
-        why = m_indexError;
-        if (why.endsWith(QLatin1String(kNothingChanged))) {
-            why.chop(static_cast<int>(strlen(kNothingChanged)));
-            why += QLatin1Char('.');
-        }
+        refusal = paneText(m_indexReason).toStdString();
+        why = reasonSentence(m_indexReason);
     }
     // The reason a read failed, without what follows from it: for text
     // that says the consequence in its own words.
@@ -170,7 +175,7 @@ void TrackEditController::buildIndex()
         // changed here, and why.
         m_index = {};
         m_indexState = IndexState::Failed;
-        m_indexError = QStringLiteral("This library has no rekordbox or Engine catalog on a stick, so nothing can be changed here.");
+        m_indexReason = QStringLiteral("This library has no rekordbox or Engine catalog on a stick");
         return;
     }
     m_indexState = IndexState::Building;
@@ -196,12 +201,12 @@ void TrackEditController::buildIndex()
             // the log.
             qWarning().noquote() << "track details: could not read the" << QString::fromStdString(e.catalog())
                                  << "on" << rekordbox << engine << ":" << e.what();
-            read.error = "Seabass could not read the " + e.catalog() + " on this stick, so nothing can be changed here.";
+            read.error = "Seabass could not read the " + e.catalog() + " on this stick";
         } catch (const std::exception &e) {
             qWarning().noquote() << "track details: could not read" << rekordbox << engine << ":" << e.what();
-            read.error = "Seabass could not read this stick, so nothing can be changed here.";
+            read.error = "Seabass could not read this stick";
         } catch (...) {
-            read.error = "Seabass could not read this stick, so nothing can be changed here.";
+            read.error = "Seabass could not read this stick";
         }
         return read;
     }));
@@ -269,7 +274,7 @@ void TrackEditController::noteDroppedComment(const QString &title)
 bool TrackEditController::answer(const QString &filePath, TrackRows &rows, CommentLimit &limit, QString &why) const
 {
     if (m_indexState != IndexState::Ready) {
-        why = m_indexState == IndexState::Failed ? m_indexError : QStringLiteral("Seabass is still reading the stick.");
+        why = m_indexState == IndexState::Failed ? paneText(m_indexReason) : QStringLiteral("Seabass is still reading the stick.");
         return false;
     }
     rows = m_index.rowsFor(filePath.toStdString());

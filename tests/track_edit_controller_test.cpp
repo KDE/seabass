@@ -26,6 +26,7 @@
 
 #include <cassert>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <set>
@@ -241,9 +242,39 @@ int main(int argc, char **argv)
         assert(info.value(QStringLiteral("failed")).toBool());
         assert(!info.value(QStringLiteral("editable")).toBool());
         assert(info.value(QStringLiteral("refusal")).toString().contains(QStringLiteral("no rekordbox or Engine")));
+        assert(info.value(QStringLiteral("why")).toString() == QStringLiteral("This library has no rekordbox or Engine catalog on a stick."));
+        assert(!info.value(QStringLiteral("why")).toString().contains(QStringLiteral("so nothing can be changed")) && "why is the reason alone");
+        assert(info.value(QStringLiteral("refusal")).toString()
+               == QStringLiteral("This library has no rekordbox or Engine catalog on a stick, so nothing can be changed here."));
         assert(!bare.setRating(QString(), QString(), file, QStringLiteral("T"), original, stars));
         assert(bare.errorMessage().contains(QStringLiteral("no rekordbox or Engine")));
         std::cout << "case 6 (a library with no catalog path is answered, not read for ever) OK\n";
+    }
+
+    // 6b. A catalog that cannot be read: the reason alone as "why", the
+    // pane's text with what follows from it.
+    {
+        TrackEditController broken;
+        const fs::path brokenEngine = scratch / "broken_engine";
+        std::error_code copyError;
+        fs::copy(fixture / "engine", brokenEngine, fs::copy_options::recursive, copyError);
+        assert(!copyError);
+        {
+            std::ofstream garbage(brokenEngine / "Database2" / "m.db", std::ios::binary | std::ios::trunc);
+            garbage << "not a database";
+            assert(garbage.good());
+        }
+        broken.lookUpTrack(QString(), pathToQString(brokenEngine), file);
+        assert(waitFor(&broken, &TrackEditController::commentLimitChanged, [&] {
+            return broken.commentLimit().value(QStringLiteral("failed")).toBool();
+        }) && "the unreadable catalog is answered");
+        const QVariantMap info = broken.commentLimit();
+        const QString why = info.value(QStringLiteral("why")).toString();
+        assert(why == QStringLiteral("Seabass could not read the Engine library on this stick."));
+        assert(!why.contains(QStringLiteral("so nothing can be changed")) && "why is the reason alone");
+        assert(info.value(QStringLiteral("refusal")).toString() == why.chopped(1) + QStringLiteral(", so nothing can be changed here."));
+        QThreadPool::globalInstance()->waitForDone();
+        std::cout << "case 6b (a failed read keeps its reason apart from what follows) OK\n";
     }
 
     // 7. The same, reached while a read of a stick library is still

@@ -190,7 +190,8 @@ private:
     };
     IndexState m_indexState = IndexState::None;
     StickPathIndex m_index;
-    QString m_indexError;
+    // Why the read failed, a phrase without a full stop (see paneText()).
+    QString m_indexReason;
     QString m_rekordboxPath;
     QString m_enginePath;
     QString m_shownFile;

@@ -1136,8 +1136,9 @@ TestCase {
 
     // A click made while the stick is read, a save landing meanwhile: the
     // read it waited for goes stale, and with no track shown in the
-    // details nothing asks for another. The click asks again, and lands
-    // once, on its own track and with its own value.
+    // details nothing asks for another. The controller reads again by
+    // itself, and the click lands once, on its own track and with its own
+    // value.
     function test_17b_aClickWaitingForAStaleReadIsNotLeftStuck() {
         const t = starsPage();
         const all = tracks(t.env).filter(x => x.filePath && x.rating <= 0);
@@ -1148,11 +1149,11 @@ TestCase {
         clickRowStar(rowFor(t, b.filePath), 4);
         compare(t.controller.hasStagedRating(b.filePath), false, "nothing is staged before the read");
         tryVerify(() => t.controller.indexHeldForTesting, 30000, "the read has finished and is held back");
-        // The save: the index is dropped; no track is shown, so the
-        // controller does not read it again by itself.
+        // The save: the index is dropped; no track is shown, and the
+        // controller reads it again by itself.
         t.controller.invalidate();
         t.controller.holdIndexForTesting = false;
-        tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "the click landed after the read was asked for again");
+        tryVerify(() => t.controller.hasStagedRating(b.filePath), 30000, "the click landed after the controller read again");
         compare(t.controller.stagedRating(b.filePath), 4, "with its own value");
         compare(t.controller.hasStagedRating(c.filePath), false, "and on no other track");
         compare(EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(t.env.stick + "/PIONEER")).pendingCount, 1);
@@ -1184,9 +1185,13 @@ TestCase {
         mouseMove(star, star.width / 2, star.height / 2);
         tryVerify(() => stars.ToolTip.visible, 30000, "the answer is shown under the pointer");
         compare(stars.ToolTip.text, said, "the tooltip says it");
-        // The controller leaves the failed state (Read Again succeeded;
-        // here the page's stick is read without the broken catalog): the
-        // row no longer says the stick could not be read.
+        // A row never clicked says the same under its disabled stars.
+        const other = tracks(t.env).filter(x => x.filePath && x.filePath !== b.filePath)[0];
+        compare(findChild(rowFor(t, other.filePath), "rowStars").shownRefusal, said, "an unclicked row says it too");
+        // The controller leaves the failed state (not through Read Again:
+        // here it is asked for the page's stick without the broken
+        // catalog, whose path is changed): the row no longer says the
+        // stick could not be read.
         t.controller.lookUpTrack(t.env.stick + "/PIONEER", "", b.filePath);
         tryVerify(() => t.controller.commentLimit.failed !== true && !t.controller.indexReading, 30000, "the read works again");
         compare(stars.shownRefusal, "", "the failure text is gone with the failed state");
