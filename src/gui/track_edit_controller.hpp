@@ -197,6 +197,9 @@ private:
     // Bumped by invalidate(): a read started before it is not used.
     int m_generation = 0;
     int m_builds = 0;
+    // readIndex() was asked and not yet answered: a stale read is read
+    // again even with no track shown.
+    bool m_indexWanted = false;
     // Why the last setRating()/setComment() was refused, without advice
     // on what to do next: for noteDroppedComment().
     QString m_lastRefusal;

@@ -5033,9 +5033,14 @@ Page {
                                             property string refusal: ""
                                             // A click made before the stick's index was read: the
                                             // rating it asks for (-1 for none), 0 for no click waiting.
-                                            // The track is kept with it, taken when the click is made:
-                                            // a row is reused for another track while the stick is read.
+                                            // The track and the stick's paths are kept with it, taken when
+                                            // the click is made. A click whose row is destroyed while the
+                                            // read runs (scrolled out, model reset, row size below Large,
+                                            // page left) is dropped without a message: the ListView does
+                                            // not reuse items, so nothing else can answer it.
                                             property int queued: 0
+                                            property string queuedRekordbox: ""
+                                            property string queuedEngine: ""
                                             property string queuedFile: ""
                                             property string queuedTitle: ""
                                             property int queuedOriginal: -1
@@ -5048,33 +5053,49 @@ Page {
                                                     file, title, original, target);
                                                 rowStars.refusal = file === trackDelegate.filePath ? refusal : "";
                                             }
+                                            // The read failed for a click made here: the failure is
+                                            // shown from the controller's state, so it goes when Read
+                                            // Again succeeds.
+                                            property bool failedClick: false
+                                            readonly property string failureText: {
+                                                const limit = root.hasTrackEditing ? root.trackEditController.commentLimit : null;
+                                                if (!rowStars.failedClick || !limit || limit.failed !== true) {
+                                                    return "";
+                                                }
+                                                return "The rating was not changed. " + limit.why
+                                                    + " Open the track's details and choose Read Again to try once more.";
+                                            }
+                                            readonly property string shownRefusal: rowStars.refusal.length > 0 ? rowStars.refusal
+                                                : rowStars.failureText
                                             // Answers the click that waited for the read: the rating is
                                             // staged, or the row says why it was not.
                                             function answerQueued() {
                                                 const target = rowStars.queued;
                                                 rowStars.queued = 0;
+                                                if (rowStars.queuedRekordbox !== root.rekordboxPath || rowStars.queuedEngine !== root.enginePath) {
+                                                    // The page moved to another stick meanwhile.
+                                                    return;
+                                                }
                                                 const limit = root.trackEditController.commentLimit;
                                                 if (limit.failed === true) {
-                                                    if (rowStars.queuedFile === trackDelegate.filePath) {
-                                                        rowStars.refusal = limit.refusal + " Open the track's details and choose Read Again.";
-                                                    }
+                                                    rowStars.failedClick = rowStars.queuedFile === trackDelegate.filePath;
                                                     return;
                                                 }
                                                 rowStars.rate(rowStars.queuedFile, rowStars.queuedTitle, rowStars.queuedOriginal, target);
                                             }
                                             Connections {
-                                                target: rowStars.queued !== 0 && root.hasTrackEditing ? root.trackEditController : null
+                                                target: root.hasTrackEditing ? root.trackEditController : null
                                                 ignoreUnknownSignals: true
                                                 function onCommentLimitChanged() {
                                                     const controller = root.trackEditController;
-                                                    if (controller.indexReading) {
-                                                        // The read this click waited for went stale (a save
-                                                        // landed) and none was started again: ask for it. A
-                                                        // read that is running is not started twice.
-                                                        controller.readIndex(root.rekordboxPath, root.enginePath);
-                                                        return;
+                                                    if (controller.commentLimit.failed !== true) {
+                                                        rowStars.failedClick = false;
                                                     }
-                                                    rowStars.answerQueued();
+                                                    // The controller reads again by itself when the read the
+                                                    // click waited for went stale: only the answer is waited for.
+                                                    if (rowStars.queued !== 0 && !controller.indexReading) {
+                                                        rowStars.answerQueued();
+                                                    }
                                                 }
                                             }
                                             Row {
@@ -5125,6 +5146,7 @@ Page {
                                                     // The current star takes the rating back.
                                                     const target = (rowStars.shown > 0 ? rowStars.shown : -1) === stars ? -1 : stars;
                                                     rowStars.refusal = "";
+                                                    rowStars.failedClick = false;
                                                     // The click has been answered by the pointer: the stars
                                                     // show what is staged, not the preview of this star.
                                                     rowStars.hoveredStar = 0;
@@ -5133,6 +5155,8 @@ Page {
                                                         // and lands once it is. The read is asked for without
                                                         // showing this track, so an open details pane stays
                                                         // as it is.
+                                                        rowStars.queuedRekordbox = root.rekordboxPath;
+                                                        rowStars.queuedEngine = root.enginePath;
                                                         rowStars.queuedFile = trackDelegate.filePath;
                                                         rowStars.queuedTitle = trackDelegate.title;
                                                         rowStars.queuedOriginal = trackDelegate.rating > 0 ? trackDelegate.rating : -1;
@@ -5148,9 +5172,9 @@ Page {
                                             // can no longer be clicked (the stick could not be read);
                                             // else, for a row that cannot be rated here, what the
                                             // stars say.
-                                            ToolTip.visible: (rowStars.refusal.length > 0 || !rowStars.editable) && starsHover.hovered
-                                            ToolTip.delay: rowStars.refusal.length > 0 ? 0 : 400
-                                            ToolTip.text: rowStars.refusal.length > 0 ? rowStars.refusal
+                                            ToolTip.visible: (rowStars.shownRefusal.length > 0 || !rowStars.editable) && starsHover.hovered
+                                            ToolTip.delay: rowStars.shownRefusal.length > 0 ? 0 : 400
+                                            ToolTip.text: rowStars.shownRefusal.length > 0 ? rowStars.shownRefusal
                                                 : rowStars.shown > 0
                                                 ? "Rated " + rowStars.shown + (rowStars.shown === 1 ? " star" : " stars") : "Not rated"
                                             HoverHandler { id: starsHover }

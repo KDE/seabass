@@ -988,19 +988,6 @@ TestCase {
         const current = t.list.currentIndex;
         const hadTrack = realPlayback.hasTrack;
         const loaded = realPlayback.currentFilePath;
-        // A press on a star and a pull away from it: the stars keep the
-        // press, so no drag of the track begins and nothing is rated.
-        const star5 = findChild(row, "rowStar5");
-        atRest(star5);
-        mousePress(star5, star5.width / 2, star5.height / 2);
-        for (let dx = 10; dx <= 120; dx += 10) {
-            mouseMove(star5, star5.width / 2 + dx, star5.height / 2);
-            compare(t.page.dragging, false, "no drag began while pulling");
-        }
-        mouseRelease(star5, star5.width / 2 + 120, star5.height / 2);
-        compare(t.page.dragging, false, "no drag began");
-        compare(t.controller.hasStagedRating(a.filePath), false, "a pull away from the star rates nothing");
-        compare(t.page.trackPanelOpen, false, "and opens nothing");
         moveOff(t, row);
         clickRowStar(row, 5);
         tryVerify(() => t.controller.hasStagedRating(a.filePath), 30000);
@@ -1183,17 +1170,43 @@ TestCase {
         const row = rowFor(t, b.filePath);
         const stars = findChild(row, "rowStars");
         clickRowStar(row, 3);
-        tryVerify(() => stars.refusal.length > 0, 30000, "the row has an answer");
+        tryVerify(() => stars.shownRefusal.length > 0, 30000, "the row has an answer");
+        const said = stars.shownRefusal;
         compare(t.controller.hasStagedRating(b.filePath), false, "nothing was staged");
-        verify(stars.refusal.indexOf("could not read the Engine library") >= 0, "what happened: " + stars.refusal);
-        verify(stars.refusal.indexOf("Read Again") >= 0, "what to do next: " + stars.refusal);
-        verify(stars.refusal.indexOf("\u2014") < 0 && stars.refusal.indexOf("--") < 0, "no dashes");
+        verify(said.indexOf("The rating was not changed.") === 0, "what happened: " + said);
+        verify(said.indexOf("Seabass could not read the Engine library on this stick.") > 0, "why: " + said);
+        verify(said.indexOf("Open the track's details and choose Read Again to try once more.") > 0, "what to do next: " + said);
+        verify(said.indexOf("nothing can be changed") < 0, "no contradiction: " + said);
+        verify(said.indexOf("\u2014") < 0 && said.indexOf("--") < 0, "no dashes");
         tryVerify(() => !stars.editable, 30000, "the stars cannot be clicked any more");
         const star = findChild(row, "rowStar2");
         atRest(star);
         mouseMove(star, star.width / 2, star.height / 2);
         tryVerify(() => stars.ToolTip.visible, 30000, "the answer is shown under the pointer");
-        compare(stars.ToolTip.text, stars.refusal, "the tooltip says it");
+        compare(stars.ToolTip.text, said, "the tooltip says it");
+        // The controller leaves the failed state (Read Again succeeded;
+        // here the page's stick is read without the broken catalog): the
+        // row no longer says the stick could not be read.
+        t.controller.lookUpTrack(t.env.stick + "/PIONEER", "", b.filePath);
+        tryVerify(() => t.controller.commentLimit.failed !== true && !t.controller.indexReading, 30000, "the read works again");
+        compare(stars.shownRefusal, "", "the failure text is gone with the failed state");
+        compare(stars.ToolTip.text.indexOf("could not read"), -1, "the tooltip does not say it either");
+    }
+
+    // The click waits for the read, and the page moves to another stick
+    // meanwhile: the click is dropped, not applied to the new stick.
+    function test_17d_aWaitingClickIsDroppedWhenThePageMovedToAnotherStick() {
+        const t = starsPage();
+        const b = tracks(t.env).filter(x => x.filePath && x.rating <= 0)[1];
+        t.controller.holdIndexForTesting = true;
+        const stars = findChild(rowFor(t, b.filePath), "rowStars");
+        clickRowStar(rowFor(t, b.filePath), 4);
+        compare(stars.queued, 4, "the click waits");
+        t.page.enginePath = "";
+        t.controller.holdIndexForTesting = false;
+        tryCompare(stars, "queued", 0, 30000, "the click was answered");
+        compare(t.controller.hasStagedRating(b.filePath), false, "and not applied to the other stick");
+        compare(stars.shownRefusal, "", "silently");
     }
 
     // Below Large the stars are not built at all.

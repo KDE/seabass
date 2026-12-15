@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <cstring>
 #include <memory>
 
 #include "gui/edit/edit_session_registry.hpp"
@@ -19,6 +20,10 @@ namespace seabass::gui
 
 namespace
 {
+// What every failed read says after its reason; trackInfo() gives the
+// reason alone as "why".
+const char *const kNothingChanged = ", so nothing can be changed here.";
+
 std::function<void()> &buildGate()
 {
     static std::function<void()> gate;
@@ -38,7 +43,9 @@ TrackEditController::TrackEditController(QObject *parent) : QObject(parent)
         QString error;
         IndexRead read = takeResult(m_indexWatcher, &error);
         if (!error.isEmpty()) {
-            read.error = "the stick's catalogs could not be read: " + error.toStdString();
+            // The raw detail is for the log, not for the pane.
+            qWarning().noquote() << "track details: the read of the stick's catalogs failed:" << error;
+            read.error = std::string("Seabass could not read this stick's catalogs") + kNothingChanged;
         }
         if (m_hold) {
             m_held = std::move(read);
@@ -82,14 +89,16 @@ void TrackEditController::takeRead(IndexRead read)
         return;
     }
     if (read.error.empty() && read.index.valid()) {
+        m_indexWanted = false;
         m_index = std::move(read.index);
         m_indexState = IndexState::Ready;
         m_indexError.clear();
     } else {
         // Not kept: the next track shown reads the stick again.
+        m_indexWanted = false;
         m_index = {};
         m_indexState = IndexState::Failed;
-        m_indexError = QString::fromStdString(read.error.empty() ? "Seabass could not read this stick, so nothing can be changed here."
+        m_indexError = QString::fromStdString(read.error.empty() ? std::string("Seabass could not read this stick") + kNothingChanged
                                                                  : read.error);
     }
     publish();
@@ -113,13 +122,22 @@ QVariantMap TrackEditController::trackInfo(const QString &filePath) const
     TrackRows rows;
     CommentLimit limit;
     std::string refusal;
+    QString why;
     if (ready) {
         rows = m_index.rowsFor(filePath.toStdString());
         limit = m_index.limitFor(rows);
         refusal = rows.refusal();
     } else if (m_indexState == IndexState::Failed) {
         refusal = m_indexError.toStdString();
+        why = m_indexError;
+        if (why.endsWith(QLatin1String(kNothingChanged))) {
+            why.chop(static_cast<int>(strlen(kNothingChanged)));
+            why += QLatin1Char('.');
+        }
     }
+    // The reason a read failed, without what follows from it: for text
+    // that says the consequence in its own words.
+    map.insert(QStringLiteral("why"), why);
     map.insert(QStringLiteral("editable"), ready && refusal.empty());
     map.insert(QStringLiteral("refusal"), QString::fromStdString(refusal));
     map.insert(QStringLiteral("limited"), limit.limited);
@@ -140,6 +158,10 @@ void TrackEditController::publish()
 void TrackEditController::buildIndex()
 {
     if (m_indexWatcher.isRunning()) {
+        // The read running was started before whatever asked for this one
+        // (its generation is older): takeRead() starts again when it ends.
+        // Until then the state says so: a read is under way.
+        m_indexState = IndexState::Building;
         return;
     }
     if (m_rekordboxPath.isEmpty() && m_enginePath.isEmpty()) {
@@ -192,7 +214,8 @@ void TrackEditController::invalidate()
     m_indexState = IndexState::None;
     m_held.reset();
     emit holdIndexForTestingChanged();
-    if (!m_shownFile.isEmpty()) {
+    // Read again for a track shown, or for a click that waits for the read.
+    if (!m_shownFile.isEmpty() || m_indexWanted) {
         buildIndex();
     }
     publish();
@@ -200,6 +223,7 @@ void TrackEditController::invalidate()
 
 void TrackEditController::readIndex(const QString &rekordboxPath, const QString &enginePath)
 {
+    m_indexWanted = true;
     attachSession(rekordboxPath, enginePath, false);
     if (rekordboxPath != m_rekordboxPath || enginePath != m_enginePath) {
         m_rekordboxPath = rekordboxPath;

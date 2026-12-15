@@ -309,5 +309,45 @@ int main(int argc, char **argv)
         std::cout << "case 8 (the comment shown stages only where the catalogs disagree) OK\n";
     }
 
+    // 9. A save or an unplugged stick (invalidate()) while the read of the
+    //    stick is still RUNNING, with a click waiting: asking for the read
+    //    again changes nothing and says nothing, so the page's handler for
+    //    the signal cannot be called again for ever; the read is started
+    //    again when the running one ends, and the answer is published
+    //    once, as a finished read.
+    {
+        registry->discardAll();
+        std::promise<void> entered;
+        std::promise<void> release;
+        std::shared_future<void> released = release.get_future().share();
+        std::atomic<bool> enteredOnce{false};
+        TrackEditController::setIndexBuildGateForTesting([&entered, &enteredOnce, released]() {
+            if (!enteredOnce.exchange(true)) {
+                entered.set_value();
+            }
+            released.wait();
+        });
+        TrackEditController running;
+        running.readIndex(pioneer, engine);
+        assert(entered.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+        assert(running.indexReading() && running.indexBuildsForTesting() == 1);
+        running.invalidate();
+        assert(running.indexReading() && "a read is under way");
+        QSignalSpy changed(&running, &TrackEditController::commentLimitChanged);
+        for (int i = 0; i < 5; ++i) {
+            running.readIndex(pioneer, engine);
+        }
+        assert(changed.isEmpty() && "asking again while the read runs changes and says nothing");
+        assert(running.indexBuildsForTesting() == 1 && "and starts no second read beside it");
+        TrackEditController::setIndexBuildGateForTesting({});
+        release.set_value();
+        assert(waitFor(&running, &TrackEditController::commentLimitChanged, [&] { return !running.indexReading(); }));
+        assert(running.commentLimit().value(QStringLiteral("failed")).toBool() == false);
+        assert(running.indexBuildsForTesting() == 2 && "the read was started again when the running one ended");
+        assert(changed.size() == 2 && "published twice only: the stale read dropped, the answer");
+        QThreadPool::globalInstance()->waitForDone();
+        std::cout << "case 9 (a read invalidated while it runs is read again, and asking again is silent) OK\n";
+    }
+
     return 0;
 }
