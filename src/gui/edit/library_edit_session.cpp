@@ -908,10 +908,18 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     const std::string speedRoot = stickRoot().toStdString();
     const std::string speedLabel = m_stickLabel.toStdString();
 
+    // The second half of one click spares the first half's records when
+    // the stick is tight: Undo Last Save restores them too.
+    std::set<std::string> spare;
+    if (m_savingHalf == SaveHalf::Second) {
+        for (const UndoableBackup &backup : m_lastBackups) {
+            spare.insert(backup.id.toStdString());
+        }
+    }
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
     m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
                                            waitedForStick, waitOver, stickIdentity, heldBefore, speedRoot,
-                                           speedLabel]() {
+                                           speedLabel, spare]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -945,6 +953,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             if (writeKey) {
                 ctx.setStickWriteCosts(loadStickWriteCosts(*writeKey));
             }
+            ctx.spareBackupsOfThisClick(spare);
             const std::vector<std::string> analysisFiles = analysisFilesWrittenBy(changes, ctx, rekordboxPath);
             const infrastructure::StickCatalogStamps catalogsBefore = infrastructure::stampStickCatalogs(
                 rekordboxPath.toStdString(), enginePath.toStdString(), analysisFiles);
@@ -1169,11 +1178,13 @@ void LibraryEditSession::onSaveFinished()
     const bool madeBackups = !result.backups.empty();
     if (undoRan && finished) {
         m_lastBackups.clear();
-    } else if (!undoRan && finished && m_savingHalf == SaveHalf::Second) {
-        // Both halves of one click are in: Undo Last Save takes back the
-        // click, so the first half's backups stay, the second's after them.
-        // The undo restores the last first, so a file both halves backed
-        // up comes back as the first half found it, before the click.
+    } else if (!undoRan && m_savingHalf == SaveHalf::Second && (finished || madeBackups)) {
+        // The second half of one click, in, or failed with its own way
+        // back failed too: Undo Last Save takes back the click, so the
+        // first half's backups stay, the second's after them. The undo
+        // restores the last first, so a file both halves backed up comes
+        // back as the first half found it, before the click. (One that
+        // went back whole kept no backups and leaves the first half's.)
         m_lastBackups.insert(m_lastBackups.end(), std::make_move_iterator(result.backups.begin()),
                              std::make_move_iterator(result.backups.end()));
     } else if (!undoRan && (finished || madeBackups)) {
@@ -1181,8 +1192,7 @@ void LibraryEditSession::onSaveFinished()
         // stick and leaves the last save's backups -- an adopted
         // interrupted save's among them -- where they were. So does a
         // second half that failed and went back whole: the first half's
-        // backups stay the way back. One whose own way back failed leaves
-        // only its backups, the way back to how the first half left it.
+        // backups stay the way back.
         m_lastBackups = std::move(result.backups);
     }
     // An undo that itself failed keeps the backups it was restoring from,

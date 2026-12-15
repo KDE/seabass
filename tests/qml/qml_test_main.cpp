@@ -1330,6 +1330,22 @@ public:
         return !ec;
     }
 
+    // Every save from now on finds the stick under its headroom after it
+    // went through, and so releases the automatic backups it may
+    // (SaveContext::releaseAutomaticBackupsIfTight()); false measures the
+    // disk again, as before.
+    Q_INVOKABLE void setSavesFindTheStickTight(bool tight)
+    {
+        if (!tight) {
+            seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(std::nullopt);
+            return;
+        }
+        seabass::infrastructure::backup::StickSpace space;
+        space.capacityBytes = std::uint64_t{64} << 30;
+        space.freeBytes = 1;
+        seabass::gui::SaveContext::setDefaultMeasuredSpaceForTesting(space);
+    }
+
     // Removes a file (or an empty folder), for a test that breaks a stick
     // copy on purpose. True when the path is gone afterwards.
     Q_INVOKABLE bool removePath(const QString &path)

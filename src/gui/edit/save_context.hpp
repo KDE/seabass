@@ -148,6 +148,10 @@ public:
     // never tested at all -- it spent its whole life throwing
     // StickBusyError on a lock its own caller held and returning 0.
     std::uint64_t releaseAutomaticBackupsIfTight(const infrastructure::backup::StickSpace &space);
+    // Records an earlier save made that belong to the same click: the
+    // second half of a save in two halves spares the first half's, as
+    // Undo Last Save restores both. Set before the save runs.
+    void spareBackupsOfThisClick(std::set<std::string> ids) { m_spareOfThisClick = std::move(ids); }
     // Test seam: the version that measures reads `space` instead. A test
     // whose saves must keep their records (save_backup_discard_under_lock_test's
     // setup) would otherwise see them released whenever the disk its
@@ -619,6 +623,7 @@ private:
     std::map<std::string, std::string> m_backedUp;  // normalizedPathKey(file) -> backup id
     std::map<std::string, std::string> m_recordByLabel;  // label -> this save's record for it
     std::vector<UndoableBackup> m_backups;
+    std::set<std::string> m_spareOfThisClick;  // spareBackupsOfThisClick()
     // Engine databases this save may write in place. Noted when the save
     // is gone (declared before m_wholeSaveShared and m_shared, so after
     // every writer closed and any roll back), whether it succeeded or not.

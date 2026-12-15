@@ -51,6 +51,7 @@ TestCase {
         realAppSettings.lastPlaylistName = "";
         catalogGate.restore();
         browseFixture.restore();
+        stickFixture.setSavesFindTheStickTight(false);
     }
 
     // A stick in scratch with `recordings` ([{folder, name, seconds,
@@ -3284,15 +3285,26 @@ TestCase {
 
     // Undo Last Save after one click that saved in two halves takes back
     // the click: the rename of the first half and the folder of the second.
-    function test_undoAfterTwoHalvesTakesBackTheClick() {
+    // On a tight stick too, where the second half releases the automatic
+    // backups it may once it is in: the first half's are not among them.
+    function test_undoAfterTwoHalvesTakesBackTheClick_data() {
+        return [{tag: "roomy stick", tight: false}, {tag: "tight stick", tight: true}];
+    }
+    function test_undoAfterTwoHalvesTakesBackTheClick(data) {
         const t = ownStick(["rekordbox", "onelibrary"]);
         compare(stickFixture.plantPlaylist(t.stick, "OL Only", ["onelibrary"], 0).length, 0);
         const edits = createTemporaryObject(realEditsComponent, testCase);
         edits.discardLeftOverEdits(t.pioneer, t.engine);
         compare(edited(edits, edits.renamePlaylist(t.pioneer, t.engine, "OL Only", "OL Renamed")), "");
         compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Crate")), "");
+        stickFixture.setSavesFindTheStickTight(data.tight);
         compare(saveStick(t.stick).error, "");
+        stickFixture.setSavesFindTheStickTight(false);
         verify(stickFixture.playlistsIn(t.stick, "onelibrary").indexOf("OL Renamed") >= 0, "precondition: renamed");
+        for (const format of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(t.stick, format).indexOf("Crate") >= 0, "precondition: " + format
+                   + " has the folder");
+        }
         verify(t.session.canUndo);
         const undone = undoStick(t.session);
         compare(undone.error, "", JSON.stringify(undone));
@@ -3320,20 +3332,46 @@ TestCase {
         let summary = null;
         const done = result => { summary = result; };
         const firstIn = () => { t.session.cancelWrite(); };
+        // Within: the cancel lands as the session starts writing, before
+        // the worker that runs the first half exists, so it stops ahead of
+        // its first unit every time: nothing of that half is written.
+        let cancelled = false;
+        const started = () => {
+            if (t.session.writing && !cancelled) {
+                cancelled = true;
+                t.session.cancelWrite();
+            }
+        };
         t.session.saveFinished.connect(done);
         if (data.between) {
             t.session.changeApplied.connect(firstIn);
+        } else {
+            t.session.stateChanged.connect(started);
         }
         t.session.save();
-        if (!data.between) {
-            t.session.cancelWrite();
-        }
         tryVerify(() => summary !== null, 120000, "the save finishes");
         t.session.saveFinished.disconnect(done);
         if (data.between) {
             t.session.changeApplied.disconnect(firstIn);
+        } else {
+            t.session.stateChanged.disconnect(started);
         }
         compare(summary.cancelled, true, JSON.stringify(summary));
+        // The rename: not written and still waiting when the cancel came
+        // within the first half; written, and so no longer waiting, when
+        // it came as the first half went in.
+        const oneLibrary = stickFixture.playlistsIn(t.stick, "onelibrary");
+        if (data.between) {
+            compare(summary.written, 1, JSON.stringify(summary));
+            verify(oneLibrary.indexOf("OL Renamed") >= 0 && oneLibrary.indexOf("OL Only") < 0,
+                   "the rename is in: " + JSON.stringify(oneLibrary));
+            compare(t.session.pendingCount, 1, "only the new folder waits");
+        } else {
+            compare(summary.written, 0, JSON.stringify(summary));
+            verify(oneLibrary.indexOf("OL Only") >= 0 && oneLibrary.indexOf("OL Renamed") < 0,
+                   "the rename is not written: " + JSON.stringify(oneLibrary));
+            compare(t.session.pendingCount, 2, "the rename and the new folder wait");
+        }
         verify(String(summary.notes).indexOf("The folder moves and new folders were not tried, because the save was "
                                              + "stopped before them. They are still waiting: Save again to write "
                                              + "them, or discard them.") >= 0, JSON.stringify(summary));

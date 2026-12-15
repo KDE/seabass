@@ -296,7 +296,9 @@ std::uint64_t SaveContext::releaseAutomaticBackupsIfTight(const infrastructure::
         //
         // Every record this save made, not only the newest: together they
         // are the undo the user has just been offered.
-        std::set<std::string> thisSave;
+        // With them the first half's, when this is the second half of
+        // one click: Undo restores both.
+        std::set<std::string> thisSave = m_spareOfThisClick;
         for (const UndoableBackup &backup : m_backups) {
             thisSave.insert(backup.id.toStdString());
         }
