@@ -2056,13 +2056,15 @@ int main(int argc, char **argv)
         // as a real one mostly is. Held at once, nothing says what it held,
         // so the save stops, the known limit, and hashes nothing for it. Not
         // before the save had its own copy of then, that copy says it. Run
-        // 10: the save's own copy does not read. Asked once, then it stops.
+        // 10: like 9 within the budget, and the save's own copy does not
+        // read. The wait looks twice before it calls the file changed, the
+        // copy is read once for both.
         for (const int run : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}) {
             const bool overBudget = run == 8 || run == 9;
             const bool copyUnreadable = run == 10;
             const bool engineHeld = run % 2 == 1 || run >= 8;
             const bool scratch = run < 8 && run % 4 >= 2;
-            const bool atOnce = run >= 4 && run != 9;
+            const bool atOnce = run >= 4 && run < 9;
             const bool lands = goesOn && run != 8 && run != 10;
             if (run >= 8 && !goesOn) {
                 continue;
@@ -2176,9 +2178,11 @@ int main(int argc, char **argv)
                 std::cerr << name << ": the save's own copy was read " << ownCopyHashed << " time(s) to hash it\n";
                 assert(ownCopyHashed == (run == 8 ? 0 : 1) && "hashed only where it can tell something, and once");
                 assert(lands
-                       || saved.error.contains(QStringLiteral("m.db was changed by another program while Seabass waited "
-                                                              "for an open file. Open the stick again to see what is on "
-                                                              "it now.")));
+                       || saved.error.contains(
+                           copyUnreadable ? QStringLiteral("another program changed it while Seabass waited for it")
+                                          : QStringLiteral("m.db was changed by another program while Seabass waited "
+                                                           "for an open file. Open the stick again to see what is on "
+                                                           "it now.")));
             }
             if (lands) {
                 requireSaved(saved);
