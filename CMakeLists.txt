@@ -1708,6 +1708,9 @@ if(SEABASS_GUI AND Qt6_FOUND)
         target_link_libraries(seabass_qml_tests PRIVATE
             seabass_core
             seabass_edit
+            # ArtworkFixture.writeScatteredBeatWav: a track whose grid
+            # shape the metronome's tests know.
+            seabass_synth_track
             # The app's controls style, for the same reason the app links
             # it: applyDefaultControlsStyle() asks for SeabassStyle, and a
             # binary that does not carry the module fails every page with
@@ -4758,7 +4761,7 @@ if(TARGET seabass_edit)
         tests/track_import_analysis_test.cpp
     )
     target_include_directories(track_import_analysis_test PRIVATE src tests)
-    target_link_libraries(track_import_analysis_test PRIVATE seabass_edit Qt6::Core)
+    target_link_libraries(track_import_analysis_test PRIVATE seabass_edit seabass_synth_track Qt6::Core)
     add_test(NAME track_import_analysis_test COMMAND track_import_analysis_test)
 
     # What Seabass says of damaged audio: the rule and its words, what the

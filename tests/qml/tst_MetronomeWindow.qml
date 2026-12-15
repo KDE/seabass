@@ -29,13 +29,16 @@ TestCase {
 
     // Put back here, so that a check that fails leaves it as it was too.
     property var staticGridsBefore: undefined
+    property var wholeBpmBefore: undefined
 
     function init() {
         staticGridsBefore = controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", undefined);
+        wholeBpmBefore = controllerFixture.storeRawSetting("music/analysisPreferWholeBpm", undefined);
     }
 
     function cleanup() {
         controllerFixture.storeRawSetting("music/analysisStaticGridsOnly", staticGridsBefore);
+        controllerFixture.storeRawSetting("music/analysisPreferWholeBpm", wholeBpmBefore);
     }
 
     function test_itAsksForAFileAndShowsNoControlsWithoutOne() {
@@ -127,6 +130,29 @@ TestCase {
         const asked = track.summary;
         verify(usual.indexOf("tempo moves") >= 0, usual);
         verify(asked.indexOf("steady tempo") >= 0, asked);
+    }
+
+    // A whole BPM preferred: a drummer steady at 126 BPM whose hits
+    // scatter 12 ms around the beat is followed without it, and with it
+    // gets one straight grid at 126 (GridShape::StraightWholeBpm), which
+    // is a steady tempo and not one that moves.
+    function test_aStraightGridAtAWholeBpmIsASteadyTempo() {
+        const file = stickFixture.scratchDirectory() + "/metronome/a drummer at 126.wav";
+        verify(artworkFixture.writeScatteredBeatWav(file, 126, 12));
+        const metronome = createTemporaryObject(windowComponent, testCase, { firstFile: fileUrl(file) });
+        verify(metronome !== null);
+        const track = findChild(metronome, "metronomeTrack");
+        tryCompare(track, "busy", false, 60000);
+        compare(track.error, "");
+        const usual = track.summary;
+        verify(usual.indexOf("tempo moves") >= 0, usual);
+        controllerFixture.storeRawSetting("music/analysisPreferWholeBpm", true);
+        track.load(fileUrl(file));
+        tryCompare(track, "busy", false, 60000);
+        compare(track.error, "");
+        const asked = track.summary;
+        verify(asked.indexOf("126.00 BPM") === 0, asked);
+        verify(asked.indexOf("steady tempo") > 0, asked);
     }
 
     // A link dropped while a file is listened to: refused, and the words

@@ -22,6 +22,11 @@
 //    cannot be opened, a source with no audio in it, a decode error part
 //    of the way, a file past the longest one may be, damage from the
 //    first seconds.
+// 8. A whole BPM preferred, on a drummer steady at 126 BPM whose hits
+//    scatter 12 ms around the beat: the library answers
+//    GridShape::StraightWholeBpm (followed without the preference), and
+//    the analysis and its ledger fields say the grid does not follow the
+//    tempo.
 
 #include <algorithm>
 #include <cassert>
@@ -38,6 +43,10 @@
 #include "gui/analysis_resources.hpp"
 #include "gui/track_import_analysis.hpp"
 #include "infrastructure/audio/analysis_pcm_source.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "musicanalyze/grid.hpp"
+#include "scratch_path.hpp"
+#include "synth_track/synth_track.hpp"
 
 using namespace seabass;
 using namespace seabass::gui;
@@ -338,6 +347,46 @@ int main()
                && NotAnalysedWhy::againCannotHelp(NotAnalysedWhy::NotAnalysed).empty());
         std::cout << "case 7 (why a file has no analysis: the decoder gave nothing, could not be opened, no audio, "
                      "a decode error, too long, damaged from the start) OK\n";
+    }
+    {
+        // Steady at 126 BPM, the hits scattered 12 ms around the beat: the
+        // library follows that grid unless a whole BPM is preferred, and
+        // with the preference keeps it straight at 126, StraightWholeBpm.
+        // The other shape that is not FollowTempo, StraightOnly, is what
+        // every steady click above gives.
+        synth::SynthTrackSpec spec = *synth::synthPreset("house-124");
+        spec.tempo.segments = {{1000, 126.0, 126.0}};
+        spec.jitterMs = 12.0;
+        const synth::SynthTrack track = synth::renderSynthTrack(spec);
+        const musicanalyze::GridOptions preferWhole{.shape = musicanalyze::GridShape::PreferWholeBpm};
+        assert(musicanalyze::analyzeBeatGrid(track.samples, track.sampleRate).shape == musicanalyze::GridShape::FollowTempo
+               && "without the preference the grid follows the scatter");
+        assert(musicanalyze::analyzeBeatGrid(track.samples, track.sampleRate, preferWhole).shape
+                   == musicanalyze::GridShape::StraightWholeBpm
+               && "with it, straight at the whole BPM: the shape this case is about");
+        // A file that is there, so the analysis is measured and gets its
+        // ledger fields; the audio comes from memory, as above.
+        const auto file = testing::scratchRoot() / "track-import-analysis" / "steady 126.wav";
+        std::filesystem::create_directories(file.parent_path());
+        std::string writeError;
+        assert(synth::writeWav16(pathToUtf8(file), track.samples, track.sampleRate, &writeError));
+        const application::CancellationToken cancel;
+        std::string whyNot;
+        const auto analysis = analyseSourceForImport(
+            pathToUtf8(file),
+            [&track]() {
+                return std::unique_ptr<domain::PcmSource>(std::make_unique<domain::InMemoryPcmSource>(track.samples, track.sampleRate));
+            },
+            cancel, preferWhole, gate, ImportAnalysisMaxSeconds, &whyNot);
+        assert(analysis && whyNot.empty() && !analysis->beats.empty());
+        assert(std::abs(analysis->bpm - 126.0) < 0.001);
+        assert(!analysis->followsTempo && "a straight grid at the whole BPM does not follow the tempo");
+        assert(analysis->provenance && analysis->provenance->gridFollowsTempo == "0"
+               && "and the ledger says so");
+        assert(analysis->provenance->analyserSettings == "w" && "analysed with the whole BPM preferred");
+        assert(gate.inHand() == 0);
+        std::cout << "case 8 (a whole BPM preferred: a straight grid at 126 BPM, StraightWholeBpm, does not follow the "
+                     "tempo, in the analysis and in its ledger fields) OK\n";
     }
     std::cout << "track_import_analysis_test: all cases passed\n";
     return 0;

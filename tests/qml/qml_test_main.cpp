@@ -59,6 +59,7 @@
 #include "../nothing_else_running.hpp"
 #include "../scratch_path.hpp"
 #include "gui/seabass_settings.hpp"
+#include "synth_track/synth_track.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -413,6 +414,24 @@ public:
         std::ofstream stream(seabass::gui::pathFromQString(file), std::ios::binary);
         stream.write(out.data(), static_cast<std::streamsize>(out.size()));
         return static_cast<bool>(stream);
+    }
+
+    // A synthetic dance track (tools/synth_track) steady at `bpm`, its
+    // drum hits scattered `jitterMs` around the beat like a live
+    // drummer's, as a mono 16-bit WAV at 44.1 kHz. At 126 BPM and 12 ms
+    // the analysis follows the scatter, and with a whole BPM preferred
+    // keeps one straight grid at 126 (GridShape::StraightWholeBpm).
+    Q_INVOKABLE bool writeScatteredBeatWav(const QString &file, double bpm, double jitterMs)
+    {
+        seabass::synth::SynthTrackSpec spec = *seabass::synth::synthPreset("house-124");
+        spec.tempo.segments = {{1000, bpm, bpm}};
+        spec.jitterMs = jitterMs;
+        const seabass::synth::SynthTrack track = seabass::synth::renderSynthTrack(spec);
+        std::error_code ec;
+        std::filesystem::create_directories(seabass::gui::pathFromQString(file).parent_path(), ec);
+        std::string error;
+        return seabass::synth::writeWav16(seabass::pathToUtf8(seabass::gui::pathFromQString(file)), track.samples,
+                                          track.sampleRate, &error);
     }
 
     // Makes Engine row `toId` of a library copy a copy of row `fromId` as
