@@ -228,8 +228,18 @@ void TrackImportController::clearQueue(const QString &why, const QString &next)
     m_queue.clear();
     m_queuePaused = false;
     if (!names.isEmpty()) {
-        // Kept for a head that would go back into this queue (onPrepared()).
-        m_clearedSinceHead = ClearedQueue{why, next, names};
+        // Kept for the head running meanwhile (onPrepared()): a second
+        // clear during it adds its names, the latest reason said.
+        if (!m_clearedSinceHead) {
+            m_clearedSinceHead = ClearedQueue{why, next, {}};
+        }
+        m_clearedSinceHead->why = why;
+        m_clearedSinceHead->next = next;
+        for (const QString &name : names) {
+            if (!m_clearedSinceHead->names.contains(name)) {
+                m_clearedSinceHead->names << name;
+            }
+        }
         sayNotImported(why, names, next);
     }
     emit queueChanged();
@@ -300,7 +310,7 @@ void TrackImportController::pumpQueue()
         return;
     }
     if (!m_experimentalEnabled) {
-        clearQueue(tr("Importing tracks is switched off in Preferences."));
+        clearQueue(tr("Importing tracks was switched off in Preferences."));
         return;
     }
     QueuedImport next = std::move(m_queue.front());
@@ -1004,10 +1014,11 @@ void TrackImportController::onPrepared()
                        || !m_lastResult.value(QStringLiteral("notImported")).toList().isEmpty()
                        || (m_lastResult.value(QStringLiteral("staged")).toInt() == 0
                            && m_lastResult.value(QStringLiteral("addedToPlaylist")).toInt() == 0));
-    if (requeue && failed && (cleared || !m_experimentalEnabled)) {
-        // The queue it would go back into was dropped meanwhile (switched
-        // off, another stick, pulled): it goes with it, said once, by
-        // name with the others.
+    if (head && failed && (cleared || (requeue && !m_experimentalEnabled))) {
+        // The queue was dropped while the head ran (switched off, another
+        // stick, pulled): the head goes with it, said once, by name with
+        // the others, in place of its own failure, which the staging said
+        // over the dropped queue's word.
         QStringList names{head->name};
         if (cleared) {
             names += cleared->names;

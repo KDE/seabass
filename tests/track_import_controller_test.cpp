@@ -4726,7 +4726,10 @@ int main(int argc, char **argv)
 
         // The queue's head held reading the stick: an open result holds
         // `heads` in the queue, closed, the first is read and held there.
-        const auto headHeldReading = [&](const QStringList &heads, std::atomic<bool> &readGoesOn) {
+        // With `readFails`, the read fails once it goes on, as a pulled
+        // stick's does.
+        const auto headHeldReading = [&](const QStringList &heads, std::atomic<bool> &readGoesOn,
+                                         bool readFails = false) {
             assert(session->pendingCount() == 0 && controller.queue().isEmpty());
             const int before = results.count();
             assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "notes.txt")},
@@ -4742,11 +4745,14 @@ int main(int argc, char **argv)
             LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
             infrastructure::StickReadSnapshots::instance().forget();
             auto reading = std::make_shared<std::atomic<bool>>(false);
-            infrastructure::StickReadSnapshots::copyHookForTesting() = [reading, &readGoesOn]() {
+            infrastructure::StickReadSnapshots::copyHookForTesting() = [reading, &readGoesOn, readFails]() {
                 reading->store(true);
                 const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
                 while (!readGoesOn.load() && std::chrono::steady_clock::now() < until) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                if (readFails) {
+                    throw std::runtime_error("the stick is gone");
                 }
             };
             controller.resultClosed();
@@ -4878,6 +4884,69 @@ int main(int argc, char **argv)
             session->discard();
             assert(session->pendingCount() == 0);
             std::cout << "case 29k (an offer under an open result into its batch's playlist joins it) OK\n";
+        }
+
+        // 29l. Switched off while the queue's head reads (no save meets
+        //      it): the head fails on the switch, and its failure does not
+        //      take the place of the queue's word. One message names the
+        //      head and those that waited.
+        {
+            std::atomic<bool> readGoesOn{false};
+            headHeldReading({QStringLiteral("Off head"), QStringLiteral("Off next"), QStringLiteral("Off last")},
+                            readGoesOn);
+            assert(queueNames() == QLatin1String("Off next, Off last"));
+            controller.setExperimentalEnabled(false);
+            assert(controller.queue().isEmpty());
+            readGoesOn.store(true);
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            infrastructure::StickReadSnapshots::copyHookForTesting() = nullptr;
+            settle();
+            std::cerr << "  switched off while the head read: said '" << controller.errorMessage().toStdString() << "'"
+                      << std::endl;
+            assert(controller.errorMessage().startsWith(
+                       QLatin1String("Importing tracks was switched off in Preferences."))
+                   && controller.errorMessage().contains(QLatin1String("not imported: Off head, Off next, Off last."))
+                   && "the head and those that waited, said once, by name");
+            assert(controller.queue().isEmpty() && !controller.queuePaused() && session->pendingCount() == 0);
+            controller.setExperimentalEnabled(true);
+            std::cout << "case 29l (switched off while the queue's head reads: head and queue said once) OK\n";
+        }
+
+        // 29m. The stick pulled while the queue's head reads, plugged in,
+        //      offered to again and pulled again before the head's read
+        //      fails: the head is named with all that waited, both queues,
+        //      the stick's next step kept.
+        {
+            std::atomic<bool> readGoesOn{false};
+            headHeldReading({QStringLiteral("Gone head"), QStringLiteral("Gone next")}, readGoesOn, true);
+            const QString strength = session->stickIdentityStrength();
+            session->setStickPresent(false, strength);
+            assert(controller.queue().isEmpty());
+            session->setStickPresent(true, strength);
+            const fs::path later = computer / "Gone later";
+            writeWav(later / "Gone later a.wav", 44100, 102);
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(later)}, QStringLiteral("Held"),
+                                          true));
+            assert(queueNames() == QLatin1String("Gone later"));
+            session->setStickPresent(false, strength);
+            assert(controller.queue().isEmpty());
+            readGoesOn.store(true);
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            infrastructure::StickReadSnapshots::copyHookForTesting() = nullptr;
+            settle();
+            std::cerr << "  pulled while the head read: staged " << controller.stagedCount() << ", said '"
+                      << controller.errorMessage().toStdString() << "'" << std::endl;
+            assert(controller.errorMessage().startsWith(session->stickName() + QLatin1String(" was removed."))
+                   && controller.errorMessage().contains(QLatin1String("not imported: Gone head, Gone next, Gone later."))
+                   && controller.errorMessage().endsWith(QLatin1String("Plug ") + session->stickName()
+                                                         + QLatin1String(" back in, then offer them again to import them."))
+                   && "the head and all that waited, said once, by name, the stick's step last");
+            session->setStickPresent(true, strength);
+            settle();
+            assert(!controller.busy() && controller.queue().isEmpty());
+            session->discard();
+            assert(session->pendingCount() == 0);
+            std::cout << "case 29m (the stick pulled twice while the queue's head reads: head and all queues said once) OK\n";
         }
     }
 

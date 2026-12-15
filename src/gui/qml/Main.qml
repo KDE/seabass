@@ -136,7 +136,11 @@ ApplicationWindow {
         // asked first, as unsaved changes are.
         if (queueCloseGuard.askIfQueued()) {
             close.accepted = false;
+            return;
         }
+        // The close goes through (Close anyway among them): nothing new
+        // starts on the way out.
+        EditSessionRegistry.quitting = true;
     }
     function queuedImportsText() {
         return queueCloseGuard.textFor(EditSessionRegistry.queuedImports);

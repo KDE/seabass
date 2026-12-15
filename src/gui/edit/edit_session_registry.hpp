@@ -67,7 +67,8 @@ class EditSessionRegistry : public QObject
     // Set by the window while it is saving in order to quit: the page's
     // own summary dialog stays quiet and the window shows one instead.
     Q_PROPERTY(bool quitAfterSave READ quitAfterSave WRITE setQuitAfterSave NOTIFY quitAfterSaveChanged)
-    // Set by the window as it quits: nothing new starts (the import queue).
+    // Set by the window as it quits, and never reset: nothing new starts
+    // (the import queue).
     Q_PROPERTY(bool quitting READ quitting WRITE setQuitting NOTIFY quittingChanged)
 
 public:
