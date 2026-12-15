@@ -15,6 +15,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -76,7 +77,8 @@ constexpr double MostLowEndMs = 200.0;
 constexpr double MostBeatMs = 5000.0;
 // How each refusal is spelled in the file: the words the measures gave
 // before they had an AnalysisError, so a line written then reads back as
-// the same refusal. Not musicanalyze::errorString(), which is for a log
+// the same refusal. Read back through this table, written through
+// storedWord() below, and a static_assert keeps the two the same. Not musicanalyze::errorString(), which is for a log
 // and may be reworded; these are the file's own and stay as they are.
 constexpr std::pair<musicanalyze::AnalysisError, const char *> StoredErrors[] = {
     {musicanalyze::AnalysisError::TooShort, "too short"},
@@ -91,15 +93,60 @@ constexpr std::pair<musicanalyze::AnalysisError, const char *> StoredErrors[] = 
     {musicanalyze::AnalysisError::NoSamples, "no samples"},
 };
 
-// The file's word for an error: empty for none.
-std::string storedError(musicanalyze::AnalysisError error)
+// The file's word for an error: empty for none. A switch with no default,
+// so a new AnalysisError does not build here until it has a word of its
+// own (an error, not a warning, since the project builds without -Wall).
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wswitch"
+#endif
+constexpr std::string_view storedWord(musicanalyze::AnalysisError error)
 {
-    for (const auto &[known, spelled] : StoredErrors) {
-        if (known == error) {
-            return spelled;
-        }
+    switch (error) {
+    case musicanalyze::AnalysisError::None:
+        return {};
+    case musicanalyze::AnalysisError::NoSampleRate:
+        return "no sample rate";
+    case musicanalyze::AnalysisError::SampleRateTooLow:
+        return "sample rate too low";
+    case musicanalyze::AnalysisError::SampleRateUnsupported:
+        return "unsupported sample rate";
+    case musicanalyze::AnalysisError::NoSamples:
+        return "no samples";
+    case musicanalyze::AnalysisError::TooShort:
+        return "too short";
+    case musicanalyze::AnalysisError::TooLong:
+        return "too long";
+    case musicanalyze::AnalysisError::GridNotUsable:
+        return "grid not usable";
+    case musicanalyze::AnalysisError::NoBeatFound:
+        return "no beat found";
+    case musicanalyze::AnalysisError::GridDoesNotFit:
+        return "grid does not fit";
+    case musicanalyze::AnalysisError::AlreadyFinished:
+        return "finished";
     }
     return {};
+}
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+// The table that reads a word back says what the switch writes.
+static_assert(
+    [] {
+        for (const auto &[known, spelled] : StoredErrors) {
+            if (storedWord(known) != spelled) {
+                return false;
+            }
+        }
+        return true;
+    }(),
+    "StoredErrors and storedWord() spell an error differently");
+
+std::string storedError(musicanalyze::AnalysisError error)
+{
+    return std::string(storedWord(error));
 }
 
 // The error a stored word stands for: None for an empty one, nothing for a
