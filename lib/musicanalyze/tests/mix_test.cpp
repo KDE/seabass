@@ -451,7 +451,7 @@ void aGridThatDoesNotFitIsRefused()
         const MixMeasures m = measureMix(track.samples, track.rate, shifted(track.beats, ms));
         check(m.error == AnalysisError::GridDoesNotFit && !m.kickLagMs && !m.groove,
               "grid " + number(ms) + " ms from the attacks: refused (" + std::string(errorString(m.error)) + ")");
-        check(hasRefusal(m.gridFit.refusals, GridRefusal::None) && !hasRefusal(m.gridFit.refusals, GridRefusal::OnBeatRatio)
+        check(hasAnyRefusal(m.gridFit.refusals) && !hasRefusal(m.gridFit.refusals, GridRefusal::OnBeatRatio)
                   && (hasRefusal(m.gridFit.refusals, GridRefusal::AtReachEdge) || hasRefusal(m.gridFit.refusals, GridRefusal::KicksFurtherOut)),
               "grid " + number(ms) + " ms from the attacks: refused by the attacks' reach or the lookout, not by the ratio");
     }
@@ -470,7 +470,9 @@ void refusalsAreFlags()
     check(hasRefusal(both, GridRefusal::AtReachEdge) && hasRefusal(both, GridRefusal::OnBeatRatio)
               && !hasRefusal(both, GridRefusal::KicksFurtherOut) && !hasRefusal(both, GridRefusal::LowEndHalfBeatOut),
           "two refusals together: each is found, the others are not");
-    check(hasRefusal(both, GridRefusal::None) && !hasRefusal(GridRefusal::None, GridRefusal::None), "None asks whether there is any");
+    check(hasAnyRefusal(both) && !hasAnyRefusal(GridRefusal::None), "hasAnyRefusal() asks whether there is any");
+    check(!hasRefusal(both, GridRefusal::None) && !hasRefusal(GridRefusal::None, GridRefusal::None),
+          "None is no refusal: no set holds it");
     both |= GridRefusal::LowEndHalfBeatOut;
     check(hasRefusal(both, GridRefusal::LowEndHalfBeatOut) && (both & GridRefusal::KicksFurtherOut) == GridRefusal::None,
           "a refusal added is there, one not added is not");

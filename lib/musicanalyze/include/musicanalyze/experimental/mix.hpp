@@ -152,8 +152,8 @@ inline constexpr int GrooveSteps = 96;
 using GrooveProfile = std::array<std::array<float, GrooveSteps>, GrooveBands>;
 
 /// The rules that refuse a grid as GridDoesNotFit, as flags: any of them
-/// may refuse one grid. Combine and test them with `|`, `&` and
-/// hasRefusal().
+/// may refuse one grid. Combine and test them with `|`, `&`,
+/// hasRefusal() and hasAnyRefusal().
 /// \since 0.9 (four bools in MixGridFit before)
 enum class GridRefusal : unsigned {
     /// None refused the grid.
@@ -202,14 +202,23 @@ constexpr GridRefusal &operator|=(GridRefusal &a, GridRefusal b)
 
 /// \brief Whether a set holds a refusal.
 /// \param refusals The set, a result's MixGridFit::refusals say.
-/// \param refusal The refusal to look for; GridRefusal::None asks
-/// whether there is any at all.
-/// \return True where `refusals` holds `refusal`, or, for
-/// GridRefusal::None, holds any.
+/// \param refusal The refusal to look for, or several combined with `|`.
+/// \return True where `refusals` holds every refusal in `refusal`. False
+/// for GridRefusal::None, which is no refusal: whether a set holds any is
+/// hasAnyRefusal().
 /// \since 0.9
 constexpr bool hasRefusal(GridRefusal refusals, GridRefusal refusal)
 {
-    return refusal == GridRefusal::None ? refusals != GridRefusal::None : (refusals & refusal) == refusal;
+    return refusal != GridRefusal::None && (refusals & refusal) == refusal;
+}
+
+/// \brief Whether a set holds any refusal at all.
+/// \param refusals The set, a result's MixGridFit::refusals say.
+/// \return True where `refusals` is not GridRefusal::None.
+/// \since 0.9
+constexpr bool hasAnyRefusal(GridRefusal refusals)
+{
+    return refusals != GridRefusal::None;
 }
 
 /// What the rules that refuse a grid as GridDoesNotFit measured: kept
@@ -514,8 +523,10 @@ GrooveFit grooveFit(const GrooveProfile &a, const GrooveProfile &b, int lastKick
 /// \brief The same, leaving out the wider of the two tracks' kicks.
 /// \param a The first track's measures.
 /// \param b The second track's measures.
-/// \return The fit, as grooveFit(*a.groove, *b.groove, ...); not compared
-/// where either has no groove.
+/// \return The fit of the two grooves, with the later of the two tracks'
+/// kickLastStep(); a track without a groove compares as an empty
+/// GrooveProfile, so the fit is not compared (GrooveFit::isCompared
+/// false) where either has none.
 /// \since 0.5
 GrooveFit grooveFit(const MixMeasures &a, const MixMeasures &b);
 

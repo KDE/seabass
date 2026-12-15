@@ -189,6 +189,7 @@ int main()
         {"experimental/mix.hpp", "bool areKicksAlike(", {"a", "b", "toleranceMs"}},
         {"experimental/mix.hpp", "int mixRevision()", {}},
         {"experimental/mix.hpp", "constexpr bool hasRefusal(", {"refusals", "refusal"}},
+        {"experimental/mix.hpp", "constexpr bool hasAnyRefusal(", {"refusals"}},
         {"analysis.hpp", "Analysis analyze(", {"samples", "sampleRateHz", "options"}},
         {"analysis.hpp", "Analysis finish()", {}},
         {"error.hpp", "const char *errorString(", {"error"}},
