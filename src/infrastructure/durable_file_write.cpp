@@ -1044,6 +1044,7 @@ bool DeferredDurableWrites::commit(std::string &error)
             const std::string why = ec ? ec.message() : std::string();
             const std::string note = lastReplaceNote();
             const bool open = refused == Refused::FileOpen;
+            const bool changed = refused == Refused::FileChanged;
             m_entries.erase(m_entries.begin(), m_entries.begin() + static_cast<std::ptrdiff_t>(i));
             for (const std::string &file : firstFiles) {
                 fsyncDirectoryContaining(file);
@@ -1052,6 +1053,8 @@ bool DeferredDurableWrites::commit(std::string &error)
             error += note;
             if (open) {
                 error += ". Close the program that has it open and save again.";
+            } else if (changed) {
+                error += ". Open the stick again to see what is on it now.";
             }
             return false;
         }

@@ -419,7 +419,7 @@ int main()
         fs::create_symlink("/proc/version", stick.pdb);
         const std::string part = said();
         check(part.find("could not read all of") != std::string::npos && part.find(" bytes came, its size is 0; ") != std::string::npos
-                  && part.ends_with("check the stick and try again"),
+                  && part.ends_with("check the stick and save again"),
               "one that reads other than its size: " + part);
 #endif
     }
@@ -1288,6 +1288,30 @@ int main()
                         && error.find("( ") == std::string::npos && error.find("Success") == std::string::npos),
               "in one pair of parentheses each: " + error);
         check(!fs::exists(pathToUtf8(second) + ".tmp-seabass-write"), "no temporary file is left");
+    }
+    // Changed by the other program meanwhile: closing it would not help.
+    {
+        const Stick stick("batch_changed");
+        const fs::path cover = stick.engine / "Artwork" / "a.jpg";
+        write(cover, "old a");
+        infrastructure::DeferredDurableWrites batch;
+        check(batch.write(pathToUtf8(cover), "new a"), "the batch is written");
+        int asked = 0;
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (path != pathToUtf8(cover) || ++asked > 6) {
+                return false;
+            }
+            if (asked == 4) {
+                write(cover, "theirs");
+            }
+            return true;
+        };
+        std::string error;
+        check(!batch.commit(error) && read(cover) == "theirs", "a file changed meanwhile is not replaced: " + error);
+        infrastructure::fileIsOpenForTesting() = nullptr;
+        check(error.contains("another program changed it") && !error.contains("Close the program")
+                  && error.ends_with(". Open the stick again to see what is on it now."),
+              "and the error says what to do: " + error);
     }
     // Refused for another reason, there is no program to close.
     {

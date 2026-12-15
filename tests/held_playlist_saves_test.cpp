@@ -2279,6 +2279,47 @@ int main(int argc, char **argv)
         std::cout << "case 3z (export.pdb changed while its landing waited is named as changed) OK\n";
     }
 
+    // 3aa. Cancelled as the save begins: the files are hashed before the
+    //      undo copy one by one, and no further one after the Cancel.
+    for (const bool midway : {false, true}) {
+        if (!wanted("3aa")) {
+            continue;
+        }
+        const ThreeStick s = threeStick(pdbFixtures, olFixture,
+                                        midway ? "held_saves_cancel_midway_hashing" : "held_saves_cancel_before_hashing");
+        foldOneLibrary(s);
+        levelImportRecord(s);
+        const Catalogs before = catalogsOf(s);
+        const QString p = s.pioneerQ();
+        const QString e = s.libraryQ();
+        application::CancellationToken token;
+        if (!midway) {
+            token.cancel();
+        }
+        // Each file is stamped once before the first is hashed: a file
+        // looked at again is the first one hashed.
+        const auto savesThread = std::this_thread::get_id();
+        std::set<std::string> seen;
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            if (std::this_thread::get_id() == savesThread && !seen.insert(path).second) {
+                token.cancel();
+            }
+            return false;
+        };
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, p, e);
+        const SaveLoopResult saved = runSaveLoop(
+            {std::make_shared<AddToPlaylistChange>(p, e, "Q1", s.file(A10), QStringLiteral("a10"), All)}, ctx);
+        infrastructure::fileIsUnreadableForTesting() = nullptr;
+        assert(saved.cancelled && saved.error.isEmpty() && saved.appliedIds.isEmpty());
+        const std::string log = logOf(s.root);
+        assert(contains(log, "save: hashed 1 of 3 file(s)") == midway && "no file is hashed after the Cancel");
+        assert((midway || !contains(log, "save: hashed ")) && "and none when it came first");
+        const Catalogs after = catalogsOf(s);
+        assert(after.pdb == before.pdb && after.oneLibrary == before.oneLibrary && after.engine == before.engine);
+        std::cout << "case 3aa (a Cancel as the save begins ends the hashing, " << (midway ? "midway" : "before it")
+                  << ") OK\n";
+    }
+
     // 3s. The mirror of 3r: slow to edit Engine, so OneLibrary is written
     //     straight on the stick while Engine goes through its copy, and
     //     OneLibrary's own write must wait for the undo copy. Undo Last

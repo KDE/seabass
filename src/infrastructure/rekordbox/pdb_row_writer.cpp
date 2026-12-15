@@ -383,12 +383,12 @@ std::string readWholeFile(const std::string &path)
     // An empty file sets only failbit: it is told by its size below.
     if (ec) {
         throw std::runtime_error("could not read all of " + path + ": its size is not known (" + ec.message()
-                                 + "); check the stick and try again");
+                                 + "); check the stick and save again");
     }
     if (oss.bad() || ifs.bad() || bytes.size() != size) {
         throw std::runtime_error("could not read all of " + path + ": " + std::to_string(bytes.size())
                                  + " bytes came, its size is " + std::to_string(size)
-                                 + "; check the stick and try again");
+                                 + "; check the stick and save again");
     }
     return bytes;
 }

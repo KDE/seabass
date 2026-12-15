@@ -693,6 +693,12 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
     std::size_t hashed = 0;
     const auto hashStarted = std::chrono::steady_clock::now();
     for (const auto &[size, file] : bySize) {
+        // Cancelled before its first change the save writes nothing, and a
+        // slow stick takes seconds for this. A file not hashed only means a
+        // time that moves on it counts as a change.
+        if (m_cancel.cancelled()) {
+            break;
+        }
         if (!file->before.present || size > left) {
             continue;
         }
