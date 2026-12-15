@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "infrastructure/hashing/background_checksum.hpp"
 #include "infrastructure/stick_backup/backup_bench_hooks.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
 
@@ -81,26 +82,12 @@ void appendToFile(ArchiveFile &file, const std::string &bytes)
     file.append(bytesOf(bytes));
 }
 
-std::uint32_t crcUpdate(std::uint32_t crc, std::span<const std::byte> bytes)
-{
-    const auto *p = reinterpret_cast<const Bytef *>(bytes.data());
-    std::size_t remaining = bytes.size();
-    // zlib's crc32 takes a uInt length; feed it in bounded pieces.
-    while (remaining > 0) {
-        uInt piece = static_cast<uInt>(std::min<std::size_t>(remaining, 1u << 30));
-        crc = static_cast<std::uint32_t>(::crc32(crc, p, piece));
-        p += piece;
-        remaining -= piece;
-    }
-    return crc;
-}
-
 }  // namespace
 
 // ---- EntrySink ----
 
 Zip64Writer::EntrySink::EntrySink(Zip64Writer &writer, CentralEntry entry, Compression compression)
-    : m_writer(&writer), m_entry(std::move(entry))
+    : m_writer(&writer), m_entry(std::move(entry)), m_oldPath(oldBackupPath())
 {
     if (compression == Compression::Deflate) {
         m_deflater = std::make_shared<Deflater>();
@@ -110,8 +97,10 @@ Zip64Writer::EntrySink::EntrySink(Zip64Writer &writer, CentralEntry entry, Compr
 Zip64Writer::EntrySink::EntrySink(EntrySink &&other) noexcept
     : m_writer(other.m_writer), m_entry(std::move(other.m_entry)), m_crc(other.m_crc), m_hasher(other.m_hasher),
       m_sha256(other.m_sha256), m_bytesWritten(other.m_bytesWritten), m_compressedBytes(other.m_compressedBytes),
-      m_finished(other.m_finished), m_deflater(std::move(other.m_deflater))
+      m_finished(other.m_finished), m_oldPath(other.m_oldPath), m_deflater(std::move(other.m_deflater)),
+      m_background(other.m_background)
 {
+    other.m_background = nullptr;
     other.m_writer = nullptr;
     other.m_finished = true;
 }
@@ -122,6 +111,13 @@ Zip64Writer::EntrySink::~EntrySink()
         // Abandoned: the bytes already appended stay as dead space, the
         // entry is never listed. Release the writer for the next entry.
         m_writer->m_sinkOpen = false;
+        // Abandoned (cancelled, or a read, a write or the hashing thread
+        // failed): drop what the thread still holds and join it now, also
+        // when this entry was small and the thread sits idle after an
+        // earlier large one. A cancelled backup can wait a long time for
+        // keep or discard, and should not hold a thread and its buffers
+        // meanwhile. The next large entry starts a new one.
+        m_writer->releaseHashThread();
     }
 }
 
@@ -133,18 +129,74 @@ void Zip64Writer::EntrySink::write(std::span<const std::byte> bytes)
     if (bytes.empty()) {
         return;
     }
+    if (m_oldPath) {
+        writeOld(bytes);
+        return;
+    }
+    // A whole file in memory (a database the pre-save backup read, the
+    // compactor's and vacuum's copies, appendFromMemory) arrives as one
+    // span. Handing that to the hashing thread in one piece would copy all
+    // of it into one queued buffer, and the buffer's capacity would stay
+    // with the writer as a spare. In slices the thread holds at most its
+    // queue bound plus two slices, and hashes one slice while the next is
+    // appended.
+    while (!bytes.empty()) {
+        const std::size_t slice = std::min<std::size_t>(bytes.size(), WriteSliceBytes);
+        writeSlice(bytes.first(slice));
+        bytes = bytes.subspan(slice);
+    }
+}
+
+void Zip64Writer::EntrySink::writeSlice(std::span<const std::byte> bytes)
+{
     // CRC and SHA-256 are over the uncompressed bytes: the ZIP format
     // defines the CRC that way, and the manifest digest has to describe
     // the real content whatever it was stored as.
+    if (!m_background && m_bytesWritten + bytes.size() >= HashOnThreadFrom) {
+        // Large after all: carry on with what was hashed so far (nothing,
+        // when the first chunk is already this large) on a thread.
+        std::shared_ptr<hashing::BackgroundChecksum> &thread = m_writer->m_hashThread;
+        if (thread) {
+            thread->restart(m_crc, m_hasher, m_bytesWritten);
+        } else {
+            thread = std::make_shared<hashing::BackgroundChecksum>(m_crc, m_hasher, m_bytesWritten);
+        }
+        m_background = thread.get();
+    }
     auto step = benchStart();
-    m_crc = crcUpdate(m_crc, bytes);
+    if (m_background) {
+        // Copies the slice and returns; waits only when the thread is
+        // 8 MiB behind. Rethrows a failure of the thread.
+        m_background->feed(bytes);
+        benchAdd(&BackupStepTimes::sha, step);
+    } else {
+        m_crc = hashing::crc32Update(m_crc, bytes);
+        benchAdd(&BackupStepTimes::crc, step);
+        step = benchStart();
+        m_hasher.update(bytes);
+        benchAdd(&BackupStepTimes::sha, step);
+    }
+    m_bytesWritten += bytes.size();
+    appendOrDeflate(bytes);
+}
+
+// The code as it was before hashing moved to a thread, for BackupBench's
+// A/B runs (BB_OLD=1): everything inline, the span in one piece.
+void Zip64Writer::EntrySink::writeOld(std::span<const std::byte> bytes)
+{
+    auto step = benchStart();
+    m_crc = hashing::crc32Update(m_crc, bytes);
     benchAdd(&BackupStepTimes::crc, step);
     step = benchStart();
     m_hasher.update(bytes);
     benchAdd(&BackupStepTimes::sha, step);
     m_bytesWritten += bytes.size();
+    appendOrDeflate(bytes);
+}
 
-    step = benchStart();
+void Zip64Writer::EntrySink::appendOrDeflate(std::span<const std::byte> bytes)
+{
+    const auto step = benchStart();
     if (m_deflater) {
         deflateChunk(bytes, false);
     } else {
@@ -186,6 +238,18 @@ CentralEntry Zip64Writer::EntrySink::finish()
     if (m_deflater) {
         deflateChunk({}, true);
     }
+    if (m_background) {
+        // Waits for the thread to hash the rest and rethrows its failure,
+        // before anything of this entry is recorded.
+        auto step = benchStart();
+        const hashing::Checksums sums = m_background->finish();
+        benchAdd(&BackupStepTimes::sha, step);
+        m_background = nullptr;
+        m_crc = sums.crc32;
+        m_sha256 = sums.sha256;
+    } else {
+        m_sha256 = m_hasher.finish();
+    }
 
     std::string descriptor;
     putU32(descriptor, DataDescriptorSignature);
@@ -198,7 +262,6 @@ CentralEntry Zip64Writer::EntrySink::finish()
     m_entry.compressedSize = m_compressedBytes;
     m_entry.crc32 = m_crc;
     m_entry.hasDataDescriptor = true;
-    m_sha256 = m_hasher.finish();
     m_finished = true;
     m_writer->m_sinkOpen = false;
     m_writer->m_entries.push_back(m_entry);
@@ -210,6 +273,15 @@ CentralEntry Zip64Writer::EntrySink::finish()
 Zip64Writer::Zip64Writer(ArchiveFile &file, std::vector<CentralEntry> carriedEntries)
     : m_file(file), m_entries(std::move(carriedEntries)), m_carriedCount(m_entries.size())
 {
+}
+
+void Zip64Writer::releaseHashThread()
+{
+    if (m_sinkOpen) {
+        // The open entry may be hashing on it.
+        throw std::logic_error("Zip64Writer::releaseHashThread with an entry open");
+    }
+    m_hashThread.reset();
 }
 
 void Zip64Writer::requireNoOpenSink() const
@@ -443,6 +515,8 @@ WriterBoundaries Zip64Writer::finish(std::string_view manifestBytes, std::string
 
     boundaries.endOffset = m_file.size();
     m_finished = true;
+    // Spent: nothing more to hash.
+    releaseHashThread();
     return boundaries;
 }
 

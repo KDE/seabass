@@ -33,14 +33,34 @@
 # posix_fadvise(DONTNEED)'d and the image remounted before every backup, and
 # backup_bench fadvises every source file; the kernel's dentry cache and the
 # loop device's own buffers are not dropped.
-# Never point this at a real stick: the only writes go to the image's mount
-# (the copy, touch, fill) and to <work-dir>.
+# Never point this at a real stick without BB_STICK_SOURCE=1: the only writes
+# go to the image's mount (the copy, touch, fill) and to <work-dir>.
+#
+# BB_STICK_SOURCE=1 benches a mounted stick as it is, as the source, reading
+# it only: no image, no copy, no remount, no touch, no fill. [source] is the
+# stick's mount point and must be given; MUSIC_MB and TOUCH_PCT are refused.
+# Each run is a full backup into the emptied archive directory, then an
+# incremental one with nothing changed (every entry carried). Cold means
+# backup_bench fadvises every file it reads on the stick and the archive is
+# fadvised; nothing is unmounted. The backup reads the stick the way a real
+# one does, so a stick mounted with atime updates may still get access times
+# written by the kernel: mount it ro or noatime for a run that writes nothing.
 set -euo pipefail
 here=$(dirname "$(readlink -f "$0")")
 bench=$(readlink -f "$1"); work=$2; runs=${3:-3}
 source=$(readlink -f "${4:-$here/../tests/fixtures/anonymized_library}")
 case "$(readlink -f "$work")" in /tmp|/tmp/*|/dev/shm/*|/run/*) echo "work dir must be on a disk" >&2; exit 2;; esac
-case "$source" in /media/*|/run/media/*) echo "source must not be a mounted stick" >&2; exit 2;; esac
+stick=${BB_STICK_SOURCE:-0}
+if [ "$stick" = 1 ]; then
+    [ -n "${4:-}" ] || { echo "BB_STICK_SOURCE=1 needs the stick's mount point as [source]" >&2; exit 2; }
+    [ -d "$source" ] || { echo "no such directory: $source" >&2; exit 2; }
+    [ "${MUSIC_MB:-0}" = 0 ] && [ -z "${TOUCH_PCT:-}" ] || { echo "BB_STICK_SOURCE=1 writes nothing to the stick: no MUSIC_MB, no TOUCH_PCT" >&2; exit 2; }
+    case "$(readlink -f "$work")/" in "$source"/*) echo "the work dir (and the archive) must not be on the stick" >&2; exit 2;; esac
+    opts=$(findmnt -n -o OPTIONS --target "$source" 2>/dev/null || true)
+    case ",$opts," in *,ro,*|*,noatime,*) ;; *) echo "note: $source is mounted with atime updates ($opts); reads may still update access times" >&2;; esac
+else
+    case "$source" in /media/*|/run/media/*) echo "source must not be a mounted stick (BB_STICK_SOURCE=1 to read one)" >&2; exit 2;; esac
+fi
 mkdir -p "$work/archive"
 img=$work/source.img
 archive=$work/archive/BENCH.zip
@@ -64,9 +84,17 @@ unmount_image() {
 trap 'unmount_image || true' EXIT
 
 drop_file() { [ -f "$1" ] && python3 -I -c 'import os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); os.posix_fadvise(fd,0,0,os.POSIX_FADV_DONTNEED)' "$1"; true; }
-cold() { sync; unmount_image; drop_file "$img"; drop_file "$archive"; mount_image; }
+if [ "$stick" = 1 ]; then
+    # The stick stays mounted; backup_bench drops its files from the cache.
+    mnt=$source
+    cold() { sync; drop_file "$archive"; }
+    mount_image() { :; }
+    unmount_image() { :; }
+else
+    cold() { sync; unmount_image; drop_file "$img"; drop_file "$archive"; mount_image; }
+fi
 
-if [ ! -f "$img" ]; then
+if [ "$stick" != 1 ] && [ ! -f "$img" ]; then
     size=$(du -sb "$source" | cut -f1)
     # Room for the library and the music plus 10% and the exFAT bitmaps;
     # fallocate so that extent allocation of the image never lands in a run.
@@ -96,7 +124,7 @@ backup() {  # kind run
         printf '%s\t%s\t%s sync_after=%s\n' "$kind" "$run" "$(echo "$out" | tr '\n' ' ')" "$(echo "$s1 - $s0" | bc)" >> "$tsv"
         echo "$out" | grep -E '^(status|wall|mbps)=' | tr '\n' ' '; echo
         # Both ways of an incremental run see the same changes.
-        if [ "$kind" = incremental ] && [ "$old" = 1 ] && [ "$ways" = "1 0" ]; then
+        if [ "$stick" != 1 ] && [ "$kind" = incremental ] && [ "$old" = 1 ] && [ "$ways" = "1 0" ]; then
             "$bench" touch "$mnt" "$touchpct" >/dev/null
         fi
     done
@@ -105,7 +133,7 @@ backup() {  # kind run
 : > "$tsv"
 for run in $(seq 1 "$runs"); do
     backup full "$run"
-    "$bench" touch "$mnt" "$touchpct" >/dev/null
+    [ "$stick" = 1 ] || "$bench" touch "$mnt" "$touchpct" >/dev/null
     backup incremental "$run"
 done
 unmount_image

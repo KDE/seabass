@@ -16,6 +16,11 @@
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
 
+namespace seabass::infrastructure::hashing
+{
+class BackgroundChecksum;
+}
+
 namespace seabass::infrastructure::stick_backup
 {
 
@@ -115,6 +120,9 @@ public:
         friend class Zip64Writer;
         EntrySink(Zip64Writer &writer, CentralEntry entry, Compression compression);
         void deflateChunk(std::span<const std::byte> bytes, bool finishStream);
+        void writeSlice(std::span<const std::byte> bytes);
+        void writeOld(std::span<const std::byte> bytes);
+        void appendOrDeflate(std::span<const std::byte> bytes);
 
         Zip64Writer *m_writer;
         CentralEntry m_entry;
@@ -124,9 +132,25 @@ public:
         std::uint64_t m_bytesWritten = 0;
         std::uint64_t m_compressedBytes = 0;
         bool m_finished = false;
+        // oldBackupPath() when the entry began: one entry never mixes the
+        // two paths, whenever the bench flips the switch.
+        bool m_oldPath = false;
         // Held by pointer so the header does not drag zlib in.
         std::shared_ptr<void> m_deflater;
+        // CRC and SHA-256 of a large entry, on the writer's hashing thread
+        // from the write that takes the entry to HashOnThreadFrom bytes;
+        // until then, and for every smaller entry, m_crc and m_hasher inline.
+        hashing::BackgroundChecksum *m_background = nullptr;
     };
+
+    // An entry this large has its CRC and SHA-256 computed on a second
+    // thread while the next chunk is read and this one appended (the same
+    // threshold restore uses). The sums are the same either way.
+    static constexpr std::uint64_t HashOnThreadFrom = 1u << 20;
+    // EntrySink::write() takes a larger span (a whole file in memory) in
+    // slices of at most this much: hashed, then appended or deflated, one
+    // slice after the other.
+    static constexpr std::size_t WriteSliceBytes = 1u << 20;
 
     // Level 1 rather than 6 throughout: on real analysis files level 6
     // buys 1.2 MB out of a 26 MB saving for 2.5x the CPU. See
@@ -167,6 +191,13 @@ public:
     // writer was given at the start.
     void carryAlso(const std::vector<CentralEntry> &entries);
 
+    // Joins the hashing thread, if there is one, and frees its buffers;
+    // the next large entry starts a new one. Not while an entry is open.
+    // Abandoning an entry and
+    // finish() do this themselves; ArchiveUpdater::releaseHashThread() does it for a
+    // cancelled backup that waits for keep or discard between entries.
+    void releaseHashThread();
+
     // Carried entries followed by every entry added so far (excluding an
     // entry whose sink is still open).
     const std::vector<CentralEntry> &entries() const { return m_entries; }
@@ -184,6 +215,12 @@ private:
     std::size_t m_carriedCount = 0;
     bool m_sinkOpen = false;
     bool m_finished = false;
+    // One hashing thread for all the large entries of this writer, one after
+    // the other, so that its buffers stay warm; started by the first, gone
+    // with the writer, with finish(), with releaseHashThread(), or with an
+    // entry that was abandoned or failed.
+    // shared_ptr so the header needs no complete type.
+    std::shared_ptr<hashing::BackgroundChecksum> m_hashThread;
 };
 
 }  // namespace seabass::infrastructure::stick_backup

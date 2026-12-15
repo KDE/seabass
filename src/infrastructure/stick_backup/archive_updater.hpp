@@ -103,6 +103,11 @@ public:
     CommitResult commit(const BackupManifest &manifest);
     void abort();
 
+    // A cancelled backup waits, between entries, for keep (commit) or
+    // discard (abort), however long the user takes: the writer's hashing
+    // thread and its buffers go meanwhile. See Zip64Writer::releaseHashThread.
+    void releaseHashThread() { m_writer.releaseHashThread(); }
+
     std::uint64_t preLength() const { return m_record.preLength; }
     const std::vector<CentralEntry> &entries() const { return m_writer.entries(); }
     std::size_t carriedEntryCount() const { return m_carriedCount; }

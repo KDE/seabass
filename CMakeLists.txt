@@ -6657,6 +6657,14 @@ target_include_directories(backup_stick_error_paths_test PRIVATE src)
 target_link_libraries(backup_stick_error_paths_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_stick_error_paths_test COMMAND backup_stick_error_paths_test)
 
+# Hashing a large entry on a second thread changes neither the archive nor
+# what a failure or a cancel leaves behind.
+add_executable(backup_threaded_hash_test tests/backup_threaded_hash_test.cpp)
+target_link_libraries(backup_threaded_hash_test PRIVATE seabass_core_testing)
+target_include_directories(backup_threaded_hash_test PRIVATE src)
+target_link_libraries(backup_threaded_hash_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME backup_threaded_hash_test COMMAND backup_threaded_hash_test)
+
 # A stick or a folder that cannot be read is not one whose files were
 # deleted (#249).
 add_executable(backup_unreadable_stick_test tests/backup_unreadable_stick_test.cpp)

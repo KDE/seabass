@@ -1441,6 +1441,9 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         to.warnings = from.warnings;
     };
     auto makePending = [&](const BackupStickOutcome &soFar) {
+        if (impl->updater) {
+            impl->updater->releaseHashThread();
+        }
         copyCounts(soFar, impl->partial);
         impl->partial.status = BackupOutcomeStatus::Cancelled;
         BackupStickOutcome result;
