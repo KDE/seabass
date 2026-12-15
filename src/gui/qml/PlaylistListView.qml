@@ -4,6 +4,7 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import SeabassGui
 
 // The playlist list, narrowed by name with searchQuery (Browse's sidebar
@@ -535,8 +536,9 @@ ListView {
     // narrows the list, so a filter turns it off. A drop onto the middle of
     // a folder row puts the row last in that folder (the folder wears the
     // accent outline), a drop at the edge of a row puts it before or after
-    // that row in the row's own folder (an insertion line, indented to the
-    // folder it goes into). The list only says what was asked, with
+    // that row in the row's own folder (a faded copy of the row opens a
+    // gap there, at the depth it goes in, the rows below it a row lower,
+    // like a track dragged to reorder the track list). The list only says what was asked, with
     // treeMoveRequested(titles, parentTitles, beforeSibling), and the host
     // stages it and shows a refusal. Dropped where it already is, or into
     // itself, it asks nothing.
@@ -546,7 +548,7 @@ ListView {
     // The tree row being dragged (null when none), and what a drop at the
     // pointer would do now (null: nothing): {intoPath: the folder it goes
     // into when the pointer is on its middle, else "", parentTitles,
-    // before, lineY (content), lineDepth}.
+    // before, lineY (content: where the gap opens), lineDepth, rowHeight}.
     property var dragRow: null
     property var dropPlan: null
     readonly property bool rowDragging: root.dragRow !== null
@@ -639,7 +641,8 @@ ListView {
                 && (before === source.name || before === root.nextSiblingName(rows, si))) {
             return null;
         }
-        return {intoPath: into, parentTitles: parentTitles, before: before, lineY: lineY, lineDepth: lineDepth};
+        return {intoPath: into, parentTitles: parentTitles, before: before, lineY: lineY, lineDepth: lineDepth,
+                rowHeight: item.height};
     }
     // A drop below the last row, in the empty part of the list: the row
     // goes last at the top level. This is how a row leaves an open folder
@@ -655,7 +658,8 @@ ListView {
         if (rows[si].depth === 0 && root.nextSiblingName(rows, si).length === 0) {
             return null;
         }
-        return {intoPath: "", parentTitles: [], before: "", lineY: item.y + item.height, lineDepth: 0};
+        return {intoPath: "", parentTitles: [], before: "", lineY: item.y + item.height, lineDepth: 0,
+                rowHeight: item.height};
     }
     function beginRowDrag(row) {
         root.dragRow = row ?? null;
@@ -669,7 +673,40 @@ ListView {
         }
         const p = root.mapFromItem(null, scenePosition.x, scenePosition.y);
         root.dragPoint = p;
-        root.dropPlan = root.canMoveTree ? root.planDrop(root.dragRow, p.y + root.contentY) : null;
+        // Off the list, nothing is dropped.
+        if (!root.canMoveTree || p.x < 0 || p.y < 0 || p.x > root.width || p.y > root.height) {
+            root.dropPlan = null;
+            return;
+        }
+        let y = p.y + root.contentY;
+        const plan = root.dropPlan;
+        if (plan !== null && plan.intoPath.length === 0) {
+            // The gap is open: the rows below it sit a row lower, so the
+            // pointer there is over the row a row above; over the gap
+            // itself the plan stays (the same way the track list does it).
+            if (y >= plan.lineY + plan.rowHeight) {
+                y -= plan.rowHeight;
+            } else if (y >= plan.lineY) {
+                return;
+            }
+        }
+        root.dropPlan = root.planDrop(root.dragRow, y);
+    }
+    // How far a row (or the footer) at content height y moves down for the
+    // open gap.
+    function gapShiftFor(y) {
+        const plan = root.dropPlan;
+        return plan !== null && plan.intoPath.length === 0 && y >= plan.lineY ? plan.rowHeight : 0;
+    }
+    // Escape puts the drag away: nothing is dropped.
+    function cancelRowDrag() {
+        root.dragRow = null;
+        root.dropPlan = null;
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.rowDragging
+        onActivated: root.cancelRowDrag()
     }
     function endRowDrag() {
         const row = root.dragRow;
@@ -714,18 +751,62 @@ ListView {
             }
         }
     }
-    // Where it goes: an insertion line, and the row dragged, by its name.
+    // Where it goes: a faded copy of the row dragged in the gap, at the
+    // depth it goes in. It takes no mouse input and is no part of the model.
     Rectangle {
-        objectName: "playlistDropLine"
+        id: dropGhost
+        objectName: "playlistDropGhost"
         parent: root.contentItem
         z: 5
-        visible: root.dropPlan !== null && root.dropPlan.intoPath.length === 0
-        x: 8 + (root.dropPlan !== null ? root.dropPlan.lineDepth : 0) * Theme.iconSizeSmall
-        y: (root.dropPlan !== null ? root.dropPlan.lineY : 0) - height / 2
-        width: root.width - x - 8
-        height: 2
-        radius: 1
-        color: Theme.accent
+        readonly property bool shown: root.dropPlan !== null && root.dropPlan.intoPath.length === 0
+            && root.dragRow !== null
+        readonly property int depth: shown ? root.dropPlan.lineDepth : 0
+        visible: shown
+        enabled: false
+        x: 0
+        y: shown ? root.dropPlan.lineY : 0
+        width: root.width
+        height: shown ? root.dropPlan.rowHeight : 0
+        radius: Theme.cornerRadius
+        color: Theme.rowHover
+        border.color: Theme.accent
+        border.width: 1
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: Theme.rowSpacing + dropGhost.depth * Theme.iconSizeSmall
+            anchors.rightMargin: Theme.rowSpacing
+            spacing: Theme.rowSpacing
+            opacity: 0.45
+            Item {
+                visible: root.hasFolders
+                Layout.preferredWidth: root.hasFolders ? Theme.iconSizeSmall : 0
+                Layout.preferredHeight: Theme.iconSizeSmall
+            }
+            PlaylistThumbnail {
+                objectName: "playlistDropGhostThumbnail"
+                visible: root.dragRow !== null && !root.dragRow.folder
+                Layout.preferredWidth: implicitWidth
+                Layout.preferredHeight: implicitHeight
+                Layout.alignment: Qt.AlignVCenter
+                source: root.dragRow !== null ? ((root.scanController.playlistThumbnails || {})[root.dragRow.path] ?? "") : ""
+            }
+            SeabassIcon {
+                objectName: "playlistDropGhostIcon"
+                visible: root.dragRow !== null && root.dragRow.folder
+                Layout.preferredWidth: Theme.iconSizeSmall
+                Layout.preferredHeight: Theme.iconSizeSmall
+                Layout.alignment: Qt.AlignVCenter
+                iconName: "folder"
+                size: Theme.iconSizeSmall * 0.75
+                color: Theme.textMuted
+            }
+            Label {
+                objectName: "playlistDropGhostName"
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: root.dragRow !== null ? root.dragRow.name : ""
+            }
+        }
     }
     Rectangle {
         objectName: "playlistDragGhost"
@@ -826,6 +907,12 @@ ListView {
         // (the rows shown are then not the tree).
         dragEnabled: root.canMoveTree && treeRow !== undefined && !isFixed && !isNew
         moveDropTarget: root.dropPlan !== null && root.dropPlan.intoPath === modelData
+        // Down a row while the gap of a dragged row is open above it.
+        readonly property real contentTop: y
+        transform: Translate {
+            y: root.gapShiftFor(contentTop)
+            Behavior on y { NumberAnimation { duration: Theme.shortTransitionDuration } }
+        }
         onRowDragStarted: root.beginRowDrag(treeRow)
         onRowDragMoved: scenePosition => root.moveRowDrag(scenePosition)
         onRowDragFinished: root.endRowDrag()
@@ -917,6 +1004,11 @@ ListView {
         width: root.width
         visible: root.canCreate
         height: visible ? implicitHeight : 0
+        readonly property real contentTop: y
+        transform: Translate {
+            y: root.gapShiftFor(contentTop)
+            Behavior on y { NumberAnimation { duration: Theme.shortTransitionDuration } }
+        }
         ItemDelegate {
             objectName: "createPlaylistRow"
             width: root.width

@@ -115,10 +115,32 @@ TestCase {
         mouseMove(list, p.x + 4, p.y + 20, 20, Qt.LeftButton);
     }
 
+    // Every row has come to rest: the gap's shift is animated, and a point
+    // on a row is read where the row is shown.
+    function settled(list) {
+        for (const item of list.contentItem.children) {
+            if (item.transform !== undefined && item.transform.length > 0
+                    && item.transform[0].y !== list.gapShiftFor(item.y)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // To a place on a row, as the pointer would be moved: the gap a move
+    // opens moves the rows, so it moves on until the place stays on that row.
     function dragTo(list, name, f) {
-        const p = at(list, name, f);
-        mouseMove(list, p.x, p.y - 4, 20, Qt.LeftButton);
-        mouseMove(list, p.x, p.y, 20, Qt.LeftButton);
+        for (let i = 0; i < 4; ++i) {
+            tryVerify(() => settled(list), 2000, "rows at rest");
+            const p = at(list, name, f);
+            mouseMove(list, p.x, p.y - 4, 20, Qt.LeftButton);
+            mouseMove(list, p.x, p.y, 20, Qt.LeftButton);
+            tryVerify(() => settled(list), 2000, "rows at rest");
+            const q = at(list, name, f);
+            if (Math.abs(q.y - p.y) < 1) {
+                return;
+            }
+        }
     }
 
     function drop(list) {
@@ -155,7 +177,7 @@ TestCase {
         dragStart(m.list, "Solo");
         dragTo(m.list, "Sets", 0.5);
         verify(row(m.list, "Sets").moveDropTarget, "the folder is marked");
-        verify(!findChild(m.list, "playlistDropLine").visible, "no line for a folder");
+        verify(!findChild(m.list, "playlistDropGhost").visible, "no ghost row for a folder");
         drop(m.list);
         compare(m.list.moves.join(), "Solo > Sets > ");
         verify(!row(m.list, "Sets").moveDropTarget);
@@ -196,12 +218,12 @@ TestCase {
         const m = makeList();
         dragStart(m.list, "Solo");
         dragTo(m.list, "Sets/Peak", 0.2);
-        const line = findChild(m.list, "playlistDropLine");
-        verify(line.visible, "an insertion line");
+        const ghost = findChild(m.list, "playlistDropGhost");
+        verify(ghost.visible, "a ghost row");
+        // Where Peak was, Peak a row lower, at the depth of the folder.
         const peak = row(m.list, "Sets/Peak");
-        verify(Math.abs(line.mapToItem(m.list, 0, line.height / 2).y - peak.mapToItem(m.list, 0, 0).y) <= 2);
-        // Indented to the folder it goes into, not to the margin.
-        verify(line.x > row(m.list, "Solo").mapToItem(m.list.contentItem, 8, 0).x);
+        tryVerify(() => Math.abs(ghost.y - peak.y) <= 2, 2000);
+        compare(ghost.depth, 1);
         verify(!row(m.list, "Sets").moveDropTarget && !peak.moveDropTarget);
         drop(m.list);
         compare(m.list.moves.join(), "Solo > Sets > Peak");
@@ -256,9 +278,9 @@ TestCase {
         dragStart(m.list, "Sets/Warmup");
         mouseMove(m.list, below.x, below.y + 4, 20, Qt.LeftButton);
         mouseMove(m.list, below.x, below.y + 10, 20, Qt.LeftButton);
-        const line = findChild(m.list, "playlistDropLine");
-        verify(line.visible, "an insertion line");
-        compare(line.x, 8, "at the margin");
+        const ghost = findChild(m.list, "playlistDropGhost");
+        verify(ghost.visible, "a ghost row");
+        compare(ghost.depth, 0, "at the top level");
         drop(m.list);
         compare(m.list.moves.join(), "Sets/Warmup >  > ");
         // Now last at the top level: there already.
@@ -287,9 +309,102 @@ TestCase {
         const p = at(m.list, "All tracks", 0.5);
         mouseMove(m.list, p.x, p.y, 20, Qt.LeftButton);
         verify(m.list.dropPlan === null);
-        verify(!findChild(m.list, "playlistDropLine").visible);
+        verify(!findChild(m.list, "playlistDropGhost").visible);
         drop(m.list);
         compare(m.list.moves.length, 0);
+    }
+
+    // The ghost row: where a drop would land, shown like the track list's gap.
+    function test_aGhostRowOpensWhereTheDragWouldLandAndPushesTheRowsBelow() {
+        const m = makeList();
+        const ghost = findChild(m.list, "playlistDropGhost");
+        verify(!ghost.visible);
+        const peak = row(m.list, "Sets/Peak");
+        const peakY = peak.y;
+        const soloY = row(m.list, "Solo").y;
+        dragStart(m.list, "Solo");
+        dragTo(m.list, "Sets/Peak", 0.2);
+        verify(ghost.visible);
+        compare(ghost.depth, 1);
+        compare(ghost.height, peak.height);
+        compare(ghost.width, m.list.width);
+        compare(findChild(ghost, "playlistDropGhostName").text, "Solo");
+        verify(!ghost.enabled, "no mouse input");
+        compare(ghost.y, peakY);
+        // Peak and every row after it sit a row lower; the rows above stay.
+        tryVerify(() => peak.mapToItem(m.list.contentItem, 0, 0).y === peakY + ghost.height, 2000);
+        tryVerify(() => row(m.list, "Empty").transform[0].y === ghost.height, 2000);
+        compare(row(m.list, "Sets/Warmup").transform[0].y, 0);
+        // The rows themselves did not move: the list does not jump.
+        compare(peak.y, peakY);
+        compare(row(m.list, "Solo").y, soloY);
+        compare(m.list.contentY, 0);
+        // Staged exactly as before.
+        drop(m.list);
+        verify(!ghost.visible, "gone on drop");
+        compare(m.list.moves.join(), "Solo > Sets > Peak");
+        tryVerify(() => row(m.list, "Sets/Peak").transform[0].y === 0, 2000);
+    }
+
+    function test_aGhostRowShowsAtTheEndOnTheTopLevelBelowTheLastRow() {
+        const m = makeList();
+        const ghost = findChild(m.list, "playlistDropGhost");
+        dragStart(m.list, "Sets/Warmup");
+        dragTo(m.list, "Empty", 0.9);
+        verify(ghost.visible);
+        compare(ghost.depth, 0);
+        const empty = row(m.list, "Empty");
+        compare(ghost.y, empty.y + empty.height);
+        drop(m.list);
+        verify(!ghost.visible);
+        compare(m.list.moves.join(), "Sets/Warmup >  > ");
+    }
+
+    function test_aFolderDropShowsNoGhostRowOnlyTheOutline() {
+        const m = makeList();
+        dragStart(m.list, "Solo");
+        dragTo(m.list, "Crate", 0.5);
+        verify(!findChild(m.list, "playlistDropGhost").visible);
+        verify(row(m.list, "Crate").moveDropTarget);
+        compare(row(m.list, "Empty").transform[0].y, 0);
+        drop(m.list);
+    }
+
+    function test_noGhostRowWhereADropIsNotPossible() {
+        const m = makeList();
+        const ghost = findChild(m.list, "playlistDropGhost");
+        dragStart(m.list, "Sets");
+        dragTo(m.list, "Sets/Warmup", 0.5);
+        verify(!ghost.visible, "a folder into its own subtree");
+        dragTo(m.list, "Sets", 0.2);
+        verify(!ghost.visible, "onto itself");
+        dragTo(m.list, "Crate", 0.2);
+        verify(ghost.visible, "a possible place shows one");
+        dragTo(m.list, "All tracks", 0.5);
+        verify(!ghost.visible, "no tree row");
+        drop(m.list);
+        compare(m.list.moves.length, 0);
+    }
+
+    function test_theGhostRowGoesWhenTheDragIsCancelledOrLeavesTheList() {
+        const m = makeList();
+        const ghost = findChild(m.list, "playlistDropGhost");
+        dragStart(m.list, "Solo");
+        dragTo(m.list, "Sets", 0.2);
+        verify(ghost.visible);
+        keyClick(Qt.Key_Escape);
+        verify(!ghost.visible, "Escape");
+        verify(!m.list.rowDragging);
+        drop(m.list);
+        compare(m.list.moves.length, 0);
+        dragStart(m.list, "Solo");
+        dragTo(m.list, "Sets", 0.2);
+        verify(ghost.visible);
+        mouseMove(m.list, m.list.width + 40, 100, 20, Qt.LeftButton);
+        verify(!ghost.visible, "left the list");
+        drop(m.list);
+        compare(m.list.moves.length, 0);
+        verify(!m.list.rowDragging);
     }
 
     function test_allTracksCannotBeDragged() {
