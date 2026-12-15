@@ -78,7 +78,7 @@ void constantPreset(const std::string &name, double trueBpm)
     within(c.drift.ms, -2.0, 2.0, name + ": no drift over the track");
     within(c.cover, 0.98, 1.0, name + ": beats from the start of the track to its end");
     within(analysis.confidence, 0.5, 1.0, name + ": most windows agree with the grid");
-    check(!analysis.followsTempo, name + ": said to be one straight grid");
+    check(analysis.shape != musicanalyze::GridShape::FollowTempo, name + ": said to be one straight grid");
 }
 
 // A preset whose tempo moves: the grid found moves with it. `within8` and
@@ -99,7 +99,7 @@ void movingPreset(const std::string &name, double within8, double within20)
     within(given.offset.medianMs - c.offset.medianMs, -FollowedGridEarlierMs - 1e-6,
            -FollowedGridEarlierMs + 1e-6, name + ": given out early by what it is calibrated by");
     check(c.candidateShape.kind == GridShapeKind::Moving, name + ": a grid that moves");
-    check(analysis.followsTempo, name + ": said to follow the tempo");
+    check(analysis.shape == musicanalyze::GridShape::FollowTempo, name + ": said to follow the tempo");
     within(c.hits.within8Ms, within8, 1.0, name + ": true beats with one of ours within 8 ms");
     within(c.hits.within20Ms, within20, 1.0, name + ": true beats with one of ours within 20 ms");
     check(c.drift.known, name + ": the drift is known");
@@ -855,8 +855,8 @@ void theOneCall()
         same = one.grid.beats[i].timeMs == fromSource.beats[i].timeMs;
     }
     check(same, "the one call: the same beats to the last digit");
-    within(one.bpm, 123.99, 124.01, "the one call: the tempo of a straight grid, not rounded");
-    check(!one.grid.followsTempo, "the one call: a straight grid is said to be one");
+    within(one.grid.usualBpm, 123.99, 124.01, "the one call: the tempo of a straight grid, not rounded");
+    check(one.grid.shape != musicanalyze::GridShape::FollowTempo, "the one call: a straight grid is said to be one");
     check(one.waveform.entries.size() == waveformEntryCount(house.samples.size(), house.sampleRate)
               && !one.waveform.entries.empty(),
           "the one call: a waveform of 150 entries a second");
@@ -866,7 +866,7 @@ void theOneCall()
     std::string sourceError = "not looked at";
     const AudioAnalysis read = analyseAudio(houseSource, GridOptions{}, &sourceError);
     bool sameRead = read.grid.beats.size() == one.grid.beats.size() && read.waveform.entries.size() == one.waveform.entries.size()
-                    && read.bpm == one.bpm && read.key.key == one.key.key && read.key.margin == one.key.margin && sourceError.empty();
+                    && read.grid.usualBpm == one.grid.usualBpm && read.key.key == one.key.key && read.key.margin == one.key.margin && sourceError.empty();
     for (std::size_t i = 0; sameRead && i < one.grid.beats.size(); ++i) {
         sameRead = read.grid.beats[i].timeMs == one.grid.beats[i].timeMs;
     }
@@ -880,8 +880,8 @@ void theOneCall()
 
     const synth::SynthTrack drummer = synth::renderSynthTrack(*synth::synthPreset("live-drummer-96"));
     const AudioAnalysis followed = analyseAudio(drummer.samples, drummer.sampleRate);
-    check(followed.grid.followsTempo, "the one call: a drummer's grid is said to follow the tempo");
-    within(followed.bpm, 90.0, 102.0, "the one call: a drummer's usual tempo");
+    check(followed.grid.shape == musicanalyze::GridShape::FollowTempo, "the one call: a drummer's grid is said to follow the tempo");
+    within(followed.grid.usualBpm, 90.0, 102.0, "the one call: a drummer's usual tempo");
 
     // The range goes through: a kick at 170 BPM is at 170 or 85 in the
     // default range and at a third or a quarter of it in 40 to 80.
@@ -890,11 +890,11 @@ void theOneCall()
     for (double at = 0.3; at < 118.0; at += 60.0 / 170.0) {
         addKick(fast, rate, at);
     }
-    within(analyseAudio(fast, rate).bpm, 84.0, 171.0, "the one call: a kick at 170 in the default range");
-    within(analyseAudio(fast, rate, GridOptions{.tempoRange = {.lowestBpm = 40.0, .highestBpm = 80.0}}).bpm, 40.0, 80.0, "the one call: the same kick in 40 to 80");
+    within(analyseAudio(fast, rate).grid.usualBpm, 84.0, 171.0, "the one call: a kick at 170 in the default range");
+    within(analyseAudio(fast, rate, GridOptions{.tempoRange = {.lowestBpm = 40.0, .highestBpm = 80.0}}).grid.usualBpm, 40.0, 80.0, "the one call: the same kick in 40 to 80");
 
     const AudioAnalysis nothing = analyseAudio({}, rate);
-    check(!nothing.grid.isValid() && nothing.grid.beats.empty() && nothing.bpm == 0.0 && nothing.waveform.entries.empty(),
+    check(!nothing.grid.isValid() && nothing.grid.beats.empty() && nothing.grid.usualBpm == 0.0 && nothing.waveform.entries.empty(),
           "the one call: no samples is an error, no grid, no tempo and no waveform");
 }
 

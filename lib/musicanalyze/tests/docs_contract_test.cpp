@@ -163,10 +163,11 @@ int main()
     // Every public function: a \brief, a \param for each parameter, a
     // \return that says what an error looks like, and a \since.
     const std::vector<FunctionContract> functions = {
-        {"grid.hpp", "TempoRange usableTempoRange(", {"range"}},
-        {"grid.hpp", "GridAnalysis gridFromSamples(", {"samples", "sampleRateHz", "options"}},
+        {"grid.hpp", "TempoRange normalized() const", {}},
+        {"grid.hpp", "bool isBeatGridSampleRateSupported(", {"sampleRateHz"}},
+        {"grid.hpp", "BeatGridAnalysis analyzeBeatGrid(", {"samples", "sampleRateHz", "options"}},
         {"grid.hpp", "void feed(std::span<const float> samples)", {"samples"}},
-        {"grid.hpp", "GridAnalysis finish()", {}},
+        {"grid.hpp", "BeatGridAnalysis finish()", {}},
         {"grid.hpp", "double usualBpm(", {"beats"}},
         {"key.hpp", "std::string keyName(", {"key"}},
         {"key.hpp", "KeyAnalysis keyFromSamples(", {"samples", "sampleRateHz"}},

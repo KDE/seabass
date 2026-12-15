@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL
 
 /// \file
-/// \brief The beat grid of a track: TempoRange, GridShape, GridOptions, GridAnalysis, gridFromSamples(), BeatGridAnalyzer, usualBpm().
+/// \brief The beat grid of a track: TempoRange, GridShape, GridOptions, BeatGridAnalysis, analyzeBeatGrid(), BeatGridAnalyzer, usualBpm().
 
 #pragma once
 
@@ -14,6 +14,7 @@
 
 #include "musicanalyze/beat.hpp"
 #include "musicanalyze/error.hpp"
+#include "musicanalyze/version.hpp"
 
 namespace musicanalyze
 {
@@ -43,10 +44,25 @@ struct TempoRange
     double lowestBpm = 70.0;
     /// The highest tempo the analysis may give out.
     double highestBpm = 180.0;
+
+    /// \brief The range an analysis works with when given this one.
+    /// \return The same range, made valid by the rules above; what is no
+    /// range at all (an end of 0 or less, the top under the bottom, an end
+    /// that is no number) is the default one. A result's `tempoRange` is
+    /// this.
+    /// \since 0.9 (the free function usableTempoRange() before)
+    TempoRange normalized() const;
+    /// Equal when both ends are.
+    bool operator==(const TempoRange &other) const = default;
 };
 
 /// The shape of a grid: one tempo from the first beat to the last, or one
-/// that follows a tempo that moves. Asked for in GridOptions.
+/// that follows a tempo that moves. Asked for in GridOptions, and said on
+/// a result (BeatGridAnalysis::shape) in the same words: there a grid
+/// that follows the tempo is FollowTempo, a straight one at the tempo
+/// measured StraightOnly, and a straight one at the whole BPM that the
+/// preference for one chose StraightWholeBpm; a result is never
+/// PreferWholeBpm.
 /// \since 0.9
 enum class GridShape {
     /// The default: a straight grid where one tempo holds the track, a
@@ -79,25 +95,36 @@ struct GridOptions
     GridShape shape = GridShape::FollowTempo;
 };
 
-/// \brief The range an analysis works with when given `range`.
-/// \param range The wanted range; no range at all is the default one.
-/// \return The same range, made valid by the rules above.
-/// \since 0.1
-TempoRange usableTempoRange(TempoRange range);
-
 /// What the analyzer makes of a track: every beat it found, sample 0 of
-/// the audio at 0 ms, and how sure it is.
-struct GridAnalysis
+/// the audio at 0 ms, how sure it is, and what made it.
+/// \since 0.9 (named GridAnalysis before)
+struct BeatGridAnalysis
 {
     /// Every beat found, in order, sample 0 of the audio at 0 ms.
     std::vector<Beat> beats;
-    /// 0 to 1: how much of the track the grid explains.
+    /// The grid's tempo as one number, usualBpm() of its beats: 0 without
+    /// two beats, and on a grid that follows the tempo the track's usual
+    /// tempo, not the tempo everywhere.
+    /// \since 0.9 (Analysis::bpm before)
+    double usualBpm = 0.0;
+    /// 0 to 1, how much of the track the grid explains.
     double confidence = 0.0;
-    /// The beats follow a tempo that moves: a list of beats whose spacing
-    /// changes, where false means one tempo from one place, start to end.
-    /// A followed grid is the one to look at before trusting it: on music
-    /// with a steady tempo it is rarely needed.
-    bool followsTempo = false;
+    /// The grid's shape: GridShape::FollowTempo where the beats follow a
+    /// tempo that moves (their spacing changes), GridShape::StraightOnly
+    /// where one tempo runs from one place start to end, and
+    /// GridShape::StraightWholeBpm where that tempo is the whole BPM the
+    /// preference for one chose. A followed grid is the one to look at
+    /// before trusting it: on music with a steady tempo it is rarely
+    /// needed. StraightOnly where there are no beats.
+    /// \since 0.9 (the bool followsTempo before)
+    GridShape shape = GridShape::StraightOnly;
+    /// The tempo range the analysis worked in: the one asked for,
+    /// TempoRange::normalized(). The default range from a spent analyzer.
+    /// \since 0.9
+    TempoRange tempoRange;
+    /// The GridRevision that made the result.
+    /// \since 0.9
+    int revision = GridRevision;
     /// AnalysisError::None when the analyzer ran. Audio it could not work
     /// on is reported here rather than as an empty grid, which would read
     /// as "no beats in this track" (speech, ambience): NoSampleRate,
@@ -120,6 +147,13 @@ struct GridAnalysis
 /// every band has room. No file a DJ plays is sampled that low.
 constexpr int GridLowestSampleRateHz = 8000;
 
+/// \brief Whether a beat grid is looked for in audio at this rate.
+/// \param sampleRateHz The rate to ask about, in Hz.
+/// \return True from GridLowestSampleRateHz up; a caller can ask before it
+/// decodes a whole file for AnalysisError::SampleRateTooLow.
+/// \since 0.9
+bool isBeatGridSampleRateSupported(int sampleRateHz);
+
 /// \brief The beat grid of a track.
 /// \param samples Mono audio, full scale 1.0, sample 0 at 0 ms of the beats
 /// that come back; read once and not kept. No samples is an error.
@@ -131,7 +165,7 @@ constexpr int GridLowestSampleRateHz = 8000;
 /// GridLowestSampleRateHz: `error` says so (NoSamples, NoSampleRate,
 /// SampleRateTooLow). Audio too short to repeat itself is no error: it
 /// has no beats, and `error` stays AnalysisError::None.
-/// \since 0.1
+/// \since 0.1 (named gridFromSamples() until 0.9)
 /// \details
 /// What it listens to: the audio from 30 Hz to 5 kHz in five bands, the
 /// envelope of each, and of the envelopes only the rises. Summed, they are
@@ -202,12 +236,12 @@ constexpr int GridLowestSampleRateHz = 8000;
 ///
 /// What it does not do yet: say which beat starts the bar (beatInBar is
 /// 0).
-GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {});
+BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {});
 
 /// \brief The grid of audio that comes in pieces.
 ///
 /// feed() the pieces in order, of any length, then finish(). The grid is
-/// the one gridFromSamples() makes of the pieces joined (which is this, fed
+/// the one analyzeBeatGrid() makes of the pieces joined (which is this, fed
 /// once). What is held meanwhile is a few seconds of audio and what was
 /// heard so far (about 45 MB, and 4.2 MB a minute of music), and never the
 /// track. No sample rate or one too low, or nothing fed: the error says
@@ -244,7 +278,7 @@ public:
     /// given, or it was too low, or nothing was fed, or the analyzer was
     /// spent already (AnalysisError::AlreadyFinished).
     /// \since 0.2
-    GridAnalysis finish();
+    BeatGridAnalysis finish();
 
 private:
     class State;
@@ -252,11 +286,12 @@ private:
 };
 
 /// \brief A grid's tempo as one number.
-/// \param beats The beats of a grid.
+/// \param beats The beats of a grid, any span of them (a vector, an array,
+/// a part of either).
 /// \return A minute over the middle gap between two beats, in beats per
 /// minute, not rounded; 0 without two beats. On a grid that follows the
 /// tempo it is the track's usual tempo, not the tempo everywhere.
 /// \since 0.1
-double usualBpm(const std::vector<Beat> &beats);
+double usualBpm(std::span<const Beat> beats);
 
 }  // namespace musicanalyze

@@ -2709,8 +2709,9 @@ std::optional<HitPlace> hitPlace(const std::vector<double> &beats, const HitSize
 
 }  // namespace
 
-TempoRange usableTempoRange(TempoRange range)
+TempoRange TempoRange::normalized() const
 {
+    TempoRange range = *this;
     // From 40 BPM, to 240: a beat every second and a half is as slow as
     // the tempo curve's windows of 8 s can follow, and a beat every
     // quarter of a second as fast as a fold tells a kick from a tick. At
@@ -2730,11 +2731,11 @@ namespace
 
 // The grid of a track from its onsets: all of the analysis after the
 // listening.
-GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, GridShape shape)
+BeatGridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, GridShape shape)
 {
     const bool preferWholeBpm = shape == GridShape::PreferWholeBpm || shape == GridShape::StraightWholeBpm;
     const bool straightOnly = shape == GridShape::StraightOnly || shape == GridShape::StraightWholeBpm;
-    GridAnalysis analysis;
+    BeatGridAnalysis analysis;
     const std::vector<double> &onsets = both.forBeat;
     const Periods allowed = periodsOf(range);
     // Under four beats of the slowest tempo there is nothing to repeat.
@@ -2806,6 +2807,8 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, GridSha
     // from a straight grid that is right more often than it finds a
     // tempo that moves.
     bool moves = false;
+    // Straight at the whole BPM the preference for one chose.
+    bool atWholeBpm = false;
     std::vector<double> followed;
     // How sure the grid is, 0 to 1: of the windows with a rhythm, the
     // share the straight grid explains; of a followed grid, the share of
@@ -2939,6 +2942,7 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, GridSha
                         ? wholeBpmGrid(onsets, *curve, allowed, {period, phase, sure}, followed, straightOnly)
                         : std::nullopt;
                 if (whole) {
+                    atWholeBpm = true;
                     period = whole->period;
                     phase = whole->phase;
                     straight = straightBeats(period, phase, last);
@@ -3002,7 +3006,7 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, GridSha
         }
     }
     analysis.confidence = sure;
-    analysis.followsTempo = moves;
+    analysis.shape = moves ? GridShape::FollowTempo : atWholeBpm ? GridShape::StraightWholeBpm : GridShape::StraightOnly;
     return analysis;
 }
 
@@ -3010,7 +3014,7 @@ GridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, GridSha
 
 // A minute over the middle gap. The middle, not the mean: a followed
 // grid's few long gaps over a breakdown would pull a mean down.
-double usualBpm(const std::vector<Beat> &beats)
+double usualBpm(std::span<const Beat> beats)
 {
     if (beats.size() < 2) {
         return 0.0;
@@ -3029,9 +3033,9 @@ class BeatGridAnalyzer::State
 {
 public:
     State(int sampleRateHz, const GridOptions &options)
-        : hasRate(sampleRateHz > 0), range(usableTempoRange(options.tempoRange)), shape(options.shape)
+        : hasRate(sampleRateHz > 0), range(options.tempoRange.normalized()), shape(options.shape)
     {
-        if (sampleRateHz >= GridLowestSampleRateHz) {
+        if (isBeatGridSampleRateSupported(sampleRateHz)) {
             listener.emplace(sampleRateHz);
         }
     }
@@ -3060,10 +3064,13 @@ void BeatGridAnalyzer::feed(std::span<const float> samples)
     }
 }
 
-GridAnalysis BeatGridAnalyzer::finish()
+BeatGridAnalysis BeatGridAnalyzer::finish()
 {
     if (!m_state || !m_state->hasRate || !m_state->any || !m_state->listener) {
-        GridAnalysis failed;
+        BeatGridAnalysis failed;
+        if (m_state) {
+            failed.tempoRange = m_state->range;
+        }
         if (!m_state) {
             failed.error = AnalysisError::AlreadyFinished;
         } else if (!m_state->hasRate) {
@@ -3081,10 +3088,18 @@ GridAnalysis BeatGridAnalyzer::finish()
     const GridShape shape = m_state->shape;
     // The listening is let go of before the grid is worked out.
     m_state.reset();
-    return gridFromOnsets(onsets, range, shape);
+    BeatGridAnalysis analysis = gridFromOnsets(onsets, range, shape);
+    analysis.usualBpm = usualBpm(analysis.beats);
+    analysis.tempoRange = range;
+    return analysis;
 }
 
-GridAnalysis gridFromSamples(std::span<const float> samples, int sampleRateHz, const GridOptions &options)
+bool isBeatGridSampleRateSupported(int sampleRateHz)
+{
+    return sampleRateHz >= GridLowestSampleRateHz;
+}
+
+BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options)
 {
     BeatGridAnalyzer analyzer(sampleRateHz, options);
     analyzer.feed(samples);

@@ -3118,7 +3118,7 @@ int main(int argc, char **argv)
                    && entry.waveformRevision == revisions.waveform);
             assert(entry.libraryVersion == musicanalyze::version());
             QSettings settings = openSeabassSettings();
-            const domain::TempoRange range = musicanalyze::usableTempoRange(storedAnalysisGridOptions(settings).tempoRange);
+            const domain::TempoRange range = storedAnalysisGridOptions(settings).tempoRange.normalized();
             std::cerr << "  " << name << ": tempo " << entry.tempoMin << " to " << entry.tempoMax << ", key '" << entry.key
                       << "' written " << entry.keyWritten << std::endl;
             assert(entry.tempoMin == local::formatTempoBpm(range.lowestBpm)

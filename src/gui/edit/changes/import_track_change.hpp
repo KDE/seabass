@@ -164,7 +164,7 @@ struct ImportAnalysis
     double bpm = 0.0;
     // As the analyser gives it, 0 to 1.
     double confidence = 0.0;
-    // The grid follows a tempo that moves (GridAnalysis::followsTempo):
+    // The grid follows a tempo that moves (musicanalyze::GridShape::FollowTempo):
     // one to look at before it is trusted.
     bool followsTempo = false;
     // The key the analyser heard, as rekordbox spells it ("F#m"); empty
@@ -195,8 +195,8 @@ struct ImportAnalysis
         int waveformRevision = 0;
         // musicanalyze::version().
         std::string libraryVersion;
-        // The tempo range the analysis ran with (musicanalyze::
-        // usableTempoRange() of the one asked for), as
+        // The tempo range the analysis ran with (the grid result's
+        // tempoRange: the one asked for, made valid), as
         // formatTempoBpm() writes it.
         std::string tempoMin;
         std::string tempoMax;

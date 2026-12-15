@@ -166,8 +166,8 @@ int main(int argc, char **argv)
     }
 
     std::printf("musicanalyze %s, grid revision %d\n", musicanalyze::version(), found.revisions.grid);
-    std::printf("tempo: %.2f BPM (%zu beats, confidence %.2f%s)\n", found.bpm, found.grid.beats.size(), found.grid.confidence,
-                found.grid.followsTempo ? ", follows a moving tempo" : "");
+    std::printf("tempo: %.2f BPM (%zu beats, confidence %.2f%s)\n", found.grid.usualBpm, found.grid.beats.size(),
+                found.grid.confidence, found.grid.shape == musicanalyze::GridShape::FollowTempo ? ", follows a moving tempo" : "");
     if (found.key.key) {
         std::printf("key: %s (margin %.3f)\n", musicanalyze::keyName(*found.key.key).c_str(), found.key.margin);
     } else {

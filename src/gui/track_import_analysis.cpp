@@ -174,11 +174,11 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
     cancel.throwIfCancelled();
     auto analysis = std::make_shared<ImportAnalysis>();
     analysis->waveform = std::move(made.waveform);
-    if (made.grid.isValid() && made.bpm > 0.0) {
+    if (made.grid.isValid() && made.grid.usualBpm > 0.0) {
         analysis->beats = std::move(made.grid.beats);
-        analysis->bpm = made.bpm;
+        analysis->bpm = made.grid.usualBpm;
         analysis->confidence = made.grid.confidence;
-        analysis->followsTempo = made.grid.followsTempo;
+        analysis->followsTempo = made.grid.shape == musicanalyze::GridShape::FollowTempo;
     }
     if (made.key.key) {
         analysis->key = domain::keyName(*made.key.key);
@@ -194,7 +194,7 @@ std::shared_ptr<const ImportAnalysis> analyseSourceForImport(
         damagedAudioField = damagedAudioLedgerField(analysis->damagedAudio);
     }
     if (const auto after = measure(); before && after == before) {
-        const domain::TempoRange used = musicanalyze::usableTempoRange(options.tempoRange);
+        const domain::TempoRange used = made.grid.tempoRange;
         ImportAnalysis::Provenance provenance;
         provenance.inputRevision = infrastructure::audio::AnalysisInputRevision;
         provenance.gridRevision = made.revisions.grid;

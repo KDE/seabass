@@ -27,13 +27,9 @@ struct Analysis
     /// The beat grid, on the samples' timeline: sample 0 at 0 ms. Its
     /// `error` says why there is none; no beats and no error is a track
     /// with no beat the analyzer could find (speech, ambience).
-    /// `followsTempo` marks a grid whose spacing changes; `confidence`
-    /// how much of the track the grid explains.
-    GridAnalysis grid;
-    /// The grid's tempo as one number, usualBpm() of its beats: 0
-    /// without a grid of two beats, and on a grid that follows the tempo
-    /// the track's usual tempo, not the tempo everywhere.
-    double bpm = 0.0;
+    /// `usualBpm` is its tempo as one number, `shape` says whether its
+    /// spacing changes, `confidence` how much of the track it explains.
+    BeatGridAnalysis grid;
     /// The musical key, where one could be read; keyName() spells it as
     /// DJ libraries do ("Fm", "Db"). `margin` tells a clear key from a
     /// close call.
@@ -43,7 +39,8 @@ struct Analysis
     /// the grid does not depend on it.
     AudioWaveform waveform;
     /// What made each part (version.hpp): to be kept beside the result
-    /// by whoever stores it.
+    /// by whoever stores it. The same numbers as each part's own
+    /// `revision`, gathered for convenience.
     Revisions revisions;
 };
 

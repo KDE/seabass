@@ -203,11 +203,11 @@ MetronomeTrack::Result MetronomeTrack::analyseFile(const QString &path, const mu
     for (const musicanalyze::WaveformEntry &entry : found.waveform.entries) {
         result.levels.push_back(entry.overall);
     }
-    result.bpm = found.bpm;
+    result.bpm = found.grid.usualBpm;
     if (found.key.key) {
         result.key = QString::fromStdString(musicanalyze::keyName(*found.key.key));
     }
-    result.followsTempo = found.grid.followsTempo;
+    result.followsTempo = found.grid.shape == musicanalyze::GridShape::FollowTempo;
     return result;
 }
 

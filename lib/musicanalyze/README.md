@@ -41,7 +41,7 @@ const musicanalyze::Analysis found = musicanalyze::analyze(samples, 44100);
 for (const musicanalyze::Beat &beat : found.grid.beats) {
     // beat.timeMs, from the first sample
 }
-// found.bpm, found.grid.followsTempo
+// found.grid.usualBpm, found.grid.shape (musicanalyze::GridShape)
 // found.grid.isValid(), else found.grid.error says why (musicanalyze::AnalysisError)
 // found.key.key (with musicanalyze::keyName()), found.key.margin
 // found.waveform.entries: 150 a second, low / mid / high / overall
@@ -61,7 +61,7 @@ const musicanalyze::Analysis found = analyzer.finish();
 ```
 
 Each part can be called on its own, whole or in pieces:
-`gridFromSamples()` and `BeatGridAnalyzer` (grid.hpp), `keyFromSamples()`
+`analyzeBeatGrid()` and `BeatGridAnalyzer` (grid.hpp), `keyFromSamples()`
 and `KeyAnalyzer` (key.hpp), `waveformFromSamples()` and `WaveformMeter`
 (waveform.hpp). The headers say what each listens to and how it decides.
 Each result's `error` says why there is none, as one `AnalysisError`

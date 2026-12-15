@@ -52,7 +52,7 @@ class SeabassGridAnalyser : public GridAnalyser
 {
 public:
     explicit SeabassGridAnalyser(const GridOptions &options = {})
-        : m_options{musicanalyze::usableTempoRange(options.tempoRange), options.shape}
+        : m_options{options.tempoRange.normalized(), options.shape}
     {
     }
 
@@ -80,9 +80,9 @@ public:
     // The same analysis of samples the caller holds already (mono, on the
     // timeline the beats come back on). No samples, or no sample rate:
     // the error says so.
-    musicanalyze::GridAnalysis analyseSamples(std::span<const float> samples, int sampleRateHz) const
+    musicanalyze::BeatGridAnalysis analyseSamples(std::span<const float> samples, int sampleRateHz) const
     {
-        return musicanalyze::gridFromSamples(samples, sampleRateHz, m_options);
+        return musicanalyze::analyzeBeatGrid(samples, sampleRateHz, m_options);
     }
 
     // The range in use: the one given, made valid.

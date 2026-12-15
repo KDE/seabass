@@ -69,10 +69,10 @@
 //   named no key takes it), 0 otherwise. Never 1 beside "-".
 // - analysedAtUnix: when the save that wrote the analysis recorded it.
 // - gridConfidence: the analyser's confidence in its grid
-//   (musicanalyze::GridAnalysis::confidence), 0 to 1 with exactly three
+//   (musicanalyze::BeatGridAnalysis::confidence), 0 to 1 with exactly three
 //   decimals ("0.875", formatGridConfidence()); gridFollowsTempo: 1 for a
 //   grid whose spacing follows a moving tempo
-//   (GridAnalysis::followsTempo), 0 for one tempo. Both "-" where the
+//   (musicanalyze::GridShape::FollowTempo), 0 for one tempo. Both "-" where the
 //   analysis made no grid; never one without the other.
 // - keyMargin: how far the key heard scored above the next
 //   (musicanalyze::KeyAnalysis::margin), 0 or more with exactly two

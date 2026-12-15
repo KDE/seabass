@@ -24,13 +24,13 @@ namespace seabass::domain
 // (PcmSource::error) and a baseline analyser that would not run have no
 // place among the library's own errors. isValid() or `failure` is the
 // one to check: the library's `error` stays None where the source failed.
-struct GridAnalysis : musicanalyze::GridAnalysis
+struct GridAnalysis : musicanalyze::BeatGridAnalysis
 {
     GridAnalysis() = default;
     // The library's result, its error (if any) put into words for a
     // report.
-    explicit GridAnalysis(musicanalyze::GridAnalysis analysis)
-        : musicanalyze::GridAnalysis(std::move(analysis)), failure(musicanalyze::errorString(error))
+    explicit GridAnalysis(musicanalyze::BeatGridAnalysis analysis)
+        : musicanalyze::BeatGridAnalysis(std::move(analysis)), failure(musicanalyze::errorString(error))
     {
     }
     // Empty when the analyser ran; otherwise why not, for a report and
@@ -39,7 +39,7 @@ struct GridAnalysis : musicanalyze::GridAnalysis
     // A grid only where there is no failure: a source that failed leaves
     // the library's `error` at None, and this hides the library's
     // isValid(), which looks at `error` alone.
-    bool isValid() const { return musicanalyze::GridAnalysis::isValid() && failure.empty(); }
+    bool isValid() const { return musicanalyze::BeatGridAnalysis::isValid() && failure.empty(); }
 };
 
 // A beat grid analyser over the PcmSource port, so it runs on generated

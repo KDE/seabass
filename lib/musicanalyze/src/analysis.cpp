@@ -21,7 +21,6 @@ Analysis Analyzer::finish()
     Analysis analysis;
     analysis.waveform = m_waveform.finish();
     analysis.grid = m_grid.finish();
-    analysis.bpm = usualBpm(analysis.grid.beats);
     analysis.key = m_key.finish();
     analysis.revisions = revisions();
     return analysis;
