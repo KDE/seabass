@@ -208,17 +208,38 @@ int main(int argc, char **argv)
     controller.deleteBackup();
     assert(!controller.busy() && fs::exists(a) && "deleting it waits for the recording");
     flac.release();
-    const QByteArray aSha = sha(a);
-    assert(!aSha.isEmpty());
     assert(controller.lastBackup().value("exists").toBool());
-    std::cout << "ok: the first backup is MYSTICK.zip\n";
+    // An update that replaces a file leaves the old copy behind as dead
+    // space, so the page offers Compact for MYSTICK.zip.
+    writeFile(stick / "Contents" / "a.mp3", std::string(20'000, 'c'));
+    controller.backUp();
+    settle(controller, previews);
+    assert(controller.deadSpace().value("deadBytes").toLongLong() > 0 && "Compact is offered");
+    QByteArray aSha = sha(a);
+    assert(!aSha.isEmpty());
+    std::cout << "ok: the first backup is MYSTICK.zip, with dead space after an update\n";
 
     // ---- a new name: nothing moves, the next run is a new full backup ----
     controller.setBackupName(QStringLiteral("B"));
     // Straight away as well as after the preview: a move and a move back
     // by the preview that follows would leave the end state looking fine.
     assert(fs::exists(a) && "typing a name must not move the stick's backup");
+    // And straight away, before the preview of B.zip is back: nothing the
+    // page shows is MYSTICK.zip's any more. No dead space, so no Compact,
+    // and no backup under the new name. A Compact pressed anyway is
+    // refused for B.zip, never run on it or on MYSTICK.zip.
+    assert(controller.previewing() && "the check is made before the preview lands");
+    assert(controller.deadSpace().value("deadBytes").toLongLong() == 0
+           && "Compact is not offered for a name with no backup");
+    assert(!controller.lastBackup().value("exists").toBool() && "no backup under the new name yet");
+    {
+        const QVariantMap pre = controller.compactionPreflight();
+        assert(pre.value("refused").toString() == QStringLiteral("There is no backup under this name to compact."));
+        assert(pre.value("error").toString().isEmpty());
+        assert(controller.errorMessage() == pre.value("refused").toString());
+    }
     settle(controller, previews);
+    assert(controller.deadSpace().value("deadBytes").toLongLong() == 0 && "nor once the preview is back");
     assert(fs::exists(a));
     assert(sha(a) == aSha);
     assert(endsWith(controller.archivePath(), "B.zip"));

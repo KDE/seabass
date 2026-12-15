@@ -854,7 +854,19 @@ void StickBackupController::verify()
 
 QVariantMap StickBackupController::compactionPreflight()
 {
-    application::CompactionPreflight pre = CompactStickBackup::preflight(pathFromQString(m_archivePath));
+    const fs::path archive = pathFromQString(m_archivePath);
+    application::CompactionPreflight pre;
+    // Only a backup under the name the page points at is compacted. With
+    // none there (a name typed since the page last looked) this is a
+    // refusal, which the page answers by looking again, not an archive
+    // that "could not be checked". symlink_status, not exists(): a dead
+    // link is there, and refusalFor below says why it is not compacted.
+    std::error_code ec;
+    if (m_archivePath.isEmpty() || fs::symlink_status(archive, ec).type() == fs::file_type::not_found) {
+        pre.refused = "There is no backup under this name to compact.";
+    } else {
+        pre = CompactStickBackup::preflight(archive);
+    }
     QVariantMap map;
     map["error"] = QString::fromStdString(pre.error);
     map["refused"] = QString::fromStdString(pre.refused);
@@ -1326,7 +1338,19 @@ void StickBackupController::retargetToTypedName()
     m_archiveChosenByName = true;
     m_archiveAttempt = 1;
     m_nameCollidedWith.clear();
+    const QString before = m_archivePath;
     m_archivePath = namedArchivePath(m_archiveAttempt);
+    if (m_archivePath != before) {
+        // What the page knew described the archive under the old name: its
+        // date, its size, its dead space. Left standing until the preview
+        // below comes back (a walk of the whole stick, seconds on a real
+        // one, or never when it fails), it offered Compact and Verify for
+        // a file the new name does not have, and Compact then failed on
+        // it. Nothing is known about this archive until that preview says.
+        m_lastBackup.clear();
+        m_deadSpace.clear();
+        emit previewChanged();
+    }
     emit configuredChanged();
     refreshPreview(true);
 }
