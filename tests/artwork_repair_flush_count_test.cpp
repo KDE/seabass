@@ -240,7 +240,15 @@ int main(int argc, char **argv)
         const WorkCountersSnapshot manyCounts = countedSave(many, savedMany);
         infrastructure::setFilesystemFlushForTests({});
         infrastructure::setFileFlushObserverForTests({});
+#if !defined(_WIN32) && !defined(__APPLE__)
+        // Linux only: syncfs() leaves a FAT stick's device cache unflushed,
+        // so one file is flushed after it. macOS's full volume sync flushes
+        // the cache itself, and Windows flushes each file (not reached with
+        // the stand-in above answering Done).
         assert(fileFlushesSeen > 0 && "the file flush was seen");
+#else
+        (void)fileFlushesSeen;
+#endif
         assert(flushesAfterARename == 0 && "no flush of the images after a rename");
         if (!savedMany.error.isEmpty()) {
             std::cerr << "save: " << savedMany.error.toStdString() << "\n";
