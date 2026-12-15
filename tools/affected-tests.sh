@@ -373,7 +373,7 @@ PY
 kind=${out%%$'\t'*}
 rest=${out#*$'\t'}
 # test names are [A-Za-z0-9_.+-]: only the dot and the plus mean something else in a regex
-regex_of() { echo "^($(printf '%s\n' "$@" | sed -e 's/[.+]/\\&/g' | paste -sd'|'))\$"; }
+regex_of() { echo "^($(printf '%s\n' "$@" | sed -e 's/[.+]/\\&/g' | paste -sd'|' -))\$"; }
 case $kind in
     ERROR)
         echo "affected-tests.sh: $rest" >&2
