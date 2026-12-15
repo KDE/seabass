@@ -59,6 +59,11 @@ TestCase {
             property int copyAnalysisCount: 0
             property string copyRefusal: ""
             function cancelCopy() { calls.push(["cancelCopy"]); }
+            // Offers waiting their turn behind the work in hand.
+            property var queue: []
+            property bool queuePaused: false
+            function dropQueued(id) { calls.push(["dropQueued", id]); return true; }
+            function resumeQueue() { calls.push(["resumeQueue"]); }
             function releaseLanded() {
                 calls.push(["releaseLanded"]);
                 if ((stagedImport.landed ?? []).length > 0) {
@@ -429,6 +434,71 @@ TestCase {
         findChild(page, "copyDoneTimer").interval = 10;
         findChild(page, "copyDoneTimer").restart();
         tryCompare(strip, "visible", false);
+    }
+
+    // While a copy writes, an import is still offered: it waits its turn.
+    function test_importItemsStayOpenWhileCopying() {
+        const page = makePage(true);
+        page.trackImportController.copying = true;
+        page.openPlaylistMenu("Peak", page);
+        tryCompare(findChild(page, "playlistMenu"), "opened", true);
+        compare(findChild(page, "renamePlaylistItem").enabled, false, "edits still wait");
+        compare(findChild(page, "importTracksItem").enabled, true);
+        compare(findChild(page, "importFolderItem").enabled, true);
+        findChild(page, "playlistMenu").close();
+    }
+
+    // The queue: a row each under the copy, one taken out by its button;
+    // with only the queue left the panel says what it waits for.
+    function test_theQueueShowsInThePanel() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        fake.copyText = "Copying track 3 of 12 to USB Stick TESTSTICK";
+        fake.copying = true;
+        fake.queue = [{id: 4, name: "Crate", playlist: "Peak"}, {id: 5, name: "a.mp3 and 1 more", playlist: ""}];
+        tryCompare(strip, "visible", true);
+        if (!strip.expanded) {
+            mouseClick(strip, 20, 8);
+        }
+        tryCompare(strip, "expanded", true);
+        compare(JSON.stringify(strip.waiting.map(w => w.text)),
+                JSON.stringify(["Crate, into \"Peak\"", "a.mp3 and 1 more"]));
+        const heading = findChild(strip, "passiveProgressWaitingHeading");
+        tryCompare(heading, "visible", true);
+        compare(findChild(strip, "passiveProgressWaitingLine").text, "Crate, into \"Peak\"");
+        const drop = findChild(strip, "passiveProgressWaitingDrop_5");
+        verify(drop !== null, "each waiting row has its button");
+        tryCompare(drop, "visible", true);
+        // In the panel's scrolled list, perhaps below its fold.
+        drop.clicked();
+        compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["dropQueued", 5]]));
+        fake.copying = false;
+        fake.queue = [{id: 4, name: "Crate", playlist: "Peak"}];
+        tryCompare(findChild(strip, "passiveProgressSummary"), "text", "The next import starts after Save: 1 waiting");
+        compare(strip.visible, true, "the queue keeps the panel up");
+        compare(findChild(strip, "passiveProgressCancel").visible, false, "nothing runs to cancel");
+        fake.queue = [];
+        tryCompare(strip, "visible", false);
+    }
+
+    // A queue stopped by a failure or a cancel is started again from the
+    // panel.
+    function test_aStoppedQueueStartsAgain() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        fake.queuePaused = true;
+        fake.queue = [{id: 7, name: "Crate", playlist: ""}];
+        tryCompare(strip, "visible", true);
+        compare(findChild(strip, "passiveProgressSummary").text, "The queue stopped: 1 waiting");
+        const resume = findChild(strip, "passiveProgressAction_resumeQueue");
+        verify(resume !== null, "Start again is offered");
+        compare(resume.text, "Start again");
+        mouseClick(resume);
+        compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["resumeQueue"]]));
+        fake.queuePaused = false;
+        tryVerify(() => strip.actions.length === 0, 5000, "nothing to start once it runs");
     }
 
     // A background copy that fell short (failed, cancelled, the stick

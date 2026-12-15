@@ -61,6 +61,10 @@ Rectangle {
     // "Show in Folder" once the work is done. actionTriggered(key) says
     // which was pressed.
     property var actions: []
+    // What waits its turn after the work in hand, a row each in the open
+    // panel with a button that takes it out: [{key, text}].
+    // waitingDropped(key) says which.
+    property var waiting: []
 
     // Where the keyboard goes when the work ends with it here and the
     // item it came from is gone or hidden: the page, say.
@@ -68,6 +72,7 @@ Rectangle {
 
     signal cancelRequested()
     signal actionTriggered(string key)
+    signal waitingDropped(string key)
 
     // The panel, with the keyboard on it (so Escape minimises it).
     function open() {
@@ -395,6 +400,41 @@ Rectangle {
                         elide: Text.ElideMiddle
                         font.pointSize: Theme.fontSmall
                         color: Theme.text
+                    }
+                }
+                Label {
+                    objectName: "passiveProgressWaitingHeading"
+                    visible: root.expanded && root.waiting.length > 0
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.tightSpacing
+                    text: qsTr("Waiting their turn")
+                    font.pointSize: Theme.fontSmall
+                    color: Theme.textMuted
+                }
+                Repeater {
+                    model: root.expanded ? root.waiting : []
+                    delegate: RowLayout {
+                        id: waitingRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Theme.tightSpacing
+                        Label {
+                            objectName: "passiveProgressWaitingLine"
+                            Layout.fillWidth: true
+                            text: waitingRow.modelData.text
+                            elide: Text.ElideMiddle
+                            font.pointSize: Theme.fontSmall
+                            color: Theme.text
+                        }
+                        Button {
+                            objectName: "passiveProgressWaitingDrop_" + waitingRow.modelData.key
+                            text: qsTr("Don't import")
+                            font.pointSize: Theme.fontSmall
+                            Accessible.name: qsTr("Don't import %1").arg(waitingRow.modelData.text)
+                            onClicked: root.waitingDropped(waitingRow.modelData.key)
+                            Keys.onReturnPressed: root.waitingDropped(waitingRow.modelData.key)
+                            Keys.onEnterPressed: root.waitingDropped(waitingRow.modelData.key)
+                        }
                     }
                 }
             }

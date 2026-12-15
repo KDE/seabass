@@ -12,7 +12,7 @@
 // The cases run in three parts (the second argument; all without one),
 // which ctest runs side by side:
 // 1. cases 1 to 14 and 17 to 29: the import, its analysis, the ledger,
-//    the rows, the covers and the bar;
+//    the rows, the covers, the bar, the background copy and its queue;
 // 2. case 15 and 16 up to 16k: Analyse again, and the first of the cue
 //    cases;
 // 3. 16 with 16l to 16t: the rest of the cue cases;
@@ -500,11 +500,13 @@ int main(int argc, char **argv)
         session->saveInBackground();
         assert(session->writingPassively() && controller.copying());
         assert(!controller.savesInBackground() && "nothing more to save while it writes");
-        assert(!controller.importFiles(pioneer, engine, dropped, QStringLiteral("Later"), true));
-        if (!controller.errorMessage().startsWith(QLatin1String("Not changed: Seabass is copying tracks to "))) {
-            std::cerr << "refusal: " << controller.errorMessage().toStdString() << "\n";
-        }
-        assert(controller.errorMessage().startsWith(QLatin1String("Not changed: Seabass is copying tracks to ")));
+        // An offer while it copies waits its turn (29c runs the queue);
+        // taken out again here, as this case goes on with the copy alone.
+        assert(controller.importFiles(pioneer, engine, dropped, QStringLiteral("Later"), true));
+        assert(controller.errorMessage().isEmpty() && "queued, not refused");
+        assert(controller.queue().size() == 1);
+        assert(controller.dropQueued(controller.queue().front().toMap().value("id").toInt()));
+        assert(controller.queue().isEmpty());
         assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
         QObject::disconnect(copyWatch);
         assert(copyingSeen && !controller.copying());
@@ -4215,6 +4217,128 @@ int main(int argc, char **argv)
             assert(session->pendingCount() == 0);
             std::cout << "case 29b (cancel on a background copy: the tracks that landed stay, the rest wait, none "
                          "half copied; the summary says cancelled) OK\n";
+        }
+
+        // 29c. The queue: a folder offered while a background copy writes
+        //      waits for it, in order, instead of being refused. The
+        //      person may take one out of the queue before its turn. The
+        //      head is prepared once the copy has landed whole and nothing
+        //      else waits; staged, it waits for Save as any import does.
+        //      A cancelled copy stops the queue, says what is left, and
+        //      starts it again only when asked and the stick is free.
+        {
+            assert(session->pendingCount() == 0 && controller.queue().isEmpty());
+            const auto hold = [&](std::atomic<bool> &entered, std::atomic<bool> &release, std::atomic<bool> &once) {
+                formatWriteSessionObserverForTesting() = [&](const std::string &, int) {
+                    if (once.exchange(true)) {
+                        return;
+                    }
+                    entered.store(true);
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                    while (!release.load() && std::chrono::steady_clock::now() < until) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                };
+            };
+            const auto waitEntered = [&](std::atomic<bool> &entered) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (!entered.load() && std::chrono::steady_clock::now() < until) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                }
+                return entered.load();
+            };
+            const auto folder = [&](const char *name, std::int16_t mark) {
+                const fs::path at = computer / name;
+                writeWav(at / (std::string(name) + " a.wav"), 44100, mark);
+                writeWav(at / (std::string(name) + " b.wav"), 44100, static_cast<std::int16_t>(mark + 1));
+                return pathToQString(at);
+            };
+            const auto names = [&]() {
+                QStringList out;
+                for (const QVariant &entry : controller.queue()) {
+                    out << entry.toMap().value("name").toString();
+                }
+                return out.join(QLatin1String(", "));
+            };
+            const QString q1 = folder("Queue one", 61);
+            const QString q2 = folder("Queue two", 63);
+            const QString q3 = folder("Queue three", 65);
+            assert(offer(QVariantList{q1}, QStringLiteral("Queued"), true));
+            assert(controller.stagedCount() == 2 && controller.savesInBackground());
+            std::atomic<bool> entered{false};
+            std::atomic<bool> release{false};
+            std::atomic<bool> once{false};
+            hold(entered, release, once);
+            finished.clear();
+            session->saveInBackground();
+            assert(controller.copying() && waitEntered(entered));
+            // Offered while it copies: taken, not refused, and nothing is
+            // read yet.
+            assert(controller.importFiles(pioneer, engine, QVariantList{q2}, QStringLiteral("Queued"), false));
+            assert(controller.importFiles(pioneer, engine, QVariantList{q3}, QStringLiteral("Queued"), false));
+            std::cerr << "  queued: " << names().toStdString() << " (error '"
+                      << controller.errorMessage().toStdString() << "')" << std::endl;
+            assert(controller.errorMessage().isEmpty() && "a folder offered during a copy is queued, not refused");
+            assert(!controller.busy() && "the queue waits for the copy: one writer, nothing read meanwhile");
+            assert(names() == QLatin1String("Queue two, Queue three"));
+            // Taken out before its turn.
+            assert(controller.dropQueued(controller.queue().at(1).toMap().value("id").toInt()));
+            assert(names() == QLatin1String("Queue two"));
+            release.store(true);
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            formatWriteSessionObserverForTesting() = {};
+            assert(session->lastSummary().value("error").toString().isEmpty());
+            // The copy landed: the head is prepared and staged, the queue
+            // is empty.
+            const int before = results.count();
+            assert(waitFor(&controller, &TrackImportController::resultReady, [&] { return results.count() > before; }));
+            assert(!controller.busy() && controller.queue().isEmpty() && !controller.queuePaused());
+            std::cerr << "  head staged: " << controller.stagedCount() << " tracks, error '"
+                      << controller.errorMessage().toStdString() << "'" << std::endl;
+            assert(controller.stagedCount() == 2 && "the queued folder was imported after the copy");
+            for (const char *name : {"Queue one a.wav", "Queue one b.wav"}) {
+                assert(fs::exists(stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum" / name));
+            }
+
+            // A cancel stops the queue: what waits stays, said by name.
+            const QString q4 = folder("Queue four", 67);
+            const QString q5 = folder("Queue five", 69);
+            std::atomic<bool> entered2{false};
+            std::atomic<bool> release2{false};
+            std::atomic<bool> once2{false};
+            hold(entered2, release2, once2);
+            finished.clear();
+            session->saveInBackground();
+            assert(controller.copying() && waitEntered(entered2));
+            assert(controller.importFiles(pioneer, engine, QVariantList{q4}, QStringLiteral("Queued"), false));
+            assert(controller.importFiles(pioneer, engine, QVariantList{q5}, QStringLiteral("Queued"), false));
+            controller.cancelCopy();
+            release2.store(true);
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            formatWriteSessionObserverForTesting() = {};
+            QCoreApplication::processEvents();
+            std::cerr << "  stopped: paused " << controller.queuePaused() << ", busy " << controller.busy()
+                      << ", said '" << controller.errorMessage().toStdString() << "'" << std::endl;
+            assert(session->lastSummary().value("cancelled").toBool());
+            assert(controller.queuePaused() && !controller.busy() && "a cancelled copy stops the queue");
+            assert(names() == QLatin1String("Queue four, Queue five"));
+            assert(controller.errorMessage().contains(QLatin1String("Still waiting: Queue four, Queue five."))
+                   && "what was left is said by name");
+            // Started again by hand, it still waits while the cancelled
+            // copy's tracks wait for Save; taken back, the head goes.
+            controller.resumeQueue();
+            QCoreApplication::processEvents();
+            assert(!controller.queuePaused());
+            assert(!controller.busy() && "nothing is read while another batch waits for Save");
+            assert(controller.dropQueued(controller.queue().at(1).toMap().value("id").toInt()));
+            const int before2 = results.count();
+            session->discard();
+            assert(waitFor(&controller, &TrackImportController::resultReady, [&] { return results.count() > before2; }));
+            assert(controller.queue().isEmpty() && controller.stagedCount() == 2);
+            session->discard();
+            assert(session->pendingCount() == 0 && controller.queue().isEmpty());
+            std::cout << "case 29c (the queue: offered during a copy waits in order, may be dropped, runs after "
+                         "the copy; a cancel stops it and says what is left) OK\n";
         }
     }
 

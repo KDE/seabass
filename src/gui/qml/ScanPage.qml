@@ -1461,7 +1461,8 @@ Page {
             id: importTracksItem
             objectName: "importTracksItem"
             visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
-            enabled: visible && !root.copyingToStick
+            // While a copy writes the offer waits its turn in the queue.
+            enabled: visible
             height: visible ? implicitHeight : 0
             text: qsTr("Import tracks...")
             onTriggered: {
@@ -1473,7 +1474,8 @@ Page {
             id: importFolderItem
             objectName: "importFolderItem"
             visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
-            enabled: visible && !root.copyingToStick
+            // While a copy writes the offer waits its turn in the queue.
+            enabled: visible
             height: visible ? implicitHeight : 0
             text: qsTr("Import a folder...")
             onTriggered: {
@@ -4160,7 +4162,26 @@ Page {
                         importProgress.open();
                     }
                 }
-                cancellable: !copyDone
+                // Offers waiting their turn (the queue), and whether it
+                // stopped at a copy or an offer that did not go through.
+                readonly property var queue: root.trackImportController.queue ?? []
+                readonly property bool queuePaused: root.trackImportController.queuePaused === true
+                // Nothing runs, only the queue waits: for the Save of what
+                // is staged, or to be started again.
+                readonly property bool queueOnly: queue.length > 0 && !copying && !copyDone
+                    && root.trackImportController.busy !== true
+                waiting: queue.map(queued => ({
+                    key: String(queued.id),
+                    text: queued.playlist.length > 0 ? qsTr("%1, into \"%2\"").arg(queued.name).arg(queued.playlist)
+                                                     : queued.name}))
+                onWaitingDropped: (key) => root.trackImportController.dropQueued(Number(key))
+                actions: queuePaused ? [{key: "resumeQueue", text: qsTr("Start again")}] : []
+                onActionTriggered: (key) => {
+                    if (key === "resumeQueue") {
+                        root.trackImportController.resumeQueue();
+                    }
+                }
+                cancellable: !copyDone && !queueOnly
                 readonly property string step: root.trackImportController.progressStep ?? ""
                 // Analyse again reads the stick and analyses; it has no files
                 // to read in or plan to check. For a playlist, or for the
@@ -4173,15 +4194,17 @@ Page {
                 readonly property var stepKeys: reanalysis ? ["stick", "analysis"]
                                                            : ["stick", "files", "check", "analysis"]
                 readonly property int stepIndex: stepKeys.indexOf(step)
-                running: root.trackImportController.busy === true || copying || copyDone
+                running: root.trackImportController.busy === true || copying || copyDone || queue.length > 0
                 // One bar for the whole run (progressFraction); the steps'
                 // own counts are in the panel. Until the work is counted
                 // (the stick read, the folders walked) how far it is cannot
                 // be told: the busy look. A copy's bar is the save's own.
                 done: copyDone ? 1
+                    : queueOnly ? 0
                     : copying ? (writeSession !== null ? writeSession.writeCurrent : 0)
                     : root.trackImportController.progressFraction ?? 0
                 total: copyDone ? 1
+                    : queueOnly ? 1
                     : copying ? (writeSession !== null ? writeSession.writeTotal : 0)
                     : root.trackImportController.progressPlanned === true ? 1 : 0
                 // The keyboard back where it was when the run ends on it.
@@ -4207,14 +4230,16 @@ Page {
                     }
                 }
                 readonly property string lastFile: root.trackImportController.progressFile ?? ""
-                detail: copying || copyDone ? ""
+                detail: copying || copyDone || queueOnly ? ""
                     : step === "analysis" && lastFile.length > 0 ? qsTr("Last done: %1").arg(lastFile) : ""
-                activity: copying || copyDone ? [] : (root.trackImportController.progressFiles ?? []).map(
+                activity: copying || copyDone || queueOnly ? [] : (root.trackImportController.progressFiles ?? []).map(
                     file => step === "analysis" ? qsTr("Analysing %1").arg(file) : qsTr("Reading %1").arg(file))
                 note: copying ? qsTr("Do not remove the stick until the copy is done. Edits wait until then.")
                     : copyDone ? "" : qsTr("Nothing is written until you save.")
                 summary: copying ? root.trackImportController.copyText ?? ""
                     : copyDone ? root.copyDoneText
+                    : queueOnly ? (queuePaused ? qsTr("The queue stopped: %1 waiting").arg(queue.length)
+                                               : qsTr("The next import starts after Save: %1 waiting").arg(queue.length))
                     : reanalysis
                     ? (reanalysingTrack.length > 0 ? qsTr("Analysing \"%1\" again").arg(reanalysingTrack)
                     : reanalysing.length > 0
@@ -4233,7 +4258,7 @@ Page {
                         ? qsTr("Import: reading cover %1 of %2").arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
                     : step === "check" ? qsTr("Import: checking against the stick")
                     : qsTr("Import: reading the stick")
-                steps: copying || copyDone ? [] : (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
+                steps: copying || copyDone || queueOnly ? [] : (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
                         : [qsTr("Read the stick"), qsTr("Read the files"), qsTr("Check against the stick"),
                            qsTr("Analyse the tracks")]).map((label, index) => ({
                             label: label,

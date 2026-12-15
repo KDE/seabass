@@ -13,6 +13,7 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include <deque>
 #include <map>
 #include <optional>
 #include <set>
@@ -45,6 +46,15 @@ class LibraryEditSession;
 // batch is checked against the stick as it is (which playlist exists,
 // what export.pdb still has room for), and edits staged before it would
 // make that another stick by the time the save reaches the imports.
+//
+// An offer made while a save of the stick writes, or while another offer
+// is prepared, waits in `queue` instead of being refused: each is
+// prepared, in order, once nothing is prepared or written and nothing
+// waits for Save, so there is still one writer and one batch. The person
+// may take one out (dropQueued()). A copy that fails or is cancelled, or
+// an offer of the queue that cannot be staged, stops the queue
+// (`queuePaused`), and errorMessage names what still waits; resumeQueue()
+// starts it again.
 //
 // Analyse again (analyseAgain()): the tracks of a playlist, or of the
 // whole library ("All tracks", an empty playlist), or one track from its
@@ -197,6 +207,13 @@ class TrackImportController : public QObject
     // importPossibleDuplicates() and analyseAgain() refuse, and what was
     // being prepared when it went off is not staged. What waits already
     // stays staged, for the person to save or take back.
+    // The offers waiting their turn, first first: {id (for dropQueued()),
+    // name (the offered file or folder, "X and 2 more" for several),
+    // playlist ("" for none)}.
+    Q_PROPERTY(QVariantList queue READ queue NOTIFY queueChanged)
+    // The queue stopped at a failed or cancelled copy or offer: nothing of
+    // it starts until resumeQueue().
+    Q_PROPERTY(bool queuePaused READ queuePaused NOTIFY queueChanged)
     Q_PROPERTY(bool experimentalEnabled READ experimentalEnabled WRITE setExperimentalEnabled NOTIFY
                    experimentalEnabledChanged)
 
@@ -242,6 +259,13 @@ public:
     QStringList cueReviewTooDifferent() const;
     bool experimentalEnabled() const { return m_experimentalEnabled; }
     void setExperimentalEnabled(bool enabled);
+    QVariantList queue() const;
+    bool queuePaused() const { return m_queuePaused; }
+    // Takes the offer `id` out of the queue; false for one it does not hold
+    // (started already, or taken out).
+    Q_INVOKABLE bool dropQueued(int id);
+    // Starts a stopped queue again.
+    Q_INVOKABLE void resumeQueue();
 
     // The analysis an import and Analyse again run on each file, in place
     // of the app's own (analyseForImport): for a test that needs one that
@@ -370,6 +394,7 @@ signals:
     // A save wrote at least one imported track: the page should rescan.
     void tracksImported();
     void experimentalEnabledChanged();
+    void queueChanged();
 
 private:
     bool attachSession(const QString &rekordboxPath, const QString &enginePath);
@@ -381,7 +406,21 @@ private:
     // be prepared again as it is (importPossibleDuplicates()).
     // `joinsFirst`: joining the batch that waits, the request's files go
     // before its files, at its place; a request naming another is refused.
-    bool start(ImportRequest request, bool replacesStaged = false, bool joinsFirst = false);
+    // `fromQueue`: the queue's head, which does not wait behind the rest.
+    bool start(ImportRequest request, bool replacesStaged = false, bool joinsFirst = false, bool fromQueue = false);
+    // The offer waits in the queue rather than starting now: a save of
+    // its stick writes, another offer is prepared, or others wait.
+    bool shouldQueue(const ImportRequest &request) const;
+    // Starts the queue's head when nothing is prepared or written and
+    // nothing waits for Save; pumpSoon() does it from the event loop, once
+    // the session has settled.
+    void pumpQueue();
+    void pumpSoon();
+    // Stops the queue, `why` and what still waits in errorMessage.
+    void stopQueue(const QString &why);
+    void clearQueue();
+    // onPrepared()'s staging, without what the queue makes of it.
+    void stagePrepared();
     // The request importFiles() and importMakingPlaylistWhereMissing()
     // make of what was offered; false, with errorMessage, for nothing.
     bool requestFor(const QVariantList &files, ImportRequest &request);
@@ -482,6 +521,20 @@ private:
     // controller that has not been told.
     bool m_experimentalEnabled = false;
     ImportAnalyser m_analyserForTesting;
+    struct QueuedImport {
+        ImportRequest request;
+        bool joinsFirst = false;
+        QString name;
+        int id = 0;
+    };
+    std::deque<QueuedImport> m_queue;
+    // Counts the error messages set, so a run that said one is told apart.
+    int m_errorsSaid = 0;
+    bool m_queuePaused = false;
+    int m_nextQueueId = 1;
+    // The offer being prepared came from the queue: put back at its front
+    // when a save met its read.
+    std::optional<QueuedImport> m_runningFromQueue;
 };
 
 }  // namespace seabass::gui
