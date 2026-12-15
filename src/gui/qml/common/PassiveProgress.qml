@@ -258,8 +258,8 @@ Rectangle {
                     text: modelData.text
                     font.pointSize: Theme.fontSmall
                     onClicked: root.actionTriggered(modelData.key)
-                    Keys.onReturnPressed: event => root.actionTriggered(modelData.key)
-                    Keys.onEnterPressed: event => root.actionTriggered(modelData.key)
+                    Keys.onReturnPressed: event => { root.actionTriggered(modelData.key); event.accepted = true; }
+                    Keys.onEnterPressed: event => { root.actionTriggered(modelData.key); event.accepted = true; }
                 }
             }
             IconToolButton {
@@ -271,8 +271,8 @@ Rectangle {
                 ToolTip.visible: hovered
                 ToolTip.text: text
                 onClicked: root.minimise()
-                Keys.onReturnPressed: root.minimise()
-                Keys.onEnterPressed: root.minimise()
+                Keys.onReturnPressed: event => { root.minimise(); event.accepted = true; }
+                Keys.onEnterPressed: event => { root.minimise(); event.accepted = true; }
             }
         }
         ProgressTrack {
@@ -434,8 +434,8 @@ Rectangle {
                             font.pointSize: Theme.fontSmall
                             Accessible.name: qsTr("Don't import %1").arg(waitingRow.modelData.text)
                             onClicked: root.waitingDropped(waitingRow.modelData.key)
-                            Keys.onReturnPressed: event => root.waitingDropped(waitingRow.modelData.key)
-                            Keys.onEnterPressed: event => root.waitingDropped(waitingRow.modelData.key)
+                            Keys.onReturnPressed: event => { root.waitingDropped(waitingRow.modelData.key); event.accepted = true; }
+                            Keys.onEnterPressed: event => { root.waitingDropped(waitingRow.modelData.key); event.accepted = true; }
                         }
                     }
                 }
@@ -493,7 +493,7 @@ Rectangle {
         text: qsTr("Cancel")
         font.pointSize: Theme.fontSmall
         onClicked: root.cancelRequested()
-        Keys.onReturnPressed: root.cancelRequested()
-        Keys.onEnterPressed: root.cancelRequested()
+        Keys.onReturnPressed: event => { root.cancelRequested(); event.accepted = true; }
+        Keys.onEnterPressed: event => { root.cancelRequested(); event.accepted = true; }
     }
 }
