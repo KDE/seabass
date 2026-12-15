@@ -35,7 +35,7 @@ MixMeasures kick(double lagMs, bool steady = true)
     MixMeasures m;
     m.kickLagMs = lagMs;
     m.kickSpreadMs = 2.0;
-    m.kickSteady = steady;
+    m.isKickSteady = steady;
     return m;
 }
 
@@ -46,13 +46,13 @@ MixMeasures groove(std::vector<int> lowSteps, int hatStep, int topStep = -1)
 {
     topStep = topStep < 0 ? hatStep : topStep;
     MixMeasures m;
-    m.hasGroove = true;
+    m.groove.emplace();
     for (int beat = 0; beat < 4; ++beat) {
         for (const int step : lowSteps) {
-            m.groove[0][static_cast<std::size_t>(beat * 24 + step)] = 0.25f / static_cast<float>(lowSteps.size());
+            (*m.groove)[0][static_cast<std::size_t>(beat * 24 + step)] = 0.25f / static_cast<float>(lowSteps.size());
         }
-        m.groove[3][static_cast<std::size_t>(beat * 24 + hatStep)] = 0.25f;
-        m.groove[4][static_cast<std::size_t>(beat * 24 + topStep)] = 0.25f;
+        (*m.groove)[3][static_cast<std::size_t>(beat * 24 + hatStep)] = 0.25f;
+        (*m.groove)[4][static_cast<std::size_t>(beat * 24 + topStep)] = 0.25f;
     }
     return m;
 }
@@ -118,10 +118,10 @@ void noSwingIsNoScore()
     const MixMeasures anchor = groove({0, 12}, 12);
     MixMeasures bare = groove({0, 18}, 12);
     for (const std::size_t band : {std::size_t{3}, std::size_t{4}}) {
-        bare.groove[band].fill(0.0f);
+        (*bare.groove)[band].fill(0.0f);
         // The click's smear around the beat, which is left out of swing.
         for (const std::size_t at : {std::size_t{0}, std::size_t{24}, std::size_t{48}, std::size_t{72}}) {
-            bare.groove[band][at] = 0.25f;
+            (*bare.groove)[band][at] = 0.25f;
         }
     }
     const MixMeasures scored = groove({0, 18}, 12);
@@ -139,7 +139,7 @@ void noSwingIsNoScore()
     // the rest to 0 to 1 (mix_cache.cpp), and the measure gives shares of a
     // positive total only (mix.cpp).
     MixMeasures damaged = groove({0, 18}, 12);
-    damaged.groove[3][12] = std::numeric_limits<float>::infinity();
+    (*damaged.groove)[3][12] = std::numeric_limits<float>::infinity();
     const MixFit broken = fitForMixing(&anchor, {&damaged}, false, MixOrder::Groove);
     check(!broken.rows[0].groove
               && broken.rows[0].grooveWords == "Too little above its kick and bass to compare a groove.",
@@ -196,11 +196,11 @@ void bothTogether()
     MixMeasures anchor = groove({0, 12}, 12);
     anchor.kickLagMs = 40.0;
     anchor.kickSpreadMs = 1.0;
-    anchor.kickSteady = true;
+    anchor.isKickSteady = true;
     MixMeasures alikeTogether = groove({0, 12}, 12);
     alikeTogether.kickLagMs = 41.0;
     alikeTogether.kickSpreadMs = 1.0;
-    alikeTogether.kickSteady = true;
+    alikeTogether.isKickSteady = true;
     MixMeasures alikeBetween = alikeTogether;
     alikeBetween.groove = groove({0, 18}, 12).groove;
     MixMeasures apartBetween = alikeBetween;
@@ -222,7 +222,7 @@ void theStepsAreTheThresholds()
         fit.score = score;
         fit.swing = score / 2.0;
         fit.lowApart = score - 1.0;
-        fit.lowCompared = compared;
+        fit.isLowEndCompared = compared;
         const std::string words = grooveWordsFor(fit);
         check(words.find("--") == std::string::npos && words.find("\xE2\x80\x94") == std::string::npos
                   && words.find("\xE2\x80\x93") == std::string::npos,

@@ -46,7 +46,7 @@ std::optional<musicanalyze::experimental::MixMeasures> listenForMix(const std::v
         return std::nullopt;
     }
     const int rate = decoder->sampleRate();
-    if (!musicanalyze::experimental::mixSampleRateTaken(rate)) {
+    if (!musicanalyze::experimental::isMixSampleRateSupported(rate)) {
         musicanalyze::experimental::MixMeasures refused;
         refused.error = musicanalyze::AnalysisError::SampleRateUnsupported;
         return refused;

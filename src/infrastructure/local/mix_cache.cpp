@@ -280,7 +280,7 @@ std::optional<musicanalyze::experimental::MixMeasures> measuresFrom(const std::m
         return std::nullopt;
     }
     m.kickWithoutBodyShare = *withoutBody;
-    m.beatMs = *beat;
+    m.beatIntervalMs = *beat;
     // Where the kick's rises in the lowest band end, where measured.
     if (text("lowend") && !text("lowend")->empty()) {
         m.kickLowEndMs = number("lowend", 0.0, MostLowEndMs);
@@ -293,8 +293,8 @@ std::optional<musicanalyze::experimental::MixMeasures> measuresFrom(const std::m
         return std::nullopt;
     }
     m.gridOffsetMs = *offset;
-    m.kickSteady = *steady == "1";
-    m.barKnown = *bar == "1";
+    m.isKickSteady = *steady == "1";
+    m.hasDownbeat = *bar == "1";
     if (text("lag") && !text("lag")->empty()) {
         m.kickLagMs = number("lag", 0.0, MostLagMs);
         m.kickSpreadMs = number("spread", 0.0, MostLagMs);
@@ -302,11 +302,14 @@ std::optional<musicanalyze::experimental::MixMeasures> measuresFrom(const std::m
             return std::nullopt;
         }
     }
-    if (m.kickSteady && !m.kickLagMs) {
+    if (m.isKickSteady && !m.kickLagMs) {
         return std::nullopt;
     }
     std::istringstream values(*groove);
     values.imbue(std::locale::classic());
+    // All zeros is no groove, as the measure gives none where no band rose.
+    musicanalyze::experimental::GrooveProfile profile{};
+    bool anyRise = false;
     for (std::size_t band = 0; band < musicanalyze::experimental::GrooveBands; ++band) {
         for (std::size_t step = 0; step < musicanalyze::experimental::GrooveSteps; ++step) {
             double value = 0.0;
@@ -316,9 +319,12 @@ std::optional<musicanalyze::experimental::MixMeasures> measuresFrom(const std::m
             // A share of a band's rises: a hand-edited or damaged value
             // outside 0 to 1 is brought back into it.
             value = std::clamp(value, 0.0, 1.0);
-            m.groove[band][step] = static_cast<float>(value);
-            m.hasGroove = m.hasGroove || value > 0.0;
+            profile[band][step] = static_cast<float>(value);
+            anyRise = anyRise || value > 0.0;
         }
+    }
+    if (anyRise) {
+        m.groove = profile;
     }
     std::string rest;
     if (values >> rest) {
@@ -491,14 +497,15 @@ std::string MixCache::lineFor(const std::string &relativePath, long long sizeByt
         fields["lag"] = measures.kickLagMs ? toText(*measures.kickLagMs, 3) : std::string();
         fields["spread"] = measures.kickSpreadMs ? toText(*measures.kickSpreadMs, 3) : std::string();
         fields["nobody"] = toText(measures.kickWithoutBodyShare, 4);
-        fields["beat"] = toText(measures.beatMs, 3);
+        fields["beat"] = toText(measures.beatIntervalMs, 3);
         fields["lowend"] = measures.kickLowEndMs ? toText(*measures.kickLowEndMs, 3) : std::string();
         fields["onset"] = measures.kickOnsetMs ? toText(*measures.kickOnsetMs, 3) : std::string();
-        fields["steady"] = measures.kickSteady ? "1" : "0";
+        fields["steady"] = measures.isKickSteady ? "1" : "0";
         fields["offset"] = toText(measures.gridOffsetMs, 3);
-        fields["bar"] = measures.barKnown ? "1" : "0";
+        fields["bar"] = measures.hasDownbeat ? "1" : "0";
         std::string groove;
-        for (const auto &band : measures.groove) {
+        // No groove is written as all zeros, as it always was.
+        for (const auto &band : measures.groove.value_or(musicanalyze::experimental::GrooveProfile{})) {
             for (const float value : band) {
                 if (!groove.empty()) {
                     groove += ' ';

@@ -23,9 +23,9 @@ enum class AnalysisError {
     /// The sample rate is under the part's lowest (GridLowestSampleRateHz,
     /// KeyLowestSampleRateHz, WaveformLowestSampleRateHz).
     SampleRateTooLow,
-    /// The mix measures do not take the rate: outside MixLowestRateHz to
-    /// MixHighestRateHz, or not near a multiple of 50 Hz
-    /// (mixSampleRateTaken()).
+    /// The mix measures do not take the rate: outside MixLowestSampleRateHz to
+    /// MixHighestSampleRateHz, or not near a multiple of 50 Hz
+    /// (isMixSampleRateSupported()).
     SampleRateUnsupported,
     /// Nothing was fed.
     NoSamples,

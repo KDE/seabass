@@ -23,9 +23,9 @@ namespace musicanalyze::experimental
 namespace
 {
 
-// The envelopes are kept at a tenth of MixRate: 0.45 ms a value.
+// The envelopes are kept at a tenth of MixWorkingSampleRateHz: 0.45 ms a value.
 constexpr int EnvelopeDecimation = 10;
-constexpr int EnvelopeRate = MixRate / EnvelopeDecimation;
+constexpr int EnvelopeRate = MixWorkingSampleRateHz / EnvelopeDecimation;
 constexpr int StepsPerBeat = GrooveSteps / 4;
 
 // What measure() decides by. Each value is the lab prototype's, kept as
@@ -37,7 +37,7 @@ constexpr double AttackLowHz = 2000.0;
 constexpr double AttackHighHz = 8000.0;
 constexpr double BodyLowHz = 30.0;
 constexpr double BodyHighHz = 150.0;
-// A band's top is held under this share of MixRate, below half of it
+// A band's top is held under this share of MixWorkingSampleRateHz, below half of it
 // (lab).
 constexpr double BandTopOfRate = 0.45;
 // A band whose top is at most this is measured by its analytic signal's
@@ -549,7 +549,7 @@ std::vector<double> analyticSize(const std::vector<double> &x)
     return out;
 }
 
-// The audio at MixRate, kept in blocks of a fixed size: one vector grown
+// The audio at MixWorkingSampleRateHz, kept in blocks of a fixed size: one vector grown
 // by doubling holds up to twice the audio at the moment it grows.
 class HeldAudio
 {
@@ -585,20 +585,20 @@ public:
     }
 
 private:
-    // 12 s at MixRate.
+    // 12 s at MixWorkingSampleRateHz.
     static constexpr std::size_t BlockValues = std::size_t{1} << 18;
     std::vector<std::vector<float>> m_blocks;
     std::size_t m_size = 0;
 };
 
 // A band's level at EnvelopeRate, smoothed below `smoothHz`. The band
-// at MixRate is let go before the analytic signal is made, so the two
+// at MixWorkingSampleRateHz is let go before the analytic signal is made, so the two
 // are never held at once beside the audio.
 std::vector<double> envelope(const HeldAudio &audio, double lowHz, double highHz, double smoothHz)
 {
     std::vector<float> work;
     audio.copyTo(work);
-    filterBothWays(bandPass(lowHz, std::min(highHz, BandTopOfRate * MixRate), MixRate), work);
+    filterBothWays(bandPass(lowHz, std::min(highHz, BandTopOfRate * MixWorkingSampleRateHz), MixWorkingSampleRateHz), work);
     std::vector<double> level;
     if (highHz <= AnalyticUpToHz) {
         std::vector<double> thin = decimate(work);
@@ -645,11 +645,11 @@ std::ptrdiff_t nearest(double value)
 
 // ------------------------------------------------------------ resampling
 
-// Brings audio of any rate to MixRate as it is fed: each value out is a
+// Brings audio of any rate to MixWorkingSampleRateHz as it is fed: each value out is a
 // windowed sinc (Kaiser, beta 8, 16 zero crossings either side) centered
 // exactly on its time, so nothing is moved. Its place in the input is
 // worked out from the value's number by whole-number arithmetic
-// (n * rate / MixRate), never by adding up a step, so that a long track
+// (n * rate / MixWorkingSampleRateHz), never by adding up a step, so that a long track
 // does not drift; the fraction it falls at takes one of a few values,
 // whose taps are made once.
 class Resampler
@@ -659,23 +659,23 @@ public:
     // fraction of an input sample a value out can fall at.
     static std::size_t tapsFor(int rate)
     {
-        if (rate == MixRate) {
+        if (rate == MixWorkingSampleRateHz) {
             return 0;
         }
-        const auto phases = static_cast<std::size_t>(MixRate / std::gcd(rate, MixRate));
+        const auto phases = static_cast<std::size_t>(MixWorkingSampleRateHz / std::gcd(rate, MixWorkingSampleRateHz));
         return phases * static_cast<std::size_t>(2 * halfFor(rate));
     }
 
-    // The rate checked first (tapsFor(), MixLowestRateHz and
-    // MixHighestRateHz): it is not here.
+    // The rate checked first (tapsFor(), MixLowestSampleRateHz and
+    // MixHighestSampleRateHz): it is not here.
     explicit Resampler(int rate) : m_rate(rate)
     {
-        if (rate == MixRate) {
+        if (rate == MixWorkingSampleRateHz) {
             return;
         }
-        const auto common = static_cast<std::int64_t>(std::gcd(rate, MixRate));
+        const auto common = static_cast<std::int64_t>(std::gcd(rate, MixWorkingSampleRateHz));
         m_unit = common;
-        const auto phases = static_cast<std::size_t>(MixRate / common);
+        const auto phases = static_cast<std::size_t>(MixWorkingSampleRateHz / common);
         const double cutoff = cutoffFor(rate);
         m_half = halfFor(rate);
         const auto width = static_cast<std::size_t>(2 * m_half);
@@ -698,7 +698,7 @@ public:
     // Every value out that the input so far decides.
     void feed(std::span<const float> samples, HeldAudio &out)
     {
-        if (m_rate == MixRate) {
+        if (m_rate == MixWorkingSampleRateHz) {
             out.append(samples);
             m_received += static_cast<std::int64_t>(samples.size());
             return;
@@ -712,7 +712,7 @@ public:
     // silence after its last value.
     void finish(HeldAudio &out)
     {
-        if (m_rate != MixRate) {
+        if (m_rate != MixWorkingSampleRateHz) {
             produce(out, true);
         }
     }
@@ -722,7 +722,7 @@ public:
 private:
     // The edge at 0.45 of the lower of the two rates, relative to the
     // input's.
-    static double cutoffFor(int rate) { return 0.9 * std::min(rate, MixRate) / static_cast<double>(rate); }
+    static double cutoffFor(int rate) { return 0.9 * std::min(rate, MixWorkingSampleRateHz) / static_cast<double>(rate); }
     static std::ptrdiff_t halfFor(int rate) { return static_cast<std::ptrdiff_t>(std::ceil(16.0 / cutoffFor(rate))); }
 
     void produce(HeldAudio &out, bool atEnd)
@@ -730,11 +730,11 @@ private:
         const std::size_t width = static_cast<std::size_t>(2 * m_half);
         for (;;) {
             const std::int64_t place = m_next * m_rate;
-            const std::int64_t base = place / MixRate;
+            const std::int64_t base = place / MixWorkingSampleRateHz;
             if (atEnd ? base >= m_received : base + m_half >= m_received) {
                 break;
             }
-            const auto phase = static_cast<std::size_t>((place % MixRate) / m_unit);
+            const auto phase = static_cast<std::size_t>((place % MixWorkingSampleRateHz) / m_unit);
             const double *taps = m_taps.data() + phase * width;
             double sum = 0.0;
             const std::int64_t from = base - m_half + 1;
@@ -749,7 +749,7 @@ private:
             ++m_next;
         }
         // What no value still to come reaches back to.
-        const std::int64_t needed = (m_next * m_rate) / MixRate - m_half + 1;
+        const std::int64_t needed = (m_next * m_rate) / MixWorkingSampleRateHz - m_half + 1;
         if (needed - m_pendingStart > 65536) {
             const auto drop = static_cast<std::ptrdiff_t>(needed - m_pendingStart);
             m_pending.erase(m_pending.begin(), m_pending.begin() + drop);
@@ -801,10 +801,10 @@ std::optional<double> onsetAfter(const std::vector<double> &body, const std::vec
 // the attacks, in ms (see KickLowEndCeilingMs); none where no burst stands
 // above the fold's floor.
 std::optional<double> lowEndAfter(const std::vector<double> &rise, const std::vector<std::ptrdiff_t> &attacks,
-                                  double beatMs)
+                                  double beatIntervalMs)
 {
     const auto before = static_cast<std::ptrdiff_t>(KickFoldBeforeMs / 1000.0 * EnvelopeRate);
-    const auto span = static_cast<std::ptrdiff_t>(beatMs / 1000.0 * EnvelopeRate);
+    const auto span = static_cast<std::ptrdiff_t>(beatIntervalMs / 1000.0 * EnvelopeRate);
     const auto burstBy = static_cast<std::ptrdiff_t>(KickFirstBurstByMs / 1000.0 * EnvelopeRate);
     if (span <= burstBy) {
         return std::nullopt;
@@ -878,7 +878,7 @@ MixMeasures refused(AnalysisError why, const MixGridFit &fit = {})
 
 MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
 {
-    if (grid.size() < MixFewestBeats || static_cast<double>(audio.size()) < MixShortestSeconds * MixRate) {
+    if (grid.size() < MixFewestBeats || static_cast<double>(audio.size()) < MixShortestSeconds * MixWorkingSampleRateHz) {
         return refused(AnalysisError::TooShort);
     }
     // Every time a number, in reach, and none before the one before it:
@@ -896,21 +896,21 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
     MixGridFit fit;
     std::vector<double> beats;
     beats.reserve(grid.size());
-    result.barKnown = true;
+    result.hasDownbeat = true;
     {
         std::vector<double> intervals;
         for (std::size_t k = 1; k < grid.size(); ++k) {
             intervals.push_back(grid[k].timeMs - grid[k - 1].timeMs);
         }
-        result.beatMs = quantile(intervals, 0.5);
-        if (!(result.beatMs > 0.0)) {
+        result.beatIntervalMs = quantile(intervals, 0.5);
+        if (!(result.beatIntervalMs > 0.0)) {
             return refused(AnalysisError::GridNotUsable);
         }
     }
     for (const Beat &beat : grid) {
         beats.push_back(beat.timeMs / 1000.0);
         if (beat.beatInBar < 1 || beat.beatInBar > 4) {
-            result.barKnown = false;
+            result.hasDownbeat = false;
         }
     }
 
@@ -1001,8 +1001,12 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             // out than anywhere within it, the attacks are further from the
             // grid than it looks: the grid is another track's, or wrong.
             fit.kicksWithinReach = anywhere > 0.0 ? std::optional<double>(within / anywhere) : std::nullopt;
-            fit.refusedAtTheReachsEdge = offsetSteps <= -reach || offsetSteps >= reach;
-            fit.refusedByTheLookout = within < AttackWithinReachBelow * anywhere;
+            if (offsetSteps <= -reach || offsetSteps >= reach) {
+                fit.refusals |= GridRefusal::AtReachEdge;
+            }
+            if (within < AttackWithinReachBelow * anywhere) {
+                fit.refusals |= GridRefusal::KicksFurtherOut;
+            }
             // The same kicks stacked halfway between each beat and the
             // next, within the same reach: kept for MixGridFit, not judged.
             // As a rule it fails both ways: an off-beat hat with a sub
@@ -1091,18 +1095,20 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             }
         }
     }
-    result.kickSteady = result.kickLagMs.has_value() && *result.kickSpreadMs <= SteadySpreadMs
+    result.isKickSteady = result.kickLagMs.has_value() && *result.kickSpreadMs <= SteadySpreadMs
                         && result.kickWithoutBodyShare < SteadyWithoutBodyBelow;
 
     // Groove: each band's rises summed into 24 steps a beat, over the
     // beats that have a kick (a breakdown has another groove, or none),
     // beat by beat so a grid whose spacing changes is followed. A step is
     // centered on its place: step 0 is the beat itself.
+    GrooveProfile groove{};
+    bool hasGroove = false;
     for (std::size_t band = 0; band < GrooveBands; ++band) {
         const std::vector<double> r =
             rises(envelope(audio, GrooveBandsHz[band][0], GrooveBandsHz[band][1], GrooveSmoothHz));
         if (band == 0 && bodyAttacks.size() >= FewestBodies) {
-            result.kickLowEndMs = lowEndAfter(r, bodyAttacks, result.beatMs);
+            result.kickLowEndMs = lowEndAfter(r, bodyAttacks, result.beatIntervalMs);
         }
         std::vector<double> sums(r.size() + 1, 0.0);
         for (std::size_t i = 0; i < r.size(); ++i) {
@@ -1114,7 +1120,7 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             if (!hasKick[k]) {
                 continue;
             }
-            const std::size_t slot = result.barKnown ? static_cast<std::size_t>(grid[k].beatInBar - 1) : k % 4;
+            const std::size_t slot = result.hasDownbeat ? static_cast<std::size_t>(grid[k].beatInBar - 1) : k % 4;
             const double a = beats[k] + offset;
             const double b = beats[k + 1] + offset;
             std::array<std::ptrdiff_t, StepsPerBeat + 1> edges{};
@@ -1132,18 +1138,21 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             total += value;
         }
         for (std::size_t s = 0; s < GrooveSteps; ++s) {
-            result.groove[band][s] = static_cast<float>(total > 0.0 ? row[s] / total : 0.0);
+            groove[band][s] = static_cast<float>(total > 0.0 ? row[s] / total : 0.0);
         }
         if (total > 0.0) {
-            result.hasGroove = true;
+            hasGroove = true;
         }
+    }
+    if (hasGroove) {
+        result.groove = groove;
     }
 
     // The picture's rises near the beats against those near the half
     // beats, in the bands from 70 to 1500 Hz: on the beat the kick's body,
     // the snare and the chords' attacks; half a beat away the hats and an
     // off-beat bass, whose rises sit in the lowest band and the highest.
-    if (result.hasGroove) {
+    if (hasGroove) {
         double logs = 0.0;
         int bands = 0;
         for (std::size_t band = 0; band < GrooveBands; ++band) {
@@ -1152,8 +1161,8 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
             for (std::size_t s = 0; s < GrooveSteps; ++s) {
                 const int inBeat = static_cast<int>(s % StepsPerBeat);
                 const int fromBeat = std::min(inBeat, StepsPerBeat - inBeat);
-                near += fromBeat <= PictureStepsAround ? result.groove[band][s] : 0.0f;
-                half += std::abs(inBeat - StepsPerBeat / 2) <= PictureStepsAround ? result.groove[band][s] : 0.0f;
+                near += fromBeat <= PictureStepsAround ? groove[band][s] : 0.0f;
+                half += std::abs(inBeat - StepsPerBeat / 2) <= PictureStepsAround ? groove[band][s] : 0.0f;
             }
             if (!(near > 0.0) || !(half > 0.0)) {
                 continue;
@@ -1167,25 +1176,29 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
         if (bands >= PictureFewestBands) {
             result.gridOnBeatRatio = std::exp(logs / bands);
         }
-        fit.refusedByTheOnBeatRatio = gridOffTheBeat(result);
+        if (isGridHalfBeatOut(result)) {
+            fit.refusals |= GridRefusal::OnBeatRatio;
+        }
     }
 
     // The kick's body belongs on the beat. Where the low end rises far
     // more half a beat away, the grid is half a beat out, and the picture
     // would be turned by it.
-    if (result.hasGroove) {
+    if (hasGroove) {
         double onTheBeat = 0.0;
         double halfAway = 0.0;
         for (std::size_t s = 0; s < GrooveSteps; ++s) {
-            const double low = result.groove[0][s] + result.groove[1][s];
+            const double low = groove[0][s] + groove[1][s];
             onTheBeat += nearAKick(s) ? low : 0.0;
             halfAway += halfABeatAway(s) ? low : 0.0;
         }
         fit.lowOnTheBeat = halfAway > 0.0 ? std::optional<double>(onTheBeat / halfAway) : std::nullopt;
         fit.lowInBothPlaces = onTheBeat + halfAway;
-        fit.refusedByTheLowEnd = onTheBeat + halfAway >= LowInBothPlacesAtLeast && onTheBeat < LowOnTheBeatBelow * halfAway;
+        if (onTheBeat + halfAway >= LowInBothPlacesAtLeast && onTheBeat < LowOnTheBeatBelow * halfAway) {
+            fit.refusals |= GridRefusal::LowEndHalfBeatOut;
+        }
     }
-    if (fit.refusedAtTheReachsEdge || fit.refusedByTheLookout || fit.refusedByTheLowEnd || fit.refusedByTheOnBeatRatio) {
+    if (fit.refusals != GridRefusal::None) {
         MixMeasures out = refused(AnalysisError::GridDoesNotFit, fit);
         out.gridOnBeatRatio = result.gridOnBeatRatio;
         return out;
@@ -1231,7 +1244,7 @@ double correlation(const std::array<float, GrooveSteps> &a, const std::array<flo
 
 // Whether a picture holds anything: one of a refused or silent result
 // does not.
-bool hasAny(const GroovePicture &picture)
+bool hasAny(const GrooveProfile &picture)
 {
     for (const auto &row : picture) {
         for (const float value : row) {
@@ -1262,7 +1275,7 @@ namespace
 
 bool rateTaken(int rate)
 {
-    return rate >= MixLowestRateHz && rate <= MixHighestRateHz && Resampler::tapsFor(rate) <= MostResamplerTaps;
+    return rate >= MixLowestSampleRateHz && rate <= MixHighestSampleRateHz && Resampler::tapsFor(rate) <= MostResamplerTaps;
 }
 
 }  // namespace
@@ -1271,7 +1284,7 @@ class MixMeter::State
 {
 public:
     State(int rate, double longestSeconds)
-        : resampler(rateTaken(rate) ? rate : MixRate),
+        : resampler(rateTaken(rate) ? rate : MixWorkingSampleRateHz),
           rate(rate),
           taken(rateTaken(rate)),
           // A limit that is no number, none, or more than MixLongestSeconds
@@ -1328,7 +1341,7 @@ void MixMeter::feed(std::span<const float> samples)
         if (static_cast<double>(s.resampler.received()) > s.longestSeconds * s.rate) {
             s.tooLong = true;
             s.audio.clear();
-            s.resampler = Resampler(MixRate);
+            s.resampler = Resampler(MixWorkingSampleRateHz);
         }
     }
 }
@@ -1355,7 +1368,7 @@ MixMeasures MixMeter::finish(std::span<const Beat> beats)
     return result;
 }
 
-bool mixSampleRateTaken(int sampleRateHz)
+bool isMixSampleRateSupported(int sampleRateHz)
 {
     return rateTaken(sampleRateHz);
 }
@@ -1371,49 +1384,49 @@ MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::sp
     return meter.finish(beats);
 }
 
-bool gridOffTheBeat(const MixMeasures &m)
+bool isGridHalfBeatOut(const MixMeasures &measures)
 {
-    return m.gridOnBeatRatio && *m.gridOnBeatRatio < MixOnBeatRatioBelow;
+    return measures.gridOnBeatRatio && *measures.gridOnBeatRatio < MixOnBeatRatioBelow;
 }
 
-int kickLastStep(const MixMeasures &m)
+int kickLastStep(const MixMeasures &measures)
 {
-    if (!m.kickLowEndMs || !(m.beatMs > 0.0)) {
+    if (!measures.kickLowEndMs || !(measures.beatIntervalMs > 0.0)) {
         return KickLatestLastStep;
     }
     // Held in range before it is a whole number, so a value from a file
     // edited by hand cannot overflow the cast; one that is no number, of
     // no size or before the attack is no end known.
-    const double steps = std::ceil(*m.kickLowEndMs / (m.beatMs / StepsPerBeat));
+    const double steps = std::ceil(*measures.kickLowEndMs / (measures.beatIntervalMs / StepsPerBeat));
     if (!std::isfinite(steps) || steps < 0.0) {
         return KickLatestLastStep;
     }
     return static_cast<int>(std::clamp<double>(steps, KickSmallestLastStep, KickLatestLastStep));
 }
 
-GrooveFit grooveFit(const GroovePicture &a, const GroovePicture &b, int lastKickStep)
+GrooveFit grooveFit(const GrooveProfile &a, const GrooveProfile &b, int lastKickStep)
 {
     const StepMask away = awayFromTheKicks(std::clamp(lastKickStep, KickSmallestLastStep, KickLatestLastStep));
     GrooveFit best;
     if (!hasAny(a) || !hasAny(b)) {
         return best;
     }
-    best.compared = true;
-    best.upperA = std::min(shareOn(a[3], SwingSteps), shareOn(a[4], SwingSteps));
-    best.upperB = std::min(shareOn(b[3], SwingSteps), shareOn(b[4], SwingSteps));
-    best.swingCompared = best.upperA >= MixNoSwingBelow && best.upperB >= MixNoSwingBelow;
-    if (!best.swingCompared) {
+    best.isCompared = true;
+    best.swingShareFirst = std::min(shareOn(a[3], SwingSteps), shareOn(a[4], SwingSteps));
+    best.swingShareSecond = std::min(shareOn(b[3], SwingSteps), shareOn(b[4], SwingSteps));
+    best.isSwingCompared = best.swingShareFirst >= MixNoSwingBelow && best.swingShareSecond >= MixNoSwingBelow;
+    if (!best.isSwingCompared) {
         return best;
     }
-    best.bassA = shareOn(a[0], away);
-    best.bassB = shareOn(b[0], away);
-    best.lowCompared = best.bassA >= MixNoBassBelow && best.bassB >= MixNoBassBelow;
+    best.bassShareFirst = shareOn(a[0], away);
+    best.bassShareSecond = shareOn(b[0], away);
+    best.isLowEndCompared = best.bassShareFirst >= MixNoBassBelow && best.bassShareSecond >= MixNoBassBelow;
     bool first = true;
     for (std::size_t turn = 0; turn < 4; ++turn) {
         const std::size_t steps = turn * StepsPerBeat;
         const double swing =
             0.5 * (correlation(a[3], b[3], steps, SwingSteps) + correlation(a[4], b[4], steps, SwingSteps));
-        const double low = best.lowCompared ? correlation(a[0], b[0], steps, away) : 0.0;
+        const double low = best.isLowEndCompared ? correlation(a[0], b[0], steps, away) : 0.0;
         const double score = swing - low;
         if (first || score > best.score) {
             best.score = score;
@@ -1427,17 +1440,18 @@ GrooveFit grooveFit(const GroovePicture &a, const GroovePicture &b, int lastKick
 
 GrooveFit grooveFit(const MixMeasures &a, const MixMeasures &b)
 {
-    return grooveFit(a.groove, b.groove, std::max(kickLastStep(a), kickLastStep(b)));
+    // A result without a groove compares as an empty one: not compared.
+    return grooveFit(a.groove.value_or(GrooveProfile{}), b.groove.value_or(GrooveProfile{}), std::max(kickLastStep(a), kickLastStep(b)));
 }
 
-double lowAwayFromTheKicks(const MixMeasures &m)
+double lowAwayFromTheKicks(const MixMeasures &measures)
 {
-    return shareOn(m.groove[0], awayFromTheKicks(kickLastStep(m)));
+    return measures.groove ? shareOn((*measures.groove)[0], awayFromTheKicks(kickLastStep(measures))) : 0.0;
 }
 
-bool kicksAlike(const MixMeasures &a, const MixMeasures &b, double toleranceMs)
+bool areKicksAlike(const MixMeasures &a, const MixMeasures &b, double toleranceMs)
 {
-    return a.kickSteady && b.kickSteady && a.kickLagMs && b.kickLagMs
+    return a.isKickSteady && b.isKickSteady && a.kickLagMs && b.kickLagMs
            && std::abs(*a.kickLagMs - *b.kickLagMs) <= toleranceMs;
 }
 

@@ -41,7 +41,7 @@ inline constexpr double GrooveStrongFrom = 0.78;
 // What the words say (first guesses): a swing this alike is "the same";
 // low ends this correlated are "in the same place". Whether either track
 // has bass away from its kicks at all is the library's to say
-// (musicanalyze::experimental::GrooveFit::lowCompared).
+// (musicanalyze::experimental::GrooveFit::isLowEndCompared).
 inline constexpr double SameSwingFrom = 0.75;
 inline constexpr double SimilarSwingFrom = 0.4;
 inline constexpr double BassTogetherBelow = -0.5;

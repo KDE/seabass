@@ -51,17 +51,17 @@ musicanalyze::experimental::MixMeasures sample()
     m.kickLagMs = 41.2698;
     m.kickSpreadMs = 3.1746;
     m.kickWithoutBodyShare = 0.0417;
-    m.beatMs = 468.75;
+    m.beatIntervalMs = 468.75;
     m.kickLowEndMs = 42.6;
     m.kickOnsetMs = 24.1;
-    m.kickSteady = true;
+    m.isKickSteady = true;
     m.gridOffsetMs = -0.4535;
-    m.barKnown = true;
+    m.hasDownbeat = true;
     m.gridOnBeatRatio = 2.5;
-    m.hasGroove = true;
+    m.groove.emplace();
     for (std::size_t band = 0; band < musicanalyze::experimental::GrooveBands; ++band) {
         for (std::size_t step = 0; step < musicanalyze::experimental::GrooveSteps; ++step) {
-            m.groove[band][step] = step % 24 == band ? 0.123456f : (step == 95 ? 0.000004f : 0.0f);
+            (*m.groove)[band][step] = step % 24 == band ? 0.123456f : (step == 95 ? 0.000004f : 0.0f);
         }
     }
     return m;
@@ -121,14 +121,14 @@ int main()
             check(got->kickLagMs && closeTo(*got->kickLagMs, 41.2698, 0.001), "the lag");
             check(got->kickSpreadMs && closeTo(*got->kickSpreadMs, 3.1746, 0.001), "the spread");
             check(closeTo(got->kickWithoutBodyShare, 0.0417, 1e-6), "the share without a body");
-            check(closeTo(got->beatMs, 468.75, 1e-6) && got->kickLowEndMs && closeTo(*got->kickLowEndMs, 42.6, 1e-6),
+            check(closeTo(got->beatIntervalMs, 468.75, 1e-6) && got->kickLowEndMs && closeTo(*got->kickLowEndMs, 42.6, 1e-6),
                   "the beat and the kick's low end");
-            check(got->kickSteady && got->barKnown && got->hasGroove, "steady, bar known, a groove");
+            check(got->isKickSteady && got->hasDownbeat && got->groove.has_value(), "steady, bar known, a groove");
             check(closeTo(got->gridOffsetMs, -0.4535, 0.001), "the offset");
             check(got->kickOnsetMs && closeTo(*got->kickOnsetMs, 24.1, 1e-6), "the onset");
             check(got->gridOnBeatRatio && *got->gridOnBeatRatio == 2.5, "the on-beat ratio");
-            check(closeTo(got->groove[2][2], 0.12346, 1e-7), "the groove, to 5 decimals");
-            check(got->groove[0][95] == 0.0f, "a value under the fifth decimal is 0");
+            check(got->groove && closeTo((*got->groove)[2][2], 0.12346, 1e-7), "the groove, to 5 decimals");
+            check(got->groove && (*got->groove)[0][95] == 0.0f, "a value under the fifth decimal is 0");
             check(got->revision == musicanalyze::experimental::MixRevision && got->isValid(), "revision, no error");
         }
         const auto refusedBack = reloaded.lookup(other);
@@ -141,7 +141,7 @@ int main()
         const auto justUnderBack = reloaded.lookup(nearTheCut);
         check(justUnderBack && justUnderBack->gridOnBeatRatio
                   && *justUnderBack->gridOnBeatRatio == musicanalyze::experimental::MixOnBeatRatioBelow - 3.0e-7
-                  && musicanalyze::experimental::gridOffTheBeat(*justUnderBack),
+                  && musicanalyze::experimental::isGridHalfBeatOut(*justUnderBack),
               "a ratio a hair under the cut reads back exactly, still under it");
         const auto tooShortBack = reloaded.lookup(tooShort);
         check(tooShortBack && tooShortBack->error == musicanalyze::AnalysisError::TooShort && !tooShortBack->gridOnBeatRatio,
@@ -223,12 +223,12 @@ int main()
         musicanalyze::experimental::MixMeasures m = sample();
         m.kickLagMs.reset();
         m.kickSpreadMs.reset();
-        m.kickSteady = false;
+        m.isKickSteady = false;
         cache.store(other, m);
         check(cache.save(), "saved again");
         const MixCache reloaded(seabass::pathToUtf8(root));
         const auto got = reloaded.lookup(other);
-        check(got && !got->kickLagMs && !got->kickSteady && got->hasGroove, "no lag, a groove");
+        check(got && !got->kickLagMs && !got->isKickSteady && got->groove.has_value(), "no lag, a groove");
     }
 
     // A file whose size changed is stale.
@@ -339,7 +339,7 @@ int main()
         if (got) {
             float highest = 0.0f;
             float least = 1.0f;
-            for (const auto &band : got->groove) {
+            for (const auto &band : got->groove.value_or(musicanalyze::experimental::GrooveProfile{})) {
                 for (const float v : band) {
                     highest = std::max(highest, v);
                     least = std::min(least, v);

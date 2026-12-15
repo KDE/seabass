@@ -302,7 +302,13 @@ MixMeasures measured(const Track &track)
 }
 
 // The correlation of one band of two pictures, as they lie.
-double bandCorrelation(const GroovePicture &a, const GroovePicture &b, std::size_t band)
+// A result's groove, or an empty one where it has none.
+GrooveProfile profileOf(const MixMeasures &m)
+{
+    return m.groove.value_or(GrooveProfile{});
+}
+
+double bandCorrelation(const GrooveProfile &a, const GrooveProfile &b, std::size_t band)
 {
     double meanA = 0.0;
     double meanB = 0.0;
@@ -321,7 +327,7 @@ double bandCorrelation(const GroovePicture &a, const GroovePicture &b, std::size
     return squaresA * squaresB > 0.0 ? product / std::sqrt(squaresA * squaresB) : 0.0;
 }
 
-double lowest(const GroovePicture &a, const GroovePicture &b)
+double lowest(const GrooveProfile &a, const GrooveProfile &b)
 {
     double least = 1.0;
     for (std::size_t band = 0; band < GrooveBands; ++band) {
@@ -345,7 +351,7 @@ void theLagIsTheBodyAfterTheClick()
         const MixMeasures m = measured(make(recipe));
         check(m.isValid(), "lag " + number(lag) + ": measured (" + std::string(errorString(m.error)) + ")");
         check(m.kickLagMs && std::abs(*m.kickLagMs - lag) <= 2.0, "lag " + number(lag) + " ms measured as " + lagText(m));
-        check(m.kickSteady, "lag " + number(lag) + ": a steady kick");
+        check(m.isKickSteady, "lag " + number(lag) + ": a steady kick");
     }
 }
 
@@ -365,7 +371,7 @@ void aSlowlyDyingBodyIsMeasuredLate()
         const MixMeasures m = measured(make(recipe));
         check(m.kickLagMs && *m.kickLagMs >= lag + 5.5 && *m.kickLagMs <= lag + 8.0,
               "a slowly dying body loudest at " + number(lag) + " ms: measured " + lagText(m));
-        check(m.kickSteady, "a slowly dying body at " + number(lag) + " ms: steady");
+        check(m.isKickSteady, "a slowly dying body at " + number(lag) + " ms: steady");
     }
 }
 
@@ -379,7 +385,7 @@ void aFallingLowNoteIsNoKick()
     recipe.fallingSub = true;
     const MixMeasures m = measured(make(recipe));
     check(m.isValid(), "measured (" + std::string(errorString(m.error)) + ")");
-    check(!m.kickSteady && !m.kickLagMs, "a falling low note: no kick (lag " + lagText(m) + ")");
+    check(!m.isKickSteady && !m.kickLagMs, "a falling low note: no kick (lag " + lagText(m) + ")");
     check(m.kickWithoutBodyShare > 0.8, "no body on the beats (share " + number(m.kickWithoutBodyShare) + ")");
 }
 
@@ -388,7 +394,7 @@ void clicksAloneAreNoKick()
     Recipe recipe;
     recipe.body = false;
     const MixMeasures m = measured(make(recipe));
-    check(m.isValid() && !m.kickSteady, "clicks without a body: no steady kick (lag " + lagText(m) + ")");
+    check(m.isValid() && !m.isKickSteady, "clicks without a body: no steady kick (lag " + lagText(m) + ")");
 }
 
 void silenceIsNothing()
@@ -398,7 +404,7 @@ void silenceIsNothing()
     std::fill(track.samples.begin(), track.samples.end(), 0.0f);
     const MixMeasures m = measured(track);
     check(m.isValid(), "silence: no error (" + std::string(errorString(m.error)) + ")");
-    check(!m.kickLagMs && !m.kickSteady && !m.hasGroove, "silence: no kick and no groove");
+    check(!m.kickLagMs && !m.isKickSteady && !m.groove, "silence: no kick and no groove");
 }
 
 void aChangingTempoIsFollowed()
@@ -409,12 +415,12 @@ void aChangingTempoIsFollowed()
     recipe.lagMs = 38.0;
     const MixMeasures m = measured(make(recipe));
     check(m.kickLagMs && std::abs(*m.kickLagMs - 38.0) <= 2.0, "118 to 132 BPM: the lag (" + lagText(m) + ")");
-    check(m.kickSteady, "118 to 132 BPM: steady");
+    check(m.isKickSteady, "118 to 132 BPM: steady");
     // The hats stay between the beats, beat by beat.
     double between = 0.0;
     for (std::size_t s = 0; s < GrooveSteps; ++s) {
         const int inBeat = static_cast<int>(s % 24);
-        between += inBeat >= 10 && inBeat <= 14 ? m.groove[4][s] : 0.0;
+        between += inBeat >= 10 && inBeat <= 14 ? profileOf(m)[4][s] : 0.0;
     }
     check(between > 0.6, "118 to 132 BPM: the hats between the beats (" + number(between) + ")");
 }
@@ -432,8 +438,8 @@ void theGridMayBeOffTheAttacks()
               "grid moved by " + number(ms) + " ms: the same lag");
         check(std::abs(off.gridOffsetMs - on.gridOffsetMs + ms) <= 1.0,
               "grid moved by " + number(ms) + " ms: the offset found moves with it (" + number(off.gridOffsetMs) + ")");
-        check(lowest(on.groove, off.groove) > 0.99,
-              "grid moved by " + number(ms) + " ms: the same picture (" + number(lowest(on.groove, off.groove)) + ")");
+        check(lowest(profileOf(on), profileOf(off)) > 0.99,
+              "grid moved by " + number(ms) + " ms: the same picture (" + number(lowest(profileOf(on), profileOf(off))) + ")");
     }
 }
 
@@ -443,14 +449,31 @@ void aGridThatDoesNotFitIsRefused()
     const Track track = make(recipe);
     for (const double ms : {75.0, -75.0, 120.0}) {
         const MixMeasures m = measureMix(track.samples, track.rate, shifted(track.beats, ms));
-        check(m.error == AnalysisError::GridDoesNotFit && !m.kickLagMs && !m.hasGroove,
+        check(m.error == AnalysisError::GridDoesNotFit && !m.kickLagMs && !m.groove,
               "grid " + number(ms) + " ms from the attacks: refused (" + std::string(errorString(m.error)) + ")");
+        check(hasRefusal(m.gridFit.refusals, GridRefusal::None) && !hasRefusal(m.gridFit.refusals, GridRefusal::OnBeatRatio)
+                  && (hasRefusal(m.gridFit.refusals, GridRefusal::AtReachEdge) || hasRefusal(m.gridFit.refusals, GridRefusal::KicksFurtherOut)),
+              "grid " + number(ms) + " ms from the attacks: refused by the attacks' reach or the lookout, not by the ratio");
     }
     // Half a beat out: the clicks of the hats are where the grid is, and
     // the kicks' bodies half a beat away from it.
     const double half = 30000.0 / recipe.bpm;
     const MixMeasures m = measureMix(track.samples, track.rate, shifted(track.beats, half));
     check(m.error == AnalysisError::GridDoesNotFit, "a grid half a beat out: refused (" + std::string(errorString(m.error)) + ")");
+    check(measureMix(track.samples, track.rate, track.beats).gridFit.refusals == GridRefusal::None, "a grid on the attacks: no refusal");
+}
+
+// The refusals are flags: any of them in one value, each found again.
+void refusalsAreFlags()
+{
+    GridRefusal both = GridRefusal::AtReachEdge | GridRefusal::OnBeatRatio;
+    check(hasRefusal(both, GridRefusal::AtReachEdge) && hasRefusal(both, GridRefusal::OnBeatRatio)
+              && !hasRefusal(both, GridRefusal::KicksFurtherOut) && !hasRefusal(both, GridRefusal::LowEndHalfBeatOut),
+          "two refusals together: each is found, the others are not");
+    check(hasRefusal(both, GridRefusal::None) && !hasRefusal(GridRefusal::None, GridRefusal::None), "None asks whether there is any");
+    both |= GridRefusal::LowEndHalfBeatOut;
+    check(hasRefusal(both, GridRefusal::LowEndHalfBeatOut) && (both & GridRefusal::KicksFurtherOut) == GridRefusal::None,
+          "a refusal added is there, one not added is not");
 }
 
 // Whether the on-beat ratio refused a grid and the older rules did not:
@@ -460,8 +483,8 @@ void aGridThatDoesNotFitIsRefused()
 bool refusedByTheRatioAlone(const MixMeasures &m)
 {
     const MixGridFit &f = m.gridFit;
-    return m.error == AnalysisError::GridDoesNotFit && gridOffTheBeat(m) && f.refusedByTheOnBeatRatio && !f.refusedAtTheReachsEdge
-           && !f.refusedByTheLookout && !f.refusedByTheLowEnd && f.kicksWithinReach && f.lowOnTheBeat && f.lowInBothPlaces;
+    return m.error == AnalysisError::GridDoesNotFit && isGridHalfBeatOut(m) && f.refusals == GridRefusal::OnBeatRatio
+           && f.kicksWithinReach && f.lowOnTheBeat && f.lowInBothPlaces;
 }
 
 std::string gridFitText(const MixMeasures &m)
@@ -469,9 +492,10 @@ std::string gridFitText(const MixMeasures &m)
     const MixGridFit &f = m.gridFit;
     return "ratio " + number(m.gridOnBeatRatio.value_or(-1.0)) + ", lookout " + number(f.kicksWithinReach.value_or(-1.0))
            + ", low end " + number(f.lowOnTheBeat.value_or(-1.0)) + " of " + number(f.lowInBothPlaces.value_or(-1.0))
-           + ", refused by edge/lookout/low/ratio " + std::to_string(f.refusedAtTheReachsEdge)
-           + std::to_string(f.refusedByTheLookout) + std::to_string(f.refusedByTheLowEnd)
-           + std::to_string(f.refusedByTheOnBeatRatio) + "; " + std::string(errorString(m.error));
+           + ", refused by edge/lookout/low/ratio " + std::to_string(hasRefusal(f.refusals, GridRefusal::AtReachEdge))
+           + std::to_string(hasRefusal(f.refusals, GridRefusal::KicksFurtherOut))
+           + std::to_string(hasRefusal(f.refusals, GridRefusal::LowEndHalfBeatOut))
+           + std::to_string(hasRefusal(f.refusals, GridRefusal::OnBeatRatio)) + "; " + std::string(errorString(m.error));
 }
 
 // Four on the floor with a hat AND a bass note on every off-beat, the
@@ -490,13 +514,13 @@ void aGridHalfABeatOutOnOffBeatBassIsRefused()
         recipe.bassBetween = true;
         const Track track = make(recipe);
         const MixMeasures on = measured(track);
-        check(on.isValid() && on.kickSteady && on.gridOnBeatRatio && *on.gridOnBeatRatio > 1.0,
+        check(on.isValid() && on.isKickSteady && on.gridOnBeatRatio && *on.gridOnBeatRatio > 1.0,
               number(bpm) + " BPM, off-beat hats and bass, on its grid: measured, on the beat ("
                   + number(on.gridOnBeatRatio.value_or(-1.0)) + "; " + std::string(errorString(on.error)) + ")");
         const double half = 30000.0 / bpm;
         for (const double ms : {half, -half}) {
             const MixMeasures out = measureMix(track.samples, track.rate, shifted(track.beats, ms));
-            check(refusedByTheRatioAlone(out) && !out.kickLagMs && !out.hasGroove,
+            check(refusedByTheRatioAlone(out) && !out.kickLagMs && !out.groove,
                   number(bpm) + " BPM, off-beat hats and bass, grid " + number(ms)
                       + " ms out: refused by the on-beat ratio alone, its ratio kept (" + gridFitText(out) + ")");
         }
@@ -543,8 +567,8 @@ void aGridThatIsNoGridIsRefused()
 bool same(const MixMeasures &a, const MixMeasures &b)
 {
     return a.kickLagMs == b.kickLagMs && a.kickSpreadMs == b.kickSpreadMs && a.kickWithoutBodyShare == b.kickWithoutBodyShare
-           && a.kickSteady == b.kickSteady && a.gridOffsetMs == b.gridOffsetMs && a.groove == b.groove
-           && a.hasGroove == b.hasGroove && a.barKnown == b.barKnown && a.error == b.error && a.beatMs == b.beatMs
+           && a.isKickSteady == b.isKickSteady && a.gridOffsetMs == b.gridOffsetMs && a.groove == b.groove
+           && a.hasDownbeat == b.hasDownbeat && a.error == b.error && a.beatIntervalMs == b.beatIntervalMs
            && a.kickLowEndMs == b.kickLowEndMs && a.kickOnsetMs == b.kickOnsetMs;
 }
 
@@ -589,7 +613,7 @@ void everyRateGivesTheLag()
         check(other.isValid(), name + " Hz: measured (" + std::string(errorString(other.error)) + ")");
         check(at44.kickLagMs && other.kickLagMs && std::abs(*at44.kickLagMs - *other.kickLagMs) <= 0.5,
               "44100 and " + name + " Hz: the same lag (" + lagText(other) + ")");
-        check(lowest(at44.groove, other.groove) > 0.99, "44100 and " + name + " Hz: the same picture");
+        check(lowest(profileOf(at44), profileOf(other)) > 0.99, "44100 and " + name + " Hz: the same picture");
     }
 }
 
@@ -600,6 +624,7 @@ void aRateNotTakenIsRefused()
     // Below 22050 Hz, above 192 kHz, nothing, and 44101 Hz, whose
     // resampling table would hold 22050 rows (12 MB).
     for (const int rate : {8000, 16000, 384000, 0, -44100, 44101}) {
+        check(!isMixSampleRateSupported(rate), std::to_string(rate) + " Hz: not supported, and the library says so before");
         MixMeter meter(rate);
         meter.feed(track.samples);
         check(meter.finish(track.beats).error == AnalysisError::SampleRateUnsupported, std::to_string(rate) + " Hz: refused");
@@ -610,7 +635,7 @@ void aRateNotTakenIsRefused()
 
 // The share of a band's picture within two steps of step `at` of each
 // beat.
-double near(const GroovePicture &picture, std::size_t band, int at)
+double near(const GrooveProfile &picture, std::size_t band, int at)
 {
     double sum = 0.0;
     for (int beat = 0; beat < 4; ++beat) {
@@ -627,12 +652,12 @@ void aBassBetweenTheBeatsIsBetweenThem()
     recipe.bodyHz = 100.0;
     recipe.bassBetween = true;
     const MixMeasures m = measured(make(recipe));
-    check(m.hasGroove, "a picture");
+    check(m.groove.has_value(), "a picture");
     // The note is loudest 30 ms after the off-beat, and rises before that.
-    check(near(m.groove, 0, 12) > 0.6, "the lowest band rises between the beats (" + number(near(m.groove, 0, 12)) + ")");
-    check(near(m.groove, 0, 0) < 0.15, "and not on them (" + number(near(m.groove, 0, 0)) + ")");
-    check(near(m.groove, 1, 0) > 0.6, "the kick's 100 Hz body rises on the beats (" + number(near(m.groove, 1, 0)) + ")");
-    check(near(m.groove, 4, 12) > 0.6, "the hats rise between the beats (" + number(near(m.groove, 4, 12)) + ")");
+    check(near(profileOf(m), 0, 12) > 0.6, "the lowest band rises between the beats (" + number(near(profileOf(m), 0, 12)) + ")");
+    check(near(profileOf(m), 0, 0) < 0.15, "and not on them (" + number(near(profileOf(m), 0, 0)) + ")");
+    check(near(profileOf(m), 1, 0) > 0.6, "the kick's 100 Hz body rises on the beats (" + number(near(profileOf(m), 1, 0)) + ")");
+    check(near(profileOf(m), 4, 12) > 0.6, "the hats rise between the beats (" + number(near(profileOf(m), 4, 12)) + ")");
 }
 
 // The kicks of both tracks sit in the lowest band (55 Hz): their bodies
@@ -666,8 +691,8 @@ void groovesThatInterlockFitBetter()
     check(lowAwayFromTheKicks(kickOnly) < 0.15,
           "a kick alone: little low end away from the kick (" + number(lowAwayFromTheKicks(kickOnly)) + ")");
     check(lowAwayFromTheKicks(withBass) > 0.4, "a bass between: much (" + number(lowAwayFromTheKicks(withBass)) + ")");
-    check(!interlock.lowCompared && interlock.lowApart == 0.0, "a kick alone has no bass to compare");
-    check(collide.lowCompared, "two basses are compared");
+    check(!interlock.isLowEndCompared && interlock.lowApart == 0.0, "a kick alone has no bass to compare");
+    check(collide.isLowEndCompared, "two basses are compared");
     check(swingApart.swing < interlock.swing - 0.3,
           "hats on another sixteenth are another swing (" + number(swingApart.swing) + " against " + number(interlock.swing) + ")");
 }
@@ -683,17 +708,17 @@ void aKnownBarStartsThePicture()
         addHat(track, track.beats[k].timeMs / 1000.0 + 0.1);
     }
     const MixMeasures unknown = measured(track);
-    check(!unknown.barKnown, "a grid that does not say the bar: not known");
+    check(!unknown.hasDownbeat, "a grid that does not say the bar: not known");
     std::vector<Beat> barred = track.beats;
     for (std::size_t k = 0; k < barred.size(); ++k) {
         barred[k].beatInBar = static_cast<int>((k + 2) % 4) + 1;
     }
     const MixMeasures known = measureMix(track.samples, track.rate, barred);
-    check(known.barKnown, "a grid with every beat's place in the bar: known");
+    check(known.hasDownbeat, "a grid with every beat's place in the bar: known");
     bool turned = true;
     for (std::size_t band = 0; band < GrooveBands; ++band) {
         for (std::size_t s = 0; s < GrooveSteps; ++s) {
-            turned = turned && known.groove[band][(s + 48) % GrooveSteps] == unknown.groove[band][s];
+            turned = turned && profileOf(known)[band][(s + 48) % GrooveSteps] == profileOf(unknown)[band][s];
         }
     }
     check(turned, "the first beat, the bar's third, lies at the picture's third beat");
@@ -751,16 +776,16 @@ void kicksAlikeAreWithinTheTolerance()
     MixMeasures a;
     a.kickLagMs = 40.0;
     a.kickSpreadMs = 3.0;
-    a.kickSteady = true;
+    a.isKickSteady = true;
     MixMeasures b = a;
     b.kickLagMs = 44.0;
-    check(kicksAlike(a, b, 5.0), "4 ms apart, within 5");
-    check(!kicksAlike(a, b, 3.0), "4 ms apart, not within 3");
-    b.kickSteady = false;
-    check(!kicksAlike(a, b, 5.0), "an unsteady kick is alike to none");
-    b.kickSteady = true;
+    check(areKicksAlike(a, b, 5.0), "4 ms apart, within 5");
+    check(!areKicksAlike(a, b, 3.0), "4 ms apart, not within 3");
+    b.isKickSteady = false;
+    check(!areKicksAlike(a, b, 5.0), "an unsteady kick is alike to none");
+    b.isKickSteady = true;
     b.kickLagMs.reset();
-    check(!kicksAlike(a, b, 5.0), "steady but no lag (a stored result gone wrong): alike to none");
+    check(!areKicksAlike(a, b, 5.0), "steady but no lag (a stored result gone wrong): alike to none");
 }
 
 // Kicks whose low end lasts: a body 65 ms after the click at 140 BPM
@@ -783,11 +808,11 @@ void longKicksAreLeftOutWhereTheyLast()
     check(kickLastStep(offBeat) >= 4 && kickLastStep(offBeat) <= 6,
           "the long kick's low end reaches step " + std::to_string(kickLastStep(offBeat)));
     const GrooveFit apart = grooveFit(offBeat, later);
-    check(apart.lowCompared, "two basses: compared");
+    check(apart.isLowEndCompared, "two basses: compared");
     check(apart.lowApart > -0.3, "basses in different places do not collide (low apart " + number(apart.lowApart) + ")");
     check(lowAwayFromTheKicks(kickOnly) < 0.15,
           "a long kick alone reads as no bass (" + number(lowAwayFromTheKicks(kickOnly)) + ")");
-    check(!grooveFit(offBeat, kickOnly).lowCompared, "and is not compared");
+    check(!grooveFit(offBeat, kickOnly).isLowEndCompared, "and is not compared");
 }
 
 // The lowest band led by a bass note rising from about 90 ms after each
@@ -836,7 +861,7 @@ void aBassUnderALongTailIsSeen()
     check(tail.kickLowEndMs.has_value(), "the tail's kick measured");
     check(lowAwayFromTheKicks(tail) >= 0.15, "the bass under the tail is bass (" + number(lowAwayFromTheKicks(tail)) + ")");
     const GrooveFit fit = grooveFit(other, tail);
-    check(fit.lowCompared && fit.lowApart >= 0.0,
+    check(fit.isLowEndCompared && fit.lowApart >= 0.0,
           "compared, and apart from the other's bass (low apart " + number(fit.lowApart) + ")");
 }
 
@@ -892,9 +917,9 @@ void loudThirtySecondsDoNotMoveTheGrid()
           "soft kicks, loud 32nds: the grid on the kicks (offset " + number(m.gridOffsetMs) + " ms, " + std::string(errorString(m.error)) + ")");
     recipe.hatGain = 0.0;
     const MixMeasures plain = measured(make(recipe));
-    check(m.hasGroove && plain.hasGroove && bandCorrelation(m.groove, plain.groove, 0) > 0.95,
+    check(m.groove.has_value() && plain.groove.has_value() && bandCorrelation(profileOf(m), profileOf(plain), 0) > 0.95,
           "and the kicks' picture where it is without the hats ("
-              + number(bandCorrelation(m.groove, plain.groove, 0)) + ")");
+              + number(bandCorrelation(profileOf(m), profileOf(plain), 0)) + ")");
 }
 
 // The same hats a 32nd before the kicks (62.5 ms at 120 BPM, inside the
@@ -915,9 +940,9 @@ void loudThirtySecondsBeforeTheBeatDoNotMoveTheGrid()
               + std::string(errorString(m.error)) + ")");
     recipe.hatGain = 0.0;
     const MixMeasures plain = measured(make(recipe));
-    check(m.hasGroove && plain.hasGroove && bandCorrelation(m.groove, plain.groove, 0) > 0.95,
+    check(m.groove.has_value() && plain.groove.has_value() && bandCorrelation(profileOf(m), profileOf(plain), 0) > 0.95,
           "and the kicks' picture where it is without the hats ("
-              + number(bandCorrelation(m.groove, plain.groove, 0)) + ")");
+              + number(bandCorrelation(profileOf(m), profileOf(plain), 0)) + ")");
 }
 
 // The offset an MP3 decoder can put between a grid and its audio (52 ms
@@ -930,7 +955,7 @@ void aDecoderOffsetIsInsideTheReach()
     for (const double ms : {52.0, 56.0, 58.0, 59.0, 64.0, -52.0, -56.0, -58.0, -59.0, -64.0}) {
         const MixMeasures off = measureMix(track.samples, track.rate, shifted(track.beats, ms));
         check(off.isValid() && off.kickLagMs && on.kickLagMs && std::abs(*off.kickLagMs - *on.kickLagMs) <= 0.5
-                  && lowest(on.groove, off.groove) > 0.99,
+                  && lowest(profileOf(on), profileOf(off)) > 0.99,
               "grid " + number(ms) + " ms off: the same as on it (" + std::string(errorString(off.error)) + ")");
     }
 }
@@ -944,7 +969,7 @@ void noBeatIsSaid()
     const Track pad = make(recipe);
     for (const double ms : {0.0, 75.0}) {
         const MixMeasures m = measureMix(pad.samples, pad.rate, shifted(pad.beats, ms));
-        check(m.error == AnalysisError::NoBeatFound && !m.kickLagMs && !m.hasGroove,
+        check(m.error == AnalysisError::NoBeatFound && !m.kickLagMs && !m.groove,
               "a held chord, grid moved " + number(ms) + " ms: no beat found (" + std::string(errorString(m.error)) + ")");
     }
     // Where the line lies (AttacksStandOutAtLeast, 1.25): four minutes of
@@ -1076,12 +1101,12 @@ void noSwingIsNoScore()
     recipe.clickGain = 2.0;
     const MixMeasures loudClick = measured(make(recipe));
     const GrooveFit fit = grooveFit(bare, loudClick);
-    check(fit.compared && !fit.swingCompared && fit.score == 0.0 && fit.swing == 0.0,
-          "no upper bands of their own: swing not compared, no score (share " + number(fit.upperA) + ")");
+    check(fit.isCompared && !fit.isSwingCompared && fit.score == 0.0 && fit.swing == 0.0,
+          "no upper bands of their own: swing not compared, no score (share " + number(fit.swingShareFirst) + ")");
     Recipe withHats;
     const MixMeasures hats = measured(make(withHats));
-    check(!grooveFit(hats, bare).swingCompared, "nor against a track with hats");
-    check(grooveFit(hats, hats).swingCompared && hats.hasGroove, "two with hats: compared");
+    check(!grooveFit(hats, bare).isSwingCompared, "nor against a track with hats");
+    check(grooveFit(hats, hats).isSwingCompared && hats.groove.has_value(), "two with hats: compared");
 }
 
 // A fit with a refused or silent result is no fit: flagged, and all 0.
@@ -1091,8 +1116,8 @@ void aFitWithNothingSaysSo()
     const MixMeasures house = measured(make(recipe));
     const MixMeasures nothing = measureMix(std::vector<float>(44100 * 40, 0.0f), 44100, make(recipe).beats);
     const GrooveFit none = grooveFit(house, nothing);
-    check(!none.compared && none.score == 0.0 && none.swing == 0.0 && !none.lowCompared, "nothing to compare: says so");
-    check(grooveFit(house, house).compared, "two pictures: compared");
+    check(!none.isCompared && none.score == 0.0 && none.swing == 0.0 && !none.isLowEndCompared, "nothing to compare: says so");
+    check(grooveFit(house, house).isCompared, "two pictures: compared");
 }
 
 // Samples near a float's largest are held, so nothing overflows; a
@@ -1110,13 +1135,13 @@ void hugeValuesStayInRange()
     }
     const MixMeasures m = measured(track);
     bool finite = std::isfinite(m.gridOffsetMs) && std::isfinite(m.kickWithoutBodyShare);
-    for (const auto &row : m.groove) {
+    for (const auto &row : profileOf(m)) {
         for (const float value : row) {
             finite = finite && std::isfinite(value);
         }
     }
     check(finite && (!m.kickLagMs || std::isfinite(*m.kickLagMs)), "samples near a float's largest: all finite");
-    check(m.isValid() && m.hasGroove, "and measured as audio (" + std::string(errorString(m.error)) + ")");
+    check(m.isValid() && m.groove.has_value(), "and measured as audio (" + std::string(errorString(m.error)) + ")");
     MixMeasures edited = measured(make(recipe));
     edited.kickLowEndMs = 1.0e300;
     check(kickLastStep(edited) == 11, "a low end past any beat: the latest window");
@@ -1135,8 +1160,8 @@ void hugeValuesStayInRange()
         r.bassBetween = true;
         return r;
     }()));
-    check(grooveFit(bass.groove, bass.groove, 0).bassA == grooveFit(bass.groove, bass.groove, 2).bassA
-              && grooveFit(bass.groove, bass.groove, 99).bassA == grooveFit(bass.groove, bass.groove, 11).bassA,
+    check(grooveFit(profileOf(bass), profileOf(bass), 0).bassShareFirst == grooveFit(profileOf(bass), profileOf(bass), 2).bassShareFirst
+              && grooveFit(profileOf(bass), profileOf(bass), 99).bassShareFirst == grooveFit(profileOf(bass), profileOf(bass), 11).bassShareFirst,
           "a window asked out of range is held to 2 to 11");
 }
 
@@ -1168,7 +1193,7 @@ void duckedSubsCollide()
     const MixMeasures b = measured(two);
     check(lowAwayFromTheKicks(a) >= MixNoBassBelow, "the swelling sub is bass (" + number(lowAwayFromTheKicks(a)) + ")");
     const GrooveFit fit = grooveFit(a, b);
-    check(fit.lowCompared && fit.lowApart <= -0.5,
+    check(fit.isLowEndCompared && fit.lowApart <= -0.5,
           "two ducked subs: compared and together (low apart " + number(fit.lowApart) + ")");
 }
 
@@ -1182,7 +1207,7 @@ void aDroneIsNoBody()
     add(track, 0.0, recipe.seconds, [](double t) { return 0.5 * std::sin(2.0 * std::numbers::pi * 50.0 * t); });
     const MixMeasures m = measured(track);
     check(m.kickWithoutBodyShare > 0.8, "a drone: no body on most kicks (" + number(m.kickWithoutBodyShare) + ")");
-    check(!m.kickSteady, "and no steady kick");
+    check(!m.isKickSteady, "and no steady kick");
 }
 
 void samplesThatAreNoNumberAreSilence()
@@ -1203,7 +1228,7 @@ void samplesThatAreNoNumberAreSilence()
 // the buffer below is never touched, so it costs nothing.
 void aWholeTrackTooLongIsRefusedAtOnce()
 {
-    const std::size_t count = static_cast<std::size_t>(MixLongestSeconds + 1.0) * MixRate;
+    const std::size_t count = static_cast<std::size_t>(MixLongestSeconds + 1.0) * MixWorkingSampleRateHz;
 #if defined(__linux__)
     struct rusage before {};
     getrusage(RUSAGE_SELF, &before);
@@ -1211,7 +1236,7 @@ void aWholeTrackTooLongIsRefusedAtOnce()
     const std::unique_ptr<float[]> untouched(new float[count]);
     std::vector<Beat> beats{{0.0, 0}};
     const auto started = std::chrono::steady_clock::now();
-    const MixMeasures m = measureMix(std::span<const float>(untouched.get(), count), MixRate, beats);
+    const MixMeasures m = measureMix(std::span<const float>(untouched.get(), count), MixWorkingSampleRateHz, beats);
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     check(m.error == AnalysisError::TooLong && seconds < 0.5, "over half an hour whole: refused at once (" + number(seconds) + " s)");
 #if defined(__linux__)
@@ -1324,11 +1349,11 @@ std::string lineFor(const std::string &name, const MixMeasures &m)
     } else {
         out << "- spread=-";
     }
-    out << " noBody=" << m.kickWithoutBodyShare << " steady=" << m.kickSteady << " offset=" << m.gridOffsetMs
-        << " beat=" << m.beatMs << " lowEnd=" << (m.kickLowEndMs ? *m.kickLowEndMs : -1.0)
+    out << " noBody=" << m.kickWithoutBodyShare << " steady=" << m.isKickSteady << " offset=" << m.gridOffsetMs
+        << " beat=" << m.beatIntervalMs << " lowEnd=" << (m.kickLowEndMs ? *m.kickLowEndMs : -1.0)
         << " onset=" << (m.kickOnsetMs ? *m.kickOnsetMs : -1.0)
-        << " onBeat=" << (m.gridOnBeatRatio ? *m.gridOnBeatRatio : -1.0) << " groove=" << m.hasGroove;
-    for (const auto &band : m.groove) {
+        << " onBeat=" << (m.gridOnBeatRatio ? *m.gridOnBeatRatio : -1.0) << " groove=" << m.groove.has_value();
+    for (const auto &band : profileOf(m)) {
         for (const float value : band) {
             out << ' ' << value;
         }
@@ -1524,6 +1549,7 @@ int main(int argc, char **argv)
     aWholeTrackTooLongIsRefusedAtOnce();
     aMeterIsSafeToMisuse();
     theLinkedRevisionIsSaid();
+    refusalsAreFlags();
     checkResults(arguments[0]);
     if (failures != 0) {
         std::cerr << failures << " failed\n";

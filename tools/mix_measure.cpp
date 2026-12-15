@@ -113,12 +113,14 @@ int main(int argc, char **argv)
         std::printf("{\"error\":\"not decoded\",\"seconds\":%.3f}\n", seconds);
         return 1;
     }
+    // No groove prints as all zeros, as it always did.
+    const musicanalyze::experimental::GrooveProfile profile = m->groove.value_or(musicanalyze::experimental::GrooveProfile{});
     std::string groove = "[";
-    for (std::size_t band = 0; band < m->groove.size(); ++band) {
+    for (std::size_t band = 0; band < profile.size(); ++band) {
         groove += band == 0 ? "[" : ",[";
-        for (std::size_t step = 0; step < m->groove[band].size(); ++step) {
+        for (std::size_t step = 0; step < profile[band].size(); ++step) {
             char text[32];
-            std::snprintf(text, sizeof text, "%s%.6f", step == 0 ? "" : ",", m->groove[band][step]);
+            std::snprintf(text, sizeof text, "%s%.6f", step == 0 ? "" : ",", profile[band][step]);
             groove += text;
         }
         groove += "]";
@@ -135,10 +137,11 @@ int main(int argc, char **argv)
         }
         fit += "],\"refused_by\":[";
         std::string by;
-        for (const auto &[refused, name] : {std::pair{f.refusedAtTheReachsEdge, "reach"}, std::pair{f.refusedByTheLookout, "lookout"},
-                                            std::pair{f.refusedByTheLowEnd, "low_end"},
-                                            std::pair{f.refusedByTheOnBeatRatio, "on_beat"}}) {
-            if (refused) {
+        using musicanalyze::experimental::GridRefusal;
+        for (const auto &[refusal, name] : {std::pair{GridRefusal::AtReachEdge, "reach"}, std::pair{GridRefusal::KicksFurtherOut, "lookout"},
+                                            std::pair{GridRefusal::LowEndHalfBeatOut, "low_end"},
+                                            std::pair{GridRefusal::OnBeatRatio, "on_beat"}}) {
+            if (musicanalyze::experimental::hasRefusal(f.refusals, refusal)) {
                 by += std::string(by.empty() ? "" : ",") + "\"" + name + "\"";
             }
         }
@@ -147,7 +150,7 @@ int main(int argc, char **argv)
     std::printf("{\"error\":\"%s\",\"lag\":%s,\"spread\":%s,\"without_body\":%.4f,\"steady\":%s,\"offset\":%.3f,"
                 "\"beat\":%.4f,\"low_end\":%s,\"onset\":%s,\"bar\":%s,\"on_beat\":%s%s,\"seconds\":%.3f,\"groove\":%s}\n",
                 musicanalyze::errorString(m->error), number(m->kickLagMs).c_str(), number(m->kickSpreadMs).c_str(), m->kickWithoutBodyShare,
-                m->kickSteady ? "true" : "false", m->gridOffsetMs, m->beatMs, number(m->kickLowEndMs).c_str(),
-                number(m->kickOnsetMs).c_str(), m->barKnown ? "true" : "false", share(m->gridOnBeatRatio).c_str(), fit.c_str(), seconds, groove.c_str());
+                m->isKickSteady ? "true" : "false", m->gridOffsetMs, m->beatIntervalMs, number(m->kickLowEndMs).c_str(),
+                number(m->kickOnsetMs).c_str(), m->hasDownbeat ? "true" : "false", share(m->gridOnBeatRatio).c_str(), fit.c_str(), seconds, groove.c_str());
     return 0;
 }

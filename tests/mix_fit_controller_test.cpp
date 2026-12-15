@@ -115,10 +115,10 @@ musicanalyze::experimental::MixMeasures measuresWithLag(double lag)
     musicanalyze::experimental::MixMeasures m;
     m.kickLagMs = lag;
     m.kickSpreadMs = 1.0;
-    m.kickSteady = true;
-    m.hasGroove = true;
-    m.beatMs = 480.0;
-    m.groove[0][0] = 1.0f;
+    m.isKickSteady = true;
+    m.groove.emplace();
+    m.beatIntervalMs = 480.0;
+    (*m.groove)[0][0] = 1.0f;
     return m;
 }
 

@@ -76,7 +76,7 @@ namespace `musicanalyze::experimental`) take two measures of a track on
 a beat grid the caller gives (from the track's library, or from
 `analyze()`): how long the body of the kick comes after its attack, and
 a picture of the groove, five bands' rises folded onto one bar.
-`kicksAlike()` and `grooveFit()` compare two tracks by them. They are
+`areKicksAlike()` and `grooveFit()` compare two tracks by them. They are
 not part of `analyze()`, and they have their own revision,
 `MixRevision`, in experimental/mix.hpp. Being experimental, they are
 outside the stability policy (see Versions and revisions): any version
