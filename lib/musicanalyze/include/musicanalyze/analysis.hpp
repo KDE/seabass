@@ -75,7 +75,9 @@ Analysis analyze(std::span<const float> samples, int sampleRateHz, TempoRange ra
 /// move between threads between calls); separate Analyzers are independent.
 /// It copies what it needs of each piece, so a buffer given to feed() may be
 /// reused as soon as the call returns. It is move-only (it owns its state)
-/// and a feed() after finish() is ignored.
+/// and a feed() after finish() is ignored. A second finish() gives every
+/// part, the grid, the key and the waveform, the error
+/// AnalysisError::AlreadyFinished.
 /// \since 0.2 (named Analyser until 0.3)
 class Analyzer
 {
@@ -92,7 +94,8 @@ public:
     /// \since 0.2
     void feed(std::span<const float> samples);
     /// \brief Everything made of what was fed; the analyzer is spent after it.
-    /// \return The analysis; each part's `error` says why there is none.
+    /// \return The analysis; each part's `error` says why there is none,
+    /// AnalysisError::AlreadyFinished in every part when asked a second time.
     /// \since 0.2
     Analysis finish();
 
