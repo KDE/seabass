@@ -64,6 +64,9 @@ struct SaveLoopResult
     // is as it was before it, and every change is still pending. A save
     // lands whole or not at all; see SaveContext::rollBackSave().
     bool rolledBack = false;
+    // The stick's write lock was held elsewhere, so nothing was written:
+    // a caller that let go of it since may save again.
+    bool stickBusy = false;
     // The save worker brought the catalog cache up to what it wrote, before
     // it let the background reads go again; LibraryEditSession only does
     // it after the worker when this is false.

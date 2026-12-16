@@ -73,6 +73,7 @@
 #include "gui/async_request.hpp"
 #include "gui/edit/changes/reanalyse_track_change.hpp"
 #include "gui/seabass_settings.hpp"
+#include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/library_edit_session.hpp"
@@ -7167,6 +7168,53 @@ int main(int argc, char **argv)
                 std::cerr << "  33q thrown away, saves asked after: " << asked.size() << "\n";
                 assert(asked.isEmpty() && finished.isEmpty() && !session->writing());
                 assert(!onStickNamed("thrown one.wav") && !onStickNamed("thrown two.wav"));
+                controller.resultClosed();
+            }
+
+            // The same Save owed, and Save pressed again while the copy is
+            // taken off, refused for another reason than that copy's lock
+            // (a direct write holds the library): its words say what to
+            // do, so the Save owed does not run after it as well.
+            {
+                auto removeHeld = std::make_shared<std::atomic<bool>>(true);
+                auto inRemove = std::make_shared<std::atomic<bool>>(false);
+                controller.setAheadRemoveForTesting([removeHeld, inRemove]() {
+                    inRemove->store(true);
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                    while (removeHeld->load() && std::chrono::steady_clock::now() < until) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                });
+                answerDuringFlush("refused", 175);
+                assert(controller.importPossibleDuplicates());
+                session->save();
+                controller.resultClosed();
+                controller.cancel();
+                flushHeld->store(false);
+                assert(waitUntil([&] {
+                    return inRemove->load();
+                }));
+                assert(!session->writing() && session->pendingCount() > 0);
+                DirectWriteHold backup;
+                assert(!backup.acquire({session->libraryId()}, session->stickLabel()).has_value());
+                finished.clear();
+                QSignalSpy asked(session, &LibraryEditSession::aboutToSave);
+                session->save();
+                assert(asked.size() == 1 && finished.size() == 1);
+                assert(!finished.at(0).at(0).toMap().value("error").toString().isEmpty());
+                assert(!finished.at(0).at(0).toMap().value("stickBusy").toBool());
+                removeHeld->store(false);
+                assert(waitUntil([&] {
+                    return !controller.copyingAhead() && !controller.busy() && lockFree() && waitingFiles().empty();
+                }));
+                settle();
+                controller.setAheadRemoveForTesting({});
+                std::cerr << "  33q refused, saves asked: " << asked.size() << ", finished: " << finished.size()
+                          << "\n";
+                assert(asked.size() == 1 && finished.size() == 1 && !session->writing());
+                assert(!onStickNamed("refused one.wav") && !onStickNamed("refused two.wav"));
+                backup.release();
+                session->discard();
                 controller.resultClosed();
             }
 

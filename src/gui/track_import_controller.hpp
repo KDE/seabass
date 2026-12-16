@@ -753,7 +753,8 @@ private:
     // when another save writes then, once that save has ended.
     bool m_aheadSaveOwed = false;
     // The save that writes now was pressed while a copy was taken off,
-    // whose lock it may have met: its error does not end the Save owed.
+    // whose lock it may have met: that lock found held (stickBusy) does
+    // not end the Save owed.
     bool m_saveMetAheadEnding = false;
 };
 

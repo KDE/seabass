@@ -747,11 +747,13 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                 // A Save owed since a copy was taken off, while this save
                 // wrote: run now, unless this one was cancelled, went back
                 // or failed, whose words say what to do, or nothing waits.
-                // A failure of a save pressed while the copy was taken off
-                // is the lock that copy held: the Save owed still runs.
+                // A save pressed while the copy was taken off that found the
+                // stick held by that copy did not fail: the Save owed still
+                // runs. Refused for another reason, it failed.
                 const bool metAheadEnding = std::exchange(m_saveMetAheadEnding, false);
                 if (m_aheadSaveOwed) {
-                    const bool failed = !summary.value("error").toString().isEmpty() && !metAheadEnding;
+                    const bool failed = !summary.value("error").toString().isEmpty()
+                                        && !(metAheadEnding && summary.value("stickBusy").toBool());
                     if (summary.value("cancelled").toBool() || summary.value("rolledBack").toBool() || failed
                         || !m_session || m_session->pendingCount() == 0) {
                         m_aheadSaveOwed = false;

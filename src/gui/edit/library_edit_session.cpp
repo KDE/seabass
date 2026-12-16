@@ -1009,7 +1009,12 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // Taken by the caller already (setHeldStickLocks()), or now.
             std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> locks;
             if (!held || held->empty()) {
-                locks = infrastructure::backup::acquireStickLocks({lockDir});
+                try {
+                    locks = infrastructure::backup::acquireStickLocks({lockDir});
+                } catch (const infrastructure::backup::StickBusyError &) {
+                    result.stickBusy = true;
+                    throw;
+                }
             }
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
             qCInfo(lcSave) << "worker: stick locked";
@@ -1476,6 +1481,8 @@ void LibraryEditSession::onSaveFinished()
         // The save failed and went back whole: nothing on the stick
         // changed, and every change is still pending.
         {"rolledBack", result.rolledBack},
+        // The stick's write lock was held elsewhere: nothing was written.
+        {"stickBusy", result.stickBusy},
         // Shown by the page's panel rather than the modal dialog
         // (saveInBackground): a clean one ends there, with no summary.
         {"passive", m_writingPassively},
@@ -1619,6 +1626,7 @@ QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, cons
     both[QStringLiteral("failedId")] = second.value(QStringLiteral("failedId"));
     // Never "nothing was changed": the first half is on the stick.
     both[QStringLiteral("rolledBack")] = false;
+    both[QStringLiteral("stickBusy")] = second.value(QStringLiteral("stickBusy"));
     QString why = second.value(QStringLiteral("error")).toString().trimmed();
     if (why.isEmpty()) {
         both[QStringLiteral("error")] = QString();
