@@ -755,6 +755,16 @@ int main()
         assert(plan.count(ImportVerdict::Import) == 1);
         assert(plan.entries[260].destination == "Contents/UnknownArtist/rec/new.wav");
         g_bytes.clear();
+        // The same by path: the folder on the stick offered again.
+        std::vector<ImportFile> itself;
+        for (const auto &onIt : s.files) {
+            itself.push_back(offer(onIt.path, onIt.sizeBytes));
+        }
+        itself.push_back(offer("/home/dj/rec/new.wav", 99));
+        const auto fromStick = planTrackImport(itself, s, tools(), {});
+        assert(fromStick.count(ImportVerdict::AlreadyOnStick) == 260);
+        assert(fromStick.count(ImportVerdict::Import) == 1);
+        assert(fromStick.entries[260].destination == "Contents/UnknownArtist/rec/new.wav");
         std::cout << "case 23 (a file already on the stick is counted once) OK\n";
     }
 
