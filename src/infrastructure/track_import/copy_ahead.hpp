@@ -141,9 +141,9 @@ public:
     std::string flush();
 
     // After wait(): takes away what this copy put on the stick and the
-    // save has not taken: every file still under its waiting name, a
-    // temporary file of one, and the folders made for them that are empty
-    // now. A file under a destination's own name is never touched.
+    // save has not taken: every file still under its waiting name, the
+    // temporary file of one it started to copy, and the folders made for
+    // them that are empty now. A file under a destination's own name is never touched.
     // Returns the files removed.
     std::vector<std::filesystem::path> removeCopied();
 

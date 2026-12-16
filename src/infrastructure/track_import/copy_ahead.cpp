@@ -59,6 +59,9 @@ struct CopyAhead::State {
     // The indices whose waiting name this copy holds
     // (holdImportWaitingFile()), released by removeCopied().
     std::vector<bool> held;
+    // The indices this copy started a copy for: only their temporary
+    // files can be its own.
+    std::vector<bool> tried;
     std::string stopped;
     bool cancelled = false;
     // The folders this copy made, deepest first per file, in the order
@@ -158,6 +161,10 @@ struct CopyAhead::State {
                     options.progress(index, written);
                 };
             }
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                tried[index] = true;
+            }
             const FileCopyResult result = copyFileVerified(file.source, waiting, copying);
             if (result.cancelled) {
                 std::lock_guard<std::mutex> guard(lock);
@@ -229,6 +236,7 @@ CopyAhead::CopyAhead(fs::path stickRoot, std::vector<CopyAheadFile> files, Optio
     m_state->copied.resize(m_state->files.size());
     m_state->errors.resize(m_state->files.size());
     m_state->held.resize(m_state->files.size(), false);
+    m_state->tried.resize(m_state->files.size(), false);
 }
 
 CopyAhead::~CopyAhead()
@@ -411,7 +419,7 @@ std::vector<fs::path> CopyAhead::removeCopied()
         // it copied, and the temporary file of any it tried. A link is
         // never removed, nor anything under the destination's own name.
         for (const fs::path &candidate : {waiting, temp}) {
-            if (candidate == waiting && !m_state->copied[index]) {
+            if (candidate == waiting ? !m_state->copied[index] : !m_state->tried[index]) {
                 continue;
             }
             std::error_code ec;

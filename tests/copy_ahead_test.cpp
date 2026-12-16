@@ -205,7 +205,8 @@ int main()
 
     // 4. A cancel during the second file: the first, already on the stick,
     //    and the second's temporary file go with removeCopied; the third
-    //    was never started. A file under a destination's own name (the
+    //    was never started, so a temporary file of its name is not this
+    //    copy's and stays. A file under a destination's own name (the
     //    save's, or someone's) is never removed.
     {
         CopyAhead::Options options = roomy();
@@ -231,9 +232,15 @@ int main()
         // copyFileVerified took its own temporary file away; a left one
         // (a crash) would go with removeCopied as well.
         write(temp, "left by a crash");
+        // The temporary file of one it never tried is another run's: kept.
+        fs::path untried = waitingNameFor(files[2].destination);
+        untried += ImportTempSuffix;
+        write(untried, "another run's");
         seabass::infrastructure::drainDeferredCloses();
         const auto removed = copy.removeCopied();
         assert(removed.size() == 2);
+        assert(read(untried) == "another run's");
+        fs::remove(untried);
         assert((filesUnder(stick) == std::vector<std::string>{"Contents/Other/Four/c.wav"}));
         assert(!fs::exists(stick / "Contents" / "Artist" / "Four"));
         fs::remove_all(stick / "Contents" / "Other");
