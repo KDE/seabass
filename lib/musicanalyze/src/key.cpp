@@ -4,6 +4,7 @@
 
 #include "musicanalyze/key.hpp"
 
+#include "key_weights.hpp"
 #include "transform.hpp"
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <numbers>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -253,6 +255,12 @@ public:
         }
     }
 
+    // The energy of what is struck in each frame made so far, in
+    // order: the frame's bins under HighestHz less their harmonic share,
+    // squared and added up. The rise of it from one frame to the next is
+    // where a beat is struck.
+    const std::vector<double> &struckEnergy() const { return m_struckEnergy; }
+
     // The rest of the harmonic part, the audio having ended.
     void finish(std::vector<double> &harmonic)
     {
@@ -361,6 +369,7 @@ private:
         }
         // The harmonic part's spectrum: the bins kept, nothing above.
         const std::size_t at = slot(frame);
+        double struckEnergy = 0.0;
         for (std::size_t k = 0; k < m_bins; ++k) {
             const double held = m_heldWindows[k][Wing];
             const double struck = m_struck[at + k];
@@ -372,7 +381,10 @@ private:
             const double im = m_frameIm[at + k] * share;
             m_spectrumRe[k] = re;
             m_spectrumIm[k] = im;
+            const double rest = m_magnitude[at + k] * (1.0 - share);
+            struckEnergy += rest * rest;
         }
+        m_struckEnergy.push_back(struckEnergy);
         // Back to audio the way it came: the transforms of the even and
         // the odd samples made from it, as one, in the order the
         // butterflies want, transformed back half as long.
@@ -458,45 +470,228 @@ private:
     std::vector<double> m_norm;
     // Where in the audio (zeros before it counted) m_sum begins.
     std::size_t m_position = 0;
+    // One number a frame made: 8 bytes every 23 ms at 11 kHz.
+    std::vector<double> m_struckEnergy;
 };
 
-// How much of each fifteenth of a semitone a stretch of audio has, from
-// C2 up five octaves, frame by frame: each a second and a half long and
-// a third of a second after the one before, the peaks of its spectrum,
-// each at its true frequency (a parabola through the peak and its
-// neighbors on a log scale), gathered into fifteenths, and every frame
-// counted the same, loud or quiet, down to about a millionth of the
-// loudest. What is held is one frame of the audio and the sums.
-class FifteenthsReader
+// Halfway between two whole numbers, the even one (as numpy and Python
+// round), the same whatever rounding the caller has set.
+double roundHalfEven(double x)
+{
+    const double under = std::floor(x);
+    const double over = x - under;
+    if (over > 0.5 || (over == 0.5 && std::fmod(under, 2.0) != 0.0)) {
+        return under + 1.0;
+    }
+    return under;
+}
+
+// C2, the lowest note read.
+const double C2Hz = 440.0 * std::pow(2.0, -33.0 / 12.0);
+
+// The peaks of the spectrum of frames of audio, each at its true
+// frequency (a parabola through the peak and its neighbors on a log
+// scale), gathered into the fifteenths of a semitone from C2 up five
+// octaves: frames `frameSamples` long (a Hann window), `frameStep`
+// apart, the first at the start of the audio. What is held is one frame
+// of the audio.
+class PeakReader
 {
 public:
-    explicit FifteenthsReader(double rateHz)
-        : m_binHz(rateHz / static_cast<double>(FrameSamples)), m_window(FrameSamples), m_re(FrameSamples), m_im(FrameSamples)
+    PeakReader(double rateHz, std::size_t frameSamples, std::size_t frameStep)
+        : m_frameSamples(frameSamples), m_frameStep(frameStep), m_binHz(rateHz / static_cast<double>(frameSamples)),
+          m_window(frameSamples), m_re(frameSamples), m_im(frameSamples)
     {
         const auto firstBinAt = [&](double hz) { return static_cast<std::size_t>(std::ceil(hz / m_binHz)); };
-        m_low = std::max<std::size_t>(firstBinAt(m_c2 * std::pow(2.0, -0.5 / 12.0)), 2);
-        m_high = std::min(firstBinAt(m_c2 * 32.0 * std::pow(2.0, 0.5 / 12.0)), FrameSamples / 2 - 1);
-        for (std::size_t i = 0; i < FrameSamples; ++i) {
-            m_window[i] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(FrameSamples - 1));
+        m_low = std::max<std::size_t>(firstBinAt(C2Hz * std::pow(2.0, -0.5 / 12.0)), 2);
+        m_high = std::min(firstBinAt(C2Hz * 32.0 * std::pow(2.0, 0.5 / 12.0)), frameSamples / 2 - 1);
+        for (std::size_t i = 0; i < frameSamples; ++i) {
+            m_window[i] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(frameSamples - 1));
         }
-        internal::prepare(m_twiddles, FrameSamples, false, true);
+        internal::prepare(m_twiddles, frameSamples, false, true);
         m_magnitude.resize(m_high + 2);
-        m_audio.reserve(FrameSamples);
-        m_byLoudness.reserve(QuietestCounted + 1);
+        m_audio.reserve(frameSamples);
     }
 
-    void feed(const std::vector<double> &samples)
+    // False where the rate leaves no notes to read.
+    bool reads() const { return m_high > m_low; }
+
+    // The audio, in order: `onFrame(fifteenths, sum)` for every frame
+    // done, with the peaks of it in each fifteenth and all of them added up.
+    template<typename OnFrame>
+    void feed(const std::vector<double> &samples, OnFrame &&onFrame)
     {
-        if (m_high <= m_low) {
+        if (!reads()) {
             return;
         }
         for (const double sample : samples) {
             m_audio.push_back(sample);
-            if (m_audio.size() == FrameSamples) {
-                frame();
-                m_audio.erase(m_audio.begin(), m_audio.begin() + FrameStep);
+            if (m_audio.size() == m_frameSamples) {
+                const double sum = frame();
+                onFrame(m_inFrame, sum);
+                m_audio.erase(m_audio.begin(), m_audio.begin() + static_cast<std::ptrdiff_t>(m_frameStep));
             }
         }
+    }
+
+private:
+    // The frame that m_audio holds, into m_inFrame; what it adds up to.
+    double frame()
+    {
+        // Into the order the transform's butterflies want, real parts
+        // and imaginary parts (none) in rows of their own.
+        const std::uint32_t *const order = m_twiddles.order.data();
+        for (std::size_t i = 0; i < m_frameSamples; ++i) {
+            m_re[i] = m_audio[order[i]] * m_window[order[i]];
+        }
+        std::fill(m_im.begin(), m_im.end(), 0.0);
+        internal::transformRows(m_re.data(), m_im.data(), m_frameSamples, m_twiddles);
+        for (std::size_t k = m_low - 2; k <= m_high + 1; ++k) {
+            m_magnitude[k] = std::abs(std::complex<double>(m_re[k], m_im[k]));
+        }
+        m_inFrame.fill(0.0);
+        double sum = 0.0;
+        for (std::size_t k = m_low; k < m_high; ++k) {
+            const double below = m_magnitude[k - 1], here = m_magnitude[k], above = m_magnitude[k + 1];
+            if (!(here > below && here >= above)) {
+                continue;
+            }
+            const double la = std::log(below + 1e-9), lb = std::log(here + 1e-9), lc = std::log(above + 1e-9);
+            const double offset = std::clamp(0.5 * (la - lc) / (la - 2.0 * lb + lc - 1e-12), -0.5, 0.5);
+            const double hz = (static_cast<double>(k) + offset) * m_binHz;
+            // A note's fifteenths are the seven under it, its own and
+            // the seven over it.
+            const double fifteenth = std::floor(180.0 * std::log2(hz / C2Hz) + 7.5);
+            if (fifteenth >= 0.0 && fifteenth < static_cast<double>(Fifteenths)) {
+                m_inFrame[static_cast<std::size_t>(fifteenth)] += here;
+                sum += here;
+            }
+        }
+        return sum;
+    }
+
+    std::size_t m_frameSamples;
+    std::size_t m_frameStep;
+    double m_binHz;
+    std::size_t m_low = 0;
+    std::size_t m_high = 0;
+    std::vector<double> m_window;
+    internal::Twiddles m_twiddles;
+    // The frame being transformed.
+    std::vector<double> m_re;
+    std::vector<double> m_im;
+    std::vector<double> m_magnitude;
+    std::array<double, Fifteenths> m_inFrame{};
+    // The audio from the start of the next frame on.
+    std::vector<double> m_audio;
+};
+
+// Where a track is tuned, to a fifteenth of a semitone (6.7 cents), from
+// how much of each fifteenth it has: the mean of where in its semitone
+// each fifteenth lies, as an angle around the semitone, weighed by how
+// much it has. Concert pitch is the middle fifteenth of each note's own,
+// 0; the fifteenths a note's own start this far from there.
+std::ptrdiff_t tuningShift(const std::array<double, Fifteenths> &fifteenths)
+{
+    std::complex<double> around{};
+    for (std::size_t i = 0; i < Fifteenths; ++i) {
+        const double inSemitone = static_cast<double>(i % PerSemitone) - 7.0;
+        around += fifteenths[i] * std::polar(1.0, 2.0 * std::numbers::pi * inSemitone / static_cast<double>(PerSemitone));
+    }
+    // Halfway between two, the even one (as the prototype rounds), the
+    // same whatever rounding the caller has set. Half a semitone off is
+    // as far one way as the other: both ways are the same shift, 7 down
+    // and a semitone up.
+    double turned = std::atan2(around.imag(), around.real()) / (2.0 * std::numbers::pi) * static_cast<double>(PerSemitone);
+    if (turned >= 7.5) {
+        turned -= static_cast<double>(PerSemitone);
+    }
+    auto shift = static_cast<std::ptrdiff_t>(roundHalfEven(turned));
+    if (shift == -8) {
+        shift = 7;
+    }
+    return shift;
+}
+
+// Fifteenths of a semitone made into notes, five octaves of them, at a
+// track's tuning: the semitone around each note, its middle third whole
+// and the third on either side half (nothing below C2's or over the top
+// note's).
+std::array<double, 60> notesOf(const double *fifteenths, std::ptrdiff_t shift)
+{
+    std::array<double, 60> notes{};
+    for (std::size_t note = 0; note < 60; ++note) {
+        const std::ptrdiff_t from = static_cast<std::ptrdiff_t>(note * PerSemitone) + shift;
+        double value = 0.0;
+        for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(PerSemitone); ++j) {
+            const std::ptrdiff_t i = from + j;
+            if (i >= 0 && i < static_cast<std::ptrdiff_t>(Fifteenths)) {
+                value += (j >= 5 && j < 10 ? 1.0 : 0.5) * fifteenths[i];
+            }
+        }
+        notes[note] = value;
+    }
+    return notes;
+}
+
+// Each key's score for a picture of the notes (summing to one) by Key 2's
+// weights: the twelve major keys from C, then the twelve minor ones.
+std::array<double, 24> profileScores(const std::array<double, 60> &picture)
+{
+    // Each key sees the picture with its own tonic first.
+    std::array<double, 24> scores{};
+    for (int minor = 0; minor < 2; ++minor) {
+        const std::array<double, 60> &weights = minor == 1 ? MinorWeights : MajorWeights;
+        for (int tonic = 0; tonic < 12; ++tonic) {
+            double score = minor == 1 ? MinorBias : MajorBias;
+            for (int octave = 0; octave < Octaves; ++octave) {
+                for (int note = 0; note < 12; ++note) {
+                    const double amount = picture[static_cast<std::size_t>(octave * 12 + (note + tonic) % 12)];
+                    score += std::log1p(60.0 * amount) * weights[static_cast<std::size_t>(octave * 12 + note)];
+                }
+            }
+            scores[static_cast<std::size_t>(minor * 12 + tonic)] = score;
+        }
+    }
+    return scores;
+}
+
+// `values` divided by what they add up to (and a little more, so that
+// nothing is divided by nothing).
+template<std::size_t Size>
+std::array<double, Size> shares(std::array<double, Size> values)
+{
+    double all = 0.0;
+    for (const double value : values) {
+        all += value;
+    }
+    for (double &value : values) {
+        value /= all + 1e-9;
+    }
+    return values;
+}
+
+// How much of each fifteenth of a semitone a stretch of audio has, from
+// C2 up five octaves, frame by frame: each a second and a half long and
+// a third of a second after the one before (see PeakReader), and every
+// frame counted the same, loud or quiet, down to about a millionth of the
+// loudest. And the same of the first and of the last 80 frames that count
+// (half a minute), for how a track starts and ends. What is held is one
+// frame of the audio, the sums, and the frames that may still turn out
+// to be among the first or the last 80: 80 of them, 7.2 kB each, for most
+// tracks; at most 80 for each power of two they are under the loudest
+// frame.
+class FifteenthsReader
+{
+public:
+    // The frames at the start and at the end of a track read on their own.
+    static constexpr std::size_t EdgeFrames = 80;
+
+    explicit FifteenthsReader(double rateHz) : m_peaks(rateHz, FrameSamples, FrameStep) { m_byLoudness.reserve(QuietestCounted + 1); }
+
+    void feed(const std::vector<double> &samples)
+    {
+        m_peaks.feed(samples, [this](const std::array<double, Fifteenths> &inFrame, double sum) { add(inFrame, sum); });
     }
 
     // Empty where there is nothing to read a key from: not one whole
@@ -521,39 +716,25 @@ public:
         return total;
     }
 
+    // The notes of the first and of the last frames that count, at the
+    // track's tuning, added up (as single-precision numbers, frame by
+    // frame, as Key 3 was trained on them).
+    std::array<double, 60> startNotes(std::ptrdiff_t shift) const { return edgeNotes(m_first, shift, false); }
+    std::array<double, 60> endNotes(std::ptrdiff_t shift) const { return edgeNotes(m_last, shift, true); }
+
 private:
-    // The frame that m_audio holds, added to the sums.
-    void frame()
+    // A frame that may be one of the first or the last that count: how
+    // loud it is, how many frames at least as loud came after it, and
+    // its share of each fifteenth.
+    struct Listed {
+        int loudness = 0;
+        std::size_t later = 0;
+        std::array<double, Fifteenths> shares{};
+    };
+
+    // A frame's peaks, `inFrame`, adding up to `sum`, added to the sums.
+    void add(const std::array<double, Fifteenths> &inFrame, double sum)
     {
-        // Into the order the transform's butterflies want, real parts
-        // and imaginary parts (none) in rows of their own.
-        const std::uint32_t *const order = m_twiddles.order.data();
-        for (std::size_t i = 0; i < FrameSamples; ++i) {
-            m_re[i] = m_audio[order[i]] * m_window[order[i]];
-        }
-        std::fill(m_im.begin(), m_im.end(), 0.0);
-        internal::transformRows(m_re.data(), m_im.data(), FrameSamples, m_twiddles);
-        for (std::size_t k = m_low - 2; k <= m_high + 1; ++k) {
-            m_magnitude[k] = std::abs(std::complex<double>(m_re[k], m_im[k]));
-        }
-        m_inFrame.fill(0.0);
-        double sum = 0.0;
-        for (std::size_t k = m_low; k < m_high; ++k) {
-            const double below = m_magnitude[k - 1], here = m_magnitude[k], above = m_magnitude[k + 1];
-            if (!(here > below && here >= above)) {
-                continue;
-            }
-            const double la = std::log(below + 1e-9), lb = std::log(here + 1e-9), lc = std::log(above + 1e-9);
-            const double offset = std::clamp(0.5 * (la - lc) / (la - 2.0 * lb + lc - 1e-12), -0.5, 0.5);
-            const double hz = (static_cast<double>(k) + offset) * m_binHz;
-            // A note's fifteenths are the seven under it, its own and
-            // the seven over it.
-            const double fifteenth = std::floor(180.0 * std::log2(hz / m_c2) + 7.5);
-            if (fifteenth >= 0.0 && fifteenth < static_cast<double>(Fifteenths)) {
-                m_inFrame[static_cast<std::size_t>(fifteenth)] += here;
-                sum += here;
-            }
-        }
         ++m_frames;
         // Each frame counts as one, however loud, but not what is under
         // about a millionth of the loudest frame: numbers left over from
@@ -570,7 +751,10 @@ private:
         }
         if (m_byLoudness.empty() || loudness > m_loudest) {
             m_loudest = loudness;
-            std::erase_if(m_byLoudness, [&](const Sums &sums) { return sums.loudness < m_loudest - QuietestCounted; });
+            const auto tooQuiet = [&](const auto &each) { return each.loudness < m_loudest - QuietestCounted; };
+            std::erase_if(m_byLoudness, tooQuiet);
+            std::erase_if(m_first, tooQuiet);
+            std::erase_if(m_last, tooQuiet);
         }
         auto sums = std::find_if(m_byLoudness.begin(), m_byLoudness.end(), [&](const Sums &each) { return each.loudness == loudness; });
         if (sums == m_byLoudness.end()) {
@@ -578,8 +762,56 @@ private:
             sums = std::prev(m_byLoudness.end());
         }
         for (std::size_t i = 0; i < Fifteenths; ++i) {
-            sums->total[i] += m_inFrame[i] / sum;
+            sums->total[i] += inFrame[i] / sum;
         }
+        // A frame is among the first that count unless EdgeFrames before
+        // it are at least as loud: those count whenever it does. And it
+        // stops being among the last once EdgeFrames that loud come after
+        // it.
+        const bool first = std::count_if(m_first.begin(), m_first.end(), [&](const Listed &each) { return each.loudness >= loudness; })
+            < static_cast<std::ptrdiff_t>(EdgeFrames);
+        for (Listed &each : m_last) {
+            if (each.loudness <= loudness) {
+                ++each.later;
+            }
+        }
+        std::erase_if(m_last, [](const Listed &each) { return each.later >= EdgeFrames; });
+        Listed frame{loudness, 0, {}};
+        for (std::size_t i = 0; i < Fifteenths; ++i) {
+            frame.shares[i] = inFrame[i] / sum;
+        }
+        if (first) {
+            m_first.push_back(frame);
+        }
+        m_last.push_back(std::move(frame));
+    }
+
+    std::array<double, 60> edgeNotes(const std::vector<Listed> &listed, std::ptrdiff_t shift, bool fromEnd) const
+    {
+        // Every frame still listed counts; a frame none of whose peaks
+        // falls on a note at this tuning is no frame of music.
+        std::vector<std::array<float, 60>> frames;
+        for (const Listed &each : listed) {
+            const std::array<double, 60> notes = notesOf(each.shares.data(), shift);
+            std::array<float, 60> rounded{};
+            float all = 0.0f;
+            for (std::size_t i = 0; i < 60; ++i) {
+                rounded[i] = static_cast<float>(notes[i]);
+                all += rounded[i];
+            }
+            if (all > 0.0f) {
+                frames.push_back(rounded);
+            }
+        }
+        const std::size_t count = std::min(frames.size(), EdgeFrames);
+        const std::size_t from = fromEnd ? frames.size() - count : 0;
+        std::array<double, 60> total{};
+        for (std::size_t f = from; f < from + count; ++f) {
+            for (std::size_t i = 0; i < 60; ++i) {
+                total[i] += static_cast<double>(frames[f][i]);
+            }
+        }
+        return total;
     }
 
     // The frames as loud as each other, to a power of two, summed.
@@ -590,37 +822,628 @@ private:
     // How many powers of two under the loudest frame one still counts.
     static constexpr int QuietestCounted = 20;
 
-    double m_binHz;
-    // C2, the lowest note read.
-    double m_c2 = 440.0 * std::pow(2.0, -33.0 / 12.0);
-    std::size_t m_low = 0;
-    std::size_t m_high = 0;
-    std::vector<double> m_window;
-    internal::Twiddles m_twiddles;
-    // The frame being transformed.
-    std::vector<double> m_re;
-    std::vector<double> m_im;
-    std::vector<double> m_magnitude;
-    std::array<double, Fifteenths> m_inFrame{};
-    // The audio from the start of the next frame on.
-    std::vector<double> m_audio;
+    PeakReader m_peaks;
     std::size_t m_frames = 0;
     // At most QuietestCounted + 1 of them.
     std::vector<Sums> m_byLoudness;
     int m_loudest = 0;
+    // In order: frames that may be among the first that count, and
+    // frames that may be among the last.
+    std::vector<Listed> m_first;
+    std::vector<Listed> m_last;
 };
 
-// How much of each fifteenth of a semitone a track has, read as the
-// track comes: feed() its audio in pieces, in order, then finish(). The
-// audio thinned, its harmonic part, and the fifteenths of that, a piece
-// at a time; what is held meanwhile does not grow with the track (see
-// Separator and FifteenthsReader): some 1.3 MB, 1.4 MB at 8 kHz, the
-// same for an hour of audio as for a minute.
+// The notes of the harmonic part in shorter frames (0.37 s long, 93 ms
+// apart at 11 kHz), for the bass and the chords as they go by: per frame
+// and per tuning a track can have (it is known only at the end), all the
+// notes added up, and each pitch class over the five octaves and over
+// the lowest two as a share of that, in single precision (a share, so
+// that the level of the audio changes nothing). 1.6 kB a frame: some
+// 1 MB a minute of audio.
+class ChordReader
+{
+public:
+    static constexpr std::size_t FrameSamples = 4096;
+    static constexpr std::size_t FrameStep = 1024;
+    // The tunings, -7 to 7 fifteenths, and per tuning a frame's twelve
+    // pitch classes in all octaves, then in the lowest two.
+    static constexpr std::size_t Tunings = PerSemitone;
+    static constexpr std::size_t PerTuning = 24;
+    static constexpr std::size_t PerFrame = Tunings * PerTuning;
+
+    explicit ChordReader(double rateHz) : m_peaks(rateHz, FrameSamples, FrameStep) {}
+
+    void feed(const std::vector<double> &samples)
+    {
+        m_peaks.feed(samples, [this](const std::array<double, Fifteenths> &inFrame, double) {
+            for (std::size_t t = 0; t < Tunings; ++t) {
+                const std::array<double, 60> notes = notesOf(inFrame.data(), static_cast<std::ptrdiff_t>(t) - 7);
+                std::array<double, PerTuning> classes{};
+                double all = 0.0;
+                for (std::size_t pc = 0; pc < 12; ++pc) {
+                    for (int octave = 0; octave < Octaves; ++octave) {
+                        classes[pc] += notes[static_cast<std::size_t>(octave) * 12 + pc];
+                    }
+                    classes[12 + pc] = notes[pc] + notes[12 + pc];
+                    all += classes[pc];
+                }
+                for (const double value : classes) {
+                    m_values.push_back(all > 0.0 ? static_cast<float>(value / all) : 0.0f);
+                }
+                m_totals.push_back(all);
+            }
+        });
+    }
+
+    std::size_t frames() const { return m_values.size() / PerFrame; }
+    // Frame `frame`'s twelve pitch classes in all octaves at tuning
+    // `shift`, then the twelve in the lowest two, as shares of all its
+    // notes.
+    const float *at(std::size_t frame, std::ptrdiff_t shift) const
+    {
+        return m_values.data() + frame * PerFrame + static_cast<std::size_t>(shift + 7) * PerTuning;
+    }
+    // All of frame `frame`'s notes at tuning `shift`, added up.
+    double total(std::size_t frame, std::ptrdiff_t shift) const { return m_totals[frame * Tunings + static_cast<std::size_t>(shift + 7)]; }
+
+private:
+    PeakReader m_peaks;
+    std::vector<float> m_values;
+    std::vector<double> m_totals;
+};
+
+// What the network hears: the thinned audio's spectrum in frames 0.74 s
+// long, five a second, each in 120 bands two to a semitone from C2 to
+// C7 (triangles in frequency, each adding up to one): what the bands add
+// up to, and each band's share of that in single precision (a share, so
+// that the level of the audio changes nothing). 488 bytes a frame, some
+// 146 kB a minute of audio.
+class BandReader
+{
+public:
+    static constexpr std::size_t FrameSamples = 8192;
+    // Of the 144 bands from half an octave under C2 up, the 120 heard.
+    static constexpr std::size_t FirstBand = 12;
+    static constexpr std::size_t Bands = 120;
+
+    explicit BandReader(double rateHz)
+        : m_step(static_cast<std::size_t>(roundHalfEven(rateHz / 5.0))), m_window(FrameSamples), m_re(FrameSamples), m_im(FrameSamples)
+    {
+        for (std::size_t i = 0; i < FrameSamples; ++i) {
+            m_window[i] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(FrameSamples - 1));
+        }
+        internal::prepare(m_twiddles, FrameSamples, false, true);
+        // The bins' frequencies as numpy's rfftfreq has them, and band
+        // j's edges and middle a quarter tone apart.
+        const std::size_t bins = FrameSamples / 2 + 1;
+        const double perBin = 1.0 / (static_cast<double>(FrameSamples) * (1.0 / rateHz));
+        const auto edge = [](std::size_t j) { return C2Hz * std::pow(2.0, (static_cast<double>(j) / 2.0 - 6.5) / 12.0); };
+        m_lowestBin = bins;
+        for (std::size_t band = 0; band < Bands; ++band) {
+            const std::size_t j = FirstBand + band;
+            const double lo = edge(j), mid = edge(j + 1), hi = edge(j + 2);
+            std::vector<double> row(bins, 0.0);
+            double all = 0.0;
+            for (std::size_t k = 0; k < bins; ++k) {
+                const double hz = static_cast<double>(k) * perBin;
+                row[k] = std::max(0.0, std::min((hz - lo) / (mid - lo), (hi - hz) / (hi - mid)));
+                all += row[k];
+            }
+            if (all == 0.0) {
+                // A band narrower than a bin: the bin nearest its middle.
+                std::size_t nearest = 0;
+                for (std::size_t k = 1; k < bins; ++k) {
+                    if (std::abs(static_cast<double>(k) * perBin - mid) < std::abs(static_cast<double>(nearest) * perBin - mid)) {
+                        nearest = k;
+                    }
+                }
+                row[nearest] = 1.0;
+                all = 1.0;
+            }
+            std::size_t from = 0;
+            while (row[from] == 0.0) {
+                ++from;
+            }
+            std::size_t to = bins;
+            while (row[to - 1] == 0.0) {
+                --to;
+            }
+            m_from[band] = from;
+            m_weights[band].clear();
+            for (std::size_t k = from; k < to; ++k) {
+                m_weights[band].push_back(row[k] / all);
+            }
+            m_lowestBin = std::min(m_lowestBin, from);
+            m_highestBin = std::max(m_highestBin, to);
+        }
+        m_magnitude.resize(m_highestBin);
+        m_audio.reserve(FrameSamples);
+    }
+
+    void feed(const std::vector<double> &samples)
+    {
+        for (const double sample : samples) {
+            m_audio.push_back(sample);
+            if (m_audio.size() == FrameSamples) {
+                frame();
+                m_audio.erase(m_audio.begin(), m_audio.begin() + static_cast<std::ptrdiff_t>(m_step));
+            }
+        }
+    }
+
+    std::size_t frames() const { return m_sums.size(); }
+    // Each band's share of what a frame's bands add up to.
+    const float *bands(std::size_t frame) const { return m_bands.data() + frame * Bands; }
+    // What a frame's bands add up to.
+    double sum(std::size_t frame) const { return m_sums[frame]; }
+
+private:
+    void frame()
+    {
+        const std::uint32_t *const order = m_twiddles.order.data();
+        for (std::size_t i = 0; i < FrameSamples; ++i) {
+            m_re[i] = m_audio[order[i]] * m_window[order[i]];
+        }
+        std::fill(m_im.begin(), m_im.end(), 0.0);
+        internal::transformRows(m_re.data(), m_im.data(), FrameSamples, m_twiddles);
+        for (std::size_t k = m_lowestBin; k < m_highestBin; ++k) {
+            m_magnitude[k] = std::abs(std::complex<double>(m_re[k], m_im[k]));
+        }
+        std::array<double, Bands> values{};
+        double sum = 0.0;
+        for (std::size_t band = 0; band < Bands; ++band) {
+            const std::vector<double> &weights = m_weights[band];
+            for (std::size_t i = 0; i < weights.size(); ++i) {
+                values[band] += m_magnitude[m_from[band] + i] * weights[i];
+            }
+            sum += values[band];
+        }
+        for (const double value : values) {
+            m_bands.push_back(sum > 0.0 ? static_cast<float>(value / sum) : 0.0f);
+        }
+        m_sums.push_back(sum);
+    }
+
+    std::size_t m_step;
+    std::vector<double> m_window;
+    internal::Twiddles m_twiddles;
+    std::vector<double> m_re;
+    std::vector<double> m_im;
+    std::vector<double> m_magnitude;
+    // Per band, its first bin and the weights from there on.
+    std::array<std::size_t, Bands> m_from{};
+    std::array<std::vector<double>, Bands> m_weights;
+    std::size_t m_lowestBin = 0;
+    std::size_t m_highestBin = 0;
+    std::vector<double> m_audio;
+    std::vector<float> m_bands;
+    std::vector<double> m_sums;
+};
+
+double elu(double x)
+{
+    return x > 0.0 ? x : std::expm1(x);
+}
+
+// One layer of the network: `in`, `inChannels` channels of rows `inWidth`
+// apart (time from `inStart`, frequency padded by `kernel / 2` either
+// side) convolved into the eight channels of `out` (time from
+// `outStart`, `outRows` rows, rows `outWidth` apart, frequency padded by
+// `outPad`). Rows outside the track are zero, as the padding of the next
+// layer is.
+void convolve(const std::vector<double> &in, std::size_t inChannels, std::ptrdiff_t inStart, std::size_t inRows, std::size_t inWidth,
+              std::size_t kernel, const float *weights, const float *bias, std::vector<double> &out, std::ptrdiff_t outStart,
+              std::size_t outRows, std::size_t outWidth, std::size_t outPad, std::ptrdiff_t length)
+{
+    constexpr std::size_t Channels = 8;
+    constexpr std::size_t Width = BandReader::Bands;
+    const auto half = static_cast<std::ptrdiff_t>(kernel / 2);
+    out.assign(Channels * outRows * outWidth, 0.0);
+    std::array<double, Width> sum{};
+    for (std::size_t row = 0; row < outRows; ++row) {
+        const std::ptrdiff_t t = outStart + static_cast<std::ptrdiff_t>(row);
+        if (t < 0 || t >= length) {
+            continue;
+        }
+        for (std::size_t co = 0; co < Channels; ++co) {
+            sum.fill(static_cast<double>(bias[co]));
+            for (std::size_t ci = 0; ci < inChannels; ++ci) {
+                for (std::size_t dt = 0; dt < kernel; ++dt) {
+                    const std::ptrdiff_t source = t + static_cast<std::ptrdiff_t>(dt) - half - inStart;
+                    const double *const line = in.data() + (ci * inRows + static_cast<std::size_t>(source)) * inWidth;
+                    for (std::size_t df = 0; df < kernel; ++df) {
+                        const double weight = static_cast<double>(weights[((co * inChannels + ci) * kernel + dt) * kernel + df]);
+                        const double *const from = line + df;
+                        for (std::size_t f = 0; f < Width; ++f) {
+                            sum[f] += weight * from[f];
+                        }
+                    }
+                }
+            }
+            double *const to = out.data() + (co * outRows + row) * outWidth + outPad;
+            for (std::size_t f = 0; f < Width; ++f) {
+                to[f] = elu(sum[f]);
+            }
+        }
+    }
+}
+
+// The network's log probability of each key (the twelve major keys from
+// C, then the twelve minor ones) for the bands of a whole track: five
+// convolutions in time and frequency, two dense layers on each frame, the
+// mean over the frames. Worked out a stretch of 64 frames at a time, with
+// the six frames either side the convolutions reach, so that what is held
+// does not grow with the track.
+std::array<double, 24> networkOf(const BandReader &bands)
+{
+    using namespace internal::keyweights;
+    constexpr std::size_t Width = BandReader::Bands;
+    constexpr std::size_t Channels = 8;
+    constexpr std::size_t Hidden = 48;
+    constexpr std::size_t Stretch = 64;
+    constexpr std::ptrdiff_t Reach = 6;
+    const std::size_t count = bands.frames();
+    const auto length = static_cast<std::ptrdiff_t>(count);
+    std::array<double, 24> logProbability{};
+    if (count == 0) {
+        logProbability.fill(-std::log(24.0));
+        return logProbability;
+    }
+    // Every frame heard as loud as the loudest one is loud, and what is
+    // under a millionth of it as silence.
+    double loudest = 0.0;
+    for (std::size_t f = 0; f < count; ++f) {
+        loudest = std::max(loudest, bands.sum(f));
+    }
+    const double scale = loudest > 0.0 ? TrainedLoudest / loudest : 0.0;
+    const double floor = std::ldexp(loudest, -20);
+    // Dense layer 1 turned around, so that the loop over its outputs is
+    // the inner one.
+    std::vector<double> dense1(Channels * Width * Hidden);
+    for (std::size_t o = 0; o < Hidden; ++o) {
+        for (std::size_t i = 0; i < Channels * Width; ++i) {
+            dense1[i * Hidden + o] = static_cast<double>(Dense1Weights[o * Channels * Width + i]);
+        }
+    }
+    std::array<double, 24> total{};
+    std::vector<double> input, first, second;
+    for (std::size_t start = 0; start < count; start += Stretch) {
+        const auto t0 = static_cast<std::ptrdiff_t>(start);
+        const auto t1 = static_cast<std::ptrdiff_t>(std::min(count, start + Stretch));
+        const auto rows = [&](std::ptrdiff_t reach) { return static_cast<std::size_t>(t1 - t0 + 2 * reach); };
+        // The input, frequency padded by two either side.
+        const std::size_t inputWidth = Width + 4;
+        input.assign(rows(Reach) * inputWidth, 0.0);
+        for (std::size_t row = 0; row < rows(Reach); ++row) {
+            const std::ptrdiff_t t = t0 - Reach + static_cast<std::ptrdiff_t>(row);
+            if (t < 0 || t >= length) {
+                continue;
+            }
+            const auto f = static_cast<std::size_t>(t);
+            const bool heard = bands.sum(f) > 0.0 && !(bands.sum(f) < floor);
+            const double frameLevel = bands.sum(f) * scale;
+            const float *const from = bands.bands(f);
+            for (std::size_t b = 0; b < Width; ++b) {
+                const double level = heard ? std::log1p(1000.0 * (static_cast<double>(from[b]) * frameLevel)) : 0.0;
+                input[row * inputWidth + 2 + b] = (level - InputMean) / InputSpread;
+            }
+        }
+        convolve(input, 1, t0 - Reach, rows(Reach), inputWidth, 5, Conv1Weights.data(), Conv1Bias.data(), first, t0 - 4, rows(4), Width + 2,
+                 1, length);
+        convolve(first, Channels, t0 - 4, rows(4), Width + 2, 3, Conv2Weights.data(), Conv2Bias.data(), second, t0 - 3, rows(3), Width + 2,
+                 1, length);
+        convolve(second, Channels, t0 - 3, rows(3), Width + 2, 3, Conv3Weights.data(), Conv3Bias.data(), first, t0 - 2, rows(2), Width + 2,
+                 1, length);
+        convolve(first, Channels, t0 - 2, rows(2), Width + 2, 3, Conv4Weights.data(), Conv4Bias.data(), second, t0 - 1, rows(1), Width + 2,
+                 1, length);
+        convolve(second, Channels, t0 - 1, rows(1), Width + 2, 3, Conv5Weights.data(), Conv5Bias.data(), first, t0, rows(0), Width, 0,
+                 length);
+        const std::size_t frames = rows(0);
+        for (std::size_t row = 0; row < frames; ++row) {
+            std::array<double, Hidden> hidden{};
+            for (std::size_t o = 0; o < Hidden; ++o) {
+                hidden[o] = static_cast<double>(Dense1Bias[o]);
+            }
+            for (std::size_t c = 0; c < Channels; ++c) {
+                const double *const line = first.data() + (c * frames + row) * Width;
+                for (std::size_t f = 0; f < Width; ++f) {
+                    const double value = line[f];
+                    const double *const weights = dense1.data() + (c * Width + f) * Hidden;
+                    for (std::size_t o = 0; o < Hidden; ++o) {
+                        hidden[o] += weights[o] * value;
+                    }
+                }
+            }
+            for (double &value : hidden) {
+                value = elu(value);
+            }
+            for (std::size_t k = 0; k < 24; ++k) {
+                double value = static_cast<double>(Dense2Bias[k]);
+                for (std::size_t o = 0; o < Hidden; ++o) {
+                    value += static_cast<double>(Dense2Weights[k * Hidden + o]) * hidden[o];
+                }
+                total[k] += value;
+            }
+        }
+    }
+    double highest = -std::numeric_limits<double>::infinity();
+    for (double &value : total) {
+        value /= static_cast<double>(count);
+        highest = std::max(highest, value);
+    }
+    double all = 0.0;
+    for (const double value : total) {
+        all += std::exp(value - highest);
+    }
+    const double logAll = highest + std::log(all);
+    for (std::size_t k = 0; k < 24; ++k) {
+        logProbability[k] = total[k] - logAll;
+    }
+    return logProbability;
+}
+
+// What Key 3 decides with, and what it decided.
+struct KeyDecision {
+    // Key 2's picture of the notes, summing to one; empty where there is
+    // no key to read.
+    std::optional<std::array<double, 60>> picture;
+    // Per key (the twelve major keys from C, then the twelve minor
+    // ones): Key 2's score, the network's log probability, Key 3's score.
+    std::array<double, 24> profile{};
+    std::array<double, 24> network{};
+    std::array<double, 24> scores{};
+};
+
+// What is read of a whole track for the keys to be weighed by.
+struct TrackFeatures {
+    // Key 2's scores of the whole track, and of its first and last frames.
+    std::array<double, 24> profile{}, profileStart{}, profileEnd{};
+    // Key 2's picture, the octaves added up.
+    std::array<double, 12> pitchClasses{};
+    // The bass: its pitch classes on the beats, and in every frame.
+    std::array<double, 12> bassOnBeats{}, bass{};
+    // The share of frames each triad is held in: all, the first, the last.
+    std::array<double, 24> triads{}, triadsStart{}, triadsEnd{};
+    // How often the track goes from one held triad to another, as a share.
+    std::array<std::array<double, 24>, 24> changes{};
+};
+
+// The triads, as a pitch class's share of each when it is in it, less
+// the mean: the twelve major ones from C, then the twelve minor ones.
+double triadWeight(std::size_t triad, std::size_t pitchClass)
+{
+    const std::size_t tonic = triad % 12;
+    const std::size_t third = triad < 12 ? 4 : 3;
+    const std::size_t above = (pitchClass + 12 - tonic) % 12;
+    return above == 0 || above == third || above == 7 ? 0.75 : -0.25;
+}
+
+// The value a share `q` of `sorted` is under, between the two nearest as
+// numpy's linear quantile has it.
+double quantile(const std::vector<double> &sorted, double q)
+{
+    if (sorted.empty()) {
+        return 0.0;
+    }
+    const double at = static_cast<double>(sorted.size() - 1) * q;
+    const double under = std::floor(at);
+    const double part = at - under;
+    const auto i = static_cast<std::size_t>(under);
+    const double a = sorted[i];
+    const double b = sorted[std::min(i + 1, sorted.size() - 1)];
+    const double apart = b - a;
+    return part >= 0.5 ? b - apart * (1.0 - part) : a + apart * part;
+}
+
+// The bass, the triads held and the changes between them, from the
+// chord frames at the track's tuning and the energy struck at each
+// Separator frame.
+void readChords(const ChordReader &chords, std::ptrdiff_t shift, const std::vector<double> &struck, TrackFeatures &features)
+{
+    const std::size_t count = chords.frames();
+    // A frame counts when it has more than a thousandth of the notes the
+    // loudest frames have (but for the loudest twentieth).
+    std::vector<double> all(count, 0.0);
+    for (std::size_t f = 0; f < count; ++f) {
+        all[f] = chords.total(f, shift);
+    }
+    std::vector<double> sorted = all;
+    std::sort(sorted.begin(), sorted.end());
+    const double counted = 1e-3 * quantile(sorted, 0.95);
+    // Where beats are struck: the rise of the energy struck, on a log
+    // scale, the largest within two Separator frames of a chord frame's
+    // middle. Relative to the loudest, so that the level changes nothing.
+    double loudestStruck = 0.0;
+    for (const double energy : struck) {
+        loudestStruck = std::max(loudestStruck, energy);
+    }
+    std::vector<double> rise(struck.size(), 0.0);
+    if (loudestStruck > 0.0) {
+        const double nothing = 1e-9 * loudestStruck / internal::keyweights::TrainedLoudestStruck;
+        for (std::size_t j = 1; j < struck.size(); ++j) {
+            rise[j] = std::max(0.0, std::log(struck[j] + nothing) - std::log(struck[j - 1] + nothing));
+        }
+    }
+    std::vector<std::array<double, 12>> classes(count);
+    std::array<double, 12> bass{}, bassOnBeats{};
+    for (std::size_t f = 0; f < count; ++f) {
+        const float *const at = chords.at(f, shift);
+        const bool on = all[f] > counted;
+        classes[f].fill(0.0);
+        if (on) {
+            for (std::size_t pc = 0; pc < 12; ++pc) {
+                classes[f][pc] = static_cast<double>(at[pc]);
+            }
+        }
+        double low = 0.0;
+        for (std::size_t pc = 0; pc < 12; ++pc) {
+            low += static_cast<double>(at[12 + pc]);
+        }
+        if (!(on && low > 0.05)) {
+            continue;
+        }
+        const std::size_t middle = 4 * f + 8;
+        double beat = 0.0;
+        if (middle - 2 < rise.size()) {
+            for (std::size_t j = middle - 2; j < std::min(middle + 3, rise.size()); ++j) {
+                beat = std::max(beat, rise[j]);
+            }
+        }
+        for (std::size_t pc = 0; pc < 12; ++pc) {
+            const double share = static_cast<double>(at[12 + pc]) / low;
+            bass[pc] += share;
+            bassOnBeats[pc] += share * beat;
+        }
+    }
+    features.bass = shares(bass);
+    features.bassOnBeats = shares(bassOnBeats);
+    // The triad each frame is nearest to, the frames around it (half a
+    // second) taken with it; none where too little is there.
+    std::vector<int> triad(count, -1);
+    for (std::size_t f = 0; f < count; ++f) {
+        std::array<double, 12> smooth{};
+        for (std::size_t pc = 0; pc < 12; ++pc) {
+            for (std::ptrdiff_t d = -2; d <= 2; ++d) {
+                const std::ptrdiff_t g = static_cast<std::ptrdiff_t>(f) + d;
+                if (g >= 0 && g < static_cast<std::ptrdiff_t>(count)) {
+                    smooth[pc] += classes[static_cast<std::size_t>(g)][pc] * 0.2;
+                }
+            }
+        }
+        double there = 0.0;
+        for (const double value : smooth) {
+            there += value;
+        }
+        if (there < 0.5) {
+            continue;
+        }
+        double best = -std::numeric_limits<double>::infinity();
+        for (std::size_t c = 0; c < 24; ++c) {
+            double score = 0.0;
+            for (std::size_t pc = 0; pc < 12; ++pc) {
+                score += smooth[pc] * triadWeight(c, pc);
+            }
+            if (score > best) {
+                best = score;
+                triad[f] = static_cast<int>(c);
+            }
+        }
+    }
+    std::vector<std::size_t> held;
+    for (std::size_t f = 0; f < count; ++f) {
+        if (triad[f] >= 0) {
+            held.push_back(f);
+        }
+    }
+    const auto histogram = [&](std::size_t from, std::size_t to) {
+        std::array<double, 24> share{};
+        for (std::size_t i = from; i < to; ++i) {
+            share[static_cast<std::size_t>(triad[held[i]])] += 1.0;
+        }
+        for (double &value : share) {
+            value /= std::max<double>(1.0, static_cast<double>(to - from));
+        }
+        return share;
+    };
+    constexpr std::size_t EdgeFrames = 108;
+    features.triads = histogram(0, held.size());
+    features.triadsStart = histogram(0, std::min(held.size(), EdgeFrames));
+    features.triadsEnd = histogram(held.size() - std::min(held.size(), EdgeFrames), held.size());
+    // A triad held for three frames or more, then another.
+    std::array<std::array<double, 24>, 24> changes{};
+    int previous = -1;
+    double changed = 0.0;
+    for (std::size_t from = 0; from < count;) {
+        std::size_t to = from + 1;
+        while (to < count && triad[to] == triad[from]) {
+            ++to;
+        }
+        if (triad[from] >= 0 && to - from >= 3) {
+            if (previous >= 0 && previous != triad[from]) {
+                changes[static_cast<std::size_t>(previous)][static_cast<std::size_t>(triad[from])] += 1.0;
+                changed += 1.0;
+            }
+            previous = triad[from];
+        }
+        from = to;
+    }
+    for (auto &row : changes) {
+        for (double &value : row) {
+            value /= std::max(1.0, changed);
+        }
+    }
+    features.changes = changes;
+}
+
+// Key 3's score for each key: a weighing of what was read of the track
+// (Key 2's scores, the triads, the bass, how the track starts and ends,
+// the changes between chords, the network), z-scored and weighed by what
+// was fitted on the tuning halves of the three sets.
+std::array<double, 24> keyScores(const TrackFeatures &features, const std::array<double, 24> &network)
+{
+    using namespace internal::keyweights;
+    std::array<double, 24> scores{};
+    double pitchClasses = 0.0;
+    for (const double value : features.pitchClasses) {
+        pitchClasses += value;
+    }
+    for (std::size_t c = 0; c < 24; ++c) {
+        const std::size_t t = c % 12;
+        const double minor = c >= 12 ? 1.0 : 0.0;
+        const auto pc = [&](std::size_t i) { return features.pitchClasses[(t + i) % 12] / (pitchClasses + 1e-9); };
+        const std::size_t dominant = (t + 7) % 12;
+        const std::size_t subdominant = (t + 5) % 12 + (c >= 12 ? 12 : 0);
+        double into = 0.0, outOf = 0.0;
+        for (std::size_t a = 0; a < 24; ++a) {
+            into += features.changes[a][c];
+        }
+        for (std::size_t b = 0; b < 24; ++b) {
+            outOf += features.changes[c][b];
+        }
+        const std::array<double, 19> read{
+            features.profile[c],     minor,          features.triads[c],          features.triadsStart[c],     features.triadsEnd[c],
+            features.bassOnBeats[t], features.bass[t], features.bassOnBeats[dominant], features.profileStart[c], features.profileEnd[c],
+            pc(11),                  pc(10),         pc(0),                       pc(5),                       pc(7),
+            features.changes[dominant][c], features.changes[subdominant][c], into, outOf,
+        };
+        // Every value but the minor bias has a weight for major keys and
+        // one for minor keys; the network's last.
+        std::array<double, 38> x{};
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < read.size(); ++i) {
+            if (i != 1) {
+                x[n++] = read[i] * (1.0 - minor);
+            }
+        }
+        for (const double value : read) {
+            x[n++] = value * minor;
+        }
+        x[n] = network[c];
+        double score = 0.0;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            score += (x[i] - RerankMean[i]) / RerankSpread[i] * RerankWeights[i];
+        }
+        scores[c] = score;
+    }
+    return scores;
+}
+
+// What Key 3 hears of a track, read as the track comes: feed() its audio
+// in pieces, in order, then finish(). The audio thinned; its spectrum in
+// bands for the network; its harmonic part, and the fifteenths and the
+// chords of that, a piece at a time. What is held grows with the track:
+// some 1.1 MB a minute (the chord frames most of it, see ChordReader and
+// BandReader), on top of some 2.5 MB however long the track is (see
+// Separator and FifteenthsReader); up to twice the 1.1 MB a minute while
+// the stores grow (measured, the whole process at 44.1 kHz: 14 MB for
+// four minutes, 179 MB for 73).
 class KeyReader
 {
 public:
     // `sampleRateHz` is KeyLowestSampleRateHz at the least.
-    explicit KeyReader(int sampleRateHz) : m_thinner(sampleRateHz), m_separator(m_thinner.rate()), m_reader(m_thinner.rate())
+    explicit KeyReader(int sampleRateHz)
+        : m_thinner(sampleRateHz), m_bands(m_thinner.rate()), m_separator(m_thinner.rate()), m_reader(m_thinner.rate()),
+          m_chords(m_thinner.rate())
     {
     }
 
@@ -632,24 +1455,58 @@ public:
             m_thinned.clear();
             m_harmonic.clear();
             m_thinner.thin(samples.subspan(from, std::min(Piece, samples.size() - from)), m_thinned);
+            m_bands.feed(m_thinned);
             m_separator.feed(m_thinned, m_harmonic);
             m_reader.feed(m_harmonic);
+            m_chords.feed(m_harmonic);
         }
     }
 
-    std::optional<std::array<double, Fifteenths>> finish()
+    KeyDecision finish()
     {
         m_harmonic.clear();
         m_separator.finish(m_harmonic);
         m_reader.feed(m_harmonic);
-        return m_reader.finish();
+        m_chords.feed(m_harmonic);
+        KeyDecision decision;
+        const std::optional<std::array<double, Fifteenths>> fifteenths = m_reader.finish();
+        if (!fifteenths) {
+            return decision;
+        }
+        const std::ptrdiff_t shift = tuningShift(*fifteenths);
+        const std::array<double, 60> notes = notesOf(fifteenths->data(), shift);
+        double all = 0.0;
+        for (const double value : notes) {
+            all += value;
+        }
+        if (!(all > 0.0)) {
+            return decision;
+        }
+        const std::array<double, 60> picture = shares(notes);
+        decision.picture = picture;
+        TrackFeatures features;
+        features.profile = profileScores(picture);
+        // The first and last frames' notes are taken as shares twice, as
+        // they were when the weights were fitted.
+        features.profileStart = profileScores(shares(shares(m_reader.startNotes(shift))));
+        features.profileEnd = profileScores(shares(shares(m_reader.endNotes(shift))));
+        for (std::size_t i = 0; i < 60; ++i) {
+            features.pitchClasses[i % 12] += picture[i];
+        }
+        readChords(m_chords, shift, m_separator.struckEnergy(), features);
+        decision.profile = features.profile;
+        decision.network = networkOf(m_bands);
+        decision.scores = keyScores(features, decision.network);
+        return decision;
     }
 
 private:
     static constexpr std::size_t Piece = 16384;
     Thinner m_thinner;
+    BandReader m_bands;
     Separator m_separator;
     FifteenthsReader m_reader;
+    ChordReader m_chords;
     std::vector<double> m_thinned;
     std::vector<double> m_harmonic;
 };
@@ -666,88 +1523,14 @@ std::string keyName(MusicalKey key)
 namespace
 {
 
-// The fifteenths of a semitone made into notes: how much of each note
-// there is in each of five octaves.
-std::optional<std::array<double, 60>> pictureOf(const std::optional<std::array<double, Fifteenths>> &fifteenths)
-{
-    if (!fifteenths) {
-        return std::nullopt;
-    }
-    // Where the track is tuned, to a fifteenth of a semitone (6.7 cents):
-    // the mean of where in its semitone each fifteenth lies, as an angle
-    // around the semitone, weighed by how much it has. Concert pitch is
-    // the middle fifteenth of each note's own.
-    std::complex<double> around{};
-    for (std::size_t i = 0; i < Fifteenths; ++i) {
-        const double inSemitone = static_cast<double>(i % PerSemitone) - 7.0;
-        around += (*fifteenths)[i] * std::polar(1.0, 2.0 * std::numbers::pi * inSemitone / static_cast<double>(PerSemitone));
-    }
-    // Halfway between two, the even one (as the prototype rounds), the
-    // same whatever rounding the caller has set. Half a semitone off is
-    // as far one way as the other: both ways are the same shift, 7 down
-    // and a semitone up.
-    double turned = std::atan2(around.imag(), around.real()) / (2.0 * std::numbers::pi) * static_cast<double>(PerSemitone);
-    if (turned >= 7.5) {
-        turned -= static_cast<double>(PerSemitone);
-    }
-    const double under = std::floor(turned);
-    const double over = turned - under;
-    auto shift = static_cast<std::ptrdiff_t>(under);
-    if (over > 0.5 || (over == 0.5 && shift % 2 != 0)) {
-        ++shift;
-    }
-    if (shift == -8) {
-        shift = 7;
-    }
-    // A note: the semitone around it as the track is tuned, its middle
-    // third whole and the third on either side half (nothing below C2's
-    // or over the top note's).
-    const auto at = [&](std::ptrdiff_t i) {
-        return i >= 0 && i < static_cast<std::ptrdiff_t>(Fifteenths) ? (*fifteenths)[static_cast<std::size_t>(i)] : 0.0;
-    };
-    std::array<double, 60> picture{};
-    double all = 0.0;
-    for (std::size_t note = 0; note < 60; ++note) {
-        const std::ptrdiff_t from = static_cast<std::ptrdiff_t>(note * PerSemitone) + shift;
-        double value = 0.0;
-        for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(PerSemitone); ++j) {
-            value += (j >= 5 && j < 10 ? 1.0 : 0.5) * at(from + j);
-        }
-        picture[note] = value;
-        all += value;
-    }
-    if (!(all > 0.0)) {
-        return std::nullopt;
-    }
-    for (double &value : picture) {
-        value /= all + 1e-9;
-    }
-    return picture;
-}
-
-// The key a picture of the notes is in.
-KeyAnalysis keyOf(const std::optional<std::array<double, 60>> &picture)
+// The key Key 3 decided on.
+KeyAnalysis keyOf(const KeyDecision &decision)
 {
     KeyAnalysis analysis;
-    if (!picture) {
+    if (!decision.picture) {
         return analysis;
     }
-    // Each key sees the picture with its own tonic first: the twelve
-    // major keys, then the twelve minor ones.
-    std::array<double, 24> scores{};
-    for (int minor = 0; minor < 2; ++minor) {
-        const std::array<double, 60> &weights = minor == 1 ? MinorWeights : MajorWeights;
-        for (int tonic = 0; tonic < 12; ++tonic) {
-            double score = minor == 1 ? MinorBias : MajorBias;
-            for (int octave = 0; octave < Octaves; ++octave) {
-                for (int note = 0; note < 12; ++note) {
-                    const double amount = (*picture)[static_cast<std::size_t>(octave * 12 + (note + tonic) % 12)];
-                    score += std::log1p(60.0 * amount) * weights[static_cast<std::size_t>(octave * 12 + note)];
-                }
-            }
-            scores[static_cast<std::size_t>(minor * 12 + tonic)] = score;
-        }
-    }
+    const std::array<double, 24> &scores = decision.scores;
     // The first of the best, should two tie.
     const auto top = static_cast<std::size_t>(std::max_element(scores.begin(), scores.end()) - scores.begin());
     const double best = scores[top];
@@ -758,7 +1541,7 @@ KeyAnalysis keyOf(const std::optional<std::array<double, 60>> &picture)
         }
     }
     analysis.key = MusicalKey{static_cast<PitchClass>(top % 12), top >= 12 ? Mode::Minor : Mode::Major};
-    analysis.pitchProfile = *picture;
+    analysis.pitchProfile = *decision.picture;
     analysis.margin = best - second;
     return analysis;
 }
@@ -814,7 +1597,7 @@ KeyAnalysis KeyAnalyzer::finish()
     } else if (!m_state->reader) {
         analysis.error = AnalysisError::SampleRateTooLow;
     } else {
-        analysis = keyOf(pictureOf(m_state->reader->finish()));
+        analysis = keyOf(m_state->reader->finish());
     }
     m_state.reset();
     return analysis;

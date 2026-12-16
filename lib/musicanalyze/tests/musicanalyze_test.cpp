@@ -1654,22 +1654,26 @@ void theKeyHearsTheChordAndNotTheClicks()
 
 // The key does not hang on how loud the track is played: the same
 // chords at a thousandth and at a hundred thousandth of the level give
-// the key and the margin they give at full level.
+// the key and the margin they give at full level. Such a level is not
+// exact in single precision: each quieter sample is rounded, and the
+// margin moves by as much as it does for samples a ten-millionth louder
+// (some 2e-6 of it), so it is held to 1e-5. At a power of two the
+// samples are exact, and the margin is held to 1e-7.
 void theKeyIsTheSameLoudOrQuiet()
 {
     const Audio loud = chords(44100, {{57, 60, 64}, {53, 57, 60}, {48, 52, 55}, {55, 59, 62}}, 30.0);
     const KeyAnalysis atFull = analyzeKey(loud.samples, loud.rate);
     check(atFull.key && atFull.margin > 0.0, "the chords at full level have a key");
-    for (const double gain : {1e-3, 1e-5}) {
+    for (const auto &[gain, allowed] : {std::pair{1e-3, 1e-5}, std::pair{1e-5, 1e-5}, std::pair{0x1p-10, 1e-7}, std::pair{0x1p-17, 1e-7}}) {
         Audio quiet = loud;
         for (float &sample : quiet.samples) {
             sample = static_cast<float>(sample * gain);
         }
         const KeyAnalysis key = analyzeKey(quiet.samples, quiet.rate);
         const double apart = std::abs(key.margin - atFull.margin) / atFull.margin;
-        check(key.key == atFull.key && apart < 1e-6,
-              "the chords at " + number(gain, 5) + " of the level have the key and margin of full level: margin " + number(key.margin, 6)
-                  + " against " + number(atFull.margin, 6));
+        check(key.key == atFull.key && apart < allowed,
+              "the chords at " + number(gain, 8) + " of the level have the key and margin of full level: margin " + number(key.margin, 9)
+                  + " against " + number(atFull.margin, 9));
     }
     // What is a billionth of the music, as good as silence, is not
     // counted beside it: a long stretch of it after the chords leaves
@@ -1686,6 +1690,21 @@ void theKeyIsTheSameLoudOrQuiet()
     check(silent.key && hissing.key == silent.key && std::abs(hissing.margin - silent.margin) < 1e-6 * silent.margin,
           "a long hiss a billionth of the chords' level changes neither key nor margin: margin " + number(hissing.margin, 6)
               + " against " + number(silent.margin, 6));
+    // Nor before them, where it would be the first frames the key reads
+    // how the track starts from, until the chords come.
+    Audio silenceFirst;
+    silenceFirst.rate = loud.rate;
+    silenceFirst.samples.assign(loud.samples.size(), 0.0f);
+    silenceFirst.samples.insert(silenceFirst.samples.end(), loud.samples.begin(), loud.samples.end());
+    Audio hissFirst = silenceFirst;
+    for (std::size_t i = 0; i < loud.samples.size(); ++i) {
+        hissFirst.samples[i] = static_cast<float>(1e-9 * noise.next());
+    }
+    const KeyAnalysis silentFirst = analyzeKey(silenceFirst.samples, silenceFirst.rate);
+    const KeyAnalysis hissingFirst = analyzeKey(hissFirst.samples, hissFirst.rate);
+    check(silentFirst.key && hissingFirst.key == silentFirst.key && std::abs(hissingFirst.margin - silentFirst.margin) < 1e-6 * silentFirst.margin,
+          "a hiss a billionth of the chords' level before them changes neither key nor margin: margin " + number(hissingFirst.margin, 6)
+              + " against " + number(silentFirst.margin, 6));
     // Music a hundred thousandth of the level (-100 dB) is still music:
     // a quiet intro in another key, F sharp major, before the chords
     // moves the margin away from the same chords after silence.

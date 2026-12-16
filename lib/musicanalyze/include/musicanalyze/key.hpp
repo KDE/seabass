@@ -83,8 +83,10 @@ bool isKeySampleRateSupported(int sampleRateHz);
 inline constexpr int PitchProfileOctaves = 5;
 /// How much of each note there is in each of PitchProfileOctaves octaves
 /// from C2: entry octave * 12 + note, C first, all of them adding up to 1.
-/// What the key is decided from (a pitch class profile, or chromagram),
-/// kept on KeyAnalysis for a test or a comparison to look at.
+/// The notes the key is decided from in the first place (a pitch class
+/// profile, or chromagram), kept on KeyAnalysis for a test or a comparison
+/// to look at; since KeyRevision 3 one of several things read of the
+/// track (see analyzeKey()).
 /// \since 0.9 (pitchPicture() gave it as std::array<double, 60> before)
 using PitchProfile = std::array<double, 12 * PitchProfileOctaves>;
 
@@ -100,7 +102,8 @@ struct KeyAnalysis
     /// larger is surer. Not a probability; for telling a clear case from a
     /// close one.
     double margin = 0.0;
-    /// What the key was decided from: present wherever `key` is.
+    /// The notes the key was decided from in the first place: present
+    /// wherever `key` is.
     /// \since 0.9
     std::optional<PitchProfile> pitchProfile;
     /// The KeyRevision that made the result.
@@ -147,7 +150,7 @@ struct KeyAnalysis
 /// fifteenths at its tuned center whole and the five on either side by
 /// half.
 ///
-/// How it decides: for each of the 24 keys the pitch profile is turned so that
+/// The first reading of the key: for each of the 24 keys the pitch profile is turned so that
 /// the key's tonic comes first, and scored with one weight per octave and
 /// note for major and one set for minor. The weights are learned: fitted
 /// to rekordbox's keys on the tuning halves of four private collections
@@ -159,9 +162,27 @@ struct KeyAnalysis
 /// those weights. Against keys set by people, on the held-back halves of
 /// two public sets of electronic music (the GiantSteps key set, 302
 /// clips, and the sure keys of the GiantSteps MTG key set, 575 clips), it
-/// has the key on 65.2 and 64.7 percent, where the first version had it
-/// on 63.9 and 57.2, rekordbox 7 on 60.6 and 59.0 and Engine DJ on 60.3
-/// and 53.4 percent of the same clips.
+/// had the key on 65.2 and 64.7 percent (KeyRevision 2), where the first
+/// version had it on 63.9 and 57.2, rekordbox 7 on 60.6 and 59.0 and
+/// Engine DJ on 60.3 and 53.4 percent of the same clips.
+///
+/// How it decides (KeyRevision 3): the 24 keys are scored again from what
+/// is read of the whole track. The first reading's scores, of the whole
+/// track and of its first and last frames; the notes in the two lowest
+/// octaves, on the beats and throughout; the triad held in each frame
+/// (93 ms apart), how often each is held at the start, at the end and
+/// overall, and how often one follows another; and a small network's reading of
+/// the spectrum (five a second, 120 bands two to a semitone from C2 to
+/// C7, all frames heard as if as loud as the loudest: five convolutions,
+/// two dense layers, some 50,000 weights). The network and the weighing
+/// were fitted on the tuning halves of three sets with keys set by people:
+/// the two above and FMAK (songs of 17 genres). On the held-back halves
+/// (302, 575 and 2,745 clips) it has the key on 67.2, 65.0 and 68.6
+/// percent, where KeyRevision 2 has it on 65.2, 64.7 and 62.9. The gain is
+/// clear on FMAK only (5.8 points, 95 percent range 4.3 to 7.2); on the
+/// two GiantSteps sets it is within what chance allows, and so is the
+/// drop on their major keys. `margin` is the distance between the two
+/// best of these scores, on another scale than KeyRevision 2's.
 ///
 /// `samples` are mono, full scale 1.0, read once and not kept. The
 /// weights were fitted at 11025 Hz, which is what 44.1 kHz comes down to
@@ -174,9 +195,11 @@ KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz);
 ///
 /// feed() the pieces in order, of any length, then finish(). The key is the
 /// one analyzeKey() reads from the pieces joined (which is this, fed
-/// once), and what is held meanwhile is bounded, whatever the length:
-/// some 1.3 MB, 1.4 MB at 8 kHz (a second and a half of audio, the drum
-/// separation's last 18 short frames, and the sums). A second finish(),
+/// once). What is held meanwhile grows with the track, as the chords and
+/// the spectrum of every frame are kept until the tuning is known: some
+/// 2.5 MB and 1.1 MB a minute, up to twice that while the stores grow
+/// (measured: 14 MB for a four-minute track, 179 MB for 73 minutes, the
+/// whole process). A second finish(),
 /// or one of an analyzer moved from, gives AnalysisError::AlreadyFinished;
 /// a feed() after finish() is ignored.
 ///

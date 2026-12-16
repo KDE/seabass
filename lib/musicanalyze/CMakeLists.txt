@@ -51,15 +51,19 @@ target_compile_features(musicanalyze PUBLIC cxx_std_20)
 # the two round twice): Clang does that by default where the processor
 # has the instruction, as on Apple's ARM, and a grid decided by the last
 # digit would come out differently there under the same revision.
+# MSVC's /fp:precise (its default) keeps them apart too; said here so
+# that no build setting elsewhere turns on /fp:fast for the library.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(musicanalyze PRIVATE -ffp-contract=off)
+elseif(MSVC)
+    target_compile_options(musicanalyze PRIVATE /fp:precise)
 endif()
 
 # The grid analyzer filters a whole track ten times over, the mix meter
 # seven times: built optimized even in a Debug build (GCC and Clang), so a
 # test suite that analyzes audio is not several times slower for it.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set_source_files_properties(src/grid.cpp src/mix.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+    set_source_files_properties(src/grid.cpp src/key.cpp src/mix.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 
 # The library compiles without a warning under -Wall -Wextra; keep it so.
@@ -102,6 +106,8 @@ if(MUSICANALYZE_TESTS)
     # is another grid than the one in tests/results.txt.
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(musicanalyze_test PRIVATE -ffp-contract=off)
+    elseif(MSVC)
+        target_compile_options(musicanalyze_test PRIVATE /fp:precise)
     endif()
     add_test(NAME musicanalyze_test COMMAND musicanalyze_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/results.txt")
     add_executable(musicanalyze_mix_test tests/mix_test.cpp)

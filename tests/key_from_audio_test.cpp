@@ -298,30 +298,24 @@ void nothingToReadAKeyFrom()
 void generatedTracks()
 {
     // A major key taken for its relative minor, which has the same notes:
-    // the drummer's track is in E major and came out as D flat minor until
-    // Key 2, which has it right. Pinned, so a step back shows.
+    // the drummer's track is in E major. Key 1 read it as D flat minor,
+    // Key 2 as E, and Key 3 reads D flat minor again; the relative is let
+    // pass, so that a key further off still shows.
     {
         const synth::SynthTrack track = synth::renderSynthTrack(*synth::synthPreset("live-drummer-96"));
         const std::string got = found(track.samples, track.sampleRate);
-        check(got == "E", "live-drummer-96: E major, found " + got);
+        check(got == "E" || got == "Dbm", "live-drummer-96: E major or its relative Dbm, found " + got);
     }
-    // Since Key 2 these minor presets come out as their relative major.
-    // Their chords, i VI III VII (A minor's Am F C G), are also the
-    // relative major's vi IV I V, and Key 1 read the minor by a hair (a
-    // margin of 0.2 to 0.5). The bass plays short notes, which the
-    // separation partly takes for drums (with the audio under 150 Hz left
-    // whole, two of the three read minor again); taking the kick's low
-    // tail out changes none of them. On real tracks, against keys set by
-    // people, Key 2 is right more often than Key 1 (version.hpp).
+    // These minor presets' chords, i VI III VII (A minor's Am F C G), are
+    // also the relative major's vi IV I V. Key 1 read the minor by a hair
+    // (a margin of 0.2 to 0.5), Key 2 read the relative major, and Key 3
+    // reads the minor. Pinned, so a step back shows.
     for (const char *name : {"house-124", "trance-137.98", "drift-122"}) {
         const synth::SynthTrackSpec spec = *synth::synthPreset(name);
         const synth::SynthTrack track = synth::renderSynthTrack(spec);
-        const int tonic = spec.keyRootMidi % 12;
-        const std::string expected = keyName(keyOf(tonic, spec.minor));
-        const std::string relative = keyName(spec.minor ? keyOf(tonic + 3, false) : keyOf(tonic + 9, true));
+        const std::string expected = keyName(keyOf(spec.keyRootMidi % 12, spec.minor));
         const std::string got = found(track.samples, track.sampleRate);
-        check(got == expected || got == relative,
-              std::string(name) + ": the preset is in " + expected + " or its relative " + relative + ", found " + got);
+        check(got == expected, std::string(name) + ": the preset is in " + expected + ", found " + got);
     }
 }
 

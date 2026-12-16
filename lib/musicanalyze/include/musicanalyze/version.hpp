@@ -64,7 +64,17 @@ inline constexpr int GridRevision = 7;
 /// some tracks, another margin on most. Exact on 65.2 percent of the
 /// held-back GiantSteps clips (302) and 64.7 of the held-back GiantSteps
 /// MTG clips with sure keys (575), against 63.9 and 57.2 with Key 1.
-inline constexpr int KeyRevision = 2;
+/// Key 3: the 24 keys are scored again (keyScores() in key.cpp) from Key
+/// 2's scores of the whole track and of how it starts and ends, the bass,
+/// the triads held and the changes between them, and a small network's
+/// reading of the spectrum (networkOf() in key.cpp): another key on about
+/// one track in five, another margin on all, on another scale. Exact on
+/// 67.2, 65.0 and 68.6 percent of the held-back clips of GiantSteps,
+/// GiantSteps MTG and FMAK (2,745 songs of 17 genres), against 65.2, 64.7
+/// and 62.9 with Key 2: clear on FMAK only (5.8 points, 95 percent range
+/// 4.3 to 7.2), within chance on the two GiantSteps sets, as is the drop
+/// on their major keys.
+inline constexpr int KeyRevision = 3;
 /// The waveform part's revision, under the same rule as GridRevision.
 inline constexpr int WaveformRevision = 1;
 
