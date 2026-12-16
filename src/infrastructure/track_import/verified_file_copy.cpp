@@ -197,10 +197,14 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
                 }
             }
             if (!cancelled) {
-                out.barrier();
+                if (options.flushEach) {
+                    out.barrier();
+                }
 #if !defined(_WIN32)
-                // Flushed: the close may come later and on another thread
-                // (closeLater() says why on a FAT stick that is worth it).
+                // Flushed, or to be flushed with the others by the caller
+                // (flushEach): the close may come later and on another
+                // thread (closeLater() says why on a FAT stick that is
+                // worth it).
                 // The read-back below opens its own descriptor. The name
                 // is made first: the order a call's arguments are worked
                 // out in is not fixed, and a name that throws after the
@@ -352,6 +356,31 @@ std::vector<fs::path> sweepImportLeftovers(const fs::path &stickRoot, const fs::
         return sweep(stickRoot, folder);
     } catch (...) {
         return {};
+    }
+}
+
+std::string fileMatches(const fs::path &path, std::uint64_t bytes, const hashing::Sha256Digest &sha256)
+{
+    std::string name = "the file";
+    try {
+        name = pathToUtf8(path.filename());
+        std::error_code ec;
+        const fs::file_status status = fs::symlink_status(longPathSafe(path), ec);
+        if (ec || !fs::is_regular_file(status)) {
+            return name + " is not on the stick as a file";
+        }
+        const PosixArchiveFile file(longPathSafe(path), PosixArchiveFile::OpenMode::ReadOnly);
+        if (file.size() != bytes) {
+            return name + " on the stick is not the size it was copied at";
+        }
+        std::vector<std::byte> buffer(std::size_t{1} << 20);
+        const auto found = hashOf(file, buffer, application::CancellationToken{});
+        if (!found || *found != sha256) {
+            return name + " on the stick does not hold the bytes it was copied with";
+        }
+        return {};
+    } catch (...) {
+        return "could not read " + name + " on the stick";
     }
 }
 

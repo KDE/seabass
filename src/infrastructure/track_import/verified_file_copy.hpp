@@ -23,6 +23,12 @@ struct FileCopyOptions
     // Called with the bytes written so far, after each piece.
     std::function<void(std::uint64_t)> progress;
     std::size_t chunkSize = std::size_t{1} << 20;
+    // The copy is flushed to the device before it is read back and
+    // renamed. False for a caller that copies many files and flushes the
+    // stick once after the last of them (CopyAhead::flush()): until that
+    // flush a pulled stick may leave a renamed file that is not whole,
+    // which such a caller has to know and say.
+    bool flushEach = true;
 };
 
 // What copyFileVerified did. Exactly one of the three is the answer:
@@ -81,6 +87,13 @@ struct FileCopyResult
 
 // The suffix of the temporary file.
 inline constexpr const char *ImportTempSuffix = ".seabass-import-tmp";
+
+// Whether the file at `path` is a regular file (a link is not one, nor is
+// what it points to) of `bytes` whose SHA-256 is `sha256`, read whole
+// now. Empty when it is; otherwise why not, naming the file by its name
+// only. Never throws.
+[[nodiscard]] std::string fileMatches(const std::filesystem::path &path, std::uint64_t bytes,
+                                      const hashing::Sha256Digest &sha256);
 
 // Removes what interrupted copies left in `folder`: the regular files
 // directly in it whose name ends with ImportTempSuffix, and nothing else.
