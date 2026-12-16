@@ -644,6 +644,7 @@ add_library(seabass_core STATIC
     src/application/use_cases/manage_stick_backups.cpp
     src/infrastructure/stick_backup/archive_anlz_source.cpp
     src/infrastructure/rekordbox/anlz_analysis_merge.cpp
+    src/infrastructure/rekordbox/anlz_salvage.cpp
     src/infrastructure/rekordbox/anlz_builder.cpp
     src/infrastructure/rekordbox/anlz_cue_codec.cpp
     src/infrastructure/rekordbox/anlz_legacy_cue_codec.cpp
@@ -2976,6 +2977,12 @@ target_compile_definitions(anlz_builder_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE
 add_test(NAME anlz_builder_test COMMAND anlz_builder_test)
 
 # A new analysis merged into a track's own analysis files (Analyse again).
+add_executable(anlz_salvage_test tests/anlz_salvage_test.cpp)
+target_include_directories(anlz_salvage_test PRIVATE src tests)
+target_link_libraries(anlz_salvage_test PRIVATE seabass_core)
+target_compile_definitions(anlz_salvage_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME anlz_salvage_test COMMAND anlz_salvage_test)
+
 add_executable(anlz_analysis_merge_test tests/anlz_analysis_merge_test.cpp)
 target_include_directories(anlz_analysis_merge_test PRIVATE src tests)
 target_link_libraries(anlz_analysis_merge_test PRIVATE seabass_core DjInterop)
