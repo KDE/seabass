@@ -1792,10 +1792,11 @@ bool TrackImportController::importNow()
                            "copied when you save, once that task has finished.")
                             .arg(stick));
         return false;
-    } catch (const std::exception &error) {
-        setErrorMessage(tr("The tracks cannot be copied to %1 now: %2. They are "
-                           "copied when you save.")
-                            .arg(stick, QString::fromStdString(error.what())));
+    } catch (const std::exception &) {
+        setErrorMessage(tr("The tracks cannot be copied to %1 now: Seabass could not make the file on it that keeps "
+                           "other writers away while it writes. They are copied when you save; if Save fails "
+                           "too, check that %1 can be written to.")
+                            .arg(stick));
         return false;
     }
     const int run = ++m_aheadRun;

@@ -6717,6 +6717,41 @@ int main(int argc, char **argv)
             std::cout << "case 33m (the save refused at once: said, the files off) OK\n";
         }
 
+        // 33n. The stick's write lock cannot be made (a folder where its
+        //      file goes): said in words, what, why and what next, and
+        //      nothing is copied.
+        {
+            const fs::path lockFile = pathFromUtf8(infrastructure::backup::writeLockPathForBackupDir(lockDir));
+            writeWav(computer / "Unlocked" / "unlocked one.wav", 44100, 96);
+            writeWav(computer / "Unlocked" / "unlocked two.wav", 44100, 97);
+            hold->store(true);
+            controller.resultClosed();
+            assert(session->pendingCount() == 0);
+            assert(controller.importFiles(pioneer,
+                                          engine,
+                                          {QUrl::fromLocalFile(pathToQString(computer / "Unlocked"))},
+                                          QStringLiteral("Unlocked"),
+                                          true));
+            assert(waitUntil([&] {
+                return controller.canImportNow();
+            }));
+            fs::remove(lockFile);
+            fs::create_directories(lockFile / "in the way");
+            assert(!controller.importNow());
+            fs::remove_all(lockFile);
+            std::cerr << "  33n said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().contains(QLatin1String("could not make the file on it")));
+            assert(!controller.errorMessage().contains(QLatin1String("lock file")) && "no raw error text");
+            assert(controller.errorMessage().contains(QLatin1String("copied when you save")));
+            assert(!controller.copyingAhead() && waitingFiles().empty());
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy();
+            }));
+            session->discard();
+            std::cout << "case 33n (the write lock cannot be made: said in words) OK\n";
+        }
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }
