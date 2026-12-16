@@ -287,6 +287,9 @@ void TrackImportController::sayNotImported(const QString &why, const QStringList
 
 void TrackImportController::resultClosed()
 {
+    // Closed without taking the possible duplicates in: the tracks copied
+    // ahead are saved now.
+    saveAwaited();
     if (m_resultOpen) {
         m_resultOpen = false;
         emit queueChanged();
@@ -616,6 +619,11 @@ void TrackImportController::forgetReanalysis()
 
 void TrackImportController::forgetStaged()
 {
+    // Taken back or discarded while its possible duplicates waited for an
+    // answer: the tracks copied ahead go.
+    if (std::exchange(m_aheadAwaiting, false)) {
+        dropAhead();
+    }
     if (m_staged.empty() && m_stagedTracks == 0) {
         return;
     }
@@ -897,7 +905,18 @@ bool TrackImportController::importPossibleDuplicates()
     // The batch staged from the offer waits until the new one is ready,
     // as a batch that is joined does (onPrepared()): a start refused or
     // cancelled leaves it as it was.
-    return start(std::move(again), true);
+    const bool awaiting = std::exchange(m_aheadAwaiting, false);
+    if (!start(std::move(again), true)) {
+        m_aheadAwaiting = awaiting;
+        return false;
+    }
+    // The tracks copied ahead are saved with the possible duplicates, in
+    // one save, once the offer is prepared again (finishAhead()).
+    if (awaiting) {
+        m_keep = true;
+        emit aheadChanged();
+    }
+    return true;
 }
 
 bool TrackImportController::start(ImportRequest request, bool replacesStaged, bool joinsFirst, bool fromQueue)
@@ -1808,6 +1827,7 @@ bool TrackImportController::importNow()
     }
     m_ahead = std::move(ahead);
     m_aheadLocks = std::move(locks);
+    m_aheadFiles = m_aheadPlan;
     m_keep = true;
     m_aheadOnStick = 0;
     m_aheadCancelled = false;
@@ -1835,6 +1855,9 @@ void TrackImportController::finishAhead(bool staged)
     }
     m_aheadFlushing = true;
     m_aheadCancelled = false;
+    // Possible duplicates wait for an answer: the save waits for it too,
+    // so that it does not leave out tracks the person still takes in.
+    const bool awaitAnswer = !m_possibleDuplicates.empty();
     emit aheadChanged();
     runAhead(
         [ahead = m_ahead, hook = m_aheadFlushForTesting]() {
@@ -1852,7 +1875,7 @@ void TrackImportController::finishAhead(bool staged)
             }
             return QString::fromStdString(ahead->flush());
         },
-        [this](const QString &flushError) {
+        [this, awaitAnswer](const QString &flushError) {
             m_aheadFlushing = false;
             if (std::exchange(m_aheadCancelled, false)) {
                 dropAhead();
@@ -1883,15 +1906,32 @@ void TrackImportController::finishAhead(bool staged)
                        "when the stick is ready."));
                 return;
             }
+            if (awaitAnswer && !m_aheadSaveAsked) {
+                m_aheadAwaiting = true;
+                emit aheadChanged();
+                return;
+            }
             saveAhead();
         });
+}
+
+void TrackImportController::saveAwaited()
+{
+    if (!std::exchange(m_aheadAwaiting, false)) {
+        return;
+    }
+    if (!m_ahead || m_stagedImports.empty() || !m_session || m_session->writing()) {
+        dropAhead();
+        return;
+    }
+    saveAhead();
 }
 
 void TrackImportController::saveAhead()
 {
     std::map<std::pair<std::filesystem::path, std::filesystem::path>, std::size_t> index;
-    for (std::size_t i = 0; i < m_aheadPlan.size(); ++i) {
-        index.emplace(std::make_pair(m_aheadPlan[i].source, m_aheadPlan[i].destination), i);
+    for (std::size_t i = 0; i < m_aheadFiles.size(); ++i) {
+        index.emplace(std::make_pair(m_aheadFiles[i].source, m_aheadFiles[i].destination), i);
     }
     for (const auto &change : m_session->pendingChanges()) {
         const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
@@ -1932,6 +1972,7 @@ void TrackImportController::dropAhead(const QString &why)
         setErrorMessage(why);
     }
     m_keep = false;
+    m_aheadAwaiting = false;
     holdSaves(false);
     // A Save pressed while the lock was held runs once it is let go;
     // not after a failure, whose words say what to do.
@@ -1993,8 +2034,21 @@ void TrackImportController::holdSaves(bool on)
     }
     m_aheadSaveAsked = false;
     m_session->setSaveHandledBy([self = QPointer<TrackImportController>(this)]() {
-        if (self) {
-            self->m_aheadSaveAsked = true;
+        if (!self) {
+            return;
+        }
+        self->m_aheadSaveAsked = true;
+        // Held for the answer to possible duplicates: Save is that answer.
+        // Queued: this runs inside the session's own save().
+        if (self->m_aheadAwaiting) {
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self]() {
+                    if (self) {
+                        self->saveAwaited();
+                    }
+                },
+                Qt::QueuedConnection);
         }
     });
 }

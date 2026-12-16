@@ -541,6 +541,9 @@ private:
     // Ends the copy ahead: takes off the stick what it copied and no save
     // took, on a thread, then lets go of its lock; `why`, when not empty,
     // is said.
+    // The answer to the possible duplicates came without taking them in
+    // (the result closed, or Save pressed): the copy ahead is saved.
+    void saveAwaited();
     void dropAhead(const QString &why = {});
     // While the copy ahead holds the stick's write lock, a Save pressed
     // is answered by the save it starts (saveAhead()), which saves every
@@ -671,6 +674,12 @@ private:
     bool m_aheadFlushing = false;
     // Save was pressed while the copy held the lock (holdSaves()).
     bool m_aheadSaveAsked = false;
+    // Copied and flushed, held back from the save while the offer's
+    // possible duplicates wait for an answer (saveAwaited()).
+    bool m_aheadAwaiting = false;
+    // What the copy ahead copies, in its order: the plan it was started
+    // with, which an offer prepared again replaces in m_aheadPlan.
+    std::vector<infrastructure::track_import::CopyAheadFile> m_aheadFiles;
     std::function<std::string()> m_aheadFlushForTesting;
     std::function<void(infrastructure::track_import::CopyAhead::Options &)> m_aheadOptionsForTesting;
     bool m_aheadCancelled = false;

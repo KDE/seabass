@@ -6557,6 +6557,80 @@ int main(int argc, char **argv)
             std::cout << "case 33i (the stick full during the copy ahead: said, nothing saved) OK\n";
         }
 
+        // 33j. Possible duplicates in the offer: the tracks copied ahead
+        //      wait, copied and locked, for the answer, so the person's
+        //      choice still makes one save. Closed or Save: saved without
+        //      them. Taken in: saved with them. Taken back: taken off.
+        {
+            // "now one.wav" and "now two.wav" are on the stick since 33c:
+            // these have their names and lengths, not their bytes.
+            const auto offerWithDuplicate = [&](const std::string &folder, std::int16_t mark) {
+                writeWav(computer / folder / (folder + " one.wav"), 44100, mark);
+                writeWav(computer / folder / (folder + " two.wav"), 44100, static_cast<std::int16_t>(mark + 1));
+                writeWav(computer / folder / "now one.wav", 44100, static_cast<std::int16_t>(mark + 2));
+                importNow(computer / folder, QString::fromStdString(folder));
+                finished.clear();
+                hold->store(false);
+                assert(waitUntil([&] {
+                    return !controller.busy() && !controller.copyingAhead();
+                }));
+                std::cout << "  33j " << folder << ": possible duplicates "
+                          << controller.lastResult().value("possibleDuplicates").toInt() << ", staged "
+                          << controller.lastResult().value("staged").toInt() << "\n";
+                assert(controller.lastResult().value("possibleDuplicates").toInt() == 1);
+                // Time for a save to start, if it would.
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+                while (std::chrono::steady_clock::now() < until) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                }
+                assert(finished.isEmpty() && !session->writing() && "the save waits for the answer");
+                assert(session->pendingCount() > 0 && waitingFiles().size() == 2 && !lockFree());
+            };
+            const auto savedWhole = [&]() {
+                assert(waitUntil([&] {
+                    return !finished.isEmpty() && !controller.copyingAhead() && lockFree();
+                }));
+                std::cout << "  33j save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
+                assert(finished.size() == 1);
+                assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+                assert(waitingFiles().empty());
+            };
+
+            // Closed without taking them in.
+            offerWithDuplicate("dupe", 70);
+            controller.resultClosed();
+            savedWhole();
+            assert(onStickNamed("dupe one.wav") && onStickNamed("dupe two.wav"));
+
+            // Save pressed while the answer is open.
+            offerWithDuplicate("saved", 73);
+            session->save();
+            savedWhole();
+            assert(onStickNamed("saved one.wav") && onStickNamed("saved two.wav"));
+            controller.resultClosed();
+            assert(finished.size() == 1);
+
+            // Taken in: one save with the copies and the duplicate.
+            offerWithDuplicate("taken", 76);
+            hold->store(false);
+            assert(controller.importPossibleDuplicates());
+            controller.resultClosed();
+            savedWhole();
+            assert(controller.lastResult().value("staged").toInt() == 3);
+            assert(onStickNamed("taken one.wav") && onStickNamed("taken two.wav"));
+
+            // Taken back: the copies go, nothing is saved.
+            offerWithDuplicate("back", 79);
+            controller.dropStaged();
+            controller.resultClosed();
+            assert(waitUntil([&] {
+                return lockFree() && waitingFiles().empty();
+            }));
+            assert(finished.isEmpty() && session->pendingCount() == 0);
+            assert(!onStickNamed("back one.wav") && !onStickNamed("back two.wav"));
+            std::cout << "case 33j (possible duplicates: the copies ahead wait for the answer) OK\n";
+        }
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }

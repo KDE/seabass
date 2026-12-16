@@ -1108,8 +1108,10 @@ Page {
                 text: qsTr("Import possible duplicates too")
                 DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: {
-                    importResultDialog.close();
+                    // Taken in before the dialog closes: closed first, the
+                    // tracks copied ahead would be saved without them.
                     root.trackImportController.importPossibleDuplicates();
+                    importResultDialog.close();
                 }
             }
             Button {
