@@ -956,9 +956,14 @@ Page {
             + ((outcome.note ?? "").length > 0 ? (staged + added > 0 ? "\n\n" : "") + outcome.note : "")
             // Import now: the copy holds the stick until this is answered.
             + (possibleDuplicates > 0 && root.trackImportController.aheadAwaitingAnswer === true
-                ? "\n\n" + qsTr("The tracks copied ahead are on the stick and wait for this answer: they are saved "
-                                + "when you close this, with the possible duplicates if you import them too. Until "
-                                + "then, other tasks cannot write to the stick.")
+                ? "\n\n" + ((root.trackImportController.aheadTotal ?? 0) === 1
+                    ? qsTr("The track copied ahead is on the stick and waits for this answer: it is saved when "
+                           + "you close this, with the possible duplicates if you import them too. Until then, "
+                           + "other tasks cannot write to the stick.")
+                    : qsTr("The %n tracks copied ahead are on the stick and wait for this answer: they are "
+                           + "saved when you close this, with the possible duplicates if you import them too. "
+                           + "Until then, other tasks cannot write to the stick.", "",
+                           root.trackImportController.aheadTotal ?? 0))
                 : "")
         // The files left out: their number, and which ones on request.
         property bool showNotImported: false

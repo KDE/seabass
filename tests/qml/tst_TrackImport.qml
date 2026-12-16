@@ -854,11 +854,18 @@ TestCase {
         verify(dialog.detailText.indexOf("no beat grid or waveform yet") > 0, dialog.detailText);
         verify(dialog.detailText.indexOf("copied ahead") < 0, dialog.detailText);
         // Import now: the copy waits for the answer, and the stick with it.
+        fake.aheadTotal = 2;
         fake.aheadAwaitingAnswer = true;
-        verify(dialog.detailText.indexOf("saved when you close this") > 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("The 2 tracks copied ahead are on the stick and wait for this answer: "
+                                         + "they are saved when you close this") > 0, dialog.detailText);
+        // One track: said as one.
+        fake.aheadTotal = 1;
+        verify(dialog.detailText.indexOf("The track copied ahead is on the stick and waits for this answer: "
+                                         + "it is saved when you close this") > 0, dialog.detailText);
         verify(dialog.detailText.indexOf("other tasks cannot write to the stick") > 0, dialog.detailText);
         verify(dialog.detailText.indexOf("\u2014") < 0 && dialog.detailText.indexOf("--") < 0, "no dashes on screen");
         fake.aheadAwaitingAnswer = false;
+        fake.aheadTotal = 0;
         // The files left out are counted; which ones, on request.
         const lines = findChild(page, "importNotImportedList");
         const scroll = findChild(page, "importNotImportedScroll");
