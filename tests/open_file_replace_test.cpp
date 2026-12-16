@@ -43,6 +43,7 @@
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
 
 #if defined(_WIN32)
@@ -668,6 +669,37 @@ int main()
         const SaveLoopResult undone = stick.save({std::make_shared<RestoreBackupsChange>(result.backups)});
         check(undone.error.isEmpty() && stick.before(), "and Undo puts both libraries back: " + undone.error.toStdString());
     };
+#if !defined(_WIN32)  // Windows reads again only while the file is held
+    {
+        // m.db's first read stops partway (a sector that read on the second
+        // try), so the undo record holds the bytes of that try as an entry
+        // never finished, ahead of the whole one. Undo reads past them.
+        Stick stick("read_stopped_once");
+        stick.dbBefore = testing::incompressible(6 * 1024 * 1024, 11);
+        write(stick.db, stick.dbBefore);
+        int asked = 0;
+        infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            if (path == pathToUtf8(stick.db) && ++asked == 1) {
+                return 5 * 1024 * 1024;
+            }
+            return std::nullopt;
+        };
+        bool ran = false;
+        const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+        infrastructure::readStopsAtForTesting() = nullptr;
+        check(result.error.isEmpty() && ran && asked == 2,
+              "a read that stopped once and worked the next time lets the save go on: " + result.error.toStdString());
+        // The precondition: the abandoned bytes are in the archive. What it
+        // lists is a little over 6 MiB; the first try left most of 5 more.
+        std::uintmax_t archiveBytes = 0;
+        for (const auto &backup : result.backups) {
+            archiveBytes += fs::file_size(pathFromQString(backup.backupDir) / pathFromQString(backup.id) / "backup.zip");
+        }
+        check(archiveBytes > 10u * 1024 * 1024,
+              "the first try's bytes stay in the archive as dead space: " + std::to_string(archiveBytes));
+        undoPutsBack(stick, result);
+    }
+#endif
     const auto writes = [](const fs::path &file, const std::string &bytes) {
         return infrastructure::writeFileDurablyAtomic(pathToUtf8(file), bytes)
                    ? ChangeOutcome::success()
