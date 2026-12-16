@@ -83,6 +83,7 @@ TestCase {
             property int aheadTotal: 0
             property bool aheadAwaitingAnswer: false
             property bool aheadSaveAsked: false
+            property bool aheadSaving: false
             function importNow() { calls.push(["importNow"]); return true; }
             // Held while a result is open; counted apart from calls, so
             // the tests that compare calls need not know of it.
@@ -832,6 +833,51 @@ TestCase {
         verify(waitForPolish(page.Window.window), "the closed strip is laid out");
         compare(strip.width, findChild(page, "playlistSidebar").width);
         tryCompare(list, "height", fullHeight);
+    }
+
+    // Import now: the result opens while the tracks copied ahead are
+    // saved. It does not send the person to Save, neither while that save
+    // writes nor once it has ended; a copy taken off again waits for Save.
+    function test_theResultOfAnImportNowSaysNoSaveIsNeeded() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        fake.lastResult = {staged: 2, megabytes: 10.5, playlist: "", note: "", notImported: [], possibleDuplicates: 0};
+        fake.stagedCount = 2;
+        fake.copyingAhead = true;
+        fake.resultReady();
+        const dialog = findChild(page, "importResultDialog");
+        tryCompare(dialog, "opened", true);
+        const savePress = "Save copies them";
+        verify(dialog.detailText.indexOf(savePress) < 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("They are being copied to the stick (11 MB) and saved to every library on it, "
+                                         + "with no Save to press") === 0, dialog.detailText);
+        // The flush is done and the save writes.
+        fake.aheadSaving = true;
+        fake.copyingAhead = false;
+        verify(dialog.detailText.indexOf(savePress) < 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("with no Save to press") > 0, dialog.detailText);
+        // Saved: told as done.
+        fake.stagedCount = 0;
+        fake.aheadSaving = false;
+        verify(dialog.detailText.indexOf("They are copied to the stick (11 MB) and listed in every library on it.")
+               === 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("\u2014") < 0 && dialog.detailText.indexOf("--") < 0, "no dashes on screen");
+        dialog.close();
+        tryCompare(dialog, "opened", false);
+        // A copy taken off again before its save: the tracks wait for Save.
+        fake.stagedCount = 2;
+        fake.copyingAhead = true;
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        fake.copyingAhead = false;
+        verify(dialog.detailText.indexOf(savePress) === 0, dialog.detailText);
+        dialog.close();
+        tryCompare(dialog, "opened", false);
+        // Without a copy ahead, as before.
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.indexOf(savePress) === 0, dialog.detailText);
+        dialog.close();
     }
 
     // What the import came to: how many wait for Save, every file left

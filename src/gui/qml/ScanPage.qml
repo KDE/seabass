@@ -939,8 +939,25 @@ Page {
                                 : qsTr("%n tracks ready to import into the new playlist \"%1\".", "", staged).arg(playlist))
                 : (staged === 1 ? qsTr("1 track ready to import into \"%1\".").arg(playlist)
                                 : qsTr("%n tracks ready to import into \"%1\".", "", staged).arg(playlist)))
+        // Import now: the tracks copied ahead are saved without a Save to
+        // press. Seen once while this is open, so a save that has ended
+        // is not told as one still to come.
+        readonly property bool aheadAtWork: root.trackImportController.copyingAhead === true
+                                            || root.trackImportController.aheadAwaitingAnswer === true
+                                            || root.trackImportController.aheadSaving === true
+        property bool aheadSeen: false
+        onAheadAtWorkChanged: if (aheadAtWork && visible) aheadSeen = true
+        readonly property bool aheadSaved: aheadSeen && !aheadAtWork
+                                           && (root.trackImportController.stagedCount ?? 0) === 0
         detailText: (staged > 0
-                ? qsTr("Save copies them to the stick (%1 MB) and lists them in every library on it.")
+                ? (aheadAtWork && root.trackImportController.aheadAwaitingAnswer === true
+                    ? qsTr("They are copied ahead to the stick (%1 MB).")
+                    : aheadAtWork
+                    ? qsTr("They are being copied to the stick (%1 MB) and saved to every library on it, "
+                           + "with no Save to press.")
+                    : aheadSaved
+                        ? qsTr("They are copied to the stick (%1 MB) and listed in every library on it.")
+                        : qsTr("Save copies them to the stick (%1 MB) and lists them in every library on it."))
                         .arg(Math.ceil(outcome.megabytes ?? 0)) + " "
                     + ((outcome.analysed ?? 0) === 0 ? qsTr("They have no beat grid or waveform yet.")
                         : (outcome.withGrid ?? 0) === staged
@@ -968,6 +985,7 @@ Page {
         // The files left out: their number, and which ones on request.
         property bool showNotImported: false
         onAboutToShow: {
+            aheadSeen = aheadAtWork;
             showNotImported = false;
             showDamaged = false;
             showUnanalysed = false;

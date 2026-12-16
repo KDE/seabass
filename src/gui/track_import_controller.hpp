@@ -259,6 +259,9 @@ class TrackImportController : public QObject
     // Save was pressed while the tracks are copied ahead: it runs as soon
     // as the analysis is done, and the progress says so.
     Q_PROPERTY(bool aheadSaveAsked READ aheadSaveAsked NOTIFY aheadChanged)
+    // The save that takes the tracks copied ahead is writing: nothing is
+    // left for Save to do with them, and the result says so.
+    Q_PROPERTY(bool aheadSaving READ aheadSaving NOTIFY aheadChanged)
 
 public:
     explicit TrackImportController(QObject *parent = nullptr);
@@ -335,6 +338,10 @@ public:
     bool aheadSaveAsked() const
     {
         return m_ahead != nullptr && m_aheadSaveAsked;
+    }
+    bool aheadSaving() const
+    {
+        return m_aheadSaving;
     }
     int aheadTotal() const
     {
