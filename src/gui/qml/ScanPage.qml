@@ -4814,6 +4814,17 @@ Page {
                                                 + "remove the stick until then.")
                                                .arg(root.trackImportController.aheadOnStick ?? 0)
                                                .arg(root.trackImportController.aheadTotal ?? 0))
+                    // Save pressed during the analysis: answered here, or it
+                    // looks as if it did nothing.
+                    : copyingAhead && root.trackImportController.aheadSaveAsked === true
+                    ? ((root.trackImportController.aheadTotal ?? 0) === 1
+                           ? qsTr("%1 of 1 track copied to the stick. You pressed Save: it runs as soon as the "
+                                  + "analysis is done, with this track. Do not remove the stick until then.")
+                                 .arg(root.trackImportController.aheadOnStick ?? 0)
+                           : qsTr("%1 of %n tracks copied to the stick. You pressed Save: it runs as soon as the "
+                                  + "analysis is done, with these tracks. Do not remove the stick until then.", "",
+                                  root.trackImportController.aheadTotal ?? 0)
+                                 .arg(root.trackImportController.aheadOnStick ?? 0))
                     : copyingAhead ? ((root.trackImportController.aheadTotal ?? 0) === 1
                                           ? qsTr("%1 of 1 track copied to the stick. It is saved as soon as the analysis "
                                                  + "is done. Do not remove the stick until then.")

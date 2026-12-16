@@ -82,6 +82,7 @@ TestCase {
             property int aheadOnStick: 0
             property int aheadTotal: 0
             property bool aheadAwaitingAnswer: false
+            property bool aheadSaveAsked: false
             function importNow() { calls.push(["importNow"]); return true; }
             // Held while a result is open; counted apart from calls, so
             // the tests that compare calls need not know of it.
@@ -603,6 +604,19 @@ TestCase {
         fake.aheadTotal = 3;
         fake.aheadOnStick = 3;
         compare(note.text.indexOf("3 of 3"), 0);
+        // A Save pressed during the analysis is answered on screen.
+        fake.aheadOnStick = 1;
+        fake.aheadSaveAsked = true;
+        compare(note.text, "1 of 3 tracks copied to the stick. You pressed Save: it runs as soon as the analysis "
+                           + "is done, with these tracks. Do not remove the stick until then.");
+        verify(note.text.indexOf("\u2014") < 0 && note.text.indexOf("--") < 0, "no dashes on screen");
+        fake.aheadTotal = 1;
+        fake.aheadOnStick = 0;
+        compare(note.text, "0 of 1 track copied to the stick. You pressed Save: it runs as soon as the analysis "
+                           + "is done, with this track. Do not remove the stick until then.");
+        fake.aheadSaveAsked = false;
+        fake.aheadTotal = 3;
+        fake.aheadOnStick = 3;
         // Cancel stops the analysis and its copy alike.
         mouseClick(findChild(strip, "passiveProgressCancel"));
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["cancel"]]));

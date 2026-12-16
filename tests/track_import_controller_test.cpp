@@ -6492,8 +6492,10 @@ int main(int argc, char **argv)
         writeWav(computer / "Flush" / "flush two.wav", 44100, 62);
         importNow(computer / "Flush", QStringLiteral("Flush"));
         holdTheFlush();
+        assert(!controller.aheadSaveAsked());
         session->save();
         assert(!session->writing() && "the Save waits for the save of the files copied ahead");
+        assert(controller.aheadSaveAsked() && "the Save is answered on screen");
         flushHeld->store(false);
         assert(waitUntil([&] {
             return !finished.isEmpty() && !controller.copyingAhead() && lockFree();

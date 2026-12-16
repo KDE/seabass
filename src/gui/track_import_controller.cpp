@@ -2099,6 +2099,9 @@ void TrackImportController::holdSaves(bool on)
             return;
         }
         self->m_aheadSaveAsked = true;
+        // Answered on screen: a Save that seemed to do nothing would be
+        // pressed again, or the stick pulled.
+        emit self->aheadChanged();
         // Held for the answer to possible duplicates: Save is that answer.
         // Queued: this runs inside the session's own save().
         if (self->m_aheadAwaiting) {
