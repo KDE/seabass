@@ -62,10 +62,10 @@ std::uint64_t audioBytesOf(const domain::Track &track)
 }
 
 // The SHA-256 of the file's bytes; empty where it is not there or cannot
-// be read whole (#296), which is no kept part's SHA and no read set's.
-std::string shaOfFile(const fs::path &path)
+// be read whole (#296), with the reason in `why`.
+std::string shaOfFile(const fs::path &path, std::string *why = nullptr)
 {
-    const auto bytes = readWholeFile(path);
+    const auto bytes = readWholeFile(path, why);
     return bytes ? hashing::toHex(hashing::Sha256::of(*bytes)) : std::string();
 }
 
@@ -435,7 +435,7 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                 if (sameAudio && (!options.detailedWaveforms || anlzSetStampsMatch(kept->sourceStamp, stamp))
                     && kept->rowTempo == tempoOf(row.bpm)) {
                     const auto *keptDat = partNamed(*kept, "DAT");
-                    if (keptDat && keptDat->sha == shaOfFile(dat) && !markMissing([&]() {
+                    if (keptDat && !keptDat->sha.empty() && keptDat->sha == shaOfFile(dat) && !markMissing([&]() {
                             std::string ignored;
                             return readAnlzAnalysisForBackup(pioneer, row.format, row.analysisFile, audioBytes,
                                                              &ignored, false);
@@ -482,9 +482,18 @@ AnalysisBackupSummary backUpAnalyses(MetadataStore &store, const std::vector<dom
                             stampNow = anlzSetStamp(pioneer, row.analysisFile, options.detailedWaveforms);
                         } catch (const std::exception &) {
                         }
+                        std::string why;
+                        const std::string shaNow = shaOfFile(dat, &why);
+                        if (shaNow.empty()) {
+                            // Not known to have changed: it cannot be told.
+                            summary.unreadable++;
+                            note(who + ": " + pathToUtf8(dat) + " could not be read again to check it (" + why
+                                 + "): not kept now, read again on the next run");
+                            continue;
+                        }
                         const auto datRead = analysis->anlzFiles.find("DAT");
                         if (stampNow != stamp || datRead == analysis->anlzFiles.end()
-                            || hashing::toHex(hashing::Sha256::of(datRead->second)) != shaOfFile(dat)) {
+                            || hashing::toHex(hashing::Sha256::of(datRead->second)) != shaNow) {
                             summary.changedWhileRead++;
                             note(who + ": changed on the stick while it was read: kept on the next run");
                             continue;

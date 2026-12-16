@@ -67,7 +67,13 @@ bool onStick(const fs::path &stickRoot, const std::string &analyzePath, const ch
 }
 
 constexpr const char *BackupDamaged = "the backup of it is damaged";
-constexpr const char *StickUnreadable = "its analysis files on the stick cannot be read";
+
+// Read for the offer, and not whole: said with the reason and what to do.
+Standing notReadWhole(const char *extension, const std::string &why)
+{
+    return refused(std::string("its .") + extension + " analysis file on the stick cannot be read (" + why
+                   + "). Unplug the stick, plug it in again and try once more. If it stays, check the stick for errors");
+}
 
 Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAnalysis &facts, const fs::path &pioneer,
                       const std::string &analyzePath)
@@ -87,9 +93,10 @@ Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAna
         standing.kind = Kind::FillsAGap;
     } else {
         // Part of it would pass for another grid, to be replaced (#296).
-        datNow = readWholeFile(anlzSetFile(pioneer, analyzePath, "DAT"));
+        std::string why;
+        datNow = readWholeFile(anlzSetFile(pioneer, analyzePath, "DAT"), &why);
         if (!datNow) {
-            return refused(StickUnreadable);
+            return notReadWhole("DAT", why);
         }
         if (hashing::toHex(hashing::Sha256::of(*datNow)) != kept->sha) {
             std::string error;
@@ -124,9 +131,10 @@ Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAna
         if (!dat) {
             return refused(BackupDamaged);
         }
-        const auto ext = readWholeFile(anlzSetFile(pioneer, analyzePath, "EXT"));
+        std::string why;
+        const auto ext = readWholeFile(anlzSetFile(pioneer, analyzePath, "EXT"), &why);
         if (!ext) {
-            return refused(StickUnreadable);
+            return notReadWhole("EXT", why);
         }
         if (leavesTwoGrids(*dat, *ext, datNow)) {
             return refused(TwoGridsRefusal);

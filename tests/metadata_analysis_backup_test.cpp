@@ -2136,9 +2136,6 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
     }
 }
 
-// backUpAnalyses(): a track whose OneLibrary row names other analysis
-// files than its export.pdb row gets a record of each; a second run skips
-// them; a changed file is read again; the detailed waveforms switched off.
 // What Restore Metadata offers where a file of the set on the stick does
 // not read whole (#296): nothing, and it says so. Part of a .DAT would pass
 // for another grid, part of an .EXT says nothing of its own.
@@ -2156,7 +2153,11 @@ void restoreReadCases(const Stick &s, const TwoRows &pick)
     if (!require(summary.analysesAdded == 1, "restore read: the .DAT is kept")) {
         return;
     }
-    const std::string unreadable = "its analysis files on the stick cannot be read";
+    // Which file, why, and what to do.
+    const auto unreadable = [](const std::string &refusal, const std::string &extension) {
+        return refusal.find("its ." + extension + " analysis file on the stick cannot be read (40 of its ") == 0
+               && refusal.find("plug it in again and try once more") != std::string::npos;
+    };
     const auto offer = [&]() { return local::AnalysisRestorePlanner(store, {track}, s.root).offerFor(track, row.id); };
     using Kind = domain::RestoreAnalysisOffer::Kind;
     const fs::path dat = anlzFile(s, pick.track.analysisFile, "DAT");
@@ -2168,25 +2169,32 @@ void restoreReadCases(const Stick &s, const TwoRows &pick)
     {
         const ReadStops stops(dat, 40);
         const auto now = offer();
-        check(now.kind == Kind::Refused && now.refusal == unreadable,
+        check(now.kind == Kind::Refused && unreadable(now.refusal, "DAT"),
               "restore read: a .DAT cut short as it is read is refused, got \"" + now.refusal + "\"");
     }
     // The .DAT gone: the kept one fills the gap beside the stick's .EXT,
     // whose grid is read to see that the two go together.
     fs::remove(dat);
     const auto whole = offer();
-    check(whole.kind != Kind::Nothing && whole.refusal != unreadable,
-          "restore read: a .DAT gone is a gap, got \"" + whole.refusal + "\"");
+    // The anonymised library has no audio, and nothing goes back without.
+    const bool audio = audioBytesOf(track) > 0;
+    check(audio ? whole.kind == Kind::FillsAGap
+                : whole.kind == Kind::Refused && whole.refusal == "its audio file is not on the stick",
+          std::string("restore read: a .DAT gone is ") + (audio ? "a gap to fill" : "refused for the audio alone")
+              + ", got \"" + whole.refusal + "\"");
     {
         const ReadStops stops(ext, 40);
         const auto now = offer();
-        check(now.kind == Kind::Refused && now.refusal == unreadable,
+        check(now.kind == Kind::Refused && unreadable(now.refusal, "EXT"),
               "restore read: an .EXT cut short as it is read is refused, got \"" + now.refusal + "\"");
     }
     replaceFile(dat, datBytes);
     fs::last_write_time(dat, time);
 }
 
+// backUpAnalyses(): a track whose OneLibrary row names other analysis
+// files than its export.pdb row gets a record of each; a second run skips
+// them; a changed file is read again; the detailed waveforms switched off.
 void runCases(const Stick &s, const TwoRows &pick)
 {
     domain::Track track = pick.track;
@@ -2284,9 +2292,13 @@ void runCases(const Stick &s, const TwoRows &pick)
                 }
             };
             summary = local::backUpAnalyses(freshStore, {track}, {fresh.id}, s.root, late, progress, cancel);
-            check(summary.changedWhileRead == 1 && summary.analysesAdded == 1 && !summary.problems.empty(),
-                  "run: nor is a set kept whose .DAT cannot be checked whole (" + std::to_string(summary.analysesAdded)
-                      + " added, " + std::to_string(summary.changedWhileRead) + " changed)");
+            check(summary.unreadable == 1 && summary.changedWhileRead == 0 && summary.analysesAdded == 1
+                      && summary.problems.size() == 1
+                      && summary.problems.front().find("could not be read again to check it (40 of its ")
+                             != std::string::npos,
+                  "run: nor is a set kept whose .DAT cannot be checked whole, and it is not called changed ("
+                      + std::to_string(summary.analysesAdded) + " added, " + std::to_string(summary.unreadable)
+                      + " unreadable, " + std::to_string(summary.changedWhileRead) + " changed)");
         }
         // One that grows while its fingerprint is taken.
         const std::string datBefore = readFile(dat);
