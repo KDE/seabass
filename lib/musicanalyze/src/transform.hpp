@@ -20,9 +20,10 @@
 namespace musicanalyze::internal
 {
 
-// Two values worked on as one: the bands are filtered side by side and
-// the butterflies of a transform done two at a time, two values to an
-// instruction where the processor has them (SSE2, NEON). Each of the two
+// Two values worked on as one: the bands are filtered side by side, the
+// butterflies of a transform done two at a time and Key 3's network
+// convolved two bands at a time, two values to an instruction where the
+// processor has them (SSE2, NEON). Each of the two
 // is worked out exactly as it would be alone, so nothing changes in any
 // value. Where the compiler has no such type, a pair of doubles
 // with the same arithmetic.

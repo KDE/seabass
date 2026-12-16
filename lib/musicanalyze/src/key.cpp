@@ -1097,44 +1097,105 @@ double elu(double x)
     return x > 0.0 ? x : std::expm1(x);
 }
 
-// One layer of the network: `in`, `inChannels` channels of rows `inWidth`
-// apart (time from `inStart`, frequency padded by `kernel / 2` either
-// side) convolved into the eight channels of `out` (time from
-// `outStart`, `outRows` rows, rows `outWidth` apart, frequency padded by
-// `outPad`). Rows outside the track are zero, as the padding of the next
-// layer is.
-void convolve(const std::vector<double> &in, std::size_t inChannels, std::ptrdiff_t inStart, std::size_t inRows, std::size_t inWidth,
-              std::size_t kernel, const float *weights, const float *bias, std::vector<double> &out, std::ptrdiff_t outStart,
-              std::size_t outRows, std::size_t outWidth, std::size_t outPad, std::ptrdiff_t length)
+// One convolution layer of the network: `inChannels` channels in, eight
+// out, a `kernel` by `kernel` square of weights in time and frequency.
+// Each weight is kept twice over, as a pair (the two bands worked out side
+// by side), in the order convolve() reads them: weights[tap * 8 + co],
+// tap = (ci * kernel + dt) * kernel + df. Made once a track.
+struct ConvolutionLayer
 {
-    constexpr std::size_t Channels = 8;
+    static constexpr std::size_t Channels = 8;
+
+    ConvolutionLayer(std::size_t inChannels, std::size_t kernel, const float *weightsIn, const float *biasIn)
+        : inChannels(inChannels), kernel(kernel), weights(inChannels * kernel * kernel * Channels), bias(biasIn)
+    {
+        const std::size_t taps = inChannels * kernel * kernel;
+        for (std::size_t co = 0; co < Channels; ++co) {
+            for (std::size_t tap = 0; tap < taps; ++tap) {
+                const double weight = static_cast<double>(weightsIn[co * taps + tap]);
+                weights[tap * Channels + co] = internal::Pair{weight, weight};
+            }
+        }
+    }
+
+    std::size_t inChannels;
+    std::size_t kernel;
+    std::vector<internal::Pair> weights;
+    const float *bias;
+};
+
+// One layer of the network: `in`, `layer.inChannels` channels of rows
+// `inWidth` apart (time from `inStart`, frequency padded by
+// `layer.kernel / 2` either side) convolved into the eight channels of
+// `out` (time from `outStart`, `outRows` rows, rows `outWidth` apart,
+// frequency padded by `outPad`). Rows outside the track are zero, as the
+// padding of the next layer is.
+void convolve(const std::vector<double> &in, std::ptrdiff_t inStart, std::size_t inRows, std::size_t inWidth, const ConvolutionLayer &layer,
+              std::vector<double> &out, std::ptrdiff_t outStart, std::size_t outRows, std::size_t outWidth, std::size_t outPad,
+              std::ptrdiff_t length)
+{
+    using internal::Pair;
+    constexpr std::size_t Channels = ConvolutionLayer::Channels;
     constexpr std::size_t Width = BandReader::Bands;
+    // Worked out four channels and four bands at a time, the sums held
+    // in registers while every weight is added in (in the same order for
+    // each value as one at a time: the bias, then by input channel, time
+    // and band), each weight read once as a pair of doubles.
+    constexpr std::size_t Outs = 4;
+    constexpr std::size_t Across = 4;
+    static_assert(Channels % Outs == 0 && Width % Across == 0);
+    const std::size_t inChannels = layer.inChannels;
+    const std::size_t kernel = layer.kernel;
+    const float *const bias = layer.bias;
     const auto half = static_cast<std::ptrdiff_t>(kernel / 2);
     out.assign(Channels * outRows * outWidth, 0.0);
-    std::array<double, Width> sum{};
     for (std::size_t row = 0; row < outRows; ++row) {
         const std::ptrdiff_t t = outStart + static_cast<std::ptrdiff_t>(row);
         if (t < 0 || t >= length) {
             continue;
         }
-        for (std::size_t co = 0; co < Channels; ++co) {
-            sum.fill(static_cast<double>(bias[co]));
-            for (std::size_t ci = 0; ci < inChannels; ++ci) {
-                for (std::size_t dt = 0; dt < kernel; ++dt) {
-                    const std::ptrdiff_t source = t + static_cast<std::ptrdiff_t>(dt) - half - inStart;
-                    const double *const line = in.data() + (ci * inRows + static_cast<std::size_t>(source)) * inWidth;
-                    for (std::size_t df = 0; df < kernel; ++df) {
-                        const double weight = static_cast<double>(weights[((co * inChannels + ci) * kernel + dt) * kernel + df]);
-                        const double *const from = line + df;
-                        for (std::size_t f = 0; f < Width; ++f) {
-                            sum[f] += weight * from[f];
+        const double *const rowsFrom = in.data() + static_cast<std::size_t>(t - half - inStart) * inWidth;
+        for (std::size_t co0 = 0; co0 < Channels; co0 += Outs) {
+            for (std::size_t f = 0; f < Width; f += Across) {
+                // Eight sums, named one by one so that they stay in
+                // registers: sumOP is channel co0 + O, bands f + 2P and
+                // f + 2P + 1.
+                const auto biasPair = [&](std::size_t o) {
+                    const double b = static_cast<double>(bias[co0 + o]);
+                    return Pair{b, b};
+                };
+                Pair sum00 = biasPair(0), sum01 = biasPair(0);
+                Pair sum10 = biasPair(1), sum11 = biasPair(1);
+                Pair sum20 = biasPair(2), sum21 = biasPair(2);
+                Pair sum30 = biasPair(3), sum31 = biasPair(3);
+                const Pair *w = layer.weights.data() + co0;
+                for (std::size_t ci = 0; ci < inChannels; ++ci) {
+                    for (std::size_t dt = 0; dt < kernel; ++dt) {
+                        const double *const line = rowsFrom + (ci * inRows + dt) * inWidth + f;
+                        for (std::size_t df = 0; df < kernel; ++df, w += Channels) {
+                            const Pair from0 = internal::pairAt(line + df);
+                            const Pair from1 = internal::pairAt(line + df + 2);
+                            sum00 = sum00 + w[0] * from0;
+                            sum01 = sum01 + w[0] * from1;
+                            sum10 = sum10 + w[1] * from0;
+                            sum11 = sum11 + w[1] * from1;
+                            sum20 = sum20 + w[2] * from0;
+                            sum21 = sum21 + w[2] * from1;
+                            sum30 = sum30 + w[3] * from0;
+                            sum31 = sum31 + w[3] * from1;
                         }
                     }
                 }
-            }
-            double *const to = out.data() + (co * outRows + row) * outWidth + outPad;
-            for (std::size_t f = 0; f < Width; ++f) {
-                to[f] = elu(sum[f]);
+                const Pair sum[Outs][Across / 2] = {{sum00, sum01}, {sum10, sum11}, {sum20, sum21}, {sum30, sum31}};
+                for (std::size_t o = 0; o < Outs; ++o) {
+                    double *const to = out.data() + ((co0 + o) * outRows + row) * outWidth + outPad + f;
+                    for (std::size_t p = 0; p < Across / 2; ++p) {
+                        double values[2];
+                        internal::putPair(values, sum[o][p]);
+                        to[2 * p] = elu(values[0]);
+                        to[2 * p + 1] = elu(values[1]);
+                    }
+                }
             }
         }
     }
@@ -1177,6 +1238,11 @@ std::array<double, 24> networkOf(const BandReader &bands)
             dense1[i * Hidden + o] = static_cast<double>(Dense1Weights[o * Channels * Width + i]);
         }
     }
+    const ConvolutionLayer conv1(1, 5, Conv1Weights.data(), Conv1Bias.data());
+    const ConvolutionLayer conv2(Channels, 3, Conv2Weights.data(), Conv2Bias.data());
+    const ConvolutionLayer conv3(Channels, 3, Conv3Weights.data(), Conv3Bias.data());
+    const ConvolutionLayer conv4(Channels, 3, Conv4Weights.data(), Conv4Bias.data());
+    const ConvolutionLayer conv5(Channels, 3, Conv5Weights.data(), Conv5Bias.data());
     std::array<double, 24> total{};
     std::vector<double> input, first, second;
     for (std::size_t start = 0; start < count; start += Stretch) {
@@ -1200,16 +1266,11 @@ std::array<double, 24> networkOf(const BandReader &bands)
                 input[row * inputWidth + 2 + b] = (level - InputMean) / InputSpread;
             }
         }
-        convolve(input, 1, t0 - Reach, rows(Reach), inputWidth, 5, Conv1Weights.data(), Conv1Bias.data(), first, t0 - 4, rows(4), Width + 2,
-                 1, length);
-        convolve(first, Channels, t0 - 4, rows(4), Width + 2, 3, Conv2Weights.data(), Conv2Bias.data(), second, t0 - 3, rows(3), Width + 2,
-                 1, length);
-        convolve(second, Channels, t0 - 3, rows(3), Width + 2, 3, Conv3Weights.data(), Conv3Bias.data(), first, t0 - 2, rows(2), Width + 2,
-                 1, length);
-        convolve(first, Channels, t0 - 2, rows(2), Width + 2, 3, Conv4Weights.data(), Conv4Bias.data(), second, t0 - 1, rows(1), Width + 2,
-                 1, length);
-        convolve(second, Channels, t0 - 1, rows(1), Width + 2, 3, Conv5Weights.data(), Conv5Bias.data(), first, t0, rows(0), Width, 0,
-                 length);
+        convolve(input, t0 - Reach, rows(Reach), inputWidth, conv1, first, t0 - 4, rows(4), Width + 2, 1, length);
+        convolve(first, t0 - 4, rows(4), Width + 2, conv2, second, t0 - 3, rows(3), Width + 2, 1, length);
+        convolve(second, t0 - 3, rows(3), Width + 2, conv3, first, t0 - 2, rows(2), Width + 2, 1, length);
+        convolve(first, t0 - 2, rows(2), Width + 2, conv4, second, t0 - 1, rows(1), Width + 2, 1, length);
+        convolve(second, t0 - 1, rows(1), Width + 2, conv5, first, t0, rows(0), Width, 0, length);
         const std::size_t frames = rows(0);
         for (std::size_t row = 0; row < frames; ++row) {
             std::array<double, Hidden> hidden{};
