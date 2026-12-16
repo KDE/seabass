@@ -61,10 +61,14 @@ struct CopiedAhead {
 // name: the save does that, in one normal save with its backup, so the
 // rows and the files of a track land together. What the endings do:
 //   - Keep: wait(), flush(), then the save, with copied() handed to each
-//     track's change;
-//   - Cancel: cancel(), wait(), removeCopied();
-//   - the stick pulled: the waiting files stay, without rows, for Library
-//     Health to find.
+//     track's change; the save renames each file it takes away from its
+//     waiting name;
+//   - Cancel, or a save that failed: removeCopied();
+//   - the stick pulled: the waiting files stay, without rows.
+// Whatever the ending, the destructor removes every file still under its
+// waiting name (removeCopied()), so nothing the save did not take stays
+// behind on a stick that is still there. So the CopyAhead lives until the
+// save has ended, never shorter.
 //
 // The caller holds the stick's write lock for the whole of it, from
 // start() to the end of the save or removeCopied(): one writer at a time.
@@ -94,8 +98,8 @@ public:
     };
 
     CopyAhead(std::filesystem::path stickRoot, std::vector<CopyAheadFile> files, Options options);
-    // Cancels and waits for the worker. Removes nothing: what is copied
-    // stays until removeCopied() or the save.
+    // Cancels, waits for the worker, and removes what the save did not
+    // take, as removeCopied() does.
     ~CopyAhead();
     CopyAhead(const CopyAhead &) = delete;
     CopyAhead &operator=(const CopyAhead &) = delete;

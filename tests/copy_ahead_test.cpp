@@ -308,8 +308,8 @@ int main()
                      "so) OK\n";
     }
 
-    // 7. A flush that fails marks nothing flushed, so the save refuses
-    //    the files.
+    // 7. A flush that fails marks nothing flushed, so the save does not
+    //    take the files.
     {
         CopyAhead copy(stick, plan("Seven"), roomy());
         assert(copy.start().empty());
@@ -350,6 +350,26 @@ int main()
         assert((filesUnder(stick) == std::vector<std::string>{"Contents/Artist/Eight/b.flac"}));
         fs::remove_all(stick / "Contents" / "Artist");
         std::cout << "case 8 (a place taken already: not copied, nothing wasted) OK\n";
+    }
+
+    // 9. A CopyAhead that goes away without removeCopied() (a save that
+    //    failed, a caller that forgot) still takes away what no save took:
+    //    a file the save renamed into its place stays.
+    {
+        const auto files = plan("Nine");
+        {
+            CopyAhead copy(stick, files, roomy());
+            assert(copy.start().empty());
+            copy.wait();
+            assert(copy.flush().empty());
+            // The save took the first: renamed from its waiting name.
+            fs::rename(copy.copied(0)->waiting, files[0].destination);
+        }
+        seabass::infrastructure::drainDeferredCloses();
+        assert((filesUnder(stick) == std::vector<std::string>{"Contents/Artist/Nine/a.mp3"}));
+        assert(!fs::exists(stick / "Contents" / "Other"));
+        fs::remove_all(stick / "Contents" / "Artist");
+        std::cout << "case 9 (the destructor removes what the save did not take) OK\n";
     }
 
     seabass::infrastructure::drainDeferredCloses();

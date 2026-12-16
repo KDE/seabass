@@ -48,6 +48,7 @@
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
@@ -971,6 +972,60 @@ int main(int argc, char **argv)
             const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
             assert(undone.error.isEmpty() && !fs::exists(destination) && countsOf(stick) == before);
             std::cout << "case 13c (after a cancelled copy ahead the save copies as before) OK\n";
+        }
+        {
+            // Three tracks copied ahead; the second's place is taken by
+            // between its check and its rename. The save fails and takes
+            // the first back; once the CopyAhead is gone no waiting file
+            // is left.
+            const fs::path folder = stick.root / "Contents" / "Hand Built" / "Ahead";
+            std::vector<CopyAheadFile> files;
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            for (const char *name : {"one.flac", "two.flac", "three.flac"}) {
+                files.push_back({source, folder / name});
+            }
+            const fs::path taken = files[1].destination;
+            {
+                CopyAhead copy(stick.root, files, CopyAhead::Options{});
+                assert(copy.start().empty());
+                copy.wait();
+                assert(copy.flush().empty() && copy.onStickCount() == 3);
+                for (std::size_t index = 0; index < files.size(); ++index) {
+                    auto change = std::make_shared<ImportTrackChange>(
+                        pathToUtf8(source), pathToQString(stick.root), stick.pioneerPath(), stick.enginePath(),
+                        description("/Contents/Hand Built/Ahead/" + pathToUtf8(files[index].destination.filename())),
+                        AllThree, 3);
+                    change->setCopiedAhead(*copy.copied(index));
+                    changes.push_back(change);
+                }
+                int adding = 0;
+                application::CancellationToken token;
+                SaveContext ctx(token, application::NullProgressReporter::instance(),
+                                [&](const QString &text) {
+                                    if (text.startsWith(QStringLiteral("Adding")) && ++adding == 2) {
+                                        std::ofstream(taken) << "someone's";
+                                    }
+                                },
+                                stick.pioneerPath(), stick.enginePath());
+                const SaveLoopResult saved = runSaveLoop(changes, ctx);
+                assert(adding == 2 && !saved.error.isEmpty() && saved.appliedIds.isEmpty());
+                assert(saved.error.contains(QStringLiteral("not replaced")));
+                assert(!fs::exists(files[0].destination) && "the first track's file went with the save");
+                assert(countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
+            }
+            infrastructure::drainDeferredCloses();
+            // Nothing else writes the stick during a save (its write
+            // lock), so the rollback takes back the name it found free:
+            // what was put there meanwhile is not asked about here.
+            std::vector<std::string> left;
+            if (fs::exists(folder)) {
+                for (const auto &entry : fs::directory_iterator(folder)) {
+                    left.push_back(pathToUtf8(entry.path().filename()));
+                }
+            }
+            assert((left.empty() || left == std::vector<std::string>{"two.flac"}) && "no waiting file is left");
+            fs::remove_all(folder);
+            std::cout << "case 13d (a place taken at the rename fails the save; no waiting file is left after it) OK\n";
         }
     }
 

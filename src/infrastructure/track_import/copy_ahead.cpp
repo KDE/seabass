@@ -213,6 +213,12 @@ CopyAhead::~CopyAhead()
 {
     cancel();
     wait();
+    try {
+        removeCopied();
+    } catch (...) {
+        // Out of memory for the list of what was removed: what stays is
+        // what a pulled stick leaves, for the next import's sweep.
+    }
 }
 
 std::string CopyAhead::refusal() const
