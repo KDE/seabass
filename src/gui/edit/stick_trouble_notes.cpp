@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QLoggingCategory>
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <mutex>
@@ -38,66 +39,102 @@ std::function<domain::StickTrouble(const std::string &)> &answerForTesting()
     return answer;
 }
 
-std::function<bool(const std::string &)> &stillWritableForTesting()
+using infrastructure::media::MountedDevice;
+
+std::function<std::optional<MountedDevice>(const std::string &)> &deviceForTesting()
 {
-    static std::function<bool(const std::string &)> answer;
+    static std::function<std::optional<MountedDevice>(const std::string &)> answer;
     return answer;
 }
 
-// A pulled stick fails its writes a moment before the system takes its
-// device away.
-constexpr std::chrono::seconds PulledStickIsGoneAfter{3};
-
-bool stillThereAndWritable(const std::string &stickRoot, const std::string &stickLabel, const StickWriteKey &stick)
+// `afterwards`: the save is over, and the system gets its moment to notice
+// that the stick is gone.
+std::optional<MountedDevice> deviceAt(const std::string &stickRoot, bool afterwards)
 {
-    std::function<bool(const std::string &)> answer;
+    constexpr std::chrono::seconds PulledStickIsGoneAfter{3};
+    std::function<std::optional<MountedDevice>(const std::string &)> answer;
     {
         const std::lock_guard<std::mutex> lock(answerMutex());
-        answer = stillWritableForTesting();
+        answer = deviceForTesting();
     }
     if (answer) {
         return answer(stickRoot);
     }
-    std::this_thread::sleep_for(PulledStickIsGoneAfter);
-    // deviceReadOnly() has no answer for a device that is gone, though its
-    // mount is still listed.
-    if (infrastructure::media::deviceReadOnly(stickRoot) != false
-        || infrastructure::media::mountedReadOnly(stickRoot) != false) {
-        return false;
+    if (afterwards) {
+        std::this_thread::sleep_for(PulledStickIsGoneAfter);
     }
-    const auto now = stickWriteKeyFor(stickRoot, stickLabel);
-    return now && now->stickIdentifier == stick.stickIdentifier;
+    return infrastructure::media::mountedDevice(stickRoot);
+}
+
+// On other file systems an I/O error can be damage that leaves the stick
+// writable (NTFS, HFS+), which is not the stick's.
+bool errorsTellOfTheDevice(const MountedDevice &device)
+{
+    return !device.mountedReadOnly && !device.deviceReadOnly
+        && (device.filesystem == "vfat" || device.filesystem == "exfat" || device.filesystem == "msdos");
 }
 
 }  // namespace
 
+const char *const StickGaveAWriteError =
+    "The stick gave an error while it was written to. A loose plug or a USB hub can do that, and so can a stick that is "
+    "wearing out. Back it up, plug it straight into the computer and save again. If it happens again, don't take this "
+    "stick to a gig.";
 const char *const StickGaveWriteErrors =
-    "The stick gave errors while it was written to, so it is probably worn out. Don't take it to a gig: back it up now "
-    "and copy your music to a new stick.";
+    "The stick keeps giving errors when it is written to, so it is probably worn out. Don't take it to a gig: back it "
+    "up now and copy your music to a new stick.";
 
-void setStickStillWritableForTesting(std::function<bool(const std::string &stickRoot)> answer)
+void setMountedDeviceForTesting(std::function<std::optional<MountedDevice>(const std::string &stickRoot)> answer)
 {
     const std::lock_guard<std::mutex> lock(answerMutex());
-    stillWritableForTesting() = std::move(answer);
+    deviceForTesting() = std::move(answer);
 }
 
-bool noteWriteErrorsOfSave(const std::string &stickRoot, const std::string &stickLabel,
-                           const std::optional<StickWriteKey> &stick)
+SaveStickWatch::SaveStickWatch(std::string stickRoot, std::optional<StickWriteKey> stick)
+    : m_stickRoot(std::move(stickRoot)), m_stick(std::move(stick)), m_before(deviceAt(m_stickRoot, false)),
+      m_errors(m_stickRoot)
 {
-    if (infrastructure::takeDeviceWriteErrorsUnder(stickRoot) == 0 || !stick) {
-        return false;
+}
+
+std::string SaveStickWatch::failed()
+{
+    if (m_errors.count() == 0 || !m_stick || !m_before || !errorsTellOfTheDevice(*m_before)) {
+        return {};
     }
     try {
-        if (!stillThereAndWritable(stickRoot, stickLabel, *stick)) {
-            qCInfo(lcStickTrouble) << "write errors, but the stick went or turned read-only: not held against it";
-            return false;
+        if (deviceAt(m_stickRoot, true) != m_before) {
+            qCInfo(lcStickTrouble) << "write errors, but the stick went, was replaced or turned read-only: not held "
+                                      "against it";
+            return {};
         }
+        noteStickTrouble(m_stick, domain::StickTroubleNote::Event::WriteError);
+        // As it stands now, for a stick that takes writes: by its notes.
+        const auto notes = infrastructure::local::StickTroubleHistory().forStick(m_stick->stickIdentifier);
+        return domain::stickTroubleFor({}, notes, QDateTime::currentSecsSinceEpoch())
+                == domain::StickTrouble::ProbablyWornOut
+            ? StickGaveWriteErrors
+            : StickGaveAWriteError;
     } catch (const std::exception &e) {
         qCWarning(lcStickTrouble) << "write errors, and the stick could not be asked:" << e.what();
-        return false;
+        return {};
     }
-    noteStickTrouble(stick, domain::StickTroubleNote::Event::WriteError);
-    return true;
+}
+
+void SaveStickWatch::landed()
+{
+    if (!m_stick || m_errors.count() > 0) {
+        return;
+    }
+    try {
+        const auto notes = infrastructure::local::StickTroubleHistory().forStick(m_stick->stickIdentifier);
+        if (std::any_of(notes.begin(), notes.end(), [](const domain::StickTroubleNote &note) {
+                return note.event == domain::StickTroubleNote::Event::WriteError;
+            })) {
+            noteStickTrouble(m_stick, domain::StickTroubleNote::Event::CleanSave);
+        }
+    } catch (const std::exception &e) {
+        qCWarning(lcStickTrouble) << "could not read what went wrong with the stick before:" << e.what();
+    }
 }
 
 void setStickTroubleForTesting(std::function<domain::StickTrouble(const std::string &stickRoot)> answer)

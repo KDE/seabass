@@ -270,6 +270,23 @@ private:
     std::atomic<unsigned> m_delayMs{0};
 };
 
+DurableStepFailureForTests &durableStepFailureForTests()
+{
+    static DurableStepFailureForTests failure;
+    return failure;
+}
+
+// True, with errno set, where a test makes the step fail.
+bool failsForTests(const fs::path &path, DurableStep step)
+{
+    const DurableStepFailureForTests &failure = durableStepFailureForTests();
+    const int why = failure ? failure(pathToUtf8(path), step) : 0;
+    if (why != 0) {
+        errno = why;
+    }
+    return why != 0;
+}
+
 // What a file's close must not be deferred for, by its name or its first
 // bytes: an SQLite database and its journals. A close drops this process's
 // POSIX locks on the file from every descriptor, SQLite's own included, so
@@ -306,11 +323,10 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
     size_t remaining = data.size();
     bool ok = true;
     while (remaining > 0) {
-        ssize_t n = ::write(fd, p, remaining);
+        const ssize_t n = failsForTests(path, DurableStep::Write) ? -1 : ::write(fd, p, remaining);
         if (n <= 0) {
-            if (n < 0) {
-                noteDeviceWriteError(pathToUtf8(path), std::error_code(errno, std::generic_category()));
-            }
+            const int why = n < 0 ? errno : 0;
+            noteDeviceWriteError(path, std::error_code(why, std::generic_category()));
             ok = false;
             break;
         }
@@ -326,9 +342,12 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
 #else
         ok = ::fsync(fd) == 0;
 #endif
-        if (!ok) {
-            noteDeviceWriteError(pathToUtf8(path), std::error_code(errno, std::generic_category()));
+        int why = ok ? 0 : errno;
+        if (failsForTests(path, DurableStep::Flush)) {
+            why = errno;
+            ok = false;
         }
+        noteDeviceWriteError(path, std::error_code(why, std::generic_category()));
     }
     if (ok && closeLaterAllowed) {
         DeferredCloses::instance().add(fd);
@@ -356,8 +375,12 @@ bool flushWrittenFile(const fs::path &path, std::error_code &error)
 #endif
     if (!ok) {
         error = std::error_code(errno, std::generic_category());
-        noteDeviceWriteError(pathToUtf8(path), error);
     }
+    if (failsForTests(path, DurableStep::Flush)) {
+        error = std::error_code(errno, std::generic_category());
+        ok = false;
+    }
+    noteDeviceWriteError(path, error);
     if (::close(fd) != 0 && ok) {
         error = std::error_code(errno, std::generic_category());
         ok = false;
@@ -386,11 +409,10 @@ bool appendDurably(const fs::path &path, const std::string &data)
     size_t remaining = data.size();
     bool ok = true;
     while (remaining > 0) {
-        ssize_t n = ::write(fd, p, remaining);
+        const ssize_t n = failsForTests(path, DurableStep::Write) ? -1 : ::write(fd, p, remaining);
         if (n <= 0) {
-            if (n < 0) {
-                noteDeviceWriteError(pathToUtf8(path), std::error_code(errno, std::generic_category()));
-            }
+            const int why = n < 0 ? errno : 0;
+            noteDeviceWriteError(path, std::error_code(why, std::generic_category()));
             ok = false;
             break;
         }
@@ -417,9 +439,12 @@ bool appendDurably(const fs::path &path, const std::string &data)
 #else
         ok = ::fsync(fd) == 0;
 #endif
-        if (!ok) {
-            noteDeviceWriteError(pathToUtf8(path), std::error_code(errno, std::generic_category()));
+        int why = ok ? 0 : errno;
+        if (failsForTests(path, DurableStep::Flush)) {
+            why = errno;
+            ok = false;
         }
+        noteDeviceWriteError(path, std::error_code(why, std::generic_category()));
     }
     ::close(fd);
     return ok;
@@ -731,43 +756,53 @@ bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt
 
 namespace
 {
-struct DeviceWriteErrors
+struct DeviceWriteErrorWatches
 {
-    // A stick that has given up can fail every file of a save.
-    static constexpr std::size_t Most = 256;
     std::mutex lock;
-    std::vector<std::string> paths;
+    std::vector<DeviceWriteErrorWatch *> all;
 };
 
-DeviceWriteErrors &deviceWriteErrors()
+DeviceWriteErrorWatches &deviceWriteErrorWatches()
 {
-    static DeviceWriteErrors errors;
-    return errors;
+    static DeviceWriteErrorWatches watches;
+    return watches;
 }
 }  // namespace
 
-void noteDeviceWriteError(const std::string &path, const std::error_code &error)
+DeviceWriteErrorWatch::DeviceWriteErrorWatch(std::string folder) : m_prefix(std::move(folder))
+{
+    if (!m_prefix.empty() && m_prefix.back() != '/') {
+        m_prefix += '/';
+    }
+    DeviceWriteErrorWatches &watches = deviceWriteErrorWatches();
+    const std::lock_guard<std::mutex> guard(watches.lock);
+    watches.all.push_back(this);
+}
+
+DeviceWriteErrorWatch::~DeviceWriteErrorWatch()
+{
+    DeviceWriteErrorWatches &watches = deviceWriteErrorWatches();
+    const std::lock_guard<std::mutex> guard(watches.lock);
+    std::erase(watches.all, this);
+}
+
+void noteDeviceWriteError(const fs::path &path, const std::error_code &error) noexcept
 {
     if (error != std::errc::io_error) {
         return;
     }
-    DeviceWriteErrors &errors = deviceWriteErrors();
-    const std::lock_guard<std::mutex> guard(errors.lock);
-    if (errors.paths.size() >= DeviceWriteErrors::Most) {
-        errors.paths.erase(errors.paths.begin());
+    try {
+        const std::string file = pathToUtf8(path);
+        DeviceWriteErrorWatches &watches = deviceWriteErrorWatches();
+        const std::lock_guard<std::mutex> guard(watches.lock);
+        for (DeviceWriteErrorWatch *watch : watches.all) {
+            if (!watch->m_prefix.empty() && file.rfind(watch->m_prefix, 0) == 0) {
+                ++watch->m_count;
+            }
+        }
+    } catch (...) {
+        // Not counted; the write itself still says that it failed.
     }
-    errors.paths.push_back(path);
-}
-
-std::size_t takeDeviceWriteErrorsUnder(const std::string &folder)
-{
-    if (folder.empty()) {
-        return 0;
-    }
-    const std::string prefix = folder.back() == '/' ? folder : folder + '/';
-    DeviceWriteErrors &errors = deviceWriteErrors();
-    const std::lock_guard<std::mutex> guard(errors.lock);
-    return std::erase_if(errors.paths, [&](const std::string &path) { return path.rfind(prefix, 0) == 0; });
 }
 
 std::uint64_t openFileWaits()
@@ -850,7 +885,7 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
 {
     WorkCounters::instance().noteDirectorySync();
     if (const std::error_code failed = injectedDirectorySyncFailure(filePath)) {
-        noteDeviceWriteError(filePath, failed);
+        noteDeviceWriteError(pathFromUtf8(filePath), failed);
         if (error) {
             *error = failed;
         }
@@ -870,7 +905,7 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
     bool ok = ::fsync(dirFd) == 0;
     if (!ok) {
         const std::error_code failed(errno, std::generic_category());
-        noteDeviceWriteError(filePath, failed);
+        noteDeviceWriteError(dir / "entry", failed);
         if (error) {
             *error = failed;
         }
@@ -1056,7 +1091,7 @@ bool DeferredDurableWrites::commit(std::string &error)
         std::error_code flushError;
         const FilesystemFlush flushed = flushFilesystemOfChecked(folder, flushError);
         if (flushed == FilesystemFlush::Failed) {
-            noteDeviceWriteError(firstFiles[f], flushError);
+            noteDeviceWriteError(pathFromUtf8(firstFiles[f]), flushError);
             return failWith(firstFiles[f], flushError ? flushError.message() : std::string());
         }
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -1278,6 +1313,15 @@ FilesystemFlushForTests &filesystemFlushForTests()
 void setFilesystemFlushForTests(FilesystemFlushForTests flush)
 {
     filesystemFlushForTests() = std::move(flush);
+}
+
+void setDurableStepFailureForTests(DurableStepFailureForTests failure)
+{
+#if defined(_WIN32)
+    (void)failure;
+#else
+    durableStepFailureForTests() = std::move(failure);
+#endif
 }
 
 void setFileFlushObserverForTests(FileFlushObserverForTests observer)

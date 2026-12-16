@@ -167,6 +167,64 @@ std::optional<bool> deviceReadOnly(const std::string &path)
 #endif
 }
 
+std::optional<MountedDevice> mountedDevice(const std::string &path, const fs::path &mounts,
+                                           const fs::path &blockDevices)
+{
+#ifdef __linux__
+    const std::string wanted = trimTrailingSeparators(path);
+    std::ifstream in(mounts);
+    std::string line;
+    std::string device;
+    std::string options;
+    MountedDevice found;
+    while (std::getline(in, line)) {
+        std::istringstream fields(line);
+        std::string from;
+        std::string where;
+        std::string type;
+        std::string how;
+        // The last of several on one place is the one on top.
+        if (fields >> from >> where >> type >> how && decodeMountPoint(where) == wanted) {
+            device = from;
+            found.filesystem = type;
+            options = how;
+        }
+    }
+    if (device.rfind("/dev/", 0) != 0) {
+        return std::nullopt;
+    }
+    found.mountedReadOnly = options == "ro" || options.rfind("ro,", 0) == 0;
+    std::error_code ec;
+    const fs::path real = fs::canonical(device, ec);
+    found.name = pathToUtf8((ec ? fs::path(device) : real).filename());
+    const fs::path block = fs::canonical(blockDevices / found.name, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    const auto read = [](const fs::path &file) {
+        std::string value;
+        std::ifstream(file) >> value;
+        return value;
+    };
+    found.sectors = read(block / "size");
+    found.diskSequence = read(block / "diskseq");
+    if (found.diskSequence.empty()) {
+        found.diskSequence = read(block.parent_path() / "diskseq");  // a partition's is its disk's
+    }
+    const std::string readOnly = read(block / "ro");
+    if (found.sectors.empty() || found.sectors == "0" || found.diskSequence.empty() || readOnly.empty()) {
+        return std::nullopt;
+    }
+    found.deviceReadOnly = readOnly != "0";
+    return found;
+#else
+    (void)path;
+    (void)mounts;
+    (void)blockDevices;
+    return std::nullopt;
+#endif
+}
+
 bool isMountPointRoot(const std::string &path)
 {
     if (path.empty()) {

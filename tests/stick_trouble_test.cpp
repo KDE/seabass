@@ -54,21 +54,45 @@ int main()
     check(said({true, true, true}, {}) == StickTrouble::WriteProtectSwitch, "an SD card that does: its switch");
 
     check(said(readOnly, {{Now - Day, Event::RepairFailed}}) == StickTrouble::ProbablyWornOut, "the repair failed");
-    check(said(readOnly, {{Now - Day, Event::Repaired}}) == StickTrouble::ProbablyWornOut,
-          "read-only again a day after a repair");
-    check(said(readOnly, {{Now - 90 * Day, Event::Repaired}}) == StickTrouble::CheckFileSystem,
-          "read-only again months after one: pulled once more, as far as anybody can tell");
-    check(said(writable, {{Now - Day, Event::Repaired}}) == StickTrouble::None, "repaired, and it takes writes");
+    check(said(readOnly, {{Now - Day, Event::Repaired}}) == StickTrouble::CheckFileSystem,
+          "read-only once more after a repair: pulled early again is no wear");
+    check(said(readOnly, {{Now - 9 * Day, Event::Repaired}, {Now - Day, Event::Repaired}})
+              == StickTrouble::ProbablyWornOut,
+          "read-only again after two repairs in a month");
+    check(said(readOnly, {{Now - 90 * Day, Event::Repaired}, {Now - Day, Event::Repaired}})
+              == StickTrouble::CheckFileSystem,
+          "two repairs, months apart");
+    check(said(readOnly, {{Now - 2 * Day, Event::RepairFailed}, {Now - Day, Event::Repaired}})
+              == StickTrouble::CheckFileSystem,
+          "a later repair that worked takes back the one that failed");
+    check(said(readOnly, {{Now - Day, Event::Repaired}, {Now - 2 * Day, Event::RepairFailed}})
+              == StickTrouble::CheckFileSystem,
+          "by their times, whatever their order");
+    check(said(writable, {{Now - Day, Event::Repaired}, {Now, Event::Repaired}}) == StickTrouble::None,
+          "repaired, and it takes writes");
     check(said(writable, {{Now - 2 * Day, Event::RepairFailed}}) == StickTrouble::None,
           "a repair that failed, on a stick that takes writes again (formatted since)");
-    check(said(readOnly, {{Now - Day, Event::Repaired}, {Now - 200 * Day, Event::RepairFailed}})
-              == StickTrouble::ProbablyWornOut,
-          "notes out of order");
 
-    check(said(writable, {{Now - Day, Event::WriteError}}) == StickTrouble::ProbablyWornOut,
-          "a write error of the device is said though the stick takes writes now");
-    check(said(writable, {{Now - Day, Event::WriteError}, {Now, Event::Repaired}}) == StickTrouble::ProbablyWornOut,
-          "and a repair does not take it back");
+    const std::vector<domain::StickTroubleNote> twice{{Now - 9 * Day, Event::WriteError}, {Now - 5 * Day, Event::WriteError}};
+    const auto withClean = [&](int saves) {
+        auto notes = twice;
+        for (int i = 0; i < saves; ++i) {
+            notes.push_back({Now - 4 * Day + i, Event::CleanSave});
+        }
+        return notes;
+    };
+    check(said(writable, {{Now - Day, Event::WriteError}}) == StickTrouble::None,
+          "one write error can be a loose plug: nothing is held against the stick");
+    check(said(readOnly, {{Now - Day, Event::WriteError}}) == StickTrouble::CheckFileSystem, "read-only after it neither");
+    check(said(writable, twice) == StickTrouble::ProbablyWornOut, "two are a stick going, though it takes writes now");
+    check(said(writable, withClean(1)) == StickTrouble::ProbablyWornOut, "one clean save does not clear that");
+    check(said(writable, withClean(3)) == StickTrouble::None, "three do");
+    auto between = withClean(2);
+    between.push_back({Now - Day, Event::WriteError});
+    between.push_back({Now, Event::CleanSave});
+    check(said(writable, between) == StickTrouble::ProbablyWornOut, "three with another error between them do not");
+    check(said(writable, {{Now - 200 * Day, Event::WriteError}, {Now - Day, Event::WriteError}}) == StickTrouble::None,
+          "an error of long ago no longer counts");
     check(said(writable, {{Now, Event::ReadError}}) == StickTrouble::None, "one read error can be one bad spot");
     check(said(writable, {{Now, Event::ReadError}, {Now, Event::ReadError}}) == StickTrouble::ProbablyWornOut,
           "two are a stick going");

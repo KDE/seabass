@@ -48,6 +48,55 @@ int main(int argc, char **argv)
         std::cout << "case 1 (a writable directory is not reported read-only) OK\n";
     }
 
+#ifdef __linux__
+    // 1b. The device a stick is, so that one pulled and plugged in again,
+    //     or a card changed in its reader, is not taken for the same.
+    {
+        const fs::path dir = seabass::testing::scratchRoot() / "seabass_mounted_device";
+        fs::remove_all(dir);
+        fs::create_directories(dir / "devices" / "sdzz" / "sdzz1");
+        fs::create_directories(dir / "class");
+        fs::create_directory_symlink(dir / "devices" / "sdzz", dir / "class" / "sdzz");
+        fs::create_directory_symlink(dir / "devices" / "sdzz" / "sdzz1", dir / "class" / "sdzz1");
+        const auto put = [](const fs::path &file, const std::string &text) { std::ofstream(file) << text << "\n"; };
+        const fs::path part = dir / "devices" / "sdzz" / "sdzz1";
+        const fs::path disk = dir / "devices" / "sdzz";
+        const auto mounted = [&](const std::string &options) {
+            put(dir / "mounts", "/dev/sdyy1 /media/x/OTHER vfat rw 0 0\n/dev/sdzz1 /media/x/MY\\040STICK vfat " + options
+                                    + " 0 0");
+        };
+        mounted("rw,nosuid");
+        put(part / "size", "1000");
+        put(part / "ro", "0");
+        put(disk / "diskseq", "41");
+        const auto now = [&]() { return mountedDevice("/media/x/MY STICK/", dir / "mounts", dir / "class"); };
+        const auto before = now();
+        assert(before && before->name == "sdzz1" && before->filesystem == "vfat" && before->diskSequence == "41");
+        assert(!before->mountedReadOnly && !before->deviceReadOnly && now() == before);
+        put(disk / "diskseq", "42");
+        assert(now() && now() != before && "plugged in again, under the same name");
+        put(disk / "diskseq", "41");
+        mounted("ro,nosuid");
+        assert(now() && now()->mountedReadOnly && now() != before);
+        mounted("rw,nosuid");
+        put(part / "ro", "1");
+        assert(now() && now()->deviceReadOnly && now() != before);
+        put(part / "ro", "0");
+        put(part / "size", "0");
+        assert(!now() && "a card taken out of its reader, its mount still listed");
+        put(part / "size", "1000");
+        fs::remove(disk / "diskseq");
+        assert(!now() && "a kernel that does not number its disks");
+        put(disk / "diskseq", "41");
+        assert(now() == before);
+        fs::remove_all(disk);
+        assert(!now() && "gone, its mount still listed");
+        assert(!mountedDevice("/media/x/NOT THERE", dir / "mounts", dir / "class"));
+        fs::remove_all(dir);
+        std::cout << "case 1b (a stick plugged in again is not the same device) OK\n";
+    }
+#endif
+
     // 2. A path that is not there is not a read-only stick: the question
     //    was never answered, and answering it wrongly would put "the stick
     //    is read-only" in front of someone whose stick is simply gone.

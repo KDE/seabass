@@ -10,6 +10,8 @@
 
 #include "domain/stick_trouble.hpp"
 #include "gui/edit/stick_write_costs.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/media/filesystem_health.hpp"
 
 namespace seabass::gui
 {
@@ -26,22 +28,44 @@ domain::StickTrouble stickTroubleNow(const std::string &stickRoot, const std::st
 // away, so it is asked before.
 void noteStickTrouble(const std::optional<StickWriteKey> &stick, domain::StickTroubleNote::Event event);
 
-// After a save: whether writes of it under `stickRoot` met an error of the
-// device (takeDeviceWriteErrorsUnder), and if so the note for it. Only for a
-// stick that is still there some seconds later, the same one, its file
-// system still writable: one that was pulled gives the same errors, and a
-// damaged FAT gives them too and turns read-only. So only where the system
-// tells these apart (Linux). Waits only when there were errors; not for the
-// GUI thread.
-bool noteWriteErrorsOfSave(const std::string &stickRoot, const std::string &stickLabel,
-                           const std::optional<StickWriteKey> &stick);
+// What a save says of its stick (#364). Made as the save begins, asked once
+// when it is over; not for the GUI thread.
+//
+// A save that FAILED with an error of the device is noted, unless the stick
+// is not the very device it was as the save began, or its file system has
+// turned read-only (infrastructure::media::mountedDevice()): a stick that
+// was pulled gives the same errors, plugged in again or not, and a damaged
+// FAT gives them too and turns read-only. So only for FAT and exFAT on
+// Linux, where that can be told. The device is asked again some seconds
+// later, as a pulled stick fails its writes a moment before it is gone.
+// Nothing is written to the stick to find out.
+//
+// A save without an error is noted while a write error stands, so that the
+// stick is let go again (domain::CleanSavesThatClear).
+class SaveStickWatch
+{
+public:
+    SaveStickWatch(std::string stickRoot, std::optional<StickWriteKey> stick);
 
-// What a failed save adds to its error then.
+    // What a save that failed adds to its error, empty for nothing.
+    std::string failed();
+    // A save that landed.
+    void landed();
+
+private:
+    std::string m_stickRoot;
+    std::optional<StickWriteKey> m_stick;
+    std::optional<infrastructure::media::MountedDevice> m_before;
+    infrastructure::DeviceWriteErrorWatch m_errors;
+};
+
+extern const char *const StickGaveAWriteError;
 extern const char *const StickGaveWriteErrors;
 
-// Tests: whether the stick counts as still there and writable, at once. An
-// empty function puts the real question back.
-void setStickStillWritableForTesting(std::function<bool(const std::string &stickRoot)> answer);
+// Tests: the device at a place, asked without waiting. An empty function
+// puts the real question back.
+void setMountedDeviceForTesting(
+    std::function<std::optional<infrastructure::media::MountedDevice>(const std::string &stickRoot)> answer);
 
 // Tests: what stickTroubleNow() answers. An empty function puts the real
 // answer back.

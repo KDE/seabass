@@ -2,21 +2,37 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// Errors the device gives while a save writes (#364): which count, and that
-// they are held against the stick only while it is still there and writable.
+// Errors the device gives while a save writes (#364): each place that can
+// meet one counts it, and it is held against the stick only after a save
+// that failed, with the very same device still there.
 
+#include <QCoreApplication>
+#include <QSignalSpy>
+
+#include <cerrno>
 #include <filesystem>
 #include <iostream>
+#include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
 #include "gui/edit/stick_trouble_notes.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "infrastructure/local/stick_trouble_history.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
+using infrastructure::DeviceWriteErrorWatch;
+using infrastructure::DurableStep;
+using infrastructure::media::MountedDevice;
+using Event = domain::StickTroubleNote::Event;
 namespace fs = std::filesystem;
 
 namespace
@@ -32,54 +48,165 @@ void check(bool ok, const std::string &what)
     }
 }
 
+// Writes a file on the stick, and fails with it or not.
+class WriteOne : public gui::PendingChange
+{
+public:
+    WriteOne(std::string file, bool fails) : m_file(std::move(file)), m_fails(fails) {}
+    QString id() const override { return QStringLiteral("probe:1"); }
+    QString description() const override { return QStringLiteral("probe"); }
+    QString unit() const override { return QStringLiteral("probes"); }
+    QStringList formatsTouched() const override { return {}; }
+    gui::ChangeOutcome apply(gui::SaveContext &) override
+    {
+        infrastructure::writeFileDurablyAtomic(m_file, "x");
+        return m_fails ? gui::ChangeOutcome::failure(QStringLiteral("it failed")) : gui::ChangeOutcome::success();
+    }
+
+private:
+    std::string m_file;
+    bool m_fails;
+};
+
 }  // namespace
 
-int main()
+int main(int argc, char **argv)
 {
-    const fs::path dir = seabass::testing::scratchRoot() / "seabass_stick_write_errors_test";
+    tests::assumeNothingElseRunning();
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const fs::path dir = testing::scratchRoot() / "seabass_stick_write_errors_test";
     fs::remove_all(dir);
-    fs::create_directories(dir / "STICK");
+    fs::create_directories(dir / "STICK" / "Engine Library");
     fs::create_directories(dir / "STICK2");
+    testing::sandboxSeabassHome(dir / "home");
+    testing::sandboxSettings(dir / "config");
+    QCoreApplication app(argc, argv);
     const std::string stick = pathToUtf8(dir / "STICK");
     const std::string other = pathToUtf8(dir / "STICK2");
-    const auto file = [](const std::string &folder) { return folder + "/a.bin"; };
-    const auto failWith = [](std::errc code) {
-        infrastructure::setDirectorySyncFailureForTests(
-            [code](const std::string &) { return std::make_error_code(code); });
-    };
-
-    failWith(std::errc::no_space_on_device);
-    infrastructure::writeFileDurablyAtomic(file(stick), "x");
-    failWith(std::errc::permission_denied);
-    infrastructure::writeFileDurablyAtomic(file(stick), "x");
-    check(infrastructure::takeDeviceWriteErrorsUnder(stick) == 0, "a full stick or a missing permission is no error of the device");
+    const std::string file = stick + "/a.bin";
 
 #if !defined(_WIN32)
-    failWith(std::errc::io_error);
-    infrastructure::writeFileDurablyAtomic(file(other), "x");
-    check(infrastructure::takeDeviceWriteErrorsUnder(stick) == 0, "the error of a stick whose name only begins the same");
-    check(infrastructure::takeDeviceWriteErrorsUnder(other) == 1 && infrastructure::takeDeviceWriteErrorsUnder(other) == 0,
-          "counted under its own, and once");
-
-    const gui::StickWriteKey key{"test-stick-write-errors", {}};
-    const auto notes = [&]() {
-        return infrastructure::local::StickTroubleHistory().forStick(key.stickIdentifier).size();
+    const auto failAt = [](DurableStep wanted, int why) {
+        infrastructure::setDurableStepFailureForTests(
+            [wanted, why](const std::string &, DurableStep step) { return step == wanted ? why : 0; });
     };
-    const std::size_t before = notes();
-    gui::setStickStillWritableForTesting([](const std::string &) { return false; });
-    infrastructure::writeFileDurablyAtomic(file(stick), "x");
-    check(!gui::noteWriteErrorsOfSave(stick, {}, key) && notes() == before, "a stick that was pulled is not worn out");
-    gui::setStickStillWritableForTesting([](const std::string &) { return true; });
-    check(!gui::noteWriteErrorsOfSave(stick, {}, key), "and its errors are not kept for the next save");
-    infrastructure::writeFileDurablyAtomic(file(stick), "x");
-    check(!gui::noteWriteErrorsOfSave(stick, {}, std::nullopt), "nor one that cannot be told from another");
-    infrastructure::writeFileDurablyAtomic(file(stick), "x");
-    check(gui::noteWriteErrorsOfSave(stick, {}, key) && notes() == before + 1, "one that is still there is noted");
-    gui::setStickStillWritableForTesting({});
+    const auto counted = [&](const std::string &folder, auto &&work) {
+        const DeviceWriteErrorWatch watch(folder);
+        work();
+        return watch.count();
+    };
+    const auto writes = [&]() { infrastructure::writeFileDurablyAtomic(file, "x"); };
+    const auto appends = [&]() { infrastructure::appendToFileDurably(file, "x"); };
+    const auto batch = [&]() {
+        infrastructure::DeferredDurableWrites later;
+        std::string error;
+        if (later.write(file, "x")) {
+            check(!later.commit(error), "the batch says that it failed");
+        }
+    };
+
+    for (const DurableStep step : {DurableStep::Write, DurableStep::Flush}) {
+        const std::string at = step == DurableStep::Write ? "a write" : "a flush";
+        failAt(step, EIO);
+        check(counted(stick, writes) == 1, at + " that fails is counted");
+        check(counted(stick + "/", appends) == 1, at + " of a file added to");
+        check(counted(stick, batch) == 1, at + " of a batch");
+        check(counted(other, writes) == 0 && counted(pathToUtf8(dir / "STI"), writes) == 0, at + " elsewhere is not");
+        failAt(step, ENOSPC);
+        check(counted(stick, writes) == 0, at + " on a full stick is not");
+        failAt(step, EACCES);
+        check(counted(stick, writes) == 0, at + " without the permission is not");
+    }
+    infrastructure::setDurableStepFailureForTests({});
+    infrastructure::setFilesystemFlushForTests([](const std::string &, std::error_code &error) {
+        error = std::make_error_code(std::errc::io_error);
+        return infrastructure::FilesystemFlush::Failed;
+    });
+    check(counted(stick, batch) == 1, "a file system that cannot be flushed is counted");
+    infrastructure::setFilesystemFlushForTests({});
+    infrastructure::setDirectorySyncFailureForTests(
+        [](const std::string &) { return std::make_error_code(std::errc::io_error); });
+    check(counted(stick, writes) == 1, "a folder that cannot be flushed is counted");
+    infrastructure::setDirectorySyncFailureForTests({});
+    check(counted(stick, writes) == 0, "a write that works is not");
+
+    // Saves of a session. What the stick is, before and after, is faked.
+    const gui::StickWriteKey key{"test-stick-write-errors", {}};
+    gui::setStickWriteKeyLookupForTesting([&](const std::string &) { return std::optional(key); });
+    const MountedDevice usual{"sdz1", "41", "1000", "vfat", false, false};
+    std::optional<MountedDevice> before = usual;
+    std::optional<MountedDevice> after = usual;
+    bool asked = false;
+    gui::setMountedDeviceForTesting([&](const std::string &) { return std::exchange(asked, true) ? after : before; });
+    gui::EditSessionRegistry registry(
+        std::make_unique<infrastructure::local::FileLibraryEditLockStore>(dir / "locks"));
+    gui::LibraryEditSession *session = registry.openSession(QStringLiteral("lib"), QStringLiteral("S"));
+    session->setLibraryPaths(QString(), QString::fromStdString(stick + "/Engine Library"));
+    const auto save = [&](int why, bool fails) {
+        infrastructure::setDurableStepFailureForTests([why, file](const std::string &path, DurableStep step) {
+            return step == DurableStep::Write && path.rfind(file, 0) == 0 ? why : 0;
+        });
+        asked = false;
+        QSignalSpy finished(session, &gui::LibraryEditSession::saveFinished);
+        check(session->stage(std::make_unique<WriteOne>(file, fails)), "staged");
+        session->save();
+        for (int i = 0; finished.isEmpty() && i < 600; ++i) {
+            finished.wait(50);
+        }
+        check(!finished.isEmpty(), "the save ended");
+        infrastructure::setDurableStepFailureForTests({});
+        session->discard();
+        return session->lastSummary().value(QStringLiteral("error")).toString().toStdString();
+    };
+    const auto notes = [&]() { return infrastructure::local::StickTroubleHistory().forStick(key.stickIdentifier); };
+    const auto says = [](const std::string &error, const char *text) { return error.find(text) != std::string::npos; };
+    const auto saysNothing = [&](const std::string &error) {
+        return !error.empty() && !says(error, gui::StickGaveAWriteError) && !says(error, gui::StickGaveWriteErrors);
+    };
+
+    check(saysNothing(save(ENOSPC, true)) && notes().empty(), "a full stick");
+    check(save(EIO, false).empty() && notes().empty(), "an error in a save that landed all the same");
+    after = std::nullopt;
+    check(saysNothing(save(EIO, true)) && notes().empty(), "a stick that was pulled");
+    after = usual;
+    after->diskSequence = "42";
+    check(saysNothing(save(EIO, true)) && notes().empty(), "pulled, and back before anybody looked");
+    after = usual;
+    after->mountedReadOnly = true;
+    check(saysNothing(save(EIO, true)) && notes().empty(), "a damaged FAT, turned read-only");
+    before->filesystem = "ntfs3";
+    after = before;
+    check(saysNothing(save(EIO, true)) && notes().empty(), "a file system that stays writable when it is damaged");
+    before = std::nullopt;
+    after = std::nullopt;
+    check(saysNothing(save(EIO, true)) && notes().empty(), "a system that cannot tell");
+    before = usual;
+    after = usual;
+
+    check(save(0, false).empty() && notes().empty(), "a clean save leaves no note on a stick without trouble");
+    const std::string first = save(EIO, true);
+    check(says(first, gui::StickGaveAWriteError) && says(first, "it failed") && notes().size() == 1,
+          "the first error: what to try, beside why the save failed: " + first);
+    const auto trouble = [&]() {
+        return domain::stickTroubleFor({}, notes(), notes().back().atUnix);
+    };
+    check(trouble() == domain::StickTrouble::None, "and nothing is held against the stick");
+    // Another day's.
+    infrastructure::local::StickTroubleHistory().append(key.stickIdentifier,
+                                                        {notes().front().atUnix - 2 * 24 * 3600, Event::WriteError});
+    check(says(save(EIO, true), gui::StickGaveWriteErrors) && trouble() == domain::StickTrouble::ProbablyWornOut,
+          "an error again: probably worn out");
+    for (int i = 0; i < domain::CleanSavesThatClear; ++i) {
+        check(trouble() == domain::StickTrouble::ProbablyWornOut, "not let go after " + std::to_string(i));
+        check(save(0, false).empty(), "a clean save");
+    }
+    check(trouble() == domain::StickTrouble::None, "three clean saves, and it is let go");
+
+    gui::setMountedDeviceForTesting({});
+    gui::setStickWriteKeyLookupForTesting({});
 #endif
 
-    infrastructure::setDirectorySyncFailureForTests({});
-    fs::remove_all(dir);
     std::cout << (failures ? "stick_write_errors_test: FAILED\n" : "stick_write_errors_test: OK\n");
+    std::cout.flush();
     return failures ? 1 : 0;
 }

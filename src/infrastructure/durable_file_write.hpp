@@ -4,9 +4,11 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <system_error>
@@ -43,14 +45,32 @@ bool writeFileDurablyAtomic(const std::string &path, const std::string &data, Wh
 
 constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 
-// Durable writes that the device answered with an I/O error (#364), kept
-// by path until somebody asks: not a full stick, a missing permission or a
-// file that is open. On its own it does not say that the device is failing:
-// a stick that was pulled answers so too, and so does a damaged FAT.
-// takeDeviceWriteErrorsUnder() hands out how many there were under `folder`
-// since it was last asked, and forgets them. POSIX only; 0 on Windows.
-void noteDeviceWriteError(const std::string &path, const std::error_code &error);
-std::size_t takeDeviceWriteErrorsUnder(const std::string &folder);
+// Counts, while it lives, the durable writes under `folder`, on any thread,
+// that the device answered with an I/O error (#364): not a full stick, a
+// missing permission or a file that is open. On its own the number does not
+// say that the device is failing: a stick that was pulled answers so too,
+// and so does a damaged FAT. POSIX only; 0 on Windows.
+class DeviceWriteErrorWatch
+{
+public:
+    explicit DeviceWriteErrorWatch(std::string folder);
+    ~DeviceWriteErrorWatch();
+    DeviceWriteErrorWatch(const DeviceWriteErrorWatch &) = delete;
+    DeviceWriteErrorWatch &operator=(const DeviceWriteErrorWatch &) = delete;
+    std::size_t count() const { return m_count.load(); }
+
+private:
+    friend void noteDeviceWriteError(const std::filesystem::path &path, const std::error_code &error) noexcept;
+    std::string m_prefix;
+    std::atomic<std::size_t> m_count{0};
+};
+// Called by the durable writes; throws nothing, as a descriptor is open.
+void noteDeviceWriteError(const std::filesystem::path &path, const std::error_code &error) noexcept;
+
+// Tests: the errno a write or a flush of `path` fails with, 0 for none.
+enum class DurableStep { Write, Flush };
+using DurableStepFailureForTests = std::function<int(const std::string &path, DurableStep step)>;
+void setDurableStepFailureForTests(DurableStepFailureForTests failure);
 
 // The GUI thread says this of itself once: nothing is tried again there.
 void neverWaitOnThisThread();

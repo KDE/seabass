@@ -123,9 +123,9 @@ void StickTroubleHistory::append(const std::string &stickIdentifier, const domai
         }
     }
     std::vector<Line> lines = readAll();
-    const bool repair = note.event == domain::StickTroubleNote::Event::Repaired
-        || note.event == domain::StickTroubleNote::Event::RepairFailed;
-    if (!repair && std::any_of(lines.begin(), lines.end(), [&](const Line &line) {
+    const bool error = note.event == domain::StickTroubleNote::Event::WriteError
+        || note.event == domain::StickTroubleNote::Event::ReadError;
+    if (error && std::any_of(lines.begin(), lines.end(), [&](const Line &line) {
             return line.known && line.stickIdentifier == stick && line.note.event == note.event
                 && note.atUnix >= line.note.atUnix && note.atUnix - line.note.atUnix < SameEventSeconds;
         })) {

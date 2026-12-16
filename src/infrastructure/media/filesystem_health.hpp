@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -31,6 +32,27 @@ std::optional<bool> mountedReadOnly(const std::string &path);
 // (#364). No value where the system does not tell the two apart: only
 // Linux is asked, whose kernel has a flag of its own for it.
 std::optional<bool> deviceReadOnly(const std::string &path);
+
+// The device a path is mounted from, so that two moments can be compared:
+// equal means that nothing was pulled, plugged in again or replaced in
+// between. `diskSequence` is the kernel's: a new number for every disk that
+// appears, and for every card put into a reader, also under the old name
+// and with the same file system. nullopt where any of it cannot be read (an
+// older kernel, no stick there) and off Linux. The folders are for tests.
+struct MountedDevice
+{
+    std::string name;  // "sdb1"
+    std::string diskSequence;
+    std::string sectors;
+    std::string filesystem;  // "vfat", "exfat"
+    bool mountedReadOnly = false;
+    bool deviceReadOnly = false;
+
+    bool operator==(const MountedDevice &) const = default;
+};
+std::optional<MountedDevice> mountedDevice(const std::string &path,
+                                           const std::filesystem::path &mounts = "/proc/self/mounts",
+                                           const std::filesystem::path &blockDevices = "/sys/class/block");
 
 // The device behind a mount point ("/dev/sdb1", "disk4s1", "E:"), or
 // empty when it cannot be told. Only used to talk to the platform's own

@@ -17,13 +17,16 @@ namespace seabass::domain
 struct StickTroubleNote
 {
     enum class Event {
-        // The device gave an error while it was written to or read: not a
-        // full stick, a missing permission or a file another program holds.
+        // A save failed on an error of the device (not a full stick, a
+        // missing permission or a file another program holds), and a read
+        // that did.
         WriteError,
         ReadError,
         // The file system check ran. Declined, or not started, is no note.
         RepairFailed,
         Repaired,
+        // A save without an error, noted while a write error stands.
+        CleanSave,
     };
     std::int64_t atUnix = 0;
     Event event = Event::WriteError;
@@ -57,10 +60,18 @@ enum class StickTrouble {
     ProbablyWornOut,
 };
 
-// A stick read-only again this soon after a repair was not only pulled.
-inline constexpr std::int64_t ReadOnlyAgainSeconds = 30 * 24 * 3600;
-// One read error can be one bad spot; more are a stick going.
-inline constexpr int ReadErrorsOfAWornStick = 2;
+// One error can be a loose plug, a hub or one bad spot: more than one, each
+// in a save (or a read) of its own, are a stick going.
+inline constexpr int ErrorsOfAWornStick = 2;
+// That many saves without an error after one, and it is let go. Not a
+// single one: a stick that is wearing out works in between.
+inline constexpr int CleanSavesThatClear = 3;
+// Older notes say nothing of the stick any more.
+inline constexpr std::int64_t NotesCountSeconds = 180LL * 24 * 3600;
+// Pulling a stick early once more is no wear; read-only after that many
+// repairs this close together is.
+inline constexpr int RepairsOfAWornStick = 2;
+inline constexpr std::int64_t RepairsCountSeconds = 30LL * 24 * 3600;
 
 StickTrouble stickTroubleFor(const StickWriteState &now, const std::vector<StickTroubleNote> &notes,
                              std::int64_t nowUnix);

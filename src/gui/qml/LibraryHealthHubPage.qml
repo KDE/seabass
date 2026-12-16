@@ -296,14 +296,15 @@ Page {
         }
         if (healthController.stickTrouble === "switch") {
             return "This card is write-protected. Slide the lock switch on the card or its adapter, then put it in "
-                + "again.";
+                + "again. If it stays write-protected with the switch open, the card is probably worn out: back it up "
+                + "and use a new one.";
         }
         if (healthController.stickReadOnly) {
             return "This stick cannot be written to. Its filesystem may be damaged, which is what pulling a stick "
                 + "out mid-write leaves behind: the system refuses to write to it until it has been checked. Back "
                 + "it up before the check runs: reading still works, and a copy made now is the last one taken "
-                + "before anything moves. If it cannot be written to after the check either, the stick is probably "
-                + "worn out.";
+                + "before anything moves. If the check cannot repair it, or it keeps coming back, the stick is "
+                + "probably worn out.";
         }
         if (healthController.filesystemMessage.length > 0) {
             return healthController.filesystemMessage;

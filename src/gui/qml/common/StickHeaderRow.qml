@@ -117,16 +117,18 @@ Rectangle {
     readonly property string troubleTooltip: {
         if (root.trouble === "switch") {
             return "This card is write-protected. Slide the lock switch on the card or its adapter, "
-                + "then put it in again.";
+                + "then put it in again. If it stays write-protected with the switch open, the card is probably "
+                + "worn out: back it up and use a new one.";
         }
         if (root.trouble === "filesystem") {
-            return "This stick cannot be written to. Its file system may be damaged, for example because it was "
+            return "This stick cannot be written to. Its filesystem may be damaged, for example because it was "
                 + "pulled out too early. Back it up, then let Library Health check it."
                 + "\n\nClick to open Library Health.";
         }
         if (root.trouble === "worn") {
             return "This stick is probably worn out. Don't take it to a gig: back it up now, while it can still be "
-                + "read, and copy your music to a new stick. If it has a lock switch, look at that first."
+                + "read, and copy your music to a new stick."
+                + (root.row.readOnly === true ? " If it has a lock switch, look at that first." : "")
                 + "\n\nClick to open Library Health.";
         }
         return "";

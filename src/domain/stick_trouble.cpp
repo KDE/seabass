@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <utility>
 
 namespace seabass::domain
@@ -16,11 +17,12 @@ namespace
 
 using Event = StickTroubleNote::Event;
 
-constexpr std::array<std::pair<Event, const char *>, 4> Names{{
+constexpr std::array<std::pair<Event, const char *>, 5> Names{{
     {Event::WriteError, "write-error"},
     {Event::ReadError, "read-error"},
     {Event::RepairFailed, "repair-failed"},
     {Event::Repaired, "repaired"},
+    {Event::CleanSave, "clean-save"},
 }};
 
 }  // namespace
@@ -37,25 +39,44 @@ std::optional<Event> stickTroubleEventFrom(const std::string &name)
     return at == Names.end() ? std::nullopt : std::optional<Event>(at->first);
 }
 
-StickTrouble stickTroubleFor(const StickWriteState &now, const std::vector<StickTroubleNote> &notes,
+StickTrouble stickTroubleFor(const StickWriteState &now, const std::vector<StickTroubleNote> &all,
                              std::int64_t nowUnix)
 {
+    std::vector<StickTroubleNote> notes;
+    std::copy_if(all.begin(), all.end(), std::back_inserter(notes),
+                 [&](const StickTroubleNote &note) { return nowUnix - note.atUnix <= NotesCountSeconds; });
+    // Two windows' notes need not be in order.
+    std::stable_sort(notes.begin(), notes.end(),
+                     [](const StickTroubleNote &a, const StickTroubleNote &b) { return a.atUnix < b.atUnix; });
+    int writeErrors = 0;
     int readErrors = 0;
-    bool writeError = false;
-    // The newest check of the file system, by its time: the notes of two
-    // windows need not be in order.
-    const StickTroubleNote *check = nullptr;
+    int cleanSaves = 0;
+    int repairs = 0;
+    bool repairFailed = false;
     for (const StickTroubleNote &note : notes) {
-        writeError = writeError || note.event == Event::WriteError;
-        readErrors += note.event == Event::ReadError ? 1 : 0;
-        if ((note.event == Event::RepairFailed || note.event == Event::Repaired)
-            && (!check || note.atUnix >= check->atUnix)) {
-            check = &note;
+        switch (note.event) {
+        case Event::WriteError:
+            ++writeErrors;
+            cleanSaves = 0;
+            break;
+        case Event::ReadError:
+            ++readErrors;
+            break;
+        case Event::CleanSave:
+            if (++cleanSaves >= CleanSavesThatClear) {
+                writeErrors = 0;
+            }
+            break;
+        case Event::RepairFailed:
+            repairFailed = true;
+            break;
+        case Event::Repaired:
+            repairFailed = false;
+            repairs += nowUnix - note.atUnix <= RepairsCountSeconds ? 1 : 0;
+            break;
         }
     }
-    // Errors of the device stay said, whatever came after: flash does not
-    // heal, and a repair mends the file system only.
-    if (writeError || readErrors >= ReadErrorsOfAWornStick) {
+    if (writeErrors >= ErrorsOfAWornStick || readErrors >= ErrorsOfAWornStick) {
         return StickTrouble::ProbablyWornOut;
     }
     if (!now.mountedReadOnly) {
@@ -64,11 +85,8 @@ StickTrouble stickTroubleFor(const StickWriteState &now, const std::vector<Stick
     if (now.deviceReadOnly == true) {
         return now.isSdCard ? StickTrouble::WriteProtectSwitch : StickTrouble::ProbablyWornOut;
     }
-    if (check
-        && (check->event == Event::RepairFailed || nowUnix - check->atUnix <= ReadOnlyAgainSeconds)) {
-        return StickTrouble::ProbablyWornOut;
-    }
-    return StickTrouble::CheckFileSystem;
+    return repairFailed || repairs >= RepairsOfAWornStick ? StickTrouble::ProbablyWornOut
+                                                          : StickTrouble::CheckFileSystem;
 }
 
 }  // namespace seabass::domain
