@@ -88,10 +88,11 @@ struct CopiedAhead {
 //   - the stick pulled: the waiting files stay, without rows, until an
 //     import into their folder sweeps them, or a copy ahead to the same
 //     place replaces them.
-// Whatever the ending, the destructor removes every file still under its
-// waiting name (removeCopied()), so nothing the save did not take stays
-// behind on a stick that is still there. So the CopyAhead lives until the
-// save has ended, never shorter.
+// Whatever the ending, the destructor tries to remove every file still
+// under its waiting name (removeCopied()). That fails only when the stick
+// is gone, the case above; on a stick that is still there nothing the save
+// did not take stays behind. So the CopyAhead lives until the save has
+// ended, never shorter.
 //
 // The caller holds the stick's write lock for the whole of it, from
 // start() to the end of the save or removeCopied(): one writer at a time.
