@@ -267,6 +267,15 @@ public:
     {
         m_heldStickLocks = std::move(locks);
     }
+    // Takes the place of save() (and of saveInBackground()) while set: a
+    // caller that holds the stick's write lock for a save of its own that
+    // is on its way (an import that copied its files ahead) answers a
+    // Save pressed meanwhile, which could not take the lock. Unset (null)
+    // by that caller before it starts its own save.
+    void setSaveHandledBy(std::function<void()> handler)
+    {
+        m_saveHandledBy = std::move(handler);
+    }
     Q_INVOKABLE void discard();
     Q_INVOKABLE void cancelWrite();
     // Stages one change that restores every backup the last save made,
@@ -385,6 +394,7 @@ private:
     bool m_writing = false;
     bool m_writingPassively = false;
     HeldStickLocks m_heldStickLocks;
+    std::function<void()> m_saveHandledBy;
     bool m_lockHeld = false;
     bool m_stickPresent = true;
     QString m_stickIdentityStrength;

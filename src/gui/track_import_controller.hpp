@@ -334,6 +334,10 @@ public:
     // of the app's own (analyseForImport): for a test that needs one that
     // takes its time. Null puts the app's back.
     void setAnalyserForTesting(ImportAnalyser analyser) { m_analyserForTesting = std::move(analyser); }
+    // Runs on the flush's thread once the copy ahead has ended, before
+    // the stick is flushed: for a test that holds the flush, or (a
+    // non-empty answer) has it fail with those words. Null: none.
+    void setAheadFlushForTesting(std::function<std::string()> hook) { m_aheadFlushForTesting = std::move(hook); }
 
     // Offers `files` (local files and folders, as urls or paths) for
     // import onto the stick whose PIONEER folder is rekordboxPath and
@@ -531,6 +535,12 @@ private:
     // took, on a thread, then lets go of its lock; `why`, when not empty,
     // is said.
     void dropAhead(const QString &why = {});
+    // While the copy ahead holds the stick's write lock, a Save pressed
+    // is answered by the save it starts (saveAhead()), which saves every
+    // edit waiting, or, when its files are taken off without one, by a
+    // save once the lock is let go: a second save could not take the
+    // lock. `on` false lets save() be the session's own again.
+    void holdSaves(bool on);
     // `work` on the write pool, `then` here with what it returned.
     void runAhead(std::function<QString()> work, std::function<void(const QString &)> then);
 
@@ -652,6 +662,9 @@ private:
     // The files are being flushed, before the save: a Cancel then takes
     // them off rather than saving them.
     bool m_aheadFlushing = false;
+    // Save was pressed while the copy held the lock (holdSaves()).
+    bool m_aheadSaveAsked = false;
+    std::function<std::string()> m_aheadFlushForTesting;
     bool m_aheadCancelled = false;
     // The save that takes them runs.
     bool m_aheadSaving = false;

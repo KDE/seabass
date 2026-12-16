@@ -779,6 +779,12 @@ void LibraryEditSession::save()
     if (m_writing || m_changes.empty()) {
         return;
     }
+    if (m_saveHandledBy) {
+        // A copy of it: the handler may unset itself.
+        const std::function<void()> handler = m_saveHandledBy;
+        handler();
+        return;
+    }
     const auto refuse = [this, undoing](const QString &error) {
         // Same shape as the summary a real save produces: units, and the
         // change's own verb. Without the verb OperationSummaryDialog

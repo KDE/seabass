@@ -6452,9 +6452,52 @@ int main(int argc, char **argv)
         }));
         assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
         assert(onStickNamed("first one.wav") && waitingFiles().empty());
-        controller.setAnalyserForTesting(nullptr);
         std::cout << "case 33f (files offered during a copy ahead queue as "
                      "more tracks) OK\n";
+
+        // A flush held until let go, told when it is reached.
+        auto flushHeld = std::make_shared<std::atomic<bool>>(false);
+        auto inFlush = std::make_shared<std::atomic<bool>>(false);
+        controller.setAheadFlushForTesting([flushHeld, inFlush]() {
+            inFlush->store(true);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return std::string();
+        });
+        const auto holdTheFlush = [&]() {
+            flushHeld->store(true);
+            inFlush->store(false);
+            finished.clear();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return inFlush->load();
+            }));
+            QCoreApplication::processEvents();
+            assert(session->pendingCount() > 0);
+        };
+
+        // 33g. Save pressed while the files copied ahead are flushed: the
+        //      save that takes them answers it; no second writer, no error.
+        writeWav(computer / "Flush" / "flush one.wav", 44100, 61);
+        writeWav(computer / "Flush" / "flush two.wav", 44100, 62);
+        importNow(computer / "Flush", QStringLiteral("Flush"));
+        holdTheFlush();
+        session->save();
+        assert(!session->writing() && "the Save waits for the save of the files copied ahead");
+        flushHeld->store(false);
+        assert(waitUntil([&] {
+            return !finished.isEmpty() && !controller.copyingAhead() && lockFree();
+        }));
+        std::cout << "  33g save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
+        assert(finished.size() == 1);
+        assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+        assert(onStickNamed("flush one.wav") && onStickNamed("flush two.wav") && waitingFiles().empty());
+        std::cout << "case 33g (Save pressed during the flush is the save of the files copied ahead) OK\n";
+
+        controller.setAheadFlushForTesting(nullptr);
+        controller.setAnalyserForTesting(nullptr);
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

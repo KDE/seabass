@@ -147,6 +147,9 @@ TrackImportController::~TrackImportController()
     // process.
     EditSessionRegistry::instance()->setQueuedImports(this, 0);
     m_cancel.cancel();
+    if (m_session) {
+        m_session->setSaveHandledBy({});
+    }
     if (m_ahead) {
         // A copy ahead goes on its own: its files are taken off, and its
         // lock let go, on a thread, once the save that takes them has
@@ -1799,6 +1802,7 @@ bool TrackImportController::importNow()
     m_keep = true;
     m_aheadOnStick = 0;
     m_aheadCancelled = false;
+    holdSaves(true);
     emit aheadChanged();
     return true;
 }
@@ -1824,8 +1828,13 @@ void TrackImportController::finishAhead(bool staged)
     m_aheadCancelled = false;
     emit aheadChanged();
     runAhead(
-        [ahead = m_ahead]() {
+        [ahead = m_ahead, hook = m_aheadFlushForTesting]() {
             ahead->wait();
+            if (hook) {
+                if (const std::string failed = hook(); !failed.empty()) {
+                    return QString::fromStdString(failed);
+                }
+            }
             return QString::fromStdString(ahead->flush());
         },
         [this](const QString &flushError) {
@@ -1877,6 +1886,9 @@ void TrackImportController::saveAhead()
     }
     // The lock goes with the save, which lets go of it when it ends; this
     // copy keeps it too, until its files the save did not take are off.
+    // A Save pressed meanwhile is this one.
+    holdSaves(false);
+    m_aheadSaveAsked = false;
     m_session->setHeldStickLocks(m_aheadLocks);
     m_aheadSaving = true;
     emit aheadChanged();
@@ -1897,6 +1909,10 @@ void TrackImportController::dropAhead(const QString &why)
         setErrorMessage(why);
     }
     m_keep = false;
+    holdSaves(false);
+    // A Save pressed while the lock was held runs once it is let go;
+    // not after a failure, whose words say what to do.
+    const bool saveAsked = std::exchange(m_aheadSaveAsked, false) && why.isEmpty();
     // What waits for Save copies from the computer again: these files go,
     // or, without the stick, are no longer held, and any import into
     // their folder sweeps them.
@@ -1932,12 +1948,32 @@ void TrackImportController::dropAhead(const QString &why)
             locks.reset();
             return QString();
         },
-        [this](const QString &) {
+        [this, saveAsked](const QString &) {
             --m_aheadEnding;
             m_aheadOnStick = 0;
             emit aheadChanged();
+            if (saveAsked && m_aheadEnding == 0 && !m_ahead && m_session && !m_session->writing()) {
+                m_session->save();
+            }
             pumpSoon();
         });
+}
+
+void TrackImportController::holdSaves(bool on)
+{
+    if (!m_session) {
+        return;
+    }
+    if (!on) {
+        m_session->setSaveHandledBy({});
+        return;
+    }
+    m_aheadSaveAsked = false;
+    m_session->setSaveHandledBy([self = QPointer<TrackImportController>(this)]() {
+        if (self) {
+            self->m_aheadSaveAsked = true;
+        }
+    });
 }
 
 void TrackImportController::runAhead(std::function<QString()> work, std::function<void(const QString &)> then)
