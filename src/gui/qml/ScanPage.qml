@@ -127,10 +127,15 @@ Page {
         onBusyChanged: {
             if (!scanController.busy) {
                 root.playlistToReveal = "";
+                root.summaryPageToKeep = null;
             }
         }
         onPlaylistNamesChanged: {
-            root.restoreSelectedPlaylist(true);
+            // A summary page stays on what it shows while that is still
+            // listed; anything else goes back to the playlist picked last.
+            if (!root.keepSummaryPage()) {
+                root.restoreSelectedPlaylist(true);
+            }
             // The playlist menu's Restore original analysis is right the
             // first time it opens.
             root.originalAnalysisController.warmKeptCounts(root.rekordboxPath, root.enginePath);
@@ -199,8 +204,20 @@ Page {
     property string summaryPlaylist: ""
     readonly property bool summaryPageShown: (root.folderShown && !root.folderTracksLoaded)
         || (root.summaryPlaylist.length > 0 && root.summaryPlaylist === root.shownPlaylist && !root.showingRecordings)
+    onSummaryPageShownChanged: {
+        root.playAllNote = "";
+        // The search is the list's: closed with it, not only hidden, so
+        // the list comes back whole.
+        if (root.summaryPageShown) {
+            root.closeSearch();
+        }
+    }
+    onShownFolderChanged: root.playAllNote = ""
+    onSummaryPlaylistChanged: root.playAllNote = ""
     // What the page shows is asked of the scan again when the library was
-    // read again or its cue points landed, and only while the page shows.
+    // read again, its cue points landed or an edit was staged, and only
+    // while the page shows. A run of such changes (a scan ending sends
+    // three) is answered once, a moment after the last (refreshSummary()).
     property int summaryRevision: 0
     readonly property var pageSummary: {
         root.summaryRevision;
@@ -218,11 +235,100 @@ Page {
         return root.folderShown ? scanController.folderTracks(root.shownFolderPlaylists)
             : scanController.playlistTracks(root.summaryPlaylist);
     }
+    function refreshSummary() {
+        if (root.summaryPageShown) {
+            summaryRefreshTimer.restart();
+        }
+    }
+    Timer {
+        id: summaryRefreshTimer
+        objectName: "summaryRefreshTimer"
+        interval: 60
+        onTriggered: root.summaryRevision += 1
+    }
     Connections {
         target: scanController
-        function onPlaylistNamesChanged() { root.summaryRevision += 1; }
-        function onBusyChanged() { root.summaryRevision += 1; }
-        function onCuesPendingChanged() { root.summaryRevision += 1; }
+        function onPlaylistNamesChanged() { root.refreshSummary(); }
+        function onBusyChanged() { root.refreshSummary(); }
+        function onCuesPendingChanged() { root.refreshSummary(); }
+    }
+    // Anything staged or taken back (a track added or moved, a delete, a
+    // rename) may be about what the page shows.
+    readonly property int editRevision: root.playlistEditController.pendingRevision
+    onEditRevisionChanged: root.refreshSummary()
+    // The page open now, as {folder} or {playlist}; null for none.
+    function heldSummaryPage() {
+        if (!root.summaryPageShown) {
+            return null;
+        }
+        return root.folderShown ? {folder: root.shownFolder} : {playlist: root.summaryPlaylist};
+    }
+    // The page that was open when the stick was asked to be read again
+    // (rescan() clears what is shown): opened again when the new list
+    // arrives, if it still lists it. Dropped by a pick meanwhile and by a
+    // read that ends without a list.
+    property var summaryPageToKeep: null
+    // The playlists under a folder, as the sidebar's tree lists them now;
+    // null when the tree has no such folder.
+    function playlistsUnderFolder(path) {
+        const rows = scanController.playlistTreeRows;
+        const at = rows.findIndex(r => r.path === path && r.playlist !== true);
+        if (at < 0) {
+            return null;
+        }
+        const under = [];
+        for (let i = at + 1; i < rows.length && rows[i].depth > rows[at].depth; ++i) {
+            if (rows[i].playlist === true) {
+                under.push(rows[i].path);
+            }
+        }
+        return under;
+    }
+    // The list of playlists changed (the stick read again, a rename staged
+    // or taken back): the summary page stays on its folder or playlist
+    // while that is still listed, under its name now. False when there is
+    // no page to keep or what it showed is gone; the caller then shows the
+    // playlist picked last, as ever.
+    function keepSummaryPage() {
+        const held = root.summaryPageToKeep ?? root.heldSummaryPage();
+        root.summaryPageToKeep = null;
+        if (held === null) {
+            return false;
+        }
+        // A playlist the save just made is shown instead (restoreSelectedPlaylist()).
+        if (root.playlistToReveal.length > 0 && scanController.playlistNames.indexOf(root.playlistToReveal) >= 0) {
+            return false;
+        }
+        if (held.folder !== undefined) {
+            const path = scanController.currentPlaylistName(held.folder);
+            const playlists = root.playlistsUnderFolder(path);
+            if (playlists === null) {
+                return false;
+            }
+            if (root.shownFolder !== path) {
+                root.showFolder(path, playlists);
+                return true;
+            }
+            if (JSON.stringify(playlists) !== JSON.stringify(root.shownFolderPlaylists)) {
+                root.shownFolderPlaylists = playlists;
+            }
+            // A read of the stick put every track back in the list.
+            scanController.showFolderTracks(root.folderRowsListed ? playlists : []);
+            return true;
+        }
+        const name = scanController.currentPlaylistName(held.playlist);
+        const index = scanController.playlistNames.indexOf(name);
+        if (index < 0 || (name === root.ownRecordingsPlaylist && root.ownRecordingsListed)) {
+            return false;
+        }
+        root.showingRecordings = false;
+        root.leaveFolder();
+        root.selectedPlaylistIndex = index + 1;
+        root.shownPlaylist = name;
+        root.summaryPlaylist = name;
+        // A read of the stick dropped the filter.
+        scanController.filterByPlaylist(name);
+        return true;
     }
     // Search, "Sort by" and Zoom are the track list's: they fade out while
     // the summary page shows and back in with the list.
@@ -238,7 +344,11 @@ Page {
     }
     function showPlaylistPage(index, name) {
         root.selectPlaylist(index, name);
-        root.summaryPlaylist = name;
+        // Not when the pick went elsewhere (Own Recordings' playlist is its
+        // row, which has no page).
+        if (root.shownPlaylist === name && !root.showingRecordings) {
+            root.summaryPlaylist = name;
+        }
     }
     // "Play All" on the summary page: the tracks in their own order (a
     // folder's playlists as the sidebar lists them, each in its own
@@ -246,28 +356,53 @@ Page {
     // player's queue, so it is put in that order and its first track that
     // can play is started; the player moves on down the list by itself.
     // The page stays, and the details pane is not opened.
+    // The list is touched only as far as it is not there yet: a search
+    // already closed, an order already the playlist's and a folder's rows
+    // already listed are left alone, and "Show All Tracks" afterwards
+    // finds the rows listed (folderRowsListed). With nothing to play the
+    // page says so and the list, its order and the queue stay as they are.
+    property string playAllNote: ""
+    property bool folderRowsListed: false
     function playAllOnPage() {
         if (scanController.busy) {
             return;
         }
-        root.closeSearch();
-        root.sortField = "playlist";
-        root.sortAscending = true;
-        root.applySort();
-        if (root.folderShown) {
-            scanController.showFolderTracks(root.shownFolderPlaylists);
+        if (root.pageTracks.length === 0) {
+            root.playAllNote = root.nothingToPlayText();
+            return;
         }
-        root.offerQueue();
+        if (root.searchExpanded) {
+            root.closeSearch();
+        }
+        if (root.sortField !== "playlist" || !root.sortAscending) {
+            root.sortField = "playlist";
+            root.sortAscending = true;
+            root.applySort();
+        }
+        if (root.folderShown && !root.folderRowsListed) {
+            scanController.showFolderTracks(root.shownFolderPlaylists);
+            root.folderRowsListed = true;
+        }
         const count = scanController.tracks.rowCount();
         for (let i = 0; i < count; ++i) {
             const row = scanController.tracks.trackAt(i);
             if (!row || row.unreadable === true || row.recording === true) {
                 continue;
             }
+            root.playAllNote = "";
+            root.offerQueue();
             root.playbackController.load(root.format, root.currentPath(), row.sourceId, row.filePath, row.title,
                 row.artist, row.artworkPath, row.cues);
             return;
         }
+        root.playAllNote = root.nothingToPlayText();
+    }
+    function nothingToPlayText() {
+        return root.folderShown
+            ? qsTr("Nothing to play. No playlist under this folder holds a track that is on the stick yet. "
+                   + "Add tracks to one of them and save, then press Play All again.")
+            : qsTr("Nothing to play. This playlist holds no track that is on the stick yet. "
+                   + "Add tracks to it and save, then press Play All again.");
     }
     readonly property string folderReadOnlyText: qsTr("This is a folder. It shows all tracks in its subfolders and playlists, so the list cannot be changed here.")
     // The folder's own name, as its sidebar row has it.
@@ -283,8 +418,10 @@ Page {
         root.shownPlaylist = "";
         root.summaryPlaylist = "";
         root.shownFolder = path;
+        root.summaryPageToKeep = null;
         root.shownFolderPlaylists = playlists;
         root.folderTracksLoaded = false;
+        root.folderRowsListed = false;
         scanController.showFolderTracks([]);
         if (fromRecordings && !scanController.busy) {
             root.offerQueue();
@@ -292,13 +429,18 @@ Page {
     }
     function loadFolderTracks() {
         root.folderTracksLoaded = true;
-        scanController.showFolderTracks(root.shownFolderPlaylists);
+        // Play All has listed them already.
+        if (!root.folderRowsListed) {
+            scanController.showFolderTracks(root.shownFolderPlaylists);
+            root.folderRowsListed = true;
+        }
     }
     // Another list than a folder's is shown.
     function leaveFolder() {
         root.shownFolder = "";
         root.shownFolderPlaylists = [];
         root.folderTracksLoaded = false;
+        root.folderRowsListed = false;
     }
 
     // Own Recordings (Experimental, as the rest of Own Recordings): a
@@ -2672,12 +2814,18 @@ Page {
     // The tracks staged into a playlist show in it, greyed, until Save.
     readonly property var pendingAdditions: ("pendingAdditions" in root.playlistEditController)
         ? root.playlistEditController.pendingAdditions : ({})
-    onPendingAdditionsChanged: scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves)
+    onPendingAdditionsChanged: {
+        scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves);
+        root.refreshSummary();
+    }
     // The tracks staged to move within a playlist show at their new place,
     // greyed, until Save.
     readonly property var pendingMoves: ("pendingMoves" in root.playlistEditController)
         ? root.playlistEditController.pendingMoves : ({})
-    onPendingMovesChanged: scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves)
+    onPendingMovesChanged: {
+        scanController.setPendingEdits(root.pendingAdditions, root.pendingMoves);
+        root.refreshSummary();
+    }
     // The track import's staged batch shows in the list until Save: its
     // new tracks as rows of their own, in "All tracks" and at their place
     // in the playlist, greyed and marked new; the stick's tracks it puts
@@ -2685,7 +2833,10 @@ Page {
     // the save will apply (TrackImportController::stagedImport).
     readonly property var stagedImport: ("stagedImport" in root.trackImportController)
         ? root.trackImportController.stagedImport : ({})
-    onStagedImportChanged: scanController.setStagedImport(root.stagedImport)
+    onStagedImportChanged: {
+        scanController.setStagedImport(root.stagedImport);
+        root.refreshSummary();
+    }
     // The stick read again after a save (or a read that failed): the rows
     // the save wrote are the stick's own now, or gone with the rest.
     function releaseLandedRows() {
@@ -3437,6 +3588,7 @@ Page {
         }
         const fromRecordings = root.showingRecordings;
         root.showingRecordings = false;
+        root.summaryPageToKeep = null;
         root.summaryPlaylist = "";
         root.leaveFolder();
         root.selectedPlaylistIndex = index;
@@ -3457,6 +3609,7 @@ Page {
     // playlist remembered for the next visit stays the one picked last.
     function showOwnRecordings() {
         const index = scanController.playlistNames.indexOf(root.ownRecordingsPlaylist);
+        root.summaryPageToKeep = null;
         root.summaryPlaylist = "";
         root.leaveFolder();
         root.selectedPlaylistIndex = index >= 0 ? index + 1 : 0;
@@ -3770,6 +3923,8 @@ Page {
     function rescan() {
         // A reveal left from an earlier save is not this scan's.
         root.playlistToReveal = "";
+        // The summary page comes back when the new list still has what it shows.
+        root.summaryPageToKeep = root.heldSummaryPage();
         selectedPlaylistIndex = 0;
         root.shownPlaylist = "";
         root.summaryPlaylist = "";
@@ -3978,11 +4133,7 @@ Page {
     // number BPM, while a genuinely fractional one (e.g. a half-time
     // edit) still keeps its precision instead of getting rounded away.
     function formatBpm(bpm) {
-        if (bpm <= 0) {
-            return "--";
-        }
-        var oneDecimal = bpm.toFixed(1);
-        return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
+        return bpm <= 0 ? "--" : Theme.formatBpm(bpm);
     }
 
     // The track search in the header's second row (searchField): asked for
@@ -4148,6 +4299,8 @@ Page {
                     iconName: "edit-find"
                     opacity: root.listToolsOpacity
                     visible: root.listToolsOpacity > 0
+                    // Fading out, it takes no click and no key any more.
+                    enabled: !root.summaryPageShown
                     text: root.searchExpanded ? "Close the search" : "Search tracks"
                     ToolTip.visible: hovered
                     ToolTip.text: text
@@ -4170,6 +4323,7 @@ Page {
                     }
                     visible: (root.searchExpanded || shownWidth > 0) && root.listToolsOpacity > 0
                     opacity: root.listToolsOpacity
+                    enabled: !root.summaryPageShown
                     clip: true
                     Layout.preferredWidth: shownWidth
                     Layout.minimumWidth: 0
@@ -4214,6 +4368,7 @@ Page {
                     objectName: "sortCombo"
                     opacity: root.listToolsOpacity
                     visible: root.listToolsOpacity > 0
+                    enabled: !root.summaryPageShown
                     // Wide enough for "Playlist Order" beside the
                     // indicator: the label is elided to whatever is left
                     // after it, and at 140 the longest entry came out as
@@ -4315,6 +4470,7 @@ Page {
                     objectName: "rowSizeControl"
                     opacity: root.listToolsOpacity
                     visible: root.listToolsOpacity > 0
+                    enabled: !root.summaryPageShown
                     stop: root.rowSizeStop
                     lastStop: root.lastRowSizeStop
                     onStopWanted: wanted => root.setRowSizeStop(wanted)
@@ -4847,6 +5003,8 @@ Page {
                 tracks: root.pageTracks
                 notation: root.appSettingsController.keyNotation
                 showButtons: root.folderShown ? root.folderMayHoldTracks : true
+                playAllEnabled: !scanController.busy
+                note: root.playAllNote
                 showTracksText: root.folderShown ? qsTr("Show All Tracks Under This Folder") : qsTr("Show Tracks")
                 onPlayAllRequested: root.playAllOnPage()
                 onShowTracksRequested: {

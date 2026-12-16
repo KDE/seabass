@@ -37,8 +37,8 @@ ColumnLayout {
     readonly property int binWidth: heat.summary.bpmBinWidth || 1
     readonly property int binMax: heat.bins.reduce((most, bin) => Math.max(most, bin.count), 0)
     readonly property color emptyBinColor: Theme.mix(Theme.surface, Theme.text, 0.14)
-    readonly property bool oneValue: heat.formatBpm(heat.summary.bpmMin || 0)
-        === heat.formatBpm(heat.summary.bpmMax || 0)
+    readonly property bool oneValue: Theme.formatBpm(heat.summary.bpmMin || 0)
+        === Theme.formatBpm(heat.summary.bpmMax || 0)
 
     function binColor(count) {
         if (count <= 0 || heat.binMax <= 0) {
@@ -49,14 +49,6 @@ ColumnLayout {
     function binLabel(edge) {
         return heat.binWidth === 1 ? String(edge) : qsTr("%1 to %2").arg(edge).arg(edge + heat.binWidth - 1);
     }
-    // Mirrors ScanPage.qml's own formatBpm().
-    function formatBpm(bpm) {
-        if (bpm <= 0) {
-            return "";
-        }
-        const oneDecimal = bpm.toFixed(1);
-        return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
-    }
 
     visible: heat.bins.length > 0
     spacing: Theme.tightSpacing / 2
@@ -65,7 +57,7 @@ ColumnLayout {
         spacing: Theme.tightSpacing
         Label {
             objectName: "bpmMinLabel"
-            text: heat.formatBpm(heat.summary.bpmMin || 0)
+            text: Theme.formatBpm(heat.summary.bpmMin || 0)
             font.family: Theme.dataFamily
             font.pointSize: heat.labelPointSize
         }
@@ -142,7 +134,7 @@ ColumnLayout {
         Label {
             objectName: "bpmMaxLabel"
             visible: !heat.oneValue
-            text: heat.formatBpm(heat.summary.bpmMax || 0)
+            text: Theme.formatBpm(heat.summary.bpmMax || 0)
             font.family: Theme.dataFamily
             font.pointSize: heat.labelPointSize
         }

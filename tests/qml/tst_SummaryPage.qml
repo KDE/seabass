@@ -52,6 +52,29 @@ TestCase {
         id: summaryPopupComponent
         PlaylistSummaryPopup {}
     }
+    // What ScanPage asks of the playlist edits, with nothing staged until
+    // a test stages it.
+    Component {
+        id: editsComponent
+        QtObject {
+            property int pendingRevision: 0
+            property string errorMessage: ""
+            property string lastAddPlaylist: ""
+            property var newPlaylists: []
+            property var pendingAdditions: ({})
+            property var pendingMoves: ({})
+            property var pendingRemovals: ({})
+            property var pendingRenames: ({})
+            signal pendingChanged()
+            signal playlistsSaved()
+            signal saveWroteNothing()
+            signal aboutToSave()
+            function isPlaylistStaged(name) { return false; }
+            function isNewPlaylistStaged(name) { return newPlaylists.indexOf(name) >= 0; }
+            function isRemovalStaged(playlist, sourceId) { return false; }
+            function isAdditionStaged(playlist, sourceId) { return false; }
+        }
+    }
     SignalSpy { id: playAllSpy; signalName: "playAllRequested" }
     SignalSpy { id: showTracksSpy; signalName: "showTracksRequested" }
 
@@ -60,6 +83,7 @@ TestCase {
         mouseMove(testCase, testCase.width - 2, testCase.height - 2);
         browseFixture.releaseCues();
         browseFixture.restore();
+        realAppSettings.experimentalFeaturesEnabled = false;
     }
 
     // ---- The page by itself ----
@@ -290,8 +314,10 @@ TestCase {
         compare(row.currentIndex, 6);
         tryCompare(part(page, "middleTitle"), "text", "Title 6");
         compare(part(page, "middleArtist").text, "Artist 6");
-        // Longer than the hover card's row takes to move on (1300 ms).
-        wait(1600);
+        // The timer that turns the hover card's covers is the card's
+        // alone: the page has none, so there is nothing to wait out.
+        compare(findChild(page, "coverRowTimer"), null);
+        wait(300);
         compare(row.currentIndex, 6);
         compare(row.position, 6);
         verify(!row.moving);
@@ -441,6 +467,38 @@ TestCase {
         verify(byPlace[5].z < middle.z && byPlace[4].z < byPlace[5].z, "the nearer one lies on top");
     }
 
+    // Play All waits while the library is being read: it is seen, and
+    // takes no click.
+    function test_playAllWaitsWhileTold() {
+        const page = makeSummaryPage({playAllEnabled: false});
+        const button = part(page, "summaryPlayAll");
+        verify(button.visible);
+        verify(!button.enabled);
+        playAllSpy.target = page;
+        playAllSpy.clear();
+        mouseClick(button);
+        compare(playAllSpy.count, 0);
+        page.playAllEnabled = true;
+        verify(button.enabled);
+        mouseClick(button);
+        compare(playAllSpy.count, 1);
+    }
+
+    // What Play All could not do is said under the header, in the page's width.
+    function test_noteUnderTheHeader() {
+        const page = makeSummaryPage();
+        const note = part(page, "summaryPlayNote");
+        verify(!note.visible);
+        page.note = "Nothing to play. " + "This playlist holds no track that is on the stick yet. ".repeat(6);
+        waitForPolish(part(page, "summaryPageContent"));
+        verify(note.visible);
+        verify(note.lineCount > 1, "it wraps");
+        verify(at(page, note).x + note.width <= page.width);
+        compare(at(page, note).x, at(page, part(page, "summaryPageTitle")).x, "on the page's left line");
+        verify(at(page, note).y > at(page, part(page, "summaryPlayAll")).y);
+        verify(at(page, note).y + note.height <= at(page, part(page, "summaryCoverRow")).y);
+    }
+
     // An empty folder: its name, and that there is nothing; no button, no
     // row, no cards.
     function test_emptyFolderOffersNothing() {
@@ -460,22 +518,62 @@ TestCase {
 
     // ---- In Browse ----
 
-    function makeBrowse(filesRoot) {
-        realAppSettings.experimentalFeaturesEnabled = false;
+    // options: nodes and extra (more of the held library's tree and
+    // playlists), experimental (the setting on), edits (a controller made
+    // from editsComponent), unread (handed back while the library is
+    // still being read).
+    function makeBrowse(filesRoot, options) {
+        const wanted = options || {};
+        realAppSettings.experimentalFeaturesEnabled = wanted.experimental === true;
         const root = stickFixture.scratchDirectory();
         verify(root.length > 0);
-        browseFixture.holdCues(6, false, true, "distinct", extra, filesRoot || "");
-        browseFixture.setPlaylistNodes(treeNodes);
+        browseFixture.holdCues(6, false, true, "distinct", extra + (wanted.extra || ""), filesRoot || "");
+        browseFixture.setPlaylistNodes(treeNodes.concat(wanted.nodes || []));
         browseFixture.releaseCues();
-        const page = createTemporaryObject(scanPageComponent, testCase, {
+        const properties = {
             width: 1200, height: 760, stickLabel: "TESTSTICK",
             rekordboxPath: root + "/PIONEER", enginePath: root + "/Engine Library",
             playbackController: realPlayback, appSettingsController: realAppSettings,
-            keepController: null});
+            keepController: null};
+        if (wanted.edits) {
+            properties.playlistEditController = wanted.edits;
+        }
+        const page = createTemporaryObject(scanPageComponent, testCase, properties);
         verify(page !== null);
+        if (wanted.unread !== true) {
+            waitForRead(page);
+        }
+        return page;
+    }
+
+    function waitForRead(page) {
         const scan = findChild(page, "scanController");
         tryVerify(() => scan.playlistNames.indexOf("Sets/Peak") >= 0 && !scan.busy && !scan.cuesPending, 10000);
-        return page;
+    }
+
+    function makeEdits() {
+        const edits = createTemporaryObject(editsComponent, testCase);
+        verify(edits !== null);
+        return edits;
+    }
+
+    // The page of a playlist, opened the way the card's button opens it.
+    function openPlaylistPage(page, name) {
+        const scan = part(page, "scanController");
+        const index = scan.playlistNames.indexOf(name);
+        verify(index >= 0, name);
+        page.showPlaylistPage(index + 1, name);
+        const summary = part(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        settle(summary);
+        return summary;
+    }
+
+    // The page has answered every change so far: nothing waits.
+    function summaryAtRest(page) {
+        const timer = part(page, "summaryRefreshTimer");
+        tryCompare(timer, "running", false);
+        return page.summaryRevision;
     }
 
     function sidebarRow(page, label) {
@@ -553,9 +651,27 @@ TestCase {
         const zoom = tools[3];
         const seen = [];
         const note = () => seen.push(zoom.opacity);
+        // A search open and narrowing the list.
+        const field = part(page, "searchField");
+        const list = part(page, "trackListView");
+        tryCompare(list, "count", 6);
+        page.openSearch();
+        field.text = "1004";
+        tryCompare(list, "count", 1);
+        verify(page.searchExpanded);
         zoom.opacityChanged.connect(note);
         pick(page, "Sets");
         tryCompare(part(page, "summaryPage"), "visible", true);
+        // Still to be seen on their way out, and already out of reach of
+        // a click or a key.
+        for (const name of ["searchButton", "searchField", "sortCombo", "rowSizeControl"]) {
+            compare(part(page, name).enabled, false, name + " takes nothing while the page shows");
+            verify(!part(page, name).activeFocus, name);
+        }
+        // The search is closed, not only out of sight.
+        compare(page.searchExpanded, false);
+        compare(page.searchOpen, false);
+        compare(field.text, "");
         settle(part(page, "summaryPage"));
         for (const tool of tools) {
             tryCompare(tool, "visible", false);
@@ -575,6 +691,13 @@ TestCase {
             verify(tool.visible, tool.objectName + " back with the list");
         }
         zoom.opacityChanged.disconnect(note);
+        for (const name of ["searchButton", "sortCombo", "rowSizeControl"]) {
+            compare(part(page, name).enabled, true, name);
+        }
+        // The list is whole: the search that narrowed it is gone.
+        tryCompare(list, "count", 6);
+        compare(field.text, "");
+        compare(page.searchExpanded, false);
     }
 
     function test_browseShowAllTracksListsTheFolder() {
@@ -693,13 +816,77 @@ TestCase {
         tryCompare(part(page, "trackListView"), "count", 6);
         const card = hoverCard(page, "Sets");
         const button = reachCardButton(page, "Sets", card);
+        const sidebar = part(page, "playlistList");
+        const asked = createTemporaryObject(spyComponent, testCase, {target: sidebar, signalName: "folderPageRequested"});
         mouseClick(button);
+        // A second click while the card sinks out asks for nothing more.
+        sidebar.openSummaryPage();
+        compare(asked.count, 1);
         const summary = part(page, "summaryPage");
         tryCompare(summary, "visible", true);
         settle(summary);
         compare(part(summary, "summaryPageKicker").text, "FOLDER");
         compare(part(summary, "summaryPageTitle").text, "Sets");
         compare(page.shownFolder, "Sets");
+        tryCompare(card, "opened", false);
+        sidebar.openSummaryPage();
+        compare(asked.count, 1);
+    }
+
+    // Own Recordings is a row of its own, not a playlist with a page: its
+    // row offers none, and asked for its playlist's page Browse shows the
+    // row as ever.
+    function test_browseOwnRecordingsHasNoPage() {
+        const page = makeBrowse("", {
+            experimental: true, extra: "|Own Recordings@0-1",
+            nodes: [{path: "Own Recordings", ownName: "Own Recordings", depth: 0, folder: false}]});
+        const scan = part(page, "scanController");
+        verify(page.ownRecordingsListed);
+        const row = sidebarRow(page, "Own Recordings");
+        verify(row !== null);
+        verify(row.isFixed);
+        compare(row.offersPage, false);
+        page.showPlaylistPage(scan.playlistNames.indexOf("Own Recordings") + 1, "Own Recordings");
+        verify(page.showingRecordings);
+        compare(page.summaryPlaylist, "", "no page waits behind the row");
+        verify(!part(page, "summaryPage").visible);
+        verify(part(page, "trackListView").visible);
+    }
+
+    // A playlist staged to be made has nothing to sum up yet: no card,
+    // and so no way to a page.
+    function test_browseStagedNewPlaylistHasNoPage() {
+        const edits = makeEdits();
+        const page = makeBrowse("", {edits: edits});
+        edits.newPlaylists = ["Fresh"];
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        const sidebar = part(page, "playlistList");
+        let row = null;
+        tryVerify(() => {
+            row = sidebarRow(page, "Fresh");
+            if (row !== null) {
+                return true;
+            }
+            for (let i = 0; i < sidebar.count; ++i) {
+                const item = sidebar.itemAtIndex(i);
+                if (item && item.isNew && item.modelData === "Fresh") {
+                    row = item;
+                    return true;
+                }
+            }
+            return false;
+        });
+        verify(row.isNew);
+        compare(row.offersPage, false);
+        compare(row.hasSummary, false);
+        sidebar.summaryDelay = 50;
+        mouseMove(row, row.width * 0.5, row.height / 2);
+        mouseMove(row, row.width * 0.6, row.height / 2);
+        wait(400);
+        verify(!sidebar.summaryShown, "no card for it");
+        sidebar.openSummaryPage();
+        verify(!part(page, "summaryPage").visible);
     }
 
     // "All tracks" is no playlist: its card has no way to a page.
@@ -721,6 +908,16 @@ TestCase {
             verify(stickFixture.touchNew(files + "/held-" + (1000 + i) + ".mp3"));
         }
         const page = makeBrowse(files);
+        // The list sorted and narrowed before: Play All undoes both.
+        pick(page, "Held Playlist");
+        tryCompare(part(page, "trackListView"), "count", 6);
+        page.sortByColumn("title");
+        page.sortByColumn("title");
+        compare(page.sortField, "title");
+        verify(!page.sortAscending);
+        page.openSearch();
+        part(page, "searchField").text = "100";
+        verify(page.searchExpanded);
         pick(page, "Sets");
         const summary = part(page, "summaryPage");
         tryCompare(summary, "visible", true);
@@ -731,6 +928,11 @@ TestCase {
         tryCompare(realPlayback, "currentSourceId", "5");
         compare(realPlayback.title, "Held Track 1004");
         verify(summary.visible, "the page stays");
+        compare(page.sortField, "playlist", "the playlists' own order");
+        verify(page.sortAscending);
+        verify(!page.searchExpanded, "the search is closed");
+        compare(part(page, "searchField").text, "");
+        verify(!part(summary, "summaryPlayNote").visible);
         // What the end of a track does: on to the next, in the folder's
         // order (ids 5, 4, 3, 1, 2, 6).
         const order = ["4", "3", "1", "2", "6"];
@@ -770,11 +972,266 @@ TestCase {
         settle(summary);
         mouseClick(part(summary, "summaryPlayAll"));
         tryCompare(realPlayback, "currentSourceId", "5");
+        compare(page.sortField, "playlist", "the playlist's own order");
+        verify(page.sortAscending);
+        verify(!page.searchExpanded, "the search is closed");
+        compare(part(page, "searchField").text, "");
         realPlayback.next();
         compare(realPlayback.currentSourceId, "4");
         realPlayback.next();
         compare(realPlayback.currentSourceId, "3");
         verify(!realPlayback.hasNext);
+    }
+
+    // Play All lists the folder's tracks once: "Show All Tracks" after it
+    // finds them listed and does not ask for them again.
+    function test_browsePlayAllListsTheFolderOnce() {
+        const files = stickFixture.scratchDirectory();
+        for (let i = 0; i < 6; ++i) {
+            verify(stickFixture.touchNew(files + "/held-" + (1000 + i) + ".mp3"));
+        }
+        const page = makeBrowse(files);
+        pick(page, "Sets");
+        const summary = part(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        settle(summary);
+        const scan = part(page, "scanController");
+        compare(page.sortField, "playlist");
+        verify(!page.searchExpanded);
+        summaryAtRest(page);
+        const filled = createTemporaryObject(spyComponent, testCase, {target: scan.tracks, signalName: "modelReset"});
+        verify(filled.valid);
+        mouseClick(part(summary, "summaryPlayAll"));
+        tryCompare(realPlayback, "currentSourceId", "5");
+        compare(filled.count, 1, "listed once, with nothing else done to the list");
+        mouseClick(part(summary, "summaryShowTracks"));
+        const list = part(page, "trackListView");
+        tryCompare(list, "visible", true);
+        compare(list.count, 6);
+        compare(filled.count, 1, "not listed again");
+        compare(realPlayback.currentSourceId, "5", "and what plays goes on");
+        verify(realPlayback.hasNext);
+        // The folder left and picked again starts over.
+        pick(page, "Nothing");
+        pick(page, "Sets");
+        tryCompare(summary, "visible", true);
+        settle(summary);
+        mouseClick(part(summary, "summaryShowTracks"));
+        tryCompare(list, "count", 6);
+    }
+
+    // Play All while the library is still being read: the button waits,
+    // and the page is still there when the read is done.
+    function test_browsePlayAllWaitsForTheRead() {
+        const page = makeBrowse("", {unread: true});
+        const scan = part(page, "scanController");
+        verify(scan.busy, "still reading");
+        page.showFolder("Sets", ["Sets/Peak", "Sets/Warm Up", "Sets/Deep/Late"]);
+        const summary = part(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        const button = part(summary, "summaryPlayAll");
+        verify(scan.busy, "still reading");
+        compare(button.enabled, false);
+        waitForRead(page);
+        verify(summary.visible, "the page stays when the list of playlists arrives");
+        compare(page.shownFolder, "Sets");
+        compare(button.enabled, true);
+        settle(summary);
+        compare(part(summary, "summaryPageTitle").text, "Sets");
+        tryCompare(part(summary, "summaryCoverRow"), "count", 6);
+        verify(!part(page, "trackListView").visible);
+    }
+
+    // Nothing to play: the page says so, what there is to do about it, and
+    // leaves the list's order alone.
+    function test_browsePlayAllWithNothingToPlaySaysSo() {
+        const page = makeBrowse("", {nodes: [{path: "Quiet", ownName: "Quiet", depth: 0, folder: false}]});
+        pick(page, "Held Playlist");
+        tryCompare(part(page, "trackListView"), "count", 6);
+        page.sortByColumn("title");
+        const summary = openPlaylistPage(page, "Quiet");
+        const note = part(summary, "summaryPlayNote");
+        verify(!note.visible);
+        const scan = part(page, "scanController");
+        summaryAtRest(page);
+        const filled = createTemporaryObject(spyComponent, testCase, {target: scan.tracks, signalName: "modelReset"});
+        mouseClick(part(summary, "summaryPlayAll"));
+        tryCompare(note, "visible", true);
+        compare(note.text, "Nothing to play. This playlist holds no track that is on the stick yet. "
+                + "Add tracks to it and save, then press Play All again.");
+        verify(note.text.indexOf("--") < 0 && note.text.indexOf("\u2014") < 0 && note.text.indexOf("\u2013") < 0);
+        compare(page.sortField, "title", "the order is left alone");
+        compare(filled.count, 0, "and so is the list");
+        verify(!realPlayback.hasTrack);
+        verify(summary.visible);
+        // Said about this page only.
+        pick(page, "Sets");
+        tryCompare(summary, "visible", true);
+        compare(part(summary, "summaryPageTitle").text, "Sets");
+        verify(!note.visible);
+        compare(page.playAllNote, "");
+    }
+
+    // ---- What the page shows follows what changes under it ----
+
+    // A run of changes is answered once, a moment after the last, and
+    // not at all while the page is not shown.
+    function test_browseARunOfChangesIsAnsweredOnce() {
+        const page = makeBrowse();
+        pick(page, "Sets");
+        const summary = part(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        settle(summary);
+        const scan = part(page, "scanController");
+        const before = summaryAtRest(page);
+        scan.setPlaylistAliases({"Held Playlist": "One"});
+        scan.setPlaylistAliases({"Held Playlist": "Two"});
+        scan.setPlaylistAliases({"Held Playlist": "Three"});
+        verify(scan.playlistNames.indexOf("Three") >= 0);
+        compare(page.summaryRevision, before, "not while they come");
+        tryCompare(page, "summaryRevision", before + 1, 1000);
+        wait(200);
+        compare(page.summaryRevision, before + 1, "once");
+        verify(summary.visible);
+        // With the list shown there is no page to work for.
+        mouseClick(part(summary, "summaryShowTracks"));
+        tryCompare(summary, "visible", false);
+        const shown = summaryAtRest(page);
+        scan.setPlaylistAliases({"Held Playlist": "Four"});
+        wait(200);
+        compare(page.summaryRevision, shown);
+    }
+
+    // A track staged into the playlist shown is on its page.
+    function test_browseAStagedAddReachesThePage() {
+        const edits = makeEdits();
+        const page = makeBrowse("", {edits: edits});
+        const summary = openPlaylistPage(page, "Sets/Peak");
+        const row = part(summary, "summaryCoverRow");
+        tryCompare(row, "count", 3);
+        edits.pendingAdditions = {"Sets/Peak": ["/nonexistent/HELD/Contents/held-1000.mp3"]};
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        tryCompare(row, "count", 4, 1000);
+        verify(summary.visible);
+        // Anything else staged (a delete, a rename) asks again too, once.
+        const before = summaryAtRest(page);
+        edits.pendingRevision++;
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        compare(page.summaryRevision, before);
+        tryCompare(page, "summaryRevision", before + 1, 1000);
+        wait(200);
+        compare(page.summaryRevision, before + 1);
+        // Taken back, it is off the page again.
+        edits.pendingAdditions = ({});
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        tryCompare(row, "count", 3, 1000);
+    }
+
+    // Another playlist renamed: the page stays on its own.
+    function test_browsePlaylistPageStaysWhenAnotherIsRenamed() {
+        const edits = makeEdits();
+        const page = makeBrowse("", {edits: edits});
+        const summary = openPlaylistPage(page, "Sets/Peak");
+        const scan = part(page, "scanController");
+        edits.pendingRenames = {"Held Playlist": "Main"};
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        verify(scan.playlistNames.indexOf("Main") >= 0, "renamed in the list");
+        verify(summary.visible, "the page stays");
+        compare(page.summaryPlaylist, "Sets/Peak");
+        compare(page.shownPlaylist, "Sets/Peak");
+        compare(page.selectedPlaylistIndex, scan.playlistNames.indexOf("Sets/Peak") + 1);
+        compare(part(summary, "summaryPageTitle").text, "Peak");
+        tryCompare(part(summary, "summaryCoverRow"), "count", 3);
+        // Its tracks are the list behind it, as before.
+        mouseClick(part(summary, "summaryShowTracks"));
+        tryCompare(part(page, "trackListView"), "count", 3);
+    }
+
+    // The playlist shown renamed: its page, under the new name, and back
+    // under the old one when the rename is taken back.
+    function test_browsePlaylistPageFollowsItsRename() {
+        const edits = makeEdits();
+        const page = makeBrowse("", {edits: edits});
+        const summary = openPlaylistPage(page, "Sets/Peak");
+        edits.pendingRenames = {"Sets/Peak": "Sets/Summit"};
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        verify(summary.visible, "the page stays");
+        compare(page.summaryPlaylist, "Sets/Summit");
+        compare(page.shownPlaylist, "Sets/Summit");
+        tryCompare(part(summary, "summaryPageTitle"), "text", "Summit");
+        tryCompare(part(summary, "summaryCoverRow"), "count", 3);
+        compare(part(summary, "summaryPageLine").text, "3 tracks, 10:09");
+        edits.pendingRenames = ({});
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        verify(summary.visible);
+        compare(page.summaryPlaylist, "Sets/Peak");
+        tryCompare(part(summary, "summaryPageTitle"), "text", "Peak");
+    }
+
+    // A folder's page stays when a playlist is renamed, one of its own too.
+    function test_browseFolderPageStaysAcrossARename() {
+        const edits = makeEdits();
+        const page = makeBrowse("", {edits: edits});
+        pick(page, "Sets");
+        const summary = part(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        settle(summary);
+        edits.pendingRenames = {"Held Playlist": "Main"};
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        verify(summary.visible, "the page stays");
+        compare(page.shownFolder, "Sets");
+        edits.pendingRenames = {"Held Playlist": "Main", "Sets/Peak": "Sets/Summit"};
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        verify(summary.visible, "the page stays");
+        compare(page.shownFolder, "Sets");
+        compare(JSON.stringify(page.shownFolderPlaylists), JSON.stringify(["Sets/Summit", "Sets/Warm Up", "Sets/Deep/Late"]));
+        tryCompare(part(summary, "summaryCoverRow"), "count", 6);
+        compare(part(summary, "summaryPageLine").text, "6 tracks in 3 playlists, 20:15");
+        // All of them, the renamed one's too.
+        mouseClick(part(summary, "summaryShowTracks"));
+        tryCompare(part(page, "trackListView"), "count", 6);
+    }
+
+    // The stick read again: the page is there again when what it shows
+    // is, and gone when that is.
+    function test_browsePageAcrossARereadOfTheStick() {
+        const page = makeBrowse();
+        const scan = part(page, "scanController");
+        const summary = openPlaylistPage(page, "Sets/Peak");
+        page.rescan();
+        verify(scan.busy);
+        waitForRead(page);
+        tryCompare(summary, "visible", true);
+        compare(page.summaryPlaylist, "Sets/Peak");
+        compare(page.selectedPlaylistIndex, scan.playlistNames.indexOf("Sets/Peak") + 1);
+        tryCompare(part(summary, "summaryCoverRow"), "count", 3);
+        pick(page, "Sets");
+        tryCompare(summary, "visible", true);
+        compare(page.shownFolder, "Sets");
+        page.rescan();
+        verify(scan.busy);
+        waitForRead(page);
+        tryCompare(summary, "visible", true);
+        compare(page.shownFolder, "Sets");
+        tryCompare(part(summary, "summaryCoverRow"), "count", 6);
+        // Read again without the folder: no page, the list.
+        browseFixture.holdCues(6, false, true, "distinct", "Other@0-2", "");
+        browseFixture.setPlaylistNodes([]);
+        browseFixture.releaseCues();
+        page.rescan();
+        tryVerify(() => scan.playlistNames.indexOf("Other") >= 0 && !scan.busy && !scan.cuesPending, 10000);
+        verify(scan.playlistNames.indexOf("Sets/Peak") < 0);
+        verify(!summary.visible, "what it showed is gone");
+        compare(page.shownFolder, "");
+        verify(part(page, "trackListView").visible);
     }
 
     // ---- The hover card ----

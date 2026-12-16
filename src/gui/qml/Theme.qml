@@ -251,6 +251,16 @@ QtObject {
         return Math.floor(seconds / 60) + ":" + (rest < 10 ? "0" : "") + rest;
     }
 
+    // A tempo as a number: one decimal place, but only when there is one
+    // ("128", "127.5"); "" for none (<= 0).
+    function formatBpm(bpm) {
+        if (bpm === undefined || bpm === null || bpm <= 0) {
+            return "";
+        }
+        const oneDecimal = bpm.toFixed(1);
+        return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
+    }
+
     // "~4 min", "~25 s", "~1 h 12 min"; "" for unknown (< 0).
     function humanDuration(seconds) {
         if (seconds === undefined || seconds === null || seconds < 0) return "";

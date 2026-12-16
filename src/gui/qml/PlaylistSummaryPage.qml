@@ -32,6 +32,10 @@ Item {
     property string notation: "camelot"
     // An empty folder offers no button.
     property bool showButtons: true
+    // Play All waits while the library is being read.
+    property bool playAllEnabled: true
+    // What Play All could not do, said under the header; "" for nothing.
+    property string note: ""
     property string showTracksText: ""
     // The page's left line, and its right one.
     property real inset: Theme.pageMargin
@@ -205,6 +209,7 @@ Item {
                     Layout.alignment: Qt.AlignVCenter
                     visible: page.showButtons
                     highlighted: true
+                    enabled: page.playAllEnabled
                     text: qsTr("Play All")
                     icon.source: Theme.iconUrl("media-playback-start")
                     onClicked: page.playAllRequested()
@@ -216,6 +221,16 @@ Item {
                     text: page.showTracksText
                     onClicked: page.showTracksRequested()
                 }
+            }
+
+            Label {
+                objectName: "summaryPlayNote"
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.rowSpacing
+                visible: page.note.length > 0
+                text: page.note
+                color: Theme.text
+                wrapMode: Text.WordWrap
             }
 
             Label {

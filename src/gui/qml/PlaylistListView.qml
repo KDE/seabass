@@ -334,7 +334,9 @@ ListView {
     // beside, and the card is done.
     function openSummaryPage() {
         const row = root.summaryRow;
-        if (row === null || !row.offersPage) {
+        // Once per card: a second click while the card sinks out finds it
+        // done (summaryRow stays set until the next card).
+        if (!root.summaryShown || row === null || !row.offersPage) {
             return;
         }
         root.dismissSummary(row);
