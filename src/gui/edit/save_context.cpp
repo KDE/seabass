@@ -466,12 +466,13 @@ std::uint64_t SaveContext::BackupPlan::unitsOf(const std::vector<std::string> &f
 {
     // The store's own rule (#345): a file counts one unit per
     // CopyChunkBytes it holds, rounded up, and at least one; a file that
-    // is not there counts one.
+    // is not there counts one. Asked as the store asks it, so a long path
+    // on Windows is sized, not counted as absent.
     constexpr std::uint64_t chunk = infrastructure::backup::FilesystemBackupStore::CopyChunkBytes;
     std::uint64_t total = 0;
     for (const std::string &file : files) {
         std::error_code ec;
-        const std::uintmax_t size = fs::file_size(pathFromUtf8(file), ec);
+        const std::uintmax_t size = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(file)), ec);
         if (ec) {
             total += 1;
         } else {
