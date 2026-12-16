@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "gui/edit/playlist_export_prepare.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "nothing_else_running.hpp"
 
 using namespace seabass::gui;
@@ -59,6 +60,27 @@ void places()
     require(placeUnder("e:/Contents/a.mp3", "E:/contents").empty(), "past the drive letter, the case counts");
     require(placeUnder("e:/Stick/Contents/a.mp3", "E:/Stick") == "Contents/a.mp3", "a folder on a drive as root");
     require(placeUnder("/e/Contents/a.mp3", "E:/").empty(), "a path without a drive is not on one");
+
+    // A catalog spells a track's file with the platform's own separators
+    // (backslashes on Windows, trackFilePathOnStick's make_preferred), while
+    // the export's roots are generic (pathToGenericUtf8). placeUnder folds
+    // the file's spelling through std::filesystem the same way, so a
+    // backslash-spelled path under a generic root keeps its place on
+    // Windows. On POSIX a backslash is a file name character, nothing folds,
+    // and the raw compare is the right one there.
+    {
+        const std::string root = "E:/Stick";
+        const std::string catalogFile = "E:\\Stick\\Contents\\a b.mp3";
+        const std::string genericFile = seabass::pathToGenericUtf8(seabass::pathFromUtf8(catalogFile));
+        const std::string place = placeUnder(catalogFile, root);
+        require(place == placeUnder(genericFile, root),
+                "a catalog path in the platform's own spelling has the same place under a generic root as its generic spelling");
+        if (genericFile != catalogFile) {
+            require(place == "Contents/a b.mp3", "the backslash-spelled catalog path under the generic root has its place");
+        } else {
+            require(place.empty(), "where a backslash is a name character, that spelling is not under the root");
+        }
+    }
 
     require(underRoot("E:/", "Contents/a.mp3") == "E:/Contents/a.mp3", "under a drive's root, one slash");
     require(underRoot("/media/x", "Contents/a.mp3") == "/media/x/Contents/a.mp3", "under a root without a slash");

@@ -62,22 +62,29 @@ std::string placeUnder(const std::string &file, const std::string &root)
     if (root.empty()) {
         return {};
     }
+    // A catalog spells its file paths with the platform's own separators
+    // (backslashes on Windows, trackFilePathOnStick's make_preferred),
+    // while the root here is generic. Fold the file's spelling the way
+    // std::filesystem does on this platform, so both sides compare in one
+    // spelling. On POSIX no separator is converted: a backslash is a file
+    // name character and stays what it is (repeated slashes do collapse).
+    const std::string f = pathToGenericUtf8(pathFromUtf8(file));
     const std::string base = root.back() == '/' ? root : root + "/";
-    if (file.size() <= base.size()) {
+    if (f.size() <= base.size()) {
         return {};
     }
     // "E:/" and "e:/" are one drive; the rest compares as it is.
     std::size_t from = 0;
     if (base.size() >= 2 && base[1] == ':' && isDriveLetter(base[0])) {
-        if (file[1] != ':' || lowerAscii(file[0]) != lowerAscii(base[0])) {
+        if (f[1] != ':' || lowerAscii(f[0]) != lowerAscii(base[0])) {
             return {};
         }
         from = 2;
     }
-    if (file.compare(from, base.size() - from, base, from) != 0) {
+    if (f.compare(from, base.size() - from, base, from) != 0) {
         return {};
     }
-    return file.substr(base.size());
+    return f.substr(base.size());
 }
 
 std::string underRoot(const std::string &root, const std::string &place)

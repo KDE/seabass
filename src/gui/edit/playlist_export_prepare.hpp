@@ -195,9 +195,11 @@ namespace playlist_export_rules
 {
 
 // `file` relative to `root`, with forward slashes; empty when it is not
-// under it. A root may end in a slash (a drive's, "E:/"), as
-// domain::stickPlaceKey takes it. A drive letter compares in either
-// case, as Windows has it; nothing else does.
+// under it. `file` may be spelled with the platform's own separators
+// (a catalog's path is native): it is folded to generic first, the way
+// std::filesystem does on this platform. A root may end in a slash (a
+// drive's, "E:/"), as domain::stickPlaceKey takes it. A drive letter
+// compares in either case, as Windows has it; nothing else does.
 std::string placeUnder(const std::string &file, const std::string &root);
 
 // `place` (relative, forward slashes) under `root`, a root ending in a
