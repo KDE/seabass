@@ -1052,6 +1052,9 @@ int main(int argc, char **argv)
         ImportAnalysis::Provenance provenance;
         provenance.fileSize = fs::file_size(wav);
         provenance.fileMtimeUnix = *fileMtimeUnixOf(pathToUtf8(wav));
+        // What the ledger takes for a tempo range.
+        provenance.tempoMin = infrastructure::local::formatTempoBpm(70.0);
+        provenance.tempoMax = infrastructure::local::formatTempoBpm(180.0);
         analysis->provenance = provenance;
         const std::string place = "/Contents/Ahead Time/analysed.wav";
         const fs::path destination = stick.root / "Contents" / "Ahead Time" / "analysed.wav";
@@ -1091,6 +1094,24 @@ int main(int argc, char **argv)
         }
         assert(saved.error.isEmpty() && fs::exists(destination) && !fs::exists(waiting));
         assert(analysisFiles() == analysedBefore + 3 && "the analysis is kept: its three ANLZ files are written");
+        // The ledger takes the file at its place on the stick, with the
+        // time the stick gave it there.
+        std::string ledgerError;
+        const auto ledger = infrastructure::local::readAnalysisLedger(stick.root, &ledgerError);
+        const std::optional<std::int64_t> onStick = fileMtimeUnixOf(pathToUtf8(destination));
+        bool recorded = false;
+        for (const auto &[key, entry] : ledger) {
+            recorded = recorded
+                || (entry.fileSize == fs::file_size(destination) && onStick && entry.fileMtimeUnix == *onStick);
+        }
+        if (!recorded) {
+            std::cerr << "ledger (" << ledgerError << "), " << ledger.size() << " entries; on the stick "
+                      << fs::file_size(destination) << " bytes at " << onStick.value_or(-1) << "\n";
+            for (const auto &[key, entry] : ledger) {
+                std::cerr << "  " << key << " " << entry.fileSize << " " << entry.fileMtimeUnix << "\n";
+            }
+        }
+        assert(ledgerError.empty() && recorded && "the ledger records the renamed file with its time on the stick");
         std::cout << "case 14 (a copy ahead without its source's time keeps its analysis) OK\n";
     }
 
