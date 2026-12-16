@@ -53,6 +53,11 @@ target_compile_features(musicanalyze PUBLIC cxx_std_20)
 # digit would come out differently there under the same revision.
 # MSVC's /fp:precise (its default) keeps them apart too; said here so
 # that no build setting elsewhere turns on /fp:fast for the library.
+# This keeps the library's own arithmetic the same everywhere, not the
+# maths library's: sin, exp and log may differ in the last bit between
+# systems, so a key's margin can differ in the eleventh digit (seen
+# between x86 Linux and ARM macOS) while the keys and grids come out
+# the same.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(musicanalyze PRIVATE -ffp-contract=off)
 elseif(MSVC)
