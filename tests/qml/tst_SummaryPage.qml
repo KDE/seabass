@@ -419,7 +419,16 @@ TestCase {
         const page = makeSummaryPage({tracks: tracks(4)});
         const row = part(page, "summaryCoverRow");
         const scroller = part(page, "summaryScroller");
-        verify(scroller.contentHeight > scroller.height, "the page scrolls");
+        // How tall four tracks make the page depends on the fonts, so a
+        // fixed height scrolls on one machine and not on another. End the
+        // page at the bottom of the row: the whole row shows and the
+        // page's bottom margin is always left to scroll.
+        page.height = Math.floor(
+            row.mapToItem(scroller.contentItem, 0, row.height).y);
+        settle(page);
+        tryVerify(() => scroller.contentHeight > scroller.height, 1000,
+                  "the page scrolls");
+        verify(scroller.interactive, "the page takes the wheel");
         const x = row.width / 2;
         const y = row.height / 2;
         for (let i = 0; i < 6; ++i) {
