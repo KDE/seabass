@@ -4245,7 +4245,11 @@ int main(int argc, char **argv)
                     // the file on the stick).
                     bool placed = false;
                     for (const auto &other : session->pendingChanges()) {
-                        const std::string id = other->id().toStdString();
+                        // The id carries the file on the stick in native
+                        // separators, backslashes on Windows: fold them before
+                        // comparing the tail.
+                        std::string id = other->id().toStdString();
+                        std::replace(id.begin(), id.end(), '\\', '/');
                         const std::string tail = "/" + file;
                         placed = placed
                                  || (id.find("add-to-playlist:Halted\x1f") != std::string::npos && id.size() > tail.size()
