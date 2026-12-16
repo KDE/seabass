@@ -343,9 +343,12 @@ int main()
         constexpr std::uint64_t chunkBytes = seabass::infrastructure::backup::FilesystemBackupStore::CopyChunkBytes;
         {
             std::ofstream out(big, std::ios::binary | std::ios::trunc);
-            const std::string chunk(static_cast<std::size_t>(chunkBytes), 'x');
-            out.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-            out.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+            // Each chunk its own bytes, so a chunk stored twice or in the
+            // wrong place does not pass for the file.
+            const std::string first(static_cast<std::size_t>(chunkBytes), 'x');
+            const std::string second(static_cast<std::size_t>(chunkBytes), 'z');
+            out.write(first.data(), static_cast<std::streamsize>(first.size()));
+            out.write(second.data(), static_cast<std::streamsize>(second.size()));
             out.put('y');  // one byte into a third chunk
             assert(out.good());
         }
@@ -392,8 +395,9 @@ int main()
         assert(reader.entries()[*index].size == 2 * chunkBytes + 1);
         const std::string stored = reader.readEntryToString(*index);
         assert(stored.size() == 2 * chunkBytes + 1);
-        assert(stored.compare(0, static_cast<std::size_t>(chunkBytes), std::string(static_cast<std::size_t>(chunkBytes), 'x')) == 0
-               && stored.back() == 'y');
+        const auto chunk = static_cast<std::size_t>(chunkBytes);
+        assert(stored.compare(0, chunk, std::string(chunk, 'x')) == 0
+               && stored.compare(chunk, chunk, std::string(chunk, 'z')) == 0 && stored.back() == 'y');
         std::cout << "case 1c (the undo copy bar moves in chunks of a large file, #345) OK\n";
     }
 
