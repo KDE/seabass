@@ -33,6 +33,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QThreadPool>
+#include <QTimer>
 
 #include <atomic>
 #include <filesystem>
@@ -406,10 +407,10 @@ public:
                 QThread::msleep(5);
             }
         };
-        // m_held counts the encodings the cancel stopped: before the hold
-        // or in it.
+        // m_held counts only the encodings the cancel stopped while they
+        // were in the hold: a cancel before it does not count.
         seabass::application::RecordingEncodeResult result = m_real.encode(wav, flac, held);
-        if (result.cancelled) {
+        if (result.cancelled && done) {
             ++*m_held;
         }
         return result;
@@ -440,6 +441,15 @@ void holdEncoderUntilCancelled(std::atomic<int> *held, std::atomic<bool> *holdin
     });
 }
 
+// Resets the parts the test installed, also when a check ends the test early.
+struct PartsForTestingReset
+{
+    PartsForTestingReset() = default;
+    ~PartsForTestingReset() { KeepRecordingController::setPartsForTesting({}); }
+    PartsForTestingReset(const PartsForTestingReset &) = delete;
+    PartsForTestingReset &operator=(const PartsForTestingReset &) = delete;
+};
+
 void cancelInTheMiddle(const QString &scratch)
 {
     const QString folder = scratch + QStringLiteral("/cancelled");
@@ -447,24 +457,30 @@ void cancelInTheMiddle(const QString &scratch)
     const std::string waiting = writeWav(scratch, QStringLiteral("waiting.wav"), 1);
     const std::string waiting2 = writeWav(scratch, QStringLiteral("waiting too.wav"), 1);
     std::atomic<int> held{0};
-    holdEncoderUntilCancelled(&held);
+    std::atomic<bool> holding{false};
+    const PartsForTestingReset reset;
+    holdEncoderUntilCancelled(&held, &holding);
     KeepRecordingController controller;
     const QString stick = makeStick(scratch);
     controller.setStickRoot(stick);
     bool asked = false;
-    QObject::connect(&controller, &KeepRecordingController::progressChanged, &controller, [&]() {
-        if (!asked && controller.progress() >= 0.2) {
+    // Asked once the encoder holds, which it does past a fifth of the job.
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &controller, [&]() {
+        if (!asked && holding.load() && controller.progress() >= 0.2) {
             asked = true;
+            poll.stop();
             controller.cancelFor(stick);
         }
     });
+    poll.start(5);
     QSignalSpy finished(&controller, &KeepRecordingController::finished);
     check(controller.keep(form(wav, folder, QString(), QStringLiteral("Long"))), "a long job taken");
     check(controller.keep(form(waiting, folder, QString(), QStringLiteral("Waiting"))), "and one behind it");
     check(controller.keep(form(waiting2, folder, QString(), QStringLiteral("Waiting Too"))), "and another");
     check(waitUntil([&]() { return finished.count() >= 1 && !controller.busy(); }), "the cancelled job ends");
     check(asked, "cancelled in the middle, at a fifth");
-    check(held.load() == 1, "the encoder was still encoding when the cancel came");
+    check(holding.load() && held.load() == 1, "the encoder was held in its encoding when the cancel came, and the cancel ended it");
     check(finished.count() == 1, "only the job in hand ends: the one that waited was dropped");
     const QVariantMap outcome = finished.isEmpty() ? QVariantMap() : finished.first().first().toMap();
     check(outcome.value("state").toString() == QStringLiteral("cancelled"), "it says cancelled");
@@ -567,11 +583,13 @@ void destroyedMidEncoding(const QString &scratch)
     const QString folder = scratch + QStringLiteral("/destroyed");
     const std::string wav = writeWav(scratch, QStringLiteral("destroyed.wav"), 240);
     std::atomic<int> held{0};
-    holdEncoderUntilCancelled(&held);
+    std::atomic<bool> holding{false};
+    const PartsForTestingReset reset;
+    holdEncoderUntilCancelled(&held, &holding);
     auto controller = std::make_unique<KeepRecordingController>();
     controller->setStickRoot(makeStick(scratch));
     check(controller->keep(form(wav, folder, QString(), QStringLiteral("Gone"))), "a job taken, to be left");
-    check(waitUntil([&]() { return controller->progress() >= 0.1; }), "it is under way");
+    check(waitUntil([&]() { return controller->progress() >= 0.1 && holding.load(); }), "it is under way, and the encoder holds");
     StopWaits waits;
     QElapsedTimer timer;
     timer.start();
@@ -582,9 +600,8 @@ void destroyedMidEncoding(const QString &scratch)
     check(waits.seen == (std::vector<std::pair<std::string, bool>>{{"job", true}}),
           "the destructor's wait for the job ended on the worker's own signal, the cancel answered in time");
     QThreadPool::globalInstance()->waitForDone();
-    check(held.load() == 1, "the encoder was still encoding when the destructor cancelled");
+    check(holding.load() && held.load() == 1, "the encoder was held in its encoding when the destructor cancelled it");
     check(entries(folder).empty(), "no file left in the folder");
-    KeepRecordingController::setPartsForTesting({});
 }
 
 // A tag writer held until the test lets it go: the step the destructor
@@ -1097,6 +1114,7 @@ void keptCopiesAndIdentity(const QString &scratch)
 // and a delete on one stick holds off keeps of that stick only.
 void twoSticks(const QString &scratch)
 {
+    const PartsForTestingReset reset;
     const QString stickA = makeStick(scratch);
     const QString stickB = scratch + QStringLiteral("/STICK B");
     QDir().mkpath(stickB + QStringLiteral("/Sessions"));
