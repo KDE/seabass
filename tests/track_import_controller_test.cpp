@@ -6631,6 +6631,92 @@ int main(int argc, char **argv)
             std::cout << "case 33j (possible duplicates: the copies ahead wait for the answer) OK\n";
         }
 
+        // 33k. The stick pulled while the tracks are copied ahead: said,
+        //      nothing saved, the lock let go, and the batch waits for
+        //      Save.
+        {
+            writeWav(computer / "Pulled" / "pulled one.wav", 44100, 90);
+            writeWav(computer / "Pulled" / "pulled two.wav", 44100, 91);
+            importNow(computer / "Pulled", QStringLiteral("Pulled"));
+            const QString strength = session->stickIdentityStrength();
+            session->setStickPresent(false, strength);
+            finished.clear();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree();
+            }));
+            std::cerr << "  33k said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().contains(QLatin1String("was removed while the tracks were copied ahead")));
+            assert(controller.errorMessage().contains(QLatin1String("press Save")));
+            assert(finished.isEmpty() && session->pendingCount() > 0);
+            session->setStickPresent(true, strength);
+            assert(waitUntil([&] {
+                return waitingFiles().empty();
+            }));
+            session->discard();
+            std::cout << "case 33k (the stick pulled during the copy ahead: said, nothing saved) OK\n";
+        }
+
+        // 33l. The flush fails: its words are shown, nothing is saved, the
+        //      files are taken off, and the batch waits for Save.
+        {
+            const std::string failed = "The stick did not take the tracks copied ahead. Press Save to copy them again.";
+            controller.setAheadFlushForTesting([failed]() {
+                return failed;
+            });
+            writeWav(computer / "Unflushed" / "unflushed one.wav", 44100, 92);
+            writeWav(computer / "Unflushed" / "unflushed two.wav", 44100, 93);
+            importNow(computer / "Unflushed", QStringLiteral("Unflushed"));
+            finished.clear();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree() && waitingFiles().empty();
+            }));
+            assert(controller.errorMessage() == QString::fromStdString(failed));
+            assert(finished.isEmpty() && session->pendingCount() > 0);
+            assert(!onStickNamed("unflushed one.wav") && !onStickNamed("unflushed two.wav"));
+            session->discard();
+            std::cout << "case 33l (a flush that fails: said, nothing saved, the files off) OK\n";
+        }
+
+        // 33m. The save refused at once (a backup holds the library): said,
+        //      the files taken off, and the batch waits for Save.
+        {
+            controller.setAheadFlushForTesting([flushHeld, inFlush]() {
+                inFlush->store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                return std::string();
+            });
+            writeWav(computer / "Refused" / "refused one.wav", 44100, 94);
+            writeWav(computer / "Refused" / "refused two.wav", 44100, 95);
+            importNow(computer / "Refused", QStringLiteral("Refused"));
+            holdTheFlush();
+            auto *registry = EditSessionRegistry::instance();
+            const auto held = registry->enterDirectWrite(session->libraryId(),
+                                                         session->stickName(),
+                                                         EditSessionRegistry::HoldKind::Plain,
+                                                         false);
+            assert(!held.has_value() && "the backup's hold is taken");
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !controller.copyingAhead() && lockFree() && waitingFiles().empty();
+            }));
+            registry->leaveDirectWriteNothingWritten(session->libraryId(), true);
+            std::cerr << "  33m said: " << controller.errorMessage().toStdString() << "\n";
+            // The refusal ends the save at once, its own words in the
+            // summary; the import says what became of the files.
+            assert(finished.size() == 1 && !session->lastSummary().value("error").toString().isEmpty());
+            assert(controller.errorMessage().contains(QLatin1String("taken off again"))
+                   && controller.errorMessage().contains(QLatin1String("press Save")));
+            assert(!onStickNamed("refused one.wav") && !onStickNamed("refused two.wav"));
+            assert(!session->writing() && session->pendingCount() > 0);
+            session->discard();
+            std::cout << "case 33m (the save refused at once: said, the files off) OK\n";
+        }
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }
