@@ -426,6 +426,23 @@ int main()
         std::cout << "case 11 (one place twice in an import: copied once) OK\n";
     }
 
+    // 12. One file makes a folder, the next a folder inside it:
+    //     removeCopied() takes both, the inner one first.
+    {
+        const std::vector<CopyAheadFile> files{
+            {computer / "a.mp3", stick / "Contents" / "Twelve" / "a.mp3"},
+            {computer / "b.flac", stick / "Contents" / "Twelve" / "Inner" / "b.flac"},
+        };
+        CopyAhead copy(stick, files, roomy());
+        assert(copy.start().empty());
+        copy.wait();
+        assert(copy.copied(0) && copy.copied(1));
+        assert(copy.removeCopied().size() == 2);
+        assert(!fs::exists(stick / "Contents" / "Twelve"));
+        assert(fs::is_directory(stick / "Contents"));
+        std::cout << "case 12 (folders made by two files go, deepest first) OK\n";
+    }
+
     seabass::infrastructure::drainDeferredCloses();
     fs::remove_all(root);
     std::cout << "ALL COPY AHEAD CASES PASSED\n";

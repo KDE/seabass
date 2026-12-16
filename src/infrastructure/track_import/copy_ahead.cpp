@@ -5,6 +5,7 @@
 #include "infrastructure/track_import/copy_ahead.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <mutex>
 #include <system_error>
 #include <thread>
@@ -64,8 +65,8 @@ struct CopyAhead::State {
     std::vector<bool> tried;
     std::string stopped;
     bool cancelled = false;
-    // The folders this copy made, deepest first per file, in the order
-    // made: taken away again by removeCopied() while empty.
+    // The folders this copy made: taken away again by removeCopied(),
+    // deepest first, while empty.
     std::vector<fs::path> madeFolders;
 
     std::optional<std::uint64_t> available() const
@@ -437,6 +438,13 @@ std::vector<fs::path> CopyAhead::removeCopied()
             m_state->held[index] = false;
         }
     }
+    // Deepest first, over every file: one file may have made a folder
+    // another made a folder in.
+    std::stable_sort(m_state->madeFolders.begin(),
+                     m_state->madeFolders.end(),
+                     [](const fs::path &a, const fs::path &b) {
+                         return std::distance(a.begin(), a.end()) > std::distance(b.begin(), b.end());
+                     });
     for (const fs::path &folder : m_state->madeFolders) {
         std::error_code ec;
         fs::remove(longPathSafe(folder),
