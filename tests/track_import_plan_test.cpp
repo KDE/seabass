@@ -86,8 +86,9 @@ ImportStick stick()
 int main()
 {
     // 1. A new file goes under Contents/<artist>/<album>/ with its own
-    //    name; a file whose tags name neither goes where rekordbox puts
-    //    such a file. The bytes to copy are the imports together.
+    //    name; a file whose tags name neither goes under UnknownArtist and
+    //    the folder it came from. The bytes to copy are the imports
+    //    together.
     {
         const auto plan = planTrackImport(
             {offer("/home/dj/in/01 Song.mp3", 1000, "Song", "Someone", "The Album"),
@@ -97,7 +98,7 @@ int main()
         assert(plan.entries[0].verdict == ImportVerdict::Import);
         assert(plan.entries[0].destination == "Contents/Someone/The Album/01 Song.mp3");
         assert(plan.entries[1].verdict == ImportVerdict::Import);
-        assert(plan.entries[1].destination == "Contents/UnknownArtist/UnknownAlbum/untagged.flac");
+        assert(plan.entries[1].destination == "Contents/UnknownArtist/in/untagged.flac");
         assert(plan.bytesToCopy == 3000);
         assert(plan.count(ImportVerdict::Import) == 2);
         std::cout << "case 1 (a new file lands under Contents/artist/album with its own name) OK\n";
@@ -517,7 +518,7 @@ int main()
             ten.push_back(offer("/in/" + std::to_string(i) + ".mp3", 100'000 + i));
         }
         const auto plan = planTrackImport(ten, s, tools(), {});
-        // Three folders (Contents, UnknownArtist, UnknownAlbum) and five
+        // Three folders (Contents, UnknownArtist, in) and five
         // files are the eight clusters.
         assert(plan.count(ImportVerdict::Import) == 5);
         assert(plan.entries[4].verdict == ImportVerdict::Import);
@@ -648,6 +649,84 @@ int main()
         plan = planTrackImport({fourMinutes(0)}, s, tools(), {});
         assert(plan.entries[0].verdict == ImportVerdict::DoesNotFit);
         std::cout << "case 20 (analysis files, covers, their folders and the libraries' growth take room) OK\n";
+    }
+
+    // 21. A file whose tags name no album goes under the folder it came
+    //     from; UnknownAlbum only where there is none. Tags with only
+    //     spaces or dots name no album either.
+    {
+        Track t;
+        t.filePath = "/home/dj/Sets/Friday Live/take 1.wav";
+        t.filename = "take 1.wav";
+        assert(importDestination(t) == "Contents/UnknownArtist/Friday Live/take 1.wav");
+        t.artist = "Someone";
+        t.album = " . ";
+        assert(importDestination(t) == "Contents/Someone/Friday Live/take 1.wav");
+        t.album = "Real";
+        assert(importDestination(t) == "Contents/Someone/Real/take 1.wav");
+        t.album.clear();
+        t.filePath = "C:\\Music\\CON\\take 1.wav";
+        assert(importDestination(t) == "Contents/Someone/_CON/take 1.wav");
+        t.filePath = "D:\\take 1.wav";
+        assert(importDestination(t) == "Contents/Someone/UnknownAlbum/take 1.wav");
+        t.filePath = "/take 1.wav";
+        assert(importDestination(t) == "Contents/Someone/UnknownAlbum/take 1.wav");
+        t.filePath = "take 1.wav";
+        assert(importDestination(t) == "Contents/Someone/UnknownAlbum/take 1.wav");
+        // The plan takes the same place.
+        const auto plan = planTrackImport({offer("/home/dj/Sets/Friday Live/take 2.wav", 1000, "", "Someone")}, stick(),
+                                          tools(), {});
+        assert(plan.entries[0].destination == "Contents/Someone/Friday Live/take 2.wav");
+        assert(importLetterFolder("abc") == "A" && importLetterFolder("Zed") == "Z");
+        assert(importLetterFolder("7 seconds") == "0-9" && importLetterFolder("_x") == "#");
+        assert(importLetterFolder("\xc3\x89t\xc3\xa9") == "#" && importLetterFolder("") == "#");
+        std::cout << "case 21 (no album: the folder the file came from) OK\n";
+    }
+
+    // 22. A folder that would hold more than ImportFolderSplitAbove files
+    //     takes the new ones into a folder for each first letter; the
+    //     files already there stay. Up to the limit nothing changes.
+    {
+        ImportStick s = stick();
+        s.freeBytes = UINT64_MAX / 2;
+        const auto many = [](size_t count, const std::string &from) {
+            std::vector<ImportFile> files;
+            for (size_t i = 0; i < count; ++i) {
+                const std::string name = std::string(1, static_cast<char>('a' + i % 26)) + std::to_string(i) + ".mp3";
+                files.push_back(offer(from + name, 1000 + i, "", "Big", "Box"));
+            }
+            return files;
+        };
+        auto plan = planTrackImport(many(ImportFolderSplitAbove, "/in/"), s, tools(), {});
+        assert(plan.count(ImportVerdict::Import) == ImportFolderSplitAbove);
+        for (const auto &entry : plan.entries) {
+            assert(entry.destination == "Contents/Big/Box/" + entry.offered.file.filename);
+        }
+        plan = planTrackImport(many(ImportFolderSplitAbove + 1, "/in/"), s, tools(), {});
+        assert(plan.count(ImportVerdict::Import) == ImportFolderSplitAbove + 1);
+        assert(plan.entries[0].destination == "Contents/Big/Box/A/a0.mp3");
+        assert(plan.entries[27].destination == "Contents/Big/Box/B/b27.mp3");
+        // Files already on the stick count, at any depth, and their
+        // spelling is kept; the files there are not moved.
+        for (size_t i = 0; i < 450; ++i) {
+            s.files.push_back({"/media/STICK/Contents/BIG/box/old" + std::to_string(i) + ".mp3", 5'000'000 + i});
+        }
+        s.files.push_back({"/media/STICK/Contents/BIG/box/a/older.mp3", 4'000'000});
+        plan = planTrackImport(many(50, "/in/"), s, tools(), {});
+        assert(plan.entries[0].destination == "Contents/BIG/box/a/a0.mp3");
+        assert(plan.entries[1].destination == "Contents/BIG/box/B/b1.mp3");
+        plan = planTrackImport(many(49, "/in/"), s, tools(), {});
+        assert(plan.entries[0].destination == "Contents/BIG/box/a0.mp3");
+        // A file whose name starts with no letter of a to z, in a folder
+        // past the limit on its own.
+        for (size_t i = 450; i < 500; ++i) {
+            s.files.push_back({"/media/STICK/Contents/BIG/box/old" + std::to_string(i) + ".mp3", 5'000'000 + i});
+        }
+        plan = planTrackImport({offer("/in/1999.mp3", 10, "", "Big", "Box"), offer("/in/(live).mp3", 11, "", "Big", "Box")},
+                               s, tools(), {});
+        assert(plan.entries[0].destination == "Contents/BIG/box/0-9/1999.mp3");
+        assert(plan.entries[1].destination == "Contents/BIG/box/#/(live).mp3");
+        std::cout << "case 22 (a full folder takes new files into letter folders) OK\n";
     }
 
     std::cout << "ALL TRACK IMPORT PLAN CASES PASSED\n";

@@ -523,7 +523,7 @@ int main(int argc, char **argv)
     testing::levelImportCounter(stick);
     const QString pioneer = stick.pioneerPath();
     const QString engine = stick.enginePath();
-    const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+    const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "original_analysis_track_restore_computer";
     const std::string pdbFile = pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb");
 
     TrackImportController importer;
@@ -563,7 +563,7 @@ int main(int argc, char **argv)
         return restorer.lastRestore();
     };
     const auto keyOf = [](const std::string &name) {
-        return application::normalizedPathKey("Contents/UnknownArtist/UnknownAlbum/" + name);
+        return application::normalizedPathKey("Contents/UnknownArtist/original_analysis_track_restore_computer/" + name);
     };
     const auto rowOf = [](auto &&reader, const std::string &name) {
         for (const auto &track : reader.readAll()) {
@@ -1226,7 +1226,7 @@ int main(int argc, char **argv)
                     && staged.value("playlist").toString().isEmpty(),
                 "4: one restore staged, of t one");
         require(session->pendingCount() == 1
-                    && session->hasChange(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav")),
+                    && session->hasChange(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t one.wav")),
                 "4: the change is t one's");
         require(saveNow().value("error").toString().isEmpty(), "4: the restore is saved");
         invalidate();
@@ -1341,7 +1341,7 @@ int main(int argc, char **argv)
     // 8. t one with its cue switch on.
     {
         restoreTrack("t one.wav");
-        const QString id = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav");
+        const QString id = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t one.wav");
         require(restorer.cueReview().size() == 1, "8: t one's cues are asked about");
         require(restorer.setMoveCuesBack(id, true), "8: the switch is set");
         require(saveNow().value("error").toString().isEmpty(), "8: saved");
@@ -1450,8 +1450,8 @@ int main(int argc, char **argv)
     // 13. Two restores, one after the other: Take back in the second's
     //     dialog takes back the second's alone.
     {
-        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav");
-        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t four.wav");
+        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t one.wav");
+        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t four.wav");
         require(restoreTrack("t one.wav").value("staged").toInt() == 1, "13: t one's restore staged");
         require(restorer.cueReview().size() == 1, "13: its dialog reviews t one's cue");
         require(restoreTrack("t four.wav").value("staged").toInt() == 1, "13: then t four's");
@@ -1473,8 +1473,8 @@ int main(int argc, char **argv)
     //     of it: the same track again, a track of a playlist restored, a
     //     playlist of a track restored.
     {
-        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav");
-        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t four.wav");
+        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t one.wav");
+        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t four.wav");
         // The same track twice.
         restoreTrack("t one.wav");
         require(restorer.setMoveCuesBack(oneChange, true), "14: t one's switch set");
@@ -1512,8 +1512,8 @@ int main(int argc, char **argv)
     // 15. A refusal after two restores takes back neither; a save between
     //     two restores leaves Take back the second's alone.
     {
-        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t one.wav");
-        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t four.wav");
+        const QString oneChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t one.wav");
+        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t four.wav");
         restoreTrack("t one.wav");
         restoreTrack("t four.wav");
         require(restorer.restoreOriginalAnalysisOfTrack(pioneer, engine, fileOf("t three.wav")), "15: the third starts");
@@ -1540,11 +1540,11 @@ int main(int argc, char **argv)
     //     editor's changes at a time, either order; what waits is the one
     //     staged first, alone.
     {
-        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t four.wav");
+        const QString fourChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t four.wav");
         application::BeatGridCopyItem item;
         item.rekordboxTrackId = pdbRow("t four.wav").sourceId;
         item.engineTrackId = engineRow("t four.wav").sourceId;
-        item.stickRelativePath = "Contents/UnknownArtist/UnknownAlbum/t four.wav";
+        item.stickRelativePath = "Contents/UnknownArtist/original_analysis_track_restore_computer/t four.wav";
         item.ledgerKey = keyOf("t four.wav");
         item.filePath = pathToUtf8(onStick / "t four.wav");
         const auto engineRestore = [&]() {
@@ -1676,7 +1676,7 @@ int main(int argc, char **argv)
         const QVariantMap staged = restorePlaylist(QStringLiteral("Shared"));
         require(staged.value("staged").toInt() == 1 && staged.value("leftAlone").toList().size() == 2,
                 "16c: Shared stages t eight alone, t six and t seven left alone");
-        require(session->hasChange(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t eight.wav")),
+        require(session->hasChange(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t eight.wav")),
                 "16c: the change is t eight's");
         require(saveNow().value("error").toString().isEmpty(), "16c: saved");
         invalidate();
@@ -1697,7 +1697,7 @@ int main(int argc, char **argv)
     //      summary naming both. In export.pdb (t seven's row pointed at
     //      it), then in exportLibrary.db (a row of t seven's file added).
     {
-        const QString eightChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/t eight.wav");
+        const QString eightChange = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t eight.wav");
         const auto eightNow = [&]() {
             std::vector<std::optional<std::string>> out = filesOf(eightDat);
             out.push_back(fileBytes(keptFile("t eight.wav")));
@@ -1776,7 +1776,7 @@ int main(int argc, char **argv)
         const auto second = testing::addOneLibraryRowSharingItsFile(pathToUtf8(stick.root), std::to_string(eightContent));
         require(second.has_value(), "16e: a second OneLibrary row of t eight names its file");
         const std::string folded = testing::copyOneLibraryRow(pathToUtf8(stick.root), std::to_string(eightContent));
-        testing::execOnOneLibrary(pathToUtf8(stick.root), "UPDATE content SET path = '/Contents/UnknownArtist/UnknownAlbum/"
+        testing::execOnOneLibrary(pathToUtf8(stick.root), "UPDATE content SET path = '/Contents/UnknownArtist/original_analysis_track_restore_computer/"
                                                               "T EIGHT.WAV' WHERE content_id = " + folded);
         // export.pdb: addTrack() refuses a file or an analysis file a row
         // names, so the row is made for names of the same lengths and then
@@ -1788,7 +1788,7 @@ int main(int argc, char **argv)
         {
             infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
             infrastructure::rekordbox::PdbRowWriter::NewTrack track;
-            track.pathOnStick = "/Contents/UnknownArtist/UnknownAlbum/" + tempName;
+            track.pathOnStick = "/Contents/UnknownArtist/original_analysis_track_restore_computer/" + tempName;
             track.title = "t eight again";
             track.analyzePath = tempDat;
             track.bpm = 100.0;
@@ -2035,7 +2035,7 @@ int main(int argc, char **argv)
     // pdb_row_index_test's case 6 makes one: a long ASCII string of length
     // 0 where its header is.
     const std::string threeDat = pdbRow("t three.wav").analysisFile;
-    const std::string threeFile = "/Contents/UnknownArtist/UnknownAlbum/t three.wav";
+    const std::string threeFile = "/Contents/UnknownArtist/original_analysis_track_restore_computer/t three.wav";
     require(!threeDat.empty(), "16j: t three names an analysis file");
     // The damaged bytes, written to the stick.
     const auto unreadable = [&](const std::string &string) {
@@ -2223,7 +2223,7 @@ int main(int argc, char **argv)
             }
             const QVariantMap staged = restoreTrack("y one.wav");
             require(staged.value("staged").toInt() == 1, what + ": the restore staged");
-            require(restorer.setMoveCuesBack(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/y one.wav"),
+            require(restorer.setMoveCuesBack(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/y one.wav"),
                                              true),
                     what + ": the cue switch set");
             require(saveNow().value("error").toString().isEmpty(), what + ": the restore saved");
@@ -2256,7 +2256,7 @@ int main(int argc, char **argv)
             invalidate();
             const QVariantMap staged = restoreTrack("y one.wav");
             require(staged.value("staged").toInt() == 1, what + ": the restore staged");
-            require(restorer.setMoveCuesBack(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/y one.wav"),
+            require(restorer.setMoveCuesBack(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/y one.wav"),
                                              true),
                     what + ": the cue switch set");
             require(saveNow().value("error").toString().isEmpty(), what + ": the restore saved");

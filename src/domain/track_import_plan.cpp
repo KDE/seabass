@@ -271,8 +271,40 @@ std::string importDestination(const Track &file)
     // gives a whole path by default. Not a promise: the plan takes a
     // folder's spelling from the stick, which may be longer, and adds
     // " (2)" to a taken name.
-    return "Contents/" + stickSafePathSegment(file.artist, "UnknownArtist", 60) + "/"
-        + stickSafePathSegment(file.album, "UnknownAlbum", 60) + "/" + stickSafeFileName(name);
+    // A file whose tags name no album goes under the folder it came from:
+    // a set of recordings or a download stays together, as it was on the
+    // computer, where "UnknownAlbum" would mix every such folder.
+    std::string album = stickSafePathSegment(file.album, "", 60);
+    if (album.empty()) {
+        std::string folder = file.filePath;
+        while (!folder.empty() && (folder.back() == '/' || folder.back() == '\\')) {
+            folder.pop_back();
+        }
+        const size_t cut = folder.find_last_of("/\\");
+        folder = cut == std::string::npos ? std::string() : folder.substr(0, cut);
+        album = stickSafePathSegment(basenameOf(folder), "UnknownAlbum", 60);
+        // "C:" of a file at the root of a Windows drive names no folder.
+        if (folder.size() == 2 && folder[1] == ':') {
+            album = "UnknownAlbum";
+        }
+    }
+    return "Contents/" + stickSafePathSegment(file.artist, "UnknownArtist", 60) + "/" + album + "/"
+        + stickSafeFileName(name);
+}
+
+std::string importLetterFolder(std::string_view fileName)
+{
+    const unsigned char first = fileName.empty() ? 0 : static_cast<unsigned char>(fileName.front());
+    if (first >= 'a' && first <= 'z') {
+        return std::string(1, static_cast<char>(first - 'a' + 'A'));
+    }
+    if (first >= 'A' && first <= 'Z') {
+        return std::string(1, static_cast<char>(first));
+    }
+    if (first >= '0' && first <= '9') {
+        return "0-9";
+    }
+    return "#";
 }
 
 std::set<std::string> importableExtensions(const std::set<std::string> &formats)
@@ -416,6 +448,10 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
             folderSpelling.emplace(tools.pathKey(folder), folder);
         }
     };
+    // Key of a folder, relative to the root, to the files under it on the
+    // stick, at any depth: a folder split before counts its letter
+    // folders, and goes on taking new files into them.
+    std::map<std::string, size_t> filesUnder;
     for (const StickAudioFile &file : stick.files) {
         const std::string key = tools.pathKey(file.path);
         takenKeys.insert(key);
@@ -427,7 +463,12 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
         if (onStick(key)) {
             const std::string_view under = std::string_view(key).substr(rootKey.size() + 1);
             const size_t depth = static_cast<size_t>(std::count(under.begin(), under.end(), '/')) + 1;
-            noteFolders(lastSegments(file.path, depth));
+            const std::string relative = lastSegments(file.path, depth);
+            noteFolders(relative);
+            for (size_t slash = relative.find('/'); slash != std::string::npos;
+                 slash = relative.find('/', slash + 1)) {
+                ++filesUnder[tools.pathKey(relative.substr(0, slash))];
+            }
         }
     }
     // One row per file for the song match, whichever library it is from:
@@ -474,6 +515,16 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
             && file.durationSeconds > 0.0 && file.fileSizeBytes > 0) {
             decidableIndex[i] = decidable.size();
             decidable.push_back(file);
+        }
+    }
+    // The files this plan may bring to each folder, counted before any is
+    // decided: a folder is split for all of them or for none, so an
+    // import does not leave half its tracks beside the letter folders.
+    std::map<std::string, size_t> offeredTo;
+    for (size_t i = 0; i < offered.size(); ++i) {
+        if (decidableIndex[i] != offered.size()) {
+            const std::string wanted = importDestination(files[i]);
+            ++offeredTo[tools.pathKey(wanted.substr(0, wanted.find_last_of('/')))];
         }
     }
     std::map<size_t, const Track *> songOnStick;
@@ -599,8 +650,20 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
             // The folders as the stick spells them, then a name nothing
             // else has: no file on the stick, no row of a library, no
             // file planned before.
-            const std::string wanted = importDestination(file);
-            const size_t nameAt = wanted.find_last_of('/');
+            std::string wanted = importDestination(file);
+            size_t nameAt = wanted.find_last_of('/');
+            {
+                const std::string folderKey = tools.pathKey(wanted.substr(0, nameAt));
+                const auto there = filesUnder.find(folderKey);
+                const auto coming = offeredTo.find(folderKey);
+                const size_t total = (there != filesUnder.end() ? there->second : 0)
+                    + (coming != offeredTo.end() ? coming->second : 0);
+                if (total > ImportFolderSplitAbove) {
+                    const std::string name = wanted.substr(nameAt + 1);
+                    wanted = wanted.substr(0, nameAt) + "/" + importLetterFolder(name) + "/" + name;
+                    nameAt = wanted.find_last_of('/');
+                }
+            }
             std::string folder = wanted.substr(0, nameAt);
             for (size_t cut = folder.size(); cut != std::string::npos && cut > 0;
                  cut = folder.find_last_of('/', cut - 1)) {

@@ -357,7 +357,7 @@ int main(int argc, char **argv)
     const QString pioneer = stick.pioneerPath();
     const QString engine = stick.enginePath();
     stickLog() = stick.root / "Seabass" / "seabass.log";
-    const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+    const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "original_analysis_restore_computer";
     const std::string pdbFile = pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb");
 
     TrackImportController importer;
@@ -420,7 +420,7 @@ int main(int argc, char **argv)
     };
     const auto logText = [&]() { return bytesOf(stick.root / "Seabass" / "seabass.log"); };
     const auto keyOf = [](const std::string &name) {
-        return application::normalizedPathKey("Contents/UnknownArtist/UnknownAlbum/" + name);
+        return application::normalizedPathKey("Contents/UnknownArtist/original_analysis_restore_computer/" + name);
     };
     const auto rowOf = [](auto &&reader, const std::string &name) {
         for (const auto &track : reader.readAll()) {
@@ -487,7 +487,7 @@ int main(int argc, char **argv)
         return -1.0;
     };
     const auto changeIdOf = [&](const std::string &name) {
-        return RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/" + name);
+        return RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_restore_computer/" + name);
     };
     const auto invalidate = [&]() { LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root)); };
 
@@ -1045,7 +1045,7 @@ int main(int argc, char **argv)
         local::KeptRekordboxAnalysis gone =
             local::StickKeptRekordboxAnalysisStore(stick.root).find(keyOf("k one.wav")).entry;
         gone.pathKey = "contents/unknownartist/unknownalbum/k gone.wav";
-        gone.stickPath = "/Contents/UnknownArtist/UnknownAlbum/k gone.wav";
+        gone.stickPath = "/Contents/UnknownArtist/original_analysis_restore_computer/k gone.wav";
         local::KeptRekordboxRecord goneRecord;
         goneRecord.pathKey = gone.pathKey;
         local::StickKeptRekordboxAnalysisStore(stick.root).keep(gone, goneRecord);
@@ -1140,7 +1140,7 @@ int main(int argc, char **argv)
 
     // 12. A row that spells its file "//Contents/...".
     const std::string spelled = "k spelled.wav";
-    const std::string spelledStored = "//Contents/UnknownArtist/UnknownAlbum/" + spelled;
+    const std::string spelledStored = "//Contents/UnknownArtist/original_analysis_restore_computer/" + spelled;
     std::map<std::string, std::string> spelledOriginal;
     {
         writeBeatWav(computer / spelled, 40, 120.0);
@@ -1239,7 +1239,7 @@ int main(int argc, char **argv)
     // 13. A second row given to the file earlier in the save.
     {
         const auto planted = std::make_shared<PdbRowPlanter::Planted>();
-        require(session->stage(std::make_unique<PdbRowPlanter>(pioneer, "/Contents/UnknownArtist/UnknownAlbum/./" + spelled,
+        require(session->stage(std::make_unique<PdbRowPlanter>(pioneer, "/Contents/UnknownArtist/original_analysis_restore_computer/./" + spelled,
                                                                planted)),
                 "13: the second row is staged");
         analyseAgain(QStringLiteral("Spelled"), false);
@@ -1282,7 +1282,7 @@ int main(int argc, char **argv)
         std::uint32_t planted = 0;
         {
             infrastructure::rekordbox::PdbRowWriter rows(pdbFile);
-            const std::string stored = "/Contents/UnknownArtist/UnknownAlbum/./" + spelled;
+            const std::string stored = "/Contents/UnknownArtist/original_analysis_restore_computer/./" + spelled;
             const std::string head = "/Contents/Planted";
             infrastructure::rekordbox::PdbRowWriter::NewTrack track;
             track.pathOnStick = head + std::string(stored.size() - head.size() - 1 - spelled.size(), 'x') + "/" + spelled;

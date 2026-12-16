@@ -404,7 +404,7 @@ int main(int argc, char **argv)
     const QString pioneer = stick.pioneerPath();
     const QString engine = stick.enginePath();
     const std::string stickRoot = pathToUtf8(stick.root);
-    const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+    const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "kept_analysis_rules_computer";
     const std::string pdbFile = pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb");
 
     TrackImportController importer;
@@ -434,7 +434,7 @@ int main(int argc, char **argv)
     const auto invalidate = [&]() { LibraryCatalogCache::instance().invalidateEveryCatalogOn(stickRoot); };
     const auto logText = [&]() { return bytesOf(stickLog()); };
     const auto keyOf = [](const std::string &name) {
-        return application::normalizedPathKey("Contents/UnknownArtist/UnknownAlbum/" + name);
+        return application::normalizedPathKey("Contents/UnknownArtist/kept_analysis_rules_computer/" + name);
     };
     const auto rowOf = [](auto &&reader, const std::string &name) {
         for (const auto &track : reader.readAll()) {
@@ -610,7 +610,7 @@ int main(int argc, char **argv)
                 "nothing of rekordbox's is kept after the import");
         application::KeptEngineAnalysis alone;
         alone.pathKey = keyOf("e one.wav");
-        alone.trackFile = "../Contents/UnknownArtist/UnknownAlbum/e one.wav";
+        alone.trackFile = "../Contents/UnknownArtist/kept_analysis_rules_computer/e one.wav";
         alone.libraryUuid = "copied alone";
         local::StickKeptEngineAnalysisStore(stick.root).keep(alone);
         AnalysisRestoreRequest warm;
@@ -999,7 +999,7 @@ int main(int argc, char **argv)
         relink("5: the relink");
         const auto carried = keptOf(newKey);
         require(!fs::exists(keptFile(oldKey)) && carried.status == local::KeptRekordboxAnalysisLookup::Status::Found
-                    && carried.entry.stickPath == "/Contents/UnknownArtist/UnknownAlbum/m won.wav"
+                    && carried.entry.stickPath == "/Contents/UnknownArtist/kept_analysis_rules_computer/m won.wav"
                     && carried.entry.originalGrid == original,
                 "5: rekordbox's kept original is carried to the new name");
         require(recordOf(newKey).status == local::KeptRekordboxRecordLookup::Status::Found
@@ -1201,8 +1201,8 @@ int main(int argc, char **argv)
         require(left.size() == 1
                     && left[0].toMap().value("why").toString().contains(QStringLiteral("Restore original analysis")),
                 "10: and says why");
-        require(!session->hasChange(ReanalyseTrackChange::idFor("/Contents/UnknownArtist/UnknownAlbum/g one.wav"))
-                    && session->hasChange(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/UnknownAlbum/g one.wav")),
+        require(!session->hasChange(ReanalyseTrackChange::idFor("/Contents/UnknownArtist/kept_analysis_rules_computer/g one.wav"))
+                    && session->hasChange(RestoreAnalysisChange::idFor("/Contents/UnknownArtist/kept_analysis_rules_computer/g one.wav")),
                 "10: the restore waits, no Analyse again beside it");
         restorer.dropStaged();
         require(session->pendingCount() == 0, "10: nothing waits");
@@ -1525,7 +1525,7 @@ int main(int argc, char **argv)
     if (runs(14)) {
         application::KeptEngineAnalysis alone;
         alone.pathKey = keyOf("e one.wav");
-        alone.trackFile = "../Contents/UnknownArtist/UnknownAlbum/e one.wav";
+        alone.trackFile = "../Contents/UnknownArtist/kept_analysis_rules_computer/e one.wav";
         alone.trackId = std::stoll(rowOf(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()), "e one.wav")
                                        .sourceId);
         alone.libraryUuid = "planted";
@@ -1590,7 +1590,7 @@ int main(int argc, char **argv)
     const auto plantEngineKept = [&](const std::string &name, const std::string &mark) {
         application::KeptEngineAnalysis kept;
         kept.pathKey = keyOf(name);
-        kept.trackFile = "../Contents/UnknownArtist/UnknownAlbum/" + name;
+        kept.trackFile = "../Contents/UnknownArtist/kept_analysis_rules_computer/" + name;
         kept.libraryUuid = mark;
         return kept;
     };
@@ -2351,7 +2351,7 @@ int main(int argc, char **argv)
         savedClean("12: Analyse again");
         local::KeptRekordboxAnalysis gone = keptOf(keyOf("s one.wav")).entry;
         gone.pathKey = "contents/unknownartist/unknownalbum/not here.wav";
-        gone.stickPath = "/Contents/UnknownArtist/UnknownAlbum/not here.wav";
+        gone.stickPath = "/Contents/UnknownArtist/kept_analysis_rules_computer/not here.wav";
         local::StickKeptRekordboxAnalysisStore(stick.root).keep(gone, plainRecord(gone.pathKey));
         KeptAnalysisSpaceController space;
         space.refresh(pioneer, engine);

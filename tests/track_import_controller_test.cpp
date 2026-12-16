@@ -544,7 +544,7 @@ int main(int argc, char **argv)
         assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)), "Dropped") == expected);
         assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(stick.pioneer)), "Dropped") == expected);
         assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()), "Dropped") == expected);
-        assert(fs::file_size(stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum" / "B two.wav")
+        assert(fs::file_size(stick.root / "Contents" / "UnknownArtist" / "Crate" / "B two.wav")
                == fs::file_size(computer / "Crate" / "B two.wav"));
         std::cout << "case 3 (saved: the files on the stick, the playlist in order in all three libraries) OK\n";
 
@@ -929,7 +929,7 @@ int main(int argc, char **argv)
                 inUse.insert("/PIONEER/" + pathToGenericUtf8(fs::relative(pathFromUtf8(file), stick.pioneer)));
             }
             const std::string first =
-                infrastructure::rekordbox::newAnlzPathFor("/Contents/UnknownArtist/UnknownAlbum/h beat.wav", inUse);
+                infrastructure::rekordbox::newAnlzPathFor("/Contents/UnknownArtist/track_import_controller_computer/h beat.wav", inUse);
             const fs::path planted = stick.root / pathFromUtf8(first.substr(1, first.size() - 4) + "EXT");
             fs::create_directories(planted.parent_path());
             std::ofstream(planted, std::ios::binary) << "somebody else's";
@@ -1182,7 +1182,7 @@ int main(int argc, char **argv)
         //     is on the stick but not where an import would have put it, so
         //     it is not one of the files the page calls "on the stick already".
         {
-            const fs::path held = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum" / "c three.wav";
+            const fs::path held = stick.root / "Contents" / "UnknownArtist" / "Deeper" / "c three.wav";
             assert(offer(QVariantList{pathToQString(held)}, QString(), false));
             QVariantList left = controller.lastResult().value("notImported").toList();
             assert(left.size() == 1 && session->pendingCount() == 0);
@@ -1301,7 +1301,7 @@ int main(int argc, char **argv)
         assert(hasTheCue(pdbRow("p plain.wav")) && hasTheCue(oneRow("p plain.wav")));
 
         // The files on the stick, replaced; one gone; one .2EX gone.
-        const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+        const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "track_import_controller_computer";
         writeBeatChordWav(onStick / "p plain.wav", 30, 140.0, eMinor);
         writeBeatChordWav(onStick / "p tagged.wav", 31, 140.0, eMinor);
         appendId3Frame(onStick / "p tagged.wav", "TKEY", std::string(1, '\0') + "Dm");
@@ -1639,7 +1639,7 @@ int main(int argc, char **argv)
             }
         }
 
-        const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+        const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "track_import_controller_computer";
         writeBeatChordWav(onStick / "r on.wav", 30, 120.0, aMinor, 0.29);
         writeBeatChordWav(onStick / "r off.wav", 31, 120.0, aMinor, 0.29);
         assert(controller.analyseAgain(pioneer, engine, QStringLiteral("Cues")));
@@ -2048,7 +2048,7 @@ int main(int argc, char **argv)
                 const auto analysis = analyseForImport(pathToUtf8(onStick / "t extra.wav"), application::CancellationToken{},
                                                        domain::GridOptions{.tempoRange = {.lowestBpm = 88.0, .highestBpm = 175.0}});
                 auto change = std::make_unique<ReanalyseTrackChange>(
-                    pathToUtf8(onStick / "t extra.wav"), "/Contents/UnknownArtist/UnknownAlbum/t extra.wav",
+                    pathToUtf8(onStick / "t extra.wav"), "/Contents/UnknownArtist/track_import_controller_computer/t extra.wav",
                     pathToQString(stick.root), QString(), engine, std::vector<ReanalyseTrackChange::AnalysisFileOf>{}, analysis,
                     std::string(), QStringLiteral("t extra"), QString(), 1);
                 const QString changeId = change->id();
@@ -2094,7 +2094,7 @@ int main(int argc, char **argv)
                                                                       static_cast<std::uint32_t>(std::stoul(rows[0].sourceId)));
                 assert(datPath && !datPath->empty());
                 auto change = std::make_unique<ReanalyseTrackChange>(
-                    pathToUtf8(onStick / "t noengine.wav"), "/Contents/UnknownArtist/UnknownAlbum/t noengine.wav",
+                    pathToUtf8(onStick / "t noengine.wav"), "/Contents/UnknownArtist/track_import_controller_computer/t noengine.wav",
                     pathToQString(stick.root), pathToQString(stick.pioneer), engine,
                     std::vector<ReanalyseTrackChange::AnalysisFileOf>{{QStringLiteral("rekordbox"), *datPath}}, analysis,
                     std::string(), QStringLiteral("t noengine"), QString(), 1);
@@ -3066,7 +3066,7 @@ int main(int argc, char **argv)
     if (runs(1)) {
         namespace local = infrastructure::local;
         const fs::path ledgerFile = infrastructure::paths::stickAnalysisLedger(stick.root);
-        const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+        const fs::path onStick = stick.root / "Contents" / "UnknownArtist" / "track_import_controller_computer";
         const auto bytesOf = [](const fs::path &file) {
             std::ifstream in(file, std::ios::binary);
             return std::string((std::istreambuf_iterator<char>(in)), {});
@@ -3081,7 +3081,7 @@ int main(int argc, char **argv)
             return ledger;
         };
         const auto keyOf = [&](const std::string &name) {
-            return application::normalizedPathKey("Contents/UnknownArtist/UnknownAlbum/" + name);
+            return application::normalizedPathKey("Contents/UnknownArtist/track_import_controller_computer/" + name);
         };
         const auto saveNow = [&]() {
             finished.clear();
@@ -3488,7 +3488,7 @@ int main(int argc, char **argv)
         assert(offerFresh(QVariantList{pathToQString(in / "f base.wav")}, QString(), false));
         assert(fixes.stagedCount() == 1);
         assert(saveFresh().value("error").toString().isEmpty());
-        const fs::path baseOnStick = fresh.root / "Contents" / "UnknownArtist" / "UnknownAlbum" / "f base.wav";
+        const fs::path baseOnStick = fresh.root / "Contents" / "UnknownArtist" / "fixes" / "f base.wav";
         assert(fs::exists(baseOnStick));
         writeWav(in / "f one.wav", 44100, 42);
         assert(offerFresh(QVariantList{pathToQString(in / "f one.wav"), pathToQString(baseOnStick)},
@@ -4222,7 +4222,7 @@ int main(int argc, char **argv)
             int onStick = 0;
             std::vector<std::string> landed;
             for (const char *name : {"h one.wav", "h two.wav", "h three.wav"}) {
-                if (fs::exists(stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum" / name)) {
+                if (fs::exists(stick.root / "Contents" / "UnknownArtist" / "Halted" / name)) {
                     ++onStick;
                     landed.emplace_back(name);
                 }
@@ -4351,7 +4351,7 @@ int main(int argc, char **argv)
                       << controller.errorMessage().toStdString() << "'" << std::endl;
             assert(controller.stagedCount() == 2 && "the queued folder was imported after the copy");
             for (const char *name : {"Queue one a.wav", "Queue one b.wav"}) {
-                assert(fs::exists(stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum" / name));
+                assert(fs::exists(stick.root / "Contents" / "UnknownArtist" / "Queue one" / name));
             }
 
             // A cancel stops the queue: what waits stays, said by name.
@@ -5014,7 +5014,7 @@ int main(int argc, char **argv)
         // Kept with the analysis in the stick's ledger, and read back for
         // the track's details: the place in whole ms (1000 frames of 1024
         // at 44.1 kHz: 23,219.95 ms, cut), nothing for the intact one.
-        const fs::path landedIn = stick.root / "Contents" / "UnknownArtist" / "UnknownAlbum";
+        const fs::path landedIn = stick.root / "Contents" / "UnknownArtist" / "Damaged";
         const std::string middleOnStick = pathToUtf8(landedIn / "d middle.flac");
         const std::string intactOnStick = pathToUtf8(landedIn / "d intact.flac");
         const std::string middleKey = analysisLedgerKeyOf(middleOnStick, pathToUtf8(stick.root));

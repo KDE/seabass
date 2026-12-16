@@ -201,10 +201,24 @@ std::string stickSafeFileName(std::string_view fileName, size_t maxUtf16Units = 
 
 // Where an imported file goes, relative to the stick's root:
 // "Contents/<artist>/<album>/<file name>", the layout rekordbox exports
-// in, with its "UnknownArtist" and "UnknownAlbum" for a file whose tags
-// name neither. The file keeps its own name. Not yet made unique: the
-// plan adds " (2)" before the extension when another file has the place.
+// in, with its "UnknownArtist" for a file whose tags name no artist. A
+// file whose tags name no album goes under the name of the folder it is
+// in on the computer ("UnknownAlbum" when there is none). The file keeps
+// its own name. Not yet made unique: the plan adds " (2)" before the
+// extension when another file has the place, and puts it one folder
+// deeper in a full folder (ImportFolderSplitAbove).
 std::string importDestination(const Track &file);
+
+// A folder of the stick holding more files than this, with those the
+// import brings, takes the new ones into a folder for each first letter
+// of their names (importLetterFolder()): long folders are slow to browse
+// on a player. The files already there stay where they are.
+inline constexpr size_t ImportFolderSplitAbove = 500;
+
+// The letter folder of a file name: "A" to "Z" for a name starting with
+// a letter of a to z in either case, "0-9" for a digit, "#" for anything
+// else.
+std::string importLetterFolder(std::string_view fileName);
 
 // The extensions (lowercase, with the dot) a stick with these libraries
 // takes: what every one of them can list, since a track belongs in all of
