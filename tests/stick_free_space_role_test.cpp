@@ -263,7 +263,7 @@ int main(int argc, char **argv)
                 latch.wait();
                 return Reading{1000, 250};
             }
-            return Reading{2000, stick.devicePath == "/dev/test-a" ? 900 : 700};
+            return Reading{2000, stick.devicePath == "/dev/test-a" ? 900u : 700u};
         });
         std::vector<int> rows;
         QObject::connect(&model, &QAbstractItemModel::dataChanged, &model,
