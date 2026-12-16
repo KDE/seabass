@@ -1028,7 +1028,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 waitedForFile = false;  // everything is checked once it is back
                 lookUpAgain = true;     // a lookup may have run as it went
                 status(StickName
-                       + (secondHalf ? " was removed. Your other edits are saved, the folder moves and new folders are not "
+                       + (secondHalf ? " was removed. Your other edits are saved; the folder moves and new folders are not "
                                        "yet. Plug the same stick back in to carry on, or cancel."
                                      : " was removed. Nothing was changed. Plug the same stick back in to carry on, or "
                                        "cancel."));
