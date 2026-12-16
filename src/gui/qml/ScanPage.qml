@@ -955,7 +955,8 @@ Page {
                 // told as being copied.
                 ? (aheadAtWork && root.trackImportController.aheadAwaitingAnswer === true
                    && root.trackImportController.aheadFlushing !== true
-                    ? qsTr("They are copied ahead to the stick (%1 MB).")
+                    ? qsTr("They are copied ahead to the stick (%1 MB). Saved once you answer about the "
+                           + "possible duplicates.")
                     : aheadAtWork
                     ? qsTr("They are being copied to the stick (%1 MB) and saved to every library on it, "
                            + "with no Save to press.")

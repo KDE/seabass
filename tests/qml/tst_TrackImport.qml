@@ -909,6 +909,8 @@ TestCase {
         // Import now: the copy waits for the answer, and the stick with it.
         fake.aheadTotal = 2;
         fake.aheadAwaitingAnswer = true;
+        verify(dialog.detailText.indexOf("They are copied ahead to the stick (42 MB). Saved once you answer about "
+                                         + "the possible duplicates.") === 0, dialog.detailText);
         verify(dialog.detailText.indexOf("The 2 tracks copied ahead are on the stick and wait for this answer: "
                                          + "they are saved when you close this") > 0, dialog.detailText);
         // One track: said as one.
