@@ -58,6 +58,10 @@
 #include <tuple>
 #include <unordered_set>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
 #include "gui/analysis_resources.hpp"
 #include "gui/analysis_settings.hpp"
 #include "gui/edit/changes/add_cue_change.hpp"
@@ -6243,6 +6247,200 @@ int main(int argc, char **argv)
             assert(!infrastructure::backup::acquireStickLocks({lockDir}).empty());
         }
         std::cout << "case 33b (a save takes the write lock handed to it, and lets go of it at its end) OK\n";
+
+        // 33c-33f. Import now: the files copied while the analysis runs,
+        //          held back by an analyser that waits to be let go.
+        const auto waitUntil = [](const std::function<bool()> &done) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (!done() && std::chrono::steady_clock::now() < until) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return done();
+        };
+        const auto lockFree = [&] {
+            try {
+                return !infrastructure::backup::acquireStickLocks({lockDir}).empty();
+            } catch (const infrastructure::backup::StickBusyError &) {
+                return false;
+            }
+        };
+        const auto waitingFiles = [&] {
+            std::vector<fs::path> found;
+            for (const auto &entry : fs::recursive_directory_iterator(stick.root)) {
+                const std::string name = pathToUtf8(entry.path().filename());
+                if (name.ends_with(infrastructure::track_import::ImportVerifiedSuffix)
+                    || name.ends_with(infrastructure::track_import::ImportTempSuffix)) {
+                    found.push_back(entry.path());
+                }
+            }
+            return found;
+        };
+        const auto onStickNamed = [&](const std::string &name) {
+            for (const auto &entry : fs::recursive_directory_iterator(stick.root)) {
+                if (entry.is_regular_file() && pathToUtf8(entry.path().filename()) == name) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto hold = std::make_shared<std::atomic<bool>>(true);
+        controller.setAnalyserForTesting(
+            [hold](const std::string &, const application::CancellationToken &, std::string *) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (hold->load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                return std::shared_ptr<const ImportAnalysis>();
+            });
+        // Offers `folder` and presses Import now once it can be.
+        const auto importNow = [&](const fs::path &folder, const QString &playlist) {
+            hold->store(true);
+            controller.resultClosed();
+            assert(session->pendingCount() == 0);
+            assert(!controller.canImportNow());
+            assert(
+                controller.importFiles(pioneer, engine, {QUrl::fromLocalFile(pathToQString(folder))}, playlist, true));
+            assert(waitUntil([&] {
+                return controller.canImportNow();
+            }));
+            assert(controller.importNowCount() == 2);
+            assert(controller.importNow());
+            assert(controller.copyingAhead() && !controller.canImportNow() && controller.aheadTotal() == 2);
+            assert(waitUntil([&] {
+                return controller.aheadOnStick() == 2;
+            }));
+            assert(waitingFiles().size() == 2);
+            // One writer: the copy holds the stick's write lock.
+            assert(!lockFree());
+        };
+
+        // 33c. Kept: once analysed, the batch is saved with the files
+        //      copied ahead, without Save, and nothing waits after.
+        writeWav(computer / "Now" / "now one.wav", 44100, 51);
+        writeWav(computer / "Now" / "now two.wav", 44100, 52);
+        importNow(computer / "Now", QStringLiteral("Now"));
+        // The save renames these: the same files, not copies made again
+        // (by their inode, where there is one).
+#ifndef _WIN32
+        std::map<fs::path, ino_t> copiedInodes;
+        for (const fs::path &waiting : waitingFiles()) {
+            const std::string name = pathToUtf8(waiting);
+            const fs::path destination = pathFromUtf8(
+                name.substr(0, name.size() - std::string(infrastructure::track_import::ImportVerifiedSuffix).size()));
+            struct stat info {
+            };
+            assert(::stat(waiting.c_str(), &info) == 0);
+            copiedInodes[destination] = info.st_ino;
+        }
+        assert(copiedInodes.size() == 2);
+#endif
+        finished.clear();
+        hold->store(false);
+        assert(waitUntil([&] {
+            return !finished.isEmpty() && !controller.copyingAhead() && lockFree();
+        }));
+        assert(session->lastSummary().value("error").toString().isEmpty());
+        assert(session->lastSummary().value("written").toInt() > 0);
+        assert(session->pendingCount() == 0);
+        assert(onStickNamed("now one.wav") && onStickNamed("now two.wav"));
+#ifndef _WIN32
+        for (const auto &[destination, inode] : copiedInodes) {
+            struct stat info {
+            };
+            assert(::stat(destination.c_str(), &info) == 0);
+            assert(info.st_ino == inode && "the save took the file copied ahead");
+        }
+#endif
+        assert(waitingFiles().empty());
+        std::cout << "case 33c (Import now: the files copied ahead are saved "
+                     "with the analysed batch) OK\n";
+
+        // 33d. Cancelled while copied: the files copied are taken off,
+        //      nothing is staged, and the lock is let go.
+        writeWav(computer / "Gone" / "gone one.wav", 44100, 53);
+        writeWav(computer / "Gone" / "gone two.wav", 44100, 54);
+        importNow(computer / "Gone", QStringLiteral("Gone"));
+        finished.clear();
+        controller.cancel();
+        hold->store(false);
+        assert(waitUntil([&] {
+            return !controller.busy() && !controller.copyingAhead() && lockFree();
+        }));
+        assert(waitUntil([&] {
+            return waitingFiles().empty();
+        }));
+        assert(finished.isEmpty() && session->pendingCount() == 0);
+        assert(!onStickNamed("gone one.wav") && !onStickNamed("gone two.wav"));
+        std::cout << "case 33d (Import now cancelled: the files copied ahead "
+                     "are taken off) OK\n";
+
+        // 33e. A save that fails, a folder in the way of a track: the files
+        //      copied ahead are taken off, what failed is said, and the
+        //      batch waits for Save.
+        writeWav(computer / "Block" / "block one.wav", 44100, 55);
+        writeWav(computer / "Block" / "block two.wav", 44100, 56);
+        importNow(computer / "Block", QStringLiteral("Block"));
+        const auto waiting = waitingFiles();
+        const std::string waitingName = pathToUtf8(waiting.front());
+        const fs::path blocked = pathFromUtf8(waitingName.substr(
+            0,
+            waitingName.size() - std::string(infrastructure::track_import::ImportVerifiedSuffix).size()));
+        fs::create_directories(blocked / "in the way");
+        finished.clear();
+        hold->store(false);
+        assert(waitUntil([&] {
+            return !finished.isEmpty() && !controller.copyingAhead() && lockFree();
+        }));
+        std::cout << "  33e save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
+        assert(!session->lastSummary().value("error").toString().isEmpty()
+               || session->lastSummary().value("rolledBack").toBool());
+        assert(waitUntil([&] {
+            return waitingFiles().empty();
+        }));
+        assert(controller.errorMessage().contains(QLatin1String("taken off again")));
+        assert(!onStickNamed("block one.wav") && !onStickNamed("block two.wav"));
+        fs::remove_all(blocked);
+        session->discard();
+        assert(session->pendingCount() == 0);
+        std::cout << "case 33e (a failed save takes the files copied ahead off) OK\n";
+
+        // 33f. Files offered while a copy ahead runs wait in the queue as
+        //      more tracks, and start once it has ended: one writer.
+        writeWav(computer / "First" / "first one.wav", 44100, 57);
+        writeWav(computer / "First" / "first two.wav", 44100, 58);
+        writeWav(computer / "More" / "more one.wav", 44100, 59);
+        writeWav(computer / "More" / "more two.wav", 44100, 60);
+        importNow(computer / "First", QStringLiteral("First"));
+        assert(controller.importFiles(pioneer,
+                                      engine,
+                                      {QUrl::fromLocalFile(pathToQString(computer / "More" / "more one.wav")),
+                                       QUrl::fromLocalFile(pathToQString(computer / "More" / "more two.wav"))},
+                                      QStringLiteral("First"),
+                                      false));
+        assert(controller.queue().size() == 1);
+        assert(controller.queue().front().toMap().value("name").toString() == QLatin1String("Import 2 more tracks"));
+        // A folder keeps its name.
+        assert(controller.importFiles(pioneer,
+                                      engine,
+                                      {QUrl::fromLocalFile(pathToQString(computer / "More"))},
+                                      QStringLiteral("First"),
+                                      false));
+        assert(controller.queue().size() == 2);
+        assert(controller.queue().at(1).toMap().value("name").toString() == QLatin1String("More"));
+        while (!controller.queue().isEmpty()) {
+            assert(controller.dropQueued(controller.queue().front().toMap().value("id").toInt()));
+        }
+        finished.clear();
+        hold->store(false);
+        assert(waitUntil([&] {
+            return !finished.isEmpty() && !controller.copyingAhead() && lockFree();
+        }));
+        assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+        assert(onStickNamed("first one.wav") && waitingFiles().empty());
+        controller.setAnalyserForTesting(nullptr);
+        std::cout << "case 33f (files offered during a copy ahead queue as "
+                     "more tracks) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

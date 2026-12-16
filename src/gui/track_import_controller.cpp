@@ -16,6 +16,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QUuid>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <chrono>
@@ -38,6 +39,8 @@
 #include "gui/seabass_settings.hpp"
 #include "gui/track_import_analysis.hpp"
 #include "gui/track_import_cover.hpp"
+#include "gui/write_guard.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::gui
@@ -119,6 +122,10 @@ TrackImportController::TrackImportController(QObject *parent)
     connect(&m_reanalysisWatcher, &QFutureWatcher<PreparedReanalysis>::finished, this,
             &TrackImportController::onReanalysed);
     connect(this, &TrackImportController::pendingChanged, this, &TrackImportController::copyChanged);
+    // What Import now waits for.
+    connect(this, &TrackImportController::busyChanged, this, &TrackImportController::aheadChanged);
+    connect(this, &TrackImportController::pendingChanged, this, &TrackImportController::aheadChanged);
+    connect(this, &TrackImportController::saveWritingChanged, this, &TrackImportController::aheadChanged);
     // The window's quit guard counts what waits in every queue.
     connect(this, &TrackImportController::queueChanged, this, [this]() {
         EditSessionRegistry::instance()->setQueuedImports(this, static_cast<int>(m_queue.size()));
@@ -140,6 +147,24 @@ TrackImportController::~TrackImportController()
     // process.
     EditSessionRegistry::instance()->setQueuedImports(this, 0);
     m_cancel.cancel();
+    if (m_ahead) {
+        // A copy ahead goes on its own: its files are taken off, and its
+        // lock let go, on a thread, once the save that takes them has
+        // ended, or at once when none runs. Never here: the stick may not
+        // answer.
+        m_ahead->cancel();
+        auto end = [ahead = std::move(m_ahead), locks = std::move(m_aheadLocks)]() mutable {
+            (void)QtConcurrent::run([ahead = std::move(ahead), locks = std::move(locks)]() mutable {
+                ahead.reset();
+                locks.reset();
+            });
+        };
+        if (m_aheadSaving && m_session && m_session->writing()) {
+            connect(m_session, &LibraryEditSession::saveFinished, m_session, end, Qt::SingleShotConnection);
+        } else {
+            end();
+        }
+    }
     const auto deadline = std::chrono::steady_clock::now()
                           + (AsyncWorkers::instance().shuttingDown() ? std::chrono::milliseconds(0) : LetGoAfter);
     const auto running = [this]() {
@@ -305,8 +330,9 @@ void TrackImportController::pumpQueue()
     // does a window on its way out: the quit summary clears its flag just
     // before it quits.
     auto *registry = EditSessionRegistry::instance();
-    if (m_queue.empty() || m_queuePaused || m_resultOpen || m_busy || !m_session || m_session->writing()
-        || m_session->pendingCount() > 0 || registry->quitAfterSave() || registry->quitting()) {
+    // Nor while a copy ahead holds the stick: one writer at a time.
+    if (m_queue.empty() || m_queuePaused || m_resultOpen || m_busy || m_ahead || m_aheadEnding > 0 || !m_session
+        || m_session->writing() || m_session->pendingCount() > 0 || registry->quitAfterSave() || registry->quitting()) {
         return;
     }
     if (!m_experimentalEnabled) {
@@ -344,7 +370,8 @@ bool TrackImportController::shouldQueue(const ImportRequest &request) const
     // whose batch waits for Save is left to start(): an offer into the
     // same playlist joins that batch (its joined result is told in its
     // place), one into another playlist is refused.
-    return m_busy || (m_resultOpen && session->pendingCount() == 0) || session->writing() || !m_queue.empty();
+    return m_busy || m_ahead || m_aheadEnding > 0 || (m_resultOpen && session->pendingCount() == 0)
+        || session->writing() || !m_queue.empty();
 }
 
 bool TrackImportController::allowedToStage()
@@ -400,6 +427,14 @@ void TrackImportController::cancel()
     if (m_busy) {
         m_saveMetRead = false;  // nothing to say of a run the person stopped
         m_cancel.cancel();
+        // Its files go too (finishAhead()).
+        if (m_ahead) {
+            m_ahead->cancel();
+        }
+        emit aheadChanged();
+    } else if (m_aheadFlushing) {
+        // Prepared, not yet saved: taken off rather than saved.
+        m_aheadCancelled = true;
     }
 }
 
@@ -664,6 +699,18 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                 }
             });
             connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
+                if (std::exchange(m_aheadSaving, false)) {
+                    // The files copied ahead the save did not take are
+                    // taken off, and the lock it was handed let go.
+                    const bool failed = summary.value("cancelled").toBool()
+                        || !summary.value("error").toString().isEmpty() || summary.value("rolledBack").toBool();
+                    dropAhead(failed ? tr("The save did not finish, so the tracks "
+                                          "copied ahead to %1 were taken off "
+                                          "again. What still waits is copied when "
+                                          "you press Save.")
+                                           .arg(m_session ? m_session->stickName() : QString())
+                                     : QString());
+                }
                 if (m_appliedTracks > 0) {
                     refreshStagedImport();
                     ++m_pendingRevision;
@@ -849,9 +896,17 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
     if (!replacesStaged && !fromQueue && shouldQueue(request)) {
         QueuedImport queued;
         const QString first = QFileInfo(QString::fromStdString(request.offered.front())).fileName();
-        queued.name = request.offered.size() > 1
-                          ? tr("%1 and %2 more").arg(first).arg(static_cast<int>(request.offered.size()) - 1)
-                          : first;
+        const int count = static_cast<int>(request.offered.size());
+        // While a copy ahead imports the tracks in hand, files offered
+        // meanwhile are more of them. A folder keeps its name: how many
+        // tracks it holds is not known before it is read.
+        const bool filesOnly =
+            std::none_of(request.offered.begin(), request.offered.end(), [](const std::string &offered) {
+                return QFileInfo(QString::fromStdString(offered)).isDir();
+            });
+        queued.name = m_keep && filesOnly ? tr("Import %n more tracks", "", count)
+            : count > 1                   ? tr("%1 and %2 more").arg(first).arg(count - 1)
+                                          : first;
         queued.request = std::move(request);
         queued.joinsFirst = joinsFirst;
         queued.id = m_nextQueueId++;
@@ -949,6 +1004,23 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
     setBusy(true);
     setProgress(QStringLiteral("stick"), 0, 0, {}, {}, 0.0, false);
     const ImportProgressSink progress = progressSink();
+    // The files to copy ahead, once they are planned: Import now.
+    if (!m_aheadPlan.empty()) {
+        m_aheadPlan.clear();
+        emit aheadChanged();
+    }
+    request.onPlanned = [self = QPointer<TrackImportController>(this),
+                         offer = m_offer](std::vector<infrastructure::track_import::CopyAheadFile> files) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, offer, files = std::move(files)]() mutable {
+                if (self && self->m_busy && self->m_offer == offer && !self->m_cancel.cancelled()) {
+                    self->m_aheadPlan = std::move(files);
+                    emit self->aheadChanged();
+                }
+            },
+            Qt::QueuedConnection);
+    };
     // A read, on a thread of its own (runRead(), not the pool the writes
     // use): one let go at the end (see the destructor) must not hold up
     // the end of the process.
@@ -1001,6 +1073,9 @@ void TrackImportController::onPrepared()
     const bool requeue = head && saveMetRead;
     const bool staged = stagePrepared(requeue);
     const bool failed = !staged && !cancelled;
+    if (m_keep) {
+        finishAhead(staged);
+    }
     // Read after the staging: its busy ends inside it, and what that
     // wakes (Preferences switching it off) may drop the queue.
     const std::optional<ClearedQueue> cleared = std::exchange(m_clearedSinceHead, std::nullopt);
@@ -1647,6 +1722,223 @@ int TrackImportController::copyAnalysisCount() const
 QString TrackImportController::copyRefusal() const
 {
     return copying() ? m_session->writeRefusalText() : QString();
+}
+
+bool TrackImportController::canImportNow() const
+{
+    return m_busy && !m_cancel.cancelled() && !m_keep && !m_ahead && m_aheadEnding == 0 && !m_aheadPlan.empty()
+        && !m_joining && !m_analysingAgain && !m_reanalysisRunning && m_session && !m_session->writing()
+        && m_session->pendingCount() == 0 && m_session->stickPresent();
+}
+
+bool TrackImportController::importNow()
+{
+    using infrastructure::track_import::CopyAhead;
+    setErrorSource(QStringLiteral("import"));
+    if (!canImportNow()) {
+        setErrorMessage(
+            tr("The tracks cannot be copied now: the stick is busy, or "
+               "edits wait to be saved. They "
+               "are copied when you save."));
+        return false;
+    }
+    if (!allowedToStage()) {
+        return false;
+    }
+    if (const QString running = refuseIfDjSoftwareRunning(); !running.isEmpty()) {
+        setErrorMessage(running);
+        return false;
+    }
+    const QString any = !m_preparing.rekordboxPath.isEmpty() ? m_preparing.rekordboxPath : m_preparing.enginePath;
+    const QString stick = m_session->stickName();
+    // One writer at a time: the lock is held from the first file copied
+    // until the save that takes them has ended (saveAhead()), or they are
+    // taken off (dropAhead()).
+    auto locks = std::make_shared<std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>>>();
+    try {
+        *locks = infrastructure::backup::acquireStickLocks(
+            {infrastructure::backup::backupDirForCatalogPath(any.toStdString())});
+    } catch (const infrastructure::backup::StickBusyError &) {
+        setErrorMessage(tr("Another Seabass task is writing to %1, so the tracks "
+                           "cannot be copied now. They are "
+                           "copied when you save, once that task has finished.")
+                            .arg(stick));
+        return false;
+    } catch (const std::exception &error) {
+        setErrorMessage(tr("The tracks cannot be copied to %1 now: %2. They are "
+                           "copied when you save.")
+                            .arg(stick, QString::fromStdString(error.what())));
+        return false;
+    }
+    const int run = ++m_aheadRun;
+    CopyAhead::Options options;
+    options.onStick = [self = QPointer<TrackImportController>(this), run](std::size_t) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, run]() {
+                if (self && self->m_ahead && self->m_aheadRun == run) {
+                    self->m_aheadOnStick = static_cast<int>(self->m_ahead->onStickCount());
+                    emit self->aheadChanged();
+                }
+            },
+            Qt::QueuedConnection);
+    };
+    auto ahead = std::make_shared<CopyAhead>(
+        pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(any.toStdString())),
+        m_aheadPlan,
+        std::move(options));
+    if (const std::string refusal = ahead->start(); !refusal.empty()) {
+        setErrorMessage(QString::fromStdString(refusal));
+        // Nothing was copied: it goes, and the lock with it, here.
+        ahead.reset();
+        locks.reset();
+        return false;
+    }
+    m_ahead = std::move(ahead);
+    m_aheadLocks = std::move(locks);
+    m_keep = true;
+    m_aheadOnStick = 0;
+    m_aheadCancelled = false;
+    emit aheadChanged();
+    return true;
+}
+
+void TrackImportController::finishAhead(bool staged)
+{
+    m_keep = false;
+    if (!m_ahead) {
+        return;
+    }
+    if (!staged || m_stagedImports.empty() || !m_session || !m_session->stickPresent()) {
+        if (staged && !m_stagedImports.empty() && m_session && !m_session->stickPresent()) {
+            dropAhead(tr("%1 was removed while the tracks were copied ahead, so "
+                         "nothing was saved. The import "
+                         "waits for Save: plug %1 back in, then press Save.")
+                          .arg(m_session->stickName()));
+        } else {
+            dropAhead();
+        }
+        return;
+    }
+    m_aheadFlushing = true;
+    m_aheadCancelled = false;
+    emit aheadChanged();
+    runAhead(
+        [ahead = m_ahead]() {
+            ahead->wait();
+            return QString::fromStdString(ahead->flush());
+        },
+        [this](const QString &flushError) {
+            m_aheadFlushing = false;
+            if (std::exchange(m_aheadCancelled, false)) {
+                dropAhead();
+                return;
+            }
+            if (!flushError.isEmpty()) {
+                // Its own words: what, why, what next. The batch still
+                // waits for a normal Save.
+                dropAhead(flushError);
+                return;
+            }
+            if (!m_ahead) {
+                return;
+            }
+            if (!m_session || m_session->writing() || !m_session->stickPresent()) {
+                dropAhead(
+                    tr("The stick changed while the tracks copied ahead were "
+                       "written out, so they were "
+                       "taken off again. The import waits for Save: press Save "
+                       "when the stick is ready."));
+                return;
+            }
+            saveAhead();
+        });
+}
+
+void TrackImportController::saveAhead()
+{
+    std::map<std::pair<std::filesystem::path, std::filesystem::path>, std::size_t> index;
+    for (std::size_t i = 0; i < m_aheadPlan.size(); ++i) {
+        index.emplace(std::make_pair(m_aheadPlan[i].source, m_aheadPlan[i].destination), i);
+    }
+    for (const auto &change : m_session->pendingChanges()) {
+        const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+        if (!import || m_stagedImports.count(import->id()) == 0) {
+            continue;
+        }
+        const auto found =
+            index.find(std::make_pair(pathFromUtf8(import->sourceFile()), pathFromUtf8(import->destinationFile())));
+        if (found == index.end()) {
+            continue;
+        }
+        if (auto copied = m_ahead->copied(found->second)) {
+            import->setCopiedAhead(std::move(*copied));
+        }
+    }
+    // The lock goes with the save, which lets go of it when it ends; this
+    // copy keeps it too, until its files the save did not take are off.
+    m_session->setHeldStickLocks(m_aheadLocks);
+    m_aheadSaving = true;
+    emit aheadChanged();
+    m_session->saveInBackground();
+    if (m_aheadSaving && m_session && !m_session->writing()) {
+        m_aheadSaving = false;
+        dropAhead(tr("The save could not start, so the tracks copied ahead to %1 "
+                     "were taken off again. The import "
+                     "waits for Save: press Save to try again.")
+                      .arg(m_session->stickName()));
+    }
+}
+
+void TrackImportController::dropAhead(const QString &why)
+{
+    if (!why.isEmpty()) {
+        setErrorSource(QStringLiteral("import"));
+        setErrorMessage(why);
+    }
+    m_keep = false;
+    auto ahead = std::move(m_ahead);
+    auto locks = std::move(m_aheadLocks);
+    m_ahead.reset();
+    m_aheadLocks.reset();
+    if (!ahead) {
+        emit aheadChanged();
+        return;
+    }
+    ahead->cancel();
+    ++m_aheadEnding;
+    emit aheadChanged();
+    // On a thread: the stick may be slow, or gone.
+    runAhead(
+        [ahead = std::move(ahead), locks = std::move(locks)]() mutable {
+            try {
+                ahead->wait();
+                ahead->removeCopied();
+            } catch (...) {
+                // A stick that went: its files stay, as an unplug leaves
+                // them.
+            }
+            ahead.reset();
+            locks.reset();
+            return QString();
+        },
+        [this](const QString &) {
+            --m_aheadEnding;
+            m_aheadOnStick = 0;
+            emit aheadChanged();
+            pumpSoon();
+        });
+}
+
+void TrackImportController::runAhead(std::function<QString()> work, std::function<void(const QString &)> then)
+{
+    auto *watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [watcher, then = std::move(then)]() {
+        const QString result = watcher->future().resultCount() > 0 ? watcher->result() : QString();
+        watcher->deleteLater();
+        then(result);
+    });
+    watcher->setFuture(QtConcurrent::run(std::move(work)));
 }
 
 void TrackImportController::cancelCopy()

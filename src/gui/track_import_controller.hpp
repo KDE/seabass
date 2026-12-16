@@ -14,13 +14,18 @@
 #include <QVariantMap>
 
 #include <deque>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
+#include <vector>
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/track_import_prepare.hpp"
 #include "gui/edit/track_reanalysis_prepare.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/track_import/copy_ahead.hpp"
 
 namespace seabass::gui
 {
@@ -232,6 +237,20 @@ class TrackImportController : public QObject
     Q_PROPERTY(bool queueWaitsForResult READ queueWaitsForResult NOTIFY queueChanged)
     Q_PROPERTY(bool experimentalEnabled READ experimentalEnabled WRITE setExperimentalEnabled NOTIFY
                    experimentalEnabledChanged)
+    // Import now: the files of the offer being prepared can be copied to
+    // the stick while their analysis runs (importNow()), and saved with
+    // it in one save as soon as it is done, without a Save to press.
+    // True once the offer has its plan, while nothing else waits for Save
+    // or writes to the stick.
+    Q_PROPERTY(bool canImportNow READ canImportNow NOTIFY aheadChanged)
+    // How many files importNow() copies: the tracks the plan imports.
+    Q_PROPERTY(int importNowCount READ importNowCount NOTIFY aheadChanged)
+    // importNow() was pressed and its files are being copied, or wait on
+    // the stick for the save that takes them.
+    Q_PROPERTY(bool copyingAhead READ copyingAhead NOTIFY aheadChanged)
+    // Of those, how many are on the stick, copied whole and checked.
+    Q_PROPERTY(int aheadOnStick READ aheadOnStick NOTIFY aheadChanged)
+    Q_PROPERTY(int aheadTotal READ aheadTotal NOTIFY aheadChanged)
 
 public:
     explicit TrackImportController(QObject *parent = nullptr);
@@ -286,6 +305,30 @@ public:
     Q_INVOKABLE bool dropQueued(int id);
     // Starts a stopped queue again.
     Q_INVOKABLE void resumeQueue();
+
+    bool canImportNow() const;
+    int importNowCount() const
+    {
+        return static_cast<int>(m_aheadPlan.size());
+    }
+    bool copyingAhead() const
+    {
+        return m_keep && m_ahead != nullptr;
+    }
+    int aheadOnStick() const
+    {
+        return m_aheadOnStick;
+    }
+    int aheadTotal() const
+    {
+        return m_ahead ? static_cast<int>(m_aheadPlan.size()) : 0;
+    }
+    // Starts copying the offer's files to the stick while the analysis
+    // runs, the stick's write lock held from now until the save that
+    // takes them has ended, or they are taken off again: the import is
+    // then saved as soon as it is prepared. False, with errorMessage,
+    // when it cannot start.
+    Q_INVOKABLE bool importNow();
 
     // The analysis an import and Analyse again run on each file, in place
     // of the app's own (analyseForImport): for a test that needs one that
@@ -415,6 +458,7 @@ signals:
     void tracksImported();
     void experimentalEnabledChanged();
     void queueChanged();
+    void aheadChanged();
 
 private:
     bool attachSession(const QString &rekordboxPath, const QString &enginePath);
@@ -477,6 +521,18 @@ private:
     void forgetReanalysis();
     // Drops from the cue review the changes no longer staged.
     void pruneCueReview();
+    // The end of a copy ahead once its offer is prepared (onPrepared()):
+    // its files saved with the batch when `staged`, taken off otherwise.
+    void finishAhead(bool staged);
+    // After the flush: hands the files and the lock to the save, and
+    // starts it.
+    void saveAhead();
+    // Ends the copy ahead: takes off the stick what it copied and no save
+    // took, on a thread, then lets go of its lock; `why`, when not empty,
+    // is said.
+    void dropAhead(const QString &why = {});
+    // `work` on the write pool, `then` here with what it returned.
+    void runAhead(std::function<QString()> work, std::function<void(const QString &)> then);
 
     QPointer<LibraryEditSession> m_session;
     QFutureWatcher<PreparedImport> m_watcher;
@@ -578,6 +634,30 @@ private:
         QStringList names;
     };
     std::optional<ClearedQueue> m_clearedSinceHead;
+
+    // Import now (importNow()). The files the offer being prepared
+    // imports, told by the preparing once it has planned them.
+    std::vector<infrastructure::track_import::CopyAheadFile> m_aheadPlan;
+    using HeldStickLocks = std::shared_ptr<std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>>>;
+    // The copy, and the stick's write lock it holds: from importNow()
+    // until the save that took its files has ended, or they are taken
+    // off. Set while anything of it is still going on.
+    std::shared_ptr<infrastructure::track_import::CopyAhead> m_ahead;
+    HeldStickLocks m_aheadLocks;
+    // Import now was pressed for the offer being prepared.
+    bool m_keep = false;
+    int m_aheadOnStick = 0;
+    // Counts the copies, so a word of an earlier one is told apart.
+    int m_aheadRun = 0;
+    // The files are being flushed, before the save: a Cancel then takes
+    // them off rather than saving them.
+    bool m_aheadFlushing = false;
+    bool m_aheadCancelled = false;
+    // The save that takes them runs.
+    bool m_aheadSaving = false;
+    // Copies ahead still being taken off (dropAhead()): nothing else
+    // writes to the stick until they are.
+    int m_aheadEnding = 0;
 };
 
 }  // namespace seabass::gui
