@@ -53,6 +53,7 @@
 #include <mutex>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -6692,6 +6693,30 @@ int main(int argc, char **argv)
             assert(!onStickNamed("unflushed one.wav") && !onStickNamed("unflushed two.wav"));
             session->discard();
             std::cout << "case 33l (a flush that fails: said, nothing saved, the files off) OK\n";
+        }
+
+        // 33l2. The flush throws: said as an error, nothing saved, the files
+        //       off, the batch waits for Save. Read raw, the throw ended
+        //       the app.
+        {
+            controller.setAheadFlushForTesting([]() -> std::string {
+                throw std::runtime_error("the stick stopped answering");
+            });
+            writeWav(computer / "Thrown" / "thrown one.wav", 44100, 94);
+            writeWav(computer / "Thrown" / "thrown two.wav", 44100, 95);
+            importNow(computer / "Thrown", QStringLiteral("Thrown"));
+            finished.clear();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree() && waitingFiles().empty();
+            }));
+            std::cerr << "  33l2 said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().contains(QLatin1String("the stick stopped answering")));
+            assert(controller.errorMessage().contains(QLatin1String("waits for Save")));
+            assert(finished.isEmpty() && session->pendingCount() > 0);
+            assert(!onStickNamed("thrown one.wav") && !onStickNamed("thrown two.wav"));
+            session->discard();
+            std::cout << "case 33l2 (a flush that throws: said, nothing saved, the files off) OK\n";
         }
 
         // 33m. The save refused at once (a backup holds the library): said,

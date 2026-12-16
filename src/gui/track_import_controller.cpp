@@ -163,7 +163,7 @@ TrackImportController::~TrackImportController()
                     flush = m_aheadFlushing ? m_aheadFlush : QFuture<QString>()]() mutable {
             (void)QtConcurrent::run(
                 [ahead = std::move(ahead), locks = std::move(locks), flush = std::move(flush)]() mutable {
-                    flush.waitForFinished();
+                    awaitQuietly(flush);
                     ahead.reset();
                     locks.reset();
                 });
@@ -2236,11 +2236,28 @@ QFuture<QString> TrackImportController::runAhead(std::function<QString()> work,
 {
     auto *watcher = new QFutureWatcher<QString>(this);
     connect(watcher, &QFutureWatcher<QString>::finished, this, [watcher, then = std::move(then)]() {
-        const QString result = watcher->future().resultCount() > 0 ? watcher->result() : QString();
+        QString thrown;
+        QString result = takeResult(*watcher, &thrown);
+        if (!thrown.isEmpty()) {
+            result = thrown;
+        }
         watcher->deleteLater();
         then(result);
     });
-    QFuture<QString> future = QtConcurrent::run(std::move(work));
+    // Whatever the work throws becomes its result: an error, never an
+    // empty answer that reads as done.
+    QFuture<QString> future = QtConcurrent::run([work = std::move(work)]() -> QString {
+        try {
+            return work();
+        } catch (const std::exception &e) {
+            return tr("Copying ahead stopped with an error (%1). The tracks copied ahead were taken off again. "
+                      "The import waits for Save.")
+                .arg(QString::fromUtf8(e.what()));
+        } catch (...) {
+            return tr("Copying ahead stopped with an unknown error. The tracks copied ahead were taken off again. "
+                      "The import waits for Save.");
+        }
+    });
     watcher->setFuture(future);
     return future;
 }
