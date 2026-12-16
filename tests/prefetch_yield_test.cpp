@@ -724,6 +724,48 @@ int main(int argc, char **argv)
         std::cout << "case 12 (after the return the save holds the stick lock again) OK\n";
     }
 
+    // Case 24: the save was handed its lock by a caller that writes after
+    // it (an import that copied its files ahead), and the stick was
+    // pulled and came back. The lock taken again on the stick that came
+    // back goes back to that caller, which holds it until it lets go:
+    // nobody writes in between.
+    if (wanted("24")) {
+        using seabass::infrastructure::backup::StickWriteLock;
+        const std::string lockDir = seabass::infrastructure::backup::backupDirForCatalogPath(catalog);
+        auto held = std::make_shared<std::vector<std::unique_ptr<StickWriteLock>>>();
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulledWhileWaitingWith(finished, [&] {
+            *held = seabass::infrastructure::backup::acquireStickLocks({lockDir});
+            session->setHeldStickLocks(held);
+            assert(session->stage(std::make_unique<ReplaceChange>(stand.events)));
+        });
+        plugBack(QStringLiteral("hardware"));
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1);
+        const auto lockFree = [&] {
+            try {
+                auto other = seabass::infrastructure::backup::acquireStickLocks({lockDir});
+                return true;
+            } catch (const seabass::infrastructure::backup::StickBusyError &) {
+                return false;
+            }
+        };
+        if (held->empty()) {
+            std::cerr << "case 24: the lock taken again after the return was not handed back\n";
+        }
+        assert(!held->empty() && "the caller holds the lock taken again");
+        assert(!lockFree() && "nobody else takes the stick before the caller lets go");
+        held.reset();
+        assert(lockFree() && "let go of with the caller's hold");
+        stand.release();
+        cache.waitUntilPrefetchIdle();
+        std::cout << "case 24 (a lock handed to the save is handed back after the stick returned) OK\n";
+    }
+
     // Case 13 (review 5): the save carried on and is writing when the
     // stick is pulled a second time; Discard Changes on that notice does
     // not stop a save that has already written.

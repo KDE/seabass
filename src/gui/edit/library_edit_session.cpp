@@ -1154,8 +1154,10 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             if (reads.stickCameBack()) {
                 // The lock taken before the wait was on the filesystem
                 // that went away; another task may hold the one on the
-                // filesystem that came back. One handed over goes too: its
-                // holder is told by the end of the save.
+                // filesystem that came back. One handed over goes too, and
+                // the one taken again goes back to its holder, which still
+                // writes after the save (an import taking off the files it
+                // copied ahead and the save did not take).
                 locks.clear();
                 if (held) {
                     held->clear();
@@ -1167,6 +1169,10 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                    + " was removed and is back, but another Seabass task is writing it now; "
                                    + nothingChanged + ".";
                     return result;
+                }
+                if (held) {
+                    *held = std::move(locks);
+                    locks.clear();
                 }
                 // Nobody knows what happened to it while it was away.
                 const std::vector<std::string> problems =
