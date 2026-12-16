@@ -131,7 +131,20 @@ int main()
         assert(!source.read(relative, &damaged) && "the part that came is not handed on");
         assert(damaged);
         assert(!source.read(relative) && "nor to a reader that does not ask");
-        std::cout << "case: an analysis file cut short is damaged, one not there is not OK\n";
+        // A folder where the file belongs: Linux and macOS open it, Windows
+        // does not. And a link to itself, which opens nowhere.
+        fs::create_directories(pioneer / "USBANLZ" / "P002" / "ANLZ0000.EXT");
+        damaged = false;
+        assert(!source.read("USBANLZ/P002/ANLZ0000.EXT", &damaged) && damaged);
+#if !defined(_WIN32)
+        fs::create_symlink("ANLZ0002.EXT", pioneer / "USBANLZ" / "P001" / "ANLZ0002.EXT");
+        damaged = false;
+        if (source.read("USBANLZ/P001/ANLZ0002.EXT", &damaged) || !damaged) {
+            std::cerr << "an analysis file that does not open was taken for one not there\n";
+            return 1;
+        }
+#endif
+        std::cout << "case: an analysis file cut short, or not to be opened, is damaged; one not there is not OK\n";
     }
 
     // The cue reader, asked by a caller that does not ask for damage: a file

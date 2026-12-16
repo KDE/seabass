@@ -192,12 +192,17 @@ std::optional<std::string> FilesystemAnlzSource::readSection(const std::string &
 std::optional<std::string> FilesystemAnlzSource::read(const std::string &relativePath, bool *damaged)
 {
     bool opened = false;
-    auto bytes = readWholeFile(pathFromUtf8(m_pioneerRoot) / pathFromUtf8(relativePath), nullptr, &opened);
-    if (!bytes && opened && damaged != nullptr) {
-        // The file is there but its read failed part-way: damage, not a
-        // missing file. The part that came is not handed on: parsed, it
-        // would pass for a file with fewer cues.
-        *damaged = true;
+    const std::filesystem::path path = pathFromUtf8(m_pioneerRoot) / pathFromUtf8(relativePath);
+    auto bytes = readWholeFile(path, nullptr, &opened);
+    if (!bytes && damaged != nullptr) {
+        // There, but not read whole: damage, not a missing file. The part
+        // that came is not handed on: parsed, it would pass for a file with
+        // fewer cues. One that does not even open is damage too, unless it
+        // is known not to be there.
+        std::error_code ec;
+        if (opened || std::filesystem::exists(longPathSafe(path), ec) || ec) {
+            *damaged = true;
+        }
     }
     return bytes;
 }

@@ -6073,12 +6073,13 @@ int main(int argc, char **argv)
                                              "UPDATE PerformanceData SET loops = X'00' WHERE trackId = " + f.engineId));
                  },
                  engineDamagedAndMissing},
+                // Something is there, so it is not called missing (#296).
                 {"an .EXT that cannot be read", false,
                  [](const Files &f) {
                      fs::remove(f.ext);
                      fs::create_directory(f.ext);
                  },
-                 cuesUnreadExport},
+                 cuesUnreadRestore},
             };
             QStringList wrong;
             int number = 0;
