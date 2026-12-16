@@ -984,8 +984,14 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             }
             if (!copied || !sink) {
                 sink.reset();
+                // The first try's reason first: a later one may only be
+                // what the first left behind.
+                std::string reason = firstWhy.empty() ? why : firstWhy;
+                if (!firstWhy.empty() && !why.empty() && why != firstWhy) {
+                    reason += ", and on the next try " + why;
+                }
                 throw std::runtime_error("could not read " + pathToUtf8(source) + " to back it up"
-                                         + (why.empty() ? "" : ": " + why) + infrastructure::lastReplaceNote());
+                                         + (reason.empty() ? "" : ": " + reason) + infrastructure::lastReplaceNote());
             }
             sink->finish();
             sink.reset();

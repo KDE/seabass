@@ -422,6 +422,27 @@ int main()
         std::cout << "case 17 (a retry that reads through costs one entry plus the first try) OK\n";
     }
 
+    // A retry that fails without throwing, for another reason than the
+    // first try: both reasons are told, the first one first.
+    {
+        Stick s(root / "stops-at-two-places");
+        const fs::path other = s.root / "PIONEER" / "USBANLZ" / "ANLZ0000.DAT";
+        writeFile(other, "ten bytes.");
+        int asked = 0;
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            if (path != pathToUtf8(other)) {
+                return std::nullopt;
+            }
+            return ++asked == 1 ? 4 : 6;
+        };
+        const std::string said = thrownBy([&] { s.store.addToArchive(s.record.id, {pathToUtf8(other)}); });
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+        assert(asked >= 2 && "the precondition: the read was tried again");
+        assert(contains(said, "4 of its 10 bytes came, and on the next try 6 of its 10 bytes came")
+               && "the first try's reason is told beside the later one's");
+        std::cout << "case 20 (a retry that fails another way without throwing tells both reasons) OK\n";
+    }
+
     // The writes the stick really refuses, provoked without a full disk:
     // a write past RLIMIT_FSIZE fails with EFBIG once SIGXFSZ is ignored,
     // the same mid-write failure a full stick gives (it fails as
