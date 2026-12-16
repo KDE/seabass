@@ -95,6 +95,8 @@ std::string gridInWords(application::BeatGridWriteResult::Outcome outcome)
         return "Engine library too old";
     case Outcome::NotRequested:
         return "grid not asked for";
+    case Outcome::DiffersFromEngine:
+        return "grid differs from the player's own";
     }
     return "grid: unknown outcome";
 }
