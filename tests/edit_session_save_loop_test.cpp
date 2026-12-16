@@ -34,10 +34,14 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/sleep_inhibitor.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
 
 #include "engine_information_fixture.hpp"
 #include "nothing_else_running.hpp"
@@ -139,8 +143,12 @@ public:
 class BacksUpFiles : public PendingChange
 {
 public:
-    BacksUpFiles(QString id, std::vector<std::string> files) : m_id(std::move(id)), m_files(std::move(files)) {}
+    BacksUpFiles(QString id, std::vector<std::string> files, QString playlist = {})
+        : m_id(std::move(id)), m_files(std::move(files)), m_playlist(std::move(playlist))
+    {
+    }
     QString id() const override { return m_id; }
+    QString playlistEdited() const override { return m_playlist; }
     QString description() const override { return "apply " + m_id; }
     QString unit() const override { return "tracks"; }
     QStringList formatsTouched() const override { return {"rekordbox"}; }
@@ -157,6 +165,7 @@ public:
 private:
     QString m_id;
     std::vector<std::string> m_files;
+    QString m_playlist;
 };
 
 fs::path makeStick(const fs::path &root)
@@ -314,6 +323,161 @@ int main()
         assert(log.statuses.contains("Saving an undo copy") && log.statuses.contains("Committing changes to the stick")
                && "the label names the stretch");
         std::cout << "case 1b (one save, one bar: files + items + commit) OK\n";
+    }
+
+    // 1c. #345: the undo copy's stretch of the one bar counts in chunks of
+    //     a large file, not one unit per file, so the bar keeps moving
+    //     while a big database copies instead of standing still for the
+    //     whole of it. A file of 2 MiB + 1 byte is three units; the bar
+    //     ticks through them one by one, never past the announced total,
+    //     and ends at that total exactly. The items and the commit share
+    //     the other half of the bar, so a large copy does not leave them a
+    //     sliver at its end. The chunked copy still stores every byte.
+    {
+        Log log;
+        CancellationToken token;
+        RecordingReporter progress;
+        const std::string pdb = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        const fs::path big = pioneer / "rekordbox" / "big.db";
+        constexpr std::uint64_t chunkBytes = seabass::infrastructure::backup::FilesystemBackupStore::CopyChunkBytes;
+        {
+            std::ofstream out(big, std::ios::binary | std::ios::trunc);
+            const std::string chunk(static_cast<std::size_t>(chunkBytes), 'x');
+            out.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+            out.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+            out.put('y');  // one byte into a third chunk
+            assert(out.good());
+        }
+        const std::string bigPath = pathToUtf8(big);
+        SaveContext ctx(token, progress, [&](const QString &s) { log.statuses << s; }, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<BacksUpFiles>("a", std::vector<std::string>{pdb, bigPath}),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        assert(result.error.isEmpty() && result.appliedIds == QStringList{"a"});
+        // The small pdb is one unit, the big file ceil((2 MiB + 1) / 1 MiB) = 3;
+        // the item and the commit get as much again, two steps each.
+        const size_t total = (1 + 3) + 2 * (1 + 1);
+        assert(progress.starts.size() == 1 && "one operation, one announcement");
+        assert(progress.starts[0].second == total && "units, not files, in the total");
+        assert(progress.finishes == 1);
+        assert(!progress.ticks.empty() && progress.ticks.back() == total && "the bar reaches its end");
+        for (size_t i = 1; i < progress.ticks.size(); ++i) {
+            assert(progress.ticks[i] >= progress.ticks[i - 1] && "and only ever moves forward");
+        }
+        for (size_t i = 0; i + 1 < progress.ticks.size(); ++i) {
+            assert(progress.ticks[i] < total && "never fills before the end");
+        }
+        // The middle of the big file ticked: 2 and 3 are reached while it
+        // copies, not only 1 (the pdb) and 4 (the file done).
+        assert(std::find(progress.ticks.begin(), progress.ticks.end(), size_t(2)) != progress.ticks.end()
+               && "the bar moves inside the large file");
+        assert(std::find(progress.ticks.begin(), progress.ticks.end(), size_t(3)) != progress.ticks.end()
+               && "up to its last chunk");
+        // The one item lands halfway through the items' half, not one step
+        // short of a bar the copy filled.
+        assert(std::find(progress.ticks.begin(), progress.ticks.end(), size_t(6)) != progress.ticks.end()
+               && std::find(progress.ticks.begin(), progress.ticks.end(), size_t(5)) == progress.ticks.end()
+               && "the item gets its share of the bar");
+        // And the copy stored every byte of it, whole and readable.
+        assert(result.backups.size() == 1);
+        const fs::path archive =
+            pathFromQString(result.backups[0].backupDir) / pathFromQString(result.backups[0].id) / "backup.zip";
+        namespace sb = seabass::infrastructure::stick_backup;
+        sb::PosixArchiveFile file(archive, sb::PosixArchiveFile::OpenMode::ReadOnly);
+        const sb::Zip64Reader reader = sb::Zip64Reader::open(file);
+        const auto index = reader.findEntry("PIONEER/rekordbox/big.db");
+        assert(index.has_value());
+        assert(reader.entries()[*index].size == 2 * chunkBytes + 1);
+        const std::string stored = reader.readEntryToString(*index);
+        assert(stored.size() == 2 * chunkBytes + 1);
+        assert(stored.compare(0, static_cast<std::size_t>(chunkBytes), std::string(static_cast<std::size_t>(chunkBytes), 'x')) == 0
+               && stored.back() == 'y');
+        std::cout << "case 1c (the undo copy bar moves in chunks of a large file, #345) OK\n";
+    }
+
+    // 1d. #345: an undo copy that runs alongside the changes (playlist
+    //     edits alone) is ticked by nothing while it copies, so it takes no
+    //     stretch of its own: the items and the commit share the whole bar.
+    //     Counted as its own stretch, the bar jumped to most of the way at
+    //     the first item and sat there.
+    {
+        Log log;
+        CancellationToken token;
+        RecordingReporter progress;
+        const std::string pdb = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        const fs::path big = pioneer / "rekordbox" / "big.db";
+        {
+            std::ofstream out(big, std::ios::binary | std::ios::trunc);
+            const std::string bytes(static_cast<std::size_t>(
+                                        2 * seabass::infrastructure::backup::FilesystemBackupStore::CopyChunkBytes + 1),
+                                    'x');
+            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        SaveContext ctx(token, progress, [&](const QString &s) { log.statuses << s; }, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<BacksUpFiles>("a", std::vector<std::string>{pdb, pathToUtf8(big)}, "Edited"),
+            std::make_shared<BacksUpFiles>("b", std::vector<std::string>{pdb}, "Edited"),
+        };
+        auto result = runSaveLoop(changes, ctx);
+        assert(result.error.isEmpty() && result.appliedIds.size() == 2);
+        assert(progress.starts.size() == 1 && progress.finishes == 1);
+        const size_t total = progress.starts[0].second;
+        assert(!progress.ticks.empty() && progress.ticks.back() == total && "the bar reaches its end");
+        for (size_t i = 1; i < progress.ticks.size(); ++i) {
+            assert(progress.ticks[i] >= progress.ticks[i - 1] && "and only ever moves forward");
+        }
+        // Two items and the commit, a third of the bar each.
+        assert(progress.ticks.front() == total / 3 && "the first item moves the bar a third, not most of it");
+        std::cout << "case 1d (an undo copy alongside the changes leaves them the whole bar, #345) OK\n";
+    }
+
+    // 1e. #345: a file that shrinks after it was copied (a checkpoint of a
+    //     WAL, say) does not step the bar back at the end of its label:
+    //     the label's stretch is what the copy ticked, not its files'
+    //     sizes asked again.
+    {
+        Log log;
+        CancellationToken token;
+        RecordingReporter progress;
+        const std::string pdb = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        const fs::path big = pioneer / "rekordbox" / "big.db";
+        {
+            std::ofstream out(big, std::ios::binary | std::ios::trunc);
+            const std::string bytes(static_cast<std::size_t>(
+                                        2 * seabass::infrastructure::backup::FilesystemBackupStore::CopyChunkBytes + 1),
+                                    'x');
+            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        }
+        // Asked by the store as it reads each file into the archive, and
+        // by nothing else here: big.db is copied first, and as export.pdb
+        // is read after it, big.db shrinks to one unit.
+        bool bigAsked = false;
+        bool shrunk = false;
+        const std::string bigPath = pathToUtf8(big);
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            if (path == bigPath) {
+                bigAsked = true;
+            }
+            if (path == pdb && bigAsked && !shrunk) {
+                shrunk = true;
+                std::ofstream(big, std::ios::binary | std::ios::trunc) << "small";
+            }
+            return std::nullopt;
+        };
+        SaveContext ctx(token, progress, [&](const QString &s) { log.statuses << s; }, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<BacksUpFiles>("a", std::vector<std::string>{bigPath, pdb}),
+        };
+        (void)runSaveLoop(changes, ctx);
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+        assert(shrunk && "the big file was copied before export.pdb, then shrank");
+        for (size_t i = 1; i < progress.ticks.size(); ++i) {
+            assert(progress.ticks[i] >= progress.ticks[i - 1] && "a shrunk file never steps the bar back");
+        }
+        std::error_code ec;
+        fs::remove(big, ec);
+        std::cout << "case 1e (a file that shrank after its copy does not step the bar back, #345) OK\n";
     }
 
     // 2. Cancel lands between changes: the change that was running when

@@ -100,6 +100,18 @@ public:
     // the thread doing the backup. A save backing up hundreds of analysis
     // files over USB takes long enough to need a moving bar.
     void setFileProgress(std::function<void(std::size_t done)> onFile) { m_onFile = std::move(onFile); }
+    // One chunk a file streams past in, so a bar can move while a large
+    // file copies instead of stepping once per file (#345). Files copy in
+    // chunks of CopyChunkBytes; each file is allotted max(1, ceil(size /
+    // CopyChunkBytes)) units, and the callback gets the cumulative units of
+    // the backup()/addToArchive() under way after each chunk, and once
+    // more with a file's whole share when it is done (once only for a file
+    // that is absent or empty), on the thread doing the backup. The value
+    // never goes down, also when a held file is read again, and never
+    // exceeds what the files' sizes allot as they are read, so a bar
+    // totalled from those units is never filled before the copy is done.
+    static constexpr std::uint64_t CopyChunkBytes = 1u << 20;
+    void setCopyProgress(std::function<void(std::uint64_t unitsDone)> onUnit) { m_onUnit = std::move(onUnit); }
     std::vector<application::BackupRecord> list() override;
     application::PruneResult prune(size_t keepCount) override;
     // What prune(keepCount) removes, oldest first: the automatic backups
@@ -239,6 +251,7 @@ private:
     writeArchiveEntries(const std::filesystem::path &dir, const std::vector<std::string> &filePaths);
     std::string recordedPathFor(const std::filesystem::path &source) const;
     std::function<void(std::size_t done)> m_onFile;
+    std::function<void(std::uint64_t unitsDone)> m_onUnit;
     std::filesystem::path resolveRecordedPath(const std::string &recorded) const;
 
     std::filesystem::path m_baseDirectory;

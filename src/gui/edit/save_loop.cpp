@@ -248,20 +248,36 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // do in its total, and ticked through to the end. The three stretches
     // used to be three announcements, and a bar that fills, empties and
     // fills again reads as the save starting over, or as the first bar
-    // having lied. The stretches are the undo copy (one unit per file,
-    // known before the first copy), the items (one each), and the commit
-    // at the end, which has no count of its own and is one unit the bar
-    // sits just short of while it runs. The label says which stretch,
-    // through ctx.status().
-    const size_t backupUnits = ctx.countBackupFiles(upfront);
-    const size_t total = backupUnits + changes.size() + 1;
+    // having lied. The stretches are the undo copy (one unit per chunk a
+    // file holds, rounded up and at least one, known before the first
+    // copy: most of it is a few large database files, and one unit per
+    // file left the bar standing still for the whole of each, #345),
+    // the items (one step each), and the commit at the end, which has no count
+    // of its own and is one step the bar sits just short of while it
+    // runs. The label says which stretch, through ctx.status().
+    //
+    // The items and the commit share a stretch at least as long as the
+    // copy's, cut in equal steps: counted one unit each next to a copy of
+    // a few hundred MB, they got a sliver at the end of a bar the copy had
+    // filled. An undo copy that runs alongside the changes ticks nothing
+    // while it copies, so there the items and the commit share the whole
+    // bar; counted as a stretch of its own, the copy made the first item
+    // jump the bar most of the way (#345).
+    const size_t backupUnits = static_cast<size_t>(ctx.countBackupUnits(upfront));
+    const size_t steps = changes.size() + 1;
+    const size_t stepUnits = backupUnits == 0 ? 1 : std::max<size_t>(1, (backupUnits + steps - 1) / steps);
+    const size_t total = backupUnits + stepUnits * steps;
+    size_t itemsFrom = backupUnits;
+    const auto itemsTick = [&](size_t itemsDone) {
+        return itemsFrom + itemsDone * (total - itemsFrom) / steps;
+    };
     ctx.progress().start("Saving changes", total);
     if (!upfront.empty()) {
         // Not "Backing up": on Restore Metadata that read as the page doing
         // the opposite of what was asked. It is the copy Undo Last Save
         // restores from, and says so.
         ctx.status(QStringLiteral("Saving an undo copy"));
-        qCInfo(lcSave) << "loop: undo copy," << backupUnits << "file(s)";
+        qCInfo(lcSave) << "loop: undo copy," << backupUnits << "unit(s)";
         // A save of playlist edits alone writes the stick's databases only
         // from local scratch copies, at its commit, or straight on after
         // the copy is joined (FormatWriteSession): so its undo copy can be
@@ -280,9 +296,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         });
         try {
             if (playlistEditsAlone && ctx.startUndoCopyInBackground(upfront)) {
+                itemsFrom = 0;
                 qCInfo(lcSave) << "loop: undo copy runs alongside the changes";
             } else {
-                ctx.backupAllNow(upfront, /*countFiles=*/true);
+                ctx.backupAllNow(upfront, /*tickProgress=*/true, backupUnits);
                 qCInfo(lcSave) << "loop: undo copy done";
             }
         } catch (const std::exception &e) {
@@ -405,7 +422,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             result.skippedIds << change->id();
             result.leftAloneIds << change->id();
             result.damagedRowIds << change->id();
-            ctx.progress().tick(backupUnits + ++done);
+            ctx.progress().tick(itemsTick(++done));
             continue;
         }
         ctx.status(change->subject());
@@ -539,7 +556,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         if (outcome.leftAlone) {
             result.leftAloneIds << change->id();
         }
-        ctx.progress().tick(backupUnits + ++done);
+        ctx.progress().tick(itemsTick(++done));
     }
 
     // After a cancel: the changes that did land are committed by the
@@ -567,7 +584,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         ctx.markSaveFailed();
     }
     ctx.status(QStringLiteral("Committing changes to the stick"));
-    ctx.progress().tick(backupUnits + changes.size());
+    ctx.progress().tick(itemsTick(changes.size()));
     // The rows the changes held in memory, written once for the whole
     // save, before anything below reads the stick (the import record, the
     // scratch copies' commit). Not after a failure: the save goes back.

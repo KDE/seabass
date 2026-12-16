@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -97,24 +98,6 @@ std::uint64_t directorySize(const fs::path &dir)
         }
     }
     return total;
-}
-
-// All of `path`, for a backup. Throws when it cannot be read to its end:
-// stored empty or cut short, it would be written over the good file by the
-// undo.
-std::string readForBackup(const fs::path &path)
-{
-    std::optional<std::string> contents;
-    std::string why;
-    const bool read = infrastructure::readWhileOpen(pathToUtf8(path), [&] {
-        contents = infrastructure::readWholeFile(path, &why);
-        return contents.has_value();
-    });
-    if (!read || !contents) {
-        throw std::runtime_error("could not read " + pathToUtf8(path) + " to back it up"
-                                 + (why.empty() ? "" : ": " + why) + infrastructure::lastReplaceNote());
-    }
-    return std::move(*contents);
 }
 
 // The manifest: a "MANIFEST-VERSION" line, an "ORIGIN" line, then one
@@ -770,6 +753,12 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
         stick_backup::PosixArchiveFile file(archivePath, stick_backup::PosixArchiveFile::OpenMode::ReadWrite);
         stick_backup::Zip64Writer writer(file, carried);
         std::size_t begun = 0;
+        // Progress units done so far: a file counts one per CopyChunkBytes
+        // it holds, rounded up, and at least one (#345). And the buffer each
+        // file streams through, so a large database is never held whole in
+        // memory.
+        std::uint64_t units = 0;
+        std::string buffer(static_cast<std::size_t>(CopyChunkBytes), '\0');
         for (const auto &filePath : filePaths) {
             if (m_onFile) {
                 m_onFile(begun);
@@ -785,6 +774,12 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
                     throw std::runtime_error("could not tell whether " + pathToUtf8(source) + " is there, to back it up: "
                                              + ec.message());
                 }
+                // An absent file still counts its one unit, so a total
+                // counted from the files agrees with the ticks.
+                if (m_onUnit) {
+                    m_onUnit(units + 1);
+                }
+                ++units;
                 continue;
             }
             // The recorded path doubles as the entry name, so files that
@@ -797,9 +792,12 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
                 entryName.erase(entryName.begin());
             }
             if (entryName.empty()) {
+                if (m_onUnit) {
+                    m_onUnit(units + 1);
+                }
+                ++units;
                 continue;
             }
-            const std::string contents = readForBackup(source);
             std::int64_t mtime = 0;
             if (auto stamp = fs::last_write_time(longPathSafe(source), ec); !ec) {
                 // fs::file_time_type's epoch is unspecified pre-C++20 and,
@@ -823,9 +821,122 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
                 const auto sysTime = infrastructure::toSystemClock(stamp);
                 mtime = std::chrono::duration_cast<std::chrono::seconds>(sysTime.time_since_epoch()).count();
             }
-            writer.addFileFromMemory(entryName, mtime,
-                                     std::as_bytes(std::span<const char>(contents.data(), contents.size())),
-                                     nullptr, stick_backup::Compression::Deflate);
+            // Streamed past in chunks of CopyChunkBytes rather than read
+            // whole: a few hundred MB of database would otherwise sit in
+            // memory at once, and a bar counting the copy could only step
+            // once per file, standing still for the whole of each large
+            // one (#345). The read still has to be whole, by the rules of
+            // readWholeFile() (#296): the bytes that came are counted
+            // against the file's size and nothing may follow them. Stored
+            // empty or cut short, it would be written over the good file
+            // by the undo.
+            const fs::path prefixed = longPathSafe(source);
+            std::error_code sizeEc;
+            const std::uintmax_t fileSize = fs::file_size(prefixed, sizeEc);
+            const std::uint64_t allotted = sizeEc
+                ? 1
+                : std::max<std::uint64_t>(1,
+                                           (static_cast<std::uint64_t>(fileSize) + CopyChunkBytes - 1)
+                                               / CopyChunkBytes);
+            const std::uint64_t baseUnits = units;
+            // The highest unit told so far: a retry starts the file again,
+            // and the bar must not step back with it.
+            std::uint64_t told = baseUnits;
+            const auto tell = [&](std::uint64_t reached) {
+                if (m_onUnit && reached > told) {
+                    told = reached;
+                    m_onUnit(reached);
+                }
+            };
+            // Held outside the attempt: readWhileOpen() may run it again
+            // when the file turns out to be held, so an attempt only
+            // streams the bytes and the entry is finished once, after the
+            // read as a whole succeeded. A sink dropped unfinished leaves
+            // its bytes as dead space the central directory never lists;
+            // finishing it inside the attempt listed the file once per
+            // attempt.
+            std::optional<stick_backup::Zip64Writer::EntrySink> sink;
+            std::string why;
+            const bool copied = infrastructure::readWhileOpen(pathToUtf8(source), [&] {
+                sink.reset();
+                why.clear();
+                errno = 0;
+                std::ifstream in(prefixed, std::ios::binary);
+                const int openError = errno;
+                if (!in.is_open()) {
+                    why = "it does not open"
+                        + (openError ? " (" + std::generic_category().message(openError) + ")" : std::string());
+                    return false;
+                }
+                std::error_code readEc;
+                const std::uintmax_t size = fs::file_size(prefixed, readEc);
+                if (readEc) {
+                    why = "its size is not known (" + readEc.message() + ")";
+                    return false;
+                }
+                std::optional<std::size_t> stopAt;
+                if (const auto &hook = infrastructure::readStopsAtForTesting()) {
+                    stopAt = hook(pathToUtf8(source));
+                }
+                sink.emplace(writer.beginFile(entryName, mtime, stick_backup::Compression::Deflate));
+                const std::uint64_t total = static_cast<std::uint64_t>(size);
+                std::uint64_t came = 0;
+                std::uint64_t chunks = 0;
+                while (came < total) {
+                    const std::uint64_t want = std::min<std::uint64_t>(CopyChunkBytes, total - came);
+                    in.read(buffer.data(), static_cast<std::streamsize>(want));
+                    std::uint64_t got = static_cast<std::uint64_t>(std::max<std::streamsize>(0, in.gcount()));
+                    if (stopAt && came + got > *stopAt) {
+                        got = *stopAt > came ? *stopAt - came : 0;
+                    }
+                    if (got == 0) {
+                        break;
+                    }
+                    sink->write(std::as_bytes(std::span<const char>(buffer.data(), static_cast<std::size_t>(got))));
+                    came += got;
+                    ++chunks;
+                    tell(baseUnits + std::min<std::uint64_t>(allotted, chunks));
+                    if (got < want) {
+                        break;
+                    }
+                }
+                std::error_code nowEc;
+                if (came != total) {
+                    if (const auto now = fs::file_size(prefixed, nowEc); !nowEc && now != size) {
+                        why = "it changed while it was read";
+                    } else {
+                        why = std::to_string(came) + " of its " + std::to_string(total) + " bytes came";
+                    }
+                    return false;
+                }
+                if (in.peek() != std::ifstream::traits_type::eof()) {
+                    why = "it grew while it was read";
+                    return false;
+                }
+                // Asked of the file system too: on macOS the stream goes on
+                // saying "end of file" once it has met it.
+                const std::uintmax_t now = fs::file_size(prefixed, nowEc);
+                if (nowEc) {
+                    why = "its size is not known (" + nowEc.message() + ")";
+                    return false;
+                }
+                if (now != size) {
+                    why = now > size ? "it grew while it was read" : "it changed while it was read";
+                    return false;
+                }
+                return true;
+            });
+            if (!copied || !sink) {
+                sink.reset();
+                throw std::runtime_error("could not read " + pathToUtf8(source) + " to back it up"
+                                         + (why.empty() ? "" : ": " + why) + infrastructure::lastReplaceNote());
+            }
+            sink->finish();
+            sink.reset();
+            units += allotted;
+            // The file's whole share, however few chunks it came in: the
+            // caller's count of a label is what was told here.
+            tell(units);
             written.emplace_back(entryName, recorded);
         }
         // A central directory after every call, so the record is complete

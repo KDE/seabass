@@ -245,12 +245,17 @@ public:
     // file, so a 201-cue save pays one durable write instead of 201 -- and
     // the whole backup is on the stick before the first live file is
     // touched, which the per-item path could not promise.
-    // `countFiles`: tick progress() once per file, from 0, as the first
-    // stretch of the save's one bar (#58); the save loop announces the
-    // bar, with countBackupFiles() in its total, before calling this. A
-    // backup made in the middle of the item loop must not tick at all,
-    // or the items' own count would move under it.
-    void backupAllNow(const std::vector<BackupTarget> &targets, bool countFiles = false);
+    // `tickProgress`: tick progress() through the undo copy's units, one
+    // per FilesystemBackupStore::CopyChunkBytes a file holds, rounded up
+    // and at least one (#345), from 0, as the first stretch of the save's
+    // one bar (#58). The save loop announces the bar, with
+    // countBackupUnits() in its total, before calling this, and passes
+    // that total as `progressCap`, so a file that grew since the count
+    // cannot tick the bar past it. A backup made in the middle of the
+    // item loop must not tick at all, or the items' own count would move
+    // under it.
+    void backupAllNow(const std::vector<BackupTarget> &targets, bool tickProgress = false,
+                      std::uint64_t progressCap = 0);
     // backupAllNow(targets) on a thread of its own, for a save whose live
     // files are written only from local scratch copies until its commit:
     // the undo copy is taken from the stick while the changes are applied
@@ -281,11 +286,14 @@ public:
     // How many bytes the start of that copy may hash instead of
     // infrastructure::WholeFileStampBudget; none, that.
     static void setUndoCopyHashBudgetForTesting(std::optional<std::uintmax_t> bytes);
-    // How many files backupAllNow(targets) would copy: the targets and
-    // their WAL sidecars, each file once, less what this save already
-    // backed up. The same rule backupAllNow() applies, so the progress
-    // total announced from this is the count it ticks to.
-    size_t countBackupFiles(const std::vector<BackupTarget> &targets) const;
+    // How many progress units backupAllNow(targets) would tick through:
+    // the targets and their WAL sidecars, each file once, less what this
+    // save already backed up, and a file larger than one chunk counts
+    // once per full FilesystemBackupStore::CopyChunkBytes of it, the same
+    // rule the store ticks with (#345). The same rule backupAllNow()
+    // applies, so the progress total announced from this is what it ticks
+    // to.
+    std::uint64_t countBackupUnits(const std::vector<BackupTarget> &targets) const;
     // Throws away the records this save took, for the one case where
     // they are certainly not wanted: the save failed and rollBackSave()
     // put everything back, so they are backups of a stick that never
@@ -672,6 +680,12 @@ private:
         // label's record as absent, not copied, and not counted.
         std::map<std::string, std::vector<std::string>> absentByLabel;
         size_t files() const;
+        // Progress units for the bar: one per
+        // FilesystemBackupStore::CopyChunkBytes a file in byLabel holds,
+        // rounded up and at least one, and one per file in absentByLabel, the same rule the store
+        // ticks with (#345).
+        std::uint64_t units() const;
+        static std::uint64_t unitsOf(const std::vector<std::string> &files);
     };
     BackupPlan planBackup(const std::vector<BackupTarget> &targets) const;
 

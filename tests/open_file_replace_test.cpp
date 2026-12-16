@@ -40,6 +40,8 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
 #include "scratch_path.hpp"
 
@@ -627,6 +629,26 @@ int main()
         letGo();
         check(result.error.isEmpty() && asked >= 4 && read(stick.db) == "after" && read(stick.pdb) == "after",
               "held while it is copied, the save carries on: " + result.error.toStdString());
+        // Each held attempt began the archive entry again: the copy that
+        // went through must be the only export.pdb the undo record lists,
+        // and it holds the file as it was (#345).
+        int pdbEntries = 0;
+        std::string stored;
+        for (const auto &backup : result.backups) {
+            const fs::path archive = pathFromQString(backup.backupDir) / pathFromQString(backup.id) / "backup.zip";
+            namespace sb = infrastructure::stick_backup;
+            sb::PosixArchiveFile file(archive, sb::PosixArchiveFile::OpenMode::ReadOnly);
+            const sb::Zip64Reader reader = sb::Zip64Reader::open(file);
+            for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+                if (reader.entries()[i].name.ends_with("/export.pdb")) {
+                    ++pdbEntries;
+                    stored = reader.readEntryToString(i);
+                }
+            }
+        }
+        check(pdbEntries == 1, "the undo record lists export.pdb once, not once per attempt: "
+                                   + std::to_string(pdbEntries));
+        check(stored == "pdb before", "and holds it as it was: " + stored);
     }
     // Going back never takes another program's work with it: a file it
     // changed while the save waited stays, is named, and the undo records

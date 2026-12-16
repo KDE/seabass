@@ -462,12 +462,43 @@ size_t SaveContext::BackupPlan::files() const
     return total;
 }
 
-size_t SaveContext::countBackupFiles(const std::vector<BackupTarget> &targets) const
+std::uint64_t SaveContext::BackupPlan::unitsOf(const std::vector<std::string> &files)
 {
-    return planBackup(targets).files();
+    // The store's own rule (#345): a file counts one unit per
+    // CopyChunkBytes it holds, rounded up, and at least one; a file that
+    // is not there counts one.
+    constexpr std::uint64_t chunk = infrastructure::backup::FilesystemBackupStore::CopyChunkBytes;
+    std::uint64_t total = 0;
+    for (const std::string &file : files) {
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(pathFromUtf8(file), ec);
+        if (ec) {
+            total += 1;
+        } else {
+            total += std::max<std::uint64_t>(1, (static_cast<std::uint64_t>(size) + chunk - 1) / chunk);
+        }
+    }
+    return total;
 }
 
-void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool countFiles)
+std::uint64_t SaveContext::BackupPlan::units() const
+{
+    std::uint64_t total = 0;
+    for (const auto &entry : byLabel) {
+        total += unitsOf(entry.second);
+    }
+    for (const auto &entry : absentByLabel) {
+        total += entry.second.size();
+    }
+    return total;
+}
+
+std::uint64_t SaveContext::countBackupUnits(const std::vector<BackupTarget> &targets) const
+{
+    return planBackup(targets).units();
+}
+
+void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool tickProgress, std::uint64_t progressCap)
 {
     joinUndoCopy();
     BackupPlan plan = planBackup(targets);
@@ -480,21 +511,43 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
     // sit in Manage Backups taking space on a stick that has none. A
     // label that already had a record keeps it -- addToArchive() leaves
     // a record exactly as it was when it fails.
-    // Ticked for the progress bar: a sync of a few hundred tracks backs
-    // up a few hundred analysis files over USB, which took long enough
-    // with a still bar to look like a hang. Not announced here: the save
-    // loop announced its one bar already, with countBackupFiles() as the
-    // first stretch of the total (#58).
-    const size_t totalFiles = plan.files();
-    size_t filesBefore = 0;
-    struct ClearFileProgress
+    // Ticked for the progress bar, in the undo copy's units: a sync of a
+    // few hundred tracks backs up a few hundred analysis files over USB,
+    // which took long enough with a still bar to look like a hang, and
+    // most of an undo copy is a few large database files, which step only
+    // once per file counted that way, so a file larger than one chunk
+    // ticks once per chunk as it copies (#345). Not announced here: the
+    // save loop announced its one bar already, with countBackupUnits() as
+    // the first stretch of the total (#58), passed as `progressCap` so a
+    // file that grew since that count cannot tick past it.
+    const std::uint64_t totalUnits = plan.units();
+    const std::uint64_t cap = progressCap != 0 ? progressCap : totalUnits;
+    std::uint64_t unitsBefore = 0;
+    // The units the store told for the label it is copying, and the
+    // highest tick given: a label's stretch is what its copy told, not
+    // its files' sizes asked again, so a file that shrank once copied (a
+    // WAL checkpointed meanwhile) cannot step the bar back (#345).
+    std::uint64_t toldInLabel = 0;
+    std::uint64_t ticked = 0;
+    const auto tickTo = [this, &ticked, cap](std::uint64_t reached) {
+        ticked = std::max(ticked, std::min(reached, cap));
+        progress().tick(static_cast<size_t>(ticked));
+    };
+    const bool storeTells = tickProgress && totalUnits > 0;
+    struct ClearCopyProgress
     {
         infrastructure::backup::FilesystemBackupStore &store;
-        ~ClearFileProgress() { store.setFileProgress({}); }
-    } clearFileProgress{archiveStore()};
-    if (countFiles && totalFiles > 0) {
-        archiveStore().setFileProgress(
-            [this, &filesBefore](std::size_t done) { progress().tick(filesBefore + done); });
+        ~ClearCopyProgress()
+        {
+            store.setCopyProgress({});
+            store.setFileProgress({});
+        }
+    } clearCopyProgress{archiveStore()};
+    if (storeTells) {
+        archiveStore().setCopyProgress([&unitsBefore, &toldInLabel, &tickTo](std::uint64_t done) {
+            toldInLabel = std::max(toldInLabel, done);
+            tickTo(unitsBefore + done);
+        });
     }
 
     std::vector<std::string> madeHere;
@@ -508,6 +561,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
         for (const std::string &label : labelOrder) {
             const std::vector<std::string> &files = byLabel[label];
             const std::vector<std::string> &absent = plan.absentByLabel[label];
+            toldInLabel = 0;
             auto existing = m_recordByLabel.find(label);
             application::BackupRecord record;
             const auto started = std::chrono::steady_clock::now();
@@ -546,9 +600,10 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool co
             for (const std::string &file : absent) {
                 m_backedUp[application::normalizedPathKey(file)] = record.id;
             }
-            filesBefore += files.size();
-            if (countFiles) {
-                progress().tick(filesBefore);
+            unitsBefore += (storeTells ? toldInLabel : BackupPlan::unitsOf(files))
+                + static_cast<std::uint64_t>(absent.size());
+            if (tickProgress) {
+                tickTo(unitsBefore);
             }
         }
         stopIfCopiedFilesChanged();
@@ -672,6 +727,9 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
         m_undoCopyNotes.clear();
     }
     store.setFileProgress({});
+    // Nor in units: the save's own thread ticks those, once per change,
+    // and a worker ticking them too would race it.
+    store.setCopyProgress({});
     store.setArchiveRepairLog([this](const std::string &note) {
         const std::lock_guard<std::mutex> lock(m_undoCopyNotesMutex);
         m_undoCopyNotes.push_back(note);
