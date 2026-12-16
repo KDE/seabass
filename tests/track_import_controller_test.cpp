@@ -6849,6 +6849,64 @@ int main(int argc, char **argv)
             std::cout << "case 33p (a controller gone during the flush keeps the lock until it has ended) OK\n";
         }
 
+        // 33q. Possible duplicates answered while the tracks copied ahead
+        //      are still written out (the result opens before that ends):
+        //      the answer holds. Closed: saved without them once the flush
+        //      ends. Taken in: saved with them, in one save. Taken back:
+        //      taken off. Never the lock kept with nothing to answer.
+        {
+            // "now one.wav" is on the stick since 33c: this one has its
+            // name and length, not its bytes.
+            const auto answerDuringFlush = [&](const std::string &folder, std::int16_t mark) {
+                writeWav(computer / folder / (folder + " one.wav"), 44100, mark);
+                writeWav(computer / folder / (folder + " two.wav"), 44100, static_cast<std::int16_t>(mark + 1));
+                writeWav(computer / folder / "now one.wav", 44100, static_cast<std::int16_t>(mark + 2));
+                importNow(computer / folder, QString::fromStdString(folder));
+                holdTheFlush();
+                assert(!controller.busy() && controller.copyingAhead());
+                std::cout << "  33q " << folder << ": possible duplicates "
+                          << controller.lastResult().value("possibleDuplicates").toInt() << "\n";
+                assert(controller.lastResult().value("possibleDuplicates").toInt() == 1);
+            };
+            const auto savedAfterFlush = [&]() {
+                assert(finished.isEmpty() && !session->writing());
+                flushHeld->store(false);
+                assert(waitUntil([&] {
+                    return !finished.isEmpty() && !controller.busy() && !controller.copyingAhead() && lockFree();
+                }));
+                std::cout << "  33q save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
+                assert(finished.size() == 1);
+                assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+                assert(waitingFiles().empty());
+            };
+
+            // OK while the flush runs.
+            answerDuringFlush("early", 110);
+            controller.resultClosed();
+            savedAfterFlush();
+            assert(onStickNamed("early one.wav") && onStickNamed("early two.wav"));
+
+            // "Import possible duplicates too" while the flush runs.
+            answerDuringFlush("eager", 113);
+            assert(controller.importPossibleDuplicates());
+            controller.resultClosed();
+            savedAfterFlush();
+            assert(controller.lastResult().value("staged").toInt() == 3);
+            assert(onStickNamed("eager one.wav") && onStickNamed("eager two.wav"));
+
+            // Taken back while the flush runs.
+            answerDuringFlush("hasty", 116);
+            controller.dropStaged();
+            controller.resultClosed();
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !controller.copyingAhead() && lockFree() && waitingFiles().empty();
+            }));
+            assert(finished.isEmpty() && session->pendingCount() == 0);
+            assert(!onStickNamed("hasty one.wav") && !onStickNamed("hasty two.wav"));
+            std::cout << "case 33q (possible duplicates answered during the flush: the answer holds) OK\n";
+        }
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }

@@ -906,6 +906,13 @@ bool TrackImportController::importPossibleDuplicates()
     if (m_possibleDuplicates.empty() || m_request.offered.empty() || !allowedToStage()) {
         return false;
     }
+    // Taken in while the tracks copied ahead are still written out (the
+    // result opens before that ends): prepared again once it has ended,
+    // so that the copy is not flushed twice at once (finishAhead()).
+    if (m_ahead && m_aheadFlushing) {
+        m_aheadTakeLater = true;
+        return true;
+    }
     ImportRequest again = m_request;
     again.importAnyway.insert(m_possibleDuplicates.begin(), m_possibleDuplicates.end());
     // The batch staged from the offer waits until the new one is ready,
@@ -1863,9 +1870,7 @@ void TrackImportController::finishAhead(bool staged)
     }
     m_aheadFlushing = true;
     m_aheadCancelled = false;
-    // Possible duplicates wait for an answer: the save waits for it too,
-    // so that it does not leave out tracks the person still takes in.
-    const bool awaitAnswer = !m_possibleDuplicates.empty();
+    m_aheadTakeLater = false;
     emit aheadChanged();
     m_aheadFlush = runAhead(
         [ahead = m_ahead, hook = m_aheadFlushForTesting]() mutable {
@@ -1886,7 +1891,7 @@ void TrackImportController::finishAhead(bool staged)
             }
             return QString::fromStdString(held->flush());
         },
-        [this, awaitAnswer](const QString &flushError) {
+        [this](const QString &flushError) {
             m_aheadFlushing = false;
             m_aheadFlush = {};
             if (std::exchange(m_aheadCancelled, false)) {
@@ -1926,7 +1931,26 @@ void TrackImportController::finishAhead(bool staged)
                        "taken off again. The import waits for Save: press Save once that save has finished."));
                 return;
             }
-            if (awaitAnswer && !m_aheadSaveAsked) {
+            // Answered while the flush ran: the person may answer as soon
+            // as the result opens, which is before the flush has ended.
+            // Taken back: nothing to save.
+            if (m_stagedImports.empty()) {
+                dropAhead();
+                return;
+            }
+            // Taken in: prepared again with them, and saved in one save
+            // (importPossibleDuplicates()); refused, its words say why.
+            if (std::exchange(m_aheadTakeLater, false)) {
+                m_aheadAwaiting = true;
+                if (!importPossibleDuplicates()) {
+                    dropAhead();
+                }
+                return;
+            }
+            // Possible duplicates still wait for an answer: the save waits
+            // for it too, so that it does not leave out tracks the person
+            // still takes in. Closed already, or Save pressed: saved now.
+            if (m_resultOpen && !m_possibleDuplicates.empty() && !m_aheadSaveAsked) {
                 m_aheadAwaiting = true;
                 emit aheadChanged();
                 return;
@@ -1993,6 +2017,7 @@ void TrackImportController::dropAhead(const QString &why)
     }
     m_keep = false;
     m_aheadAwaiting = false;
+    m_aheadTakeLater = false;
     holdSaves(false);
     // A Save pressed while the lock was held runs once it is let go;
     // not after a failure, whose words say what to do.

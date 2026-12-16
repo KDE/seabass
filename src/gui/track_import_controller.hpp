@@ -681,6 +681,9 @@ private:
     // Copied and flushed, held back from the save while the offer's
     // possible duplicates wait for an answer (saveAwaited()).
     bool m_aheadAwaiting = false;
+    // The possible duplicates were taken in while the copy was flushed:
+    // the offer is prepared again with them once the flush has ended.
+    bool m_aheadTakeLater = false;
     // What the copy ahead copies, in its order: the plan it was started
     // with, which an offer prepared again replaces in m_aheadPlan.
     std::vector<infrastructure::track_import::CopyAheadFile> m_aheadFiles;
