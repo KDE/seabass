@@ -251,11 +251,11 @@ public:
     // one bar (#58). The save loop announces the bar, with
     // countBackupUnits() in its total, before calling this, and passes
     // that total as `progressCap`, so a file that grew since the count
-    // cannot tick the bar past it. A backup made in the middle of the
+    // cannot tick the bar past it; without one, the count made here caps. A backup made in the middle of the
     // item loop must not tick at all, or the items' own count would move
     // under it.
     void backupAllNow(const std::vector<BackupTarget> &targets, bool tickProgress = false,
-                      std::uint64_t progressCap = 0);
+                      std::optional<std::uint64_t> progressCap = std::nullopt);
     // backupAllNow(targets) on a thread of its own, for a save whose live
     // files are written only from local scratch copies until its commit:
     // the undo copy is taken from the stick while the changes are applied

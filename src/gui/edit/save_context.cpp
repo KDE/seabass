@@ -499,7 +499,8 @@ std::uint64_t SaveContext::countBackupUnits(const std::vector<BackupTarget> &tar
     return planBackup(targets).units();
 }
 
-void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool tickProgress, std::uint64_t progressCap)
+void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool tickProgress,
+                               std::optional<std::uint64_t> progressCap)
 {
     joinUndoCopy();
     BackupPlan plan = planBackup(targets);
@@ -522,7 +523,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
     // the first stretch of the total (#58), passed as `progressCap` so a
     // file that grew since that count cannot tick past it.
     const std::uint64_t totalUnits = plan.units();
-    const std::uint64_t cap = progressCap != 0 ? progressCap : totalUnits;
+    const std::uint64_t cap = progressCap.value_or(totalUnits);
     std::uint64_t unitsBefore = 0;
     // The units the store told for the label it is copying, and the
     // highest tick given: a label's stretch is what its copy told, not
