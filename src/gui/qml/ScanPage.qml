@@ -4713,10 +4713,19 @@ Page {
                     text: queued.playlist.length > 0 ? qsTr("%1, into \"%2\"").arg(queued.name).arg(queued.playlist)
                                                      : queued.name}))
                 onWaitingDropped: (key) => root.trackImportController.dropQueued(Number(key))
-                actions: queuePaused ? [{key: "resumeQueue", text: qsTr("Start again")}] : []
+                // Import now: the tracks go onto the stick while they are
+                // analysed, and are saved as soon as that is done.
+                readonly property bool canImportNow: root.trackImportController.canImportNow === true
+                readonly property bool copyingAhead: root.trackImportController.copyingAhead === true
+                actions: queuePaused ? [{key: "resumeQueue", text: qsTr("Start again")}]
+                    : canImportNow ? [{key: "importNow",
+                                       text: qsTr("Import %n tracks", "", root.trackImportController.importNowCount ?? 0)}]
+                    : []
                 onActionTriggered: (key) => {
                     if (key === "resumeQueue") {
                         root.trackImportController.resumeQueue();
+                    } else if (key === "importNow") {
+                        root.trackImportController.importNow();
                     }
                 }
                 // Not while the save waits to put the stick back: that has
@@ -4779,7 +4788,12 @@ Page {
                     file => step === "analysis" ? qsTr("Analysing %1").arg(file) : qsTr("Reading %1").arg(file))
                 note: copyNotice.length > 0 ? copyNotice
                     : copying ? qsTr("Do not remove the stick until the copy is done. Edits wait until then.")
-                    : copyDone ? "" : qsTr("Nothing is written until you save.")
+                    : copyDone ? ""
+                    : copyingAhead ? qsTr("%1 of %n tracks copied to the stick. They are saved as soon as the analysis "
+                                          + "is done. Do not remove the stick until then.", "",
+                                          root.trackImportController.aheadTotal ?? 0)
+                                         .arg(root.trackImportController.aheadOnStick ?? 0)
+                    : qsTr("Nothing is written until you save.")
                 summary: copying ? root.trackImportController.copyText ?? ""
                     : copyDone ? root.copyDoneText
                     : queueOnly ? (queuePaused ? qsTr("The queue stopped: %1 waiting").arg(queue.length)

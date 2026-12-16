@@ -75,6 +75,13 @@ TestCase {
             property bool queuePaused: false
             function dropQueued(id) { calls.push(["dropQueued", id]); return true; }
             function resumeQueue() { calls.push(["resumeQueue"]); }
+            // Import now: the tracks copied while they are analysed.
+            property bool canImportNow: false
+            property int importNowCount: 0
+            property bool copyingAhead: false
+            property int aheadOnStick: 0
+            property int aheadTotal: 0
+            function importNow() { calls.push(["importNow"]); return true; }
             // Held while a result is open; counted apart from calls, so
             // the tests that compare calls need not know of it.
             property bool queueWaitsForResult: false
@@ -555,6 +562,64 @@ TestCase {
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["resumeQueue"]]));
         fake.queuePaused = false;
         tryVerify(() => strip.actions.length === 0, 5000, "nothing to start once it runs");
+    }
+
+    // While the tracks are analysed, Import now copies them to the stick
+    // and saves them once the analysis is done; the note then counts the
+    // tracks on the stick instead of saying nothing is written.
+    function test_importNowCopiesWhileAnalysing() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        fake.busy = true;
+        fake.progressStep = "analysis";
+        tryCompare(strip, "visible", true);
+        compare(findChild(strip, "passiveProgressAction_importNow"), null, "not before the files are planned");
+        fake.importNowCount = 3;
+        fake.canImportNow = true;
+        tryVerify(() => findChild(strip, "passiveProgressAction_importNow") !== null, 5000, "Import now is offered");
+        const importNow = findChild(strip, "passiveProgressAction_importNow");
+        compare(importNow.text, "Import 3 tracks");
+        mouseClick(importNow);
+        compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["importNow"]]));
+        fake.canImportNow = false;
+        fake.copyingAhead = true;
+        fake.aheadTotal = 3;
+        fake.aheadOnStick = 1;
+        tryVerify(() => strip.actions.length === 0, 5000, "offered once");
+        const note = findChild(strip, "passiveProgressNote");
+        compare(note.text, "1 of 3 tracks copied to the stick. They are saved as soon as the analysis is done. "
+                           + "Do not remove the stick until then.");
+        verify(note.text.indexOf("\u2014") < 0 && note.text.indexOf("--") < 0, "no dashes on screen");
+        fake.aheadOnStick = 3;
+        compare(note.text.indexOf("3 of 3"), 0);
+        // Cancel stops the analysis and its copy alike.
+        mouseClick(findChild(strip, "passiveProgressCancel"));
+        compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["cancel"]]));
+        fake.copyingAhead = false;
+        fake.busy = false;
+        fake.progressStep = "";
+        fake.importNowCount = 0;
+        fake.aheadTotal = 0;
+        fake.aheadOnStick = 0;
+    }
+
+    // A queue stopped by a failure or a cancel keeps Start again, never
+    // Import now, as its action.
+    function test_aStoppedQueueOffersNoImportNow() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        fake.queuePaused = true;
+        fake.canImportNow = true;
+        fake.importNowCount = 2;
+        fake.queue = [{id: 8, name: "Import 2 more tracks", playlist: ""}];
+        tryCompare(strip, "visible", true);
+        compare(strip.actions.map(a => a.key).join("|"), "resumeQueue");
+        fake.queuePaused = false;
+        fake.canImportNow = false;
+        fake.importNowCount = 0;
+        fake.queue = [];
     }
 
     // A background copy that fell short (failed, cancelled, the stick
