@@ -950,7 +950,11 @@ Page {
         readonly property bool aheadSaved: aheadSeen && !aheadAtWork
                                            && (root.trackImportController.stagedCount ?? 0) === 0
         detailText: (staged > 0
+                // Waiting on the stick for the answer; while they are still
+                // written out (the result opens before that ends) they are
+                // told as being copied.
                 ? (aheadAtWork && root.trackImportController.aheadAwaitingAnswer === true
+                   && root.trackImportController.aheadFlushing !== true
                     ? qsTr("They are copied ahead to the stick (%1 MB).")
                     : aheadAtWork
                     ? qsTr("They are being copied to the stick (%1 MB) and saved to every library on it, "

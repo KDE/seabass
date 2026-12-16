@@ -256,6 +256,9 @@ class TrackImportController : public QObject
     // its write lock held, until the result's possible duplicates are
     // answered: the result says so.
     Q_PROPERTY(bool aheadAwaitingAnswer READ aheadAwaitingAnswer NOTIFY aheadChanged)
+    // Of that, the part where they are still written out: the result opens
+    // before it ends, and until then nothing waits on the stick yet.
+    Q_PROPERTY(bool aheadFlushing READ aheadFlushing NOTIFY aheadChanged)
     // Save was pressed while the tracks are copied ahead: it runs as soon
     // as the analysis is done, and the progress says so.
     Q_PROPERTY(bool aheadSaveAsked READ aheadSaveAsked NOTIFY aheadChanged)
@@ -334,6 +337,10 @@ public:
     bool aheadAwaitingAnswer() const
     {
         return m_ahead != nullptr && (m_aheadAwaiting || m_aheadFlushing);
+    }
+    bool aheadFlushing() const
+    {
+        return m_ahead != nullptr && m_aheadFlushing;
     }
     bool aheadSaveAsked() const
     {

@@ -82,6 +82,7 @@ TestCase {
             property int aheadOnStick: 0
             property int aheadTotal: 0
             property bool aheadAwaitingAnswer: false
+            property bool aheadFlushing: false
             property bool aheadSaveAsked: false
             property bool aheadSaving: false
             function importNow() { calls.push(["importNow"]); return true; }
@@ -843,8 +844,12 @@ TestCase {
         const fake = page.trackImportController;
         fake.lastResult = {staged: 2, megabytes: 10.5, playlist: "", note: "", notImported: [], possibleDuplicates: 0};
         fake.stagedCount = 2;
+        // As the controller has it: the result opens, then the flush
+        // starts, which counts as waiting for an answer too.
         fake.copyingAhead = true;
         fake.resultReady();
+        fake.aheadFlushing = true;
+        fake.aheadAwaitingAnswer = true;
         const dialog = findChild(page, "importResultDialog");
         tryCompare(dialog, "opened", true);
         const savePress = "Save copies them";
@@ -854,6 +859,8 @@ TestCase {
         // The flush is done and the save writes.
         fake.aheadSaving = true;
         fake.copyingAhead = false;
+        fake.aheadFlushing = false;
+        fake.aheadAwaitingAnswer = false;
         verify(dialog.detailText.indexOf(savePress) < 0, dialog.detailText);
         verify(dialog.detailText.indexOf("with no Save to press") > 0, dialog.detailText);
         // Saved: told as done.
