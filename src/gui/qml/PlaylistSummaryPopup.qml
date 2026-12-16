@@ -268,7 +268,7 @@ PanelPopup {
                 Layout.fillWidth: true
                 spacing: Theme.rowSpacing
 
-                // A folder: its playlists' mosaics as a cover flow, the
+                // A folder: its playlists' mosaics as a sliding row of covers, the
                 // first in front and the next ones turned away at its
                 // sides; the pointer on it slides through them.
                 Item {
