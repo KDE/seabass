@@ -146,7 +146,11 @@ struct CopyAhead::State {
             }
             const std::uint64_t needed = onStickSize(sourceSize(file.source)) + options.reserveBytes;
             const std::optional<std::uint64_t> free = available();
-            if (!free || *free < needed) {
+            if (!free) {
+                stopUnasked(index);
+                return;
+            }
+            if (*free < needed) {
                 stopFull(index);
                 return;
             }
@@ -220,7 +224,11 @@ struct CopyAhead::State {
                 // A copy that failed for want of room is the stick full,
                 // and so is every one after it.
                 const std::optional<std::uint64_t> left = available();
-                if (!left || *left < needed) {
+                if (!left) {
+                    stopUnasked(index);
+                    return;
+                }
+                if (*left < needed) {
                     stopFull(index);
                     return;
                 }
@@ -257,6 +265,17 @@ struct CopyAhead::State {
             return "could not look at the place for " + name + " on the stick; not copied";
         }
         return name + " is on the stick already; not replaced";
+    }
+
+    // The stick did not say how much room it has: gone, most likely.
+    // Never told as a full stick.
+    void stopUnasked(std::size_t index)
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        const std::size_t left = files.size() - index;
+        stopped = "Seabass could not ask the stick how much room it has left, so " + std::to_string(left)
+            + (left == 1 ? " track was" : " tracks were")
+            + " not copied. The stick may have been removed: check that it is still plugged in.";
     }
 
     void stopFull(std::size_t index)

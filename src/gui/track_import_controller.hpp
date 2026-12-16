@@ -339,6 +339,12 @@ public:
     // the stick is flushed: for a test that holds the flush, or (a
     // non-empty answer) has it fail with those words. Null: none.
     void setAheadFlushForTesting(std::function<std::string()> hook) { m_aheadFlushForTesting = std::move(hook); }
+    // Changes the options of the next copy ahead (its free room asked of
+    // a stick that fills up, or stops answering): for a test. Null: none.
+    void setCopyAheadOptionsForTesting(std::function<void(infrastructure::track_import::CopyAhead::Options &)> hook)
+    {
+        m_aheadOptionsForTesting = std::move(hook);
+    }
 
     // Offers `files` (local files and folders, as urls or paths) for
     // import onto the stick whose PIONEER folder is rekordboxPath and
@@ -666,6 +672,7 @@ private:
     // Save was pressed while the copy held the lock (holdSaves()).
     bool m_aheadSaveAsked = false;
     std::function<std::string()> m_aheadFlushForTesting;
+    std::function<void(infrastructure::track_import::CopyAhead::Options &)> m_aheadOptionsForTesting;
     bool m_aheadCancelled = false;
     // The save that takes them runs.
     bool m_aheadSaving = false;

@@ -1792,6 +1792,9 @@ bool TrackImportController::importNow()
             },
             Qt::QueuedConnection);
     };
+    if (m_aheadOptionsForTesting) {
+        m_aheadOptionsForTesting(options);
+    }
     auto ahead = std::make_shared<CopyAhead>(
         pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(any.toStdString())),
         m_aheadPlan,
@@ -1862,6 +1865,14 @@ void TrackImportController::finishAhead(bool staged)
                 return;
             }
             if (!m_ahead) {
+                return;
+            }
+            // A copy that stopped short (the stick full, or not
+            // answering): a save now would meet the same.
+            if (const std::string stopped = m_ahead->stopped(); !stopped.empty()) {
+                dropAhead(QString::fromStdString(stopped) + QLatin1Char(' ')
+                          + tr("Nothing was saved, and the tracks copied ahead were taken off again. The import "
+                               "waits for Save."));
                 return;
             }
             if (!m_session || m_session->writing() || !m_session->stickPresent()) {

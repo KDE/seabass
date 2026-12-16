@@ -150,8 +150,8 @@ public:
     // How many files are on the stick so far.
     std::size_t onStickCount() const;
     // Why the worker stopped before the last file other than by a cancel
-    // (the stick ran out of room), in words for the person; empty
-    // otherwise.
+    // (the stick ran out of room, or did not say how much it has), in
+    // words for the person; empty otherwise.
     std::string stopped() const;
     // Whether the worker stopped for a cancel.
     bool cancelled() const;

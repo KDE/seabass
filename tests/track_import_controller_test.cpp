@@ -6516,6 +6516,47 @@ int main(int argc, char **argv)
         session->discard();
         std::cout << "case 33h (Cancel during the flush takes the files copied ahead off) OK\n";
 
+        // 33i. The stick fills while the tracks are copied ahead: what
+        //      stopped the copy is said, nothing is saved, the files are
+        //      taken off, and the batch waits for Save. A stick that stops
+        //      answering is not called full (copy_ahead_test 6b).
+        {
+            auto asked = std::make_shared<std::atomic<int>>(0);
+            controller.setCopyAheadOptionsForTesting([asked](infrastructure::track_import::CopyAhead::Options &options) {
+                options.availableSpace = [asked](const fs::path &) {
+                    // The refusal, then the first file: room; then full.
+                    return std::optional<std::uint64_t>(++*asked <= 2 ? (std::uint64_t{1} << 40) : 1024);
+                };
+            });
+            writeWav(computer / "Full" / "full one.wav", 44100, 65);
+            writeWav(computer / "Full" / "full two.wav", 44100, 66);
+            hold->store(true);
+            controller.resultClosed();
+            assert(session->pendingCount() == 0);
+            assert(controller.importFiles(pioneer,
+                                          engine,
+                                          {QUrl::fromLocalFile(pathToQString(computer / "Full"))},
+                                          QStringLiteral("Full"),
+                                          true));
+            assert(waitUntil([&] {
+                return controller.canImportNow();
+            }));
+            assert(controller.importNow());
+            controller.setCopyAheadOptionsForTesting(nullptr);
+            finished.clear();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree() && waitingFiles().empty();
+            }));
+            std::cout << "  33i said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().contains(QLatin1String("ran out of room")));
+            assert(controller.errorMessage().contains(QLatin1String("waits for Save")));
+            assert(finished.isEmpty() && session->pendingCount() > 0);
+            assert(!onStickNamed("full one.wav") && !onStickNamed("full two.wav"));
+            session->discard();
+            std::cout << "case 33i (the stick full during the copy ahead: said, nothing saved) OK\n";
+        }
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }

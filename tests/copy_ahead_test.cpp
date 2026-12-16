@@ -315,6 +315,29 @@ int main()
                      "so) OK\n";
     }
 
+    // 6b. The stick stops saying how much room it has (pulled): the copy
+    //     stops and says so, never as a stick that ran out of room.
+    {
+        CopyAhead::Options options = roomy();
+        int asked = 0;
+        options.availableSpace = [&](const fs::path &) {
+            ++asked;
+            return asked <= 2 ? std::optional<std::uint64_t>(std::uint64_t{1} << 40) : std::nullopt;
+        };
+        CopyAhead copy(stick, plan("SixB"), options);
+        assert(copy.start().empty());
+        copy.wait();
+        assert(copy.copied(0) && !copy.copied(1) && !copy.copied(2));
+        const std::string why = copy.stopped();
+        std::cout << "  6b: " << why << "\n";
+        assert(why.find("ran out of room") == std::string::npos && "not a full stick");
+        assert(why.find("removed") != std::string::npos && why.find("2 tracks") != std::string::npos);
+        assert(!hasDash(why) && !copy.cancelled());
+        copy.removeCopied();
+        assert(filesUnder(stick).empty());
+        std::cout << "case 6b (a stick that stops answering is not called full) OK\n";
+    }
+
     // 7. A flush that fails marks nothing flushed, so the save does not
     //    take the files.
     {
