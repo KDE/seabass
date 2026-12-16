@@ -253,7 +253,8 @@ TestCase {
     function test_pageEmptyFolderSaysSo() {
         const page = makePage();
         pickFolder(page, "Nothing");
-        pressShowAll(page);
+        // Nothing to list: no button to ask for it.
+        verify(!findChild(page, "folderTracksEmptyState").visible);
         const list = findChild(page, "trackListView");
         tryCompare(list, "count", 0);
         const empty = findChild(page, "trackListEmptyState");
@@ -391,13 +392,14 @@ TestCase {
         verify(!timer.running);
         compare(timer.interval, 1300);
         compare(stack.flipIndex, 0);
+        // The pointer coming on moves it at once, not at the first tick.
         stack.hovering = true;
         verify(timer.running);
-        timer.triggered();
         tryCompare(stack, "flipIndex", 1);
         tryCompare(stack, "slide", 0);
-        stack.advance();
-        compare(stack.flipIndex, 2);
+        timer.triggered();
+        tryCompare(stack, "flipIndex", 2);
+        tryCompare(stack, "slide", 0);
         stack.advance();
         compare(stack.flipIndex, 0);
         stack.advance();

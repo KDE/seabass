@@ -186,6 +186,15 @@ Page {
     property var shownFolderPlaylists: []
     property bool folderTracksLoaded: false
     readonly property bool folderShown: root.shownFolder.length > 0
+    // Whether the folder shown may hold a track: a folder without
+    // playlists, or whose playlists are all known to be empty, has nothing
+    // to list, so it says so at once and offers no button.
+    readonly property bool folderMayHoldTracks: {
+        const counts = scanController.playlistTrackCounts || {};
+        return root.shownFolderPlaylists.some(name => counts[name] === undefined || counts[name] > 0);
+    }
+    // A folder asked about and not read yet: the button stands for its list.
+    readonly property bool folderAwaitsButton: root.folderShown && !root.folderTracksLoaded && root.folderMayHoldTracks
     readonly property string folderReadOnlyText: qsTr("This is a folder. It shows all tracks in its subfolders and playlists, so the list cannot be changed here.")
     // The folder's own name, as its sidebar row has it.
     readonly property string folderLabel: {
@@ -5538,7 +5547,7 @@ Page {
                 // until the button is pressed.
                 EmptyState {
                     objectName: "folderTracksEmptyState"
-                    visible: root.folderShown && !root.folderTracksLoaded && !scanController.busy
+                    visible: root.folderAwaitsButton && !scanController.busy
                     iconName: "folder"
                     text: qsTr("The tracks under this folder are not listed yet.")
                     actionText: qsTr("Show All Tracks Under This Folder")
@@ -5547,7 +5556,7 @@ Page {
                 EmptyState {
                     objectName: "trackListEmptyState"
                     visible: trackListView.count === 0 && !scanController.busy
-                        && !(root.folderShown && !root.folderTracksLoaded)
+                        && !root.folderAwaitsButton
                     iconName: "edit-find"
                     text: searchField.text.length === 0 ? (root.showingRecordings ? qsTr("No recordings found.")
                         : root.folderShown ? qsTr("No tracks under this folder.") : qsTr("No tracks found."))

@@ -306,8 +306,12 @@ PanelPopup {
                         folderStack.slide = 0;
                         folderStack.flipIndex = 0;
                     }
+                    // The pointer coming onto it moves it at once, so the
+                    // flow is found without waiting for the first tick.
                     onHoveringChanged: {
-                        if (!hovering) {
+                        if (hovering) {
+                            folderStack.flip();
+                        } else {
                             folderStack.reset();
                         }
                     }
