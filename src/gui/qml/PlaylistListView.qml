@@ -1031,6 +1031,8 @@ ListView {
             Behavior on y { NumberAnimation { duration: Theme.shortTransitionDuration } }
         }
         onHeldChanged: root.rowHeld = held
+        // A row made anew under the pointer (a scan refresh) is destroyed
+        // while held: the list must not stay held for the next press.
         onRowDragStarted: root.beginRowDrag(treeRow)
         onRowDragMoved: scenePosition => root.moveRowDrag(scenePosition)
         onRowDragFinished: root.endRowDrag()
@@ -1100,7 +1102,12 @@ ListView {
         }
         onRowHoveredChanged: root.noteSummaryHover(this, rowHovered && hasSummary)
         onSummaryDismissed: root.dismissSummary(this)
-        Component.onDestruction: root.noteSummaryHover(this, false)
+        Component.onDestruction: {
+            if (held) {
+                root.rowHeld = false;
+            }
+            root.noteSummaryHover(this, false);
+        }
         // The index the page gets is the playlist's place among the
         // stick's (plus one for "All tracks"), whatever rows the list has
         // before it or has filtered out.
