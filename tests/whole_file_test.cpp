@@ -143,6 +143,13 @@ int main()
             std::cerr << "an analysis file that does not open was taken for one not there\n";
             return 1;
         }
+        // A link to nowhere: something is there under that name.
+        fs::create_symlink("ANLZ0004.EXT", pioneer / "USBANLZ" / "P001" / "ANLZ0003.EXT");
+        damaged = false;
+        if (source.read("USBANLZ/P001/ANLZ0003.EXT", &damaged) || !damaged) {
+            std::cerr << "a link to nowhere was taken for an analysis file not there\n";
+            return 1;
+        }
 #endif
         std::cout << "case: an analysis file cut short, or not to be opened, is damaged; one not there is not OK\n";
     }

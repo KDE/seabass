@@ -150,7 +150,7 @@ std::optional<std::string> sectionInTail(const std::string &tail, std::uint64_t 
 
 std::optional<std::string> FilesystemAnlzSource::readSection(const std::string &relativePath, const std::string &fourcc)
 {
-    std::ifstream ifs(pathFromUtf8(m_pioneerRoot) / pathFromUtf8(relativePath), std::ifstream::binary);
+    std::ifstream ifs(longPathSafe(pathFromUtf8(m_pioneerRoot) / pathFromUtf8(relativePath)), std::ifstream::binary);
     if (!ifs.is_open()) {
         return std::nullopt;
     }
@@ -198,9 +198,13 @@ std::optional<std::string> FilesystemAnlzSource::read(const std::string &relativ
         // There, but not read whole: damage, not a missing file. The part
         // that came is not handed on: parsed, it would pass for a file with
         // fewer cues. One that does not even open is damage too, unless it
-        // is known not to be there.
+        // is known not to be there. A link to nowhere is there. A card pulled
+        // from its reader (ERROR_NOT_READY on Windows) counts as damage as
+        // well: nothing is known about the file then, and "missing" could
+        // cost its cues.
         std::error_code ec;
-        if (opened || std::filesystem::exists(longPathSafe(path), ec) || ec) {
+        const auto type = std::filesystem::symlink_status(longPathSafe(path), ec).type();
+        if (opened || type != std::filesystem::file_type::not_found) {
             *damaged = true;
         }
     }
