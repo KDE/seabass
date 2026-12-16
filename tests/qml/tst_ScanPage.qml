@@ -2763,6 +2763,10 @@ TestCase {
     // is nothing to move the track out of, so no Move.
     function test_aTrackDroppedOnAPlaylistAsksBeforeAnythingIsStaged() {
         const t = makeDragPage();
+        // The drop must not open the playlist first: a slow machine passes
+        // springLoadDelay between the hover and the drop, the spring load
+        // filters the track list and the row held here is gone.
+        t.sidebar.springLoadDelay = 60000;
         // A playlist the track is not in yet.
         t.fake.newPlaylists = ["Fresh"];
         waitForRendering(t.page);
