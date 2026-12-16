@@ -27,7 +27,8 @@
 //    write per track, and a failed save or an Undo still takes every one
 //    of them away;
 // 13. a file copied ahead of the save is renamed into its place, not
-//    copied again, and only while it is flushed and its own bytes.
+//    copied again, and only while it is flushed and its own bytes;
+//    otherwise it is dropped and the track copied from the computer.
 
 #include <cassert>
 #include <filesystem>
@@ -837,8 +838,9 @@ int main(int argc, char **argv)
     // 13. A file copied ahead (CopyAhead) is renamed into its place by
     //     the save, not copied again: the source can be gone by then. Undo
     //     takes it away as it does a file the save copied. A copy that was
-    //     not flushed, or whose bytes changed on the stick, is refused
-    //     before anything is written. A save after a cancelled copy ahead
+    //     not flushed, whose bytes changed on the stick, or that was made
+    //     for another place is dropped and removed, and the track copied
+    //     from the computer. A save after a cancelled copy ahead
     //     (removeCopied, no setCopiedAhead) copies as before.
     {
         using infrastructure::track_import::CopyAhead;
@@ -889,15 +891,28 @@ int main(int argc, char **argv)
             std::cout << "case 13a (a file copied ahead is renamed into place, not copied twice; Undo takes it) OK\n";
         }
         {
+            // A copy ahead the save cannot take is dropped and removed, and
+            // the track copied from the computer: not flushed, changed on
+            // the stick, or made for another place.
+            const auto savedFromComputer = [&](const std::shared_ptr<ImportTrackChange> &change, const fs::path &left) {
+                const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+                if (!saved.error.isEmpty()) {
+                    std::cerr << "save: " << saved.error.toStdString() << "\n";
+                }
+                assert(saved.error.isEmpty() && saved.appliedIds == QStringList{change->id()});
+                assert(testing::fileBytes(destination) == sourceBytes && "copied from the computer");
+                assert(!fs::exists(left) && "the copy ahead that was not taken is removed");
+                const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+                assert(undone.error.isEmpty() && !fs::exists(destination));
+                assert(countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
+            };
             auto copy = copyAhead(source, false);
             auto change = makeChange(source);
             change->setCopiedAhead(*copy->copied(0));
-            const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
-            assert(!saved.error.isEmpty() && saved.appliedIds.isEmpty());
-            assert(saved.error.contains(QStringLiteral("not written out")));
-            assert(!fs::exists(destination) && countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
+            savedFromComputer(change, waiting);
+            assert(copy->removeCopied().empty());
 
-            assert(copy->flush().empty());
+            copy = copyAhead(source, true);
             {
                 std::fstream out(waiting, std::ios::binary | std::ios::in | std::ios::out);
                 out.seekp(1000);
@@ -905,12 +920,33 @@ int main(int argc, char **argv)
             }
             change = makeChange(source);
             change->setCopiedAhead(*copy->copied(0));
-            const SaveLoopResult changed = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
-            assert(!changed.error.isEmpty() && changed.appliedIds.isEmpty());
-            assert(changed.error.contains(QStringLiteral("not the one that was made")));
-            assert(!fs::exists(destination) && countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
-            assert(copy->removeCopied().size() == 1 && !fs::exists(waiting));
-            std::cout << "case 13b (a copy ahead not flushed, or changed on the stick, is refused; nothing written) OK\n";
+            savedFromComputer(change, waiting);
+            assert(copy->removeCopied().empty());
+
+            const fs::path elsewhere = stick.root / "Contents" / "Hand Built" / "From Disk" / "elsewhere.flac";
+            const fs::path elsewhereWaiting = infrastructure::track_import::waitingNameFor(elsewhere);
+            CopyAhead other(stick.root, {{source, elsewhere}}, CopyAhead::Options{});
+            assert(other.start().empty());
+            other.wait();
+            assert(other.flush().empty() && fs::exists(elsewhereWaiting));
+            change = makeChange(source);
+            change->setCopiedAhead(*other.copied(0));
+            savedFromComputer(change, elsewhereWaiting);
+            assert(!fs::exists(elsewhere));
+
+            // With the computer's file gone too, the change fails, and
+            // nothing is written.
+            const fs::path gone = makeSource(computer, "gone after the copy.flac");
+            copy = copyAhead(gone, false);
+            fs::remove(gone);
+            change = makeChange(gone);
+            change->setCopiedAhead(*copy->copied(0));
+            const SaveLoopResult failed = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            assert(!failed.error.isEmpty() && failed.appliedIds.isEmpty());
+            assert(!fs::exists(destination) && !fs::exists(waiting));
+            assert(countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
+            std::cout << "case 13b (a copy ahead not flushed, changed on the stick or made for another place is "
+                         "dropped and the track copied from the computer; without that file the change fails) OK\n";
         }
         {
             CopyAhead::Options options;

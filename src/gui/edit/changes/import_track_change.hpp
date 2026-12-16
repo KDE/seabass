@@ -448,7 +448,9 @@ public:
     // apply() renames it into its place instead of copying the file
     // again. Taken only for this change's destination, once flushed, and
     // when the file still has the size and digest it was copied with;
-    // otherwise the change fails before anything is written. Its size
+    // otherwise the copy ahead is dropped (said in the log, the waiting
+    // file removed) and the track is copied from the computer, so the
+    // change fails only when that file is gone too. Its size
     // and time stand for the source's in the rows and against the
     // analysis. A failed save or Undo removes the file at its place, as
     // for one copied in the save. Without this, apply() copies as before.

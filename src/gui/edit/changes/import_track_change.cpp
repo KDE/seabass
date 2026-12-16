@@ -741,25 +741,34 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // and still those bytes. Its size and time are then the copy's, which
     // copyFileVerified checked against the source and gave the source's
     // time: the analysis is compared with them, not with the computer's
-    // file, which may have changed since.
+    // file, which may have changed since. A copy that is not all of that
+    // is dropped, said in the log and removed, and the track is copied
+    // from the computer as if there had been none: one bad copy ahead
+    // does not cost the whole save.
     std::optional<std::string> waiting;
     if (m_copiedAhead) {
         const infrastructure::track_import::CopiedAhead &ahead = *m_copiedAhead;
+        std::string unusable;
         if (pathFromUtf8(destination).lexically_normal() != ahead.destination.lexically_normal()) {
-            return ChangeOutcome::failure(
-                QStringLiteral("The copy of %1 on the stick was made for another place. Nothing was imported.").arg(sourceName()));
+            unusable = "it was made for another place";
+        } else if (!ahead.flushed) {
+            unusable = "it was not written out to the stick";
+        } else {
+            unusable = infrastructure::track_import::fileMatches(ahead.waiting, ahead.bytes, ahead.sha256);
         }
-        if (!ahead.flushed) {
-            return ChangeOutcome::failure(
-                QStringLiteral("The copy of %1 on the stick was not written out to it. Nothing was imported.").arg(sourceName()));
+        if (unusable.empty()) {
+            waiting = pathToUtf8(ahead.waiting);
+        } else {
+            std::error_code removeError;
+            const fs::file_status status = fs::symlink_status(infrastructure::longPathSafe(ahead.waiting), removeError);
+            // Only a file under a waiting name: never one a library names.
+            if (!removeError && fs::is_regular_file(status)
+                && pathToUtf8(ahead.waiting.filename()).ends_with(infrastructure::track_import::ImportVerifiedSuffix)) {
+                fs::remove(infrastructure::longPathSafe(ahead.waiting), removeError);
+            }
+            ctx.log().record(std::string(Label) + ": " + m_track.stickPath + ": the copy made ahead of the save is not used ("
+                             + unusable + "); copied from the computer instead");
         }
-        if (const std::string differs = infrastructure::track_import::fileMatches(ahead.waiting, ahead.bytes, ahead.sha256);
-            !differs.empty()) {
-            return ChangeOutcome::failure(
-                QStringLiteral("The copy of %1 on the stick is not the one that was made (%2). Nothing was imported.")
-                    .arg(sourceName(), QString::fromStdString(differs)));
-        }
-        waiting = pathToUtf8(ahead.waiting);
     }
     const std::uintmax_t sourceSize =
         waiting ? m_copiedAhead->bytes : fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), ec);
