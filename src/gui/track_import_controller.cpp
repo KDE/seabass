@@ -779,6 +779,8 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                 pumpSoon();
             });
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
+                // Nothing is left for a Save owed to save.
+                m_aheadSaveOwed = false;
                 const bool landed = !m_landed.isEmpty();
                 m_landed.clear();
                 forgetStaged();
@@ -2202,6 +2204,10 @@ void TrackImportController::runOwedSave()
         return;
     }
     m_aheadSaveOwed = false;
+    // Nothing waits: no save, not even its aboutToSave.
+    if (m_session->pendingCount() == 0) {
+        return;
+    }
     // A copy started since holds the stick: this is a Save pressed to it.
     m_session->save();
 }

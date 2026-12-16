@@ -7131,6 +7131,45 @@ int main(int argc, char **argv)
                 controller.resultClosed();
             }
 
+            // The same Save owed, and the batch thrown away while the copy
+            // is taken off: nothing is left to save, so no save starts
+            // once the copy has gone.
+            {
+                auto removeHeld = std::make_shared<std::atomic<bool>>(true);
+                auto inRemove = std::make_shared<std::atomic<bool>>(false);
+                controller.setAheadRemoveForTesting([removeHeld, inRemove]() {
+                    inRemove->store(true);
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                    while (removeHeld->load() && std::chrono::steady_clock::now() < until) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                });
+                answerDuringFlush("thrown", 170);
+                assert(controller.importPossibleDuplicates());
+                session->save();
+                controller.resultClosed();
+                controller.cancel();
+                flushHeld->store(false);
+                assert(waitUntil([&] {
+                    return inRemove->load();
+                }));
+                assert(!session->writing() && session->pendingCount() > 0);
+                session->discard();
+                assert(session->pendingCount() == 0);
+                finished.clear();
+                QSignalSpy asked(session, &LibraryEditSession::aboutToSave);
+                removeHeld->store(false);
+                assert(waitUntil([&] {
+                    return !controller.copyingAhead() && !controller.busy() && lockFree() && waitingFiles().empty();
+                }));
+                settle();
+                controller.setAheadRemoveForTesting({});
+                std::cerr << "  33q thrown away, saves asked after: " << asked.size() << "\n";
+                assert(asked.isEmpty() && finished.isEmpty() && !session->writing());
+                assert(!onStickNamed("thrown one.wav") && !onStickNamed("thrown two.wav"));
+                controller.resultClosed();
+            }
+
             // Taken in while the flush runs, and the flush fails: the copy
             // goes with its words, and the answer still holds: prepared
             // again with them, to wait for Save.
