@@ -536,320 +536,357 @@ Page {
         }
     }
 
+    // Scrolling the list folds the top section away (the intro, the
+    // pickers, the summaries and the warnings) and leaves the toolbar,
+    // and the progress with its Cancel while it reads: what is needed
+    // to act on the list stays, what is read once gives its room to the
+    // rows. Back at the top of the list it unfolds again. The mechanism
+    // is Clean Up Duplicates' (CleanupPage.qml); see ScrollCollapse for
+    // when.
+    ScrollCollapse {
+        id: topCollapse
+        objectName: "topCollapse"
+        flickable: controller.browsingStore ? trackList : proposalList
+        // At most what the top section gives back: all of it. An
+        // over-estimate only makes it fold a little later on a list that
+        // barely overflows.
+        collapsibleHeight: topSection.implicitHeight + Theme.sectionSpacing
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.pageMargin
         spacing: Theme.sectionSpacing
 
-        // Body text, not a section heading. It is two sentences of
-        // explanation at normal reading size, and setting it in the
-        // subtitle face made the first thing on the page compete with
-        // the page's own title.
-        Label {
-            objectName: "pageIntro"
+        // Everything the top section says rather than offers, in one
+        // block so it folds as one. Clipped while it folds; hidden once it
+        // has, so it gives back its spacing too. The progress report and
+        // the toolbar below are not in it: they stay reachable while the
+        // section is folded.
+        Item {
+            id: topSection
+            objectName: "topSection"
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            color: Theme.text
-            font.pointSize: Theme.fontNormal
-            // A link, so the counterpart is reachable from the page that
-            // explains what it would put back, instead of only from the
-            // stick list two screens away.
-            textFormat: Text.StyledText
-            linkColor: Theme.accent
-            text: "Seabass allows you to back up just the metadata, such as cues and ratings from your stick. "
-                + "It saves them in a database on your hard disk, allowing you to "
-                + "<a href=\"restore\">restore</a> the cues, ratings, etc. to USB stick libraries later. "
-                + "It works across libraries and formats by matching track name, artist and length."
-            onLinkActivated: root.requestLeave(() => root.metadataRestoreRequested())
-            // A link that does not say it is one is a link nobody
-            // clicks.
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.NoButton
-                cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
-            }
-        }
+            Layout.preferredHeight: topColumn.implicitHeight * (1 - topCollapse.progress)
+            implicitHeight: topColumn.implicitHeight
+            visible: topCollapse.progress < 1
+            opacity: 1 - topCollapse.progress
+            clip: true
 
-        // ---- what the list is showing -------------------------------
-        //
-        // Not in a card. A bordered box indents everything inside it by
-        // its own padding, which is how this page ended up with four
-        // different left edges at once.
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.rowSpacing
+            ColumnLayout {
+                id: topColumn
+                width: parent.width
+                spacing: Theme.sectionSpacing
 
-            Label {
-                text: "Show metadata from:"
-                color: Theme.textMuted
-                font.pointSize: Theme.fontNormal
-            }
-
-            ComboBox {
-                objectName: "sourcePicker"
-                Layout.preferredWidth: Theme.snap(Math.max(180, Math.min(300, root.width * 0.3)))
-                enabled: !controller.busy
-                id: sourcePicker
-                model: root.sourceModel
-                textRole: "name"
-                // A ComboBox assigns its own currentIndex when activated,
-                // which breaks this binding. Every path that does not end
-                // in a source change therefore puts it back by hand --
-                // otherwise refusing a switch left the combo displaying a
-                // stick the list was never showing, which is the exact
-                // failure the derived index exists to prevent.
-                currentIndex: root.currentSourceIndex
-                onActivated: index => {
-                    var entry = root.sourceModel[index];
-                    if (!entry) {
-                        return;
+                // Body text, not a section heading. It is two sentences of
+                // explanation at normal reading size, and setting it in the
+                // subtitle face made the first thing on the page compete with
+                // the page's own title.
+                Label {
+                    objectName: "pageIntro"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    color: Theme.text
+                    font.pointSize: Theme.fontNormal
+                    // A link, so the counterpart is reachable from the page that
+                    // explains what it would put back, instead of only from the
+                    // stick list two screens away.
+                    textFormat: Text.StyledText
+                    linkColor: Theme.accent
+                    text: "Seabass allows you to back up just the metadata, such as cues and ratings from your stick. "
+                        + "It saves them in a database on your hard disk, allowing you to "
+                        + "<a href=\"restore\">restore</a> the cues, ratings, etc. to USB stick libraries later. "
+                        + "It works across libraries and formats by matching track name, artist and length."
+                    onLinkActivated: root.requestLeave(() => root.metadataRestoreRequested())
+                    // A link that does not say it is one is a link nobody
+                    // clicks.
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.NoButton
+                        cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
                     }
-                    // The controller refuses while anything is staged,
-                    // and says so by returning false rather than by
-                    // silently doing nothing. The question belongs to
-                    // the page, so it is asked here.
-                    var accepted = entry.isStore
-                        ? controller.browseStore()
-                        : controller.selectStick(entry.rekordboxPath.length > 0 ? entry.rekordboxPath
-                                                                                : entry.enginePath,
-                                                 entry.libraryId, entry.label);
-                    if (!accepted) {
-                        switchSourceDialog.pendingEntry = entry;
-                        switchSourceDialog.open();
-                    }
-                    // Whether it was accepted or not, the truth is the
-                    // controller's, so re-read it rather than leave the
-                    // combo showing what was merely clicked.
-                    sourcePicker.currentIndex = Qt.binding(() => root.currentSourceIndex);
                 }
-                ToolTip.visible: hovered
-                ToolTip.delay: 400
-                ToolTip.text: controller.browsingStore
-                    ? "Showing everything backed up on this computer. Pick a stick to see what backing it up would change."
-                    : "Showing what backing up " + controller.sourceStickLabel + " would change. "
-                      + "Pick the local database to browse what is already backed up."
-            }
 
-            Label {
-                visible: !controller.browsingStore
-                text: "Playlist:"
-                color: Theme.textMuted
-                font.pointSize: Theme.fontNormal
-            }
+                // ---- what the list is showing -------------------------------
+                //
+                // Not in a card. A bordered box indents everything inside it by
+                // its own padding, which is how this page ended up with four
+                // different left edges at once.
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.rowSpacing
 
-            PlaylistPickerCombo {
-                objectName: "playlistPicker"
-                visible: !controller.browsingStore
-                Layout.preferredWidth: Theme.snap(Math.max(160, Math.min(260, root.width * 0.26)))
-                enabled: !controller.busy && controller.hasScanned
-                model: {
-                    var list = [{ name: "All tracks", count: controller.proposalCount }];
-                    for (var i = 0; i < controller.playlistNames.length; i++) {
-                        var name = controller.playlistNames[i];
-                        list.push({ name: name, count: controller.playlistTrackCounts[name] });
+                    Label {
+                        text: "Show metadata from:"
+                        color: Theme.textMuted
+                        font.pointSize: Theme.fontNormal
                     }
-                    return list;
+
+                    ComboBox {
+                        objectName: "sourcePicker"
+                        Layout.preferredWidth: Theme.snap(Math.max(180, Math.min(300, root.width * 0.3)))
+                        enabled: !controller.busy
+                        id: sourcePicker
+                        model: root.sourceModel
+                        textRole: "name"
+                        // A ComboBox assigns its own currentIndex when activated,
+                        // which breaks this binding. Every path that does not end
+                        // in a source change therefore puts it back by hand --
+                        // otherwise refusing a switch left the combo displaying a
+                        // stick the list was never showing, which is the exact
+                        // failure the derived index exists to prevent.
+                        currentIndex: root.currentSourceIndex
+                        onActivated: index => {
+                            var entry = root.sourceModel[index];
+                            if (!entry) {
+                                return;
+                            }
+                            // The controller refuses while anything is staged,
+                            // and says so by returning false rather than by
+                            // silently doing nothing. The question belongs to
+                            // the page, so it is asked here.
+                            var accepted = entry.isStore
+                                ? controller.browseStore()
+                                : controller.selectStick(entry.rekordboxPath.length > 0 ? entry.rekordboxPath
+                                                                                        : entry.enginePath,
+                                                         entry.libraryId, entry.label);
+                            if (!accepted) {
+                                switchSourceDialog.pendingEntry = entry;
+                                switchSourceDialog.open();
+                            }
+                            // Whether it was accepted or not, the truth is the
+                            // controller's, so re-read it rather than leave the
+                            // combo showing what was merely clicked.
+                            sourcePicker.currentIndex = Qt.binding(() => root.currentSourceIndex);
+                        }
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: controller.browsingStore
+                            ? "Showing everything backed up on this computer. Pick a stick to see what backing it up would change."
+                            : "Showing what backing up " + controller.sourceStickLabel + " would change. "
+                              + "Pick the local database to browse what is already backed up."
+                    }
+
+                    Label {
+                        visible: !controller.browsingStore
+                        text: "Playlist:"
+                        color: Theme.textMuted
+                        font.pointSize: Theme.fontNormal
+                    }
+
+                    PlaylistPickerCombo {
+                        objectName: "playlistPicker"
+                        visible: !controller.browsingStore
+                        Layout.preferredWidth: Theme.snap(Math.max(160, Math.min(260, root.width * 0.26)))
+                        enabled: !controller.busy && controller.hasScanned
+                        model: {
+                            var list = [{ name: "All tracks", count: controller.proposalCount }];
+                            for (var i = 0; i < controller.playlistNames.length; i++) {
+                                var name = controller.playlistNames[i];
+                                list.push({ name: name, count: controller.playlistTrackCounts[name] });
+                            }
+                            return list;
+                        }
+                        currentIndex: {
+                            if (controller.selectedPlaylist.length === 0) {
+                                return 0;
+                            }
+                            for (var i = 0; i < controller.playlistNames.length; i++) {
+                                if (controller.playlistNames[i] === controller.selectedPlaylist) {
+                                    return i + 1;
+                                }
+                            }
+                            return 0;
+                        }
+                        onPlaylistPicked: (index, modelData) => {
+                            controller.setPlaylist(index === 0 ? "" : modelData.name);
+                            root.appSettingsController.lastPlaylistName = index === 0 ? "" : modelData.name;
+                        }
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: "Back up one playlist instead of the whole stick"
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    InfoButton {
+                        objectName: "backupInfoButton"
+                        explanationTitle: "What a metadata backup stores"
+                        summaryText: "Everything you added to your tracks yourself, kept on this computer so "
+                            + "a reformatted or rebuilt stick does not take it with it."
+                        explanationText: "Seabass reads every catalog on the stick (DeviceLibrary, "
+                            + "Device Library Plus and Engine) and folds them into one entry per file, so a "
+                            + "track all three list is stored once with the union of its cues.\n\n"
+                            + "Stored: cues and loops, rating, comment, play count, playlist membership, "
+                            + "cover art, and enough of the title, artist and length to find the track "
+                            + "again later.\n\n"
+                            + "Also stored: each library's beat grid and waveforms, as the stick has them. A "
+                            + "grid you set by hand is your work, and Analyse again or Copy Beat Grids can "
+                            + "replace it, so the first one backed up is kept, and the last two different "
+                            + "ones after it.\n\n"
+                            + "Not stored: the audio.\n\n"
+                            + "## Only what would change\n\n"
+                            + "Picking a stick lists the tracks a backup would actually add to or update in "
+                            + "the store, and nothing else. A track the store already holds everything for is "
+                            + "counted, not listed: it is not a decision anyone needs to make.\n\n"
+                            + "## How a track is recognised\n\n"
+                            + "On its title, artist and length, the same rule Seabass uses to match tracks "
+                            + "between rekordbox and Engine everywhere else, falling back to the filename "
+                            + "when a catalog has no title and artist to offer.\n\n"
+                            + "Deliberately not on where the file sits. A path is the strongest signal while "
+                            + "two catalogs are describing one stick, and the weakest thing to key a backup "
+                            + "on: this store is meant to outlive the stick it came from, and a re-export "
+                            + "renames folders, a rebuilt library moves Contents/ around, and the same track "
+                            + "bought again lands somewhere else entirely. Title and artist travel with the "
+                            + "recording, so a backup taken from one stick can be put back on a different "
+                            + "one.\n\n"
+                            + "Length is a guard rather than part of the key: two readings of one file differ "
+                            + "by a rounding, so it has to agree within a couple of seconds, and a track "
+                            + "whose length could not be read is not held against it. What it catches is a "
+                            + "radio edit and an extended mix filed under one name.\n\n"
+                            + controller.mergeRuleHelp
+                    }
                 }
-                currentIndex: {
-                    if (controller.selectedPlaylist.length === 0) {
-                        return 0;
+
+                // ---- what this source amounts to ----------------------------
+                Label {
+                    objectName: "sourceSummary"
+                    Layout.fillWidth: true
+                    visible: !controller.busy
+                    wrapMode: Text.WordWrap
+                    color: Theme.textMuted
+                    font.pointSize: Theme.fontSmall
+                    text: {
+                        if (controller.browsingStore) {
+                            return "Nothing on any stick is changed or at risk. This only ever writes here: "
+                                 + controller.storeLocation;
+                        }
+                        if (controller.scanCancelled) {
+                            return "Reading " + controller.sourceStickLabel
+                                 + " was stopped, so there is no list to show. Pick a source again to retry.";
+                        }
+                        if (!controller.hasScanned) {
+                            return "Reading " + controller.sourceStickLabel + "...";
+                        }
+                        const unread = controller.unreadCuesNote;
+                        if (controller.proposalCount === 0 && unread.length > 0) {
+                            return "There is nothing on " + controller.sourceStickLabel + " to add to the backup. " + unread;
+                        }
+                        if (controller.proposalCount === 0) {
+                            return "Everything on " + controller.sourceStickLabel
+                                 + " is already backed up. Nothing to do.";
+                        }
+                        var line = controller.proposalCount
+                                 + (controller.proposalCount === 1 ? " track on " : " tracks on ")
+                                 + controller.sourceStickLabel + " would add something to the backup";
+                        if (controller.alreadyCurrent > 0) {
+                            line += "; " + controller.alreadyCurrent
+                                 + (controller.alreadyCurrent === 1 ? " is" : " are") + " already stored and current";
+                        }
+                        line += ".";
+                        if (controller.withoutIdentity > 0) {
+                            line += " " + controller.withoutIdentity
+                                 + (controller.withoutIdentity === 1
+                                     ? " track has too little to go on to be stored"
+                                     : " tracks have too little to go on to be stored")
+                                 + " and were left out.";
+                        }
+                        if (controller.otherCopies > 0) {
+                            line += " " + controller.otherCopies
+                                 + (controller.otherCopies === 1
+                                     ? " further copy of a track already covered is left out."
+                                     : " further copies of tracks already covered are left out.");
+                        }
+                        if (unread.length > 0) {
+                            line += " " + unread;
+                        }
+                        return line;
                     }
-                    for (var i = 0; i < controller.playlistNames.length; i++) {
-                        if (controller.playlistNames[i] === controller.selectedPlaylist) {
-                            return i + 1;
+                }
+
+                // The beat grids and waveforms are one part, in a backup whole or not
+                // at all (the detailed waveforms are most of what it takes), its cost
+                // beside the box.
+                ColumnLayout {
+                    objectName: "detailedWaveformsChoice"
+                    Layout.fillWidth: true
+                    visible: controller.detailedWaveformsOffered
+                    spacing: Theme.tightSpacing
+
+                    SeabassCheckBox {
+                        id: detailedWaveformsBox
+                        objectName: "detailedWaveformsBox"
+                        leftPadding: 0
+                        text: "Also back up waveforms and beat grids"
+                        enabled: !controller.busy
+                        checked: controller.beatGridsAndWaveforms
+                        onToggled: {
+                            controller.beatGridsAndWaveforms = checked;
+                            // The controller's, whether it took the click or not.
+                            checked = Qt.binding(() => controller.beatGridsAndWaveforms);
                         }
                     }
-                    return 0;
+                    Label {
+                        objectName: "detailedWaveformsCost"
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.textMuted
+                        font.pointSize: Theme.fontSmall
+                        text: root.detailedWaveformsCost(controller.sourceStickLabel, controller.detailedWaveformBytes,
+                                                         controller.analysisBytes)
+                    }
                 }
-                onPlaylistPicked: (index, modelData) => {
-                    controller.setPlaylist(index === 0 ? "" : modelData.name);
-                    root.appSettingsController.lastPlaylistName = index === 0 ? "" : modelData.name;
+
+                // Said before the save, not discovered in the log afterwards.
+                // What the unreadable catalog alone held is missing from this
+                // plan, and a DJ who believes their Engine cues were just backed
+                // up when Engine was never opened has been misled.
+                WarningBanner {
+                    objectName: "unreadableCatalogsLabel"
+                    visible: controller.catalogsUnreadable.length > 0 && !controller.busy
+                    text: {
+                        var names = controller.catalogsUnreadable.join(", ");
+                        return (controller.catalogsUnreadable.length === 1
+                                 ? "One catalog on this stick could not be read: "
+                                 : "Some catalogs on this stick could not be read: ")
+                             + names + ". Tracks only " + (controller.catalogsUnreadable.length === 1 ? "it" : "they")
+                             + " listed are missing from the list below, and backing up will not store them.";
+                    }
                 }
-                ToolTip.visible: hovered
-                ToolTip.delay: 400
-                ToolTip.text: "Back up one playlist instead of the whole stick"
-            }
 
-            Item { Layout.fillWidth: true }
+                SelectableText {
+                    objectName: "errorLabel"
+                    Layout.fillWidth: true
+                    visible: controller.errorMessage.length > 0
+                    text: controller.errorMessage
+                    color: Theme.danger
+                }
 
-            InfoButton {
-                objectName: "backupInfoButton"
-                explanationTitle: "What a metadata backup stores"
-                summaryText: "Everything you added to your tracks yourself, kept on this computer so "
-                    + "a reformatted or rebuilt stick does not take it with it."
-                explanationText: "Seabass reads every catalog on the stick (DeviceLibrary, "
-                    + "Device Library Plus and Engine) and folds them into one entry per file, so a "
-                    + "track all three list is stored once with the union of its cues.\n\n"
-                    + "Stored: cues and loops, rating, comment, play count, playlist membership, "
-                    + "cover art, and enough of the title, artist and length to find the track "
-                    + "again later.\n\n"
-                    + "Also stored: each library's beat grid and waveforms, as the stick has them. A "
-                    + "grid you set by hand is your work, and Analyse again or Copy Beat Grids can "
-                    + "replace it, so the first one backed up is kept, and the last two different "
-                    + "ones after it.\n\n"
-                    + "Not stored: the audio.\n\n"
-                    + "## Only what would change\n\n"
-                    + "Picking a stick lists the tracks a backup would actually add to or update in "
-                    + "the store, and nothing else. A track the store already holds everything for is "
-                    + "counted, not listed: it is not a decision anyone needs to make.\n\n"
-                    + "## How a track is recognised\n\n"
-                    + "On its title, artist and length, the same rule Seabass uses to match tracks "
-                    + "between rekordbox and Engine everywhere else, falling back to the filename "
-                    + "when a catalog has no title and artist to offer.\n\n"
-                    + "Deliberately not on where the file sits. A path is the strongest signal while "
-                    + "two catalogs are describing one stick, and the weakest thing to key a backup "
-                    + "on: this store is meant to outlive the stick it came from, and a re-export "
-                    + "renames folders, a rebuilt library moves Contents/ around, and the same track "
-                    + "bought again lands somewhere else entirely. Title and artist travel with the "
-                    + "recording, so a backup taken from one stick can be put back on a different "
-                    + "one.\n\n"
-                    + "Length is a guard rather than part of the key: two readings of one file differ "
-                    + "by a rounding, so it has to agree within a couple of seconds, and a track "
-                    + "whose length could not be read is not held against it. What it catches is a "
-                    + "radio edit and an extended mix filed under one name.\n\n"
-                    + controller.mergeRuleHelp
-            }
-        }
-
-        // ---- what this source amounts to ----------------------------
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: Theme.tightSpacing
-
-            Label {
-                objectName: "sourceSummary"
-                Layout.fillWidth: true
-                visible: !controller.busy
-                wrapMode: Text.WordWrap
-                color: Theme.textMuted
-                font.pointSize: Theme.fontSmall
-                text: {
-                    if (controller.browsingStore) {
-                        return "Nothing on any stick is changed or at risk. This only ever writes here: "
-                             + controller.storeLocation;
-                    }
-                    if (controller.scanCancelled) {
-                        return "Reading " + controller.sourceStickLabel
-                             + " was stopped, so there is no list to show. Pick a source again to retry.";
-                    }
-                    if (!controller.hasScanned) {
-                        return "Reading " + controller.sourceStickLabel + "...";
-                    }
-                    const unread = controller.unreadCuesNote;
-                    if (controller.proposalCount === 0 && unread.length > 0) {
-                        return "There is nothing on " + controller.sourceStickLabel + " to add to the backup. " + unread;
-                    }
-                    if (controller.proposalCount === 0) {
-                        return "Everything on " + controller.sourceStickLabel
-                             + " is already backed up. Nothing to do.";
-                    }
-                    var line = controller.proposalCount
-                             + (controller.proposalCount === 1 ? " track on " : " tracks on ")
-                             + controller.sourceStickLabel + " would add something to the backup";
-                    if (controller.alreadyCurrent > 0) {
-                        line += "; " + controller.alreadyCurrent
-                             + (controller.alreadyCurrent === 1 ? " is" : " are") + " already stored and current";
-                    }
-                    line += ".";
-                    if (controller.withoutIdentity > 0) {
-                        line += " " + controller.withoutIdentity
-                             + (controller.withoutIdentity === 1
-                                 ? " track has too little to go on to be stored"
-                                 : " tracks have too little to go on to be stored")
-                             + " and were left out.";
-                    }
-                    if (controller.otherCopies > 0) {
-                        line += " " + controller.otherCopies
-                             + (controller.otherCopies === 1
-                                 ? " further copy of a track already covered is left out."
-                                 : " further copies of tracks already covered are left out.");
-                    }
-                    if (unread.length > 0) {
-                        line += " " + unread;
-                    }
-                    return line;
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 1
+                    color: Theme.borderSubtle
                 }
             }
-
-            ProgressReport {
-                objectName: "progressReport"
-                Layout.fillWidth: true
-                // Through the re-read that follows a backup too: it is the
-                // last stretch of the backup's own bar (#58), which the
-                // controller carries over from the store.
-                visible: controller.busy
-                phase: controller.currentPhase
-                currentItem: controller.currentPhase
-                unitsDone: controller.progressCurrent
-                unitsTotal: controller.progressTotal
-                unitName: ""
-                cancellable: true
-                onCancelRequested: controller.cancel()
-            }
         }
 
-        // The beat grids and waveforms are one part, in a backup whole or not
-        // at all (the detailed waveforms are most of what it takes), its cost
-        // beside the box.
-        ColumnLayout {
-            objectName: "detailedWaveformsChoice"
+        // The progress report is not part of the folding top
+        // section: while a read runs, its bar and its Cancel stay
+        // reachable with the section folded (#356).
+        ProgressReport {
+            objectName: "progressReport"
             Layout.fillWidth: true
-            visible: controller.detailedWaveformsOffered
-            spacing: Theme.tightSpacing
-
-            SeabassCheckBox {
-                id: detailedWaveformsBox
-                objectName: "detailedWaveformsBox"
-                leftPadding: 0
-                text: "Also back up waveforms and beat grids"
-                enabled: !controller.busy
-                checked: controller.beatGridsAndWaveforms
-                onToggled: {
-                    controller.beatGridsAndWaveforms = checked;
-                    // The controller's, whether it took the click or not.
-                    checked = Qt.binding(() => controller.beatGridsAndWaveforms);
-                }
-            }
-            Label {
-                objectName: "detailedWaveformsCost"
-                Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                color: Theme.textMuted
-                font.pointSize: Theme.fontSmall
-                text: root.detailedWaveformsCost(controller.sourceStickLabel, controller.detailedWaveformBytes,
-                                                 controller.analysisBytes)
-            }
-        }
-
-        // Said before the save, not discovered in the log afterwards.
-        // What the unreadable catalog alone held is missing from this
-        // plan, and a DJ who believes their Engine cues were just backed
-        // up when Engine was never opened has been misled.
-        WarningBanner {
-            objectName: "unreadableCatalogsLabel"
-            visible: controller.catalogsUnreadable.length > 0 && !controller.busy
-            text: {
-                var names = controller.catalogsUnreadable.join(", ");
-                return (controller.catalogsUnreadable.length === 1
-                         ? "One catalog on this stick could not be read: "
-                         : "Some catalogs on this stick could not be read: ")
-                     + names + ". Tracks only " + (controller.catalogsUnreadable.length === 1 ? "it" : "they")
-                     + " listed are missing from the list below, and backing up will not store them.";
-            }
-        }
-
-        SelectableText {
-            objectName: "errorLabel"
-            Layout.fillWidth: true
-            visible: controller.errorMessage.length > 0
-            text: controller.errorMessage
-            color: Theme.danger
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: 1
-            color: Theme.borderSubtle
+            // Through the re-read that follows a backup too: it is the
+            // last stretch of the backup's own bar (#58), which the
+            // controller carries over from the store.
+            visible: controller.busy
+            phase: controller.currentPhase
+            currentItem: controller.currentPhase
+            unitsDone: controller.progressCurrent
+            unitsTotal: controller.progressTotal
+            unitName: ""
+            cancellable: true
+            onCancelRequested: controller.cancel()
         }
 
         // ---- one toolbar over whichever list is showing --------------

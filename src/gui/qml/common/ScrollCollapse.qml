@@ -74,4 +74,7 @@ Item {
         function onContentYChanged() { root.update(); }
         function onAtYBeginningChanged() { root.update(); }
     }
+    // A page whose list comes and goes (Metadata Backup switches between
+    // two) hands the collapse a different flickable: re-read its top.
+    onFlickableChanged: root.update()
 }

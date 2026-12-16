@@ -559,6 +559,75 @@ TestCase {
         }
     }
 
+    // Scrolling the list folds the top section away and gives its room to
+    // the rows; back at the top of the list it unfolds again. The list
+    // does not jump when it happens: contentY is neither clamped nor
+    // reset. The progress report and the toolbar are not part of the
+    // folding section, so they stay reachable while it is folded (#356).
+    function test_scrollingTheListFoldsTheTopSectionAndBack() {
+        const fixture = decodeURIComponent(Qt.resolvedUrl("../fixtures/anonymized_library").toString()
+            .replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+        verify(metadataRestoreFixture.prepareFromLibrary(fixture) > 1000, "the fixture copy must be made");
+        const stick = metadataRestoreFixture.stickRoot();
+        const page = make({
+            stickLabel: "FIXTURE",
+            rekordboxPath: stick + "/PIONEER",
+            enginePath: stick + "/Engine Library",
+        });
+        const list = findChild(page, "proposalList");
+        tryVerify(() => !page.busy && list.visible && list.count > 20, 60000, "the stick must be read");
+        waitForRendering(page);
+        const collapse = findChild(page, "topCollapse");
+        const top = findChild(page, "topSection");
+        verify(collapse !== null && top !== null);
+        compare(top.visible, true, "unfolded at the top of the list");
+        verify(list.contentHeight > list.height + 100, "the list overflows by more than the threshold");
+        const heightBefore = list.height;
+        const topHeight = top.height;
+        verify(topHeight > 50, "the top section has height to give: " + topHeight);
+
+        // What must stay reachable while folded is not inside the folding
+        // block.
+        const inside = (item, ancestor) => {
+            let p = item;
+            while (p) {
+                if (p === ancestor) {
+                    return true;
+                }
+                p = p.parent;
+            }
+            return false;
+        };
+        verify(!inside(findChild(page, "progressReport"), top), "the progress stays out of the folding section");
+        verify(!inside(findChild(page, "browseToolbar"), top), "the toolbar stays out of the folding section");
+
+        // Scrolled past the threshold: the section folds, and the list
+        // takes its room.
+        list.contentY = collapse.threshold + 120;
+        tryCompare(collapse, "collapsed", true);
+        tryCompare(collapse, "progress", 1, 5000, "folded away");
+        tryCompare(top, "visible", false, 5000);
+        tryVerify(() => list.height >= heightBefore + topHeight - 2, 5000,
+                  "the list took the section's room: " + list.height + " vs " + heightBefore + "+" + topHeight);
+        compare(list.contentY, collapse.threshold + 120, "folding did not move the list");
+
+        // Scrolled part way back, still past the threshold: stays folded.
+        list.contentY = collapse.threshold + 40;
+        wait(Theme.departureTransitionDuration + 300);
+        compare(top.visible, false, "still folded above the top");
+        compare(list.contentY, collapse.threshold + 40, "still no jump");
+
+        // Back at the very top: it unfolds again.
+        list.contentY = 0;
+        tryCompare(collapse, "progress", 0, 5000, "unfolded back at the top");
+        tryCompare(top, "visible", true, 5000);
+        tryVerify(() => Math.abs(list.height - heightBefore) <= 2, 5000, "the list gave the room back");
+        if (screenshotDir) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/MetadataBackupPage-folded.png");
+        }
+    }
+
     // ---- playing a row ------------------------------------------------------
 
     // Stands in for PlaybackController: records what it is asked to load,
