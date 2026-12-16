@@ -3613,6 +3613,12 @@ target_include_directories(filesystem_backup_store_error_paths_test PRIVATE src)
 target_link_libraries(filesystem_backup_store_error_paths_test PRIVATE ZLIB::ZLIB)
 add_test(NAME filesystem_backup_store_error_paths_test COMMAND filesystem_backup_store_error_paths_test)
 
+# readWholeFile() and its readers: part of a file is never taken for all.
+add_executable(whole_file_test tests/whole_file_test.cpp)
+target_link_libraries(whole_file_test PRIVATE seabass_core)
+target_include_directories(whole_file_test PRIVATE src)
+add_test(NAME whole_file_test COMMAND whole_file_test)
+
 add_executable(backup_record_torn_append_test tests/backup_record_torn_append_test.cpp)
 target_link_libraries(backup_record_torn_append_test PRIVATE seabass_core_testing)
 target_include_directories(backup_record_torn_append_test PRIVATE src)

@@ -10,10 +10,7 @@
 #include <chrono>
 #include <exception>
 #include <functional>
-#include <fstream>
-#include <iterator>
 #include <set>
-#include <sstream>
 #include <system_error>
 
 #include "infrastructure/durable_file_write.hpp"
@@ -30,6 +27,7 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -56,13 +54,10 @@ std::optional<std::string> readIfThere(const fs::path &path)
         }
         return std::nullopt;
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot open " + pathToUtf8(path));
-    }
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        throw std::runtime_error("cannot read " + pathToUtf8(path));
+    std::string why;
+    auto bytes = readWholeFile(path, &why);
+    if (!bytes) {
+        throw std::runtime_error("cannot read " + pathToUtf8(path) + ": " + why);
     }
     return bytes;
 }

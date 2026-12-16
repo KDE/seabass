@@ -18,11 +18,13 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 #include "scratch_path.hpp"
 
@@ -303,6 +305,37 @@ int main()
         assert(s.store.restore(s.record.id) && "the record still restores");
         assert(readFile(s.file) == "what was backed up");
         std::cout << "case 14 (a source that cannot be read is refused, not stored empty) OK\n";
+    }
+
+    // A file whose read stops halfway, and one nobody can tell is there (a
+    // name longer than any file system takes: the look fails, it does not
+    // answer "no"). The first went in cut short on a stream that looked
+    // fine; the second was left out of the record without a word (#296).
+    // A file that is really absent is still left out.
+    {
+        Stick s(root / "cut-short");
+        const fs::path other = s.root / "PIONEER" / "USBANLZ" / "ANLZ0000.DAT";
+        writeFile(other, "ten bytes.");
+        const size_t recordsBefore = entriesIn(s.backups);
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            return path == pathToUtf8(other) ? std::optional<std::size_t>(4) : std::nullopt;
+        };
+        const std::string cut = thrownBy([&] { s.store.backup({pathToUtf8(s.file), pathToUtf8(other)}, "add-cue"); });
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+        assert(contains(cut, "ANLZ0000.DAT") && contains(cut, "4 of its 10 bytes came"));
+
+#if !defined(_WIN32)  // Windows calls such a name absent
+        const fs::path unknown = s.root / "PIONEER" / std::string(5000, 'n');
+        std::error_code ec;
+        assert(!fs::exists(unknown, ec) && ec && "the precondition: the look fails");
+        const std::string untold = thrownBy([&] { s.store.backup({pathToUtf8(s.file), pathToUtf8(unknown)}, "add-cue"); });
+        assert(contains(untold, "could not tell whether"));
+#endif
+        assert(entriesIn(s.backups) == recordsBefore && "and neither leaves a record behind");
+
+        const auto kept = s.store.backup({pathToUtf8(s.file), pathToUtf8(s.root / "PIONEER" / "none.DAT")}, "add-cue");
+        assert(kept.filePaths.size() == 1 && "a file that is absent is left out, as before");
+        std::cout << "case 15 (a source cut short, or that may be there, is refused) OK\n";
     }
 
     // Writes the filesystem refuses. POSIX only, and not as root: root

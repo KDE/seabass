@@ -6,8 +6,6 @@
 
 #include <cmath>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -43,6 +41,7 @@
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::gui
 {
@@ -69,15 +68,7 @@ bool isFile(const std::string &path)
 
 std::optional<std::string> fileBytes(const std::string &path)
 {
-    std::ifstream in(pathFromUtf8(path), std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        return std::nullopt;
-    }
-    return bytes;
+    return infrastructure::readWholeFile(pathFromUtf8(path));
 }
 
 std::optional<std::string> sectionOf(const AnlzFile &file, std::uint32_t fourcc)

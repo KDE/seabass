@@ -5,6 +5,7 @@
 #include "infrastructure/zip_archive_writer.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 #include <zlib.h>
 
@@ -12,7 +13,6 @@
 #include <cstdint>
 #include <ctime>
 #include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -98,15 +98,14 @@ std::string rawDeflate(const std::string &input)
     return output;
 }
 
-std::string readWholeFile(const fs::path &path)
+std::string contentsFor(const fs::path &path)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("could not open " + pathToUtf8(path) + " for reading");
+    std::string why;
+    auto contents = readWholeFile(path, &why);
+    if (!contents) {
+        throw std::runtime_error("could not read " + pathToUtf8(path) + ": " + why);
     }
-    std::ostringstream oss;
-    oss << in.rdbuf();
-    return oss.str();
+    return std::move(*contents);
 }
 
 // One archive entry's worth of bookkeeping the central directory needs,
@@ -204,7 +203,7 @@ void writeZipArchive(const fs::path &sourceDir, const fs::path &zipPath)
     std::uint32_t offset = 0;
 
     for (const auto &filePath : files) {
-        std::string content = readWholeFile(filePath);
+        std::string content = contentsFor(filePath);
         std::string compressed = rawDeflate(content);
 
         EntryRecord entry;

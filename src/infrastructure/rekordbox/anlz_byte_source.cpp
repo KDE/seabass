@@ -4,13 +4,13 @@
 
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 #include <filesystem>
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <functional>
-#include <sstream>
 
 namespace seabass::infrastructure::rekordbox
 {
@@ -191,18 +191,15 @@ std::optional<std::string> FilesystemAnlzSource::readSection(const std::string &
 
 std::optional<std::string> FilesystemAnlzSource::read(const std::string &relativePath, bool *damaged)
 {
-    std::ifstream ifs(pathFromUtf8(m_pioneerRoot) / pathFromUtf8(relativePath), std::ifstream::binary);
-    if (!ifs.is_open()) {
-        return std::nullopt;
-    }
-    std::ostringstream buffer;
-    buffer << ifs.rdbuf();
-    if (damaged != nullptr && ifs.bad()) {
+    bool opened = false;
+    auto bytes = readWholeFile(pathFromUtf8(m_pioneerRoot) / pathFromUtf8(relativePath), nullptr, &opened);
+    if (!bytes && opened && damaged != nullptr) {
         // The file is there but its read failed part-way: damage, not a
-        // missing file.
+        // missing file. The part that came is not handed on: parsed, it
+        // would pass for a file with fewer cues.
         *damaged = true;
     }
-    return buffer.str();
+    return bytes;
 }
 
 }  // namespace seabass::infrastructure::rekordbox

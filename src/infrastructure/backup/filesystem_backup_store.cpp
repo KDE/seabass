@@ -11,6 +11,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/utc_timestamp.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/work_counters.hpp"
 
 #include <algorithm>
@@ -98,39 +99,22 @@ std::uint64_t directorySize(const fs::path &dir)
     return total;
 }
 
-std::string readWholeFile(const fs::path &path)
-{
-    std::ifstream in(path, std::ios::binary);
-    if (!in.is_open()) {
-        return {};
-    }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
-}
-
 // All of `path`, for a backup. Throws when it cannot be read to its end:
 // stored empty or cut short, it would be written over the good file by the
 // undo.
 std::string readForBackup(const fs::path &path)
 {
-    std::string contents;
+    std::optional<std::string> contents;
+    std::string why;
     const bool read = infrastructure::readWhileOpen(pathToUtf8(path), [&] {
-        std::error_code ec;
-        const std::uintmax_t size = fs::file_size(path, ec);
-        if (ec) {
-            return false;
-        }
-        std::ifstream in(path, std::ios::binary);
-        contents.resize(static_cast<std::size_t>(size));
-        in.read(contents.data(), static_cast<std::streamsize>(size));
-        return in.is_open() && !in.bad() && static_cast<std::uintmax_t>(in.gcount()) == size;
+        contents = infrastructure::readWholeFile(path, &why);
+        return contents.has_value();
     });
-    if (!read) {
+    if (!read || !contents) {
         throw std::runtime_error("could not read " + pathToUtf8(path) + " to back it up"
-                                 + infrastructure::lastReplaceNote());
+                                 + infrastructure::lastReplaceNote() + (why.empty() ? "" : ": " + why));
     }
-    return contents;
+    return std::move(*contents);
 }
 
 // The manifest: a "MANIFEST-VERSION" line, an "ORIGIN" line, then one
@@ -792,7 +776,15 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             }
             ++begun;
             const fs::path source = pathFromUtf8(filePath);
-            if (!fs::exists(source, ec)) {
+            // Absent only when the filesystem says so: a file that is there
+            // and cannot be looked at would be missing from the record
+            // without a word, and the save would go on (#296). Prefixed,
+            // since Windows calls a file past MAX_PATH absent.
+            if (!fs::exists(longPathSafe(source), ec)) {
+                if (ec) {
+                    throw std::runtime_error("could not tell whether " + pathToUtf8(source) + " is there, to back it up: "
+                                             + ec.message());
+                }
                 continue;
             }
             // The recorded path doubles as the entry name, so files that
@@ -809,7 +801,7 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             }
             const std::string contents = readForBackup(source);
             std::int64_t mtime = 0;
-            if (auto stamp = fs::last_write_time(source, ec); !ec) {
+            if (auto stamp = fs::last_write_time(longPathSafe(source), ec); !ec) {
                 // fs::file_time_type's epoch is unspecified pre-C++20 and,
                 // even now, implementation-defined in practice: libstdc++
                 // happens to share system_clock's Unix epoch, but MSVC's
@@ -1167,7 +1159,7 @@ std::vector<BackupRecord> FilesystemBackupStore::list()
         record.path = pathToUtf8(entry.path());
         size_t dash = record.id.find('-');
         record.label = dash == std::string::npos ? "" : record.id.substr(dash + 1);
-        record.description = readWholeFile(entry.path() / DescriptionFileName);
+        record.description = infrastructure::readWholeFile(entry.path() / DescriptionFileName).value_or(std::string());
         record.sizeBytes = directorySize(entry.path());
         const Manifest manifest = readManifest(entry.path());
         // A manifest that is there and cannot be read says nothing about
