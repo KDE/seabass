@@ -99,6 +99,13 @@ struct CopyAhead::State {
                 return;
             }
             const CopyAheadFile &file = files[index];
+            // A place that is taken already would refuse the rename in
+            // the save: not worth a copy now.
+            if (std::string taken = placeTaken(file.destination); !taken.empty()) {
+                std::lock_guard<std::mutex> guard(lock);
+                errors[index] = std::move(taken);
+                continue;
+            }
             const std::uint64_t needed = onStickSize(sourceSize(file.source)) + options.reserveBytes;
             const std::optional<std::uint64_t> free = available();
             if (!free || *free < needed) {
@@ -163,6 +170,23 @@ struct CopyAhead::State {
                 options.onStick(index);
             }
         }
+    }
+
+    // Why the file cannot go to `destination` because something is
+    // there already, or cannot be looked at; empty when the place is
+    // free.
+    static std::string placeTaken(const fs::path &destination)
+    {
+        std::error_code ec;
+        const fs::file_status status = fs::symlink_status(longPathSafe(destination), ec);
+        const std::string name = pathToUtf8(destination.filename());
+        if (status.type() == fs::file_type::not_found) {
+            return {};
+        }
+        if (ec) {
+            return "could not look at the place for " + name + " on the stick; not copied";
+        }
+        return name + " is on the stick already; not replaced";
     }
 
     void stopFull(std::size_t index)

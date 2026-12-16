@@ -327,6 +327,31 @@ int main()
         std::cout << "case 7 (a failed flush marks nothing flushed) OK\n";
     }
 
+    // 8. A file whose own place on the stick is taken already is not
+    //    copied at all: the save's rename would refuse it, so the copy
+    //    would be wasted. The others still arrive.
+    {
+        CopyAhead::Options options = roomy();
+        const auto files = plan("Eight");
+        write(files[1].destination, "already there");
+        bool copiedTaken = false;
+        options.progress = [&](std::size_t index, std::uint64_t) {
+            copiedTaken = copiedTaken || index == 1;
+        };
+        CopyAhead copy(stick, files, options);
+        assert(copy.start().empty());
+        copy.wait();
+        assert(!copiedTaken && "no byte copied for a place that is taken");
+        assert(copy.copied(0) && !copy.copied(1) && copy.copied(2));
+        assert(copy.error(1).find("already") != std::string::npos && !hasDash(copy.error(1)));
+        assert(!fs::exists(waitingNameFor(files[1].destination)));
+        assert(read(files[1].destination) == "already there");
+        copy.removeCopied();
+        assert((filesUnder(stick) == std::vector<std::string>{"Contents/Artist/Eight/b.flac"}));
+        fs::remove_all(stick / "Contents" / "Artist");
+        std::cout << "case 8 (a place taken already: not copied, nothing wasted) OK\n";
+    }
+
     seabass::infrastructure::drainDeferredCloses();
     fs::remove_all(root);
     std::cout << "ALL COPY AHEAD CASES PASSED\n";
