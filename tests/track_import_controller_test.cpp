@@ -19,7 +19,9 @@
 // 4. case 30: a FLAC with damaged audio, imported and analysed again;
 //    case 31: tracks that go on without a beat grid, named, analysed
 //    again before the save and counted by it; case 32: Analyse again and
-//    a track's old grid.
+//    a track's old grid;
+// 5. case 33: the files copied onto the stick while the analysis runs
+//    ("Import now"), and how that ends.
 // Case 16's opening (16a, 16b) runs in parts 2 and 3, as both build on it.
 //
 // The audio is made here: PCM WAV files of silence with one differing
@@ -49,6 +51,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <thread>
@@ -413,7 +416,7 @@ int main(int argc, char **argv)
     // import, its ledger and its rows; 2: Analyse again and its first
     // cue cases; 3: the rest of the cue cases); all without one.
     const int part = argc > 2 ? std::atoi(argv[2]) : 0;
-    if (part < 0 || part > 4) {
+    if (part < 0 || part > 5) {
         std::cerr << "track_import_controller_test: no part " << part << "\n";
         return 2;
     }
@@ -6146,6 +6149,62 @@ int main(int argc, char **argv)
             std::cout << "case 32e (analysis files lost or damaged: the cue goes to the new grid, or the track is left out "
                          "and named) OK\n";
         }
+    }
+
+    // 33. The copy ahead.
+    // 33a. The preparation tells the audio files it staged, each with its
+    //      place on the stick, before the covers and the analysis, and
+    //      tells nothing when nothing is to be copied.
+    if (runs(5)) {
+        writeWav(computer / "Ahead" / "ahead one.wav", 44100, 41);
+        writeWav(computer / "Ahead" / "ahead two.wav", 44100, 42);
+        ImportRequest request;
+        request.offered = {pathToUtf8(computer / "Ahead")};
+        request.rekordboxPath = pioneer;
+        request.enginePath = engine;
+        request.date = "2026-12-16";
+        std::vector<std::string> order;
+        std::vector<infrastructure::track_import::CopyAheadFile> planned;
+        request.onPlanned = [&](std::vector<infrastructure::track_import::CopyAheadFile> files) {
+            order.push_back("planned");
+            planned = std::move(files);
+        };
+        request.coverReader = [&](const std::string &) {
+            order.push_back("cover");
+            return std::optional<CoverPictures>{};
+        };
+        request.analyser = [&](const std::string &, const application::CancellationToken &, std::string *) {
+            order.push_back("analysis");
+            return std::shared_ptr<const ImportAnalysis>{};
+        };
+        const PreparedImport prepared = prepareTrackImport(request, application::CancellationToken{});
+        assert(prepared.refusal.empty());
+        assert(planned.size() == 2);
+        assert(!order.empty() && order.front() == "planned"
+               && std::count(order.begin(), order.end(), std::string("planned")) == 1);
+        std::set<std::string> sources;
+        for (const auto &file : planned) {
+            sources.insert(pathToUtf8(file.source.filename()));
+            assert(file.destination.is_absolute());
+            assert(infrastructure::track_import::pathInside(stick.root, file.destination, false));
+        }
+        assert((sources == std::set<std::string>{"ahead one.wav", "ahead two.wav"}));
+        for (const auto &change : prepared.staged.changes) {
+            if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+                const auto at = std::find_if(planned.begin(), planned.end(), [&](const auto &file) {
+                    return pathToUtf8(file.source) == import->sourceFile();
+                });
+                assert(at != planned.end() && pathToUtf8(at->destination) == import->destinationFile());
+            }
+        }
+        // Nothing to copy: a file that is not audio.
+        ImportRequest none = request;
+        none.offered = {pathToUtf8(computer / "notes.txt")};
+        order.clear();
+        planned.clear();
+        (void)prepareTrackImport(none, application::CancellationToken{});
+        assert(std::count(order.begin(), order.end(), std::string("planned")) == 0);
+        std::cout << "case 33a (the preparation tells the files to copy ahead, before covers and analysis) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

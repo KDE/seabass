@@ -576,6 +576,18 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             prepared.bytesToCopy += entry.offered.file.fileSizeBytes;
         }
     }
+    if (request.onPlanned) {
+        std::vector<infrastructure::track_import::CopyAheadFile> planned;
+        for (const auto &change : prepared.staged.changes) {
+            const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change);
+            if (import && !import->stickSource()) {
+                planned.push_back({pathFromUtf8(import->sourceFile()), pathFromUtf8(import->destinationFile())});
+            }
+        }
+        if (!planned.empty()) {
+            request.onPlanned(std::move(planned));
+        }
+    }
     // Each staged track's cover, small, for its row in the track list
     // until Save (which reads it again, at its own sizes, for the rows).
     if (request.coverReader) {

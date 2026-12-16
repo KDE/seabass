@@ -65,6 +65,13 @@ struct ImportRequest
     // it is analysed (analysis_resources.hpp), and the memory gate holds a
     // file back while the computer is short.
     int analysisJobs = 2;
+    // Told, on the preparing thread, the audio files of the tracks
+    // staged, each with its place on the stick, once the staging is done
+    // and before the covers and the analysis: what can be copied ahead
+    // while they run (infrastructure::track_import::CopyAhead). A track
+    // taken from another stick (ImportTrackChange::setStickSource) is
+    // not among them. Not told when no file is to be copied.
+    std::function<void(std::vector<infrastructure::track_import::CopyAheadFile>)> onPlanned;
 };
 
 struct PreparedImport
