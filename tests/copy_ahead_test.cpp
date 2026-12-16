@@ -443,6 +443,38 @@ int main()
         std::cout << "case 12 (folders made by two files go, deepest first) OK\n";
     }
 
+    // 13. A name with no room for its waiting name and that one's
+    //     temporary name (37 characters more, 255 in all) is not copied
+    //     ahead: the save copies it. Counted in UTF-16 units, as FAT32
+    //     and exFAT count: a character beyond the basic plane is two.
+    {
+        const std::string fits = std::string(214, 'a') + ".mp3";  // 218 + 37 = 255
+        const std::string tooLong = std::string(215, 'a') + ".mp3";
+        assert(roomForWaitingName(stick / fits) && !roomForWaitingName(stick / tooLong));
+        const std::string e = "\xC3\xA9";  // one unit, two bytes
+        const std::string note = "\xF0\x9F\x8E\xB5";  // two units, four bytes
+        std::string accented;
+        for (int i = 0; i < 214; ++i) {
+            accented += e;
+        }
+        assert(roomForWaitingName(stick / (accented + ".mp3")));
+        std::string notes;
+        for (int i = 0; i < 107; ++i) {
+            notes += note;
+        }
+        assert(roomForWaitingName(stick / (notes + ".mp3")) && !roomForWaitingName(stick / (notes + "a.mp3")));
+
+        const std::vector<CopyAheadFile> files{{computer / "a.mp3", stick / "Contents" / "Thirteen" / tooLong}};
+        CopyAhead copy(stick, files, roomy());
+        assert(copy.start().empty());
+        copy.wait();
+        assert(!copy.copied(0));
+        assert(copy.error(0).find("has too long a name") != std::string::npos && !hasDash(copy.error(0)));
+        assert(copy.removeCopied().empty());
+        assert(filesUnder(stick / "Contents" / "Thirteen").empty());
+        std::cout << "case 13 (a name with no room for its waiting name is left to the save) OK\n";
+    }
+
     seabass::infrastructure::drainDeferredCloses();
     fs::remove_all(root);
     std::cout << "ALL COPY AHEAD CASES PASSED\n";

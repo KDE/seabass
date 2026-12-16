@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iterator>
 #include <mutex>
+#include <string>
 #include <system_error>
 #include <thread>
 
@@ -27,6 +28,21 @@ fs::path waitingNameFor(const fs::path &destination)
     fs::path waiting = destination;
     waiting += ImportVerifiedSuffix;
     return waiting;
+}
+
+bool roomForWaitingName(const fs::path &destination)
+{
+    // UTF-16 code units, as FAT32 and exFAT count a name: one for each
+    // code point, two for one beyond the basic plane (four UTF-8 bytes).
+    std::size_t units = 0;
+    for (const unsigned char byte : pathToUtf8(destination.filename())) {
+        if ((byte & 0xC0) != 0x80) {
+            units += byte >= 0xF0 ? 2 : 1;
+        }
+    }
+    return units + std::char_traits<char>::length(ImportVerifiedSuffix)
+        + std::char_traits<char>::length(ImportTempSuffix)
+        <= MaxStickNameUnits;
 }
 
 namespace
@@ -118,6 +134,15 @@ struct CopyAhead::State {
             if (!free || *free < needed) {
                 stopFull(index);
                 return;
+            }
+            // A name too long for its waiting name and that one's
+            // temporary name: the save copies it as it copies any.
+            if (!roomForWaitingName(file.destination)) {
+                std::lock_guard<std::mutex> guard(lock);
+                errors[index] = pathToUtf8(file.destination.filename())
+                    + " has too long a name to be copied while the tracks are analysed; it is copied when you keep "
+                      "the import";
+                continue;
             }
             const fs::path waiting = waitingNameFor(file.destination);
             // Two files of one import for one place: the first is copied.

@@ -20,14 +20,25 @@ namespace seabass::infrastructure::track_import
 {
 
 // A file copied ahead waits under ImportVerifiedSuffix
-// (verified_file_copy.hpp). No longer than ImportTempSuffix, so a name
-// that has room for the temporary file has room for this one. While a
+// (verified_file_copy.hpp), and is copied there through that name with
+// ImportTempSuffix after it: 37 characters more than its own name. The
+// import plan keeps a name to 120 UTF-16 units (stickSafeFileName), so
+// the two fit in the 255 a stick allows; a longer name, of a plan made
+// otherwise, is not copied ahead (roomForWaitingName) and the save
+// copies it as it copies any. While a
 // CopyAhead lives it holds its waiting files (holdImportWaitingFile()):
 // the import's leftover sweep (sweepImportLeftovers) leaves them, and
 // takes any other, left by an import that was interrupted.
 
 // `destination` with ImportVerifiedSuffix after its name.
 std::filesystem::path waitingNameFor(const std::filesystem::path &destination);
+
+// The longest name, in UTF-16 units, FAT32 and exFAT take.
+inline constexpr std::size_t MaxStickNameUnits = 255;
+
+// Whether the name of `destination` leaves room for its waiting name and
+// that one's temporary name within MaxStickNameUnits.
+bool roomForWaitingName(const std::filesystem::path &destination);
 
 // One file to copy ahead: from the computer to its planned place on the
 // stick (the import plan's Contents/<artist>/<album>/<file>).
