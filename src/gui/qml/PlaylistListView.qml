@@ -339,11 +339,17 @@ ListView {
         if (!root.summaryShown || row === null || !row.offersPage) {
             return;
         }
+        const index = row.folderOnly ? -1 : root.scanController.playlistNames.indexOf(row.modelData);
+        // A playlist the list does not have has no page to go to; the card
+        // stays.
+        if (!row.folderOnly && index < 0) {
+            return;
+        }
         root.dismissSummary(row);
         if (row.folderOnly) {
             root.folderPageRequested(row.modelData, root.playlistsUnder(row.treeRow));
         } else {
-            root.playlistPageRequested(root.scanController.playlistNames.indexOf(row.modelData) + 1, row.modelData);
+            root.playlistPageRequested(index + 1, row.modelData);
         }
     }
     Timer {

@@ -116,7 +116,23 @@ Item {
     // The tracks the row was last set out for; "?" before the first time.
     property string setOutKey: "?"
     onTrackKeyChanged: page.setOutIfOthers()
-    Component.onCompleted: page.setOutIfOthers()
+    // The row's covers are made again only when a cover is another, not
+    // each time the same tracks are read again (no flicker). Made by the
+    // binding at first, so the row has them when the page is made; the
+    // assignment in Component.onCompleted ends the binding, and from then
+    // on only another cover makes them again.
+    property var coverList: page.coversOfTracks()
+    readonly property string coverKey: page.tracks.map(track => (track.artworkPath || "") + "|"
+        + (track.fallbackArtworkPath || "")).join("\n")
+    function coversOfTracks() {
+        return page.tracks.map(track => [{source: track.artworkPath || "",
+                                          fallbackSource: track.fallbackArtworkPath || ""}]);
+    }
+    onCoverKeyChanged: page.coverList = page.coversOfTracks()
+    Component.onCompleted: {
+        page.coverList = page.coverList;
+        page.setOutIfOthers();
+    }
 
     // The row at its start: covers on both sides where there are enough,
     // the middle of a few. Called when the tracks change and when the
@@ -157,6 +173,7 @@ Item {
 
     Flickable {
         id: scroller
+        objectName: "summaryScroller"
         anchors.fill: parent
         contentWidth: width
         contentHeight: content.implicitHeight + 2 * page.inset
@@ -261,8 +278,7 @@ Item {
                 firstStep: Math.round(1.01 * coverSize)
                 nextStep: Math.round(0.446 * coverSize)
                 sideDim: 0.075
-                covers: page.tracks.map(track => [{source: track.artworkPath || "",
-                                                   fallbackSource: track.fallbackArtworkPath || ""}])
+                covers: page.coverList
                 onCountChanged: page.setOutIfOthers()
                 onCurrentIndexChanged: {
                     if (!page.settingOut && coverRow.currentIndex !== page.shownIndex) {

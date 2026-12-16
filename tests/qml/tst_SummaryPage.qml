@@ -65,11 +65,13 @@ TestCase {
             property var pendingMoves: ({})
             property var pendingRemovals: ({})
             property var pendingRenames: ({})
+            // Playlists staged to be deleted.
+            property var stagedDeletes: []
             signal pendingChanged()
             signal playlistsSaved()
             signal saveWroteNothing()
             signal aboutToSave()
-            function isPlaylistStaged(name) { return false; }
+            function isPlaylistStaged(name) { return stagedDeletes.indexOf(name) >= 0; }
             function isNewPlaylistStaged(name) { return newPlaylists.indexOf(name) >= 0; }
             function isRemovalStaged(playlist, sourceId) { return false; }
             function isAdditionStaged(playlist, sourceId) { return false; }
@@ -226,7 +228,9 @@ TestCase {
         // Each line is as wide as the row and its text in its middle.
         compare(title.horizontalAlignment, Text.AlignHCenter);
         compare(artist.horizontalAlignment, Text.AlignHCenter);
-        verify(title.contentWidth > 0 && title.contentWidth < title.width);
+        verify(title.text.length > 0, "the middle title has its text");
+        verify(title.contentWidth > 0 && title.contentWidth < title.width,
+               "the text is narrower than its line: " + title.contentWidth + " of " + title.width + " (" + title.text + ")");
     }
 
     function test_bpmCard() {
@@ -410,6 +414,34 @@ TestCase {
         compare(row.position, 3);
     }
 
+    // At the ends of the row the wheel goes on to the page behind it.
+    function test_wheelAtTheEndsScrollsThePage() {
+        const page = makeSummaryPage({tracks: tracks(4)});
+        const row = part(page, "summaryCoverRow");
+        const scroller = part(page, "summaryScroller");
+        verify(scroller.contentHeight > scroller.height, "the page scrolls");
+        const x = row.width / 2;
+        const y = row.height / 2;
+        for (let i = 0; i < 6; ++i) {
+            mouseWheel(row, x, y, 0, 120);
+        }
+        tryCompare(row, "currentIndex", 0);
+        tryCompare(row, "moving", false);
+        for (let i = 0; i < 9; ++i) {
+            mouseWheel(row, x, y, 0, -120);
+        }
+        tryCompare(row, "currentIndex", 3);
+        tryCompare(row, "moving", false);
+        // The wheel turned past the last cover has scrolled the page on
+        // already (a short page is at its end by now): back to the top,
+        // then one more turn.
+        scroller.contentY = 0;
+        const before = scroller.contentY;
+        mouseWheel(row, x, y, 0, -120);
+        tryVerify(() => scroller.contentY > before, 1000, "the page scrolled");
+        compare(row.currentIndex, 3);
+    }
+
     function test_dragMovesTheRow() {
         const page = makeSummaryPage();
         const row = part(page, "summaryCoverRow");
@@ -524,6 +556,9 @@ TestCase {
     // still being read).
     function makeBrowse(filesRoot, options) {
         const wanted = options || {};
+        // The page opens on the playlist last remembered; none, so the
+        // tests do not lean on each other.
+        realAppSettings.lastPlaylistName = "";
         realAppSettings.experimentalFeaturesEnabled = wanted.experimental === true;
         const root = stickFixture.scratchDirectory();
         verify(root.length > 0);
@@ -1232,6 +1267,81 @@ TestCase {
         verify(!summary.visible, "what it showed is gone");
         compare(page.shownFolder, "");
         verify(part(page, "trackListView").visible);
+    }
+
+    // The scan ends with the list of playlists first and busy clearing
+    // after it (ScanController::publishScan), so the page kept across the
+    // read is asked about once the list is there and busy clearing only
+    // drops what a read without a list left behind.
+    function test_browseScanEndsWithTheNamesBeforeBusyClears() {
+        const page = makeBrowse();
+        const scan = part(page, "scanController");
+        const seen = [];
+        scan.playlistNamesChanged.connect(() => seen.push("names"));
+        scan.busyChanged.connect(() => seen.push(scan.busy ? "busy" : "idle"));
+        const summary = openPlaylistPage(page, "Sets/Peak");
+        page.rescan();
+        waitForRead(page);
+        compare(seen[0], "busy");
+        compare(seen.filter(entry => entry === "idle").length, 1);
+        verify(seen.indexOf("names") > 0, "a list came");
+        verify(seen.lastIndexOf("names") < seen.indexOf("idle"), "the list before busy clears: " + seen.join(","));
+        tryCompare(summary, "visible", true);
+        compare(page.summaryPlaylist, "Sets/Peak");
+    }
+
+    // A pick of a playlist the list does not have (no index) leaves the
+    // page where it is; it used to go to "All tracks".
+    function test_browsePageOfAPlaylistNotListedChangesNothing() {
+        const page = makeBrowse();
+        const summary = openPlaylistPage(page, "Sets/Peak");
+        page.showPlaylistPage(0, "Gone");
+        page.showPlaylistPage(-1, "Gone");
+        verify(summary.visible, "the page stays");
+        compare(page.summaryPlaylist, "Sets/Peak");
+        compare(page.shownPlaylist, "Sets/Peak");
+    }
+
+    // The playlist whose page is shown is staged for deletion: the page
+    // closes and the playlist's list shows. Another's delete changes nothing.
+    function test_browseStagedDeleteClosesThePlaylistPage() {
+        const edits = makeEdits();
+        const page = makeBrowse("", {edits: edits});
+        const summary = openPlaylistPage(page, "Sets/Peak");
+        edits.stagedDeletes = ["Sets/Warm Up"];
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        wait(150);
+        verify(summary.visible, "another playlist's delete leaves the page");
+        edits.stagedDeletes = ["Sets/Warm Up", "Sets/Peak"];
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        tryCompare(summary, "visible", false);
+        compare(page.summaryPlaylist, "");
+        compare(page.shownPlaylist, "Sets/Peak");
+        verify(part(page, "trackListView").visible);
+    }
+
+    // The same tracks read again make no new row of covers.
+    function test_browseSameTracksKeepTheCovers() {
+        const edits = makeEdits();
+        const page = makeBrowse("", {edits: edits});
+        const summary = openPlaylistPage(page, "Sets/Peak");
+        const row = part(summary, "summaryCoverRow");
+        tryCompare(row, "count", 3);
+        const before = summaryAtRest(page);
+        const remade = createTemporaryObject(spyComponent, testCase, {target: row, signalName: "coversChanged"});
+        verify(remade.valid);
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        tryCompare(page, "summaryRevision", before + 1, 1000);
+        wait(100);
+        compare(remade.count, 0, "the covers were not made again");
+        edits.pendingAdditions = {"Sets/Peak": ["/nonexistent/HELD/Contents/held-1000.mp3"]};
+        edits.pendingRevision++;
+        edits.pendingChanged();
+        tryCompare(row, "count", 4, 1000);
+        verify(remade.count > 0, "other tracks, other covers");
     }
 
     // ---- The hover card ----

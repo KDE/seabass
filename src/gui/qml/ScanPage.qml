@@ -255,7 +255,15 @@ Page {
     // Anything staged or taken back (a track added or moved, a delete, a
     // rename) may be about what the page shows.
     readonly property int editRevision: root.playlistEditController.pendingRevision
-    onEditRevisionChanged: root.refreshSummary()
+    onEditRevisionChanged: {
+        // The playlist whose page is shown was staged for deletion: the
+        // page closes and its (struck out) list shows, as the list of a
+        // playlist does.
+        if (root.summaryPlaylist.length > 0 && root.playlistEditController.isPlaylistStaged(root.summaryPlaylist) === true) {
+            root.summaryPlaylist = "";
+        }
+        root.refreshSummary();
+    }
     // The page open now, as {folder} or {playlist}; null for none.
     function heldSummaryPage() {
         if (!root.summaryPageShown) {
@@ -343,6 +351,11 @@ Page {
         return found ? found.name : root.summaryPlaylist;
     }
     function showPlaylistPage(index, name) {
+        // A playlist the list does not have (index 0 is "All tracks"): the
+        // page stays as it is rather than the pick going to the library.
+        if (index < 1) {
+            return;
+        }
         root.selectPlaylist(index, name);
         // Not when the pick went elsewhere (Own Recordings' playlist is its
         // row, which has no page).

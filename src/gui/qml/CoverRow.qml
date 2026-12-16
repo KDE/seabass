@@ -128,7 +128,11 @@ Item {
             const dx = event.angleDelta.x;
             const dy = event.angleDelta.y;
             const delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
-            event.accepted = true;
+            // At either end of a row that does not wrap, the wheel goes on
+            // to the page behind it, so the page scrolls on.
+            const atEnd = !row.wrap && ((delta > 0 && row.goal <= 0) || (delta < 0 && row.goal >= row.count - 1));
+            event.accepted = !atEnd;
+            rowWheel.blocking = !atEnd;
             if (event.phase === Qt.ScrollMomentum || delta === 0) {
                 return;
             }
