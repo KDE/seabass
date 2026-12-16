@@ -24,6 +24,7 @@
 
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/stick_backup/archive_file.hpp"
 #include "infrastructure/whole_file.hpp"
 
 #include "scratch_path.hpp"
@@ -337,6 +338,48 @@ int main()
         assert(kept.filePaths.size() == 1 && "a file that is absent is left out, as before");
         std::cout << "case 15 (a source cut short, or that may be there, is refused) OK\n";
     }
+
+    // A read that stops, tried again, and the second try stopped by the
+    // stick (full, here). The error was the second try's alone: "no space
+    // left" for a file that could not be read. Both reasons are told, and
+    // the stick being full stays the kind of error it is. Windows tries
+    // again only while the file is held, so there is no second try there.
+#if !defined(_WIN32)
+    {
+        Stick s(root / "read-stops-then-full");
+        const fs::path other = s.root / "PIONEER" / "USBANLZ" / "ANLZ0000.DAT";
+        writeFile(other, "ten bytes.");
+        const size_t recordsBefore = entriesIn(s.backups);
+        int asked = 0;
+        seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+            if (path != pathToUtf8(other)) {
+                return std::nullopt;
+            }
+            if (++asked == 1) {
+                return 4;
+            }
+            throw seabass::infrastructure::stick_backup::ArchiveDiskFullError("could not write backup.zip: No space left on device");
+        };
+        std::string said;
+        bool full = false;
+        try {
+            s.store.backup({pathToUtf8(s.file), pathToUtf8(other)}, "add-cue");
+        } catch (const seabass::infrastructure::stick_backup::ArchiveDiskFullError &e) {
+            full = true;
+            said = e.what();
+        } catch (const std::exception &e) {
+            said = e.what();
+        }
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+        assert(asked == 2 && "the precondition: the read was tried again");
+        assert(full && "the stick being full is still told as such");
+        assert(contains(said, "ANLZ0000.DAT") && contains(said, "4 of its 10 bytes came")
+               && "the first try's reason is kept");
+        assert(contains(said, "No space left on device") && "beside the second try's");
+        assert(entriesIn(s.backups) == recordsBefore && "and no record is left behind");
+        std::cout << "case 16 (a retry that fails another way keeps the first reason) OK\n";
+    }
+#endif
 
     // Writes the filesystem refuses. POSIX only, and not as root: root
     // writes into a 0500 directory anyway, so the case would pass

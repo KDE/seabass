@@ -857,9 +857,16 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             // attempt.
             std::optional<stick_backup::Zip64Writer::EntrySink> sink;
             std::string why;
-            const bool copied = infrastructure::readWhileOpen(pathToUtf8(source), [&] {
+            // Why the first attempt failed. Off Windows the read is tried
+            // once more, and what stops that one (the stick full of what
+            // the first one left, say) is not why the file could not be
+            // backed up: both are told.
+            std::string firstWhy;
+            int attempts = 0;
+            const auto attempt = [&] {
                 sink.reset();
                 why.clear();
+                const bool retry = attempts++ > 0;
                 errno = 0;
                 std::ifstream in(prefixed, std::ios::binary);
                 const int openError = errno;
@@ -878,54 +885,103 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
                 if (const auto &hook = infrastructure::readStopsAtForTesting()) {
                     stopAt = hook(pathToUtf8(source));
                 }
-                sink.emplace(writer.beginFile(entryName, mtime, stick_backup::Compression::Deflate));
                 const std::uint64_t total = static_cast<std::uint64_t>(size);
-                std::uint64_t came = 0;
-                std::uint64_t chunks = 0;
-                while (came < total) {
-                    const std::uint64_t want = std::min<std::uint64_t>(CopyChunkBytes, total - came);
-                    in.read(buffer.data(), static_cast<std::streamsize>(want));
-                    std::uint64_t got = static_cast<std::uint64_t>(std::max<std::streamsize>(0, in.gcount()));
-                    if (stopAt && came + got > *stopAt) {
-                        got = *stopAt > came ? *stopAt - came : 0;
+                // One pass through the file, into the entry when `store`.
+                const auto pass = [&](bool store) {
+                    std::uint64_t came = 0;
+                    std::uint64_t chunks = 0;
+                    while (came < total) {
+                        const std::uint64_t want = std::min<std::uint64_t>(CopyChunkBytes, total - came);
+                        in.read(buffer.data(), static_cast<std::streamsize>(want));
+                        std::uint64_t got = static_cast<std::uint64_t>(std::max<std::streamsize>(0, in.gcount()));
+                        if (stopAt && came + got > *stopAt) {
+                            got = *stopAt > came ? *stopAt - came : 0;
+                        }
+                        if (got == 0) {
+                            break;
+                        }
+                        came += got;
+                        if (store) {
+                            sink->write(std::as_bytes(std::span<const char>(buffer.data(), static_cast<std::size_t>(got))));
+                            ++chunks;
+                            tell(baseUnits + std::min<std::uint64_t>(allotted, chunks));
+                        }
+                        if (got < want) {
+                            break;
+                        }
                     }
-                    if (got == 0) {
-                        break;
+                    std::error_code nowEc;
+                    if (came != total) {
+                        if (const auto now = fs::file_size(prefixed, nowEc); !nowEc && now != size) {
+                            why = "it changed while it was read";
+                        } else {
+                            why = std::to_string(came) + " of its " + std::to_string(total) + " bytes came";
+                        }
+                        return false;
                     }
-                    sink->write(std::as_bytes(std::span<const char>(buffer.data(), static_cast<std::size_t>(got))));
-                    came += got;
-                    ++chunks;
-                    tell(baseUnits + std::min<std::uint64_t>(allotted, chunks));
-                    if (got < want) {
-                        break;
+                    if (in.peek() != std::ifstream::traits_type::eof()) {
+                        why = "it grew while it was read";
+                        return false;
+                    }
+                    // Asked of the file system too: on macOS the stream goes
+                    // on saying "end of file" once it has met it.
+                    const std::uintmax_t now = fs::file_size(prefixed, nowEc);
+                    if (nowEc) {
+                        why = "its size is not known (" + nowEc.message() + ")";
+                        return false;
+                    }
+                    if (now != size) {
+                        why = now > size ? "it grew while it was read" : "it changed while it was read";
+                        return false;
+                    }
+                    return true;
+                };
+                // Every attempt that streams into the archive leaves what
+                // it wrote there as dead space when it fails. A retry reads
+                // the file through first and only then stores it, so a file
+                // that stops at a bad sector every time costs the stick its
+                // bytes once, not once per attempt.
+                if (retry) {
+                    if (!pass(false)) {
+                        return false;
+                    }
+                    in.clear();
+                    in.seekg(0);
+                    if (!in) {
+                        why = "it could not be read again from its start";
+                        return false;
                     }
                 }
-                std::error_code nowEc;
-                if (came != total) {
-                    if (const auto now = fs::file_size(prefixed, nowEc); !nowEc && now != size) {
-                        why = "it changed while it was read";
-                    } else {
-                        why = std::to_string(came) + " of its " + std::to_string(total) + " bytes came";
+                sink.emplace(writer.beginFile(entryName, mtime, stick_backup::Compression::Deflate));
+                return pass(true);
+            };
+            const auto failedTwice = [&](const char *later) {
+                return "could not read " + pathToUtf8(source) + " to back it up: " + firstWhy
+                    + ", and reading it again failed as well (" + later
+                    + "). Check the stick for errors, then save again.";
+            };
+            bool copied = false;
+            try {
+                copied = infrastructure::readWhileOpen(pathToUtf8(source), [&] {
+                    const bool done = attempt();
+                    if (!done && firstWhy.empty()) {
+                        firstWhy = why;
                     }
-                    return false;
+                    return done;
+                });
+            } catch (const stick_backup::ArchiveDiskFullError &e) {
+                sink.reset();
+                if (firstWhy.empty()) {
+                    throw;
                 }
-                if (in.peek() != std::ifstream::traits_type::eof()) {
-                    why = "it grew while it was read";
-                    return false;
+                throw stick_backup::ArchiveDiskFullError(failedTwice(e.what()));
+            } catch (const stick_backup::ArchiveIoError &e) {
+                sink.reset();
+                if (firstWhy.empty()) {
+                    throw;
                 }
-                // Asked of the file system too: on macOS the stream goes on
-                // saying "end of file" once it has met it.
-                const std::uintmax_t now = fs::file_size(prefixed, nowEc);
-                if (nowEc) {
-                    why = "its size is not known (" + nowEc.message() + ")";
-                    return false;
-                }
-                if (now != size) {
-                    why = now > size ? "it grew while it was read" : "it changed while it was read";
-                    return false;
-                }
-                return true;
-            });
+                throw stick_backup::ArchiveIoError(failedTwice(e.what()));
+            }
             if (!copied || !sink) {
                 sink.reset();
                 throw std::runtime_error("could not read " + pathToUtf8(source) + " to back it up"
