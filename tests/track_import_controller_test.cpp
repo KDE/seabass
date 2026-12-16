@@ -6285,8 +6285,11 @@ int main(int argc, char **argv)
             return false;
         };
         auto hold = std::make_shared<std::atomic<bool>>(true);
+        // How many files were analysed: Analyse again shows as more.
+        auto analysed = std::make_shared<std::atomic<int>>(0);
         controller.setAnalyserForTesting(
-            [hold](const std::string &, const application::CancellationToken &, std::string *) {
+            [hold, analysed](const std::string &, const application::CancellationToken &, std::string *) {
+                ++*analysed;
                 const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
                 while (hold->load() && std::chrono::steady_clock::now() < until) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -6955,7 +6958,11 @@ int main(int argc, char **argv)
             // anew; that batch waits for Save, nothing saved.
             answerDuringFlush("anew", 140);
             int before = results.count();
+            const int analysedBefore = analysed->load();
             assert(controller.analyseUnanalysedAgain());
+            // Deferred while the flush runs: nothing analysed yet.
+            QCoreApplication::processEvents();
+            assert(analysed->load() == analysedBefore);
             controller.resultClosed();
             flushHeld->store(false);
             assert(waitUntil([&] {
@@ -6964,6 +6971,11 @@ int main(int argc, char **argv)
             }));
             QCoreApplication::processEvents();
             std::cerr << "  33q anew said: " << controller.errorMessage().toStdString() << "\n";
+            // Analysed again once the copy was let go, and nothing went
+            // wrong to say.
+            std::cerr << "  33q anew analysed: " << (analysed->load() - analysedBefore) << "\n";
+            assert(analysed->load() > analysedBefore);
+            assert(controller.errorMessage().isEmpty());
             assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
             assert(!onStickNamed("anew one.wav") && !onStickNamed("anew two.wav"));
             session->discard();
