@@ -418,6 +418,9 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
     auto existing = std::find_if(m_changes.begin(), m_changes.end(),
                                  [&](const auto &c) { return c->id() == id; });
     if (existing != m_changes.end()) {
+        // A change staged again under the same id replaces the old one
+        // whole: one of a folder's delete must carry its FolderDeleteGuard
+        // again, or the save writes it unchecked.
         *existing = std::shared_ptr<PendingChange>(std::move(change));
     } else if (change->appliesLast()) {
         m_changes.push_back(std::shared_ptr<PendingChange>(std::move(change)));

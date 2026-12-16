@@ -548,8 +548,14 @@ QStringList folderEntries(const FolderContents &contents)
         QStringList playlistIn = node.playlistIn;
         folderIn.sort();
         playlistIn.sort();
-        entries << QString::fromStdString(node.path) + FolderEntrySeparator + folderIn.join(QLatin1Char(','))
-                       + FolderEntrySeparator + playlistIn.join(QLatin1Char(','));
+        QString entry = QString::fromStdString(node.path) + FolderEntrySeparator + folderIn.join(QLatin1Char(','))
+                        + FolderEntrySeparator + playlistIn.join(QLatin1Char(','));
+        // A folder's Engine row that lists tracks: deleting the folder
+        // would take them along, so one that gains them is a change.
+        if (node.engineTracks && !folderIn.isEmpty()) {
+            entry += FolderEntrySeparator + FolderEntryEngineTracks;
+        }
+        entries << entry;
     }
     entries.sort();
     return entries;
@@ -557,31 +563,58 @@ QStringList folderEntries(const FolderContents &contents)
 
 QString folderDrift(const QStringList &expected, const QStringList &now)
 {
-    const auto byPath = [](const QStringList &entries) {
-        std::map<QString, QString> paths;
+    if (expected == now) {
+        return {};
+    }
+    // As lists, not keyed by path: two libraries may spell one path for
+    // two nodes (rekordbox's "A" > "B" and OneLibrary's "A/B").
+    QStringList added = now;
+    QStringList removed;
+    for (const QString &entry : expected) {
+        if (!added.removeOne(entry)) {
+            removed << entry;
+        }
+    }
+    const auto pathOf = [](const QString &entry) { return entry.section(FolderEntrySeparator, 0, 0); };
+    const auto pathsOf = [&pathOf](const QStringList &entries) {
+        QStringList paths;
         for (const QString &entry : entries) {
-            paths[entry.section(FolderEntrySeparator, 0, 0)] = entry;
+            paths << pathOf(entry);
         }
         return paths;
     };
-    const std::map<QString, QString> was = byPath(expected);
-    const std::map<QString, QString> is = byPath(now);
+    const QStringList pathsBefore = pathsOf(expected);
+    const QStringList pathsNow = pathsOf(now);
     QStringList differences;
-    for (const auto &[path, entry] : is) {
-        const auto before = was.find(path);
-        if (before == was.end()) {
+    for (const QString &entry : added) {
+        const QString path = pathOf(entry);
+        const auto before = std::find_if(removed.begin(), removed.end(),
+                                         [&](const QString &r) { return pathOf(r) == path; });
+        if (before != removed.end()) {
+            const bool tracksOnly =
+                entry.section(FolderEntrySeparator, 0, 2) == before->section(FolderEntrySeparator, 0, 2);
+            const bool tracksNow = !entry.section(FolderEntrySeparator, 3).isEmpty();
+            differences << (!tracksOnly ? QStringLiteral("\"%1\" is a folder or a playlist in other libraries than "
+                                                         "before")
+                                              .arg(path)
+                            : tracksNow ? QStringLiteral("Engine DJ's \"%1\" lists tracks of its own now").arg(path)
+                                        : QStringLiteral("Engine DJ's \"%1\" no longer lists tracks").arg(path));
+            removed.erase(before);
+        } else if (!pathsBefore.contains(path)) {
             differences << QStringLiteral("\"%1\" is new in it").arg(path);
-        } else if (before->second != entry) {
-            differences << QStringLiteral("\"%1\" is a folder or a playlist in other libraries than before").arg(path);
+        } else {
+            differences << QStringLiteral("\"%1\" is in more libraries than before").arg(path);
         }
     }
-    for (const auto &[path, entry] : was) {
-        if (is.count(path) == 0) {
-            differences << QStringLiteral("\"%1\" is gone from it").arg(path);
-        }
+    for (const QString &entry : removed) {
+        const QString path = pathOf(entry);
+        differences << (pathsNow.contains(path) ? QStringLiteral("\"%1\" is in fewer libraries than before").arg(path)
+                                                : QStringLiteral("\"%1\" is gone from it").arg(path));
     }
+    differences.removeDuplicates();
     if (differences.isEmpty()) {
-        return {};
+        // Not reached while the lists differ; said all the same.
+        return QStringLiteral("what it holds changed");
     }
     constexpr qsizetype Named = 3;
     if (differences.size() > Named) {
@@ -590,6 +623,32 @@ QString folderDrift(const QStringList &expected, const QStringList &now)
         differences << QStringLiteral("%1 more %2").arg(more).arg(more == 1 ? "change" : "changes");
     }
     return differences.join(QStringLiteral("; "));
+}
+
+QStringList engineRowsAsFolders(QStringList entries)
+{
+    const QString engineName = QStringLiteral("engine");
+    for (QString &entry : entries) {
+        QStringList folderIn = entry.section(FolderEntrySeparator, 1, 1).split(u',', Qt::SkipEmptyParts);
+        QStringList playlistIn = entry.section(FolderEntrySeparator, 2, 2).split(u',', Qt::SkipEmptyParts);
+        const QString tracks = entry.section(FolderEntrySeparator, 3);
+        if (playlistIn.removeAll(engineName) > 0 && !folderIn.contains(engineName)) {
+            folderIn << engineName;
+            folderIn.sort();
+        }
+        entry = entry.section(FolderEntrySeparator, 0, 0) + FolderEntrySeparator + folderIn.join(QLatin1Char(','))
+                + FolderEntrySeparator + playlistIn.join(QLatin1Char(','))
+                + (tracks.isEmpty() ? QString() : FolderEntrySeparator + tracks);
+    }
+    entries.sort();
+    return entries;
+}
+
+bool onlyItsPlaylistsAreGone(const QStringList &expected, const QStringList &now)
+{
+    QStringList folders = expected;
+    folders.removeIf([](const QString &entry) { return entry.section(FolderEntrySeparator, 1, 1).isEmpty(); });
+    return folders.size() < expected.size() && engineRowsAsFolders(folders) == engineRowsAsFolders(now);
 }
 
 namespace
@@ -630,23 +689,8 @@ QString folderGuardRefusal(SaveContext &ctx, const FolderDeleteGuard &guard, boo
         // Engine has no folder type: a folder row emptied by the first half
         // reads as a playlist now. Its row counts as the folder either way
         // here; one listing tracks of its own is refused at the write.
-        const auto engineAsFolder = [](QStringList entries) {
-            for (QString &entry : entries) {
-                QStringList folderIn = entry.section(FolderEntrySeparator, 1, 1).split(u',', Qt::SkipEmptyParts);
-                QStringList playlistIn = entry.section(FolderEntrySeparator, 2, 2).split(u',', Qt::SkipEmptyParts);
-                const QString engineName = QStringLiteral("engine");
-                if (playlistIn.removeAll(engineName) > 0 && !folderIn.contains(engineName)) {
-                    folderIn << engineName;
-                    folderIn.sort();
-                }
-                entry = entry.section(FolderEntrySeparator, 0, 0) + FolderEntrySeparator
-                        + folderIn.join(QLatin1Char(',')) + FolderEntrySeparator + playlistIn.join(QLatin1Char(','));
-            }
-            entries.sort();
-            return entries;
-        };
-        expected = engineAsFolder(expected);
-        found = engineAsFolder(found);
+        expected = engineRowsAsFolders(expected);
+        found = engineRowsAsFolders(found);
     }
     const QString drift = folderDrift(expected, found);
     return drift.isEmpty() ? QString()
@@ -3172,8 +3216,8 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
                 joined += (joined.empty() ? "" : "; ") + why;
             }
             return ChangeOutcome::failure(notDeleted.arg(QString::fromStdString(spoken), QString::fromStdString(joined))
-                                          + QStringLiteral(" Keep the folder (its menu, Keep this folder), save, "
-                                                           "then delete it again."));
+                                          + QStringLiteral(" Keep the folder (its menu, Keep this folder); once "
+                                                           "that is put right, delete it again."));
         }
         if (pdbId) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, FolderDeleteLabel);

@@ -1374,7 +1374,7 @@ int main(int argc, char **argv)
                        "rekordbox's \"F1\" still holds playlists or folders",
                        "OneLibrary's \"F1\" still holds playlists or folders",
                        "Engine DJ's \"F1\" still holds playlists",
-                       "Keep the folder (its menu, Keep this folder), save, then delete it again."});
+                       "Keep the folder (its menu, Keep this folder); once that is put right, delete it again."});
         expectRefused(k, "delete a playlist as a folder", {dropFolder(k, "P2")},
                       {"rekordbox's \"P2\" is a playlist, not a folder; delete it as a playlist"});
         // A subfolder first, then F1 with all it holds, as the folder
@@ -1518,6 +1518,49 @@ int main(int argc, char **argv)
                        "OneLibrary's \"P3\" is a playlist, not a folder"},
                       {"Engine DJ has no folder"});
         std::cout << "case 24 (a new folder inside an empty playlist) done\n";
+    }
+
+    // 25. A folder whose Engine row gains a track list after the delete
+    //     was chosen: the guarded first half is refused before anything
+    //     is written, its playlists kept.
+    {
+        const Stick k = stick("del-guard-engine-tracks");
+        made.push_back(k.root);
+        const auto guard = guardFor(k, "F1");
+        guard->playlistIds << DeletePlaylistChange::idFor("F1/F1A") << DeletePlaylistChange::idFor("F1/F1B");
+        check(infrastructure::engine::insertIntoEnginePlaylist(pathToUtf8(k.library), "F1",
+                                                               k.engineId.at(A01.relative), std::nullopt),
+              "guarded Engine tracks: a01 listed in F1");
+        expectRefused(k, "guarded first half over a folder row that gained tracks",
+                      {guardedPlaylist(k, "F1/F1A", guard), guardedPlaylist(k, "F1/F1B", guard)},
+                      {"The folder \"F1\" is not deleted, nothing of it was changed",
+                       "Engine DJ's \"F1\" lists tracks of its own now"});
+        std::cout << "case 25 (a guarded folder row that gained tracks) done\n";
+    }
+
+    // 26. Two libraries that spell one path for two nodes (rekordbox's
+    //     "A" > "B", OneLibrary's "A/B"): one of them gone, or changed,
+    //     is a difference all the same.
+    {
+        const QChar s = FolderEntrySeparator;
+        const QString rb = QStringLiteral("F/A/B") + s + s + QStringLiteral("rekordbox");
+        const QString ol = QStringLiteral("F/A/B") + s + s + QStringLiteral("onelibrary");
+        const QString olFolder = QStringLiteral("F/A/B") + s + QStringLiteral("onelibrary") + s;
+        const QString top = QStringLiteral("F") + s + QStringLiteral("onelibrary,rekordbox") + s;
+        QStringList was{top, rb, ol};
+        was.sort();
+        QStringList olGone{top, rb};
+        olGone.sort();
+        QStringList olChanged{top, rb, olFolder};
+        olChanged.sort();
+        const QString gone = folderDrift(was, olGone);
+        check(gone.contains(QStringLiteral("\"F/A/B\" is in fewer libraries than before")),
+              "one path, two nodes: one gone is said (got \"" + gone.toStdString() + "\")");
+        const QString changed = folderDrift(was, olChanged);
+        check(changed.contains(QStringLiteral("\"F/A/B\" is a folder or a playlist in other libraries")),
+              "one path, two nodes: one changed is said (got \"" + changed.toStdString() + "\")");
+        check(folderDrift(was, was).isEmpty(), "one path, two nodes: the same lists say nothing");
+        std::cout << "case 26 (one path spelled by two libraries) done\n";
     }
 
     if (g_failures != 0) {

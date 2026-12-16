@@ -218,15 +218,27 @@ FolderContents folderContents(const QString &pioneerRoot, const QString &engineP
 
 // What a folder holds, as one sorted entry per node (the folder itself
 // among them): its spelled path, then the libraries where it is a folder,
-// then those where it is a playlist, apart by FolderEntrySeparator. Two
-// readings of one folder that give the same entries hold the same
-// playlists and subfolders, in the same libraries.
+// then those where it is a playlist, apart by FolderEntrySeparator; a
+// node some library calls a folder whose Engine row lists tracks of its
+// own ends with one more part, FolderEntryEngineTracks. Two readings of
+// one folder that give the same entries hold the same playlists and
+// subfolders, in the same libraries.
 inline constexpr QChar FolderEntrySeparator = u'\x1f';
+inline constexpr QLatin1StringView FolderEntryEngineTracks = QLatin1StringView("engine-tracks");
 QStringList folderEntries(const FolderContents &contents);
 // How `now` differs from `expected` (both folderEntries()), in words for
 // an error: a few of the nodes that are new, gone or changed. Empty when
-// they are the same.
+// they are the same, and never empty when they are not.
 QString folderDrift(const QStringList &expected, const QStringList &now);
+// The entries with each Engine row counted as a folder: Engine has no
+// folder type, so a folder row whose playlists were deleted reads as a
+// playlist.
+QStringList engineRowsAsFolders(QStringList entries);
+// Whether `now` is `expected` without the nodes that are playlists only
+// (the folder's playlists deleted, its folders left), and something of
+// them is gone: what a save that deleted the playlists and stopped before
+// the folder leaves.
+bool onlyItsPlaylistsAreGone(const QStringList &expected, const QStringList &now);
 
 // What the user saw in a folder when choosing to delete it, shared by
 // every change that delete staged. Each looks at the stick again before

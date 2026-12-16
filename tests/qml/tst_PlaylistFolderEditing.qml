@@ -1160,7 +1160,8 @@ TestCase {
     // refused by the second (export.pdb's new copy has a folder in its
     // way; the playlist is OneLibrary's alone, so the first half never
     // writes export.pdb): the summary says the playlists are gone, the
-    // folder is not, and that Undo Last Save brings them back.
+    // folder is not, and that Undo Last Save brings them back; kept over a
+    // restart, it says that save deleted them.
     function test_aFolderRefusedAfterItsPlaylistsWentSaysHowToUndo() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");
@@ -1171,7 +1172,7 @@ TestCase {
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
         verify(session !== null);
-        const edits = createTemporaryObject(realEditsComponent, testCase);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
         edits.discardLeftOverEdits(pioneer, engine);
         verify(edits.movePlaylist(pioneer, engine, ["In"], ["Box"], ""), edits.errorMessage);
         compare(settledEdits(edits), "");
@@ -1203,8 +1204,30 @@ TestCase {
         verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Box/In") < 0, "the first half deleted it");
         verify(edits.isFolderDeleteStaged("Box"));
 
-        // As it says: keep the folder, then Undo Last Save.
-        edits.keepFolder("Box");
+        // Kept over a restart: its own playlists are gone, and it says the
+        // save that did not finish deleted them, and how to get them back.
+        const file = edits.leftOverEditsFile(pioneer, engine);
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        compare(session.pendingCount, 0);
+        const record = JSON.parse(stickFixture.readText(file));
+        compare(record.edits.length, 1, JSON.stringify(record));
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        kept.destroy();
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([0, 1]), JSON.stringify(refusals));
+        const replayed = refusals.join(" ");
+        verify(replayed.indexOf("The playlists inside \"Box\" were deleted by a save that did not finish") >= 0,
+               replayed);
+        verify(replayed.indexOf("Undo Last Save") > 0, replayed);
+        verify(replayed.indexOf("is gone from it") < 0, replayed);
+        compare(session.pendingCount, 0);
+
+        // As it says: Undo Last Save.
         compare(session.pendingCount, 0);
         verify(session.canUndo);
         undone(session);

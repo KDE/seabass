@@ -1012,6 +1012,16 @@ bool PlaylistEditController::deleteFolder(const QString &rekordboxPath, const QS
         // The delete was chosen for what the folder held then: anything
         // in it since, or gone from it, is not taken along unasked.
         const QStringList now = folderEntries(*where.folder);
+        if (m_replaying && onlyItsPlaylistsAreGone(contents, now)) {
+            // Its own playlists, deleted by the save that stopped before
+            // the folder: not something else at work.
+            setErrorMessage(QStringLiteral("The playlists inside \"%1\" were deleted by a save that did not finish, "
+                                           "and the folder is not. Its delete is not staged again. To bring the "
+                                           "playlists back, use Undo Last Save; to delete the folder, choose Delete "
+                                           "folder again.")
+                                .arg(path));
+            return;
+        }
         if (const QString drift = folderDrift(contents, now); !drift.isEmpty()) {
             setErrorMessage(QStringLiteral("The folder \"%1\" is not as it was when you chose to delete it: %2. Nothing "
                                            "is staged. Choose Delete folder again to see what it holds.")
