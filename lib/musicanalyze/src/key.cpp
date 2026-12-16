@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -518,18 +519,60 @@ double roundHalfEven(double x)
 // C2, the lowest note read.
 const double C2Hz = 440.0 * std::pow(2.0, -33.0 / 12.0);
 
+// Audio held for frames `frameSamples` long, `frameStep` apart, the
+// first at the start of the audio: from the start of the next frame on,
+// at m_start up to m_end of a buffer two frames long, moved back to the
+// start of it only once it is full, not by a step at every frame.
+class FrameAudio
+{
+public:
+    FrameAudio(std::size_t frameSamples, std::size_t frameStep)
+        : m_frameSamples(frameSamples), m_frameStep(frameStep), m_audio(2 * frameSamples)
+    {
+        // A step longer than a frame would skip audio the buffer does
+        // not hold.
+        assert(frameStep > 0 && frameStep <= frameSamples);
+    }
+
+    // The audio, in order: `onFrame(audio)` for every frame complete,
+    // with its frameSamples values from `audio` on.
+    template<typename OnFrame>
+    void feed(const std::vector<double> &samples, OnFrame &&onFrame)
+    {
+        for (const double sample : samples) {
+            m_audio[m_end++] = sample;
+            if (m_end - m_start == m_frameSamples) {
+                onFrame(static_cast<const double *>(m_audio.data() + m_start));
+                m_start += m_frameStep;
+            }
+            if (m_end == m_audio.size()) {
+                std::copy(m_audio.begin() + static_cast<std::ptrdiff_t>(m_start), m_audio.end(), m_audio.begin());
+                m_end -= m_start;
+                m_start = 0;
+            }
+        }
+    }
+
+private:
+    std::size_t m_frameSamples;
+    std::size_t m_frameStep;
+    std::vector<double> m_audio;
+    std::size_t m_start = 0;
+    std::size_t m_end = 0;
+};
+
 // The peaks of the spectrum of frames of audio, each at its true
 // frequency (a parabola through the peak and its neighbors on a log
 // scale), gathered into the fifteenths of a semitone from C2 up five
 // octaves: frames `frameSamples` long (a Hann window), `frameStep`
-// apart, the first at the start of the audio. What is held is one frame
-// of the audio.
+// apart, the first at the start of the audio. What is held is two frames
+// of the audio (FrameAudio).
 class PeakReader
 {
 public:
     PeakReader(double rateHz, std::size_t frameSamples, std::size_t frameStep)
-        : m_frameSamples(frameSamples), m_frameStep(frameStep), m_binHz(rateHz / static_cast<double>(frameSamples)),
-          m_window(frameSamples), m_re(frameSamples), m_im(frameSamples)
+        : m_frameSamples(frameSamples), m_binHz(rateHz / static_cast<double>(frameSamples)), m_window(frameSamples), m_re(frameSamples),
+          m_im(frameSamples), m_audio(frameSamples, frameStep)
     {
         const auto firstBinAt = [&](double hz) { return static_cast<std::size_t>(std::ceil(hz / m_binHz)); };
         m_low = std::max<std::size_t>(firstBinAt(C2Hz * std::pow(2.0, -0.5 / 12.0)), 2);
@@ -538,8 +581,9 @@ public:
             m_window[i] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(frameSamples - 1));
         }
         internal::prepare(m_twiddles, frameSamples, false, true);
+        // Kept in the order the transform reads it.
+        m_window = internal::inButterflyOrder(m_window, m_twiddles);
         m_magnitude.resize(m_high + 2);
-        m_audio.reserve(frameSamples);
     }
 
     // False where the rate leaves no notes to read.
@@ -553,28 +597,20 @@ public:
         if (!reads()) {
             return;
         }
-        for (const double sample : samples) {
-            m_audio.push_back(sample);
-            if (m_audio.size() == m_frameSamples) {
-                const double sum = frame();
-                onFrame(m_inFrame, sum);
-                m_audio.erase(m_audio.begin(), m_audio.begin() + static_cast<std::ptrdiff_t>(m_frameStep));
-            }
-        }
+        m_audio.feed(samples, [&](const double *audio) {
+            const double sum = frame(audio);
+            onFrame(m_inFrame, sum);
+        });
     }
 
 private:
-    // The frame that m_audio holds, into m_inFrame; what it adds up to.
-    double frame()
+    // The frame of `audio`, into m_inFrame; what it adds up to.
+    double frame(const double *audio)
     {
         // Into the order the transform's butterflies want, real parts
         // and imaginary parts (none) in rows of their own.
-        const std::uint32_t *const order = m_twiddles.order.data();
-        for (std::size_t i = 0; i < m_frameSamples; ++i) {
-            m_re[i] = m_audio[order[i]] * m_window[order[i]];
-        }
-        std::fill(m_im.begin(), m_im.end(), 0.0);
-        internal::transformRows(m_re.data(), m_im.data(), m_frameSamples, m_twiddles);
+        internal::transformRealRows(audio, m_window.data(), m_re.data(), m_im.data(), m_frameSamples, m_twiddles, m_low - 2,
+                                    m_high + 2);
         for (std::size_t k = m_low - 2; k <= m_high + 1; ++k) {
             m_magnitude[k] = std::abs(std::complex<double>(m_re[k], m_im[k]));
         }
@@ -600,7 +636,6 @@ private:
     }
 
     std::size_t m_frameSamples;
-    std::size_t m_frameStep;
     double m_binHz;
     std::size_t m_low = 0;
     std::size_t m_high = 0;
@@ -611,8 +646,7 @@ private:
     std::vector<double> m_im;
     std::vector<double> m_magnitude;
     std::array<double, Fifteenths> m_inFrame{};
-    // The audio from the start of the next frame on.
-    std::vector<double> m_audio;
+    FrameAudio m_audio;
 };
 
 // Where a track is tuned, to a fifteenth of a semitone (6.7 cents), from
@@ -936,12 +970,15 @@ public:
     static constexpr std::size_t Bands = 120;
 
     explicit BandReader(double rateHz)
-        : m_step(static_cast<std::size_t>(roundHalfEven(rateHz / 5.0))), m_window(FrameSamples), m_re(FrameSamples), m_im(FrameSamples)
+        : m_audio(FrameSamples, static_cast<std::size_t>(roundHalfEven(rateHz / 5.0))), m_window(FrameSamples), m_re(FrameSamples),
+          m_im(FrameSamples)
     {
         for (std::size_t i = 0; i < FrameSamples; ++i) {
             m_window[i] = 0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * static_cast<double>(i) / static_cast<double>(FrameSamples - 1));
         }
         internal::prepare(m_twiddles, FrameSamples, false, true);
+        // Kept in the order the transform reads it.
+        m_window = internal::inButterflyOrder(m_window, m_twiddles);
         // The bins' frequencies as numpy's rfftfreq has them, and band
         // j's edges and middle a quarter tone apart.
         const std::size_t bins = FrameSamples / 2 + 1;
@@ -986,18 +1023,11 @@ public:
             m_highestBin = std::max(m_highestBin, to);
         }
         m_magnitude.resize(m_highestBin);
-        m_audio.reserve(FrameSamples);
     }
 
     void feed(const std::vector<double> &samples)
     {
-        for (const double sample : samples) {
-            m_audio.push_back(sample);
-            if (m_audio.size() == FrameSamples) {
-                frame();
-                m_audio.erase(m_audio.begin(), m_audio.begin() + static_cast<std::ptrdiff_t>(m_step));
-            }
-        }
+        m_audio.feed(samples, [&](const double *audio) { frame(audio); });
     }
 
     std::size_t frames() const { return m_sums.size(); }
@@ -1007,14 +1037,10 @@ public:
     double sum(std::size_t frame) const { return m_sums[frame]; }
 
 private:
-    void frame()
+    void frame(const double *audio)
     {
-        const std::uint32_t *const order = m_twiddles.order.data();
-        for (std::size_t i = 0; i < FrameSamples; ++i) {
-            m_re[i] = m_audio[order[i]] * m_window[order[i]];
-        }
-        std::fill(m_im.begin(), m_im.end(), 0.0);
-        internal::transformRows(m_re.data(), m_im.data(), FrameSamples, m_twiddles);
+        internal::transformRealRows(audio, m_window.data(), m_re.data(), m_im.data(), FrameSamples, m_twiddles, m_lowestBin,
+                                    m_highestBin);
         for (std::size_t k = m_lowestBin; k < m_highestBin; ++k) {
             m_magnitude[k] = std::abs(std::complex<double>(m_re[k], m_im[k]));
         }
@@ -1033,7 +1059,7 @@ private:
         m_sums.push_back(sum);
     }
 
-    std::size_t m_step;
+    FrameAudio m_audio;
     std::vector<double> m_window;
     internal::Twiddles m_twiddles;
     std::vector<double> m_re;
@@ -1044,7 +1070,6 @@ private:
     std::array<std::vector<double>, Bands> m_weights;
     std::size_t m_lowestBin = 0;
     std::size_t m_highestBin = 0;
-    std::vector<double> m_audio;
     std::vector<float> m_bands;
     std::vector<double> m_sums;
 };

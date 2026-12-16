@@ -9,6 +9,7 @@
 // Not part of what the library offers: its own sources only.
 
 #include <algorithm>
+#include <cassert>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
@@ -198,6 +199,116 @@ inline void transformRows(double *re, double *im, std::size_t n, const Twiddles 
         stages(re + from, im + from, piece, 1, piece, twiddles);
     }
     stages(re, im, n, piece, n, twiddles);
+}
+
+// `values` in the order the butterflies want them (Twiddles::order).
+inline std::vector<double> inButterflyOrder(const std::vector<double> &values, const Twiddles &twiddles)
+{
+    std::vector<double> ordered(values.size());
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        ordered[i] = values[twiddles.order[i]];
+    }
+    return ordered;
+}
+
+// transformRows() of n real values, where only the values from `lowest`
+// up to (not including) `highest` are wanted: value i of what is
+// transformed is samples[order[i]] * window[i] (the window already in
+// the butterflies' order, see inButterflyOrder()), the imaginary
+// parts none. Every value wanted comes out exactly as transformRows()
+// makes it, with the same arithmetic in the same order: the first stage
+// is done with the samples as they are windowed, its imaginary parts
+// the zeros they would be, and of the stages whose pieces are longer
+// than `highest`, only the butterflies that a wanted value comes from.
+// What is not wanted is left as it may be.
+//
+// Asks for: `n` a power of two, 2 at the least, and `twiddles` prepared
+// for it; 0 <= lowest < highest <= n / 2 + 1; `samples` with n values
+// readable from it (in any order: `order` reaches all of them),
+// `window`, `re` and `im` n long.
+inline void transformRealRows(const double *samples, const double *window, double *re, double *im, std::size_t n, const Twiddles &twiddles,
+                              std::size_t lowest, std::size_t highest)
+{
+    assert(n >= 2 && (n & (n - 1)) == 0);
+    assert(twiddles.order.size() == n);
+    assert(lowest < highest && highest <= n / 2 + 1);
+    const std::uint32_t *const order = twiddles.order.data();
+    const double wr = twiddles.re[0];
+    const double wi = twiddles.im[0];
+    for (std::size_t i = 0; i < n; i += 2) {
+        const double ar = samples[order[i]] * window[i];
+        const double br = samples[order[i + 1]] * window[i + 1];
+        const double tr = wr * br - wi * 0.0;
+        const double ti = wr * 0.0 + wi * br;
+        re[i + 1] = ar - tr;
+        im[i + 1] = 0.0 - ti;
+        re[i] = ar + tr;
+        im[i] = 0.0 + ti;
+    }
+    const std::size_t piece = std::min(n, TransformPieceValues);
+    for (std::size_t from = 0; from < n; from += piece) {
+        stages(re + from, im + from, piece, 2, piece, twiddles);
+    }
+    for (std::size_t half = piece; half < n; half <<= 1) {
+        if (2 * half < highest) {
+            stages(re, im, n, half, 2 * half, twiddles);
+            continue;
+        }
+        // A piece 2 * half long holds the wanted values at lowest to
+        // highest; a butterfly k makes those at k and k + half of it.
+        // Which k, as up to two runs, even where they start and end
+        // (the butterflies go two at a time).
+        std::size_t runs[2][2] = {{0, 0}, {0, 0}};
+        if (highest <= half) {
+            runs[0][0] = lowest;
+            runs[0][1] = highest;
+        } else if (lowest >= half) {
+            runs[0][0] = lowest - half;
+            runs[0][1] = highest - half;
+        } else if (highest - half >= lowest) {
+            runs[0][0] = 0;
+            runs[0][1] = half;
+        } else {
+            runs[0][0] = 0;
+            runs[0][1] = highest - half;
+            runs[1][0] = lowest;
+            runs[1][1] = half;
+        }
+        for (auto &run : runs) {
+            run[0] &= ~std::size_t(1);
+            run[1] = std::min(half, (run[1] + 1) & ~std::size_t(1));
+        }
+        if (runs[1][1] > runs[1][0] && runs[0][1] >= runs[1][0]) {
+            runs[0][1] = runs[1][1];
+            runs[1][0] = runs[1][1] = 0;
+        }
+        const bool ownRow = half < twiddles.ownRows;
+        const std::size_t stride = ownRow ? 1 : twiddles.length / 2 / half;
+        const double *const twr = twiddles.re.data() + (ownRow ? half - 1 : twiddles.longestAt);
+        const double *const twi = twiddles.im.data() + (ownRow ? half - 1 : twiddles.longestAt);
+        for (std::size_t start = 0; start < n; start += 2 * half) {
+            double *const ar = re + start;
+            double *const ai = im + start;
+            double *const br = ar + half;
+            double *const bi = ai + half;
+            for (const auto &run : runs) {
+                for (std::size_t k = run[0]; k < run[1]; k += 2) {
+                    const Pair lowRe = pairAt(ar + k);
+                    const Pair lowIm = pairAt(ai + k);
+                    const Pair highRe = pairAt(br + k);
+                    const Pair highIm = pairAt(bi + k);
+                    const Pair turnRe = ownRow ? pairAt(twr + k) : Pair{twr[k * stride], twr[(k + 1) * stride]};
+                    const Pair turnIm = ownRow ? pairAt(twi + k) : Pair{twi[k * stride], twi[(k + 1) * stride]};
+                    const Pair tr = turnRe * highRe - turnIm * highIm;
+                    const Pair ti = turnRe * highIm + turnIm * highRe;
+                    putPair(br + k, lowRe - tr);
+                    putPair(bi + k, lowIm - ti);
+                    putPair(ar + k, lowRe + tr);
+                    putPair(ai + k, lowIm + ti);
+                }
+            }
+        }
+    }
 }
 
 }  // namespace musicanalyze::internal
