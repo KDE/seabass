@@ -1048,6 +1048,61 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // An Engine row of a folder's name that lists tracks is never taken
+    // along as the folder: a rekordbox folder over an Engine playlist
+    // with tracks, and an Engine row holding tracks and a playlist, are
+    // refused when asked, and nothing is staged.
+    function test_aFolderOverAnEngineTrackListIsRefused() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantFolder(stick, "Grown", "rekordbox"));
+        verify(stickFixture.fillEnginePlaylist(stick, "Grown", 2) > 0, "Engine's Grown lists tracks");
+        verify(stickFixture.plantFolder(stick, "Both Ways", "engine"));
+        verify(stickFixture.fillEnginePlaylist(stick, "Both Ways", 2) > 0, "Engine's Both Ways lists tracks");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+
+        compare(plannedDelete(edits, pioneer, engine, ["Grown"]), null);
+        verify(edits.errorMessage.indexOf("\"Grown\" is a folder in rekordbox but a playlist with tracks in Engine")
+               === 0, edits.errorMessage);
+        edits.deleteFolder(pioneer, engine, ["Grown"], 0);
+        verify(settledEdits(edits).indexOf("a playlist with tracks in Engine") >= 0, edits.errorMessage);
+        compare(session.pendingCount, 0);
+
+        compare(plannedDelete(edits, pioneer, engine, ["Both Ways"]), null);
+        verify(edits.errorMessage.indexOf("\"Both Ways\" holds tracks as well as playlists in Engine") === 0,
+               edits.errorMessage);
+        edits.deleteFolder(pioneer, engine, ["Both Ways"], 1);
+        verify(settledEdits(edits).indexOf("holds tracks as well as playlists in Engine") >= 0, edits.errorMessage);
+        compare(session.pendingCount, 0);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A new folder inside a folder that one library on the stick lacks
+    // is refused when asked: Save could not make it everywhere.
+    function test_aNewFolderInAFolderOneLibraryLacksIsRefused() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantFolder(stick, "Only Here", "rekordbox"));
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        edits.createFolder(pioneer, engine, "Inner", ["Only Here"]);
+        const said = settledEdits(edits);
+        verify(said.indexOf("\"Only Here\" is a folder in rekordbox but there is no \"Only Here\" in OneLibrary and "
+                            + "Engine") === 0, said);
+        compare(session.pendingCount, 0, "nothing is staged");
+        compare(edits.stagedTreeEdits().length, 0);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     function test_noStagedEditsLeaveTheRowsAsTheyAre() {
         const m = makeList();
         compare(names(m.list), "All tracks|Sets|Sets/Warmup|Sets/Peak|Solo|Crate|Crate/Inner|Empty");

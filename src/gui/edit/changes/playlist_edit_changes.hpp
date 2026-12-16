@@ -206,6 +206,10 @@ struct FolderContents
         QStringList folderIn;
         QStringList playlistIn;
         bool engineLeaf = false;
+        // Engine's row lists tracks of its own. Read only for a row that
+        // could be taken for a folder (one holding others, or one no other
+        // library calls a playlist).
+        bool engineTracks = false;
     };
     std::vector<Node> nodes;
 };
@@ -785,9 +789,10 @@ private:
 // the save's first half, its subfolders by DeleteFolderChange staged
 // deepest first, so it is empty when its turn comes. Still holding a
 // playlist or folder then, it is refused in every library before any is
-// written, and nothing of this change is written. An Engine row holding
-// tracks is still the folder: those tracks' membership goes with the
-// row, the tracks stay. A library without the folder is left alone.
+// written, and nothing of this change is written. An Engine row that
+// lists tracks of its own is refused the same way: deleting it would
+// take that track list along without asking. A library without the
+// folder is left alone.
 class DeleteFolderChange : public PendingChange
 {
 public:

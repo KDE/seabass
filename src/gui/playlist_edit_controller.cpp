@@ -672,6 +672,25 @@ bool PlaylistEditController::createFolder(const QString &rekordboxPath, const QS
                    setErrorMessage(refusal);
                    return;
                }
+               // The folder it goes into, in every library on the stick:
+               // Save makes it in all of them or in none. Asked as
+               // moveTargetRefusal asks, over the stick as it is.
+               if (!target.isEmpty() && !madeAs(target, true) && !treeEditWaiting()) {
+                   QStringList lacking;
+                   for (const QString &library : where.onStick) {
+                       if (!into.having.contains(library) && !into.unreadable.contains(library)) {
+                           lacking << library;
+                       }
+                   }
+                   if (!lacking.isEmpty()) {
+                       setErrorMessage(QStringLiteral("\"%1\" is a folder in %2 but there is no \"%1\" in %3, so Save "
+                                                      "could not make the new folder in every library and would "
+                                                      "refuse it. Choose a folder every library on the stick has, "
+                                                      "or make the new folder at the top level.")
+                                           .arg(target, spokenNames(into.having), spokenNames(lacking)));
+                       return;
+                   }
+               }
                // A playlist of that name at that level of rekordbox or
                // OneLibrary: refused here already.
                QStringList playlists;
@@ -758,7 +777,10 @@ PlaylistEditController::FolderPlan PlaylistEditController::planFolder(const QStr
                            ? QStringLiteral("No library on the stick has a folder \"%1\" yet. Save the folder edits "
                                             "waiting first, then delete it.")
                                  .arg(path)
-                           : QStringLiteral("No library on the stick has a folder \"%1\".").arg(path);
+                           : QStringLiteral("No library on the stick has a folder \"%1\", so there is nothing to "
+                                            "delete; it may have gone or been renamed since the stick was read. "
+                                            "Rescan the stick, then choose the folder again.")
+                                 .arg(path);
         return plan;
     }
     if (!c->several.isEmpty()) {
@@ -799,6 +821,25 @@ PlaylistEditController::FolderPlan PlaylistEditController::planFolder(const QStr
                                .arg(spoken);
             return plan;
         }
+        // Engine's row of it lists tracks: deleting it as a folder would
+        // take that track list along, unasked.
+        if (folder && node.engineTracks) {
+            plan.refusal =
+                !folderOther.isEmpty() && !node.folderIn.contains(engine)
+                    ? QStringLiteral("\"%1\" is a folder in %2 but a playlist with tracks in Engine, so deleting the "
+                                     "folder would delete that playlist and its track list without asking. Delete or "
+                                     "rename that playlist on its own first, then delete the folder.")
+                          .arg(spoken, spokenNames(folderOther))
+                : node.folderIn.contains(engine)
+                    ? QStringLiteral("\"%1\" holds tracks as well as playlists in Engine, and Seabass leaves such a "
+                                     "row as it is, so deleting the folder would take its track list along. Move its "
+                                     "tracks or playlists out of it first, then delete the folder.")
+                          .arg(spoken)
+                    : QStringLiteral("\"%1\" lists tracks in Engine, so deleting it as a folder would take its "
+                                     "track list along. Delete it with the playlist's menu instead.")
+                          .arg(spoken);
+            return plan;
+        }
         FolderStep step{node.titles, node.path, node.folderIn + node.playlistIn};
         (folder ? plan.folders : plan.playlists).push_back(std::move(step));
     }
@@ -815,7 +856,9 @@ PlaylistEditController::FolderPlan PlaylistEditController::planFolder(const QStr
 QString PlaylistEditController::folderDeleteBlocked(const QString &path) const
 {
     if (m_staged.count(DeleteFolderChange::idFor(path.toStdString())) > 0) {
-        return QStringLiteral("The folder \"%1\" already waits to be deleted.").arg(path);
+        return QStringLiteral("The folder \"%1\" already waits to be deleted, so there is nothing more to stage. "
+                              "Save to delete it, or choose Keep this folder in its menu to keep it.")
+            .arg(path);
     }
     const QString inside = QStringLiteral("The folder \"%1\" has edits waiting to be saved inside it. Save or discard "
                                           "them first, then delete it.")

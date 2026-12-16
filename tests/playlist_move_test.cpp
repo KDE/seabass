@@ -1399,6 +1399,21 @@ int main(int argc, char **argv)
         std::cout << "case 19 (delete a folder) done\n";
     }
 
+    // 20. A folder whose Engine row lists tracks of its own (rekordbox's
+    //     empty folder F2 over Engine's F2 holding a01) is refused at Save
+    //     before anything is written, its track list kept.
+    {
+        const Stick k = stick("del-engine-tracks");
+        made.push_back(k.root);
+        check(infrastructure::engine::insertIntoEnginePlaylist(pathToUtf8(k.library), "F2",
+                                                               k.engineId.at(A01.relative), std::nullopt),
+              "Engine tracks: a01 listed in F2");
+        expectRefused(k, "delete a folder whose Engine row lists tracks", {dropFolder(k, "F2")},
+                      {"The folder \"F2\" is not deleted, nothing of it was changed",
+                       "Engine DJ's \"F2\" lists tracks of its own"});
+        std::cout << "case 20 (a folder over an Engine track list) done\n";
+    }
+
     if (g_failures != 0) {
         std::cerr << "playlist_move_test: " << g_failures << " check(s) failed\n";
         return 1;

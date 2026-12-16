@@ -509,9 +509,22 @@ FolderContents folderContents(const QString &pioneerRoot, const QString &engineP
                 contents.nodes.push_back({node->path, node->titles, {}, {}, false});
                 at = contents.nodes.end() - 1;
             }
+            const bool askTracks = name == QLatin1String("engine") && (node->folder || at->playlistIn.isEmpty());
             (node->folder ? at->folderIn : at->playlistIn) << name;
             if (!node->folder && name == QLatin1String("engine")) {
                 at->engineLeaf = true;
+            }
+            if (askTracks) {
+                try {
+                    // Only a look at the stick, not a save's: its read copy (#110).
+                    at->engineTracks = infrastructure::engine::enginePlaylistTracksAtPath(
+                                           root, node->path, infrastructure::ReadFor::Reading)
+                                       > 0;
+                } catch (const std::exception &) {
+                    if (!contents.unreadable.contains(name)) {
+                        contents.unreadable << name;
+                    }
+                }
             }
         }
     };
@@ -2974,9 +2987,11 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
                                   + "\"; rename all but one of them first");
             } else if (!engine::enginePlaylistPathsBelowId(root, ids.front()).empty()) {
                 refused.push_back("Engine DJ's \"" + spoken + "\" still holds playlists");
+            } else if (!engine::engineTrackIdsInPlaylistById(root, ids.front()).empty()) {
+                // Deleting it would take its track list along unasked.
+                refused.push_back("Engine DJ's \"" + spoken + "\" lists tracks of its own, which deleting the "
+                                  + "folder would take along; delete or rename that playlist on its own first");
             } else {
-                // Tracks listed in the row itself go out of it with the
-                // row; the tracks stay on the stick.
                 engineId = ids.front();
             }
         }
@@ -2995,7 +3010,10 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, FolderDeleteLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             if (rows.deletePlaylist(static_cast<uint32_t>(*pdbId)) == 0) {
-                throw std::runtime_error("rekordbox did not delete the folder \"" + spoken + "\"");
+                throw std::runtime_error("rekordbox did not delete the folder \"" + spoken + "\": it was there and empty a "
+                                         "moment before, so its file did not take the change. Seabass puts the "
+                                         "stick back as it was before this save; rescan the stick, then delete "
+                                         "the folder again.");
             }
             rows.endEdit();
             session.noteItemApplied();
@@ -3003,7 +3021,10 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
         }
         if (oneLibraryId) {
             if (sharedOneLibraryWriter(ctx, pioneer).deletePlaylist(spoken) == 0) {
-                throw std::runtime_error("OneLibrary did not delete the folder \"" + spoken + "\"");
+                throw std::runtime_error("OneLibrary did not delete the folder \"" + spoken + "\": it was there and empty a "
+                                         "moment before, so its file did not take the change. Seabass puts the "
+                                         "stick back as it was before this save; rescan the stick, then delete "
+                                         "the folder again.");
             }
             ++done;
         }
@@ -3011,7 +3032,10 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderDeleteLabel);
             if (infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *engineId) <= 0) {
-                throw std::runtime_error("Engine DJ did not delete the folder \"" + spoken + "\"");
+                throw std::runtime_error("Engine DJ did not delete the folder \"" + spoken + "\": it was there and empty a "
+                                         "moment before, so its file did not take the change. Seabass puts the "
+                                         "stick back as it was before this save; rescan the stick, then delete "
+                                         "the folder again.");
             }
             session.noteItemApplied();
             ++done;
