@@ -48,6 +48,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "infrastructure/no_replace_rename.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/track_import/copy_ahead.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 
@@ -738,10 +739,10 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     std::error_code ec;
     // A file copied ahead (setCopiedAhead) is taken only as what it was
     // when it was copied: for this destination, flushed to the device,
-    // and still those bytes. Its size and time are then the copy's, which
-    // copyFileVerified checked against the source and gave the source's
-    // time: the analysis is compared with them, not with the computer's
-    // file, which may have changed since. A copy that is not all of that
+    // and still those bytes. Its size and time are then the ones the
+    // source had when copyFileVerified copied it: the analysis is compared
+    // with them, not with the computer's file, which may have changed
+    // since. A copy that is not all of that
     // is dropped, said in the log and removed, and the track is copied
     // from the computer as if there had been none: one bad copy ahead
     // does not cost the whole save.
@@ -791,7 +792,11 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     std::shared_ptr<const ImportAnalysis> analysis = m_analysis;
     domain::ImportedTrack track = m_track;
     bool keyFromAnalysis = m_keyFromAnalysis;
-    const std::optional<std::int64_t> sourceMtime = fileMtimeUnixOf(waiting ? *waiting : source);
+    // A copy made ahead carries the time its source had: the copy's own
+    // time is the source's only when the stick took it.
+    const std::optional<std::int64_t> sourceMtime = waiting
+        ? std::optional<std::int64_t>(infrastructure::stick_backup::toUnixSeconds(m_copiedAhead->sourceModified))
+        : fileMtimeUnixOf(source);
     if (waiting) {
         std::error_code sizeError;
         const std::uintmax_t nowSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), sizeError);

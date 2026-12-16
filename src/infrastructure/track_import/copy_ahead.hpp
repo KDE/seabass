@@ -47,6 +47,9 @@ struct CopiedAhead {
     std::filesystem::path waiting;
     std::uint64_t bytes = 0;
     hashing::Sha256Digest sha256{};
+    // The source's modification time when it was copied: what its
+    // analysis is compared with, whatever time the stick gave the copy.
+    std::filesystem::file_time_type sourceModified{};
     // Set by CopyAhead::flush(): the file is on the device, not only in
     // the system's cache. The save refuses a file that is not.
     bool flushed = false;

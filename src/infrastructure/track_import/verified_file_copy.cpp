@@ -271,6 +271,7 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
         result.copied = true;
         result.bytes = size;
         result.sha256 = read;
+        result.sourceModified = modified;
         try {
             fsyncDirectoryContaining(pathToUtf8(destination));
         } catch (...) {

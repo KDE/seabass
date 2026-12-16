@@ -31,6 +31,7 @@
 //    otherwise it is dropped and the track copied from the computer.
 
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1027,6 +1028,70 @@ int main(int argc, char **argv)
             fs::remove_all(folder);
             std::cout << "case 13d (a place taken at the rename fails the save; no waiting file is left after it) OK\n";
         }
+    }
+
+    // 14. A copy ahead the stick did not give its source's time (the copy
+    //     keeps the time it was made at): the analysis is still of this
+    //     file, compared with the time the source had when it was copied,
+    //     and kept.
+    {
+        using infrastructure::track_import::CopyAhead;
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_ahead_time");
+        testing::levelImportCounter(stick);
+        const fs::path wav = computer / "ahead time" / "analysed.wav";
+        testing::writeSilentWav(wav, 44100, 10);
+        fs::last_write_time(wav, fs::last_write_time(wav) - std::chrono::hours(24));
+        auto analysis = std::make_shared<ImportAnalysis>();
+        analysis->waveform.sampleRateHz = 44100;
+        analysis->waveform.sampleCount = 10 * 44100;
+        analysis->waveform.entries.assign(1500, domain::WaveformEntry{0.5f, 0.5f, 0.5f, 0.5f});
+        for (int i = 0; i < 20; ++i) {
+            analysis->beats.push_back({i * 500.0, i % 4 + 1});
+        }
+        analysis->bpm = 120.0;
+        ImportAnalysis::Provenance provenance;
+        provenance.fileSize = fs::file_size(wav);
+        provenance.fileMtimeUnix = *fileMtimeUnixOf(pathToUtf8(wav));
+        analysis->provenance = provenance;
+        const std::string place = "/Contents/Ahead Time/analysed.wav";
+        const fs::path destination = stick.root / "Contents" / "Ahead Time" / "analysed.wav";
+        CopyAhead copy(stick.root, {{wav, destination}}, CopyAhead::Options{});
+        assert(copy.start().empty());
+        copy.wait();
+        assert(copy.flush().empty() && copy.copied(0));
+        // The time the stick kept: now, not the source's.
+        const fs::path waiting = copy.copied(0)->waiting;
+        const auto analysisFiles = [&stick] {
+            std::size_t count = 0;
+            const fs::path anlz = stick.root / "PIONEER" / "USBANLZ";
+            if (fs::exists(anlz)) {
+                for (auto at = fs::recursive_directory_iterator(anlz); at != fs::recursive_directory_iterator(); ++at) {
+                    count += at->is_regular_file();
+                }
+            }
+            return count;
+        };
+        const std::size_t analysedBefore = analysisFiles();
+        fs::last_write_time(waiting, fs::file_time_type::clock::now());
+        domain::ImportedTrack track = description(place);
+        track.sampleRateHz = 44100;
+        track.durationSeconds = 10.0;
+        auto change = std::make_shared<ImportTrackChange>(pathToUtf8(wav),
+                                                          pathToQString(stick.root),
+                                                          stick.pioneerPath(),
+                                                          stick.enginePath(),
+                                                          track,
+                                                          AllThree,
+                                                          1);
+        change->setAnalysis(analysis);
+        change->setCopiedAhead(*copy.copied(0));
+        const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+        if (!saved.error.isEmpty()) {
+            std::cerr << "save: " << saved.error.toStdString() << "\n";
+        }
+        assert(saved.error.isEmpty() && fs::exists(destination) && !fs::exists(waiting));
+        assert(analysisFiles() == analysedBefore + 3 && "the analysis is kept: its three ANLZ files are written");
+        std::cout << "case 14 (a copy ahead without its source's time keeps its analysis) OK\n";
     }
 
     std::cout << "import_track_change_test: all cases passed\n";

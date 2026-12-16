@@ -43,6 +43,10 @@ struct FileCopyResult
     // what the destination was read back and found to hold.
     std::uint64_t bytes = 0;
     hashing::Sha256Digest sha256{};
+    // When copied: the source's modification time, as it was read. The
+    // copy is given it too, but a filesystem that refuses the time leaves
+    // the copy at the time it was made.
+    std::filesystem::file_time_type sourceModified{};
 };
 
 // Copies one audio file onto a stick, for the track import.

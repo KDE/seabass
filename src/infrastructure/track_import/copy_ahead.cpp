@@ -193,6 +193,7 @@ struct CopyAhead::State {
                 done.waiting = waiting;
                 done.bytes = result.bytes;
                 done.sha256 = result.sha256;
+                done.sourceModified = result.sourceModified;
                 copied[index] = done;
             }
             if (options.onStick) {
