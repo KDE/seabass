@@ -6968,6 +6968,56 @@ int main(int argc, char **argv)
             assert(!onStickNamed("anew one.wav") && !onStickNamed("anew two.wav"));
             session->discard();
             controller.resultClosed();
+
+            // What a Save pressed during the flush leads to, given time to
+            // run: one save, no second run after it.
+            const auto settle = [&]() {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+                while (std::chrono::steady_clock::now() < until) {
+                    QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+            };
+
+            // Analyse again and Save, both while the flush runs: that Save
+            // is answered with the batch as analysed, and said.
+            answerDuringFlush("asked", 150);
+            assert(controller.analyseUnanalysedAgain());
+            session->save();
+            controller.resultClosed();
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !finished.isEmpty() && !controller.busy() && !controller.copyingAhead() && lockFree();
+            }));
+            settle();
+            std::cerr << "  33q asked said: " << controller.errorMessage().toStdString() << "\n";
+            assert(finished.size() == 1 && !controller.busy() && !session->writing());
+            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+            assert(waitingFiles().empty());
+            assert(controller.errorMessage().contains(QLatin1String("Analyse again did not run, because Save")));
+            assert(onStickNamed("asked one.wav") && onStickNamed("asked two.wav"));
+            controller.resultClosed();
+
+            // Taken in and Save, then Cancel, all while the flush runs: the
+            // copy goes, that Save saves the batch without them, and the
+            // words say they were not taken in.
+            answerDuringFlush("careful", 153);
+            assert(controller.importPossibleDuplicates());
+            session->save();
+            controller.resultClosed();
+            controller.cancel();
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !finished.isEmpty() && !controller.busy() && !controller.copyingAhead() && lockFree()
+                    && waitingFiles().empty();
+            }));
+            settle();
+            std::cerr << "  33q careful said: " << controller.errorMessage().toStdString() << "\n";
+            assert(finished.size() == 1 && !controller.busy() && !session->writing());
+            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+            assert(controller.errorMessage().contains(QLatin1String("not taken in, because Save was pressed first")));
+            assert(onStickNamed("careful one.wav") && onStickNamed("careful two.wav"));
+            controller.resultClosed();
             std::cout << "case 33q (possible duplicates answered during the flush: the answer holds) OK\n";
         }
 

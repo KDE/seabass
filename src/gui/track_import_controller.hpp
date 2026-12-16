@@ -571,6 +571,10 @@ private:
     // still holds for the batch, which is prepared again (no copy ahead),
     // or, where it cannot be, the words say it was not done.
     void dropAheadThen(const QString &why, AheadLater later);
+    // What was asked during the flush and not done: why it was not, and
+    // what to do (savedFirst: a Save pressed first saves the batch as it
+    // was analysed).
+    QString aheadLaterNotDone(AheadLater later, bool savedFirst) const;
     // While the copy ahead holds the stick's write lock, a Save pressed
     // is answered by the save it starts (saveAhead()), which saves every
     // edit waiting, or, when its files are taken off without one, by a

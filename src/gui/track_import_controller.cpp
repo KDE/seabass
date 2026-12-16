@@ -1964,7 +1964,15 @@ void TrackImportController::finishAhead(bool staged)
             // Analyse again: its run prepares the batch anew, over these
             // same changes, and takes long; the copy goes first, and the
             // batch waits for Save.
+            // Save pressed during the flush, before or after: that Save is
+            // answered, with the batch as it was analysed.
             if (later == AheadLater::AnalyseAgain) {
+                if (m_aheadSaveAsked) {
+                    setErrorSource(QStringLiteral("import"));
+                    setErrorMessage(aheadLaterNotDone(later, true));
+                    saveAhead();
+                    return;
+                }
                 dropAheadThen({}, later);
                 return;
             }
@@ -2048,19 +2056,39 @@ void TrackImportController::saveAhead()
     }
 }
 
+QString TrackImportController::aheadLaterNotDone(AheadLater later, bool savedFirst) const
+{
+    if (later == AheadLater::TakeIn) {
+        return savedFirst ? tr("The possible duplicates were not taken in, because Save was pressed first: "
+                               "import them again once the save has finished.")
+                          : tr("The possible duplicates were not taken in: import them again.");
+    }
+    return savedFirst ? tr("Analyse again did not run, because Save was pressed first: the tracks are saved as "
+                           "they were analysed.")
+                      : tr("Analyse again did not run: the tracks wait for Save as they were analysed.");
+}
+
 void TrackImportController::dropAheadThen(const QString &why, AheadLater later)
 {
+    // A Save pressed while the lock was held runs once the copy is let go
+    // (dropAhead()), and would save while the batch is prepared again.
+    const bool saveAsked = m_aheadSaveAsked;
     dropAhead(why);
     if (later == AheadLater::Nothing) {
         return;
     }
     const bool takeIn = later == AheadLater::TakeIn;
-    const QString notDone = takeIn ? tr("The possible duplicates were not taken in: import them again.")
-                                   : tr("Analyse again did not run: the tracks wait for Save as they were analysed.");
+    const QString notDone = aheadLaterNotDone(later, false);
     const auto say = [this](const QString &first, const QString &then) {
         setErrorSource(QStringLiteral("import"));
         setErrorMessage(first.isEmpty() || then.isEmpty() ? first + then : first + QLatin1Char(' ') + then);
     };
+    // That Save goes first, as the batch was analysed; after a failure,
+    // whose words say what to do, it does not run, and this waits too.
+    if (saveAsked) {
+        say(why, aheadLaterNotDone(later, why.isEmpty()));
+        return;
+    }
     // Without the stick, or with another save writing, the batch cannot
     // be read again now.
     if (m_stagedImports.empty() || !m_session || !m_session->stickPresent() || m_session->writing()) {
