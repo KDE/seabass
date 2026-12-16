@@ -75,23 +75,30 @@ public:
         m_a1 = -2.0 * std::cos(w0) / a0;
         m_a2 = (1.0 - alpha) / a0;
     }
-    double process(double x)
+    double process(double x) { return process(x, m_z1, m_z2); }
+
+    // process() with the state held by the caller: in a loop that keeps
+    // it in locals of its own, it stays in registers.
+    double process(double x, double &z1, double &z2) const
     {
-        const double y = m_b0 * x + m_z1;
-        m_z1 = m_b1 * x - m_a1 * y + m_z2;
-        m_z2 = m_b0 * x - m_a2 * y;
+        const double y = m_b0 * x + z1;
+        z1 = m_b1 * x - m_a1 * y + z2;
+        z2 = m_b0 * x - m_a2 * y;
         // After the sound stops the state would shrink for ever without
         // reaching zero, and arithmetic on numbers that small is many
         // times slower: digital silence would be the slowest part of a
         // track. Far below anything that counts, it is zero.
-        if (std::abs(m_z1) < Negligible) {
-            m_z1 = 0.0;
+        if (std::abs(z1) < Negligible) {
+            z1 = 0.0;
         }
-        if (std::abs(m_z2) < Negligible) {
-            m_z2 = 0.0;
+        if (std::abs(z2) < Negligible) {
+            z2 = 0.0;
         }
         return y;
     }
+
+    double &z1() { return m_z1; }
+    double &z2() { return m_z2; }
 
 private:
     static constexpr double Negligible = 1e-30;
@@ -122,20 +129,30 @@ public:
     // The samples kept of `samples`, added to `kept`.
     void thin(std::span<const float> samples, std::vector<double> &kept)
     {
-        // The filters in the loop's own hands while it runs: left in
-        // the object, every sample kept would have to be taken for a
-        // change to them. And the samples kept are counted down to, not
-        // asked for with a division each.
-        std::array<LowPass, 4> sections = m_sections;
+        // The filters' states in the loop's own hands while it runs,
+        // each a local of its own so that all eight stay in registers:
+        // left in the object, every sample kept would have to be taken
+        // for a change to them. And the samples kept are counted down
+        // to, not asked for with a division each.
+        const std::array<LowPass, 4> &sections = m_sections;
+        double z10 = m_sections[0].z1();
+        double z20 = m_sections[0].z2();
+        double z11 = m_sections[1].z1();
+        double z21 = m_sections[1].z2();
+        double z12 = m_sections[2].z1();
+        double z22 = m_sections[2].z2();
+        double z13 = m_sections[3].z1();
+        double z23 = m_sections[3].z2();
         std::size_t untilKept = m_untilKept;
         const bool thinned = m_step > 1;
         for (const float sample : samples) {
             // A sample that is no number (a decoder's slip) is silence.
             double x = std::isfinite(sample) ? static_cast<double>(sample) : 0.0;
             if (thinned) {
-                for (LowPass &section : sections) {
-                    x = section.process(x);
-                }
+                x = sections[0].process(x, z10, z20);
+                x = sections[1].process(x, z11, z21);
+                x = sections[2].process(x, z12, z22);
+                x = sections[3].process(x, z13, z23);
             }
             if (untilKept == 0) {
                 untilKept = m_step;
@@ -143,7 +160,14 @@ public:
             }
             --untilKept;
         }
-        m_sections = sections;
+        m_sections[0].z1() = z10;
+        m_sections[0].z2() = z20;
+        m_sections[1].z1() = z11;
+        m_sections[1].z2() = z21;
+        m_sections[2].z1() = z12;
+        m_sections[2].z2() = z22;
+        m_sections[3].z1() = z13;
+        m_sections[3].z2() = z23;
         m_untilKept = untilKept;
     }
 
