@@ -5748,6 +5748,14 @@ if(TARGET seabass_edit)
     set_tests_properties(artwork_repair_left_rows_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    add_executable(artwork_repair_not_read_whole_test tests/artwork_repair_not_read_whole_test.cpp)
+    target_include_directories(artwork_repair_not_read_whole_test PRIVATE src tests)
+    target_link_libraries(artwork_repair_not_read_whole_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
+    add_test(NAME artwork_repair_not_read_whole_test COMMAND artwork_repair_not_read_whole_test
+        ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+    set_tests_properties(artwork_repair_not_read_whole_test PROPERTIES LABELS "integration"
+        ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
+
     add_executable(artwork_repair_flush_count_test tests/artwork_repair_flush_count_test.cpp)
     target_include_directories(artwork_repair_flush_count_test PRIVATE src tests)
     target_link_libraries(artwork_repair_flush_count_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)

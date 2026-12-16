@@ -29,7 +29,7 @@
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
-#include "infrastructure/whole_file.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -1729,23 +1729,18 @@ int main(int argc, char **argv)
         assert(audit.repairable() == 1);
         assert(fs::equivalent(pathFromUtf8(audit.unreadable[0].imageOnStick), image));
         {
-            seabass::infrastructure::readStopsAtForTesting() = [&image](const std::string &read)
-                -> std::optional<std::size_t> {
-                std::error_code ec;
-                return fs::equivalent(pathFromUtf8(read), image, ec) ? std::optional<std::size_t>(6) : std::nullopt;
-            };
+            const seabass::testing::ReadStops stops(image, 6);
             const ArtworkRepair repair = repairArtwork(pathToUtf8(fixture.library), audit.unreadable);
             const std::string named = artworkFileForImage(pathToUtf8(fixture.library), pathToUtf8(image));
-            seabass::infrastructure::readStopsAtForTesting() = nullptr;
             assert(repair.error.empty());
             assert(repair.repaired == 0 && "part of an image is not a cover");
             assert(repair.filesWritten.empty());
             assert(!fs::exists(fixture.library / "Artwork") || fs::is_empty(fixture.library / "Artwork"));
             assert(repair.imagesNotReadWhole.size() == 1);
-            const std::string &said = repair.imagesNotReadWhole.front();
-            assert(said.find("a5_m.jpg") != std::string::npos && said.find("6 of its") != std::string::npos
-                   && said.find("repair the cover art again") != std::string::npos);
-            assert(said.find("--") == std::string::npos);
+            const auto &said = repair.imagesNotReadWhole.front();
+            assert(said.trackId == 9 && fs::equivalent(pathFromUtf8(said.image), image));
+            assert(said.why.find("6 of its") != std::string::npos);
+            assert(said.why.find("--") == std::string::npos && said.why.find("\u2014") == std::string::npos);
             assert(named.empty() && "an image that does not read whole has no name");
         }
         db = fixture.open();
@@ -1755,6 +1750,34 @@ int main(int argc, char **argv)
         const ArtworkRepair again = repairArtwork(pathToUtf8(fixture.library), audit.unreadable);
         assert(again.error.empty() && again.repaired == 1 && again.imagesNotReadWhole.empty());
         std::cout << "case 30 (an image that does not read whole is not written as the cover) OK\n";
+    }
+
+    // 31. #296: an image gone between the scan and the save does not open
+    //     at all. That is not a stick that reads short: the track is
+    //     skipped quietly, as before the change for reads that stop, and
+    //     nothing calls the stick damaged.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "seabass_engine_artwork_image_gone");
+        sqlite3 *db = fixture.open();
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES "
+                 "(1, 'image://fileart//media/WHALESHARK2/PIONEER/Artwork/00001/a5_m.jpg');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (9, 'Gone', 'A', 1);");
+        sqlite3_close(db);
+        const fs::path image = fixture.stick / "PIONEER" / "Artwork" / "00001" / "a5_m.jpg";
+
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        assert(audit.repairable() == 1);
+        fs::remove(image);
+        const ArtworkRepair repair = repairArtwork(pathToUtf8(fixture.library), audit.unreadable);
+        assert(repair.error.empty());
+        assert(repair.repaired == 0 && repair.filesWritten.empty());
+        assert(repair.imagesNotReadWhole.empty() && "an image that is not there is no damaged stick");
+        assert(repair.failedReads == 0 && repair.notAnImage == 0);
+        assert(artworkFileForImage(pathToUtf8(fixture.library), pathToUtf8(image)).empty());
+        db = fixture.open();
+        assert(hashOf(db, 9).rfind("image://", 0) == 0 && "the track still names its own image");
+        sqlite3_close(db);
+        std::cout << "case 31 (an image gone since the scan is skipped quietly, as before) OK\n";
     }
 
     std::cout << "engine_artwork_test: all cases passed\n";

@@ -119,6 +119,7 @@
 #include "infrastructure/whole_file.hpp"
 
 #include "fixture_copy.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -305,22 +306,7 @@ void ownCopy(const fs::path &path)
     replaceFile(path, readFile(path));
 }
 
-// While it lives, a read of `path` stops after `bytes`, as on a damaged
-// stick (#296).
-struct ReadStops
-{
-    ReadStops(const fs::path &path, std::size_t bytes)
-    {
-        infrastructure::readStopsAtForTesting() = [path, bytes](const std::string &read) -> std::optional<std::size_t> {
-            std::error_code ec;
-            return fs::equivalent(seabass::pathFromUtf8(read), path, ec) ? std::optional<std::size_t>(bytes)
-                                                                                : std::nullopt;
-        };
-    }
-    ~ReadStops() { infrastructure::readStopsAtForTesting() = nullptr; }
-    ReadStops(const ReadStops &) = delete;
-    ReadStops &operator=(const ReadStops &) = delete;
-};
+using seabass::testing::ReadStops;
 
 std::string sectionBytes(const std::string &file, std::uint32_t fourcc)
 {

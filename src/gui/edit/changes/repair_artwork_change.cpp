@@ -41,7 +41,31 @@ struct LeftRowsTally
 {
     std::map<QString, int> rows;
     std::map<QString, std::vector<std::string>> filesNotRemoved;
+    // The images that opened but did not read whole (#296), by change id:
+    // one counted note for all of them, not a sentence a track.
+    std::map<QString, std::string> imagesNotReadWhole;
 };
+
+// How many of the images that did not read whole the summary names; the
+// log names every one.
+constexpr int ImagesNotReadWholeNamed = 20;
+
+QString imagesNotReadWholeNote(const QStringList &images)
+{
+    const int count = static_cast<int>(images.size());
+    const QStringList named = images.mid(0, ImagesNotReadWholeNamed);
+    QString note = count == 1
+        ? QStringLiteral("1 cover image could not be read whole, so its track keeps the cover it had: %1.")
+              .arg(named.front())
+        : QStringLiteral("%1 cover images could not be read whole, so their tracks keep the covers they had%2: %3.")
+              .arg(count)
+              .arg(count > named.size()
+                       ? QStringLiteral(" (the first %1 named here, every one in the log)").arg(named.size())
+                       : QString())
+              .arg(named.join(QStringLiteral(", ")));
+    return note
+        + QStringLiteral(" A stick that reads short may be damaged: check it, then press Fix Cover Art again.");
+}
 
 LeftRowsTally &leftRowsTally(SaveContext &ctx)
 {
@@ -71,6 +95,18 @@ LeftRowsTally &leftRowsTally(SaveContext &ctx)
                 ctx.addSummaryInfo(QStringLiteral("Removed %1 cover row(s) that no track used any more.").arg(total),
                                    total == 1 ? QStringLiteral("1 unused cover row removed")
                                               : QStringLiteral("%1 unused cover rows removed").arg(total));
+            }
+            QStringList notReadWhole;
+            for (const QString &applied : after.appliedIds) {
+                if (const auto it = counted->imagesNotReadWhole.find(applied);
+                    it != counted->imagesNotReadWhole.end()) {
+                    notReadWhole << QString::fromStdString(it->second);
+                }
+            }
+            if (!notReadWhole.isEmpty()) {
+                // Said with the summary, not only in the log: the stick
+                // may be failing, and the user is the one who can check it.
+                ctx.addSummaryNote(imagesNotReadWholeNote(notReadWhole));
             }
             if (!notRemoved.isEmpty()) {
                 ctx.addSummaryNote(QStringLiteral("Could not remove %1 cover file(s) that no row names any more: %2.")
@@ -272,7 +308,8 @@ ChangeOutcome RepairArtworkChange::apply(SaveContext &ctx)
                                          : m_entry.imageOnStick;
         std::string why;
         if (!repair.imagesNotReadWhole.empty()) {
-            why = repair.imagesNotReadWhole.front();
+            why = repair.imagesNotReadWhole.front().image + " could not be read whole ("
+                + repair.imagesNotReadWhole.front().why + "), so it keeps the cover it had";
         } else if (repair.failedReads > 0) {
             why = "the database could not be read to check it (" + repair.failureReasons.front() + ")";
         } else if (repair.tracksNoLongerThere > 0) {
@@ -288,9 +325,8 @@ ChangeOutcome RepairArtworkChange::apply(SaveContext &ctx)
         }
         ctx.log().record("artwork: skipped track " + std::to_string(m_entry.trackId) + ": " + why);
         if (!repair.imagesNotReadWhole.empty()) {
-            // Said with the summary, not only in the log (#296): the stick
-            // may be failing, and the user is the one who can check it.
-            ctx.addSummaryNote(QString::fromStdString(why));
+            // Counted into one note once the save has landed (#296).
+            leftRowsTally(ctx).imagesNotReadWhole[id()] = repair.imagesNotReadWhole.front().image;
         }
         return ChangeOutcome::skip();
     }

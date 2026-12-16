@@ -27,8 +27,8 @@
 #include "domain/track.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
-#include "infrastructure/whole_file.hpp"
 
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 using seabass::application::CancellationToken;
@@ -2173,21 +2173,15 @@ int main()
         track.artworkPath = pathToUtf8(coverFile);
         track.cues = {hotCue(1, 4'000.0)};
         {
-            seabass::infrastructure::readStopsAtForTesting() = [&coverFile](const std::string &read)
-                -> std::optional<std::size_t> {
-                std::error_code ec;
-                return fs::equivalent(pathFromUtf8(read), coverFile, ec) ? std::optional<std::size_t>(9)
-                                                                         : std::nullopt;
-            };
+            const seabass::testing::ReadStops stops(coverFile, 9);
             const auto summary = store(metadata, {track}, sourceFor(stick));
-            seabass::infrastructure::readStopsAtForTesting() = nullptr;
             assert(summary.tracksAdded == 1);
             assert(summary.artworkFilesAdded == 0 && "part of a cover is not kept");
             assert(summary.artworkProblems.size() == 1);
             const std::string &said = summary.artworkProblems.front();
             assert(said.find("cut-short.jpg") != std::string::npos && said.find("9 of its") != std::string::npos
                    && said.find("next backup tries it again") != std::string::npos);
-            assert(said.find("--") == std::string::npos);
+            assert(said.find("--") == std::string::npos && said.find("\u2014") == std::string::npos);
             const auto rows = metadata.browse("Cut Short", 10, 0);
             assert(rows.size() == 1 && rows[0].cueCount == 1 && "the track and its cues are kept");
             assert(rows[0].artworkPath.empty() && "no cover is named for it");

@@ -145,10 +145,21 @@ std::optional<bool> keepsCoversInDatabase(sqlite3 *handle, bool hasImageColumn)
 // The image's bytes, or none: part of a file never passes for the whole
 // (#296). A read that stops at a bad sector ends as the end of the file
 // does, and the part that came would be written to the stick as the cover.
-// `why`, when given, says what went wrong.
+// `why`, when given, says what went wrong with an image that opened. One
+// that does not open (gone since the scan) leaves it empty: that stays the
+// quiet skip it always was, not a sign of a damaged stick.
 std::string readImageFile(const fs::path &file, std::string *why = nullptr)
 {
-    return readWholeFile(file, why).value_or(std::string());
+    std::string reason;
+    bool opened = false;
+    std::optional<std::string> bytes = readWholeFile(file, &reason, &opened);
+    if (!bytes) {
+        if (opened && why) {
+            *why = std::move(reason);
+        }
+        return {};
+    }
+    return std::move(*bytes);
 }
 
 }  // namespace
@@ -1265,14 +1276,12 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
         result.failureReasons.push_back("track " + std::to_string(entry.trackId) + ": " + what + ": "
                                         + sqlite3_errmsg(handle));
     };
-    // An image on the stick that does not read whole (#296): nothing is
-    // written for the track, and the reason is kept for the user. Part of
-    // an image written as the cover would be a broken one a player shows.
+    // An image that opened but did not read whole (#296): nothing is
+    // written for the track, and what happened is kept for the caller,
+    // which says what to do next in its own terms. Part of an image
+    // written as the cover would be a broken one a player shows.
     const auto notReadWhole = [&](const ArtworkEntry &entry, const std::string &why) {
-        result.imagesNotReadWhole.push_back(entry.imageOnStick + " could not be read: " + why
-                                            + ". Track " + std::to_string(entry.trackId)
-                                            + " was given no cover from it. Check the stick (a damaged one "
-                                              "reads short), then repair the cover art again.");
+        result.imagesNotReadWhole.push_back({entry.trackId, entry.imageOnStick, why});
     };
 
     bool hasImageColumn = false;

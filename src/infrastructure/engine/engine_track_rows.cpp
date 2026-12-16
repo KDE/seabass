@@ -702,7 +702,12 @@ std::int64_t createEngineTrack(const std::string &writeRoot, const NewEngineTrac
             if (!repaired.error.empty()) {
                 cover->problem = repaired.error;
             } else if (!repaired.imagesNotReadWhole.empty()) {
-                cover->problem = repaired.imagesNotReadWhole.front();
+                // The image may be on the stick or in a folder on a drive
+                // (#296): the words fit both. One that does not open at all
+                // is not here; it is the plain "could not be read" below.
+                cover->problem = "the cover " + source.artworkPath + " could not be read whole ("
+                                 + repaired.imagesNotReadWhole.front().why
+                                 + "). Check the stick or drive it is on: a damaged one reads short";
             } else if (repaired.notAnImage > 0) {
                 cover->problem = source.artworkPath + " is neither a JPEG nor a PNG";
             } else if (!repaired.failureReasons.empty()) {

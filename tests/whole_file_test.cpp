@@ -25,9 +25,11 @@
 #include "infrastructure/whole_file.hpp"
 #include "infrastructure/zip_archive_writer.hpp"
 
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 using seabass::pathToUtf8;
+using seabass::testing::ReadStops;
 using seabass::infrastructure::readStopsAtForTesting;
 using seabass::infrastructure::readWholeFile;
 namespace fs = std::filesystem;
@@ -45,20 +47,6 @@ bool contains(const std::string &haystack, const std::string &needle)
 {
     return haystack.find(needle) != std::string::npos;
 }
-
-// The read of `path` stops after `bytes`, for as long as this lives.
-struct ReadStops
-{
-    ReadStops(const fs::path &path, std::size_t bytes)
-    {
-        readStopsAtForTesting() = [target = pathToUtf8(path), bytes](const std::string &read) -> std::optional<std::size_t> {
-            return read == target ? std::optional<std::size_t>(bytes) : std::nullopt;
-        };
-    }
-    ~ReadStops() { readStopsAtForTesting() = nullptr; }
-    ReadStops(const ReadStops &) = delete;
-    ReadStops &operator=(const ReadStops &) = delete;
-};
 
 }  // namespace
 

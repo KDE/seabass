@@ -376,9 +376,19 @@ struct ArtworkRepair
     // nothing is written for them, whatever the check would have said.
     int failedReads = 0;
     std::vector<std::string> failureReasons;
-    // Entries whose image on the stick did not read whole (#296), each with
-    // what happened and what to do: nothing is written for them.
-    std::vector<std::string> imagesNotReadWhole;
+    // Entries whose image opened but did not read whole (#296): nothing is
+    // written for them. An image that does not open at all (gone since the
+    // scan) is not one of these; it is skipped quietly, as it always was.
+    // What to do next is the caller's to say: the image may be on the
+    // stick or on a drive, and the user's next step differs.
+    struct ImageNotReadWhole
+    {
+        std::int64_t trackId = 0;
+        std::string image;
+        // What came, as readWholeFile() says it ("6 of its 40 bytes came").
+        std::string why;
+    };
+    std::vector<ImageNotReadWhole> imagesNotReadWhole;
     // With LeftArtworkRows::remove: the AlbumArt rows the repaired tracks
     // left and nothing references any more, deleted in the repair's own
     // transaction, and the files under Artwork/ only those rows named,
