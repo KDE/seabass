@@ -7,9 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <map>
 #include <optional>
@@ -33,6 +31,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -63,22 +62,11 @@ std::uint64_t audioBytesOf(const domain::Track &track)
 }
 
 // The SHA-256 of the file's bytes; empty where it is not there or cannot
-// be read whole.
+// be read whole (#296), which is no kept part's SHA and no read set's.
 std::string shaOfFile(const fs::path &path)
 {
-    std::error_code ec;
-    if (!fs::is_regular_file(path, ec)) {
-        return {};
-    }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        return {};
-    }
-    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        return {};
-    }
-    return hashing::toHex(hashing::Sha256::of(bytes));
+    const auto bytes = readWholeFile(path);
+    return bytes ? hashing::toHex(hashing::Sha256::of(*bytes)) : std::string();
 }
 
 const MetadataStore::NewestAnalysis::Part *partNamed(const MetadataStore::NewestAnalysis &newest,

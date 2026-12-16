@@ -115,6 +115,7 @@
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/rekordbox_waveform_reader.hpp"
+#include "infrastructure/whole_file.hpp"
 
 #include "fixture_copy.hpp"
 #include "scratch_path.hpp"
@@ -302,6 +303,23 @@ void ownCopy(const fs::path &path)
 {
     replaceFile(path, readFile(path));
 }
+
+// While it lives, a read of `path` stops after `bytes`, as on a damaged
+// stick (#296).
+struct ReadStops
+{
+    ReadStops(const fs::path &path, std::size_t bytes)
+    {
+        infrastructure::readStopsAtForTesting() = [path, bytes](const std::string &read) -> std::optional<std::size_t> {
+            std::error_code ec;
+            return fs::equivalent(seabass::pathFromUtf8(read), path, ec) ? std::optional<std::size_t>(bytes)
+                                                                                : std::nullopt;
+        };
+    }
+    ~ReadStops() { infrastructure::readStopsAtForTesting() = nullptr; }
+    ReadStops(const ReadStops &) = delete;
+    ReadStops &operator=(const ReadStops &) = delete;
+};
 
 std::string sectionBytes(const std::string &file, std::uint32_t fourcc)
 {
@@ -2192,6 +2210,56 @@ void runCases(const Stick &s, const TwoRows &pick)
         replaceFile(dat, datBefore);
         fs::last_write_time(dat, time);
         summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    }
+    // #296. A .DAT that does not read whole has no fingerprint: it is not
+    // the kept one, nor the one just read.
+    {
+        const StoredRow fresh = storeTrack(s, track, "run-cut-short");
+        local::MetadataStore freshStore(fresh.databasePath);
+        {
+            const ReadStops stops(dat, 40);
+            summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+            check(summary.analysesUnchanged == 1 && summary.analysesAdded == 0 && summary.unreadable == 1
+                      && !summary.problems.empty(),
+                  "run: a .DAT cut short as it is read does not pass for the kept one ("
+                      + std::to_string(summary.analysesUnchanged) + " unchanged, " + std::to_string(summary.unreadable)
+                      + " unreadable)");
+        }
+        // Cut short only when it is checked once more after the set was read.
+        {
+            std::optional<ReadStops> stops;
+            local::AnalysisBackupOptions late = options;
+            late.afterSetRead = [&](const std::string &analyzePath) {
+                if (analyzePath == pick.track.analysisFile) {
+                    stops.emplace(dat, 40);
+                }
+            };
+            summary = local::backUpAnalyses(freshStore, {track}, {fresh.id}, s.root, late, progress, cancel);
+            check(summary.changedWhileRead == 1 && summary.analysesAdded == 1 && !summary.problems.empty(),
+                  "run: nor is a set kept whose .DAT cannot be checked whole (" + std::to_string(summary.analysesAdded)
+                      + " added, " + std::to_string(summary.changedWhileRead) + " changed)");
+        }
+        // One that grows while its fingerprint is taken.
+        const std::string datBefore = readFile(dat);
+        const auto time = fs::last_write_time(dat);
+        infrastructure::readStopsAtForTesting() = [&](const std::string &read) -> std::optional<std::size_t> {
+            std::error_code ec;
+            if (fs::equivalent(seabass::pathFromUtf8(read), dat, ec)) {
+                std::ofstream(dat, std::ios::binary | std::ios::app) << "more";
+            }
+            return std::nullopt;
+        };
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+        infrastructure::readStopsAtForTesting() = nullptr;
+        check(summary.analysesUnchanged == 1 && summary.analysesAdded == 0,
+              "run: a .DAT that grows as it is read does not pass for the kept one ("
+                  + std::to_string(summary.analysesUnchanged) + " unchanged)");
+        replaceFile(dat, datBefore);
+        fs::last_write_time(dat, time);
+        summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+        check(summary.analysesUnchanged == 2 && summary.analysesAdded == 0, "run: read whole again, it is the kept one");
+        summary = local::backUpAnalyses(freshStore, {track}, {fresh.id}, s.root, options, progress, cancel);
+        check(summary.analysesUnchanged == 1 && summary.analysesAdded == 1, "run: and the set left out is kept");
     }
     // 5a. A part of the newest record gone from disk: read again and kept
     // anew, and said.
