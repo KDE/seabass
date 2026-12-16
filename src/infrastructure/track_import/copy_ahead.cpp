@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
 //
-// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR
-// LicenseRef-KDE-Accepted-GPL
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/track_import/copy_ahead.hpp"
 
@@ -17,357 +16,370 @@
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 
-namespace seabass::infrastructure::track_import {
+namespace seabass::infrastructure::track_import
+{
 
 namespace fs = std::filesystem;
 
-fs::path waitingNameFor(const fs::path &destination) {
-  fs::path waiting = destination;
-  waiting += ImportVerifiedSuffix;
-  return waiting;
+fs::path waitingNameFor(const fs::path &destination)
+{
+    fs::path waiting = destination;
+    waiting += ImportVerifiedSuffix;
+    return waiting;
 }
 
-namespace {
+namespace
+{
 
-std::string megabytes(std::uint64_t bytes) {
-  return std::to_string((bytes + (std::uint64_t{1} << 20) - 1) >> 20) + " MB";
+std::string megabytes(std::uint64_t bytes)
+{
+    return std::to_string((bytes + (std::uint64_t{1} << 20) - 1) >> 20) + " MB";
 }
 
 // Whether `path` is inside `root`, by their spelling.
-bool inside(const fs::path &root, const fs::path &path) {
-  const fs::path relative =
-      path.lexically_normal().lexically_relative(root.lexically_normal());
-  return !relative.empty() && !relative.is_absolute() &&
-         *relative.begin() != ".." && *relative.begin() != ".";
+bool inside(const fs::path &root, const fs::path &path)
+{
+    const fs::path relative = path.lexically_normal().lexically_relative(root.lexically_normal());
+    return !relative.empty() && !relative.is_absolute() && *relative.begin() != ".." && *relative.begin() != ".";
 }
 
-} // namespace
+}  // namespace
 
 struct CopyAhead::State {
-  fs::path stickRoot;
-  std::vector<CopyAheadFile> files;
-  Options options;
-  application::CancellationToken cancel;
-  std::thread worker;
-  bool started = false;
+    fs::path stickRoot;
+    std::vector<CopyAheadFile> files;
+    Options options;
+    application::CancellationToken cancel;
+    std::thread worker;
+    bool started = false;
 
-  mutable std::mutex lock;
-  std::vector<std::optional<CopiedAhead>> copied;
-  std::vector<std::string> errors;
-  std::string stopped;
-  bool cancelled = false;
-  // The folders this copy made, deepest first per file, in the order
-  // made: taken away again by removeCopied() while empty.
-  std::vector<fs::path> madeFolders;
+    mutable std::mutex lock;
+    std::vector<std::optional<CopiedAhead>> copied;
+    std::vector<std::string> errors;
+    std::string stopped;
+    bool cancelled = false;
+    // The folders this copy made, deepest first per file, in the order
+    // made: taken away again by removeCopied() while empty.
+    std::vector<fs::path> madeFolders;
 
-  std::optional<std::uint64_t> available() const {
-    if (options.availableSpace) {
-      return options.availableSpace(stickRoot);
-    }
-    std::error_code ec;
-    const fs::space_info space = fs::space(longPathSafe(stickRoot), ec);
-    if (ec) {
-      return std::nullopt;
-    }
-    return static_cast<std::uint64_t>(space.available);
-  }
-
-  std::uint64_t onStickSize(std::uint64_t bytes) const {
-    const std::uint64_t cluster =
-        std::max<std::uint64_t>(options.clusterBytes, 1);
-    return (bytes + cluster - 1) / cluster * cluster;
-  }
-
-  // The size of a source, 0 for one that cannot be read (its copy says
-  // why).
-  static std::uint64_t sourceSize(const fs::path &source) {
-    std::error_code ec;
-    const std::uintmax_t size = fs::file_size(longPathSafe(source), ec);
-    return ec ? 0 : static_cast<std::uint64_t>(size);
-  }
-
-  void run() {
-    for (std::size_t index = 0; index < files.size(); ++index) {
-      if (cancel.cancelled()) {
-        std::lock_guard<std::mutex> guard(lock);
-        cancelled = true;
-        return;
-      }
-      const CopyAheadFile &file = files[index];
-      const std::uint64_t needed =
-          onStickSize(sourceSize(file.source)) + options.reserveBytes;
-      const std::optional<std::uint64_t> free = available();
-      if (!free || *free < needed) {
-        stopFull(index);
-        return;
-      }
-      const fs::path waiting = waitingNameFor(file.destination);
-      // The folders the copy will make, recorded before it makes
-      // them.
-      std::vector<fs::path> missing;
-      for (fs::path at = file.destination.parent_path(); inside(stickRoot, at);
-           at = at.parent_path()) {
+    std::optional<std::uint64_t> available() const
+    {
+        if (options.availableSpace) {
+            return options.availableSpace(stickRoot);
+        }
         std::error_code ec;
-        if (fs::symlink_status(longPathSafe(at), ec).type() !=
-            fs::file_type::not_found) {
-          break;
+        const fs::space_info space = fs::space(longPathSafe(stickRoot), ec);
+        if (ec) {
+            return std::nullopt;
         }
-        missing.push_back(at);
-      }
-      {
-        std::lock_guard<std::mutex> guard(lock);
-        madeFolders.insert(madeFolders.end(), missing.begin(), missing.end());
-      }
-
-      FileCopyOptions copying;
-      copying.cancel = cancel;
-      copying.flushEach = false;
-      copying.chunkSize = options.chunkSize;
-      if (options.progress) {
-        copying.progress = [this, index](std::uint64_t written) {
-          options.progress(index, written);
-        };
-      }
-      const FileCopyResult result =
-          copyFileVerified(file.source, waiting, copying);
-      if (result.cancelled) {
-        std::lock_guard<std::mutex> guard(lock);
-        cancelled = true;
-        return;
-      }
-      if (!result.copied) {
-        {
-          std::lock_guard<std::mutex> guard(lock);
-          errors[index] = result.error;
-        }
-        // A copy that failed for want of room is the stick full,
-        // and so is every one after it.
-        const std::optional<std::uint64_t> left = available();
-        if (!left || *left < needed) {
-          stopFull(index);
-          return;
-        }
-        continue;
-      }
-      {
-        std::lock_guard<std::mutex> guard(lock);
-        CopiedAhead done;
-        done.destination = file.destination;
-        done.waiting = waiting;
-        done.bytes = result.bytes;
-        done.sha256 = result.sha256;
-        copied[index] = done;
-      }
-      if (options.onStick) {
-        options.onStick(index);
-      }
+        return static_cast<std::uint64_t>(space.available);
     }
-  }
 
-  void stopFull(std::size_t index) {
-    std::lock_guard<std::mutex> guard(lock);
-    const std::size_t left = files.size() - index;
-    stopped = "The stick ran out of room. " + std::to_string(left) +
-              (left == 1 ? " track" : " tracks") + " did not fit and " +
-              (left == 1 ? "was" : "were") +
-              " not copied. Make room on the stick, or import fewer tracks.";
-  }
+    std::uint64_t onStickSize(std::uint64_t bytes) const
+    {
+        const std::uint64_t cluster = std::max<std::uint64_t>(options.clusterBytes, 1);
+        return (bytes + cluster - 1) / cluster * cluster;
+    }
+
+    // The size of a source, 0 for one that cannot be read (its copy says
+    // why).
+    static std::uint64_t sourceSize(const fs::path &source)
+    {
+        std::error_code ec;
+        const std::uintmax_t size = fs::file_size(longPathSafe(source), ec);
+        return ec ? 0 : static_cast<std::uint64_t>(size);
+    }
+
+    void run()
+    {
+        for (std::size_t index = 0; index < files.size(); ++index) {
+            if (cancel.cancelled()) {
+                std::lock_guard<std::mutex> guard(lock);
+                cancelled = true;
+                return;
+            }
+            const CopyAheadFile &file = files[index];
+            const std::uint64_t needed = onStickSize(sourceSize(file.source)) + options.reserveBytes;
+            const std::optional<std::uint64_t> free = available();
+            if (!free || *free < needed) {
+                stopFull(index);
+                return;
+            }
+            const fs::path waiting = waitingNameFor(file.destination);
+            // The folders the copy will make, recorded before it makes
+            // them.
+            std::vector<fs::path> missing;
+            for (fs::path at = file.destination.parent_path(); inside(stickRoot, at); at = at.parent_path()) {
+                std::error_code ec;
+                if (fs::symlink_status(longPathSafe(at), ec).type() != fs::file_type::not_found) {
+                    break;
+                }
+                missing.push_back(at);
+            }
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                madeFolders.insert(madeFolders.end(), missing.begin(), missing.end());
+            }
+
+            FileCopyOptions copying;
+            copying.cancel = cancel;
+            copying.flushEach = false;
+            copying.chunkSize = options.chunkSize;
+            if (options.progress) {
+                copying.progress = [this, index](std::uint64_t written) {
+                    options.progress(index, written);
+                };
+            }
+            const FileCopyResult result = copyFileVerified(file.source, waiting, copying);
+            if (result.cancelled) {
+                std::lock_guard<std::mutex> guard(lock);
+                cancelled = true;
+                return;
+            }
+            if (!result.copied) {
+                {
+                    std::lock_guard<std::mutex> guard(lock);
+                    errors[index] = result.error;
+                }
+                // A copy that failed for want of room is the stick full,
+                // and so is every one after it.
+                const std::optional<std::uint64_t> left = available();
+                if (!left || *left < needed) {
+                    stopFull(index);
+                    return;
+                }
+                continue;
+            }
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                CopiedAhead done;
+                done.destination = file.destination;
+                done.waiting = waiting;
+                done.bytes = result.bytes;
+                done.sha256 = result.sha256;
+                copied[index] = done;
+            }
+            if (options.onStick) {
+                options.onStick(index);
+            }
+        }
+    }
+
+    void stopFull(std::size_t index)
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        const std::size_t left = files.size() - index;
+        stopped = "The stick ran out of room. " + std::to_string(left) + (left == 1 ? " track" : " tracks")
+            + " did not fit and " + (left == 1 ? "was" : "were")
+            + " not copied. Make room on the stick, or import fewer tracks.";
+    }
 };
 
-CopyAhead::CopyAhead(fs::path stickRoot, std::vector<CopyAheadFile> files,
-                     Options options)
-    : m_state(std::make_unique<State>()) {
-  m_state->stickRoot = std::move(stickRoot);
-  m_state->files = std::move(files);
-  m_state->options = std::move(options);
-  m_state->copied.resize(m_state->files.size());
-  m_state->errors.resize(m_state->files.size());
+CopyAhead::CopyAhead(fs::path stickRoot, std::vector<CopyAheadFile> files, Options options)
+    : m_state(std::make_unique<State>())
+{
+    m_state->stickRoot = std::move(stickRoot);
+    m_state->files = std::move(files);
+    m_state->options = std::move(options);
+    m_state->copied.resize(m_state->files.size());
+    m_state->errors.resize(m_state->files.size());
 }
 
-CopyAhead::~CopyAhead() {
-  cancel();
-  wait();
+CopyAhead::~CopyAhead()
+{
+    cancel();
+    wait();
 }
 
-std::string CopyAhead::refusal() const {
-  const State &s = *m_state;
-  for (const CopyAheadFile &file : s.files) {
-    if (!inside(s.stickRoot, file.destination)) {
-      return "A track was planned for a place outside the stick, so nothing "
-             "was copied. Start the import "
-             "again.";
+std::string CopyAhead::refusal() const
+{
+    const State &s = *m_state;
+    for (const CopyAheadFile &file : s.files) {
+        if (!inside(s.stickRoot, file.destination)) {
+            return "A track was planned for a place outside the stick, so nothing "
+                   "was copied. Start the import "
+                   "again.";
+        }
     }
-  }
-  std::uint64_t needed = s.options.reserveBytes;
-  for (const CopyAheadFile &file : s.files) {
-    needed += s.onStickSize(State::sourceSize(file.source));
-  }
-  const std::optional<std::uint64_t> free = s.available();
-  if (!free) {
-    return "Seabass could not find out how much room is free on the stick, so "
-           "nothing was copied. Check that "
-           "the stick is still plugged in, then try again.";
-  }
-  if (*free < needed) {
-    return "The tracks do not fit on the stick: they need " +
+    std::uint64_t needed = s.options.reserveBytes;
+    for (const CopyAheadFile &file : s.files) {
+        needed += s.onStickSize(State::sourceSize(file.source));
+    }
+    const std::optional<std::uint64_t> free = s.available();
+    if (!free) {
+        return "Seabass could not find out how much room is free on the stick, so "
+               "nothing was copied. Check that "
+               "the stick is still plugged in, then try again.";
+    }
+    if (*free < needed) {
+        return "The tracks do not fit on the stick: they need " +
            megabytes(needed) + " and the stick has " + megabytes(*free) +
            " free. Nothing was copied. Make room on the stick, or import fewer "
            "tracks.";
-  }
-  return {};
-}
-
-std::string CopyAhead::start() {
-  if (m_state->started) {
-    return "This import has already started.";
-  }
-  if (std::string why = refusal(); !why.empty()) {
-    return why;
-  }
-  m_state->started = true;
-  State *state = m_state.get();
-  m_state->worker = std::thread([state]() {
-    try {
-      state->run();
-    } catch (...) {
-      std::lock_guard<std::mutex> guard(state->lock);
-      state->stopped = "The copy to the stick stopped on an error Seabass did "
-                       "not expect. Nothing was added "
-                       "to the libraries. Try the import again.";
     }
-  });
-  return {};
-}
-
-void CopyAhead::cancel() { m_state->cancel.cancel(); }
-
-void CopyAhead::wait() {
-  if (m_state->worker.joinable()) {
-    m_state->worker.join();
-  }
-}
-
-std::optional<CopiedAhead> CopyAhead::copied(std::size_t index) const {
-  std::lock_guard<std::mutex> guard(m_state->lock);
-  return index < m_state->copied.size() ? m_state->copied[index] : std::nullopt;
-}
-
-std::string CopyAhead::error(std::size_t index) const {
-  std::lock_guard<std::mutex> guard(m_state->lock);
-  return index < m_state->errors.size() ? m_state->errors[index]
-                                        : std::string();
-}
-
-std::size_t CopyAhead::onStickCount() const {
-  std::lock_guard<std::mutex> guard(m_state->lock);
-  return static_cast<std::size_t>(
-      std::count_if(m_state->copied.begin(), m_state->copied.end(),
-                    [](const auto &c) { return c.has_value(); }));
-}
-
-std::string CopyAhead::stopped() const {
-  std::lock_guard<std::mutex> guard(m_state->lock);
-  return m_state->stopped;
-}
-
-bool CopyAhead::cancelled() const {
-  std::lock_guard<std::mutex> guard(m_state->lock);
-  return m_state->cancelled;
-}
-
-std::string CopyAhead::flush() {
-  wait();
-  std::vector<fs::path> files;
-  {
-    std::lock_guard<std::mutex> guard(m_state->lock);
-    for (const auto &c : m_state->copied) {
-      if (c) {
-        files.push_back(c->waiting);
-      }
-    }
-  }
-  if (files.empty()) {
     return {};
-  }
-  const std::string failed =
-      "The copied tracks could not be written out to the stick, so none of "
-      "them was added. "
-      "Check that the stick is still plugged in, then import again.";
-  try {
-    // flushFilesystemOfChecked() waits for the closes first.
-    std::error_code error;
-    const FilesystemFlush flushed =
-        flushFilesystemOfChecked(pathToUtf8(m_state->stickRoot), error);
-    if (flushed == FilesystemFlush::Failed) {
-      return failed;
+}
+
+std::string CopyAhead::start()
+{
+    if (m_state->started) {
+        return "This import has already started.";
     }
-    // Linux's syncfs() sends no cache flush to a vfat or exFAT
-    // device; a file's fsync does, for the whole device. Where there
-    // is no flush of a whole volume (Windows), each file.
-    const bool eachFile = flushed == FilesystemFlush::Unsupported;
+    if (std::string why = refusal(); !why.empty()) {
+        return why;
+    }
+    m_state->started = true;
+    State *state = m_state.get();
+    m_state->worker = std::thread([state]() {
+        try {
+            state->run();
+        } catch (...) {
+            std::lock_guard<std::mutex> guard(state->lock);
+            state->stopped =
+                "The copy to the stick stopped on an error Seabass did "
+                "not expect. Nothing was added "
+                "to the libraries. Try the import again.";
+        }
+    });
+    return {};
+}
+
+void CopyAhead::cancel()
+{
+    m_state->cancel.cancel();
+}
+
+void CopyAhead::wait()
+{
+    if (m_state->worker.joinable()) {
+        m_state->worker.join();
+    }
+}
+
+std::optional<CopiedAhead> CopyAhead::copied(std::size_t index) const
+{
+    std::lock_guard<std::mutex> guard(m_state->lock);
+    return index < m_state->copied.size() ? m_state->copied[index] : std::nullopt;
+}
+
+std::string CopyAhead::error(std::size_t index) const
+{
+    std::lock_guard<std::mutex> guard(m_state->lock);
+    return index < m_state->errors.size() ? m_state->errors[index] : std::string();
+}
+
+std::size_t CopyAhead::onStickCount() const
+{
+    std::lock_guard<std::mutex> guard(m_state->lock);
+    return static_cast<std::size_t>(std::count_if(m_state->copied.begin(), m_state->copied.end(), [](const auto &c) {
+        return c.has_value();
+    }));
+}
+
+std::string CopyAhead::stopped() const
+{
+    std::lock_guard<std::mutex> guard(m_state->lock);
+    return m_state->stopped;
+}
+
+bool CopyAhead::cancelled() const
+{
+    std::lock_guard<std::mutex> guard(m_state->lock);
+    return m_state->cancelled;
+}
+
+std::string CopyAhead::flush()
+{
+    wait();
+    std::vector<fs::path> files;
+    {
+        std::lock_guard<std::mutex> guard(m_state->lock);
+        for (const auto &c : m_state->copied) {
+            if (c) {
+                files.push_back(c->waiting);
+            }
+        }
+    }
+    if (files.empty()) {
+        return {};
+    }
+    const std::string failed =
+        "The copied tracks could not be written out to the stick, so none of "
+        "them was added. "
+        "Check that the stick is still plugged in, then import again.";
+    try {
+        // flushFilesystemOfChecked() waits for the closes first.
+        std::error_code error;
+        const FilesystemFlush flushed = flushFilesystemOfChecked(pathToUtf8(m_state->stickRoot), error);
+        if (flushed == FilesystemFlush::Failed) {
+            return failed;
+        }
+        // Linux's syncfs() sends no cache flush to a vfat or exFAT
+        // device; a file's fsync does, for the whole device. Where there
+        // is no flush of a whole volume (Windows), each file.
+        const bool eachFile = flushed == FilesystemFlush::Unsupported;
 #if defined(__APPLE__)
-    const bool oneFile = false;
+        const bool oneFile = false;
 #else
-    const bool oneFile = !eachFile;
+        const bool oneFile = !eachFile;
 #endif
-    for (const fs::path &file : files) {
-      if (!eachFile && !oneFile) {
-        break;
-      }
-      stick_backup::PosixArchiveFile handle(
-          longPathSafe(file),
-          stick_backup::PosixArchiveFile::OpenMode::ReadWriteExisting);
-      handle.barrier();
-      if (!eachFile) {
-        break;
-      }
+        for (const fs::path &file : files) {
+            if (!eachFile && !oneFile) {
+                break;
+            }
+            stick_backup::PosixArchiveFile handle(longPathSafe(file),
+                                                  stick_backup::PosixArchiveFile::OpenMode::ReadWriteExisting);
+            handle.barrier();
+            if (!eachFile) {
+                break;
+            }
+        }
+    } catch (...) {
+        return failed;
     }
-  } catch (...) {
-    return failed;
-  }
-  std::lock_guard<std::mutex> guard(m_state->lock);
-  for (auto &c : m_state->copied) {
-    if (c) {
-      c->flushed = true;
+    std::lock_guard<std::mutex> guard(m_state->lock);
+    for (auto &c : m_state->copied) {
+        if (c) {
+            c->flushed = true;
+        }
     }
-  }
-  return {};
+    return {};
 }
 
-std::vector<fs::path> CopyAhead::removeCopied() {
-  wait();
-  std::vector<fs::path> removed;
-  std::lock_guard<std::mutex> guard(m_state->lock);
-  for (std::size_t index = 0; index < m_state->files.size(); ++index) {
-    const fs::path waiting = waitingNameFor(m_state->files[index].destination);
-    fs::path temp = waiting;
-    temp += ImportTempSuffix;
-    // Only what this copy can have made: the waiting name of a file
-    // it copied, and the temporary file of any it tried. A link is
-    // never removed, nor anything under the destination's own name.
-    for (const fs::path &candidate : {waiting, temp}) {
-      if (candidate == waiting && !m_state->copied[index]) {
-        continue;
-      }
-      std::error_code ec;
-      const fs::file_status status =
-          fs::symlink_status(longPathSafe(candidate), ec);
-      if (ec || !fs::is_regular_file(status)) {
-        continue;
-      }
-      if (fs::remove(longPathSafe(candidate), ec) && !ec) {
-        removed.push_back(candidate);
-      }
+std::vector<fs::path> CopyAhead::removeCopied()
+{
+    wait();
+    std::vector<fs::path> removed;
+    std::lock_guard<std::mutex> guard(m_state->lock);
+    for (std::size_t index = 0; index < m_state->files.size(); ++index) {
+        const fs::path waiting = waitingNameFor(m_state->files[index].destination);
+        fs::path temp = waiting;
+        temp += ImportTempSuffix;
+        // Only what this copy can have made: the waiting name of a file
+        // it copied, and the temporary file of any it tried. A link is
+        // never removed, nor anything under the destination's own name.
+        for (const fs::path &candidate : {waiting, temp}) {
+            if (candidate == waiting && !m_state->copied[index]) {
+                continue;
+            }
+            std::error_code ec;
+            const fs::file_status status = fs::symlink_status(longPathSafe(candidate), ec);
+            if (ec || !fs::is_regular_file(status)) {
+                continue;
+            }
+            if (fs::remove(longPathSafe(candidate), ec) && !ec) {
+                removed.push_back(candidate);
+            }
+        }
+        m_state->copied[index].reset();
     }
-    m_state->copied[index].reset();
-  }
-  for (const fs::path &folder : m_state->madeFolders) {
-    std::error_code ec;
-    fs::remove(longPathSafe(folder),
-               ec); // refuses a folder with something in it
-  }
-  m_state->madeFolders.clear();
-  return removed;
+    for (const fs::path &folder : m_state->madeFolders) {
+        std::error_code ec;
+        fs::remove(longPathSafe(folder),
+                   ec);  // refuses a folder with something in it
+    }
+    m_state->madeFolders.clear();
+    return removed;
 }
 
-} // namespace seabass::infrastructure::track_import
+}  // namespace seabass::infrastructure::track_import
