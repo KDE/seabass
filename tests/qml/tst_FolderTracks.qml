@@ -334,6 +334,49 @@ TestCase {
         page.closePlaylistPopups();
     }
 
+    // The folder menu's delete: "Delete folder..." for one holding
+    // playlists or folders (it asks), "Delete folder" for an empty one,
+    // "Don't create this folder" for a new one; the question names what
+    // goes, in singular and plural.
+    function test_folderMenuOffersTheDeleteThatFits() {
+        const page = makePage();
+        const entry = findChild(page, "deleteFolderItem");
+        verify(entry !== null);
+        const textFor = label => {
+            const item = sidebarRow(page, label);
+            verify(item !== null, label);
+            item.contextRequested();
+            const text = entry.text;
+            findChild(page, "folderMenu").close();
+            return text;
+        };
+        compare(textFor("Sets"), "Delete folder...");
+        if (sidebarRow(page, "Deep") === null) {
+            pickFolder(page, "Sets");
+        }
+        compare(textFor("Deep"), "Delete folder...");
+        compare(textFor("Nothing"), "Delete folder");
+        const list = findChild(page, "playlistList");
+        list.treeEdits = [{kind: "folder", name: "Fresh", parent: []}];
+        tryVerify(() => list.model.indexOf("Fresh") >= 0, 2000, "Fresh is listed");
+        compare(textFor("Fresh"), "Don't create this folder");
+
+        const dialog = findChild(page, "deleteFolderDialog");
+        verify(dialog !== null);
+        const asked = (playlists, subfolders) => {
+            dialog.folderName = "Sets";
+            dialog.playlists = playlists;
+            dialog.subfolders = subfolders;
+            return dialog.headline;
+        };
+        compare(asked(4, 0), "Delete the folder \"Sets\" and its 4 playlists?");
+        compare(asked(1, 0), "Delete the folder \"Sets\" and its playlist?");
+        compare(asked(3, 1), "Delete the folder \"Sets\" and its 3 playlists and 1 folder?");
+        compare(asked(0, 2), "Delete the folder \"Sets\" and its 2 folders?");
+        compare(dialog.detailText, "The tracks stay on the stick and are still listed under All tracks. "
+                + "Nothing changes until you Save.");
+    }
+
     // ---- The hover card ----
 
     function makeCard(count, covers) {

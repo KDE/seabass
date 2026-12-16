@@ -864,6 +864,190 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // A folder staged for deletion shows as a playlist staged for
+    // deletion does; a new one never does.
+    function test_aFolderStagedForDeletionIsMarked() {
+        const m = makeList();
+        verify(!row(m.list, "Empty").pendingDelete);
+        m.list.isFolderPendingDelete = path => path === "Empty" || path === "Sets";
+        m.list.pendingRevision++;
+        tryVerify(() => row(m.list, "Empty").pendingDelete, 2000, "Empty is marked");
+        verify(row(m.list, "Sets").pendingDelete);
+        verify(!row(m.list, "Solo").pendingDelete);
+        m.list.treeEdits = [{kind: "folder", name: "Fresh"}];
+        m.list.isFolderPendingDelete = path => true;
+        m.list.pendingRevision++;
+        verify(!row(m.list, "Fresh").pendingDelete, "a new folder is taken back, never marked");
+    }
+
+    // Wait for the controller's lookup, then what it said.
+    function settledEdits(edits) {
+        tryCompare(edits, "busy", false, 60000);
+        return edits.errorMessage;
+    }
+
+    function saved(session) {
+        let summary = null;
+        const done = result => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error ?? "", "", JSON.stringify(summary));
+        compare(session.pendingCount, 0);
+    }
+
+    function undone(session) {
+        let summary = null;
+        const done = result => { summary = result; };
+        session.saveFinished.connect(done);
+        session.undoLastSave();
+        tryVerify(() => summary !== null, 120000, "the undo finishes");
+        session.saveFinished.disconnect(done);
+        compare(summary.error ?? "", "", JSON.stringify(summary));
+    }
+
+    // What planFolderDelete reads now: the plan, or null with errorMessage.
+    function plannedDelete(edits, pioneer, engine, titles) {
+        const spy = signalSpy.createObject(testCase, {target: edits, signalName: "folderDeletePlanned"});
+        const asked = edits.planFolderDelete(pioneer, engine, titles);
+        settledEdits(edits);
+        const plan = asked && spy.count === 1 ? spy.signalArguments[0][0] : null;
+        spy.destroy();
+        return plan;
+    }
+
+    // A folder with a playlist in all three libraries, saved: the
+    // playlist's move into it waits, and the delete is refused (in
+    // either order); asked, it says what goes; staged, the folder and
+    // the playlist wait, Keep takes both back, a delete agreed for fewer
+    // playlists than it holds is refused; kept over a crash; saved, the
+    // folder is gone, and Undo Last Save brings it back with its
+    // playlist.
+    function test_aFolderWithAPlaylistIsDeletedKeptAndUndone() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        compare(stickFixture.plantPlaylist(stick, "Picked", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Other", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "Box"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        verify(edits.movePlaylist(pioneer, engine, ["Picked"], ["Box"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+
+        // A move into it waits: the delete is refused.
+        verify(edits.movePlaylist(pioneer, engine, ["Other"], ["Box"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+        compare(plannedDelete(edits, pioneer, engine, ["Box"]), null);
+        verify(edits.errorMessage.indexOf("\"Box\"") >= 0, edits.errorMessage);
+        compare(session.pendingCount, 1);
+        session.discard();
+        compare(session.pendingCount, 0);
+
+        const plan = plannedDelete(edits, pioneer, engine, ["Box"]);
+        verify(plan !== null, edits.errorMessage);
+        compare(JSON.stringify([plan.name, plan.titles, plan.playlists, plan.subfolders]),
+                JSON.stringify(["Box", ["Box"], 1, 0]));
+        compare(session.pendingCount, 0, "asking stages nothing");
+        verify(edits.deleteFolder(pioneer, engine, ["Box"], 1), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 2);
+        verify(edits.isFolderDeleteStaged("Box"));
+        verify(edits.isPlaylistStaged("Box/Picked"));
+
+        // Staged: no move into it or out of it.
+        edits.movePlaylist(pioneer, engine, ["Other"], ["Box"], "");
+        verify(settledEdits(edits).indexOf("the folder \"Box\" waits to be deleted") >= 0, edits.errorMessage);
+        edits.movePlaylist(pioneer, engine, ["Box", "Picked"], [], "");
+        verify(settledEdits(edits).length > 0, "a playlist of a folder staged to go does not move out");
+        compare(session.pendingCount, 2);
+
+        // Keep takes all of it back; agreed for none, it is refused.
+        edits.keepFolder("Box");
+        compare(session.pendingCount, 0);
+        verify(!edits.isFolderDeleteStaged("Box"));
+        verify(!edits.isPlaylistStaged("Box/Picked"));
+        edits.deleteFolder(pioneer, engine, ["Box"], 0);
+        verify(settledEdits(edits).indexOf("holds more playlists now") >= 0, edits.errorMessage);
+        compare(session.pendingCount, 0);
+
+        // Kept over a crash.
+        verify(edits.deleteFolder(pioneer, engine, ["Box"], 1), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 2);
+        const file = edits.leftOverEditsFile(pioneer, engine);
+        compare(JSON.parse(stickFixture.readText(file)).edits.length, 1, "one call staged it all");
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        kept.destroy();
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([1, 1]), JSON.stringify(refusals));
+        compare(session.pendingCount, 2);
+        verify(edits.isFolderDeleteStaged("Box"));
+
+        // Saved: gone. Undone: back, with its playlist.
+        saved(session);
+        compare(plannedDelete(edits, pioneer, engine, ["Box"]), null);
+        verify(edits.errorMessage.indexOf("No library on the stick has a folder \"Box\"") === 0, edits.errorMessage);
+        verify(session.canUndo);
+        undone(session);
+        const back = plannedDelete(edits, pioneer, engine, ["Box"]);
+        verify(back !== null, edits.errorMessage);
+        compare(back.playlists, 1);
+        session.discard();
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // An empty saved folder is staged without a plan to agree to, and
+    // saved; a new folder taken back takes this page's moves into it.
+    function test_anEmptyFolderGoesAndANewOneIsTakenBackWithItsMoves() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        compare(stickFixture.plantPlaylist(stick, "Picked", ["rekordbox", "onelibrary", "engine"], 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "Fresh"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        verify(edits.movePlaylist(pioneer, engine, ["Picked"], ["Fresh"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 2);
+        verify(edits.dropNewFolder("Fresh"), edits.errorMessage);
+        compare(session.pendingCount, 0, "the move into it went with it");
+        compare(edits.stagedTreeEdits().length, 0);
+
+        verify(edits.createFolder(pioneer, engine, "Empty"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        const plan = plannedDelete(edits, pioneer, engine, ["Empty"]);
+        verify(plan !== null, edits.errorMessage);
+        compare(JSON.stringify([plan.playlists, plan.subfolders]), JSON.stringify([0, 0]));
+        verify(edits.deleteFolder(pioneer, engine, ["Empty"], 0), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 1);
+        verify(edits.isFolderDeleteStaged("Empty"));
+        saved(session);
+        compare(plannedDelete(edits, pioneer, engine, ["Empty"]), null);
+        verify(edits.errorMessage.indexOf("No library on the stick has a folder \"Empty\"") === 0, edits.errorMessage);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     function test_noStagedEditsLeaveTheRowsAsTheyAre() {
         const m = makeList();
         compare(names(m.list), "All tracks|Sets|Sets/Warmup|Sets/Peak|Solo|Crate|Crate/Inner|Empty");

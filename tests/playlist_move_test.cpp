@@ -218,6 +218,32 @@ Snapshot createdIn(const Snapshot &s, const std::string &parent, const std::stri
     return out;
 }
 
+// The node at `path` and everything under it gone, its level renumbered.
+Snapshot removed(const Snapshot &s, const std::string &path)
+{
+    auto levels = levelsOf(s);
+    auto &from = levels[parentOf(path)];
+    const auto it = std::find(from.begin(), from.end(), path);
+    if (it == from.end()) {
+        Snapshot out = s;
+        out["<" + path + " was not there to delete>"] = Node{};
+        return out;
+    }
+    from.erase(it);
+    Snapshot out;
+    for (const auto &[lvl, kids] : levels) {
+        for (size_t i = 0; i < kids.size(); ++i) {
+            if (kids[i].compare(0, path.size() + 1, path + "/") == 0) {
+                continue;
+            }
+            Node n = s.at(kids[i]);
+            n.index = static_cast<int>(i);
+            out[kids[i]] = n;
+        }
+    }
+    return out;
+}
+
 // export.pdb through the kaitai reader, entries through the row writer's
 // own parse; sort_order checked to run 0..n-1 on every level.
 Snapshot pdbSnapshot(const fs::path &pioneer, const std::string &what)
@@ -575,6 +601,17 @@ std::shared_ptr<PendingChange> folder(const Stick &k, const std::string &name)
 std::shared_ptr<PendingChange> folderIn(const Stick &k, const std::string &parent, const std::string &name)
 {
     return std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, name, k.list, split(parent));
+}
+
+// Deletes the folder at `path`, which must be empty when its turn comes.
+std::shared_ptr<PendingChange> dropFolder(const Stick &k, const std::string &path)
+{
+    return std::make_shared<DeleteFolderChange>(k.pioneerQ, k.libraryQ, split(path), k.list);
+}
+
+std::shared_ptr<PendingChange> dropPlaylist(const Stick &k, const std::string &path)
+{
+    return std::make_shared<DeletePlaylistChange>(k.pioneerQ, k.libraryQ, path, k.list);
 }
 
 // Presses Cancel while the save runs, between the changes around it.
@@ -1305,6 +1342,61 @@ int main(int argc, char **argv)
               "nested Engine: applied (got \"" + r.error.toStdString() + "\")");
         same(k.snap("nested Engine (after)").engine, createdIn(was.engine, "F2", "In", false), "nested Engine");
         std::cout << "case 18 (a new folder inside a folder) done\n";
+    }
+
+    // 19. Deleting a folder: the empty F2 on its own, on every stick shape;
+    //     F1 with its playlists and a subfolder in one Save, the tracks
+    //     staying on the stick; F1 still holding playlists at Save
+    //     refused, nothing written.
+    for (const Libs libs : {Libs{}, Libs{true, false, false}, Libs{false, true, false}, Libs{false, false, true}}) {
+        const std::string tag = std::string("delete empty folder (") + (libs.pdb ? "pdb " : "") + (libs.ol ? "ol " : "")
+                                + (libs.engine ? "engine" : "") + ")";
+        const Stick k = stick(std::string("del-empty-") + (libs.pdb ? "p" : "") + (libs.ol ? "o" : "")
+                                  + (libs.engine ? "e" : ""),
+                              libs);
+        made.push_back(k.root);
+        const auto was = k.snap(tag + " (before)");
+        const SaveLoopResult r = save(k, {dropFolder(k, "F2")});
+        check(r.error.isEmpty() && r.appliedIds.size() == 1 && r.skippedIds.isEmpty(),
+              tag + ": applied (got \"" + r.error.toStdString() + "\")");
+        sameEverywhere(k, k.snap(tag + " (after)"),
+                       expect(was, [](const Snapshot &s, bool) { return removed(s, "F2"); }), tag);
+        // Gone everywhere: the same delete again is a skip.
+        const SaveLoopResult again = save(k, {dropFolder(k, "F2")});
+        check(again.error.isEmpty() && again.skippedIds.size() == 1,
+              tag + ", again: skipped (got \"" + again.error.toStdString() + "\")");
+    }
+    {
+        const Stick k = stick("del-full");
+        made.push_back(k.root);
+        expectRefused(k, "delete a folder still holding playlists", {dropFolder(k, "F1")},
+                      {"The folder \"F1\" is not deleted, nothing of it was changed",
+                       "rekordbox's \"F1\" still holds playlists or folders",
+                       "OneLibrary's \"F1\" still holds playlists or folders",
+                       "Engine DJ's \"F1\" still holds playlists",
+                       "Keep the folder (its menu, Keep this folder), save, then delete it again."});
+        expectRefused(k, "delete a playlist as a folder", {dropFolder(k, "P2")},
+                      {"rekordbox's \"P2\" is a playlist, not a folder; delete it as a playlist"});
+        // A subfolder first, then F1 with all it holds, as the folder
+        // menu stages it: playlists, then folders deepest first.
+        const SaveLoopResult c = save(k, {folderIn(k, "F1", "Sub")});
+        check(c.error.isEmpty() && c.appliedIds.size() == 1, "delete with content: F1/Sub made");
+        const auto was = k.snap("delete with content (before)");
+        const std::vector<std::shared_ptr<PendingChange>> stack{dropPlaylist(k, "F1/F1A"), dropPlaylist(k, "F1/F1B"),
+                                                                dropFolder(k, "F1/Sub"), dropFolder(k, "F1")};
+        const SaveLoopResult r = save(k, stack);
+        check(r.error.isEmpty() && r.appliedIds == idsOf(stack) && r.skippedIds.isEmpty(),
+              "delete with content: all four applied (got \"" + r.error.toStdString() + "\")");
+        sameEverywhere(k, k.snap("delete with content (after)"),
+                       expect(was, [](const Snapshot &s, bool) { return removed(s, "F1"); }), "delete with content");
+        // The tracks stay: every Engine track row is still there (Q1 and
+        // P2, compared above, still list theirs).
+        auto db = djinterop::engine::load_database(pathToUtf8(k.library));
+        for (const File &f : {A01, A02, A03, A04, A05, B01, C01}) {
+            check(db.track_by_id(k.engineId.at(f.relative)).has_value(),
+                  std::string("delete with content: Engine keeps the track ") + f.relative);
+        }
+        std::cout << "case 19 (delete a folder) done\n";
     }
 
     if (g_failures != 0) {

@@ -78,6 +78,9 @@ ListView {
     // Whether a playlist is staged for deletion; re-read when
     // pendingRevision moves.
     property var isPendingDelete: name => false
+    // Whether a folder row (by its path in the list) is staged for
+    // deletion; re-read when pendingRevision moves.
+    property var isFolderPendingDelete: path => false
     // Whether a staged new playlist is made only where a library lacks
     // it (Own Recordings'), the others holding it already; re-read when
     // pendingRevision moves.
@@ -1014,8 +1017,10 @@ ListView {
         onDropTargetChanged: root.noteDropTarget(playlist, dropTarget)
         // A fixed row that is a playlist shows its delete as that
         // playlist's row would, and takes nothing while it waits.
-        pendingDelete: (!isFixed || (!isAll && hasPlaylist)) && !isNew && !folderOnly && root.pendingRevision >= 0
-            && root.isPendingDelete(playlist)
+        pendingDelete: folderOnly ? treeRow.staged !== true && root.pendingRevision >= 0
+                && root.isFolderPendingDelete(modelData)
+            : (!isFixed || (!isAll && hasPlaylist)) && !isNew && root.pendingRevision >= 0
+                && root.isPendingDelete(playlist)
         // "All tracks" changes by the tracks an import brings, a fixed
         // row's playlist as that playlist.
         edited: !isFixed ? !isNew && !folderOnly && root.pendingRevision >= 0 && root.isEdited(modelData)

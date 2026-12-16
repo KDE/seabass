@@ -18,7 +18,7 @@ namespace seabass::gui
 //
 //   kind: "create", "create-where-missing", "delete", "deleteWithTracks",
 //         "add", "add-where-missing", "remove", "move", "rename",
-//         "move-playlist" or "create-folder"
+//         "move-playlist", "create-folder" or "delete-folder"
 //   playlist: the playlist as the page named it; for a rename, the path
 //             the stick has; for "move-playlist", the moved node's titles
 //             joined by PlaylistFileSeparator, and `title` the target
@@ -26,12 +26,15 @@ namespace seabass::gui
 //             sibling it goes before (empty: last); for "create-folder",
 //             the folder's name, and `title` the folder it goes into the
 //             same way (empty, as in batches kept before it had one: the
-//             top level)
+//             top level); for "delete-folder", the folder's titles
+//             joined by PlaylistFileSeparator, and `toIndex` the number of
+//             playlists in it the user agreed to delete
 //   file: the track's file, absolute in memory, relative to the stick's
 //         mount point on disk
 //   anyway: an add the user confirmed past "Not in every library"
 //   toIndex: a place in the playlist; for "deleteWithTracks", the number
-//            of tracks the user agreed to let go
+//            of tracks the user agreed to let go; for "delete-folder", see
+//            above
 struct StagedEditRequest
 {
     QString kind;

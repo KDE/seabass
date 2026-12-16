@@ -454,6 +454,79 @@ PlaylistTitlesWhereabouts playlistWhereaboutsByTitles(const QString &pioneerRoot
     return where;
 }
 
+FolderContents folderContents(const QString &pioneerRoot, const QString &enginePath,
+                              const std::vector<std::string> &titles)
+{
+    FolderContents contents;
+    const auto look = [&](const char *library, const std::string &catalogFile, const std::string &root) {
+        const QString name = QString::fromLatin1(library);
+        std::error_code ec;
+        const bool there = std::filesystem::exists(pathFromUtf8(catalogFile), ec);
+        if (ec) {
+            contents.onStick << name;
+            contents.unreadable << name;
+            return;
+        }
+        if (!there) {
+            return;
+        }
+        contents.onStick << name;
+        const PlaylistPathsRead read = playlistPathsIn(library, root);
+        if (!read.error.empty()) {
+            contents.unreadable << name;
+            return;
+        }
+        std::map<std::string, int> spelled;
+        for (const PlaylistPathsRead::Node &node : read.nodes) {
+            ++spelled[node.path];
+        }
+        // In the library's own order, which puts a parent before its
+        // children; the folder itself first.
+        std::vector<const PlaylistPathsRead::Node *> inside;
+        for (const PlaylistPathsRead::Node &node : read.nodes) {
+            if (node.titles == titles) {
+                inside.insert(inside.begin(), &node);
+            } else if (node.titles.size() > titles.size()
+                       && std::equal(titles.begin(), titles.end(), node.titles.begin())) {
+                inside.push_back(&node);
+            }
+        }
+        if (inside.empty() || inside.front()->titles != titles) {
+            return;
+        }
+        contents.having << name;
+        for (const PlaylistPathsRead::Node *node : inside) {
+            if (spelled[node->path] > 1 && !contents.several.contains(name)) {
+                if (contents.severalPath.empty()) {
+                    contents.severalPath = node->path;
+                }
+                contents.several << name;
+            }
+            auto at = std::find_if(contents.nodes.begin(), contents.nodes.end(),
+                                   [&](const FolderContents::Node &n) { return n.titles == node->titles; });
+            if (at == contents.nodes.end()) {
+                // Under its parent, which every library lists first.
+                contents.nodes.push_back({node->path, node->titles, {}, {}, false});
+                at = contents.nodes.end() - 1;
+            }
+            (node->folder ? at->folderIn : at->playlistIn) << name;
+            if (!node->folder && name == QLatin1String("engine")) {
+                at->engineLeaf = true;
+            }
+        }
+    };
+    const std::string pioneer = pioneerRoot.toStdString();
+    if (!pioneer.empty()) {
+        look("rekordbox", exportPdbOf(pioneer), pioneer);
+        look("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), pioneer);
+    }
+    const std::string engine = enginePath.toStdString();
+    if (!engine.empty()) {
+        look("engine", engineDbOf(engine), engine);
+    }
+    return contents;
+}
+
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath)
 {
@@ -2053,6 +2126,7 @@ namespace
 
 constexpr const char *TreeMoveLabel = "playlist-tree-move";
 constexpr const char *FolderLabel = "folder-create";
+constexpr const char *FolderDeleteLabel = "folder-delete";
 
 // Titles as a person reads them: "Folder/List", "the top level" for none.
 std::string spokenTitles(const std::vector<std::string> &titles)
@@ -2766,6 +2840,193 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     }
     ctx.log().record("folder-create: created \"" + spoken + "\" in " + std::to_string(done) + " libraries");
+    return ChangeOutcome::success();
+}
+
+DeleteFolderChange::DeleteFolderChange(QString pioneerRoot, QString enginePath, std::vector<std::string> titles,
+                                       QStringList libraries)
+    : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_titles(std::move(titles)),
+      m_libraries(std::move(libraries))
+{
+}
+
+QString DeleteFolderChange::idFor(const std::string &path)
+{
+    return QStringLiteral("addcue:delete-folder:") + QString::fromStdString(path);
+}
+
+QStringList DeleteFolderChange::playlistNamesReliedOn() const
+{
+    return {QString::fromStdString(spokenTitles(m_titles))};
+}
+
+QString DeleteFolderChange::id() const
+{
+    return idFor(spokenTitles(m_titles));
+}
+
+QString DeleteFolderChange::owner() const
+{
+    return QStringLiteral("addcue");
+}
+
+QString DeleteFolderChange::description() const
+{
+    return QStringLiteral("Delete the folder \"%1\"").arg(QString::fromStdString(spokenTitles(m_titles)));
+}
+
+QString DeleteFolderChange::subject() const
+{
+    return m_titles.empty() ? QString() : QString::fromStdString(m_titles.back());
+}
+
+QString DeleteFolderChange::playlistEdited() const
+{
+    return QString::fromStdString(spokenTitles(m_titles));
+}
+
+QString DeleteFolderChange::unit() const
+{
+    return QStringLiteral("folders");
+}
+
+QString DeleteFolderChange::verb() const
+{
+    return QStringLiteral("deleted");
+}
+
+QStringList DeleteFolderChange::formatsTouched() const
+{
+    return touched(m_libraries);
+}
+
+std::vector<BackupTarget> DeleteFolderChange::filesToBackup(SaveContext &) const
+{
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderDeleteLabel);
+}
+
+ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
+{
+    if (m_titles.empty()
+        || std::any_of(m_titles.begin(), m_titles.end(), [](const std::string &t) { return t.empty(); })) {
+        return ChangeOutcome::failure(QStringLiteral("A folder was not deleted, nothing was changed: Seabass was not "
+                                                     "told which folder. Choose the folder again, then delete it."));
+    }
+    const std::string pioneer = m_pioneerRoot.toStdString();
+    const std::string spoken = spokenTitles(m_titles);
+    std::vector<std::string> refused;
+    std::vector<std::string> leftAlone;
+    // A rekordbox or OneLibrary tree: the one folder of these titles,
+    // empty. nullopt: not written there (none, or refused).
+    const auto planTree = [&](const std::string &library, const auto &tree) -> std::optional<std::int64_t> {
+        const auto nodes = playlistNodesByTitles(tree, m_titles);
+        if (nodes.empty()) {
+            leftAlone.push_back(library + " has no such folder");
+            return std::nullopt;
+        }
+        if (nodes.size() > 1) {
+            refused.push_back(library + " has " + std::to_string(nodes.size()) + " folders named \"" + spoken
+                              + "\"; rename all but one of them first");
+            return std::nullopt;
+        }
+        if (!nodes.front().isFolder) {
+            refused.push_back(library + "'s \"" + spoken + "\" is a playlist, not a folder; delete it as a playlist");
+            return std::nullopt;
+        }
+        const auto id = nodes.front().id;
+        if (std::any_of(tree.begin(), tree.end(), [&](const auto &n) { return n.parentId == id; })) {
+            refused.push_back(library + "'s \"" + spoken + "\" still holds playlists or folders");
+            return std::nullopt;
+        }
+        return static_cast<std::int64_t>(id);
+    };
+    std::optional<std::int64_t> pdbId;
+    std::optional<std::int64_t> oneLibraryId;
+    std::optional<std::int64_t> engineId;
+    int done = 0;
+    try {
+        if (m_libraries.contains(QStringLiteral("rekordbox"))) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, FolderDeleteLabel);
+            pdbId = planTree("rekordbox", sharedPdbRows(ctx, session).playlistTree());
+        }
+        if (m_libraries.contains(QStringLiteral("onelibrary"))) {
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), FolderDeleteLabel);
+            auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+            oneLibraryId = planTree("OneLibrary", writer.playlistTree());
+            // OneLibrary deletes by path: a title holding a "/" would
+            // spell another node too.
+            if (oneLibraryId && writer.playlistCountAtPath(spoken) != 1) {
+                refused.push_back("OneLibrary has more than one playlist or folder spelled \"" + spoken
+                                  + "\"; rename all but one of them first");
+                oneLibraryId.reset();
+            }
+        }
+        if (m_libraries.contains(QStringLiteral("engine"))) {
+            namespace engine = infrastructure::engine;
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderDeleteLabel);
+            const std::string root = session.writeRoot();
+            const auto ids = engine::enginePlaylistIdsByTitles(root, m_titles);
+            if (ids.empty()) {
+                leftAlone.push_back("Engine DJ has no such folder");
+            } else if (ids.size() > 1) {
+                refused.push_back("Engine DJ has " + std::to_string(ids.size()) + " rows named \"" + spoken
+                                  + "\"; rename all but one of them first");
+            } else if (!engine::enginePlaylistPathsBelowId(root, ids.front()).empty()) {
+                refused.push_back("Engine DJ's \"" + spoken + "\" still holds playlists");
+            } else {
+                // Tracks listed in the row itself go out of it with the
+                // row; the tracks stay on the stick.
+                engineId = ids.front();
+            }
+        }
+        if (!refused.empty()) {
+            std::string joined;
+            for (const auto &why : refused) {
+                ctx.log().record("folder-delete: \"" + spoken + "\" not deleted anywhere: " + why);
+                joined += (joined.empty() ? "" : "; ") + why;
+            }
+            return ChangeOutcome::failure(
+                QStringLiteral("The folder \"%1\" is not deleted, nothing of it was changed: %2. Keep the folder (its "
+                               "menu, Keep this folder), save, then delete it again.")
+                    .arg(QString::fromStdString(spoken), QString::fromStdString(joined)));
+        }
+        if (pdbId) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, FolderDeleteLabel);
+            infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
+            if (rows.deletePlaylist(static_cast<uint32_t>(*pdbId)) == 0) {
+                throw std::runtime_error("rekordbox did not delete the folder \"" + spoken + "\"");
+            }
+            rows.endEdit();
+            session.noteItemApplied();
+            ++done;
+        }
+        if (oneLibraryId) {
+            if (sharedOneLibraryWriter(ctx, pioneer).deletePlaylist(spoken) == 0) {
+                throw std::runtime_error("OneLibrary did not delete the folder \"" + spoken + "\"");
+            }
+            ++done;
+        }
+        if (engineId) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderDeleteLabel);
+            if (infrastructure::engine::deleteEnginePlaylistById(session.writeRoot(), *engineId) <= 0) {
+                throw std::runtime_error("Engine DJ did not delete the folder \"" + spoken + "\"");
+            }
+            session.noteItemApplied();
+            ++done;
+        }
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
+    for (const auto &why : leftAlone) {
+        ctx.log().record("folder-delete: \"" + spoken + "\" not deleted there: " + why);
+    }
+    if (done == 0) {
+        ctx.log().record("folder-delete: \"" + spoken + "\" is in no library, skipped");
+        return ChangeOutcome::skip();
+    }
+    ctx.log().record("folder-delete: deleted \"" + spoken + "\" from " + std::to_string(done) + " libraries");
     return ChangeOutcome::success();
 }
 

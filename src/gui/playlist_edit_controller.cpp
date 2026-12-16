@@ -239,6 +239,10 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                     changeId.startsWith(deletePrefix)) {
                     moveMade(changeId.mid(deletePrefix.size()), QString());
                 }
+                if (const QString folderDeletePrefix = DeleteFolderChange::idFor(std::string());
+                    changeId.startsWith(folderDeletePrefix)) {
+                    moveMade(changeId.mid(folderDeletePrefix.size()), QString());
+                }
                 if (m_staged.erase(changeId) > 0) {
                     if (const QString folderPrefix = CreateFolderChange::idFor(std::string());
                         changeId.startsWith(folderPrefix)) {
@@ -324,6 +328,7 @@ bool PlaylistEditController::attachSession(const QString &rekordboxPath, const Q
                     m_trackDeletes.clear();
                     m_madeWhereMissing.clear();
                     m_requests.clear();
+                    m_folderDeletes.clear();
                     ++m_pendingRevision;
                     emit pendingChanged();
                 }
@@ -346,7 +351,8 @@ namespace
 {
 bool isTreeEditId(const QString &id)
 {
-    return id.startsWith(MovePlaylistChange::idFor({})) || id.startsWith(CreateFolderChange::idFor(std::string()));
+    return id.startsWith(MovePlaylistChange::idFor({})) || id.startsWith(CreateFolderChange::idFor(std::string()))
+           || id.startsWith(DeleteFolderChange::idFor(std::string()));
 }
 
 // `inner` is `outer` or lies inside it, by titles.
@@ -374,6 +380,12 @@ QString PlaylistEditController::treeNameConflict(const QStringList &names) const
     // the session saves every page's edits in one Save.
     if (!m_session) {
         return {};
+    }
+    for (const QString &name : names) {
+        if (const QString refusal = folderDeleteRefusal({name}, QStringLiteral("An edit of \"%1\"").arg(name));
+            !refusal.isEmpty()) {
+            return refusal;
+        }
     }
     for (const auto &change : m_session->pendingChanges()) {
         if (!change->reshapesPlaylistTree()) {
@@ -466,6 +478,10 @@ bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QS
         reliedOn << targetPrefix + beforeSibling;
     }
     const QString what = QStringLiteral("Moving \"%1\"").arg(playlistTitles.back());
+    if (const QString refusal = folderDeleteRefusal(reliedOn, what); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     if (const QString refusal = treeEditReliesOnRemoved(reliedOn, what); !refusal.isEmpty()) {
         setErrorMessage(refusal);
         return false;
@@ -488,6 +504,10 @@ bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QS
                    return;
                }
                // Asked again: another page may have staged since.
+               if (const QString refusal = folderDeleteRefusal(reliedOn, what); !refusal.isEmpty()) {
+                   setErrorMessage(refusal);
+                   return;
+               }
                if (const QString refusal = treeEditReliesOnRemoved(reliedOn, what); !refusal.isEmpty()) {
                    setErrorMessage(refusal);
                    return;
@@ -622,6 +642,10 @@ bool PlaylistEditController::createFolder(const QString &rekordboxPath, const QS
                     .arg(folder);
             }
         }
+        if (const QString refusal = folderDeleteRefusal(reliedOn, QStringLiteral("A new folder \"%1\"").arg(folder));
+            !refusal.isEmpty()) {
+            return refusal;
+        }
         return treeEditReliesOnRemoved(reliedOn, QStringLiteral("A new folder \"%1\"").arg(folder));
     };
     if (const QString refusal = taken(); !refusal.isEmpty()) {
@@ -722,6 +746,349 @@ QVariantList PlaylistEditController::stagedTreeEdits() const
         }
     }
     return edits;
+}
+
+PlaylistEditController::FolderPlan PlaylistEditController::planFolder(const QString &path,
+                                                                     const PlaylistWhereabouts &where) const
+{
+    FolderPlan plan;
+    const FolderContents *c = where.folder.get();
+    if (!c || c->having.isEmpty()) {
+        plan.refusal = treeEditWaiting()
+                           ? QStringLiteral("No library on the stick has a folder \"%1\" yet. Save the folder edits "
+                                            "waiting first, then delete it.")
+                                 .arg(path)
+                           : QStringLiteral("No library on the stick has a folder \"%1\".").arg(path);
+        return plan;
+    }
+    if (!c->several.isEmpty()) {
+        plan.refusal = ambiguous(QString::fromStdString(c->severalPath), c->several);
+        return plan;
+    }
+    const QString engine = QStringLiteral("engine");
+    for (const FolderContents::Node &node : c->nodes) {
+        QStringList folderOther;
+        QStringList playlistOther;
+        for (const QString &l : node.folderIn) {
+            if (l != engine) {
+                folderOther << l;
+            }
+        }
+        for (const QString &l : node.playlistIn) {
+            if (l != engine) {
+                playlistOther << l;
+            }
+        }
+        const QString spoken = QString::fromStdString(node.path);
+        bool folder = false;
+        bool mixed = false;
+        if (!folderOther.isEmpty()) {
+            folder = true;
+            mixed = !playlistOther.isEmpty();
+        } else if (!playlistOther.isEmpty()) {
+            mixed = node.folderIn.contains(engine);
+        } else {
+            // Engine alone: a row holding others is a folder; an empty one
+            // is what the person made it as, a playlist otherwise.
+            folder = node.folderIn.contains(engine) || madeAs(spoken, true);
+        }
+        if (mixed) {
+            plan.refusal = QStringLiteral("\"%1\" is a folder in one library and a playlist in another, so Seabass "
+                                          "cannot tell what deleting it would take. Delete or move it on its own "
+                                          "first, then delete the folder.")
+                               .arg(spoken);
+            return plan;
+        }
+        FolderStep step{node.titles, node.path, node.folderIn + node.playlistIn};
+        (folder ? plan.folders : plan.playlists).push_back(std::move(step));
+    }
+    if (plan.folders.empty() || plan.folders.front().path != path.toStdString()) {
+        plan.refusal = QStringLiteral("\"%1\" is a playlist, not a folder. Delete it with the playlist's menu.").arg(path);
+        return plan;
+    }
+    // The deepest first: each is empty when its turn comes.
+    std::stable_sort(plan.folders.begin(), plan.folders.end(),
+                     [](const FolderStep &a, const FolderStep &b) { return a.titles.size() > b.titles.size(); });
+    return plan;
+}
+
+QString PlaylistEditController::folderDeleteBlocked(const QString &path) const
+{
+    if (m_staged.count(DeleteFolderChange::idFor(path.toStdString())) > 0) {
+        return QStringLiteral("The folder \"%1\" already waits to be deleted.").arg(path);
+    }
+    const QString inside = QStringLiteral("The folder \"%1\" has edits waiting to be saved inside it. Save or discard "
+                                          "them first, then delete it.")
+                               .arg(path);
+    if (!editsAddressing(path).empty()) {
+        return inside;
+    }
+    for (const Rename &r : m_renames) {
+        if (m_staged.count(r.id) > 0 && (within(r.from, path) || within(r.to, path))) {
+            return inside;
+        }
+    }
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            const QString edited = change->playlistEdited();
+            if (!edited.isEmpty() && within(edited, path)) {
+                return inside;
+            }
+            const QStringList removed = change->playlistNamesRemoved();
+            if (std::any_of(removed.begin(), removed.end(),
+                            [&](const QString &n) { return !n.isEmpty() && within(n, path); })) {
+                return inside;
+            }
+            if (change->reshapesPlaylistTree()) {
+                const QStringList relied = change->playlistNamesReliedOn();
+                if (std::any_of(relied.begin(), relied.end(),
+                                [&](const QString &n) { return !n.isEmpty() && within(n, path); })) {
+                    return inside;
+                }
+            }
+        }
+        for (const QString &id : m_session->pendingIds()) {
+            for (const QString &prefix : {CreatePlaylistChange::idFor(std::string()),
+                                          CreatePlaylistChange::importIdFor(std::string())}) {
+                if (id.startsWith(prefix) && within(id.mid(prefix.size()), path)) {
+                    return inside;
+                }
+            }
+        }
+    }
+    if (const QString refusal = folderDeleteRefusal({path}, QStringLiteral("Deleting the folder \"%1\"").arg(path));
+        !refusal.isEmpty()) {
+        return refusal;
+    }
+    if (const QString conflict = treeNameConflict(namesOf(path)); !conflict.isEmpty()) {
+        return conflict;
+    }
+    return treeEditReliesOnRemoved({path}, QStringLiteral("Deleting the folder \"%1\"").arg(path));
+}
+
+QString PlaylistEditController::folderDeleteRefusal(const QStringList &names, const QString &what) const
+{
+    // A folder staged for deletion, by any page, takes everything in it:
+    // nothing may be moved, made, renamed or deleted in it meanwhile, or
+    // the folder would not be empty when its turn comes.
+    if (!m_session) {
+        return {};
+    }
+    const QString prefix = DeleteFolderChange::idFor(std::string());
+    for (const QString &id : m_session->pendingIds()) {
+        if (!id.startsWith(prefix)) {
+            continue;
+        }
+        const QString folder = id.mid(prefix.size());
+        for (const QString &name : names) {
+            if (!name.isEmpty() && within(name, folder)) {
+                return QStringLiteral("%1 cannot be staged now: the folder \"%2\" waits to be deleted. Keep the folder "
+                                      "first (its menu, Keep this folder), then try again.")
+                    .arg(what, folder);
+            }
+        }
+    }
+    return {};
+}
+
+bool PlaylistEditController::planFolderDelete(const QString &rekordboxPath, const QString &enginePath,
+                                              const QStringList &titles)
+{
+    setErrorMessage({});
+    std::vector<std::string> folder;
+    for (const QString &t : titles) {
+        folder.push_back(t.toStdString());
+    }
+    if (folder.empty() || std::any_of(folder.begin(), folder.end(), [](const auto &t) { return t.empty(); })) {
+        setErrorMessage(QStringLiteral("Seabass was not told which folder to delete. Choose the folder again, then "
+                                       "delete it."));
+        return false;
+    }
+    if (!attachSession(rekordboxPath, enginePath)) {
+        return false;
+    }
+    const QString path = titles.join(QLatin1Char('/'));
+    if (const QString refusal = folderDeleteBlocked(path); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
+    lookUpFolder(rekordboxPath, enginePath, folder, [=, this](const PlaylistWhereabouts &where) {
+        const FolderPlan plan = planFolder(path, where);
+        if (!plan.refusal.isEmpty()) {
+            setErrorMessage(plan.refusal);
+            return;
+        }
+        emit folderDeletePlanned({{QStringLiteral("path"), path},
+                                  {QStringLiteral("name"), titles.back()},
+                                  {QStringLiteral("titles"), titles},
+                                  {QStringLiteral("playlists"), static_cast<int>(plan.playlists.size())},
+                                  {QStringLiteral("subfolders"), static_cast<int>(plan.folders.size()) - 1}});
+    });
+    return true;
+}
+
+bool PlaylistEditController::deleteFolder(const QString &rekordboxPath, const QString &enginePath,
+                                          const QStringList &titles, int expectedPlaylists)
+{
+    setErrorMessage({});
+    std::vector<std::string> folder;
+    for (const QString &t : titles) {
+        folder.push_back(t.toStdString());
+    }
+    if (folder.empty() || std::any_of(folder.begin(), folder.end(), [](const auto &t) { return t.empty(); })) {
+        setErrorMessage(QStringLiteral("Seabass was not told which folder to delete. Choose the folder again, then "
+                                       "delete it."));
+        return false;
+    }
+    if (!attachSession(rekordboxPath, enginePath)) {
+        return false;
+    }
+    const QString path = titles.join(QLatin1Char('/'));
+    if (const QString refusal = folderDeleteBlocked(path); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
+    lookUpFolder(rekordboxPath, enginePath, folder, [=, this](const PlaylistWhereabouts &where) {
+        // Asked again: another page may have staged since.
+        if (const QString refusal = folderDeleteBlocked(path); !refusal.isEmpty()) {
+            setErrorMessage(refusal);
+            return;
+        }
+        const FolderPlan plan = planFolder(path, where);
+        if (!plan.refusal.isEmpty()) {
+            setErrorMessage(plan.refusal);
+            return;
+        }
+        if (expectedPlaylists >= 0 && static_cast<int>(plan.playlists.size()) > expectedPlaylists) {
+            setErrorMessage(QStringLiteral("The folder \"%1\" holds more playlists now than when you chose to delete "
+                                           "it (%2, not %3). Nothing is staged. Choose Delete folder again to see "
+                                           "what it holds.")
+                                .arg(path)
+                                .arg(plan.playlists.size())
+                                .arg(expectedPlaylists));
+            return;
+        }
+        // All of it or nothing: one refused by the session takes back the
+        // ones staged before it.
+        std::vector<QString> ids;
+        const auto rollBack = [&]() {
+            for (const QString &id : ids) {
+                m_session->unstage(id);
+            }
+        };
+        for (const FolderStep &step : plan.playlists) {
+            if (!m_session->stage(
+                    std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, step.path, step.libraries))) {
+                rollBack();
+                return;  // the session reported why
+            }
+            ids.push_back(DeletePlaylistChange::idFor(step.path));
+        }
+        for (const FolderStep &step : plan.folders) {
+            if (!m_session->stage(
+                    std::make_unique<DeleteFolderChange>(rekordboxPath, enginePath, step.titles, step.libraries))) {
+                rollBack();
+                return;
+            }
+            ids.push_back(DeleteFolderChange::idFor(step.path));
+        }
+        m_staged.insert(ids.begin(), ids.end());
+        m_folderDeletes[path] = ids;
+        // Kept over a crash as the one call that staged it all: made
+        // again, it reads the folder as it is then.
+        record(DeleteFolderChange::idFor(path.toStdString()),
+               {QStringLiteral("delete-folder"), titles.join(PlaylistFileSeparator), QString(), QString(),
+                static_cast<int>(plan.playlists.size())});
+        ++m_pendingRevision;
+        emit pendingChanged();
+    });
+    return true;
+}
+
+void PlaylistEditController::keepFolder(const QString &path)
+{
+    std::vector<QString> groups;
+    for (const auto &[folder, ids] : m_folderDeletes) {
+        if (!path.isEmpty() && (within(path, folder) || within(folder, path))) {
+            groups.push_back(folder);
+        }
+    }
+    for (const QString &folder : groups) {
+        const auto it = m_folderDeletes.find(folder);
+        if (it == m_folderDeletes.end()) {
+            continue;
+        }
+        const std::vector<QString> ids = it->second;
+        m_folderDeletes.erase(it);
+        // The folders first, so no moment leaves a folder staged with
+        // its playlists kept.
+        for (auto id = ids.rbegin(); id != ids.rend(); ++id) {
+            unstage(*id);
+        }
+    }
+}
+
+bool PlaylistEditController::isFolderDeleteStaged(const QString &path) const
+{
+    if (path.isEmpty()) {
+        return false;
+    }
+    const QString prefix = DeleteFolderChange::idFor(std::string());
+    return std::any_of(m_staged.begin(), m_staged.end(), [&](const QString &id) {
+        return id.startsWith(prefix) && within(path, id.mid(prefix.size()));
+    });
+}
+
+bool PlaylistEditController::dropNewFolder(const QString &path)
+{
+    setErrorMessage({});
+    const QString createId = CreateFolderChange::idFor(path.toStdString());
+    if (path.isEmpty() || m_staged.count(createId) == 0) {
+        return false;
+    }
+    // What relies on it, of this page: taken back with it. Of another
+    // page: that page's to take back, so this one refuses.
+    std::vector<QString> mine;
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            const QString id = change->id();
+            if (id == createId) {
+                continue;
+            }
+            QStringList names = change->playlistNamesReliedOn();
+            if (const QString edited = change->playlistEdited(); !edited.isEmpty()) {
+                names << edited;
+            }
+            const bool relies = std::any_of(names.begin(), names.end(),
+                                            [&](const QString &n) { return !n.isEmpty() && within(n, path); });
+            if (!relies) {
+                continue;
+            }
+            if (m_staged.count(id) == 0) {
+                setErrorMessage(QStringLiteral("The new folder \"%1\" is not taken back: another page has edits "
+                                               "waiting that rely on it (%2). Save or discard those first, then try "
+                                               "again.")
+                                    .arg(path, change->description()));
+                return false;
+            }
+            mine.push_back(id);
+        }
+    }
+    for (const QString &id : editsAddressing(path)) {
+        mine.push_back(id);
+    }
+    const QStringList newPlaylists = m_newPlaylists;
+    for (const QString &name : newPlaylists) {
+        if (within(name, path)) {
+            dropNewPlaylist(name);
+        }
+    }
+    // The latest first: a later edit relies on the earlier ones.
+    for (auto id = mine.rbegin(); id != mine.rend(); ++id) {
+        unstage(*id);
+    }
+    unstage(createId);
+    return true;
 }
 
 bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &name)
@@ -1419,6 +1786,10 @@ void PlaylistEditController::forgetUnstagedNewPlaylists()
     std::erase_if(m_moves, [this](const Edit &m) { return m_staged.count(m.id) == 0; });
     std::erase_if(m_renames, [this](const Rename &r) { return m_staged.count(r.id) == 0; });
     std::erase_if(m_trackDeletes, [this](const auto &d) { return m_staged.count(d.first) == 0; });
+    for (auto &[folder, ids] : m_folderDeletes) {
+        std::erase_if(ids, [this](const QString &id) { return m_staged.count(id) == 0; });
+    }
+    std::erase_if(m_folderDeletes, [](const auto &group) { return group.second.empty(); });
 }
 
 bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist)
@@ -2146,6 +2517,19 @@ void PlaylistEditController::lookUpWithTracks(const QString &rekordboxPath, cons
     runNextLookup();
 }
 
+void PlaylistEditController::lookUpFolder(const QString &rekordboxPath, const QString &enginePath,
+                                          const std::vector<std::string> &titles,
+                                          std::function<void(const PlaylistWhereabouts &)> then)
+{
+    Lookup lookup{rekordboxPath, enginePath, std::string(), std::string(), std::string(),
+                  [then = std::move(then)](const PlaylistWhereabouts &where, const PlaylistWhereabouts &) {
+                      then(where);
+                  }};
+    lookup.folderTitles = titles;
+    m_lookups.push_back(std::move(lookup));
+    runNextLookup();
+}
+
 void PlaylistEditController::runNextLookup()
 {
     if (m_lookupWatcher.isRunning()) {
@@ -2159,7 +2543,15 @@ void PlaylistEditController::runNextLookup()
     const Lookup &next = m_lookups.front();
     m_lookupWatcher.setFuture(QtConcurrent::run(
         [rekordboxPath = next.rekordboxPath, enginePath = next.enginePath, playlist = next.playlist, also = next.also,
-         file = next.file, withTracks = next.withTracks]() {
+         file = next.file, withTracks = next.withTracks, folderTitles = next.folderTitles]() {
+            if (!folderTitles.empty()) {
+                auto contents = std::make_shared<FolderContents>(folderContents(rekordboxPath, enginePath, folderTitles));
+                PlaylistWhereabouts where;
+                where.onStick = contents->onStick;
+                where.unreadable = contents->unreadable;
+                where.folder = std::move(contents);
+                return std::make_pair(std::move(where), PlaylistWhereabouts{});
+            }
             PlaylistWhereabouts where = playlistWhereabouts(rekordboxPath, enginePath, playlist, file);
             if (withTracks) {
                 // A delete leaves these libraries alone (deleteReach): what
@@ -2231,6 +2623,20 @@ void PlaylistEditController::noteApplied(const QString &changeId)
         return;
     }
     QString playlist = rest.section(PlaylistFileSeparator, 0, 0);
+    // A folder's delete is said as one: its playlists and subfolders are
+    // counted with it, under the folder's name.
+    for (const auto &[folder, ids] : m_folderDeletes) {
+        if (std::find(ids.begin(), ids.end(), changeId) == ids.end()) {
+            continue;
+        }
+        if (kind == QLatin1String("delete-playlist")) {
+            ++m_appliedKinds[QStringLiteral("delete-playlist-in-folder")];
+        } else if (changeId == DeleteFolderChange::idFor(folder.toStdString())) {
+            ++m_appliedKinds[kind];
+        }
+        m_appliedPlaylists.insert(folder);
+        return;
+    }
     if (kind == QLatin1String("move-playlist-node")) {
         // Moves stack: a later one names the node where an earlier one put
         // it. Followed back to the path it had before this save, it is
@@ -2296,6 +2702,16 @@ QString PlaylistEditController::describeApplied() const
     if (const int n = count("move-playlist-node")) {
         parts << (one ? QStringLiteral("moved") : QStringLiteral("%1 moved").arg(n));
     }
+    if (const int n = count("delete-folder")) {
+        const int inside = count("delete-playlist-in-folder");
+        const QString with = inside == 0   ? QString()
+                             : inside == 1 ? QStringLiteral(" with 1 playlist")
+                                           : QStringLiteral(" with %1 playlists").arg(inside);
+        parts << (one      ? QStringLiteral("folder deleted")
+                  : n == 1 ? QStringLiteral("1 folder deleted")
+                           : QStringLiteral("%1 folders deleted").arg(n))
+                     + with;
+    }
     if (const int n = count("add-to-playlist")) {
         parts << tracks(n, "added");
     }
@@ -2324,7 +2740,8 @@ QString PlaylistEditController::describeApplied() const
                                        QStringLiteral("add-to-playlist"),
                                        QStringLiteral("move-in-playlist"), QStringLiteral("remove-from-playlist"),
                                        QStringLiteral("delete-playlist"), QStringLiteral("delete-playlist-tracks"),
-                                       QStringLiteral("create-folder"), QStringLiteral("move-playlist-node")};
+                                       QStringLiteral("create-folder"), QStringLiteral("move-playlist-node"),
+                                       QStringLiteral("delete-folder"), QStringLiteral("delete-playlist-in-folder")};
         other += known.contains(kind) ? 0 : n;
     }
     if (other > 0) {
@@ -2364,6 +2781,17 @@ void PlaylistEditController::unstage(const QString &changeId)
 
 void PlaylistEditController::keepPlaylist(const QString &playlist)
 {
+    // A playlist deleted with its folder is kept with the folder: the
+    // folder's delete would find it still there.
+    for (const QString &name : namesOf(playlist)) {
+        for (const auto &[folder, ids] : m_folderDeletes) {
+            if (within(name, folder)) {
+                const QString group = folder;  // keepFolder drops the entry
+                keepFolder(group);
+                return;
+            }
+        }
+    }
     for (const QString &name : namesOf(playlist)) {
         // Its tracks too, when it was to take them along.
         unstage(DeleteTracksChange::idForPlaylist(name.toStdString()));
@@ -2557,6 +2985,9 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
     }
     if (r.kind == QLatin1String("create-folder")) {
         return createFolder(rb, en, r.playlist, r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
+    }
+    if (r.kind == QLatin1String("delete-folder")) {
+        return deleteFolder(rb, en, r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts), r.toIndex);
     }
     m_replayError = QStringLiteral("Seabass does not know the edit \"%1\".").arg(r.kind);
     return false;

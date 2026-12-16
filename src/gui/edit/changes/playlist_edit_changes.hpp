@@ -50,6 +50,7 @@ struct PlaylistTracksRead
 // stick, read now, each library opened once: libraries are "rekordbox",
 // "onelibrary", "engine". Slow on a stick (each catalog is read whole), so
 // Browse asks it off the GUI thread.
+struct FolderContents;
 struct PlaylistWhereabouts
 {
     // The libraries the stick has at all: where a new playlist goes.
@@ -94,6 +95,10 @@ struct PlaylistWhereabouts
     // the edit while any is here, saying so, rather than leave such a
     // library out or make the playlist there a second time.
     QStringList unreadable;
+    // Set by the asker that read them (a folder's delete): what the
+    // folder holds (folderContents), `onStick` and `unreadable` copied
+    // from it; null from playlistWhereabouts() itself.
+    std::shared_ptr<const FolderContents> folder;
 };
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath = {});
@@ -169,6 +174,43 @@ struct PlaylistPathsRead
     std::string error;
 };
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);
+
+// What a folder these titles name holds, in every library on the stick,
+// read now: what a delete of it would take along. Slow on a stick (each
+// catalog is read whole), so Browse asks it off the GUI thread.
+struct FolderContents
+{
+    // The libraries the stick has at all, and those whose file is there
+    // but could not be read (counted in `onStick` too), as in
+    // PlaylistWhereabouts.
+    QStringList onStick;
+    QStringList unreadable;
+    // The libraries holding a node of these titles.
+    QStringList having;
+    // A node at or below the folder that another node of that library
+    // spells the same (two of one name in one folder, or a title holding
+    // a "/"): its spelled path and the libraries. Edits that name a
+    // playlist by its path would have to guess there.
+    std::string severalPath;
+    QStringList several;
+    // A node at or below the folder, the folder itself first, then every
+    // node inside it, a parent before its children.
+    struct Node
+    {
+        std::string path;
+        std::vector<std::string> titles;
+        // The libraries where it is a folder (rekordbox, OneLibrary: a
+        // folder node; Engine: a row holding others) and those where it
+        // is a playlist (Engine: a row holding none, which may be an
+        // empty folder made by Seabass; `engineLeaf` says so).
+        QStringList folderIn;
+        QStringList playlistIn;
+        bool engineLeaf = false;
+    };
+    std::vector<Node> nodes;
+};
+FolderContents folderContents(const QString &pioneerRoot, const QString &enginePath,
+                              const std::vector<std::string> &titles);
 
 class SaveContext;
 
@@ -735,6 +777,47 @@ private:
     std::string m_name;
     QStringList m_libraries;
     std::vector<std::string> m_parent;
+};
+
+// Deletes an empty folder, found by its titles from the top level, in
+// every library that has it. A tree change, after the save's other
+// changes: the folder's playlists are deleted by DeletePlaylistChange in
+// the save's first half, its subfolders by DeleteFolderChange staged
+// deepest first, so it is empty when its turn comes. Still holding a
+// playlist or folder then, it is refused in every library before any is
+// written, and nothing of this change is written. An Engine row holding
+// tracks is still the folder: those tracks' membership goes with the
+// row, the tracks stay. A library without the folder is left alone.
+class DeleteFolderChange : public PendingChange
+{
+public:
+    DeleteFolderChange(QString pioneerRoot, QString enginePath, std::vector<std::string> titles, QStringList libraries);
+
+    // `path`: the folder's titles joined by "/", parent first.
+    static QString idFor(const std::string &path);
+
+    QString id() const override;
+    QString owner() const override;
+    QString description() const override;
+    QString subject() const override;
+    QString unit() const override;
+    QString verb() const override;
+    QString playlistEdited() const override;
+    bool writesRows() const override { return false; }
+    QStringList formatsTouched() const override;
+    QStringList targetPaths() const override { return {m_pioneerRoot, m_enginePath}; }
+    std::vector<BackupTarget> filesToBackup(SaveContext &ctx) const override;
+    ChangeOutcome apply(SaveContext &ctx) override;
+    bool sharesHeldWrites() const override { return true; }
+    bool reshapesPlaylistTree() const override { return true; }
+    // The folder's path.
+    QStringList playlistNamesReliedOn() const override;
+
+private:
+    QString m_pioneerRoot;
+    QString m_enginePath;
+    std::vector<std::string> m_titles;
+    QStringList m_libraries;
 };
 
 }  // namespace seabass::gui

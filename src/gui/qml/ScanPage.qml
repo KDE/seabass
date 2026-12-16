@@ -1482,11 +1482,77 @@ Page {
         property string path: ""
         property string folderName: ""
         property var playlists: []
+        // The folder's titles from the top level, as the controller takes
+        // a folder; set as the menu opens.
+        property var titles: []
+        // Staged to be created (not on the stick yet): the menu takes the
+        // create back.
+        property bool isNew: false
+        // Holds playlists or folders: deleting it asks first.
+        property bool hasContent: false
+        readonly property string titlesPath: titles.join("/")
+        readonly property bool staged: !isNew && titles.length > 0
+            && root.playlistEditController.pendingRevision >= 0
+            && ("isFolderDeleteStaged" in root.playlistEditController)
+            && root.playlistEditController.isFolderDeleteStaged(titlesPath)
         MenuItem {
             objectName: "openFolderPopupItem"
             text: qsTr("Open playlist as popup")
             onTriggered: root.openFolderPopup(folderMenu.path, folderMenu.folderName, folderMenu.playlists)
         }
+        // An empty folder goes without a question, one holding playlists
+        // or folders asks first (deleteFolderDialog); nothing is written
+        // before Save, and this same item then takes it back.
+        MenuItem {
+            objectName: "deleteFolderItem"
+            enabled: !root.copyingToStick && folderMenu.titles.length > 0
+            visible: "deleteFolder" in root.playlistEditController
+            height: visible ? implicitHeight : 0
+            text: folderMenu.isNew ? qsTr("Don't create this folder")
+                : folderMenu.staged ? qsTr("Keep this folder")
+                : folderMenu.hasContent ? qsTr("Delete folder...")
+                : qsTr("Delete folder")
+            onTriggered: {
+                const controller = root.playlistEditController;
+                if (folderMenu.isNew) {
+                    controller.dropNewFolder(folderMenu.titlesPath);
+                } else if (folderMenu.staged) {
+                    controller.keepFolder(folderMenu.titlesPath);
+                } else {
+                    controller.planFolderDelete(root.rekordboxPath, root.enginePath, folderMenu.titles);
+                }
+            }
+        }
+    }
+
+    // What deleting a folder comes to, as the controller read it from
+    // every library on the stick (folderDeletePlanned): the playlists and
+    // folders that go with it. Tracks stay. OK stages it; nothing is
+    // written before Save.
+    SeabassDialog {
+        id: deleteFolderDialog
+        objectName: "deleteFolderDialog"
+        property var titles: []
+        property string folderName: ""
+        property int playlists: 0
+        property int subfolders: 0
+        severity: SeabassDialog.Warning
+        title: qsTr("Delete folder")
+        messageObjectName: "deleteFolderHeadline"
+        detailObjectName: "deleteFolderDetail"
+        headline: {
+            const what = playlists === 0 ? ""
+                : playlists === 1 ? qsTr("its playlist") : qsTr("its %1 playlists").arg(playlists);
+            const folders = subfolders === 0 ? ""
+                : subfolders === 1 ? qsTr("1 folder") : qsTr("%1 folders").arg(subfolders);
+            const list = what.length > 0 && folders.length > 0 ? qsTr("%1 and %2").arg(what).arg(folders)
+                : what.length > 0 ? what : qsTr("its %1").arg(folders);
+            return qsTr("Delete the folder \"%1\" and %2?").arg(folderName).arg(list);
+        }
+        detailText: qsTr("The tracks stay on the stick and are still listed under All tracks. Nothing changes until you Save.")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: root.playlistEditController.deleteFolder(root.rekordboxPath, root.enginePath,
+                                                             deleteFolderDialog.titles, deleteFolderDialog.playlists)
     }
 
     Menu {
@@ -1968,6 +2034,20 @@ Page {
             deleteWithTracksDialog.megabytes = plan.megabytes ?? 0;
             deleteWithTracksDialog.leftAlone = plan.leftAlone ?? "";
             deleteWithTracksDialog.open();
+        }
+        function onFolderDeletePlanned(plan) {
+            const playlists = plan.playlists ?? 0;
+            const subfolders = plan.subfolders ?? 0;
+            // Empty: nothing to ask, it only marks the folder.
+            if (playlists === 0 && subfolders === 0) {
+                root.playlistEditController.deleteFolder(root.rekordboxPath, root.enginePath, plan.titles, 0);
+                return;
+            }
+            deleteFolderDialog.titles = plan.titles;
+            deleteFolderDialog.folderName = plan.name;
+            deleteFolderDialog.playlists = playlists;
+            deleteFolderDialog.subfolders = subfolders;
+            deleteFolderDialog.open();
         }
         function onWaitingAdditionsDropped() {
             missingLibrariesDialog.forgetAsks();
@@ -2576,9 +2656,14 @@ Page {
 
     // A folder's menu: only the pop-up, with all the tracks under it.
     function openFolderMenu(path, name, playlists, row) {
+        const rows = playlistSidebarList.treeRows;
+        const at = rows.findIndex(r => r.path === path);
         folderMenu.path = path;
         folderMenu.folderName = name;
         folderMenu.playlists = playlists;
+        folderMenu.titles = root.folderTitles(path);
+        folderMenu.isNew = at >= 0 && rows[at].staged === true;
+        folderMenu.hasContent = at >= 0 && at + 1 < rows.length && rows[at + 1].depth > rows[at].depth;
         folderMenu.popup(row);
     }
 
@@ -4535,6 +4620,8 @@ Page {
                         }
                     }
                     isPendingDelete: name => root.playlistEditController.isPlaylistStaged(name)
+                    isFolderPendingDelete: path => ("isFolderDeleteStaged" in root.playlistEditController)
+                        && root.playlistEditController.isFolderDeleteStaged(root.folderTitles(path).join("/"))
                     isMadeWhereMissing: name => ("isMadeWhereMissing" in root.playlistEditController)
                         && root.playlistEditController.isMadeWhereMissing(name) === true
                     isRenamed: name => ("isRenameStaged" in root.playlistEditController)

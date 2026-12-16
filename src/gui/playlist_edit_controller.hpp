@@ -293,6 +293,35 @@ public:
     // moves.
     Q_INVOKABLE QVariantList stagedTreeEdits() const;
 
+    // Deleting a folder: the folder `titles` names (from the top level
+    // down, as the list shows it) and everything in it go, the playlists
+    // inside as Browse's delete takes a playlist (DeletePlaylistChange,
+    // written with the other playlist edits), then every folder from the
+    // deepest up (DeleteFolderChange, written with the moves and new
+    // folders). Tracks stay on the stick, listed under All tracks.
+    // Nothing is written before Save. planFolderDelete reads what the
+    // folder holds now and says it (folderDeletePlanned: path, name,
+    // titles, playlists, subfolders), for the page to ask; deleteFolder
+    // stages it, refused when it holds more playlists than
+    // `expectedPlaylists` by then (-1: not asked). Refused while an edit
+    // waits inside the folder, or a move or new folder relies on it.
+    Q_INVOKABLE bool planFolderDelete(const QString &rekordboxPath, const QString &enginePath,
+                                      const QStringList &titles);
+    Q_INVOKABLE bool deleteFolder(const QString &rekordboxPath, const QString &enginePath, const QStringList &titles,
+                                  int expectedPlaylists = -1);
+    // Takes a folder's delete back, everything staged with it; `path` the
+    // folder's titles joined by "/", or anything inside it.
+    Q_INVOKABLE void keepFolder(const QString &path);
+    // The folder at `path` (titles joined by "/") waits to be deleted, on
+    // its own or with a folder holding it.
+    Q_INVOKABLE bool isFolderDeleteStaged(const QString &path) const;
+    // Takes back a new folder staged by this page (path: its titles
+    // joined by "/"), and with it this page's edits that rely on it: the
+    // moves into, out of or beside it, the folders and playlists made in
+    // it, and the tracks staged into those. Refused while another page's
+    // edit relies on it.
+    Q_INVOKABLE bool dropNewFolder(const QString &path);
+
     // What is staged outlives a crash. Every time it changes, the whole
     // batch is written to this machine (StagedEditsStore) as the calls
     // above that staged it, in their order; when nothing is staged the
@@ -345,6 +374,9 @@ signals:
     // (streaming rows: nothing to delete), megabytes (the files going,
     // rounded up; 0 when no size is known).
     void deleteWithTracksPlanned(const QVariantMap &plan);
+    // What planFolderDelete found: path (titles joined by "/"), name,
+    // titles, playlists (how many go with it) and subfolders.
+    void folderDeletePlanned(const QVariantMap &plan);
     // An edit asked for is staged, and leaves some library alone that the
     // person may have expected it to reach (a folder of the playlist's
     // name): `message` says which, and why, for the page to show.
@@ -373,6 +405,33 @@ private:
     // The same for two paths read in one turn: a rename's old and new.
     void lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
                 const std::string &also, std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then);
+    // The same for a folder: what it holds (PlaylistWhereabouts::folder).
+    void lookUpFolder(const QString &rekordboxPath, const QString &enginePath, const std::vector<std::string> &titles,
+                      std::function<void(const PlaylistWhereabouts &)> then);
+    // What deleting the folder at `path` stages, from what the stick
+    // holds: the playlists inside, then the folders from the deepest up,
+    // each with the libraries holding it; or why it cannot.
+    struct FolderStep
+    {
+        std::vector<std::string> titles;
+        std::string path;  // spelled as the library spells it
+        QStringList libraries;
+    };
+    struct FolderPlan
+    {
+        QString refusal;
+        std::vector<FolderStep> playlists;
+        std::vector<FolderStep> folders;
+    };
+    FolderPlan planFolder(const QString &path, const PlaylistWhereabouts &where) const;
+    // Why the folder at `path` cannot be deleted now, before the stick is
+    // read: already staged, edits waiting inside it, a tree edit relying
+    // on it. Empty when it can.
+    QString folderDeleteBlocked(const QString &path) const;
+    // Why an edit of `names` cannot be staged now: a folder holding one
+    // of them waits to be deleted. `what` opens the refusal. Empty when
+    // it can.
+    QString folderDeleteRefusal(const QStringList &names, const QString &what) const;
     void runNextLookup();
     void onLookupFinished();
     void setBusy(bool busy);
@@ -476,6 +535,7 @@ private:
         std::string file;  // asked of the first path (PlaylistWhereabouts::withFile)
         std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then;
         bool withTracks = false;  // read the first path's tracks too (PlaylistWhereabouts::tracks)
+        std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
     };
     std::deque<Lookup> m_lookups;
     QFutureWatcher<std::pair<PlaylistWhereabouts, PlaylistWhereabouts>> m_lookupWatcher;
@@ -504,6 +564,10 @@ private:
     // delete drops them, Undo Last Save and the session's stick going
     // forget them all.
     std::map<QString, bool> m_madeAsFolder;
+    // Every folder delete staged by its folder's path: the ids staged
+    // with it, in their order (the playlists inside, the folders deepest
+    // first, its own last).
+    std::map<QString, std::vector<QString>> m_folderDeletes;
     // A saved rename or move of `from` to `to` (a delete when `to` is
     // empty) applied to m_madeAsFolder: at and under `from`.
     void moveMade(const QString &from, const QString &to);
