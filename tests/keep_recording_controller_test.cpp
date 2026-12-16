@@ -1399,6 +1399,20 @@ int main(int argc, char **argv)
     if (qEnvironmentVariableIsEmpty("SEABASS_HOME")) {
         seabass::testing::sandboxSeabassHome(seabass::testing::scratchRoot() / "keep_recording_controller_test" / "home");
     }
+    // This process's own home below the one ctest gave the test: settings,
+    // lock folder and all. Two runs of this test in one build tree (a
+    // second ctest, a sibling session) otherwise share one settings file,
+    // and the last job of one run is the "last time" the other reads at
+    // its first check.
+    {
+        const QString shared = qEnvironmentVariable("SEABASS_HOME");
+        qputenv("SEABASS_HOME",
+                QStringLiteral("%1/run-%2-%3")
+                    .arg(shared)
+                    .arg(QCoreApplication::applicationPid())
+                    .arg(QDateTime::currentMSecsSinceEpoch())
+                    .toUtf8());
+    }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     seabass::tests::assumeNothingElseRunning();
     // The settings store, a scratch file on every platform: the
