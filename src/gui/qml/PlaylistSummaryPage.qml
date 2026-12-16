@@ -212,6 +212,7 @@ Item {
                     enabled: page.playAllEnabled
                     text: qsTr("Play All")
                     icon.source: Theme.iconUrl("media-playback-start")
+                    icon.color: enabled ? Theme.text : Theme.textMuted
                     onClicked: page.playAllRequested()
                 }
                 Button {
