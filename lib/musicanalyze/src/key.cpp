@@ -181,26 +181,31 @@ private:
     std::size_t m_untilKept = 0;
 };
 
-// The value at the middle of `window` (Span values, in order) once
-// `gone` has been replaced by `come`: the window kept in order by
-// moving the new value to its place, where sorting the window again
-// would take many more steps.
+// `window` (Span values, in order) with `gone`, one of them, replaced by
+// `come`, and still in order: what the window holds is all that counts
+// (the value at its middle is read). Each place is worked out on its own
+// from the window as it was, the value for it selected, not jumped to:
+// the values under the one gone stay, those over it move down a place;
+// then the values under the one come stay, those over it move up a
+// place, and it goes between. Many times faster than moving the values
+// one at a time, where the processor cannot guess when to stop.
+//
+// Asks for values that are numbers (no NaN, which no comparison orders)
+// and `gone` among those in the window.
 template<std::size_t Span>
 void replaceInOrder(std::array<double, Span> &window, double gone, double come)
 {
-    std::size_t i = 0;
-    while (i + 1 < Span && window[i] != gone) {
-        ++i;
+    std::array<double, Span + 1> rest;
+    rest[0] = -std::numeric_limits<double>::infinity();
+    for (std::size_t j = 0; j + 1 < Span; ++j) {
+        // Selected by index, so the compiler has no jump to keep.
+        rest[j + 1] = window[j + static_cast<std::size_t>(!(window[j] < gone))];
     }
-    while (i + 1 < Span && window[i + 1] < come) {
-        window[i] = window[i + 1];
-        ++i;
+    rest[Span] = std::numeric_limits<double>::infinity();
+    for (std::size_t j = 0; j < Span; ++j) {
+        const double below = rest[j] < come ? come : rest[j];
+        window[j] = rest[j + 1] < come ? rest[j + 1] : below;
     }
-    while (i > 0 && window[i - 1] > come) {
-        window[i] = window[i - 1];
-        --i;
-    }
-    window[i] = come;
 }
 
 // The harmonic part of the thinned audio: what holds its pitch, with
