@@ -660,6 +660,7 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
         }
         m_session = session;
         m_aheadSaveOwed = false;
+        m_saveMetAheadEnding = false;
         // The queue was of the stick that went, and so was the result it
         // waited for.
         m_resultOpen = false;
@@ -727,6 +728,9 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                     emit pendingChanged();
                 }
             });
+            connect(m_session, &LibraryEditSession::aboutToSave, this, [this]() {
+                m_saveMetAheadEnding = m_aheadEnding > 0;
+            });
             connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
                 if (std::exchange(m_aheadSaving, false)) {
                     // The files copied ahead the save did not take are
@@ -741,10 +745,14 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                                      : QString());
                 }
                 // A Save owed since a copy was taken off, while this save
-                // wrote: run now, unless this one was cancelled or went
-                // back, whose words say what to do, or nothing waits.
+                // wrote: run now, unless this one was cancelled, went back
+                // or failed, whose words say what to do, or nothing waits.
+                // A failure of a save pressed while the copy was taken off
+                // is the lock that copy held: the Save owed still runs.
+                const bool metAheadEnding = std::exchange(m_saveMetAheadEnding, false);
                 if (m_aheadSaveOwed) {
-                    if (summary.value("cancelled").toBool() || summary.value("rolledBack").toBool()
+                    const bool failed = !summary.value("error").toString().isEmpty() && !metAheadEnding;
+                    if (summary.value("cancelled").toBool() || summary.value("rolledBack").toBool() || failed
                         || !m_session || m_session->pendingCount() == 0) {
                         m_aheadSaveOwed = false;
                     } else {

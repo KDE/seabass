@@ -752,6 +752,9 @@ private:
     // off without a save: run once the last copy is off the stick, or,
     // when another save writes then, once that save has ended.
     bool m_aheadSaveOwed = false;
+    // The save that writes now was pressed while a copy was taken off,
+    // whose lock it may have met: its error does not end the Save owed.
+    bool m_saveMetAheadEnding = false;
 };
 
 }  // namespace seabass::gui
