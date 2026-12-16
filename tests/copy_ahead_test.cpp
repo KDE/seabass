@@ -475,6 +475,20 @@ int main()
         std::cout << "case 13 (a name with no room for its waiting name is left to the save) OK\n";
     }
 
+    // 14. Inside the stick, with case folded as on Windows, and not
+    //     otherwise. On Linux this shows the helper; that the copy folds
+    //     case on Windows (inside() passes true there) only compiles here.
+    {
+        assert(pathInside("/media/STICK", "/media/stick/Contents/a.mp3", true));
+        assert(!pathInside("/media/STICK", "/media/stick/Contents/a.mp3", false));
+        assert(pathInside("/media/STICK", "/media/STICK/Contents/a.mp3", false));
+        assert(!pathInside("/media/STICK", "/media/STICK", true));
+        assert(!pathInside("/media/STICK", "/media/STICK2/a.mp3", true));
+        assert(!pathInside("/media/STICK", "/media/STICK/../other/a.mp3", true));
+        assert(pathInside("/media/\xC3\x96L", "/media/\xC3\xB6l/a.mp3", true));
+        std::cout << "case 14 (inside the stick, case folded on request) OK\n";
+    }
+
     seabass::infrastructure::drainDeferredCloses();
     fs::remove_all(root);
     std::cout << "ALL COPY AHEAD CASES PASSED\n";

@@ -11,6 +11,7 @@
 #include <system_error>
 #include <thread>
 
+#include "application/path_key.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -28,6 +29,16 @@ fs::path waitingNameFor(const fs::path &destination)
     fs::path waiting = destination;
     waiting += ImportVerifiedSuffix;
     return waiting;
+}
+
+bool pathInside(const fs::path &root, const fs::path &path, bool foldCase)
+{
+    const auto spelled = [foldCase](const fs::path &p) {
+        const fs::path normal = p.lexically_normal();
+        return foldCase ? pathFromUtf8(application::foldedText(pathToUtf8(normal))) : normal;
+    };
+    const fs::path relative = spelled(path).lexically_relative(spelled(root));
+    return !relative.empty() && !relative.is_absolute() && *relative.begin() != ".." && *relative.begin() != ".";
 }
 
 bool roomForWaitingName(const fs::path &destination)
@@ -53,11 +64,15 @@ std::string megabytes(std::uint64_t bytes)
     return std::to_string((bytes + (std::uint64_t{1} << 20) - 1) >> 20) + " MB";
 }
 
-// Whether `path` is inside `root`, by their spelling.
+// Whether `path` is inside `root` on this system: on Windows by their
+// spelling with case folded, as its filesystems name files.
 bool inside(const fs::path &root, const fs::path &path)
 {
-    const fs::path relative = path.lexically_normal().lexically_relative(root.lexically_normal());
-    return !relative.empty() && !relative.is_absolute() && *relative.begin() != ".." && *relative.begin() != ".";
+#if defined(_WIN32)
+    return pathInside(root, path, true);
+#else
+    return pathInside(root, path, false);
+#endif
 }
 
 }  // namespace

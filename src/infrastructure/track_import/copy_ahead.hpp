@@ -33,6 +33,12 @@ namespace seabass::infrastructure::track_import
 // `destination` with ImportVerifiedSuffix after its name.
 std::filesystem::path waitingNameFor(const std::filesystem::path &destination);
 
+// Whether `path` lies inside `root` (not `root` itself), by their
+// spelling, the case of their letters folded when `foldCase`: the copy
+// folds it on Windows, whose filesystems take "E:/Contents" and
+// "e:/contents" for one folder, and nowhere else.
+bool pathInside(const std::filesystem::path &root, const std::filesystem::path &path, bool foldCase);
+
 // The longest name, in UTF-16 units, FAT32 and exFAT take.
 inline constexpr std::size_t MaxStickNameUnits = 255;
 
