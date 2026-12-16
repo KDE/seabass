@@ -6400,10 +6400,24 @@ int main(int argc, char **argv)
         }));
         assert(controller.errorMessage().contains(QLatin1String("taken off again")));
         assert(!onStickNamed("block one.wav") && !onStickNamed("block two.wav"));
+        // What waits for Save no longer counts on the files taken off: a
+        // second Save copies them from the computer.
+        assert(session->pendingCount() > 0);
+        for (const auto &change : session->pendingChanges()) {
+            if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+                assert(!import->hasCopiedAhead() && "the copy ahead was let go of");
+            }
+        }
         fs::remove_all(blocked);
-        session->discard();
-        assert(session->pendingCount() == 0);
-        std::cout << "case 33e (a failed save takes the files copied ahead off) OK\n";
+        finished.clear();
+        session->save();
+        assert(waitUntil([&] {
+            return !finished.isEmpty();
+        }));
+        std::cout << "  33e second save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
+        assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+        assert(onStickNamed("block one.wav") && onStickNamed("block two.wav") && waitingFiles().empty());
+        std::cout << "case 33e (a failed save takes the files copied ahead off; Save again copies them) OK\n";
 
         // 33f. Files offered while a copy ahead runs wait in the queue as
         //      more tracks, and start once it has ended: one writer.

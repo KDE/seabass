@@ -1897,6 +1897,16 @@ void TrackImportController::dropAhead(const QString &why)
         setErrorMessage(why);
     }
     m_keep = false;
+    // What waits for Save copies from the computer again: these files go,
+    // or, without the stick, are no longer held, and any import into
+    // their folder sweeps them.
+    if (m_session) {
+        for (const auto &change : m_session->pendingChanges()) {
+            if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change)) {
+                import->clearCopiedAhead();
+            }
+        }
+    }
     auto ahead = std::move(m_ahead);
     auto locks = std::move(m_aheadLocks);
     m_ahead.reset();

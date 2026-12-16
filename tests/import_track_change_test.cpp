@@ -1028,6 +1028,36 @@ int main(int argc, char **argv)
             fs::remove_all(folder);
             std::cout << "case 13d (a place taken at the rename fails the save; no waiting file is left after it) OK\n";
         }
+        {
+            // 13e. The copy ahead goes between its check and its rename (a
+            //      sweep of a file no CopyAhead holds any more): the track
+            //      is copied from the computer, not failed.
+            auto copy = copyAhead(source, true);
+            auto change = makeChange(source);
+            change->setCopiedAhead(*copy->copied(0));
+            bool removed = false;
+            const SaveLoopResult saved = [&] {
+                application::CancellationToken token;
+                SaveContext ctx(token, application::NullProgressReporter::instance(),
+                                [&](const QString &text) {
+                                    if (text.startsWith(QStringLiteral("Adding")) && !removed) {
+                                        removed = fs::remove(waiting);
+                                    }
+                                },
+                                stick.pioneerPath(), stick.enginePath());
+                return runSaveLoop(std::vector<std::shared_ptr<PendingChange>>{change}, ctx);
+            }();
+            infrastructure::drainDeferredCloses();
+            if (!saved.error.isEmpty()) {
+                std::cerr << "13e save: " << saved.error.toStdString() << "\n";
+            }
+            assert(removed && saved.error.isEmpty() && saved.appliedIds == QStringList{change->id()});
+            assert(testing::fileBytes(destination) == sourceBytes && "copied from the computer");
+            const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+            assert(undone.error.isEmpty() && !fs::exists(destination));
+            assert(countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
+            std::cout << "case 13e (a copy ahead gone by its rename: the track is copied from the computer) OK\n";
+        }
     }
 
     // 14. A copy ahead the stick did not give its source's time (the copy

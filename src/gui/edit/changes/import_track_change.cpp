@@ -1137,22 +1137,37 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         // The bar counts tracks; a large file says beside it how far its
         // own copy is, every 8 MB.
         infrastructure::track_import::FileCopyResult copied;
+        std::optional<infrastructure::NoReplaceRename> renamed;
         if (waiting) {
             // Copied ahead and checked above: renamed into its place, not
             // copied again. The place was found free above, and
             // renameNoReplace never replaces a file that came there since.
             ctx.status(QStringLiteral("Adding %1").arg(subject()));
-            const infrastructure::NoReplaceRename renamed =
-                infrastructure::renameNoReplace(pathFromUtf8(*waiting), pathFromUtf8(destination));
-            if (renamed.status == infrastructure::NoReplaceRename::Status::TargetExists) {
+            renamed = infrastructure::renameNoReplace(pathFromUtf8(*waiting), pathFromUtf8(destination));
+            std::error_code goneError;
+            if (renamed->status == infrastructure::NoReplaceRename::Status::Failed
+                && fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(*waiting)), goneError).type()
+                       == fs::file_type::not_found) {
+                // The copy ahead went since it was checked (a sweep, a
+                // copy that was let go of): copied from the computer as if
+                // there had been none.
+                ctx.log().record(std::string(Label) + ": " + m_track.stickPath
+                                 + ": the copy made ahead of the save went before it was put in its place ("
+                                 + renamed->error + "); copied from the computer instead");
+                waiting.reset();
+                renamed.reset();
+            }
+        }
+        if (renamed) {
+            if (renamed->status == infrastructure::NoReplaceRename::Status::TargetExists) {
                 return ChangeOutcome::failure(QStringLiteral("%1 is on the stick already; not replaced. Nothing was imported.")
                                                   .arg(QString::fromStdString(track.stickPath)));
             }
-            if (renamed.status != infrastructure::NoReplaceRename::Status::Renamed) {
+            if (renamed->status != infrastructure::NoReplaceRename::Status::Renamed) {
                 return ChangeOutcome::failure(QStringLiteral("The copy of %1 on the stick could not be put in its place (%2).")
-                                                  .arg(sourceName(), QString::fromStdString(renamed.error)));
+                                                  .arg(sourceName(), QString::fromStdString(renamed->error)));
             }
-            if (renamed.oldNameRemains) {
+            if (renamed->oldNameRemains) {
                 std::error_code removeError;
                 fs::remove(infrastructure::longPathSafe(pathFromUtf8(*waiting)), removeError);
                 if (removeError) {
