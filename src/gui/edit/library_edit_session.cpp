@@ -959,10 +959,15 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     }
     const bool undoing = m_savingUndo;
     const bool secondHalf = m_savingHalf == SaveHalf::Second;
+    // Never "nothing was changed" in the second half: the first is on the stick.
+    const QString nothingChanged = secondHalf ? QStringLiteral("nothing more was changed") : QStringLiteral("nothing was changed");
+    const QString NothingChanged = "N" + nothingChanged.mid(1);
+    const QString wroteNothing = secondHalf ? QStringLiteral("Seabass wrote nothing more") : QStringLiteral("Seabass wrote nothing");
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
     m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
                                            waitedForStick, waitOver, stickIdentity, heldBefore, speedRoot,
-                                           speedLabel, spare, notice, undoing, secondHalf]() {
+                                           speedLabel, spare, notice, undoing, secondHalf,
+                                           nothingChanged, NothingChanged, wroteNothing]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -1017,12 +1022,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 status("Waiting for " + (what.empty() ? QStringLiteral("Seabass") : QString::fromStdString(what))
                        + " to finish reading " + stickName + "...");
             };
-            wait.onStickGone = [status, StickName, waitedForStick, &waitedForFile, &lookUpAgain, &goneFile] {
+            wait.onStickGone = [status, StickName, secondHalf, waitedForStick, &waitedForFile, &lookUpAgain, &goneFile] {
                 waitedForStick->store(true);
                 goneFile.clear();
                 waitedForFile = false;  // everything is checked once it is back
                 lookUpAgain = true;     // a lookup may have run as it went
-                status(StickName + " was removed. Nothing was changed. Plug the same stick back in to carry on, or cancel.");
+                status(StickName
+                       + (secondHalf ? " was removed. Your other edits are saved, the folder moves and new folders are not "
+                                       "yet. Plug the same stick back in to carry on, or cancel."
+                                     : " was removed. Nothing was changed. Plug the same stick back in to carry on, or "
+                                       "cancel."));
             };
             wait.onStickBack = [status, StickName] { status(StickName + " is back. Checking it before carrying on..."); };
             // Another program that has a file open the save will write:
@@ -1102,16 +1111,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 return result;
             case application::PrefetchRegistry::Entered::StickGone:
                 result.error = StickName
-                               + " was removed; nothing was changed. What was plugged back in could not be verified "
-                                 "as the same stick.";
+                               + " was removed; " + nothingChanged
+                               + ". What was plugged back in could not be verified as the same stick.";
                 return result;
             case application::PrefetchRegistry::Entered::StickElsewhere:
                 result.error = StickName
-                               + " was removed and plugged back in at another place; nothing was changed. Leave this "
-                                 "page and open the stick again from the stick list.";
+                               + " was removed and plugged back in at another place; " + nothingChanged
+                               + ". Leave this page and open the stick again from the stick list.";
                 return result;
             case application::PrefetchRegistry::Entered::LibraryClosed:
-                result.error = QStringLiteral("The library was closed while the save waited for it; nothing was changed.");
+                result.error = "The library was closed while the save waited for it; " + nothingChanged + ".";
                 return result;
             case application::PrefetchRegistry::Entered::Clear:
                 break;
@@ -1125,8 +1134,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     locks = infrastructure::backup::acquireStickLocks({lockDir});
                 } catch (const infrastructure::backup::StickBusyError &) {
                     result.error = StickName
-                                   + " was removed and is back, but another Seabass task is writing it now; nothing "
-                                     "was changed.";
+                                   + " was removed and is back, but another Seabass task is writing it now; "
+                                   + nothingChanged + ".";
                     return result;
                 }
                 // Nobody knows what happened to it while it was away.
@@ -1138,15 +1147,15 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                         found << QString::fromStdString(problem);
                     }
                     result.error = StickName + " was removed and is back, but " + found.join(QStringLiteral("; "))
-                                   + ". Nothing was changed. Run Check and Repair on the stick, or restore it from a "
-                                     "backup.";
+                                   + ". " + NothingChanged
+                                   + ". Run Check and Repair on the stick, or restore it from a backup.";
                     return result;
                 }
             }
             if (!goneFile.isEmpty()) {
                 result.error = goneFile + " is no longer on " + stickName
-                               + ": another program removed it while Seabass waited. Seabass wrote nothing. Open the "
-                                 "stick again to see what is on it now.";
+                               + ": another program removed it while Seabass waited. " + wroteNothing
+                               + ". Open the stick again to see what is on it now.";
                 return result;
             }
             if (reads.stickCameBack() || waitedForFile) {
@@ -1166,7 +1175,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                    + (reads.stickCameBack() ? " was changed elsewhere while Seabass waited for it to come back ("
                                                             : " was changed by another program while Seabass waited for it (")
                                    + names.join(QStringLiteral(", "))
-                                   + "). Seabass wrote nothing. Open the stick again to see what is on it now.";
+                                   + "). " + wroteNothing + ". Open the stick again to see what is on it now.";
                     return result;
                 }
             }
@@ -1451,7 +1460,8 @@ void LibraryEditSession::onSaveFinished()
             std::vector<std::shared_ptr<PendingChange>> tree = changesReshapingTree(true);
             // Cancel pressed as the first half came in (a page told of it
             // above may press it too): the second half is not started.
-            const QString refusal = tree.empty() || m_cancelRequested ? QString() : saveRefusal(tree);
+            QString refusal = tree.empty() || m_cancelRequested ? QString() : saveRefusal(tree);
+            refusal.replace(QLatin1String("Nothing was written"), QLatin1String("Nothing more was written"));
             if (!tree.empty() && !m_cancelRequested && refusal.isEmpty()) {
                 qCInfo(lcSave) << "session: first half saved, saving the playlist tree";
                 m_savingHalf = SaveHalf::Second;

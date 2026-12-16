@@ -201,8 +201,12 @@ int main(int argc, char **argv)
     const fs::path db = engine / "Database2" / "m.db";
     const std::string dbName = pathToUtf8(db);
     write(pioneer / "rekordbox" / "export.pdb", "pdb");
+    std::atomic<bool> anotherStick{false};
     EditSessionRegistry::setStickIdentityProbeForTesting(
-        [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("uuid-E"), true}; });
+        [&anotherStick](const QString &) {
+            return EditSessionRegistry::ProbedIdentity{anotherStick ? QStringLiteral("uuid-X") : QStringLiteral("uuid-E"),
+                                                       true};
+        });
 
     OtherProgram other(db);
     EditSessionRegistry registry(std::make_unique<infrastructure::local::FileLibraryEditLockStore>(scratch / "locks"));
@@ -306,6 +310,60 @@ int main(int argc, char **argv)
             other.close();
             ended([&] { return error().empty() && !session->dirty() && read(db) == "both halves"; },
                   "let go, the second half is saved");
+        }
+    }
+
+    // The same wait, and the stick goes or the library is closed: what is
+    // said then never claims that nothing was changed either.
+    {
+        PrefetchRegistry &reads = PrefetchRegistry::instance();
+        const std::string root = pathToUtf8(stick);
+        const struct
+        {
+            std::string what;
+            std::function<void()> happens;
+            std::string says;
+            bool held = true;
+        } ends[] = {
+            {"another stick in its place", [&] { reads.stickBack(root, "uuid-X", false); }, "could not be verified"},
+            {"the stick back at another place", [&] { reads.stickBack(root + "-elsewhere", "uuid-E", true); }, "at another place"},
+            {"the library closed", [&] { reads.libraryClosed(root); }, "was closed"},
+            {"the file changed meanwhile", [&] { write(db, "theirs, and longer"); other.close(); }, "changed by another program"},
+            {"another stick there between the halves", [] {}, "another stick is there now", false},
+        };
+        for (const auto &end : ends) {
+            write(db, "before");
+            start(std::make_unique<ScriptedChange>("test:first-half", dbName,
+                                                   [&] {
+                                                       write(db, "first half");
+                                                       if (end.held) {
+                                                           other.open();
+                                                       } else {
+                                                           anotherStick = true;
+                                                       }
+                                                       return ChangeOutcome::success();
+                                                   }),
+                  std::make_unique<TreeChange>("test:tree", dbName, [] { return ChangeOutcome::success(); }));
+            if (end.held) {
+                check(noticeSays("Your other edits are saved"), "waiting before the second half, for " + end.what);
+            }
+            if (end.says.find("verified") != std::string::npos || end.says.find("another place") != std::string::npos) {
+                reads.stickGone(root);
+                check(waitUntil([&] { return session->writeLabel().contains("was removed"); })
+                          && session->writeLabel().contains("Your other edits are saved")
+                          && !session->writeLabel().contains("Nothing was"),
+                      "the stick pulled before the second half: " + session->writeLabel().toStdString());
+            }
+            end.happens();
+            ended([&] {
+                return error().find(end.says) != std::string::npos && error().find("Your other edits are saved") == 0
+                       && error().find("nothing was changed") == std::string::npos
+                       && error().find("Nothing was") == std::string::npos
+                       && error().find("wrote nothing.") == std::string::npos && session->dirty();
+            }, end.what);
+            other.close();
+            anotherStick = false;
+            reads.resetForTesting();
         }
     }
 
