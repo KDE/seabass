@@ -25,6 +25,7 @@
 #include "application/ports/removable_media_locator.hpp"
 #include "application/ports/removable_media_monitor.hpp"
 #include "application/ports/removable_media_mounter.hpp"
+#include "domain/stick_trouble.hpp"
 #include "domain/stick_write_speed.hpp"
 
 namespace seabass::gui
@@ -121,6 +122,10 @@ public:
         // (MediaController::slowWriteBadge); empty for no warning. Read
         // by the stick's slow-write request, never in data().
         SlowWriteRole,
+        // What keeps the stick from being written to (#364):
+        // "" (nothing, or not known yet), "switch", "filesystem" or "worn"
+        // (domain::StickTrouble). Read by the stick's trouble request.
+        TroubleRole,
         // The mounted filesystem's own size and free space, for the stick
         // card's free-space line (fs::space on the mount point). Both 0 when not
         // known: unmounted, a folder, the query failed, or no reading has
@@ -197,11 +202,17 @@ public:
     void setSlowWrite(const std::string &mountPoint, QVariantMap badge);
     void forgetSlowWrite(const std::string &mountPoint) { m_slowWrite.erase(mountPoint); }
     bool hasSlowWrite(const std::string &mountPoint) const { return m_slowWrite.count(mountPoint) != 0; }
+    // The trouble request's answer, as the slow-write one's.
+    void setTrouble(const std::string &mountPoint, const QString &trouble);
+    void forgetTrouble(const std::string &mountPoint) { m_trouble.erase(mountPoint); }
+    bool hasTrouble(const std::string &mountPoint) const { return m_trouble.count(mountPoint) != 0; }
     const std::vector<application::DetectedStick> &sticks() const { return m_sticks; }
     int removableCount() const;
 
 signals:
     void countsChanged();
+    // A reading found the stick there read-only, or writable again.
+    void readOnlyRead(const QString &mountPoint);
 
 private:
     std::vector<application::DetectedStick> m_sticks;
@@ -228,6 +239,7 @@ private:
     // By mount point, filled by MediaController's requests.
     std::map<std::string, EngineUpdateStatus> m_engineUpdate;
     std::map<std::string, QVariantMap> m_slowWrite;
+    std::map<std::string, QString> m_trouble;
 };
 
 template <typename Result>
@@ -334,6 +346,15 @@ public:
     using SlowWriteLookup = std::function<std::optional<domain::SlowWriteWarning>(const std::string &stickRoot,
                                                                                  const std::string &stickLabel)>;
     void setSlowWriteLookup(SlowWriteLookup lookup);
+    // What is wrong with a stick that takes no writes
+    // (gui/edit/stick_trouble_notes.hpp), handed in the same way. Called
+    // on a worker thread. Asked on insert, after a save, and when the
+    // stick turns read-only or back.
+    using StickTroubleLookup =
+        std::function<domain::StickTrouble(const std::string &stickRoot, const std::string &stickLabel, bool isSdCard)>;
+    void setStickTroubleLookup(StickTroubleLookup lookup);
+    // The role's word for it. Public for tests.
+    static QString troubleWord(domain::StickTrouble trouble);
     // The badge's numbers: MB/s with one decimal place, and the month the
     // stick last wrote at its usual speed in this port ("November", with
     // the year when that is not `currentYear`: "November 2025"). Public
@@ -560,6 +581,10 @@ public:
     std::map<std::string, std::unique_ptr<AsyncRequest<EngineUpdateReading>>> m_engineUpdateRequests;
     SlowWriteLookup m_slowWriteLookup;
     std::map<std::string, std::unique_ptr<AsyncRequest<QVariantMap>>> m_slowWriteRequests;
+    StickTroubleLookup m_troubleLookup;
+    std::map<std::string, std::unique_ptr<AsyncRequest<QString>>> m_troubleRequests;
+    void requestTrouble(const application::DetectedStick &stick, bool restart);
+    void onReadOnlyRead(const QString &mountPoint);
     // By mount point, taken when the stick's request starts.
     std::map<std::string, CatalogStamp> m_catalogStamps;
     // Every CatalogStampInterval while a stick with both catalogs is

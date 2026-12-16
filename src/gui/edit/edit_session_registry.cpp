@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <filesystem>
 
+#include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/edit/stick_write_costs.hpp"
 #include "gui/media_controller.hpp"
 #include "gui/qt_path.hpp"
@@ -254,6 +255,7 @@ void EditSessionRegistry::setMediaController(QObject *controller)
             const auto key = stickWriteKeyFor(stickRoot, stickLabel);
             return key ? slowWriteWarningFor(*key) : std::nullopt;
         });
+        m_mediaController->setStickTroubleLookup(stickTroubleNow);
     }
     emit mediaControllerChanged();
 }

@@ -661,7 +661,7 @@ Page {
             visible: root.usable && root.stickReadOnly
             wrapMode: Text.WordWrap
             color: Theme.warnText
-            text: "This stick is mounted read-only: its filesystem needs checking, which Library Health can do. "
+            text: "This stick cannot be written to. Library Health says why, and what to do. "
                 + "Until then nothing can be copied onto it."
         }
         Label {

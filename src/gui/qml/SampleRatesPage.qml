@@ -51,7 +51,7 @@ HealthCheckPage {
                 && !consistencyController?.stickReadOnly
             ToolTip.visible: hovered
             ToolTip.text: consistencyController?.stickReadOnly
-                ? "This stick is read-only until its filesystem has been checked. Library Health offers that."
+                ? "This stick cannot be written to. Library Health says why, and what to do."
                 : consistencyController?.sampleRateFillStaged
                 ? "Take this back out of the changes to save"
                 : "Stage writing each track's real sample rate, read from the file itself. Save writes it."

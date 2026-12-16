@@ -79,6 +79,28 @@ int main(int argc, char **argv)
         check(badge.value("otherMBps").toDouble() == 8.8, "the other port's speed, 8.75 MB/s reads 8.8");
     }
 
+    std::cout << "TroubleRole\n";
+    {
+        using seabass::domain::StickTrouble;
+        check(MediaController::troubleWord(StickTrouble::None).isEmpty()
+                  && MediaController::troubleWord(StickTrouble::WriteProtectSwitch) == "switch"
+                  && MediaController::troubleWord(StickTrouble::CheckFileSystem) == "filesystem"
+                  && MediaController::troubleWord(StickTrouble::ProbablyWornOut) == "worn",
+              "each trouble has its word");
+        DetectedStickListModel model;
+        const int role = DetectedStickListModel::TroubleRole;
+        model.setSticks({stick("ALPHA", true)});
+        check(model.roleNames().value(role) == "trouble", "the role is called trouble");
+        check(model.data(model.index(0), role).toString().isEmpty(), "nothing before the request answers");
+        QSignalSpy changed(&model, &DetectedStickListModel::dataChanged);
+        model.setTrouble("/media/test/ALPHA", "worn");
+        check(model.data(model.index(0), role).toString() == "worn" && changed.count() == 1, "the answer, said once");
+        model.setSticks({stick("ALPHA", false)});
+        check(model.data(model.index(0), role).toString().isEmpty(), "not for a stick that is not mounted");
+        model.forgetTrouble("/media/test/ALPHA");
+        check(!model.hasTrouble("/media/test/ALPHA"), "gone with the stick");
+    }
+
     std::cout << "SlowWriteRole\n";
     {
         DetectedStickListModel model;

@@ -26,6 +26,12 @@ bool isMountedReadOnly(const std::string &path);
 // stick is failing, or went away). isMountedReadOnly() says false then.
 std::optional<bool> mountedReadOnly(const std::string &path);
 
+// Whether the device under `path` refuses writes itself (a switch, or a
+// stick that has stopped taking them), not only the file system on it
+// (#364). No value where the system does not tell the two apart: only
+// Linux is asked, whose kernel has a flag of its own for it.
+std::optional<bool> deviceReadOnly(const std::string &path);
+
 // The device behind a mount point ("/dev/sdb1", "disk4s1", "E:"), or
 // empty when it cannot be told. Only used to talk to the platform's own
 // repair tool.
@@ -45,6 +51,10 @@ struct FilesystemRepairResult
     // The platform's own permission prompt was declined. Not a failure of
     // the repair, and not something to apologise for -- the user said no.
     bool declined = false;
+    // The check ran and gave its verdict. False where it could not start,
+    // or where nothing tells that from a check that failed (macOS and
+    // Windows): only a verdict says something of the stick (#364).
+    bool checked = false;
 };
 
 // Runs the platform's own filesystem check-and-repair on the stick at

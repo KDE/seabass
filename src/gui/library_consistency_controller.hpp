@@ -407,6 +407,9 @@ private:
     // The stick itself, before anything about its library: a filesystem
     // the kernel has set read-only takes every write down with it.
     Q_PROPERTY(bool stickReadOnly READ stickReadOnly NOTIFY stickHealthChanged)
+    // What is wrong with the stick itself, in the words of the Home badge
+    // (MediaController::troubleWord): "", "switch", "filesystem", "worn".
+    Q_PROPERTY(QString stickTrouble READ stickTrouble NOTIFY stickHealthChanged)
     Q_PROPERTY(bool repairingFilesystem READ repairingFilesystem NOTIFY stickHealthChanged)
     Q_PROPERTY(QString filesystemMessage READ filesystemMessage NOTIFY stickHealthChanged)
     Q_PROPERTY(int artworkTracksWithArt READ artworkTracksWithArt NOTIFY artworkChanged)
@@ -595,6 +598,7 @@ public:
     // "Engine Library/Artwork". Anything still pointing at the importing
     // computer's path is art no player will show.
     bool stickReadOnly() const { return m_stickReadOnly; }
+    QString stickTrouble() const { return m_stickTrouble; }
     bool repairingFilesystem() const { return m_repairingFilesystem; }
     // What the last check said, empty until one has run.
     QString filesystemMessage() const { return m_filesystemMessage; }
@@ -897,6 +901,10 @@ private:
     std::map<QString, QString> m_stagedJunk;    // junk key -> change id
     infrastructure::engine::ArtworkAudit m_artwork;
     bool m_stickReadOnly = false;
+    QString m_stickTrouble;
+    QFutureWatcher<QString> m_troubleWatcher;
+    // Asks on a worker thread: sysfs and a local file.
+    void readStickTrouble(const QString &stickRoot);
     bool m_repairingFilesystem = false;
     QString m_filesystemMessage;
     QFutureWatcher<infrastructure::media::FilesystemRepairResult> m_repairWatcher;

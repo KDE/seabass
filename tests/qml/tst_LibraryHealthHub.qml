@@ -88,6 +88,29 @@ TestCase {
         compare(page.stickAwayExpected, false);
     }
 
+    // A stick known to be worn out that takes writes at the moment (#364):
+    // the card says so and offers the backup, not a check with nothing to
+    // repair.
+    function test_aWornStickIsSaidAndItsBackupOffered() {
+        controllerFixture.makeSticksWorn();
+        const page = createTemporaryObject(pageComponent, testCase);
+        tryCompare(page.consistencyController, "stickTrouble", "worn");
+        controllerFixture.restoreStickTrouble();
+        const card = findChild(page, "stickFilesystemCard");
+        compare(card.failed, true);
+        compare(card.actionLabel, "Back Up");
+        verify(card.summary.startsWith("This stick is probably worn out. Don't take it to a gig"), card.summary);
+        verify(!/[\u2013\u2014]|--/.test(card.summary), "no dashes on screen");
+        const spy = createTemporaryObject(backupSpyComponent, testCase, {target: page});
+        card.actionRequested();
+        compare(spy.count, 1);
+    }
+
+    Component {
+        id: backupSpyComponent
+        SignalSpy { signalName: "backupRequested" }
+    }
+
     // Nor can the page be left while the repair runs: it cannot be
     // stopped, the controller would wait for it with the window frozen,
     // and the page is where it says how it went. Same synchronous window

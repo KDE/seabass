@@ -609,6 +609,7 @@ add_library(seabass_core STATIC
     src/domain/track_import_plan.cpp
     src/domain/library_statistics.cpp
     src/domain/stick_performance.cpp
+    src/domain/stick_trouble.cpp
     src/domain/stick_write_speed.cpp
     src/domain/local_restore.cpp
     src/domain/metadata_backup_plan.cpp
@@ -628,6 +629,7 @@ add_library(seabass_core STATIC
     src/infrastructure/benchmark/stick_surface_check.cpp
     src/infrastructure/benchmark/stick_write_probe.cpp
     src/infrastructure/local/stick_performance_history.cpp
+    src/infrastructure/local/stick_trouble_history.cpp
     src/infrastructure/local/stick_write_speed_history.cpp
     src/infrastructure/bulk_write_strategy.cpp
     src/infrastructure/durable_file_write.cpp
@@ -1467,6 +1469,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/pending_change.hpp
         src/gui/edit/save_context.hpp
         src/gui/edit/save_context.cpp
+        src/gui/edit/stick_trouble_notes.hpp
+        src/gui/edit/stick_trouble_notes.cpp
         src/gui/edit/stick_write_costs.cpp
         src/gui/edit/save_loop.hpp
         src/gui/edit/save_loop.cpp
@@ -3623,6 +3627,12 @@ target_link_libraries(filesystem_backup_store_error_paths_test PRIVATE seabass_c
 target_include_directories(filesystem_backup_store_error_paths_test PRIVATE src)
 target_link_libraries(filesystem_backup_store_error_paths_test PRIVATE ZLIB::ZLIB)
 add_test(NAME filesystem_backup_store_error_paths_test COMMAND filesystem_backup_store_error_paths_test)
+
+# What is said of a stick that cannot be written to (#364).
+add_executable(stick_trouble_test tests/stick_trouble_test.cpp)
+target_include_directories(stick_trouble_test PRIVATE src tests)
+target_link_libraries(stick_trouble_test PRIVATE seabass_core)
+add_test(NAME stick_trouble_test COMMAND stick_trouble_test)
 
 # readWholeFile() and its readers: part of a file is never taken for all.
 add_executable(whole_file_test tests/whole_file_test.cpp)

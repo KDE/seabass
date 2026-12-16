@@ -149,6 +149,10 @@ QVariant DetectedStickListModel::data(const QModelIndex &index, int role) const
         return stick.isBrowsedBackup;
     case LibraryAccessDeniedRole:
         return stick.libraryAccessDenied;
+    case TroubleRole: {
+        const auto it = m_trouble.find(stick.mountPoint);
+        return stick.mounted && it != m_trouble.end() ? it->second : QString();
+    }
     case SlowWriteRole: {
         const auto it = m_slowWrite.find(stick.mountPoint);
         return stick.mounted && it != m_slowWrite.end() ? it->second : QVariantMap();
@@ -240,6 +244,7 @@ QHash<int, QByteArray> DetectedStickListModel::roleNames() const
         {EngineUpdateRole, "engineUpdate"},
         {LibraryAccessDeniedRole, "libraryAccessDenied"},
         {SlowWriteRole, "slowWrite"},
+        {TroubleRole, "trouble"},
         {ReadOnlyRole, "readOnly"},
         {ReadOnlyKnownRole, "readOnlyKnown"},
         {FreeBytesRole, "freeBytes"},
@@ -447,6 +452,9 @@ void DetectedStickListModel::applyReading(const std::string &key, const std::str
         } else {
             emit dataChanged(at, at, {ReadOnlyRole, ReadOnlyKnownRole});
         }
+        if (wasKnown || readOnly) {
+            emit readOnlyRead(qtPathFromUtf8(mountPoint));
+        }
         return;
     }
 }
@@ -479,6 +487,17 @@ void DetectedStickListModel::setEngineUpdateStatus(const std::string &mountPoint
         if (m_sticks[row].mountPoint == mountPoint) {
             const QModelIndex at = index(static_cast<int>(row));
             emit dataChanged(at, at, {EngineUpdateRole, SyncNeededRole});
+        }
+    }
+}
+
+void DetectedStickListModel::setTrouble(const std::string &mountPoint, const QString &trouble)
+{
+    m_trouble[mountPoint] = trouble;
+    for (size_t row = 0; row < m_sticks.size(); ++row) {
+        if (m_sticks[row].mountPoint == mountPoint) {
+            const QModelIndex at = index(static_cast<int>(row));
+            emit dataChanged(at, at, {TroubleRole});
         }
     }
 }
@@ -720,6 +739,7 @@ void MediaController::refreshSyncNeeded()
         requestEngineUpdate(stick, true);
         // The save measured the stick's writing too.
         requestSlowWrite(stick, true);
+        requestTrouble(stick, true);
     }
 }
 
@@ -728,6 +748,68 @@ void MediaController::setSlowWriteLookup(SlowWriteLookup lookup)
     m_slowWriteLookup = std::move(lookup);
     for (const application::DetectedStick &stick : m_model.sticks()) {
         requestSlowWrite(stick, true);
+    }
+}
+
+void MediaController::setStickTroubleLookup(StickTroubleLookup lookup)
+{
+    m_troubleLookup = std::move(lookup);
+    connect(&m_model, &DetectedStickListModel::readOnlyRead, this, &MediaController::onReadOnlyRead,
+            Qt::UniqueConnection);
+    for (const application::DetectedStick &stick : m_model.sticks()) {
+        requestTrouble(stick, true);
+    }
+}
+
+void MediaController::onReadOnlyRead(const QString &mountPoint)
+{
+    for (const application::DetectedStick &stick : m_model.sticks()) {
+        if (qtPathFromUtf8(stick.mountPoint) == mountPoint) {
+            requestTrouble(stick, true);
+        }
+    }
+}
+
+QString MediaController::troubleWord(domain::StickTrouble trouble)
+{
+    switch (trouble) {
+    case domain::StickTrouble::WriteProtectSwitch:
+        return QStringLiteral("switch");
+    case domain::StickTrouble::CheckFileSystem:
+        return QStringLiteral("filesystem");
+    case domain::StickTrouble::ProbablyWornOut:
+        return QStringLiteral("worn");
+    case domain::StickTrouble::None:
+        break;
+    }
+    return {};
+}
+
+void MediaController::requestTrouble(const application::DetectedStick &stick, bool restart)
+{
+    if (!m_troubleLookup || !stick.mounted || stick.isFolder || stick.mountPoint.empty()) {
+        return;
+    }
+    auto &request = m_troubleRequests[stick.mountPoint];
+    if (!request) {
+        request = std::make_unique<AsyncRequest<QString>>(this, std::function<void()>());
+    }
+    const QString key = qtPathFromUtf8(stick.mountPoint);
+    const std::string mountPoint = stick.mountPoint;
+    auto work = [lookup = m_troubleLookup, mountPoint, label = stick.label,
+                 isSdCard = stick.isSdCard](application::CancellationToken) {
+        return troubleWord(lookup(mountPoint, label, isSdCard));
+    };
+    AsyncRequest<QString>::Ending ending{
+        [this, mountPoint](QString &&trouble) { m_model.setTrouble(mountPoint, trouble); },
+        [mountPoint](const QString &error) {
+            qInfo("Stick trouble: no answer for %s: %s", mountPoint.c_str(), qUtf8Printable(error));
+        },
+        {}};
+    if (restart) {
+        request->restart(key, key, std::move(work), std::move(ending));
+    } else {
+        request->start(key, key, std::move(work), std::move(ending));
     }
 }
 
@@ -1016,11 +1098,15 @@ void MediaController::detect()
     for (const std::string &mountPoint : forgetCatalogsOfSticksGone(m_model.sticks(), sticks)) {
         m_model.forgetEngineUpdateStatus(mountPoint);
         m_model.forgetSlowWrite(mountPoint);
+        m_model.forgetTrouble(mountPoint);
         m_catalogStamps.erase(mountPoint);
         if (const auto request = m_engineUpdateRequests.find(mountPoint); request != m_engineUpdateRequests.end()) {
             request->second->cancel();
         }
         if (const auto request = m_slowWriteRequests.find(mountPoint); request != m_slowWriteRequests.end()) {
+            request->second->cancel();
+        }
+        if (const auto request = m_troubleRequests.find(mountPoint); request != m_troubleRequests.end()) {
             request->second->cancel();
         }
         emit stickGone(qtPathFromUtf8(mountPoint));
@@ -1036,6 +1122,9 @@ void MediaController::detect()
         }
         if (!m_model.hasSlowWrite(stick.mountPoint)) {
             requestSlowWrite(stick, false);
+        }
+        if (!m_model.hasTrouble(stick.mountPoint)) {
+            requestTrouble(stick, false);
         }
     }
     if (m_catalogStamps.empty()) {

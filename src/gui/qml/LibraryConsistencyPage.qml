@@ -337,7 +337,7 @@ HealthCheckPage {
                 && consistencyController?.unstagedRepairableCount > 0 && !consistencyController?.stickReadOnly
             ToolTip.visible: hovered
             ToolTip.text: consistencyController?.stickReadOnly
-                ? "This stick is read-only until its filesystem has been checked. Library Health offers that."
+                ? "This stick cannot be written to. Library Health says why, and what to do."
                 : consistencyController?.unstagedRepairableCount === 0 && consistencyController?.repairableCount > 0
                 ? "Every safe repair is staged already. Press Save to write them."
                 : "Repair every entry with an exact healthy match. Conflicts are left for you."

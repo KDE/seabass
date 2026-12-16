@@ -41,7 +41,7 @@ HealthCheckPage {
                 && !consistencyController?.stickReadOnly
             ToolTip.visible: hovered
             ToolTip.text: consistencyController?.stickReadOnly
-                ? "This stick is read-only until its filesystem has been checked. Library Health offers that."
+                ? "This stick cannot be written to. Library Health says why, and what to do."
                 : consistencyController?.importMarkStaged
                 ? "Take this back out of the changes to save"
                 : "Writes the rekordbox library's own sequence number into the Engine library, which is what "

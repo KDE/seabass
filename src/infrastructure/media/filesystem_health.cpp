@@ -145,6 +145,28 @@ std::string deviceForMountPoint(const std::string &mountPoint)
 #endif
 }
 
+std::optional<bool> deviceReadOnly(const std::string &path)
+{
+#ifdef __linux__
+    const std::string device = deviceForMountPoint(path);
+    if (device.rfind("/dev/", 0) != 0) {
+        return std::nullopt;
+    }
+    // Resolved: /dev/mapper/x is a link, and sysfs knows only "dm-0".
+    std::error_code ec;
+    const fs::path real = fs::canonical(device, ec);
+    std::ifstream flag(fs::path("/sys/class/block") / (ec ? fs::path(device) : real).filename() / "ro");
+    char value = 0;
+    if (!flag.get(value) || (value != '0' && value != '1')) {
+        return std::nullopt;
+    }
+    return value == '1';
+#else
+    (void)path;
+    return std::nullopt;
+#endif
+}
+
 bool isMountPointRoot(const std::string &path)
 {
     if (path.empty()) {
@@ -241,11 +263,11 @@ FilesystemRepairResult repairFilesystem(const std::string &mountPoint)
         return result;
     }
     // Repair() answers with whether the filesystem is consistent now.
+    result.checked = true;
     result.repaired = repaired.output.find("true") != std::string::npos;
     result.message = result.repaired
         ? "The filesystem was checked and repaired."
-        : "The check ran, but the filesystem is still damaged. A copy of what is on it, then a fresh format, is "
-          "the way back from here."
+        : "The check ran, but the filesystem is still damaged."
           + std::string(remounted.exitCode == 0 ? "" : " The stick could not be mounted again either.");
     return result;
 #elif defined(__APPLE__)
@@ -253,6 +275,7 @@ FilesystemRepairResult repairFilesystem(const std::string &mountPoint)
     // handles unmounting around its own repair.
     const auto repaired = runCommand({"diskutil", "repairVolume", device});
     result.repaired = repaired.exitCode == 0;
+    result.checked = result.repaired;
     result.message = result.repaired ? "The filesystem was checked and repaired." : repaired.output;
     return result;
 #elif defined(_WIN32)
@@ -285,6 +308,7 @@ FilesystemRepairResult repairFilesystem(const std::string &mountPoint)
     ::GetExitCodeProcess(execInfo.hProcess, &exitCode);
     ::CloseHandle(execInfo.hProcess);
     result.repaired = exitCode == 0;
+    result.checked = result.repaired;
     result.message = result.repaired ? "The filesystem was checked and repaired."
                                      : "The check ran but reported a problem it could not fix.";
     return result;

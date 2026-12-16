@@ -39,6 +39,8 @@
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
+#include "gui/edit/stick_trouble_notes.hpp"
+#include "gui/media_controller.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/local_file_url.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cleanup_writer.hpp"
@@ -1072,6 +1074,14 @@ LibraryConsistencyController::LibraryConsistencyController(QObject *parent) : QO
 {
     connect(&m_repairWatcher, &QFutureWatcher<infrastructure::media::FilesystemRepairResult>::finished, this,
             &LibraryConsistencyController::onFilesystemRepairFinished);
+    connect(&m_troubleWatcher, &QFutureWatcher<QString>::finished, this, [this]() {
+        QString thrown;
+        const QString trouble = gui::takeResult(m_troubleWatcher, &thrown);
+        if (thrown.isEmpty() && trouble != m_stickTrouble) {
+            m_stickTrouble = trouble;
+            emit stickHealthChanged();
+        }
+    });
     connect(&m_importStateWatcher, &QFutureWatcher<infrastructure::engine::RekordboxImportState>::finished, this,
             [this]() {
                 QString thrown;
@@ -1126,6 +1136,7 @@ LibraryConsistencyController::~LibraryConsistencyController()
     m_pendingScanFormats.clear();
     endStickReads();
     awaitQuietly(m_repairWatcher);
+    awaitQuietly(m_troubleWatcher);
     awaitQuietly(m_importStateWatcher);
     awaitQuietly(m_deleteLookupWatcher);
 }
@@ -1364,6 +1375,7 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     if (m_stickReadOnly != wasReadOnly) {
         emit stickHealthChanged();
     }
+    readStickTrouble(stickRoot);
     // Deliberately NOT clearing m_playlistNames/m_playlistTrackCounts
     // here: this scan() call is itself reachable synchronously from
     // inside PlaylistPickerCombo's own row-delegate onClicked handler
@@ -2148,6 +2160,27 @@ void LibraryConsistencyController::setFilesystemRepairForTesting(
     filesystemRepairOverride() = std::move(repair);
 }
 
+void LibraryConsistencyController::readStickTrouble(const QString &stickRoot)
+{
+    if (stickRoot.isEmpty()) {
+        return;
+    }
+    QString label;
+    bool isSdCard = false;
+    if (auto *media = qobject_cast<MediaController *>(EditSessionRegistry::instance()->mediaController())) {
+        for (const application::DetectedStick &stick : media->sticksModel()->sticks()) {
+            if (stick.mounted && qtPathFromUtf8(stick.mountPoint) == stickRoot) {
+                label = QString::fromStdString(stick.label);
+                isSdCard = stick.isSdCard;
+            }
+        }
+    }
+    m_troubleWatcher.setFuture(
+        QtConcurrent::run([root = pathToUtf8(pathFromQString(stickRoot)), label = label.toStdString(), isSdCard]() {
+            return MediaController::troubleWord(stickTroubleNow(root, label, isSdCard));
+        }));
+}
+
 void LibraryConsistencyController::repairStickFilesystem()
 {
     if (m_repairingFilesystem) {
@@ -2201,7 +2234,13 @@ void LibraryConsistencyController::repairStickFilesystem()
     // stick, and none of it belongs on the UI thread.
     auto repair = filesystemRepairOverride();
     m_repairWatcher.setFuture(QtConcurrent::run([stickRoot, repair]() {
-        return repair ? repair(stickRoot) : infrastructure::media::repairFilesystem(stickRoot);
+        const auto stick = stickWriteKeyFor(stickRoot, {});
+        const auto result = repair ? repair(stickRoot) : infrastructure::media::repairFilesystem(stickRoot);
+        if (result.checked && !result.declined) {
+            noteStickTrouble(stick, result.repaired ? domain::StickTroubleNote::Event::Repaired
+                                                    : domain::StickTroubleNote::Event::RepairFailed);
+        }
+        return result;
     }));
 }
 
@@ -2237,6 +2276,7 @@ void LibraryConsistencyController::onFilesystemRepairFinished()
         pathToUtf8(pathFromQString(m_enginePath.isEmpty() ? m_rekordboxPath : m_enginePath).parent_path());
     m_stickReadOnly = infrastructure::media::isMountedReadOnly(stickRoot);
     emit stickHealthChanged();
+    readStickTrouble(pathToQString(pathFromUtf8(stickRoot)));
     const bool worked = result.repaired && !m_stickReadOnly;
     emit filesystemRepairFinished(worked, result.declined, m_filesystemMessage);
     if (result.declined) {

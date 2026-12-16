@@ -130,7 +130,7 @@ Item {
     // it cannot: a click opens Library Health rather than only
     // explaining, since the repair lives there.
     readonly property string readOnlyNote:
-        "This stick is mounted read-only: its filesystem needs checking. Library Health can do that."
+        "This stick cannot be written to. Library Health says why, and what to do."
     readonly property string lockNote: "Another Seabass instance is editing this library"
     readonly property string checkingNote:
         "Seabass is still checking whether this stick can be written to. This takes a moment; if it stays like this, the stick is not answering: unplug it and plug it in again."

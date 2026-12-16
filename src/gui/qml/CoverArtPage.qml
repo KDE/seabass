@@ -265,7 +265,7 @@ Page {
                     && !consistencyController?.stickReadOnly
                 ToolTip.visible: hovered
                 ToolTip.text: consistencyController?.stickReadOnly
-                    ? "This stick is read-only until its filesystem has been checked. Library Health offers that."
+                    ? "This stick cannot be written to. Library Health says why, and what to do."
                     : consistencyController?.artworkRepairStaged
                     ? "Take this back out of the changes to save"
                     : "Stage copying each image into Engine Library/Artwork and pointing the track at it, or into "
@@ -285,7 +285,7 @@ Page {
                     && !consistencyController?.stickReadOnly
                 ToolTip.visible: hovered
                 ToolTip.text: consistencyController?.stickReadOnly
-                    ? "This stick is read-only until its filesystem has been checked. Library Health offers that."
+                    ? "This stick cannot be written to. Library Health says why, and what to do."
                     : "Stage copying each cover into Engine Library/Artwork and pointing the track at it, the way "
                       + "Engine stores its own, so Engine DJ on a computer shows them too. Save writes it."
                 onClicked: consistencyController?.embedPlayerOnlyArtwork()

@@ -104,7 +104,7 @@ Page {
     // takes a fresh copy of a row whenever the model says it changed, and
     // the stick row and the cards get the new object.
     readonly property var rowRoles: ["label", "mountPoint", "devicePath", "mounted", "hasRekordbox", "hasEngine",
-        "hasOneLibrary", "syncNeeded", "engineUpdate", "slowWrite", "rekordboxPath", "enginePath", "isSdCard", "isFolder", "isBrowsedBackup", "libraryAccessDenied", "libraryId",
+        "hasOneLibrary", "syncNeeded", "engineUpdate", "slowWrite", "trouble", "rekordboxPath", "enginePath", "isSdCard", "isFolder", "isBrowsedBackup", "libraryAccessDenied", "libraryId",
         "safeToUnplug", "readOnly", "readOnlyKnown", "capacityBytes", "freeBytes", "totalBytes"]
     property var rows: []
     property bool rowsLoaded: false
@@ -832,6 +832,8 @@ Page {
                                 root.rekordboxExportSyncRequested(stickLabel, rekordboxPath, enginePath)
                             onStickPerformanceRequested: (stickLabel, rekordboxPath, enginePath, mountPoint) =>
                                 root.stickPerformanceRequested(stickLabel, rekordboxPath, enginePath, mountPoint)
+                            onLibraryHealthRequested: (stickLabel, rekordboxPath, enginePath) =>
+                                root.libraryHealthRequested(stickLabel, rekordboxPath, enginePath)
                         }
 
                         GroupHeading {

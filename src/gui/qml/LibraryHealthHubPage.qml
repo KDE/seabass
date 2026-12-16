@@ -183,8 +183,9 @@ Page {
                 repairOutcomeDialog.headline = message.length > 0 ? message
                     : "The check could not repair this stick's filesystem.";
                 repairOutcomeDialog.detailText = "The stick still refuses writes, so nothing on this page can be "
-                    + "fixed while it is like this. Copy what is on it first (Backups can still read it) and "
-                    + "then a fresh format is the way back.";
+                    + "fixed while it is like this. Back it up now, while it can still be read. A stick whose "
+                    + "filesystem cannot be repaired is often worn out: don't take it to a gig, and copy your "
+                    + "music to a new stick.";
             }
             repairOutcomeDialog.open();
         }
@@ -279,18 +280,30 @@ Page {
     readonly property bool stickAwayExpected: healthController.repairingFilesystem
 
     readonly property string blockedByReadOnly: healthController.stickReadOnly
-        ? "This stick is read-only until its filesystem has been checked. See the card above."
+        ? "This stick cannot be written to. See the card above."
         : ""
 
     readonly property string filesystemSummary: {
         if (healthController.repairingFilesystem) {
             return "Checking and repairing this stick's filesystem. Its own permission prompt may ask first.";
         }
+        if (healthController.stickTrouble === "worn") {
+            return "This stick is probably worn out. Don't take it to a gig: back it up now, while it can still be "
+                + "read, and copy your music to a new stick."
+                + (healthController.stickReadOnly
+                    ? " If the stick has a lock switch, look at that first. You can also have its filesystem checked."
+                    : "");
+        }
+        if (healthController.stickTrouble === "switch") {
+            return "This card is write-protected. Slide the lock switch on the card or its adapter, then put it in "
+                + "again.";
+        }
         if (healthController.stickReadOnly) {
-            return "This stick is mounted read-only, so nothing can be written to it. That is what a stick pulled "
-                + "out mid-write leaves behind: the filesystem is damaged and the system refuses to write to it "
-                + "until it has been checked. Back it up before the check runs: reading still works, and a "
-                + "copy made now is the last one taken before anything moves.";
+            return "This stick cannot be written to. Its filesystem may be damaged, which is what pulling a stick "
+                + "out mid-write leaves behind: the system refuses to write to it until it has been checked. Back "
+                + "it up before the check runs: reading still works, and a copy made now is the last one taken "
+                + "before anything moves. If it cannot be written to after the check either, the stick is probably "
+                + "worn out.";
         }
         if (healthController.filesystemMessage.length > 0) {
             return healthController.filesystemMessage;
@@ -692,12 +705,18 @@ Page {
                 title: "The stick itself"
                 summary: root.filesystemSummary
                 running: healthController.repairingFilesystem
-                ok: !healthController.stickReadOnly
-                failed: healthController.stickReadOnly
-                actionLabel: healthController.stickReadOnly ? "Check and Repair" : ""
+                // A worn stick can take writes at the moment: then there is
+                // nothing to check, and the backup is what is offered.
+                readonly property bool onlyBackUp: !healthController.stickReadOnly
+                    && healthController.stickTrouble === "worn"
+                ok: !healthController.stickReadOnly && !onlyBackUp
+                failed: healthController.stickReadOnly || onlyBackUp
+                actionLabel: onlyBackUp ? "Back Up"
+                    : healthController.stickReadOnly && healthController.stickTrouble !== "switch"
+                    ? "Check and Repair" : ""
                 actionEnabled: !healthController.repairingFilesystem && !root.scanning
                 actionDisabledReason: root.scanning ? "Wait for the scan to finish" : ""
-                onActionRequested: repairAdviceDialog.open()
+                onActionRequested: onlyBackUp ? root.backupRequested(root.stickRoot) : repairAdviceDialog.open()
             }
 
             HealthCheckCard {

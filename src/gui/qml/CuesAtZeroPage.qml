@@ -81,7 +81,7 @@ HealthCheckPage {
             // final, or click it and believe the cues are
             // already gone.
             ToolTip.text: consistencyController?.stickReadOnly
-                ? "This stick is read-only until its filesystem has been checked. Library Health offers that."
+                ? "This stick cannot be written to. Library Health says why, and what to do."
                 : consistencyController?.unstagedJunkCueCount === 0
                 ? "Every one of them is staged already. Press Save to write it."
                 : "Stage removing every cue at 0:00 listed, in all catalogs. Save writes it."

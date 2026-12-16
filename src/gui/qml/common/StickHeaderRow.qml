@@ -64,6 +64,8 @@ Rectangle {
     // The "Writes slowly" badge: USB Stick Performance is where the stick's
     // speed is measured and its wear checked.
     signal stickPerformanceRequested(string stickLabel, string rekordboxPath, string enginePath, string mountPoint)
+    // The trouble badge's click.
+    signal libraryHealthRequested(string stickLabel, string rekordboxPath, string enginePath)
 
     // How far the stick's name sits from this row's left edge, so the
     // pane can put its group heading and cards on the same line: read off
@@ -109,6 +111,26 @@ Rectangle {
         return text;
     }
     readonly property bool isSdCard: root.hasRow && root.row.isSdCard === true
+    // "", "switch", "filesystem" or "worn": DetectedStickListModel's
+    // TroubleRole (#364).
+    readonly property string trouble: root.mounted && root.hasRow ? String(root.row.trouble || "") : ""
+    readonly property string troubleTooltip: {
+        if (root.trouble === "switch") {
+            return "This card is write-protected. Slide the lock switch on the card or its adapter, "
+                + "then put it in again.";
+        }
+        if (root.trouble === "filesystem") {
+            return "This stick cannot be written to. Its file system may be damaged, for example because it was "
+                + "pulled out too early. Back it up, then let Library Health check it."
+                + "\n\nClick to open Library Health.";
+        }
+        if (root.trouble === "worn") {
+            return "This stick is probably worn out. Don't take it to a gig: back it up now, while it can still be "
+                + "read, and copy your music to a new stick. If it has a lock switch, look at that first."
+                + "\n\nClick to open Library Health.";
+        }
+        return "";
+    }
     readonly property bool isFolder: root.hasRow && root.row.isFolder === true
     readonly property bool safeToUnplug: root.hasRow && root.row.safeToUnplug === true
     // Hidden rather than shown as "0 B" when the locator could not read
@@ -357,6 +379,19 @@ Rectangle {
                                         root.syncRequested(root.label, rekordboxPath, enginePath);
                                     }
                                 }
+                            }
+                            StatusBadge {
+                                objectName: "troubleBadge"
+                                visible: root.trouble.length > 0
+                                label: root.trouble === "worn" ? "Don't use for gigs"
+                                    : root.trouble === "switch" ? "Write-protected" : "Cannot be written to"
+                                badgeColor: root.trouble === "worn" ? Theme.danger : Theme.warnIcon
+                                iconName: "dialog-warning"
+                                clickable: root.trouble !== "switch"
+                                tooltipText: root.troubleTooltip
+                                onClicked: root.libraryHealthRequested(
+                                    root.label, root.hasRow ? String(root.row.rekordboxPath || "") : "",
+                                    root.hasRow ? String(root.row.enginePath || "") : "")
                             }
                             StatusBadge {
                                 objectName: "slowWriteBadge"

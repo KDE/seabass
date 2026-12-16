@@ -67,6 +67,7 @@
 #include "../scratch_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "synth_track/synth_track.hpp"
+#include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
@@ -3450,6 +3451,15 @@ public:
             m_repairMayFinish.reset();
         }
     }
+
+    // What is said of every stick from now on (#364); restored with
+    // restoreStickTrouble().
+    Q_INVOKABLE void makeSticksWorn()
+    {
+        seabass::gui::setStickTroubleForTesting(
+            [](const std::string &) { return seabass::domain::StickTrouble::ProbablyWornOut; });
+    }
+    Q_INVOKABLE void restoreStickTrouble() { seabass::gui::setStickTroubleForTesting({}); }
 
     // The next filesystem repair throws `message` from its worker thread.
     Q_INVOKABLE void makeFilesystemRepairThrow(const QString &message)

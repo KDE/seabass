@@ -176,6 +176,40 @@ TestCase {
         verify(!findChild(unmounted, "slowWriteBadge").visible);
     }
 
+    // A stick that cannot be written to (TroubleRole, #364): what to do
+    // first, and the way to Library Health. A worn one is said in red.
+    function test_troubleBadgeLeadsToLibraryHealth() {
+        verify(!findChild(makeRow(makeStick({})), "troubleBadge").visible, "no answer yet: no badge");
+        verify(!findChild(makeRow(makeStick({trouble: ""})), "troubleBadge").visible, "nothing wrong: no badge");
+        verify(!findChild(makeRow(makeStick({trouble: "worn", mounted: false})), "troubleBadge").visible);
+
+        const damaged = findChild(makeRow(makeStick({trouble: "filesystem"})), "troubleBadge");
+        verify(damaged.visible);
+        compare(damaged.label, "Cannot be written to");
+        compare(String(damaged.badgeColor), String(Theme.warnIcon));
+        verify(damaged.tooltipText.includes("Back it up, then let Library Health check it."), damaged.tooltipText);
+
+        const locked = findChild(makeRow(makeStick({trouble: "switch"})), "troubleBadge");
+        compare(locked.label, "Write-protected");
+        verify(!locked.clickable, "a switch is nothing Seabass can slide");
+
+        const row = makeRow(makeStick({trouble: "worn"}));
+        const worn = findChild(row, "troubleBadge");
+        compare(worn.label, "Don't use for gigs");
+        compare(String(worn.badgeColor), String(Theme.danger));
+        verify(worn.tooltipText.startsWith("This stick is probably worn out. Don't take it to a gig: back it up now"),
+               worn.tooltipText);
+        for (const badge of [damaged, locked, worn]) {
+            verify(!/[\u2013\u2014]|--/.test(badge.tooltipText), "no dashes on screen");
+        }
+        const spy = createTemporaryObject(spyComponent, testCase, {target: row, signalName: "libraryHealthRequested"});
+        mouseClick(worn);
+        tryCompare(spy, "count", 1, 2000);
+        compare(spy.signalArguments[0][0], "MAIN");
+        compare(spy.signalArguments[0][1], "/media/MAIN/PIONEER");
+        compare(spy.signalArguments[0][2], "/media/MAIN/Engine Library");
+    }
+
     function makeRow(stick, overrides, groundWidth) {
         // The newest on top: a click must land on the row just made.
         const groundProps = {z: ++testCase.grounds};
