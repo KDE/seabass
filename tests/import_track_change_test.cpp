@@ -840,9 +840,10 @@ int main(int argc, char **argv)
     // 13. A file copied ahead (CopyAhead) is renamed into its place by
     //     the save, not copied again: the source can be gone by then. Undo
     //     takes it away as it does a file the save copied. A copy that was
-    //     not flushed, whose bytes changed on the stick, or that was made
-    //     for another place is dropped and removed, and the track copied
-    //     from the computer. A save after a cancelled copy ahead
+    //     not flushed or whose bytes changed on the stick is dropped and
+    //     removed; one made for another place is dropped and left there,
+    //     since it may be another track's. The track is then copied from
+    //     the computer. A save after a cancelled copy ahead
     //     (removeCopied, no setCopiedAhead) copies as before.
     {
         using infrastructure::track_import::CopyAhead;
@@ -893,17 +894,23 @@ int main(int argc, char **argv)
             std::cout << "case 13a (a file copied ahead is renamed into place, not copied twice; Undo takes it) OK\n";
         }
         {
-            // A copy ahead the save cannot take is dropped and removed, and
-            // the track copied from the computer: not flushed, changed on
-            // the stick, or made for another place.
-            const auto savedFromComputer = [&](const std::shared_ptr<ImportTrackChange> &change, const fs::path &left) {
+            // A copy ahead the save cannot take is dropped, and the track
+            // copied from the computer: not flushed or changed on the stick
+            // (removed), or made for another place (left for its owner).
+            const auto savedFromComputer = [&](const std::shared_ptr<ImportTrackChange> &change,
+                                               const fs::path &left,
+                                               bool removed = true) {
                 const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
                 if (!saved.error.isEmpty()) {
                     std::cerr << "save: " << saved.error.toStdString() << "\n";
                 }
                 assert(saved.error.isEmpty() && saved.appliedIds == QStringList{change->id()});
                 assert(testing::fileBytes(destination) == sourceBytes && "copied from the computer");
-                assert(!fs::exists(left) && "the copy ahead that was not taken is removed");
+                if (removed) {
+                    assert(!fs::exists(left) && "the copy ahead that was not taken is removed");
+                } else {
+                    assert(fs::exists(left) && "a copy ahead made for another place is not this track's to remove");
+                }
                 const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
                 assert(undone.error.isEmpty() && !fs::exists(destination));
                 assert(countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
@@ -933,8 +940,9 @@ int main(int argc, char **argv)
             assert(other.flush().empty() && fs::exists(elsewhereWaiting));
             change = makeChange(source);
             change->setCopiedAhead(*other.copied(0));
-            savedFromComputer(change, elsewhereWaiting);
+            savedFromComputer(change, elsewhereWaiting, false);
             assert(!fs::exists(elsewhere));
+            assert(other.removeCopied() == std::vector<fs::path>{elsewhereWaiting} && !fs::exists(elsewhereWaiting));
 
             // With the computer's file gone too, the change fails, and
             // nothing is written.
@@ -948,7 +956,8 @@ int main(int argc, char **argv)
             assert(!fs::exists(destination) && !fs::exists(waiting));
             assert(countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
             std::cout << "case 13b (a copy ahead not flushed, changed on the stick or made for another place is "
-                         "dropped and the track copied from the computer; without that file the change fails) OK\n";
+                         "dropped, the last left for its owner, and the track copied from the computer; without "
+                         "that file the change fails) OK\n";
         }
         {
             CopyAhead::Options options;

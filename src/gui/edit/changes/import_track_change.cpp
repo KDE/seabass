@@ -745,12 +745,14 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // since. A copy that is not all of that
     // is dropped, said in the log and removed, and the track is copied
     // from the computer as if there had been none: one bad copy ahead
-    // does not cost the whole save.
+    // does not cost the whole save. A copy made for another place is
+    // dropped but left where it is: it may be another track's.
     std::optional<std::string> waiting;
     if (m_copiedAhead) {
         const infrastructure::track_import::CopiedAhead &ahead = *m_copiedAhead;
         std::string unusable;
-        if (pathFromUtf8(destination).lexically_normal() != ahead.destination.lexically_normal()) {
+        const bool elsewhere = pathFromUtf8(destination).lexically_normal() != ahead.destination.lexically_normal();
+        if (elsewhere) {
             unusable = "it was made for another place";
         } else if (!ahead.flushed) {
             unusable = "it was not written out to the stick";
@@ -759,7 +761,7 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         }
         if (unusable.empty()) {
             waiting = pathToUtf8(ahead.waiting);
-        } else {
+        } else if (!elsewhere) {
             std::error_code removeError;
             const fs::file_status status = fs::symlink_status(infrastructure::longPathSafe(ahead.waiting), removeError);
             // Only a file under a waiting name: never one a library names.
@@ -767,6 +769,8 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
                 && pathToUtf8(ahead.waiting.filename()).ends_with(infrastructure::track_import::ImportVerifiedSuffix)) {
                 fs::remove(infrastructure::longPathSafe(ahead.waiting), removeError);
             }
+        }
+        if (!unusable.empty()) {
             ctx.log().record(std::string(Label) + ": " + m_track.stickPath + ": the copy made ahead of the save is not used ("
                              + unusable + "); copied from the computer instead");
         }
