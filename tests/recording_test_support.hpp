@@ -27,6 +27,9 @@
 #include <vector>
 
 #include "infrastructure/paths/utf8_path.hpp"
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+#include "infrastructure/audio/ffmpeg_audio_reader.hpp"
+#endif
 
 namespace recording_test
 {
@@ -170,8 +173,9 @@ struct Decoded
 };
 
 // Every sample of a file through QAudioDecoder in the file's own format.
-// For short files only: it holds all of them.
-inline Decoded decodeAll(const std::string &path)
+// For short files only: it holds all of them. Only where the build has no
+// decoder of its own on FFmpeg's libraries: see decodeAll().
+inline Decoded decodeAllThroughQt(const std::string &path)
 {
     Decoded decoded;
     QAudioDecoder decoder;
@@ -220,6 +224,37 @@ inline Decoded decodeAll(const std::string &path)
     loop.exec();
     decoder.stop();
     return decoded;
+}
+
+// Every sample of a file in the file's own format. For short files only:
+// it holds all of them. Through FfmpegAudioReader where the build has it:
+// QAudioDecoder decodes with FFmpeg's frame threads while its renderer
+// reads the decoder's channel layout from another thread, so under load
+// it now and then sees the layout empty ("[SWR] Input channel layout ""
+// is invalid") and then stalls, or with some Qt builds crashes in
+// swr_init (CI, 16 Dec). The reader runs one thread, the caller's. It is
+// FFmpeg's FLAC decoder either way, so the check loses no independence.
+inline Decoded decodeAll(const std::string &path)
+{
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+    Decoded decoded;
+    seabass::infrastructure::audio::FfmpegAudioReader reader(path);
+    while (const auto chunk = reader.nextIntegers()) {
+        decoded.rate = chunk->sampleRate;
+        decoded.channels = chunk->channels;
+        const std::size_t count = chunk->frames * static_cast<std::size_t>(chunk->channels);
+        for (std::size_t i = 0; i < count; ++i) {
+            decoded.samples.push_back(scaled32(chunk->samples[i], chunk->bitsPerSample));
+        }
+    }
+    decoded.error = reader.error();
+    if (decoded.error.empty() && reader.damagedPackets() > 0) {
+        decoded.error = std::to_string(reader.damagedPackets()) + " packets damaged";
+    }
+    return decoded;
+#else
+    return decodeAllThroughQt(path);
+#endif
 }
 
 // Whether `decoded` is the signal of `spec`, every sample.
