@@ -213,7 +213,10 @@ int main()
         {
             const auto noted = writeReader.take();
             const auto sawPath = [&noted](const char *suffix) {
-                return std::any_of(noted.paths.begin(), noted.paths.end(), [suffix](const std::string &path) {
+                return std::any_of(noted.paths.begin(), noted.paths.end(), [suffix](std::string path) {
+                    // A noted path is native, backslashes on Windows: fold
+                    // them before the suffix compare.
+                    std::replace(path.begin(), path.end(), '\\', '/');
                     return path.size() >= std::strlen(suffix)
                         && path.compare(path.size() - std::strlen(suffix), std::string::npos, suffix) == 0;
                 });
