@@ -582,6 +582,10 @@ TestCase {
         compare(importNow.text, "Import 3 tracks");
         mouseClick(importNow);
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["importNow"]]));
+        fake.importNowCount = 1;
+        tryVerify(() => findChild(strip, "passiveProgressAction_importNow").text === "Import 1 track", 5000,
+                  "one track in the singular");
+        fake.importNowCount = 3;
         fake.canImportNow = false;
         fake.copyingAhead = true;
         fake.aheadTotal = 3;
@@ -591,6 +595,11 @@ TestCase {
         compare(note.text, "1 of 3 tracks copied to the stick. They are saved as soon as the analysis is done. "
                            + "Do not remove the stick until then.");
         verify(note.text.indexOf("\u2014") < 0 && note.text.indexOf("--") < 0, "no dashes on screen");
+        fake.aheadTotal = 1;
+        fake.aheadOnStick = 0;
+        compare(note.text, "0 of 1 track copied to the stick. It is saved as soon as the analysis is done. "
+                           + "Do not remove the stick until then.");
+        fake.aheadTotal = 3;
         fake.aheadOnStick = 3;
         compare(note.text.indexOf("3 of 3"), 0);
         // Cancel stops the analysis and its copy alike.

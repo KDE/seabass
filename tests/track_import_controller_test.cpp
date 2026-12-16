@@ -6442,6 +6442,14 @@ int main(int argc, char **argv)
                                       false));
         assert(controller.queue().size() == 2);
         assert(controller.queue().at(1).toMap().value("name").toString() == QLatin1String("More"));
+        // One file is one more track, in the singular.
+        assert(controller.importFiles(pioneer,
+                                      engine,
+                                      {QUrl::fromLocalFile(pathToQString(computer / "More" / "more one.wav"))},
+                                      QStringLiteral("First"),
+                                      false));
+        assert(controller.queue().size() == 3);
+        assert(controller.queue().at(2).toMap().value("name").toString() == QLatin1String("Import 1 more track"));
         while (!controller.queue().isEmpty()) {
             assert(controller.dropQueued(controller.queue().front().toMap().value("id").toInt()));
         }

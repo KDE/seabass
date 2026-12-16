@@ -932,9 +932,10 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
             std::none_of(request.offered.begin(), request.offered.end(), [](const std::string &offered) {
                 return QFileInfo(QString::fromStdString(offered)).isDir();
             });
-        queued.name = m_keep && filesOnly ? tr("Import %n more tracks", "", count)
-            : count > 1                   ? tr("%1 and %2 more").arg(first).arg(count - 1)
-                                          : first;
+        queued.name = m_keep && filesOnly
+            ? (count == 1 ? tr("Import 1 more track") : tr("Import %1 more tracks").arg(count))
+            : count > 1 ? tr("%1 and %2 more").arg(first).arg(count - 1)
+                        : first;
         queued.request = std::move(request);
         queued.joinsFirst = joinsFirst;
         queued.id = m_nextQueueId++;
