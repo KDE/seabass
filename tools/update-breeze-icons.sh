@@ -104,4 +104,6 @@ actions/22/list-add.svg
 status/22/dialog-warning.svg
 actions/22/waveform.svg
 actions/22/go-jump.svg
+# Browse playlist list: the New Folder entry
+actions/22/folder-new.svg
 LIST
