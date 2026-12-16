@@ -62,6 +62,12 @@ TestCase {
             property var pendingAdditions: ({})
             property var pendingMoves: ({})
             signal pendingChanged()
+            // The real controller emits this when a create's lookup has
+            // staged it (createPlaylist returns before that).
+            signal createStaged(string playlist)
+            // The real controller emits this when a create's lookup
+            // refuses the name instead (nothing is staged then).
+            signal createRefused(string playlist)
             // The save finished and wrote the staged playlists: what the
             // real controller emits after a Save that wrote anything.
             signal playlistsSaved()
@@ -90,11 +96,38 @@ TestCase {
                     stager.restart();
                 }
             }
+            // The lookup a create waits for before it stages (the real
+            // controller stages from its async lookup and only then says
+            // so, with createStaged). Off, a create stages at once. On,
+            // it stages -- or refuses with createLookupRefusal, or with
+            // "already a playlist" for a name in existingPlaylists, and
+            // says so with createRefused -- when the stager runs.
+            property bool asyncCreateLookup: false
+            property string createLookupRefusal: ""
+            property var existingPlaylists: []
             function createPlaylist(rekordboxPath, enginePath, name) {
                 calls.push(["create", rekordboxPath, enginePath, name]);
+                if (asyncCreateLookup) {
+                    queued.push(() => {
+                        if (createLookupRefusal !== "" || existingPlaylists.indexOf(name) >= 0) {
+                            errorMessage = createLookupRefusal !== ""
+                                ? createLookupRefusal
+                                : "There is already a playlist \"" + name + "\".";
+                            createRefused(name);
+                            return;
+                        }
+                        staged["n:" + name] = true;
+                        newPlaylists = newPlaylists.concat([name]);
+                        pendingRevision++;
+                        createStaged(name);
+                    });
+                    stager.restart();
+                    return true;
+                }
                 staged["n:" + name] = true;
                 newPlaylists = newPlaylists.concat([name]);
                 pendingRevision++;
+                createStaged(name);
                 return true;
             }
             // Folders and moves: recorded, and staged for the list to show,
@@ -2863,6 +2896,259 @@ TestCase {
                 "Held Track 1000"]]));
         tryCompare(t.card, "visible", false);
         verify(!isAccentOutlined(target));
+        cleanupExperimental();
+    }
+
+    // A track dragged onto the "New Playlist..." row (or the empty part
+    // of the list, as files go) makes a new playlist with that track in
+    // it: the row wears the same outline while the track is held over it,
+    // the name is asked the same way as the row's click, and the create
+    // and the add are staged in that order, written at Save (#343).
+    function test_aTrackDroppedOnTheCreateRowMakesANewPlaylistWithIt() {
+        const t = makeDragPage();
+        // The drop must not open a playlist first: a slow machine passes
+        // springLoadDelay between the hover and the drop (see the row
+        // drop test above).
+        t.sidebar.springLoadDelay = 60000;
+        const row = trackRow(t, 0);
+        compare(row.title, "Held Track 1000");
+        const create = findChild(t.page, "createPlaylistRow");
+        verify(create !== null);
+        tryCompare(create, "visible", true);
+        compare(findChild(t.page, "createPlaylistDropOutline").visible, false, "no track held, no outline");
+
+        dragOnto(row, create);
+        compare(t.page.dragging, true, "a drag");
+        // The same outline the file import puts over the row.
+        tryCompare(findChild(t.page, "createPlaylistDropOutline"), "visible", true);
+        dropOnto(row, create);
+        // The card lets go without asking: the name is asked instead.
+        compare(t.card.confirming, false);
+        tryCompare(t.card, "visible", false);
+        compare(t.fake.calls.length, 0, "nothing staged on the drop");
+        const dialog = findChild(t.page, "createPlaylistDialog");
+        verify(dialog !== null);
+        tryCompare(dialog, "opened", true, 5000, "the name is asked, as the click asks");
+        compare(t.fake.calls.length, 0, "nothing staged before the name is given");
+        findChild(t.page, "newPlaylistNameField").text = "Fresh Set";
+        dialog.accept();
+        // Until the popup is fully closed (past its closing fade, which
+        // the desktop style draws) it still takes the presses meant for
+        // the list below it.
+        tryVerify(() => !dialog.visible, 5000, "the name dialog is fully closed");
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["create", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh Set"],
+            ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Fresh Set",
+             "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000"]]),
+            "the create first, the track into it");
+
+        // The empty part of the list takes the drop the same way.
+        const row2 = trackRow(t, 1);
+        const at = t.sidebar.mapToItem(row2, t.sidebar.width / 2, t.sidebar.height - 15);
+        mousePress(row2, grabPoint(row2).x, grabPoint(row2).y, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row2, grabPoint(row2).x - 6 * i, grabPoint(row2).y + 2 * i, 0, Qt.LeftButton);
+        }
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(row2, at.x + (4 - i) * 12, at.y + (4 - i) * 6, 0, Qt.LeftButton);
+        }
+        mouseMove(row2, at.x + 1, at.y, 0, Qt.LeftButton);
+        compare(t.page.dragging, true);
+        mouseRelease(row2, at.x + 1, at.y, Qt.LeftButton);
+        tryCompare(dialog, "opened", true, 5000, "the empty part asks for the name too");
+        const callsBefore = t.fake.calls.length;
+        dialog.reject();
+        tryVerify(() => !dialog.visible, 5000, "the name dialog is fully closed again");
+        compare(t.fake.calls.length, callsBefore, "a cancelled name stages nothing");
+        cleanupExperimental();
+    }
+
+    // A name typed with padding around it ("  Padded Set  ") is trimmed
+    // where the page reads the field: the create and the add of the dropped
+    // track both take "Padded Set", and a padded duplicate of a playlist
+    // the stick has is seen as that duplicate, so no add is staged into a
+    // name that does not exist (#343).
+    function test_aPaddedPlaylistNameIsTrimmedForTheCreateAndTheAdd() {
+        const t = makeDragPage();
+        t.sidebar.springLoadDelay = 60000;
+        const dialog = findChild(t.page, "createPlaylistDialog");
+        const field = findChild(t.page, "newPlaylistNameField");
+
+        // A fresh name, padded: both calls take the trimmed spelling.
+        const row = trackRow(t, 0);
+        const create = findChild(t.page, "createPlaylistRow");
+        dragOnto(row, create);
+        dropOnto(row, create);
+        tryCompare(dialog, "opened", true, 5000);
+        field.text = "  Padded Set  ";
+        dialog.accept();
+        tryVerify(() => !dialog.visible, 5000);
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["create", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Padded Set"],
+            ["add", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Padded Set",
+             "/nonexistent/HELD/Contents/held-1000.mp3", "Held Track 1000"]]),
+            "the create and the add both take the trimmed name");
+
+        // A padded duplicate of "Held Playlist" (the stick has it): the
+        // create is asked with the trimmed name, and the duplicate guard
+        // sees it, so no add goes to a playlist that does not exist.
+        const callsBefore = t.fake.calls.length;
+        const row2 = trackRow(t, 1);
+        dragOnto(row2, create);
+        dropOnto(row2, create);
+        tryCompare(dialog, "opened", true, 5000);
+        field.text = " Held Playlist ";
+        dialog.accept();
+        tryVerify(() => !dialog.visible, 5000);
+        compare(JSON.stringify(t.fake.calls.slice(callsBefore)), JSON.stringify([
+            ["create", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Playlist"]]),
+            "the create alone: the duplicate takes no track");
+        verify(!t.fake.calls.slice(callsBefore).some(c => c[0] === "add"), "no add staged under the padded name");
+        cleanupExperimental();
+    }
+
+    // The create's lookup can still refuse the name after the dialog was
+    // accepted (a library the scan did not list has it, or the stick has no
+    // library to add to): the add of the dropped track is staged only once
+    // the create is confirmed, so a refused create stages no add, and the
+    // refusal (createRefused) clears what the accepted dialog left waiting,
+    // so a later create of the same name through another path that shares
+    // the controller stages no stale add either (#343).
+    function test_aNameTheCreateLookupRefusesStagesNoAdd() {
+        const t = makeDragPage();
+        t.sidebar.springLoadDelay = 60000;
+        t.fake.asyncCreateLookup = true;
+        t.fake.createLookupRefusal = "There is already a playlist \"Set\" (in rekordbox).";
+        const row = trackRow(t, 0);
+        const create = findChild(t.page, "createPlaylistRow");
+        dragOnto(row, create);
+        dropOnto(row, create);
+        const dialog = findChild(t.page, "createPlaylistDialog");
+        tryCompare(dialog, "opened", true, 5000);
+        findChild(t.page, "newPlaylistNameField").text = "Set";
+        dialog.accept();
+        tryVerify(() => !dialog.visible, 5000);
+        // The create was asked for; its confirmation has not come yet, so
+        // nothing but the create is staged -- not even while the lookup is
+        // still out.
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["create", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Set"]]),
+            "the create alone while its lookup is out");
+        // The lookup refuses: the refusal is said, and still no add.
+        const message = findChild(t.page, "playlistEditMessage");
+        tryCompare(message, "opened", true, 5000, "the refusal is shown");
+        compare(message.headline, "There is already a playlist \"Set\" (in rekordbox).");
+        tryVerify(() => t.fake.calls.filter(c => c[0] === "add").length === 0, 1000,
+                  "no add after the refused create");
+        verify(!t.fake.isNewPlaylistStaged("Set"), "the refused create is not staged");
+        // The refusal lets go of what the accepted dialog left waiting for
+        // the create's confirmation: the dropped track and the name.
+        compare(t.page.pendingNewPlaylistTrack, null, "the dropped track is no longer waiting");
+        compare(t.page.pendingNewPlaylistName, "", "the refused name is no longer waiting");
+        // A later create of the same name, through another path that shares
+        // the controller (the import into a new playlist), is confirmed and
+        // says so with createStaged: it stages the create, and no add of
+        // the track the refused create left behind.
+        t.fake.createLookupRefusal = "";
+        t.fake.createPlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Set");
+        tryVerify(() => t.fake.isNewPlaylistStaged("Set"), 5000, "the later create is staged");
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["create", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Set"],
+            ["create", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Set"]]),
+            "the two creates, and no add for the refused one's track");
+        verify(!t.fake.calls.some(c => c[0] === "add"), "the later createStaged stages no stale add");
+        message.accept();
+        tryCompare(message, "opened", false);
+        cleanupExperimental();
+    }
+
+    // A name the stick already has ("Held Playlist"): the create's lookup
+    // refuses it, the refusal is said, and neither a create nor an add of
+    // the dropped track is staged (#343).
+    function test_aDuplicatePlaylistNameIsRefusedAndStagesNothing() {
+        const t = makeDragPage();
+        t.sidebar.springLoadDelay = 60000;
+        t.fake.asyncCreateLookup = true;
+        t.fake.existingPlaylists = t.controller.playlistNames;
+        const row = trackRow(t, 0);
+        const create = findChild(t.page, "createPlaylistRow");
+        dragOnto(row, create);
+        dropOnto(row, create);
+        const dialog = findChild(t.page, "createPlaylistDialog");
+        tryCompare(dialog, "opened", true, 5000);
+        findChild(t.page, "newPlaylistNameField").text = "Held Playlist";
+        dialog.accept();
+        tryVerify(() => !dialog.visible, 5000);
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([
+            ["create", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Held Playlist"]]),
+            "the create asked, nothing else yet");
+        const message = findChild(t.page, "playlistEditMessage");
+        tryCompare(message, "opened", true, 5000, "the duplicate is refused");
+        verify(message.headline.indexOf("already a playlist") >= 0, message.headline);
+        tryVerify(() => t.fake.calls.filter(c => c[0] === "add").length === 0, 1000, "no add for the duplicate");
+        verify(!t.fake.isNewPlaylistStaged("Held Playlist"));
+        message.accept();
+        tryCompare(message, "opened", false);
+        cleanupExperimental();
+    }
+
+    // While a scan runs, a track let go on the "New Playlist..." row is
+    // refused with its own message: under the busy overlay the name dialog
+    // cannot be answered, so it is not opened, and nothing is staged (#343).
+    function test_aTrackDroppedOnTheCreateRowWhileTheScanIsBusyIsRefused() {
+        const t = makeDragPage();
+        t.sidebar.springLoadDelay = 60000;
+        const row = trackRow(t, 0);
+        const create = findChild(t.page, "createPlaylistRow");
+        dragOnto(row, create);
+        compare(t.page.dragging, true, "the track is held over the row");
+        // The scan starts while the track is held there.
+        catalogGate.hold(6, true);
+        t.page.rescan();
+        tryVerify(() => t.controller.busy, 5000, "the rescan is reading");
+        dropOnto(row, create);
+        const dialog = findChild(t.page, "createPlaylistDialog");
+        compare(dialog.opened, false, "no name asked under the busy overlay");
+        compare(t.fake.calls.length, 0, "nothing staged");
+        const message = findChild(t.page, "playlistEditMessage");
+        tryCompare(message, "opened", true, 5000, "the busy refusal is said");
+        compare(message.title, "No new playlist");
+        compare(message.headline, "The stick is still being read. Wait for it to finish, then drop the track again.");
+        message.accept();
+        tryCompare(message, "opened", false);
+        catalogGate.release();
+        tryCompare(t.controller, "busy", false, 10000);
+        catalogGate.restore();
+        cleanupExperimental();
+    }
+
+    // A track let go over a row that refuses it ("All tracks", a playlist
+    // staged for deletion) is swallowed there: no new playlist is asked
+    // for and nothing is staged (#343).
+    function test_aTrackDroppedOnARowThatRefusesItMakesNoNewPlaylist() {
+        const t = makeDragPage();
+        t.sidebar.springLoadDelay = 60000;
+        const row = trackRow(t, 0);
+        const dialog = findChild(t.page, "createPlaylistDialog");
+
+        // "All tracks" is no playlist: it takes no track drop.
+        const all = playlistRow(t, "All tracks");
+        dragOnto(row, all);
+        dropOnto(row, all);
+        compare(dialog.opened, false, "no name asked over \"All tracks\"");
+        compare(t.fake.calls.length, 0, "nothing staged");
+        tryCompare(t.card, "visible", false, 5000, "the card let go");
+
+        // A playlist staged for deletion refuses the drop the same way.
+        t.fake.deletePlaylist("/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library",
+                              "Held Playlist");
+        const callsBefore = t.fake.calls.length;
+        const target = playlistRow(t, "Held Playlist");
+        dragOnto(row, target);
+        dropOnto(row, target);
+        compare(dialog.opened, false, "no name asked over a row staged for deletion");
+        compare(t.fake.calls.length, callsBefore, "nothing staged but the delete");
+        verify(!t.fake.calls.slice(callsBefore).some(c => c[0] === "create" || c[0] === "add"));
         cleanupExperimental();
     }
 

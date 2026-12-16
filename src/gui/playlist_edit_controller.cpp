@@ -1200,17 +1200,23 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
         return false;
     }
     lookUp(rekordboxPath, enginePath, path, [=, this](const PlaylistWhereabouts &where) {
+        // Every way out of here without a stage is a refusal of the name:
+        // say so, so a caller holding something for the create's
+        // confirmation (createStaged) lets go of it.
         if (const QString refusal = taken(); !refusal.isEmpty()) {
             setErrorMessage(refusal);
+            emit createRefused(playlist);
             return;
         }
         if (!where.having.isEmpty()) {
             setErrorMessage(
                 QStringLiteral("There is already a playlist \"%1\" (in %2).").arg(playlist, displayNames(where.having)));
+            emit createRefused(playlist);
             return;
         }
         if (where.onStick.isEmpty()) {
             setErrorMessage(QStringLiteral("This stick has no library to add a playlist to."));
+            emit createRefused(playlist);
             return;
         }
         const QStringList libraries = where.onStick;
@@ -1218,7 +1224,9 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
             return std::make_unique<CreatePlaylistChange>(rekordboxPath, enginePath, named, libraries);
         };
         if (!m_session->stage(remake(path))) {
-            return;  // the session reported why (another page's edits)
+            // The session reported why (another page's edits).
+            emit createRefused(playlist);
+            return;
         }
         m_staged.insert(CreatePlaylistChange::idFor(path));
         record(CreatePlaylistChange::idFor(path), {QStringLiteral("create"), playlist});
@@ -1226,6 +1234,7 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
         m_newPlaylists << playlist;
         ++m_pendingRevision;
         emit pendingChanged();
+        emit createStaged(playlist);
     });
     return true;
 }

@@ -591,6 +591,32 @@ Page {
                 root.settled();
             }
         }
+        // A create the name dialog asked for is staged (its lookup
+        // confirmed the name): the track dropped with the name goes in now.
+        // A name the stick already has is the create's own refusal and
+        // takes no track.
+        function onCreateStaged(playlist) {
+            if (root.pendingNewPlaylistTrack === null || playlist !== root.pendingNewPlaylistName) {
+                return;
+            }
+            const track = root.pendingNewPlaylistTrack;
+            root.pendingNewPlaylistTrack = null;
+            root.pendingNewPlaylistName = "";
+            if (scanController.playlistNames.indexOf(playlist) < 0) {
+                root.addTrackToPlaylist(playlist, track.filePath, track.title, -1, "");
+            }
+        }
+        // The create's lookup refused the name: no createStaged is coming for
+        // it, so whatever the accepted dialog left waiting (the dropped
+        // track, the name) is let go of here -- a later create of the same
+        // name through another path that shares this controller says so with
+        // createStaged, and must find nothing held for it.
+        function onCreateRefused(name) {
+            if (name === root.pendingNewPlaylistName) {
+                root.pendingNewPlaylistTrack = null;
+                root.pendingNewPlaylistName = "";
+            }
+        }
         // Staged, leaving a library alone the person may have expected
         // it to reach (a folder of the playlist's name).
         function onStagedWithNote(message) {
@@ -812,6 +838,26 @@ Page {
     function importIntoNewPlaylist(files) {
         importPlaylistDialog.files = files;
         importPlaylistDialog.open();
+    }
+    // A dragged track let go on the "New Playlist..." row or the empty
+    // part of the list: a new playlist with that track in it. The name
+    // is asked the same way as the row's click asks, and the create and
+    // the add go through the same staged path, written at Save with the
+    // usual backup first (#343).
+    property var pendingNewPlaylistTrack: null
+    // The name the create dialog was last given, "" while none waits for
+    // its create to be confirmed: the track above goes into that playlist
+    // only then (the controller's createStaged).
+    property string pendingNewPlaylistName: ""
+    function trackDroppedOnNewPlaylistRow() {
+        if (scanController.busy) {
+            // Under the busy overlay the name dialog cannot be answered.
+            playlistEditMessage.show(qsTr("The stick is still being read. Wait for it to finish, "
+                                          + "then drop the track again."), true, qsTr("No new playlist"));
+            return;
+        }
+        root.pendingNewPlaylistTrack = trackDrag.asMap();
+        createPlaylistDialog.open();
     }
     FileDialog {
         id: importFileDialog
@@ -2440,11 +2486,36 @@ Page {
                 }
             }
         }
-        onAccepted: root.playlistEditController.createPlaylist(root.rekordboxPath, root.enginePath,
-                                                               newPlaylistNameField.text)
+        onAccepted: {
+            // Trimmed where the page reads the field: the controller takes
+            // a name trimmed, so the create and the add that may follow must
+            // both see the same spelling, or the add goes to a playlist
+            // the create never made.
+            const name = newPlaylistNameField.text.trim();
+            // Set before the call: the create is staged only once its
+            // lookup confirms the name (createStaged, which a stand-in may
+            // say at once), and the dropped track waits for that, so a name
+            // the lookup refuses stages no add into a playlist that does
+            // not exist; the refusal (createRefused) clears the two here
+            // again, so no later create of the name finds them waiting.
+            root.pendingNewPlaylistName = name;
+            if (!root.playlistEditController.createPlaylist(root.rekordboxPath, root.enginePath, name)) {
+                root.pendingNewPlaylistTrack = null;
+                root.pendingNewPlaylistName = "";
+            }
+        }
+        // Cancelled: no name, so no playlist and no track staged with
+        // one from an earlier drop.
+        onRejected: {
+            root.pendingNewPlaylistTrack = null;
+            root.pendingNewPlaylistName = "";
+        }
     }
 
     function openCreatePlaylistDialog() {
+        // The row's own click stages no track.
+        root.pendingNewPlaylistTrack = null;
+        root.pendingNewPlaylistName = "";
         createPlaylistDialog.open();
     }
 
@@ -4992,6 +5063,7 @@ Page {
                     fileDropsEnabled: root.trackImportEnabled
                     onFilesDropped: (name, urls) => root.importFiles(urls, name, false, -1)
                     onFilesDroppedForNew: urls => root.importIntoNewPlaylist(urls)
+                    onTrackDroppedForNew: root.trackDroppedOnNewPlaylistRow()
                     onPlaylistContextRequested: (name, row) => root.openPlaylistMenu(name, row)
                     onFolderContextRequested: (path, name, playlists, row) => root.openFolderMenu(path, name, playlists, row)
                     onFixedRowContextRequested: (kind, row) => {

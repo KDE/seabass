@@ -135,6 +135,33 @@ ListView {
     property bool fileDropsEnabled: false
     signal filesDropped(string name, var urls)
     signal filesDroppedForNew(var urls)
+    // A dragged track let go on the "New Playlist..." row or the empty
+    // part of the list: a new playlist with that track in it (Browse).
+    signal trackDroppedForNew()
+    // Set while a dragged track is held over the "New Playlist..." row
+    // (its own area is on top of the list's there): the row wears the
+    // drop outline then too.
+    property bool createRowHoldsTrack: false
+    // Whether a point of the list's viewport (`x`, `y`, the DropArea's
+    // own coordinates) is over one of the playlist rows rather than the
+    // footer or the empty part below it: a track let go over a row is
+    // that row's business (it takes the drop or refuses it), never a new
+    // playlist's.
+    function overARow(x, y) {
+        const cy = y + root.contentY - root.originY;
+        return cy >= 0 && root.footerItem !== null && cy < root.footerItem.y;
+    }
+    // Whether the list's own drop area takes a drag: each kind only where
+    // its action is on (files where the import takes them, a track where
+    // playlist rows take one). A track drag is the page's own card contract
+    // only, not a system drag of the same type from elsewhere.
+    function takesThisDrag(drag) {
+        if (drag.hasUrls) {
+            return root.fileDropsEnabled;
+        }
+        return root.trackDropsEnabled && drag.source !== null && drag.source !== undefined
+            && drag.source.sourceId !== undefined;
+    }
     DropArea {
         id: newPlaylistFileDropArea
         objectName: "newPlaylistFileDropArea"
@@ -142,12 +169,19 @@ ListView {
         parent: root
         anchors.fill: parent
         z: -1
-        enabled: root.fileDropsEnabled && root.canCreate
-        keys: ["text/uri-list"]
+        enabled: root.canCreate && (root.fileDropsEnabled || root.trackDropsEnabled)
+        keys: ["text/uri-list", "seabass/track"]
+        onEntered: drag => { drag.accepted = root.takesThisDrag(drag); }
         onDropped: drop => {
             if (drop.hasUrls) {
                 drop.accept(Qt.CopyAction);
                 root.filesDroppedForNew(drop.urls);
+            } else if (!root.overARow(drop.x, drop.y)) {
+                // Over a playlist row the row's own area took the drop
+                // (or refused it): a track let go there is not for a new
+                // playlist.
+                drop.accept(Qt.CopyAction);
+                root.trackDroppedForNew();
             }
         }
     }
@@ -1154,14 +1188,39 @@ ListView {
             height: 32
             leftPadding: 8
             onClicked: root.createRequested()
-            // Files held over the empty part of the list go into a
-            // new playlist: an outline over the row says so. Over it, not
-            // in place of its background, which shows the row hovered,
-            // pressed and in focus.
+            // A dragged track takes this row too: it makes a new
+            // playlist with the track in it. Its own area, on top of the
+            // list's, so a drop here never falls through to the empty
+            // part of the list.
+            DropArea {
+                objectName: "createPlaylistTrackDropArea"
+                anchors.fill: parent
+                enabled: root.canCreate && root.trackDropsEnabled
+                keys: ["seabass/track"]
+                onEntered: drag => {
+                    // The page's own card contract only.
+                    if (!drag.source || drag.source.sourceId === undefined) {
+                        drag.accepted = false;
+                    } else {
+                        root.createRowHoldsTrack = true;
+                    }
+                }
+                onExited: root.createRowHoldsTrack = false
+                onDropped: drop => {
+                    root.createRowHoldsTrack = false;
+                    drop.accept(Qt.CopyAction);
+                    root.trackDroppedForNew();
+                }
+            }
+            // Files held over the empty part of the list, and tracks
+            // held over this row or it, go into a new playlist: an
+            // outline over the row says so. Over it, not in place of its
+            // background, which shows the row hovered, pressed and in
+            // focus.
             Rectangle {
                 objectName: "createPlaylistDropOutline"
                 anchors.fill: parent
-                visible: newPlaylistFileDropArea.containsDrag
+                visible: newPlaylistFileDropArea.containsDrag || root.createRowHoldsTrack
                 color: "transparent"
                 border.color: Theme.accent
                 border.width: 2

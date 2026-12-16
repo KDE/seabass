@@ -291,6 +291,50 @@ TestCase {
         compare(findChild(page, "restoreButton").enabled, false);
     }
 
+    // The hint beside Cancel ("Stops after the current file.") sits in a
+    // muted eliding label left of the button. At the page's minimum width
+    // it must still be whole, not "Stops after the current…" (#355).
+    function test_runningBackupHintIsNotCutOffAtThePagesMinimumWidth() {
+        var page = makePage({busy: true, backingUp: true, activity: "backup", phase: "reading",
+                             filesDone: 441, filesTotal: 1161, bytesDone: 500, bytesTotal: 1000});
+        var progress = findChild(page, "backupProgress");
+        verify(progress !== null && progress.visible, "the progress display is there while running");
+        var hint = findChild(progress, "remainingLabel");
+        var cancel = findChild(progress, "cancelButton");
+        verify(hint !== null && cancel !== null);
+        compare(hint.text, "Stops after the current file.");
+        waitForRendering(page);
+        // The page's minimum width, measured rather than assumed: squeezed
+        // below it, the page's own rows keep their minimum widths and
+        // overflow, so the widest right edge of a visible item at a very
+        // narrow width IS the layout's minimum (461 in the Basic style;
+        // the widest row, not this one, sets it).
+        function maxRight(item) {
+            var r = item.visible ? item.mapToItem(page, item.width, 0).x : 0;
+            for (var i = 0; i < item.children.length; ++i) {
+                r = Math.max(r, maxRight(item.children[i]));
+            }
+            return r;
+        }
+        page.width = 200;
+        waitForPolish(page);
+        wait(50);
+        var pageMin = maxRight(page);
+        verify(pageMin > 200, "the page has a minimum width above the probe width: " + pageMin);
+        // At the page's minimum width -- the window cannot be narrower than
+        // its layout's minimum, and this page's is part of it -- the whole
+        // bottom line fits and the hint is not elided.
+        page.width = pageMin;
+        waitForPolish(page);
+        wait(50);
+        verify(cancel.mapToItem(page, cancel.width, 0).x <= page.width + 1,
+               "Cancel still fits at the minimum width: " + cancel.mapToItem(page, cancel.width, 0).x
+               + " vs " + page.width);
+        compare(hint.truncated, false, "at the page's minimum width " + pageMin + " the hint is not cut off");
+        verify(hint.width >= hint.implicitWidth - 1,
+               "the label keeps its whole text: " + hint.width + " vs " + hint.implicitWidth);
+    }
+
     // Keep for later / discard both route to the controller; the dialog
     // cannot be dismissed any other way.
     function test_cancelDecisionDialogRoutesBothChoices() {

@@ -279,8 +279,14 @@ TestCase {
         }
         verify(visited.indexOf("renamePlaylistItem") >= 0, visited.join(" "));
         menu.close();
-        compare(findChild(page, "playlistList").fileDropsEnabled, false);
-        compare(findChild(page, "newPlaylistFileDropArea").enabled, false);
+        const list = findChild(page, "playlistList");
+        compare(list.fileDropsEnabled, false);
+        // The list's own drop area is on for a track drop (Browse's, not
+        // the import's), but takes no file drag, so no file reaches the
+        // "New Playlist..." row.
+        compare(findChild(page, "newPlaylistFileDropArea").enabled, true, "on for track drops");
+        compare(list.takesThisDrag({hasUrls: true, source: null}), false, "a file drag is not taken");
+        compare(list.takesThisDrag({hasUrls: false, source: {sourceId: "1"}}), true, "a track drag is taken");
         compare(findChild(page, "trackFileDropArea").enabled, false);
     }
 

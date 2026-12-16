@@ -99,7 +99,11 @@ public:
     // A new, empty playlist called `name` (trimmed) at the top level of
     // every library on the stick. Refuses a name that is empty, holds a
     // "/" (a folder path) or a ";" (Engine takes none), or that a library
-    // on the stick or an earlier create already has.
+    // on the stick or an earlier create already has. The create is staged
+    // only once its lookup confirms the name: createStaged says so, and a
+    // refusal after the lookup (errorMessage, createRefused) says the
+    // opposite; callers must not treat the true return as the create being
+    // staged.
     Q_INVOKABLE bool createPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &name);
     // `name` made in each library on the stick that lacks it, whichever
     // those are, so that what is added to it after goes into every
@@ -348,6 +352,16 @@ public:
 
 signals:
     void errorMessageChanged();
+    // A create asked for with createPlaylist is staged (its lookup
+    // confirmed the name): `playlist` is the trimmed name. Nothing is
+    // staged when the lookup refuses; that sets errorMessage instead.
+    void createStaged(const QString &playlist);
+    // The opposite: a create asked for with createPlaylist was refused
+    // after its lookup came back (a library on the stick has the name, or
+    // the session would not take the change): `playlist` is the trimmed
+    // name. Nothing is staged, so a caller waiting for createStaged of that
+    // name must let go of whatever it held for it.
+    void createRefused(const QString &playlist);
     void lastAddPlaylistChanged();
     void busyChanged();
     void lastSavedSummaryChanged();
