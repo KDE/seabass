@@ -25,8 +25,9 @@ Known limits:
 - Whether a track is at a tempo or at its double is a choice more than a
   fact; a tempo range steers it, and in doubt the double is taken.
 - The key is right on about two tracks in three: on keys set by people
-  for two public sets of electronic music, 65 percent exact (see the
-  details of `analyzeKey()` in `key.hpp`).
+  for two public sets of electronic music, 65 to 67 percent exact, and 69
+  percent on a public set of songs of 17 genres (see the details of
+  `analyzeKey()` in `key.hpp`).
 - A result comes when the track has ended: this is analysis of a file,
   not beat tracking while music plays.
 
@@ -112,16 +113,46 @@ about 2 s on one core.
 
 ## What it costs
 
-Measured on one core of a desktop machine of 2024, optimized build: a
-track of four minutes takes about 0.65 s for the grid, 0.45 s for the
-key and 0.1 s for the waveform.
+Measured on one core of a desktop machine of 2024, optimized build, with
+KeyRevision 2 (version 0.9.0): a track of four minutes takes about 0.65 s
+for the grid, 0.45 s for the key and 0.1 s for the waveform.
 
 Memory, fed in pieces (the peak of a process that does nothing else, at
-44.1 or 48 kHz): about 45 MB whatever the length, and 4.3 MB for every
-minute of music on top. Four minutes: 62 MB. An hour: 308 MB. Two hours:
-562 MB. At 96 kHz the first number is some 50 MB more. Handed a whole
-track in one piece, the samples themselves come on top of that, 10 MB a
-minute at 44.1 kHz.
+44.1 or 48 kHz), on the same machine with version 0.9.0: about 45 MB
+whatever the length, and 4.3 MB for every minute of music on top. Four
+minutes: 62 MB. An hour: 308 MB. Two hours: 562 MB. At 96 kHz the first
+number is some 50 MB more. Handed a whole track in one piece, the samples
+themselves come on top of that, 10 MB a minute at 44.1 kHz.
+
+KeyRevision 3 (version 0.10.0) has not been measured on that machine. On
+another, an AMD Ryzen 7 3800X (one core, optimized build), it doubles
+what the key costs: 0.99 s against 0.48 s with KeyRevision 2 for a track
+of four minutes, and 0.25 s against 0.12 s a minute of music over 60
+tracks of 0.2 to 8 minutes. The peak of the whole analysis of that
+four-minute track, fed in pieces, went from 68 to 78 MB there; the key
+analyzer now also holds some 1.1 MB more for every minute of music.
+
+## The key's trained numbers
+
+KeyRevision 3 decides with numbers fitted to keys set by people:
+`src/key_weights.hpp`, some 50,000 of them. No audio, annotation or song
+name is in the library. They were fitted on the tuning halves of three
+public key annotation sets, with the audio each one points to:
+
+- GiantSteps key (github.com/GiantSteps/giantsteps-key-dataset; Knees et
+  al., ISMIR 2015), 604 two-minute Beatport previews. Its distribution
+  states no license: it has no license file, and its README gives the
+  reference only.
+- GiantSteps MTG key (github.com/GiantSteps/giantsteps-mtg-key-dataset),
+  the songs of confidence 2. Its distribution states no license: it has
+  no license file, and its README is the title only.
+- FMAK (zenodo.org/records/10719860), songs of the Free Music Archive.
+  The record states its license as "Creative Commons Attribution 4.0
+  International"; the audio is under each artist's own license.
+
+`tools/` holds the code that rebuilds the header from these sets: which
+songs and halves (by rule, not by list), what is read of each song, the
+training and the export. See `tools/README.md`.
 
 ## Example program
 
@@ -186,7 +217,7 @@ strict C++20 whatever the project around it uses.
 
 Two things are numbered, in `include/musicanalyze/version.hpp`:
 
-- The library's **version** (0.9.0) is about its interface. Before 1.0
+- The library's **version** (0.10.0) is about its interface. Before 1.0
   every minor version may change it; a patch version never does. Nothing
   under `experimental` (the header directory `musicanalyze/experimental/`
   and the namespace `musicanalyze::experimental`) is covered: any

@@ -10,6 +10,36 @@ One section per version: what changed in the interface, and which
 revisions went up. The headers say how things are now; this file says how
 they came to be.
 
+## 0.10.0
+
+No break of the interface. KeyRevision went up to 3: every key may
+differ from 0.9.0's, and every margin does.
+
+### The key
+
+- The 24 keys are scored again from what is read of the whole track:
+  KeyRevision 2's scores of the whole track and of its start and end, the
+  bass, the triads held and the changes between them, and a small
+  network's reading of the spectrum (`src/key_weights.hpp`, written by
+  `tools/export_key_weights.py`). Exact on 67.2, 65.0 and 68.6 percent of
+  the held-back clips of GiantSteps (302), GiantSteps MTG (575 with sure
+  keys) and FMAK (2,745 songs of 17 genres), against 65.2, 64.7 and 62.9
+  with KeyRevision 2. The gain is clear on FMAK only (5.8 points, 95
+  percent range 4.3 to 7.2); on GiantSteps and GiantSteps MTG it is
+  within what chance allows, and so is the drop on their major keys
+  (39.1 percent of 46 right, against 47.8, and 42.0 of 181, against
+  45.3).
+- `KeyAnalysis::margin` is on another scale: the distance between the two
+  best of the new scores.
+- `KeyAnalysis::pitchProfile` is what the first reading of the key is made
+  from, no longer all the key is decided from.
+- `KeyAnalyzer` holds more, and it grows with the track: some 1.1 MB a
+  minute of music, up to twice that at the peak (14 MB for four minutes,
+  179 MB for 73), where KeyRevision 2 held some 1.3 MB however long. It
+  takes about twice as long: on one core of an AMD Ryzen 7 3800X, 0.25 s a
+  minute of music against 0.12, and 0.99 s against 0.48 for a track of
+  four minutes.
+
 ## 0.9.0
 
 One break of the interface for its names and shapes. No revision went
