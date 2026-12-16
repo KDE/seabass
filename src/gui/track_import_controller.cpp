@@ -2098,9 +2098,10 @@ void TrackImportController::dropAheadThen(const QString &why, AheadLater later)
     // Prepared again, to wait for Save: the copy is gone, so nothing is
     // saved without Save.
     if (!(takeIn ? importPossibleDuplicates() : analyseUnanalysedAgain())) {
-        if (m_errorMessage.isEmpty()) {
-            say(why, notDone);
-        }
+        // Refused in its own words: they follow what the copy's end said.
+        // Refused without any: said as not done.
+        const QString own = m_errorMessage;
+        say(why, own.isEmpty() || own == why ? notDone : own);
         return;
     }
     // Its start cleared what the copy's end said.
