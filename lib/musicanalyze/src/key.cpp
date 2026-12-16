@@ -680,21 +680,38 @@ std::ptrdiff_t tuningShift(const std::array<double, Fifteenths> &fifteenths)
 // track's tuning: the semitone around each note, its middle third whole
 // and the third on either side half (nothing below C2's or over the top
 // note's).
-std::array<double, 60> notesOf(const double *fifteenths, std::ptrdiff_t shift)
+//
+// `padded` is the fifteenths with PerSemitone zeros either side: what is
+// outside them adds nothing (a zero added to a sum, none of them
+// negative, leaves it as it is), and no place has to be asked whether it
+// is inside.
+std::array<double, 60> notesOfPadded(const double *padded, std::ptrdiff_t shift)
 {
     std::array<double, 60> notes{};
+    const double *const from = padded + static_cast<std::ptrdiff_t>(PerSemitone) + shift;
     for (std::size_t note = 0; note < 60; ++note) {
-        const std::ptrdiff_t from = static_cast<std::ptrdiff_t>(note * PerSemitone) + shift;
+        const double *const own = from + note * PerSemitone;
         double value = 0.0;
-        for (std::ptrdiff_t j = 0; j < static_cast<std::ptrdiff_t>(PerSemitone); ++j) {
-            const std::ptrdiff_t i = from + j;
-            if (i >= 0 && i < static_cast<std::ptrdiff_t>(Fifteenths)) {
-                value += (j >= 5 && j < 10 ? 1.0 : 0.5) * fifteenths[i];
-            }
+        for (std::size_t j = 0; j < PerSemitone; ++j) {
+            value += (j >= 5 && j < 10 ? 1.0 : 0.5) * own[j];
         }
         notes[note] = value;
     }
     return notes;
+}
+
+using PaddedFifteenths = std::array<double, Fifteenths + 2 * PerSemitone>;
+
+PaddedFifteenths padded(const double *fifteenths)
+{
+    PaddedFifteenths values{};
+    std::copy(fifteenths, fifteenths + Fifteenths, values.begin() + PerSemitone);
+    return values;
+}
+
+std::array<double, 60> notesOf(const double *fifteenths, std::ptrdiff_t shift)
+{
+    return notesOfPadded(padded(fifteenths).data(), shift);
 }
 
 // Each key's score for a picture of the notes (summing to one) by Key 2's
@@ -919,8 +936,9 @@ public:
     void feed(const std::vector<double> &samples)
     {
         m_peaks.feed(samples, [this](const std::array<double, Fifteenths> &inFrame, double) {
+            const PaddedFifteenths frame = padded(inFrame.data());
             for (std::size_t t = 0; t < Tunings; ++t) {
-                const std::array<double, 60> notes = notesOf(inFrame.data(), static_cast<std::ptrdiff_t>(t) - 7);
+                const std::array<double, 60> notes = notesOfPadded(frame.data(), static_cast<std::ptrdiff_t>(t) - 7);
                 std::array<double, PerTuning> classes{};
                 double all = 0.0;
                 for (std::size_t pc = 0; pc < 12; ++pc) {
