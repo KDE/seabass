@@ -6985,6 +6985,37 @@ int main(int argc, char **argv)
             }));
             assert(!onStickNamed("unplugged one.wav") && !onStickNamed("unplugged two.wav"));
             session->discard();
+
+            // Save pressed, then the stick pulled before that Save ran:
+            // nothing saved, said as the pull.
+            writeWav(computer / "Queued" / "queued one.wav", 44100, 136);
+            writeWav(computer / "Queued" / "queued two.wav", 44100, 137);
+            writeWav(computer / "Queued" / "now one.wav", 44100, 138);
+            importNow(computer / "Queued", QStringLiteral("Queued"));
+            finished.clear();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead();
+            }));
+            assert(controller.lastResult().value("possibleDuplicates").toInt() == 1 && !lockFree());
+            session->save();
+            session->setStickPresent(false, strength);
+            assert(waitUntil([&] {
+                return lockFree();
+            }));
+            QCoreApplication::processEvents();
+            std::cerr << "  33r queued said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().contains(QLatin1String("was removed while the import waited")));
+            assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
+            controller.resultClosed();
+            QCoreApplication::processEvents();
+            assert(finished.isEmpty() && !session->writing());
+            session->setStickPresent(true, strength);
+            assert(waitUntil([&] {
+                return waitingFiles().empty();
+            }));
+            assert(!onStickNamed("queued one.wav") && !onStickNamed("queued two.wav"));
+            session->discard();
             std::cout << "case 33r (the stick pulled while the answer is open: said, nothing saved) OK\n";
         }
 
