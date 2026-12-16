@@ -193,8 +193,82 @@ Page {
         const counts = scanController.playlistTrackCounts || {};
         return root.shownFolderPlaylists.some(name => counts[name] === undefined || counts[name] > 0);
     }
-    // A folder asked about and not read yet: the button stands for its list.
-    readonly property bool folderAwaitsButton: root.folderShown && !root.folderTracksLoaded && root.folderMayHoldTracks
+    // The summary page stands for the track list: for a folder until its
+    // tracks are asked for, and for a playlist whose hover card's button
+    // asked for the page (summaryPlaylist), until "Show Tracks".
+    property string summaryPlaylist: ""
+    readonly property bool summaryPageShown: (root.folderShown && !root.folderTracksLoaded)
+        || (root.summaryPlaylist.length > 0 && root.summaryPlaylist === root.shownPlaylist && !root.showingRecordings)
+    // What the page shows is asked of the scan again when the library was
+    // read again or its cue points landed, and only while the page shows.
+    property int summaryRevision: 0
+    readonly property var pageSummary: {
+        root.summaryRevision;
+        if (!root.summaryPageShown) {
+            return ({});
+        }
+        return root.folderShown ? scanController.folderSummary(root.shownFolderPlaylists)
+            : scanController.playlistSummary(root.summaryPlaylist);
+    }
+    readonly property var pageTracks: {
+        root.summaryRevision;
+        if (!root.summaryPageShown) {
+            return [];
+        }
+        return root.folderShown ? scanController.folderTracks(root.shownFolderPlaylists)
+            : scanController.playlistTracks(root.summaryPlaylist);
+    }
+    Connections {
+        target: scanController
+        function onPlaylistNamesChanged() { root.summaryRevision += 1; }
+        function onBusyChanged() { root.summaryRevision += 1; }
+        function onCuesPendingChanged() { root.summaryRevision += 1; }
+    }
+    // Search, "Sort by" and Zoom are the track list's: they fade out while
+    // the summary page shows and back in with the list.
+    property real listToolsOpacity: root.summaryPageShown ? 0 : 1
+    Behavior on listToolsOpacity {
+        NumberAnimation { duration: 180; easing.type: Easing.InOutQuad }
+    }
+    // The playlist's own name, as its sidebar row has it.
+    readonly property string summaryPlaylistLabel: {
+        const rows = scanController.playlistTreeRows;
+        const found = rows.find(r => r.path === root.summaryPlaylist);
+        return found ? found.name : root.summaryPlaylist;
+    }
+    function showPlaylistPage(index, name) {
+        root.selectPlaylist(index, name);
+        root.summaryPlaylist = name;
+    }
+    // "Play All" on the summary page: the tracks in their own order (a
+    // folder's playlists as the sidebar lists them, each in its own
+    // order), whatever the list was sorted or narrowed by. The list is the
+    // player's queue, so it is put in that order and its first track that
+    // can play is started; the player moves on down the list by itself.
+    // The page stays, and the details pane is not opened.
+    function playAllOnPage() {
+        if (scanController.busy) {
+            return;
+        }
+        root.closeSearch();
+        root.sortField = "playlist";
+        root.sortAscending = true;
+        root.applySort();
+        if (root.folderShown) {
+            scanController.showFolderTracks(root.shownFolderPlaylists);
+        }
+        root.offerQueue();
+        const count = scanController.tracks.rowCount();
+        for (let i = 0; i < count; ++i) {
+            const row = scanController.tracks.trackAt(i);
+            if (!row || row.unreadable === true || row.recording === true) {
+                continue;
+            }
+            root.playbackController.load(root.format, root.currentPath(), row.sourceId, row.filePath, row.title,
+                row.artist, row.artworkPath, row.cues);
+            return;
+        }
+    }
     readonly property string folderReadOnlyText: qsTr("This is a folder. It shows all tracks in its subfolders and playlists, so the list cannot be changed here.")
     // The folder's own name, as its sidebar row has it.
     readonly property string folderLabel: {
@@ -207,6 +281,7 @@ Page {
         root.showingRecordings = false;
         root.selectedPlaylistIndex = 0;
         root.shownPlaylist = "";
+        root.summaryPlaylist = "";
         root.shownFolder = path;
         root.shownFolderPlaylists = playlists;
         root.folderTracksLoaded = false;
@@ -3362,6 +3437,7 @@ Page {
         }
         const fromRecordings = root.showingRecordings;
         root.showingRecordings = false;
+        root.summaryPlaylist = "";
         root.leaveFolder();
         root.selectedPlaylistIndex = index;
         // -1: a playlist staged to be created, listed below the others.
@@ -3381,6 +3457,7 @@ Page {
     // playlist remembered for the next visit stays the one picked last.
     function showOwnRecordings() {
         const index = scanController.playlistNames.indexOf(root.ownRecordingsPlaylist);
+        root.summaryPlaylist = "";
         root.leaveFolder();
         root.selectedPlaylistIndex = index >= 0 ? index + 1 : 0;
         root.shownPlaylist = root.ownRecordingsPlaylist;
@@ -3695,6 +3772,7 @@ Page {
         root.playlistToReveal = "";
         selectedPlaylistIndex = 0;
         root.shownPlaylist = "";
+        root.summaryPlaylist = "";
         root.leaveFolder();
         // Until the scan is done the list still holds the OLD library's
         // rows. A queue offered now would put this library's name on
@@ -4068,6 +4146,8 @@ Page {
                     objectName: "searchButton"
                     Layout.leftMargin: Math.max(0, browseColumn.x - sidebarButton.width - headerControlsRow.spacing)
                     iconName: "edit-find"
+                    opacity: root.listToolsOpacity
+                    visible: root.listToolsOpacity > 0
                     text: root.searchExpanded ? "Close the search" : "Search tracks"
                     ToolTip.visible: hovered
                     ToolTip.text: text
@@ -4088,7 +4168,8 @@ Page {
                     Behavior on shownWidth {
                         NumberAnimation { duration: Theme.shortTransitionDuration; easing.type: Easing.OutCubic }
                     }
-                    visible: root.searchExpanded || shownWidth > 0
+                    visible: (root.searchExpanded || shownWidth > 0) && root.listToolsOpacity > 0
+                    opacity: root.listToolsOpacity
                     clip: true
                     Layout.preferredWidth: shownWidth
                     Layout.minimumWidth: 0
@@ -4112,7 +4193,12 @@ Page {
                     Keys.onEscapePressed: root.closeSearch()
                 }
                 Item { Layout.fillWidth: true }
-                Label { text: "Sort by" }
+                Label {
+                    objectName: "sortByLabel"
+                    text: "Sort by"
+                    opacity: root.listToolsOpacity
+                    visible: root.listToolsOpacity > 0
+                }
                 // The only way to Artist, which has no column, and the one
                 // that says when the list is in Playlist Order (a third
                 // header click also goes back to it); the direction is the
@@ -4126,6 +4212,8 @@ Page {
                 T.ComboBox {
                     id: sortCombo
                     objectName: "sortCombo"
+                    opacity: root.listToolsOpacity
+                    visible: root.listToolsOpacity > 0
                     // Wide enough for "Playlist Order" beside the
                     // indicator: the label is elided to whatever is left
                     // after it, and at 140 the longest entry came out as
@@ -4224,6 +4312,9 @@ Page {
                 }
                 // The track rows' size: "Zoom:" and the slider (RowSizeSlider).
                 RowSizeSlider {
+                    objectName: "rowSizeControl"
+                    opacity: root.listToolsOpacity
+                    visible: root.listToolsOpacity > 0
                     stop: root.rowSizeStop
                     lastStop: root.lastRowSizeStop
                     onStopWanted: wanted => root.setRowSizeStop(wanted)
@@ -4620,6 +4711,8 @@ Page {
                     shownFixedRow: root.showingRecordings ? "recordings" : root.shownPlaylist.length === 0 && !root.folderShown ? "all" : ""
                     shownFolder: root.shownFolder
                     onFolderPicked: (path, playlists) => root.showFolder(path, playlists)
+                    onPlaylistPageRequested: (index, name) => root.showPlaylistPage(index, name)
+                    onFolderPageRequested: (path, playlists) => root.showFolder(path, playlists)
                     onFixedRowPicked: kind => {
                         if (kind === "recordings") {
                             root.showOwnRecordings();
@@ -4740,10 +4833,36 @@ Page {
                 Item { Layout.fillWidth: true }
             }
 
+            // A folder's page, or a playlist's: it stands for the track
+            // list, its header and its rows, until the tracks are asked for.
+            PlaylistSummaryPage {
+                objectName: "summaryPage"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: root.summaryPageShown
+                inset: root.trackRowInset
+                folder: root.folderShown
+                title: root.folderShown ? root.folderLabel : root.summaryPlaylistLabel
+                summary: root.pageSummary
+                tracks: root.pageTracks
+                notation: root.appSettingsController.keyNotation
+                showButtons: root.folderShown ? root.folderMayHoldTracks : true
+                showTracksText: root.folderShown ? qsTr("Show All Tracks Under This Folder") : qsTr("Show Tracks")
+                onPlayAllRequested: root.playAllOnPage()
+                onShowTracksRequested: {
+                    if (root.folderShown) {
+                        root.loadFolderTracks();
+                    } else {
+                        root.summaryPlaylist = "";
+                    }
+                }
+            }
+
             RowLayout {
                 // The track rows' column geometry (root.trackRowInset and
                 // the widths beside it), read from the same properties as
                 // the rows, so a header stands over its column.
+                visible: !root.summaryPageShown
                 Layout.fillWidth: true
                 Layout.leftMargin: root.trackRowInset
                 Layout.rightMargin: root.trackRowInset
@@ -4824,6 +4943,7 @@ Page {
                 bottomMargin: 80
                 id: trackListView
                 objectName: "trackListView"
+                visible: !root.summaryPageShown
                 // Extra large: rows are made about a screen ahead, below and
                 // above, while the view is idle (Qt does it asynchronously),
                 // and each asks for its own waveform, so a short scroll
@@ -5654,20 +5774,9 @@ Page {
 
                 // A search that matches nothing says so, and where: in the
                 // playlist shown, or in the whole library.
-                // A folder asked about but not yet read: nothing is listed
-                // until the button is pressed.
-                EmptyState {
-                    objectName: "folderTracksEmptyState"
-                    visible: root.folderAwaitsButton && !scanController.busy
-                    iconName: "folder"
-                    text: qsTr("The tracks under this folder are not listed yet.")
-                    actionText: qsTr("Show All Tracks Under This Folder")
-                    onActionTriggered: root.loadFolderTracks()
-                }
                 EmptyState {
                     objectName: "trackListEmptyState"
                     visible: trackListView.count === 0 && !scanController.busy
-                        && !root.folderAwaitsButton
                     iconName: "edit-find"
                     text: searchField.text.length === 0 ? (root.showingRecordings ? qsTr("No recordings found.")
                         : root.folderShown ? qsTr("No tracks under this folder.") : qsTr("No tracks found."))

@@ -91,6 +91,10 @@ PanelPopup {
     }
     // "camelot" or "traditional", as the track list names keys.
     property string notation: "camelot"
+    // Whether what it shows has a summary page of its own (a playlist or
+    // a folder has, "All tracks" has not), and the wish to see it.
+    property bool pageOffered: false
+    signal pageRequested()
 
     readonly property int count: popup.summary.count || 0
     // A folder's summary (ScanController.folderSummary()) carries the
@@ -109,7 +113,9 @@ PanelPopup {
     // labels (each with a HoverHandler under org.kde.desktop) keep it
     // from anything beneath them; the content's own, an ancestor of
     // those labels, hears it there.
-    readonly property bool hovered: popupHover.hovered || contentHover.hovered
+    // The button to the summary page counts by itself: a button takes
+    // the hover from the handlers under it.
+    readonly property bool hovered: popupHover.hovered || contentHover.hovered || openPageButton.hovered
     // Set once the pointer has been in, and kept while the popup is
     // open, from playlist to playlist, so the details do not fold away
     // as the pointer crosses back to the rows.
@@ -132,24 +138,8 @@ PanelPopup {
     // How far below its place it stands while it rises in or sinks out.
     property real lift: 0
 
-    // The BPM heatmap: bins from the summary, coloured from a faint tone
-    // to the accent by how full they are. An empty bin keeps the faint
-    // tone, so the strip reads as one bar from the lowest tempo to the
-    // highest; a bin with anything in it is never fainter than a quarter
-    // of the way, so one track among many shows.
-    readonly property var bpmBins: popup.summary.bpmBins || []
-    readonly property int bpmBinWidth: popup.summary.bpmBinWidth || 1
-    readonly property int bpmBinMax: popup.bpmBins.reduce((most, bin) => Math.max(most, bin.count), 0)
-    readonly property color emptyBinColor: Theme.mix(Theme.surface, Theme.text, 0.14)
-    function binColor(count) {
-        if (count <= 0 || popup.bpmBinMax <= 0) {
-            return popup.emptyBinColor;
-        }
-        return Theme.mix(popup.emptyBinColor, Theme.accent, 0.25 + 0.75 * count / popup.bpmBinMax);
-    }
-    function binLabel(edge) {
-        return popup.bpmBinWidth === 1 ? String(edge) : edge + " to " + (edge + popup.bpmBinWidth - 1);
-    }
+    // The faint tone of an empty bin of the BPM strip (SummaryBpmStrip).
+    readonly property color emptyBinColor: bpmHeat.emptyBinColor
     function trackLine(track) {
         if (!track || !(track.durationSeconds > 0)) {
             return "";
@@ -158,14 +148,6 @@ PanelPopup {
         return who + " (" + popup.duration(track.durationSeconds) + ")";
     }
 
-    // Mirrors ScanPage.qml's own formatBpm().
-    function formatBpm(bpm) {
-        if (bpm <= 0) {
-            return "";
-        }
-        const oneDecimal = bpm.toFixed(1);
-        return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
-    }
     // Mirrors RecordingsPage.qml's own duration(): "1:07:13" or "7:13".
     function duration(seconds) {
         const total = Math.round(seconds);
@@ -268,124 +250,106 @@ PanelPopup {
                 Layout.fillWidth: true
                 spacing: Theme.rowSpacing
 
-                // A folder: its playlists' mosaics as a sliding row of covers, the
-                // first in front and the next ones turned away at its
-                // sides; the pointer on it slides through them.
+                // Its covers as a sliding row: the first in the middle,
+                // the next ones turned away at its sides; the pointer on
+                // it slides through them. A folder shows its playlists'
+                // mosaics, a playlist its tracks' covers.
                 Item {
-                    id: folderStack
-                    objectName: "folderStack"
-                    visible: popup.folder
+                    id: cardCovers
+                    objectName: "cardCoverRow"
                     Layout.alignment: Qt.AlignTop
                     Layout.preferredWidth: implicitWidth
                     Layout.preferredHeight: implicitHeight
-                    readonly property int layers: Math.min(3, popup.folderCovers.length)
+                    // One entry per cover in the row. A playlist with no
+                    // cover keeps one neutral tile; a folder with no
+                    // playlist shows the folder alone.
+                    readonly property var covers: popup.folder
+                        ? popup.folderCovers.map(entry => entry.artwork || [])
+                        : (popup.summary.artwork || []).length > 0
+                            ? popup.summary.artwork.map(cover => [cover]) : [[]]
+                    readonly property int layers: Math.min(3, covers.length)
                     readonly property real mosaicSize: Theme.scaled(72)
-                    // What a side cover shows beyond the front one's edge.
+                    // What a side cover shows beyond the middle one's edge.
                     readonly property real side: layers > 1 ? Theme.scaled(16) : 0
                     // How far a side cover's centre stands from the middle.
                     readonly property real shift: side + mosaicSize * 0.25
                     implicitWidth: mosaicSize + 2 * side
                     implicitHeight: mosaicSize
-                    // The playlist whose mosaic is in front.
+                    // The cover in the middle.
                     property int flipIndex: 0
                     // The way to the next one, 0 at rest and 1 on arrival.
                     property real slide: 0
                     property bool hovering: stackHover.hovered
                     function flip() {
-                        if (popup.folderCovers.length < 2) {
+                        if (cardCovers.covers.length < 2) {
                             return;
                         }
                         flipSlide.restart();
                     }
                     function advance() {
-                        folderStack.slide = 0;
-                        folderStack.flipIndex = (folderStack.flipIndex + 1) % popup.folderCovers.length;
+                        cardCovers.slide = 0;
+                        cardCovers.flipIndex = (cardCovers.flipIndex + 1) % cardCovers.covers.length;
                     }
                     function reset() {
                         flipSlide.stop();
-                        folderStack.slide = 0;
-                        folderStack.flipIndex = 0;
+                        cardCovers.slide = 0;
+                        cardCovers.flipIndex = 0;
                     }
                     // The pointer coming onto it moves it at once, so the
-                    // flow is found without waiting for the first tick.
+                    // row of covers is found without waiting for the first
+                    // tick.
                     onHoveringChanged: {
                         if (hovering) {
-                            folderStack.flip();
+                            cardCovers.flip();
                         } else {
-                            folderStack.reset();
+                            cardCovers.reset();
                         }
                     }
-                    // A new folder starts at its first playlist.
+                    // Another playlist or folder starts at its first cover.
                     Connections {
                         target: popup
-                        function onSummaryChanged() { folderStack.reset(); }
+                        function onSummaryChanged() { cardCovers.reset(); }
                     }
                     HoverHandler { id: stackHover }
                     Timer {
-                        objectName: "folderFlipTimer"
+                        objectName: "coverRowTimer"
                         interval: 1300
                         repeat: true
-                        running: folderStack.visible && folderStack.hovering && popup.folderCovers.length > 1
-                        onTriggered: folderStack.flip()
+                        running: popup.visible && cardCovers.hovering && cardCovers.covers.length > 1
+                        onTriggered: cardCovers.flip()
                     }
                     // Every cover moves one place to the left: the right
-                    // one turns to face front, the front one turns away.
+                    // one turns to face front, the middle one turns away.
                     SequentialAnimation {
                         id: flipSlide
                         NumberAnimation {
-                            target: folderStack; property: "slide"; from: 0; to: 1
+                            target: cardCovers; property: "slide"; from: 0; to: 1
                             duration: 420; easing.type: Easing.InOutCubic
                         }
-                        ScriptAction { script: folderStack.advance() }
+                        ScriptAction { script: cardCovers.advance() }
                     }
-                    // Four places: left, front, right and the one coming in.
-                    // A place's cover at the slide's end is its left
-                    // neighbour's at the start, so arriving shows no jump.
-                    Repeater {
-                        model: folderStack.layers > 1 ? 4 : folderStack.layers
-                        delegate: PlaylistCoverMosaic {
-                            id: flowCover
-                            required property int index
-                            objectName: "folderMosaic" + index
-                            readonly property int place: folderStack.layers > 1 ? index - 1 : 0
-                            // Where it stands: 0 in front, 1 one to the right.
-                            readonly property real at: place - folderStack.slide
-                            readonly property real away: Math.abs(at)
-                            readonly property real near: Math.min(1, away)
-                            readonly property int coverCount: popup.folderCovers.length
-                            x: (folderStack.width - width) / 2
-                               + (at < 0 ? -1 : 1) * (near + Math.max(0, away - 1) * 0.4) * folderStack.shift
-                            y: 0
-                            z: 100 - Math.round(away * 10)
-                            width: folderStack.mosaicSize
-                            height: folderStack.mosaicSize
-                            implicitWidth: folderStack.mosaicSize
-                            scale: 1 - 0.24 * near
-                            opacity: away <= 1 ? 1 - 0.4 * away : Math.max(0, 0.6 * (2 - away))
-                            visible: opacity > 0
-                            transform: Rotation {
-                                origin.x: flowCover.width / 2
-                                origin.y: flowCover.height / 2
-                                axis { x: 0; y: 1; z: 0 }
-                                angle: -55 * Math.max(-1, Math.min(1, flowCover.at))
-                            }
-                            covers: coverCount === 0 ? []
-                                : (popup.folderCovers[(((folderStack.flipIndex + place) % coverCount) + coverCount) % coverCount]
-                                   || {}).artwork || []
-                        }
+                    CoverRow {
+                        objectName: "cardCovers"
+                        anchors.fill: parent
+                        slotName: "cardCover"
+                        covers: cardCovers.covers
+                        position: cardCovers.flipIndex + cardCovers.slide
+                        coverSize: cardCovers.mosaicSize
+                        firstStep: cardCovers.shift
+                        nextStep: 0.4 * cardCovers.shift
                     }
                     // No playlist: the folder alone.
                     SeabassIcon {
                         objectName: "folderEmptyIcon"
-                        visible: folderStack.layers === 0
+                        visible: popup.folder && cardCovers.layers === 0
                         anchors.centerIn: parent
                         iconName: "folder"
-                        size: folderStack.mosaicSize * 0.75
+                        size: cardCovers.mosaicSize * 0.75
                         color: Theme.textMuted
                     }
                     Rectangle {
                         objectName: "folderBadge"
-                        visible: folderStack.layers > 0
+                        visible: popup.folder && cardCovers.layers > 0
                         width: Theme.scaled(22)
                         height: width
                         radius: width / 2
@@ -402,15 +366,6 @@ PanelPopup {
                             color: Theme.text
                         }
                     }
-                }
-
-                PlaylistCoverMosaic {
-                    objectName: "coverMosaic"
-                    visible: !popup.folder
-                    Layout.alignment: Qt.AlignTop
-                    Layout.preferredWidth: implicitWidth
-                    Layout.preferredHeight: implicitHeight
-                    covers: popup.summary.artwork || []
                 }
 
                 ColumnLayout {
@@ -449,6 +404,22 @@ PanelPopup {
                         font.family: Theme.dataFamily
                     }
                 }
+
+                // The way to its summary page: the same, with room. In the
+                // card's corner, where the pointer coming over from the
+                // row has the whole card to cross and so keeps it open.
+                IconToolButton {
+                    id: openPageButton
+                    objectName: "summaryOpenPage"
+                    Layout.alignment: Qt.AlignTop
+                    visible: popup.pageOffered
+                    iconName: "view-fullscreen"
+                    text: qsTr("Open Summary Page")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: text
+                    onClicked: popup.pageRequested()
+                }
             }
 
             // One caption column, one value column: BPM, cue points, keys.
@@ -466,116 +437,16 @@ PanelPopup {
                     color: Theme.textMuted
                 }
                 // The range as a strip, lowest at the left: where the
-                // playlist's tempos sit, and where most of them do.
-                ColumnLayout {
+                // playlist's tempos sit, and where most of them do. The
+                // strip lies inside the popup's content, so resting on it
+                // is resting in the popup, and it reads the pointer from
+                // the content's own HoverHandler.
+                SummaryBpmStrip {
                     id: bpmHeat
-                    objectName: "bpmHeat"
-                    visible: popup.bpmBins.length > 0
-                    spacing: Theme.tightSpacing / 2
-                    readonly property bool oneValue: popup.formatBpm(popup.summary.bpmMin || 0)
-                        === popup.formatBpm(popup.summary.bpmMax || 0)
-                    RowLayout {
-                        spacing: Theme.tightSpacing
-                        Label {
-                            objectName: "bpmMinLabel"
-                            text: popup.formatBpm(popup.summary.bpmMin || 0)
-                            font.family: Theme.dataFamily
-                            font.pointSize: Theme.fontSmall
-                        }
-                        Item {
-                            id: bpmStrip
-                            objectName: "bpmStrip"
-                            Layout.alignment: Qt.AlignVCenter
-                            implicitWidth: Theme.scaled(160)
-                            implicitHeight: Theme.scaled(12)
-                            Repeater {
-                                model: popup.bpmBins
-                                delegate: Rectangle {
-                                    required property var modelData
-                                    required property int index
-                                    objectName: "bpmBin"
-                                    readonly property int count: modelData.count
-                                    x: Math.round(index * bpmStrip.width / popup.bpmBins.length)
-                                    width: Math.round((index + 1) * bpmStrip.width / popup.bpmBins.length) - x
-                                    height: bpmStrip.height
-                                    color: popup.binColor(count)
-                                }
-                            }
-                            // The pointer over the strip: the bin under it is
-                            // outlined, and a label just above the pointer
-                            // gives its tempo and how many tracks sit there.
-                            // At once and following the pointer, not a
-                            // ToolTip with its delay. The strip lies inside
-                            // the popup's content, so resting here is resting
-                            // in the popup.
-                            //
-                            // Read from the content's own HoverHandler, not
-                            // one of the strip's: under org.kde.desktop a
-                            // handler on the strip never heard the pointer,
-                            // while the content's, which the popup already
-                            // relies on, always does.
-                            readonly property point pointer: contentHover.hovered
-                                ? bpmStrip.mapFromItem(popup.contentItem, contentHover.point.position.x,
-                                                       contentHover.point.position.y)
-                                : Qt.point(-1, -1)
-                            readonly property bool pointerOn: popup.bpmBins.length > 0
-                                && pointer.x >= 0 && pointer.x < bpmStrip.width
-                                && pointer.y >= 0 && pointer.y < bpmStrip.height
-                            readonly property int hoveredBin: bpmStrip.pointerOn
-                                ? Math.max(0, Math.min(popup.bpmBins.length - 1,
-                                                       Math.floor(pointer.x / bpmStrip.width * popup.bpmBins.length)))
-                                : -1
-                            Rectangle {
-                                objectName: "bpmBinOutline"
-                                visible: bpmStrip.hoveredBin >= 0
-                                readonly property int bin: bpmStrip.hoveredBin
-                                x: Math.round(Math.max(0, bin) * bpmStrip.width / Math.max(1, popup.bpmBins.length))
-                                width: Math.round((Math.max(0, bin) + 1) * bpmStrip.width / Math.max(1, popup.bpmBins.length)) - x
-                                height: bpmStrip.height
-                                color: "transparent"
-                                border.color: Theme.text
-                                border.width: 1
-                            }
-                            Rectangle {
-                                objectName: "bpmHoverLabel"
-                                visible: bpmStrip.hoveredBin >= 0
-                                z: 1
-                                readonly property var bin: bpmStrip.hoveredBin >= 0 ? popup.bpmBins[bpmStrip.hoveredBin] : null
-                                readonly property string text: bin === null ? ""
-                                    : popup.binLabel(bin.bpm) + ", "
-                                      + (bin.count === 0 ? "none" : bin.count === 1 ? "1 track" : bin.count + " tracks")
-                                x: Math.round(bpmStrip.pointer.x - width / 2)
-                                y: -height - Theme.tightSpacing / 2
-                                width: hoverText.implicitWidth + Theme.tightSpacing * 2
-                                height: hoverText.implicitHeight + Theme.tightSpacing
-                                radius: Theme.cornerRadius
-                                color: Theme.groupBackground
-                                border.color: Theme.border
-                                border.width: 1
-                                Label {
-                                    id: hoverText
-                                    anchors.centerIn: parent
-                                    text: parent.text
-                                    font.family: Theme.dataFamily
-                                    font.pointSize: Theme.fontSmall
-                                }
-                            }
-                        }
-                        Label {
-                            objectName: "bpmMaxLabel"
-                            visible: !bpmHeat.oneValue
-                            text: popup.formatBpm(popup.summary.bpmMax || 0)
-                            font.family: Theme.dataFamily
-                            font.pointSize: Theme.fontSmall
-                        }
-                    }
-                    Label {
-                        objectName: "bpmPeakLabel"
-                        visible: popup.bpmBins.length > 1
-                        text: "Most at " + popup.binLabel(popup.summary.bpmPeak || 0)
-                        color: Theme.textMuted
-                        font.pointSize: Theme.fontSmall
-                    }
+                    summary: popup.summary
+                    hoverActive: contentHover.hovered
+                    hoverItem: popup.contentItem
+                    hoverPosition: contentHover.point.position
                 }
 
                 Label {
@@ -596,66 +467,11 @@ PanelPopup {
                 RowLayout {
                     spacing: Theme.rowSpacing
 
-                    Canvas {
-                        id: keyPie
-                        objectName: "keyPie"
+                    SummaryKeyPie {
                         Layout.alignment: Qt.AlignTop
                         Layout.preferredWidth: Theme.scaled(64)
                         Layout.preferredHeight: Theme.scaled(64)
-
-                        // [{count, color}], round the wheel from twelve o'clock.
-                        readonly property var slices: popup.keys.map(entry => ({count: entry.count,
-                                                                               color: Theme.colorForKey(entry.camelot)}))
-                        readonly property int total: slices.reduce((sum, slice) => sum + slice.count, 0)
-                        // Tests wait on this: a Canvas paints a frame or more
-                        // after it is asked to.
-                        property int paintedCount: 0
-                        onPainted: keyPie.paintedCount += 1
-                        onSlicesChanged: requestPaint()
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
-
-                        // As CueCoveragePie draws its two slices: filled
-                        // wedges, and the edges between them cut out of the
-                        // disc rather than painted over.
-                        onPaint: {
-                            const ctx = getContext("2d");
-                            ctx.reset();
-                            const cx = width / 2;
-                            const cy = height / 2;
-                            const r = Math.max(0, Math.min(width, height) / 2 - 1);
-                            if (r <= 0 || keyPie.total === 0) {
-                                return;
-                            }
-                            const top = -Math.PI / 2;
-                            const edges = [];
-                            let from = top;
-                            for (const slice of keyPie.slices) {
-                                const to = from + 2 * Math.PI * slice.count / keyPie.total;
-                                ctx.beginPath();
-                                ctx.moveTo(cx, cy);
-                                ctx.arc(cx, cy, r, from, to, false);
-                                ctx.closePath();
-                                ctx.fillStyle = slice.color;
-                                ctx.fill();
-                                edges.push(from);
-                                from = to;
-                            }
-                            if (keyPie.slices.length < 2) {
-                                return;
-                            }
-                            ctx.globalCompositeOperation = "destination-out";
-                            ctx.strokeStyle = "black";
-                            ctx.lineWidth = Theme.chartSliceGap;
-                            ctx.lineCap = "butt";
-                            for (const angle of edges) {
-                                ctx.beginPath();
-                                ctx.moveTo(cx, cy);
-                                ctx.lineTo(cx + (r + 1) * Math.cos(angle), cy + (r + 1) * Math.sin(angle));
-                                ctx.stroke();
-                            }
-                            ctx.globalCompositeOperation = "source-over";
-                        }
+                        keys: popup.keys
                     }
 
                     // Swatch, key, count: the commonest keys, then how many

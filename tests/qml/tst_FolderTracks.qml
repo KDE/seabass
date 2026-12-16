@@ -206,21 +206,27 @@ TestCase {
     }
 
     function pressShowAll(page) {
-        const state = findChild(page, "folderTracksEmptyState");
-        const button = findChild(state, "emptyStateAction");
+        const summary = findChild(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        // Laid out, so the click lands on the button.
+        tryVerify(() => summary.width > 0 && summary.height > 0);
+        waitForPolish(findChild(summary, "summaryPageContent"));
+        const button = findChild(summary, "summaryShowTracks");
         verify(button.visible);
         mouseClick(button);
     }
 
-    // Nothing is listed until the button is pressed.
+    // Nothing is listed until the button is pressed: the folder's page
+    // stands for the list (tst_SummaryPage has what is on it).
     function test_pageFolderShowsAButtonAndNothingElse() {
         const page = makePage();
         pickFolder(page, "Sets");
         const list = findChild(page, "trackListView");
         tryCompare(list, "count", 0);
-        const state = findChild(page, "folderTracksEmptyState");
-        verify(state.visible);
-        compare(findChild(state, "emptyStateAction").text, "Show All Tracks Under This Folder");
+        const summary = findChild(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        verify(!list.visible);
+        compare(findChild(summary, "summaryShowTracks").text, "Show All Tracks Under This Folder");
         verify(!findChild(page, "folderReadOnlyBadge").visible, "no badge before there is a list");
     }
 
@@ -232,7 +238,7 @@ TestCase {
         pressShowAll(page);
         const list = findChild(page, "trackListView");
         tryCompare(list, "count", 6);
-        tryCompare(findChild(page, "folderTracksEmptyState"), "visible", false);
+        tryCompare(findChild(page, "summaryPage"), "visible", false);
         compare(listTexts(page).join(", "),
                 "1004 Peak +1, 1003 Peak, 1002 Peak +1, 1000 Warm Up, 1001 Warm Up, 1005 Late");
     }
@@ -253,13 +259,15 @@ TestCase {
     function test_pageEmptyFolderSaysSo() {
         const page = makePage();
         pickFolder(page, "Nothing");
-        // Nothing to list: no button to ask for it.
-        verify(!findChild(page, "folderTracksEmptyState").visible);
-        const list = findChild(page, "trackListView");
-        tryCompare(list, "count", 0);
-        const empty = findChild(page, "trackListEmptyState");
+        // Nothing to list: the page says so, with no button to ask for it.
+        const summary = findChild(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        verify(!findChild(summary, "summaryShowTracks").visible);
+        verify(!findChild(summary, "summaryPlayAll").visible);
+        const empty = findChild(summary, "summaryPageEmpty");
         verify(empty.visible);
         verify(empty.text.indexOf("No tracks under this folder") === 0, empty.text);
+        compare(findChild(page, "trackListView").count, 0);
     }
 
     function test_pageBadgeTooltipText() {
@@ -416,14 +424,14 @@ TestCase {
 
     function test_cardStackLayersAndBadge() {
         const three = makeCard(6, covers(3));
-        verify(cardChild(three, "folderStack").visible);
-        compare(cardChild(three, "folderStack").layers, 3);
+        verify(cardChild(three, "cardCoverRow").visible);
+        compare(cardChild(three, "cardCoverRow").layers, 3);
         verify(cardChild(three, "folderBadge").visible);
         compare(cardChild(three, "summaryKicker").text, "FOLDER");
-        compare(cardChild(makeCard(2, covers(2)), "folderStack").layers, 2);
-        compare(cardChild(makeCard(1, covers(1)), "folderStack").layers, 1);
+        compare(cardChild(makeCard(2, covers(2)), "cardCoverRow").layers, 2);
+        compare(cardChild(makeCard(1, covers(1)), "cardCoverRow").layers, 1);
         const none = makeCard(0, covers(0));
-        compare(cardChild(none, "folderStack").layers, 0);
+        compare(cardChild(none, "cardCoverRow").layers, 0);
         verify(cardChild(none, "folderEmptyIcon").visible);
     }
 
@@ -431,8 +439,8 @@ TestCase {
     // the next playlist forward, and leaving puts the first back.
     function test_cardFlipAdvancesAndResets() {
         const card = makeCard(6, covers(3));
-        const stack = cardChild(card, "folderStack");
-        const timer = cardChild(card, "folderFlipTimer");
+        const stack = cardChild(card, "cardCoverRow");
+        const timer = cardChild(card, "coverRowTimer");
         verify(!timer.running);
         compare(timer.interval, 1300);
         compare(stack.flipIndex, 0);
@@ -455,8 +463,8 @@ TestCase {
 
     function test_cardWithOneLayerDoesNotFlip() {
         const card = makeCard(2, covers(1));
-        cardChild(card, "folderStack").hovering = true;
-        verify(!cardChild(card, "folderFlipTimer").running);
+        cardChild(card, "cardCoverRow").hovering = true;
+        verify(!cardChild(card, "coverRowTimer").running);
     }
     // ---- Moving rows onto a folder still to be made ----
 

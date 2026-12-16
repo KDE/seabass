@@ -248,6 +248,10 @@ set(SEABASS_GUI_QML_FILES
     qml/DragAutoScroller.qml
     qml/PlaylistSummaryPopup.qml
     qml/PlaylistCoverMosaic.qml
+    qml/CoverRow.qml
+    qml/SummaryBpmStrip.qml
+    qml/SummaryKeyPie.qml
+    qml/PlaylistSummaryPage.qml
     qml/MatchingPage.qml
     qml/StarRating.qml
     qml/FormatUsbPage.qml
@@ -509,6 +513,7 @@ set(SEABASS_GUI_ICONS
     qml/icons/breeze/sidebar-expand-left.svg
     qml/icons/breeze/speedometer.svg
     qml/icons/breeze/thumbs-up.svg
+    qml/icons/breeze/view-fullscreen.svg
     qml/icons/breeze/view-list-details.svg
     qml/icons/breeze/view-media-equalizer.svg
     qml/icons/breeze/view-media-visualization.svg

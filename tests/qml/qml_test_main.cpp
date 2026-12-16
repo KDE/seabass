@@ -2699,8 +2699,12 @@ public:
         seabass::gui::ScanController::setPlaylistNodesForTesting(nodes);
     }
 
+    // `filesRoot` (with withFiles): the folder the tracks' files are said
+    // to be in, "held-1000.mp3" and so on; a test that makes them there
+    // has tracks the player takes.
     Q_INVOKABLE void holdCues(int trackCount, bool reversedPlaylist = false, bool withFiles = false,
-                              const QString &artwork = QString(), const QString &extraPlaylist = QString())
+                              const QString &artwork = QString(), const QString &extraPlaylist = QString(),
+                              const QString &filesRoot = QString())
     {
         restore();
         auto gate = std::make_shared<Gate>();
@@ -2714,7 +2718,9 @@ public:
             }
         }
         const std::string extra = extraPlaylist.toStdString();
-        auto stage = [gate, trackCount, reversedPlaylist, withFiles, present, missing, distinct, extra](seabass::gui::LibraryCatalogCache::Detail detail,
+        const std::string files = filesRoot.isEmpty() ? std::string("/nonexistent/HELD/Contents")
+                                                      : filesRoot.toStdString();
+        auto stage = [gate, trackCount, reversedPlaylist, withFiles, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
                                                           const std::string &format, const std::string &,
                                                           std::vector<seabass::domain::Track> &tracks,
                                                           seabass::gui::LibraryCatalogCache::StageNotes &,
@@ -2738,7 +2744,7 @@ public:
                         track.rating = 3;
                     }
                     if (withFiles) {
-                        track.filePath = "/nonexistent/HELD/Contents/held-" + std::to_string(1000 + i) + ".mp3";
+                        track.filePath = files + "/held-" + std::to_string(1000 + i) + ".mp3";
                     }
                     track.playlists.push_back({"Held Playlist", i});
                     if (reversedPlaylist) {

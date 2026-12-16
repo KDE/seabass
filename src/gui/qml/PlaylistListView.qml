@@ -70,6 +70,11 @@ ListView {
         return found;
     }
     signal fixedRowPicked(string kind)
+    // The summary card's button was pressed: the summary page of that
+    // playlist (index and name as playlistPicked gives them) or folder
+    // (as folderPicked) is wanted.
+    signal playlistPageRequested(int index, string name)
+    signal folderPageRequested(string path, var playlists)
     // A playlist row's context menu was asked for ("All tracks" never
     // asks). Browse answers it with the playlist's menu.
     signal playlistContextRequested(string name, Item row)
@@ -318,10 +323,25 @@ ListView {
         root.summaryRow = row;
         summaryLoader.active = true;
         const center = row.mapToItem(root, 0, row.height / 2).y;
+        root.summaryPopup.pageOffered = row.offersPage;
         root.summaryPopup.showPlaylist(row.folderOnly ? row.label : row.name, row.summaryFor(), center);
         if (!root.summaryShown) {
             root.summaryShown = true;
             root.summaryPopup.open();
+        }
+    }
+    // The card's button: the summary page of the row the card stands
+    // beside, and the card is done.
+    function openSummaryPage() {
+        const row = root.summaryRow;
+        if (row === null || !row.offersPage) {
+            return;
+        }
+        root.dismissSummary(row);
+        if (row.folderOnly) {
+            root.folderPageRequested(row.modelData, root.playlistsUnder(row.treeRow));
+        } else {
+            root.playlistPageRequested(root.scanController.playlistNames.indexOf(row.modelData) + 1, row.modelData);
         }
     }
     Timer {
@@ -354,6 +374,7 @@ ListView {
         sourceComponent: PlaylistSummaryPopup {
             parent: root
             notation: root.keyNotation
+            onPageRequested: root.openSummaryPage()
         }
     }
 
@@ -1060,6 +1081,9 @@ ListView {
         readonly property bool hasSummary: !isNew && (folderOnly ? typeof root.scanController.folderSummary === "function" : true)
             && (!isRecordings
             || (hasPlaylist && root.scanController.playlistNames.indexOf(playlist) >= 0))
+        // A playlist or a folder has a summary page; "All tracks", Own
+        // Recordings and a playlist still to be made have not.
+        readonly property bool offersPage: !isFixed && !isNew
         function summaryFor() {
             if (folderOnly) {
                 return root.scanController.folderSummary(root.playlistsUnder(treeRow));

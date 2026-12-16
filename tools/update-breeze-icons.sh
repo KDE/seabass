@@ -106,4 +106,6 @@ actions/22/waveform.svg
 actions/22/go-jump.svg
 # Browse playlist list: the New Folder entry
 actions/22/folder-new.svg
+# Playlist summary card: the way to the summary page
+actions/22/view-fullscreen.svg
 LIST
