@@ -22,6 +22,7 @@
 #include <system_error>
 #include <thread>
 
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stale_leftovers.hpp"
@@ -368,16 +369,18 @@ struct StickDatabaseStamp
         std::error_code ec;
         // As it was when the stamp began, as readWhileOpen() asks.
         const bool held = headBytes > 0 && unreadableForTesting(pathToUtf8(file));
-        if (!std::filesystem::is_regular_file(file, ec)) {
+        // Prefixed, since Windows calls a file past MAX_PATH not there.
+        const std::filesystem::path asked = seabass::infrastructure::longPathSafe(file);
+        if (!std::filesystem::is_regular_file(asked, ec)) {
             return out;
         }
         out.present = true;
-        out.size = std::filesystem::file_size(file, ec);
-        out.modified = seabass::infrastructure::lastWriteTime(file, ec);
+        out.size = std::filesystem::file_size(asked, ec);
+        out.modified = seabass::infrastructure::lastWriteTime(asked, ec);
         if (headBytes == 0) {
             return out;
         }
-        std::ifstream in(file, std::ios::binary);
+        std::ifstream in(asked, std::ios::binary);
         std::string head(headBytes, '\0');
         in.read(head.data(), static_cast<std::streamsize>(headBytes));
         out.headRead = in.is_open() && !in.bad() && !held;

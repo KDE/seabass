@@ -31,6 +31,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -63,7 +64,8 @@ std::string exportPdbUnder(const std::string &pioneerRoot)
 bool isFile(const std::string &path)
 {
     std::error_code ec;
-    return fs::is_regular_file(pathFromUtf8(path), ec);
+    // Prefixed, since Windows calls a file past MAX_PATH not there.
+    return fs::is_regular_file(infrastructure::longPathSafe(pathFromUtf8(path)), ec);
 }
 
 std::optional<std::string> fileBytes(const std::string &path)

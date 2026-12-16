@@ -398,10 +398,15 @@ std::vector<std::string> SaveContext::walSidecarsOf(const std::string &file)
     if (filePath.extension() != ".db") {
         return sidecars;
     }
-    for (const fs::path &member : infrastructure::stick_backup::dbSetMembers(filePath)) {
+    // Asked with the prefix, since Windows calls a file past MAX_PATH not
+    // there; named as the caller names the database.
+    const fs::path asked = infrastructure::longPathSafe(filePath);
+    for (const fs::path &member : infrastructure::stick_backup::dbSetMembers(asked)) {
         std::error_code ec;
-        if (member != filePath && fs::is_regular_file(member, ec) && !ec) {
-            sidecars.push_back(pathToUtf8(member));
+        if (member != asked && fs::is_regular_file(member, ec) && !ec) {
+            fs::path sidecar = filePath;
+            sidecar += member.native().substr(asked.native().size());
+            sidecars.push_back(pathToUtf8(sidecar));
         }
     }
     return sidecars;
@@ -1352,7 +1357,10 @@ void SaveContext::protectFile(const std::string &file)
         // throws it away rather than putting anything back into it.
         const bool firstInSave = !isScratchCopy(member) && !m_saveProtected.contains(key);
         Checkpoint checkpoint{member, {}, firstInSave};
-        const fs::path memberPath = pathFromUtf8(member);
+        // Prefixed, since Windows calls a file past MAX_PATH not there: with
+        // no copy it would count as one the change made, and the rollback,
+        // which does find it, would remove it.
+        const fs::path memberPath = infrastructure::longPathSafe(pathFromUtf8(member));
         std::error_code ec;
         const bool isFile = fs::is_regular_file(memberPath, ec);
         if (!isFile) {

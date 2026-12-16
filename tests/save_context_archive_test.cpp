@@ -36,6 +36,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
@@ -382,6 +383,46 @@ int main()
         assert(stickLog(stick).find("save: the last addition to backup " + id + " was incomplete") != std::string::npos
                && "the cut is in the stick's log though the append failed");
         std::cout << "case 8 (a torn record's cut is logged even when the append after it fails) OK\n";
+    }
+
+    // Case 9: files past the 260 characters of Windows' MAX_PATH, where a
+    // path asked without its prefix reads as "not there". A file a change
+    // protects there comes back on a rollback instead of being removed as
+    // one the change made, and a database brings its -wal into the record.
+    // Elsewhere the names are only long, and the case passes either way.
+    {
+        using seabass::infrastructure::longPathSafe;
+        const fs::path stick = freshStick(scratch, "long-paths");
+        fs::path deep = fs::absolute(stick / "Contents");
+        for (char c = 'a'; c < 'g'; ++c) {
+            deep /= std::string(40, c);
+            fs::create_directories(longPathSafe(deep));
+        }
+        const auto put = [](const fs::path &path, const std::string &bytes) {
+            std::ofstream out(longPathSafe(path), std::ios::binary | std::ios::trunc);
+            out << bytes;
+            assert(out.good());
+        };
+        const fs::path song = deep / "song.mp3";
+        const fs::path database = deep / "library.db";
+        put(song, "as it was");
+        put(database, "database main file");
+        put(deep / "library.db-wal", "committed pages not yet folded");
+        assert(seabass::pathToUtf8(song).size() > 260);
+
+        SaveContext ctx(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"), QString());
+        ctx.beginChange({});
+        ctx.protectForThisChange(seabass::pathToUtf8(song));
+        put(song, "half written by a change that failed");
+        const auto failure = ctx.rollBackChange();
+        assert(!failure && "the rollback put the file back");
+        assert(fs::exists(longPathSafe(song)) && "the rollback did not remove a file that was there before");
+        assert(readFile(longPathSafe(song)) == "as it was");
+
+        assert(ctx.backupOnce(seabass::pathToUtf8(database), "long"));
+        const auto names = filenamesIn(onlyRecord(stick));
+        assert(names.contains("library.db") && names.contains("library.db-wal"));
+        std::cout << "case 9 (past MAX_PATH: a rollback restores, a database brings its -wal) OK\n";
     }
 
     std::cout << "save_context_archive_test: all cases passed\n";

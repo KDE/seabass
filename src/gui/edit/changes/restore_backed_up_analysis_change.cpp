@@ -24,6 +24,7 @@
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/cue_origins_record.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -55,7 +56,8 @@ std::string exportPdbUnder(const std::string &pioneerRoot)
 bool isFile(const std::string &path)
 {
     std::error_code ec;
-    return fs::is_regular_file(pathFromUtf8(path), ec);
+    // Prefixed, since Windows calls a file past MAX_PATH not there.
+    return fs::is_regular_file(infrastructure::longPathSafe(pathFromUtf8(path)), ec);
 }
 
 bool isAnlzLibrary(const std::string &library)
