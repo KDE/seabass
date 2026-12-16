@@ -7,12 +7,15 @@
 #include <algorithm>
 #include <exception>
 #include <initializer_list>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <system_error>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -291,10 +294,31 @@ FileCopyResult copy(const fs::path &source, const fs::path &destination, const F
     }
 }
 
+bool endsWith(const std::string &name, const std::string &suffix)
+{
+    return name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
 bool endsWithTempSuffix(const std::string &name)
 {
-    const std::string suffix = ImportTempSuffix;
-    return name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0;
+    return endsWith(name, ImportTempSuffix);
+}
+
+// The waiting files live CopyAheads hold, by their path key.
+struct HeldWaitingFiles {
+    std::mutex lock;
+    std::set<std::string> keys;
+};
+
+HeldWaitingFiles &heldWaitingFiles()
+{
+    static HeldWaitingFiles held;
+    return held;
+}
+
+std::string waitingKey(const fs::path &waiting)
+{
+    return application::normalizedPathKey(pathToUtf8(waiting.lexically_normal()));
 }
 
 std::vector<fs::path> sweep(const fs::path &stickRoot, const fs::path &folder)
@@ -334,7 +358,11 @@ std::vector<fs::path> sweep(const fs::path &stickRoot, const fs::path &folder)
         while (reader.next(child, ec)) {
             std::error_code statEc;
             const fs::file_status status = fs::symlink_status(longPathSafe(child), statEc);
-            if (!statEc && fs::is_regular_file(status) && endsWithTempSuffix(pathToUtf8(child.filename()))) {
+            if (statEc || !fs::is_regular_file(status)) {
+                continue;
+            }
+            const std::string name = pathToUtf8(child.filename());
+            if (endsWithTempSuffix(name) || (endsWith(name, ImportVerifiedSuffix) && !importWaitingFileHeld(child))) {
                 leftovers.push_back(child);
             }
         }
@@ -349,6 +377,42 @@ std::vector<fs::path> sweep(const fs::path &stickRoot, const fs::path &folder)
 }
 
 }  // namespace
+
+bool holdImportWaitingFile(const fs::path &waiting)
+{
+    try {
+        const std::string key = waitingKey(waiting);
+        HeldWaitingFiles &held = heldWaitingFiles();
+        std::lock_guard<std::mutex> guard(held.lock);
+        return held.keys.insert(key).second;
+    } catch (...) {
+        return false;
+    }
+}
+
+void releaseImportWaitingFile(const fs::path &waiting)
+{
+    try {
+        const std::string key = waitingKey(waiting);
+        HeldWaitingFiles &held = heldWaitingFiles();
+        std::lock_guard<std::mutex> guard(held.lock);
+        held.keys.erase(key);
+    } catch (...) {
+    }
+}
+
+bool importWaitingFileHeld(const fs::path &waiting)
+{
+    try {
+        const std::string key = waitingKey(waiting);
+        HeldWaitingFiles &held = heldWaitingFiles();
+        std::lock_guard<std::mutex> guard(held.lock);
+        return held.keys.count(key) != 0;
+    } catch (...) {
+        // Not known: held, so the sweep keeps it.
+        return true;
+    }
+}
 
 std::vector<fs::path> sweepImportLeftovers(const fs::path &stickRoot, const fs::path &folder)
 {

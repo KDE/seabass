@@ -14,16 +14,17 @@
 #include <vector>
 
 #include "infrastructure/hashing/sha256.hpp"
+#include "infrastructure/track_import/verified_file_copy.hpp"
 
 namespace seabass::infrastructure::track_import
 {
 
-// The suffix of a file copied ahead and verified, waiting for the save
-// that gives it its rows: "<destination>.seabass-import-ok". No longer
-// than ImportTempSuffix, so a name that has room for the temporary file
-// has room for this one. The leftover sweep of the import
-// (sweepImportLeftovers) does not take it: it is a whole file.
-inline constexpr const char *ImportVerifiedSuffix = ".seabass-import-ok";
+// A file copied ahead waits under ImportVerifiedSuffix
+// (verified_file_copy.hpp). No longer than ImportTempSuffix, so a name
+// that has room for the temporary file has room for this one. While a
+// CopyAhead lives it holds its waiting files (holdImportWaitingFile()):
+// the import's leftover sweep (sweepImportLeftovers) leaves them, and
+// takes any other, left by an import that was interrupted.
 
 // `destination` with ImportVerifiedSuffix after its name.
 std::filesystem::path waitingNameFor(const std::filesystem::path &destination);
@@ -64,7 +65,9 @@ struct CopiedAhead {
 //     track's change; the save renames each file it takes away from its
 //     waiting name;
 //   - Cancel, or a save that failed: removeCopied();
-//   - the stick pulled: the waiting files stay, without rows.
+//   - the stick pulled: the waiting files stay, without rows, until an
+//     import into their folder sweeps them, or a copy ahead to the same
+//     place replaces them.
 // Whatever the ending, the destructor removes every file still under its
 // waiting name (removeCopied()), so nothing the save did not take stays
 // behind on a stick that is still there. So the CopyAhead lives until the

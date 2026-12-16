@@ -56,6 +56,9 @@ struct CopyAhead::State {
     mutable std::mutex lock;
     std::vector<std::optional<CopiedAhead>> copied;
     std::vector<std::string> errors;
+    // The indices whose waiting name this copy holds
+    // (holdImportWaitingFile()), released by removeCopied().
+    std::vector<bool> held;
     std::string stopped;
     bool cancelled = false;
     // The folders this copy made, deepest first per file, in the order
@@ -113,6 +116,24 @@ struct CopyAhead::State {
                 return;
             }
             const fs::path waiting = waitingNameFor(file.destination);
+            // Two files of one import for one place: the first is copied.
+            if (!holdImportWaitingFile(waiting)) {
+                std::lock_guard<std::mutex> guard(lock);
+                errors[index] = pathToUtf8(file.destination.filename()) + " is in this import twice; not copied twice";
+                continue;
+            }
+            {
+                std::lock_guard<std::mutex> guard(lock);
+                held[index] = true;
+            }
+            // A file under the waiting name that nothing held is what an
+            // import that was interrupted left: replaced. Never a link.
+            {
+                std::error_code ec;
+                if (fs::is_regular_file(fs::symlink_status(longPathSafe(waiting), ec)) && !ec) {
+                    fs::remove(longPathSafe(waiting), ec);
+                }
+            }
             // The folders the copy will make, recorded before it makes
             // them.
             std::vector<fs::path> missing;
@@ -207,6 +228,7 @@ CopyAhead::CopyAhead(fs::path stickRoot, std::vector<CopyAheadFile> files, Optio
     m_state->options = std::move(options);
     m_state->copied.resize(m_state->files.size());
     m_state->errors.resize(m_state->files.size());
+    m_state->held.resize(m_state->files.size(), false);
 }
 
 CopyAhead::~CopyAhead()
@@ -402,6 +424,10 @@ std::vector<fs::path> CopyAhead::removeCopied()
             }
         }
         m_state->copied[index].reset();
+        if (m_state->held[index]) {
+            releaseImportWaitingFile(waiting);
+            m_state->held[index] = false;
+        }
     }
     for (const fs::path &folder : m_state->madeFolders) {
         std::error_code ec;

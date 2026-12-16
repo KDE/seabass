@@ -372,6 +372,53 @@ int main()
         std::cout << "case 9 (the destructor removes what the save did not take) OK\n";
     }
 
+    // 10. A waiting file left by an import that was interrupted (the
+    //     stick pulled): the next copy to that place replaces it, and the
+    //     import's sweep leaves the waiting files a live copy holds while
+    //     it takes one nothing holds.
+    {
+        const auto files = plan("Ten");
+        const fs::path stale = waitingNameFor(files[0].destination);
+        write(stale, "left by an import that was interrupted");
+        const fs::path elsewhere = files[0].destination.parent_path() / "gone.mp3.seabass-import-ok";
+        write(elsewhere, "left too");
+        {
+            CopyAhead copy(stick, files, roomy());
+            assert(copy.start().empty());
+            copy.wait();
+            assert(copy.copied(0) && copy.error(0).empty());
+            assert(read(stale) == a);
+            const std::vector<fs::path> swept = sweepImportLeftovers(stick, files[0].destination.parent_path());
+            assert(swept.size() == 1 && swept[0].filename() == "gone.mp3.seabass-import-ok");
+            assert(read(stale) == a && read(waitingNameFor(files[1].destination)) == b);
+        }
+        seabass::infrastructure::drainDeferredCloses();
+        // Gone with the copy: what it held is no longer held.
+        write(stale, "left again");
+        assert(sweepImportLeftovers(stick, files[0].destination.parent_path()).size() == 1);
+        assert(filesUnder(stick).empty());
+        fs::remove_all(stick / "Contents" / "Artist");
+        fs::remove_all(stick / "Contents" / "Other");
+        std::cout << "case 10 (a waiting file nothing holds is replaced, and swept) OK\n";
+    }
+
+    // 11. Two files of one import for one place: the first is copied, the
+    //     second is not, and says why; removeCopied() still takes the
+    //     first.
+    {
+        auto files = plan("Eleven");
+        files[1].destination = files[0].destination;
+        CopyAhead copy(stick, files, roomy());
+        assert(copy.start().empty());
+        copy.wait();
+        assert(copy.copied(0) && !copy.copied(1) && copy.copied(2));
+        assert(copy.error(1).find("twice") != std::string::npos && !hasDash(copy.error(1)));
+        assert(read(waitingNameFor(files[0].destination)) == a);
+        assert(copy.removeCopied().size() == 2);
+        assert(filesUnder(stick).empty());
+        std::cout << "case 11 (one place twice in an import: copied once) OK\n";
+    }
+
     seabass::infrastructure::drainDeferredCloses();
     fs::remove_all(root);
     std::cout << "ALL COPY AHEAD CASES PASSED\n";

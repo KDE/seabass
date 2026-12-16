@@ -88,6 +88,24 @@ struct FileCopyResult
 // The suffix of the temporary file.
 inline constexpr const char *ImportTempSuffix = ".seabass-import-tmp";
 
+// The suffix of a file copied ahead and verified, waiting for the save
+// that gives it its rows: "<destination>.seabass-import-ok" (CopyAhead).
+inline constexpr const char *ImportVerifiedSuffix = ".seabass-import-ok";
+
+// The waiting files (ImportVerifiedSuffix) a live CopyAhead of this
+// process holds: the ones sweepImportLeftovers() leaves. A waiting file
+// nothing holds is a leftover, of an import that was interrupted: no
+// library names it, and no save will take it. Paths compare by
+// application::normalizedPathKey, so two spellings of one file are one,
+// and so, on a stick that tells case apart, are two names that differ
+// only in case: the safe direction, the file is kept.
+//
+// holdImportWaitingFile() returns false, holding nothing new, when the
+// file is held already. Never throw.
+[[nodiscard]] bool holdImportWaitingFile(const std::filesystem::path &waiting);
+void releaseImportWaitingFile(const std::filesystem::path &waiting);
+[[nodiscard]] bool importWaitingFileHeld(const std::filesystem::path &waiting);
+
 // Whether the file at `path` is a regular file (a link is not one, nor is
 // what it points to) of `bytes` whose SHA-256 is `sha256`, read whole
 // now. Empty when it is; otherwise why not, naming the file by its name
@@ -96,7 +114,9 @@ inline constexpr const char *ImportTempSuffix = ".seabass-import-tmp";
                                       const hashing::Sha256Digest &sha256);
 
 // Removes what interrupted copies left in `folder`: the regular files
-// directly in it whose name ends with ImportTempSuffix, and nothing else.
+// directly in it whose name ends with ImportTempSuffix, and those whose
+// name ends with ImportVerifiedSuffix that no live CopyAhead holds
+// (importWaitingFileHeld()); nothing else.
 // A link is never followed nor removed, whatever its name; nothing below
 // the folder is looked at. `folder` has to be inside `stickRoot`, and
 // every folder from the root down to it a folder and not a link;
