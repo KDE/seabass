@@ -559,7 +559,7 @@ bool writeAnlzFilesAllOrNothing(const std::vector<AnlzFileToWrite> &files, std::
         try {
             readBack = readIfThere(file.path);
         } catch (const std::exception &e) {
-            failure = std::string("cannot read back ") + e.what();
+            failure = std::string("the file was written, but ") + e.what();
             break;
         }
         if (readBack != file.bytes) {

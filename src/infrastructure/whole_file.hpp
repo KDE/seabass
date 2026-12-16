@@ -20,7 +20,8 @@ namespace seabass::infrastructure
 {
 
 // For tests: how many bytes of a file come before its read stops, as on a
-// damaged stick. nullopt reads the file as it is.
+// damaged stick. `path` is the one the caller gave, not the one prefixed for
+// Windows. nullopt reads the file as it is.
 inline std::function<std::optional<std::size_t>(const std::string &path)> &readStopsAtForTesting()
 {
     static std::function<std::optional<std::size_t>(const std::string &)> hook;
@@ -76,6 +77,15 @@ inline std::optional<std::string> readWholeFile(const std::filesystem::path &pat
     }
     if (in.peek() != std::ifstream::traits_type::eof()) {
         return failed("it grew while it was read");
+    }
+    // Asked of the file system too: on macOS the stream goes on saying "end
+    // of file" once it has met it, whatever was added since.
+    const std::uintmax_t now = std::filesystem::file_size(prefixed, ec);
+    if (ec) {
+        return failed("its size is not known (" + ec.message() + ")");
+    }
+    if (now != size) {
+        return failed(now > size ? "it grew while it was read" : "it changed while it was read");
     }
     return bytes;
 }
