@@ -834,8 +834,21 @@ int main(int argc, char **argv)
         QCoreApplication::processEvents();
         // Only the second track's extract may be there.
         assert(extractsInExtractsDir() == extractsBefore + 1);
+        // On Windows the remove of an extract the player still holds open
+        // fails and the path is kept for a retry; stop() comes through
+        // dropExtractedAudioFile, which retries the pending removals, so
+        // stopping again inside the wait runs the retry once the handle
+        // release has landed. waitUntil runs the event loop, which is what
+        // lets that release arrive. On POSIX the first stop() removes the
+        // file at once, and the check right after it keeps that strict.
         player.stop();
+#ifndef _WIN32
         assert(extractsInExtractsDir() == extractsBefore);
+#endif
+        assert(waitUntil([&] {
+            player.stop();
+            return extractsInExtractsDir() == extractsBefore;
+        }, 10000));
         std::cout << "case 11 (loading another track during the extract drops the first one's) OK\n";
     }
 
