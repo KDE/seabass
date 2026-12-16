@@ -138,6 +138,14 @@ private:
     std::function<ChangeOutcome()> m_run;
 };
 
+// A playlist tree edit: beside another edit it is the second half of the save.
+class TreeChange : public ScriptedChange
+{
+public:
+    using ScriptedChange::ScriptedChange;
+    bool reshapesPlaylistTree() const override { return true; }
+};
+
 // Written to a local copy of m.db, which the save puts on the stick at its end.
 class ScratchChange : public ScriptedChange
 {
@@ -271,6 +279,37 @@ int main(int argc, char **argv)
     ended([&] { return error().empty() && session->dirty() && read(db) == "before"; }, "Cancel keeps the changes");
     other.close();
 
+    // A save in two halves, the file opened as the first one ends: the wait
+    // before the second does not say that nothing was written.
+    for (const bool cancels : {true, false}) {
+        write(db, "before");
+        start(std::make_unique<ScriptedChange>("test:first-half", dbName,
+                                               [&] {
+                                                   write(db, "first half");
+                                                   other.open();
+                                                   return ChangeOutcome::success();
+                                               }),
+              std::make_unique<TreeChange>("test:tree", dbName, [&] {
+                  return infrastructure::writeFileDurablyAtomic(dbName, "both halves")
+                             ? ChangeOutcome::success()
+                             : ChangeOutcome::failure("m.db not written");
+              }));
+        check(noticeSays("Your other edits are saved") && !session->writeNotice().contains("Nothing has been written")
+                  && read(db) == "first half",
+              "open before the second half: it says what is saved");
+        if (cancels) {
+            session->cancelWrite();
+            ended([&] { return error().empty() && session->dirty() && session->canUndo() && read(db) == "first half"; },
+                  "Cancel keeps the second half waiting, and the undo of the first");
+            other.close();
+        } else {
+            other.close();
+            ended([&] { return error().empty() && !session->dirty() && read(db) == "both halves"; },
+                  "let go, the second half is saved");
+        }
+    }
+
+    write(db, "before");
     other.open();
     start(replace());
     check(noticeSays("Nothing has been written yet"), "open again");

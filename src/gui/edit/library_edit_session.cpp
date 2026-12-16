@@ -958,10 +958,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
         }
     }
     const bool undoing = m_savingUndo;
+    const bool secondHalf = m_savingHalf == SaveHalf::Second;
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
     m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
                                            waitedForStick, waitOver, stickIdentity, heldBefore, speedRoot,
-                                           speedLabel, spare, notice, undoing]() {
+                                           speedLabel, spare, notice, undoing, secondHalf]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -1070,11 +1071,16 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 }
                 return held;
             };
-            wait.onFileHeld = [notice, stickName, undoing](const std::string &file) {
+            wait.onFileHeld = [notice, stickName, undoing, secondHalf](const std::string &file) {
                 notice(file.empty() ? QString()
                        : undoing    ? QStringLiteral("Another program has %1 on %2 open. Undo carries on as soon as that "
                                                      "program lets go. Nothing has been written yet.")
                                        .arg(QString::fromStdString(file), stickName)
+                       // Never "nothing has been written": the first half is in.
+                       : secondHalf ? QStringLiteral("Another program has %1 on %2 open. Your other edits are saved. "
+                                                     "Seabass saves the folder moves and new folders as soon as that "
+                                                     "program lets go, and Cancel keeps them waiting.")
+                                          .arg(QString::fromStdString(file), stickName)
                                     : QStringLiteral("Another program has %1 on %2 open. Seabass saves as soon as that "
                                                      "program lets go. Nothing has been written yet, and Cancel keeps "
                                                      "your changes.")
