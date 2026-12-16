@@ -308,6 +308,9 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
     while (remaining > 0) {
         ssize_t n = ::write(fd, p, remaining);
         if (n <= 0) {
+            if (n < 0) {
+                noteDeviceWriteError(pathToUtf8(path), std::error_code(errno, std::generic_category()));
+            }
             ok = false;
             break;
         }
@@ -323,6 +326,9 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
 #else
         ok = ::fsync(fd) == 0;
 #endif
+        if (!ok) {
+            noteDeviceWriteError(pathToUtf8(path), std::error_code(errno, std::generic_category()));
+        }
     }
     if (ok && closeLaterAllowed) {
         DeferredCloses::instance().add(fd);
@@ -350,6 +356,7 @@ bool flushWrittenFile(const fs::path &path, std::error_code &error)
 #endif
     if (!ok) {
         error = std::error_code(errno, std::generic_category());
+        noteDeviceWriteError(pathToUtf8(path), error);
     }
     if (::close(fd) != 0 && ok) {
         error = std::error_code(errno, std::generic_category());
@@ -381,6 +388,9 @@ bool appendDurably(const fs::path &path, const std::string &data)
     while (remaining > 0) {
         ssize_t n = ::write(fd, p, remaining);
         if (n <= 0) {
+            if (n < 0) {
+                noteDeviceWriteError(pathToUtf8(path), std::error_code(errno, std::generic_category()));
+            }
             ok = false;
             break;
         }
@@ -407,6 +417,9 @@ bool appendDurably(const fs::path &path, const std::string &data)
 #else
         ok = ::fsync(fd) == 0;
 #endif
+        if (!ok) {
+            noteDeviceWriteError(pathToUtf8(path), std::error_code(errno, std::generic_category()));
+        }
     }
     ::close(fd);
     return ok;
@@ -716,6 +729,47 @@ bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt
     return done;
 }
 
+namespace
+{
+struct DeviceWriteErrors
+{
+    // A stick that has given up can fail every file of a save.
+    static constexpr std::size_t Most = 256;
+    std::mutex lock;
+    std::vector<std::string> paths;
+};
+
+DeviceWriteErrors &deviceWriteErrors()
+{
+    static DeviceWriteErrors errors;
+    return errors;
+}
+}  // namespace
+
+void noteDeviceWriteError(const std::string &path, const std::error_code &error)
+{
+    if (error != std::errc::io_error) {
+        return;
+    }
+    DeviceWriteErrors &errors = deviceWriteErrors();
+    const std::lock_guard<std::mutex> guard(errors.lock);
+    if (errors.paths.size() >= DeviceWriteErrors::Most) {
+        errors.paths.erase(errors.paths.begin());
+    }
+    errors.paths.push_back(path);
+}
+
+std::size_t takeDeviceWriteErrorsUnder(const std::string &folder)
+{
+    if (folder.empty()) {
+        return 0;
+    }
+    const std::string prefix = folder.back() == '/' ? folder : folder + '/';
+    DeviceWriteErrors &errors = deviceWriteErrors();
+    const std::lock_guard<std::mutex> guard(errors.lock);
+    return std::erase_if(errors.paths, [&](const std::string &path) { return path.rfind(prefix, 0) == 0; });
+}
+
 std::uint64_t openFileWaits()
 {
     return waits;
@@ -796,6 +850,7 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
 {
     WorkCounters::instance().noteDirectorySync();
     if (const std::error_code failed = injectedDirectorySyncFailure(filePath)) {
+        noteDeviceWriteError(filePath, failed);
         if (error) {
             *error = failed;
         }
@@ -813,8 +868,12 @@ bool fsyncDirectoryContaining(const std::string &filePath, std::error_code *erro
         return false;
     }
     bool ok = ::fsync(dirFd) == 0;
-    if (!ok && error) {
-        *error = std::error_code(errno, std::generic_category());
+    if (!ok) {
+        const std::error_code failed(errno, std::generic_category());
+        noteDeviceWriteError(filePath, failed);
+        if (error) {
+            *error = failed;
+        }
     }
     ::close(dirFd);
     return ok;
@@ -997,6 +1056,7 @@ bool DeferredDurableWrites::commit(std::string &error)
         std::error_code flushError;
         const FilesystemFlush flushed = flushFilesystemOfChecked(folder, flushError);
         if (flushed == FilesystemFlush::Failed) {
+            noteDeviceWriteError(firstFiles[f], flushError);
             return failWith(firstFiles[f], flushError ? flushError.message() : std::string());
         }
 #if !defined(_WIN32) && !defined(__APPLE__)

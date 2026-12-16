@@ -43,6 +43,15 @@ bool writeFileDurablyAtomic(const std::string &path, const std::string &data, Wh
 
 constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 
+// Durable writes that the device answered with an I/O error (#364), kept
+// by path until somebody asks: not a full stick, a missing permission or a
+// file that is open. On its own it does not say that the device is failing:
+// a stick that was pulled answers so too, and so does a damaged FAT.
+// takeDeviceWriteErrorsUnder() hands out how many there were under `folder`
+// since it was last asked, and forgets them. POSIX only; 0 on Windows.
+void noteDeviceWriteError(const std::string &path, const std::error_code &error);
+std::size_t takeDeviceWriteErrorsUnder(const std::string &folder);
+
 // The GUI thread says this of itself once: nothing is tried again there.
 void neverWaitOnThisThread();
 bool mayWaitOnThisThread();

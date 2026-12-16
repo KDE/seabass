@@ -29,6 +29,7 @@
 #include "application/prefetch_registry.hpp"
 #include "gui/edit/carry_on_check.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/edit/stick_write_costs.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -1274,6 +1275,8 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                         notice(QString(), false);
                     }
                 });
+            // What failed before is not this save's.
+            infrastructure::takeDeviceWriteErrorsUnder(speedRoot);
             try {
                 result = runSaveLoop(changes, *ctx);
             } catch (const std::exception &e) {
@@ -1297,6 +1300,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 qCWarning(lcSave) << "worker: catalog cache not followed up, read again in full:" << e.what();
             } catch (...) {
                 qCWarning(lcSave) << "worker: catalog cache not followed up, read again in full";
+            }
+            if (noteWriteErrorsOfSave(speedRoot, speedLabel, writeKey) && !result.error.isEmpty()) {
+                result.error += QStringLiteral("\n\n") + QString::fromUtf8(StickGaveWriteErrors);
             }
             // Only a save that landed: one that went back wrote its
             // rollback too, and that is not what the next save will do.
