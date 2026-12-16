@@ -6,6 +6,7 @@
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/engine/engine_sqlite.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 #include <sqlite3.h>
 #if defined(_WIN32)
@@ -141,13 +142,13 @@ std::optional<bool> keepsCoversInDatabase(sqlite3 *handle, bool hasImageColumn)
     return older;
 }
 
-std::string readWholeFile(const fs::path &file)
+// The image's bytes, or none: part of a file never passes for the whole
+// (#296). A read that stops at a bad sector ends as the end of the file
+// does, and the part that came would be written to the stick as the cover.
+// `why`, when given, says what went wrong.
+std::string readImageFile(const fs::path &file, std::string *why = nullptr)
 {
-    std::ifstream in(file, std::ios::binary);
-    if (!in) {
-        return {};
-    }
-    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return readWholeFile(file, why).value_or(std::string());
 }
 
 }  // namespace
@@ -212,7 +213,8 @@ fs::path artworkFileForBytes(const fs::path &artworkDir, const std::string &byte
 
 std::string artworkFileForImage(const std::string &engineLibraryPath, const std::string &imageFile)
 {
-    return artworkFileForImageBytes(engineLibraryPath, readWholeFile(pathFromUtf8(imageFile)));
+    // An image that does not read whole has no name: a repair refuses it.
+    return artworkFileForImageBytes(engineLibraryPath, readImageFile(pathFromUtf8(imageFile)));
 }
 
 std::string artworkFileForImageBytes(const std::string &engineLibraryPath, const std::string &bytes)
@@ -1263,6 +1265,15 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
         result.failureReasons.push_back("track " + std::to_string(entry.trackId) + ": " + what + ": "
                                         + sqlite3_errmsg(handle));
     };
+    // An image on the stick that does not read whole (#296): nothing is
+    // written for the track, and the reason is kept for the user. Part of
+    // an image written as the cover would be a broken one a player shows.
+    const auto notReadWhole = [&](const ArtworkEntry &entry, const std::string &why) {
+        result.imagesNotReadWhole.push_back(entry.imageOnStick + " could not be read: " + why
+                                            + ". Track " + std::to_string(entry.trackId)
+                                            + " was given no cover from it. Check the stick (a damaged one "
+                                              "reads short), then repair the cover art again.");
+    };
 
     bool hasImageColumn = false;
     try {
@@ -1460,7 +1471,12 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
                 }
                 std::string bytes;
                 if (!entry.imageOnStick.empty()) {
-                    bytes = readWholeFile(entry.imageOnStick);
+                    std::string why;
+                    bytes = readImageFile(entry.imageOnStick, &why);
+                    if (bytes.empty() && !why.empty()) {
+                        notReadWhole(entry, why);
+                        continue;
+                    }
                 } else if (entry.otherSource && readOtherSource) {
                     bytes = readOtherSource(entry);
                 }
@@ -1548,7 +1564,12 @@ ArtworkRepair repairArtwork(const std::string &engineLibraryPath, const std::vec
             }
             std::string bytes = std::move(ownRowBytes);
             if (bytes.empty() && !entry.imageOnStick.empty()) {
-                bytes = readWholeFile(entry.imageOnStick);
+                std::string why;
+                bytes = readImageFile(entry.imageOnStick, &why);
+                if (bytes.empty() && !why.empty()) {
+                    notReadWhole(entry, why);
+                    continue;
+                }
             } else if (bytes.empty() && entry.otherSource && readOtherSource) {
                 bytes = readOtherSource(entry);
             }

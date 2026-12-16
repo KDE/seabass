@@ -376,6 +376,9 @@ struct ArtworkRepair
     // nothing is written for them, whatever the check would have said.
     int failedReads = 0;
     std::vector<std::string> failureReasons;
+    // Entries whose image on the stick did not read whole (#296), each with
+    // what happened and what to do: nothing is written for them.
+    std::vector<std::string> imagesNotReadWhole;
     // With LeftArtworkRows::remove: the AlbumArt rows the repaired tracks
     // left and nothing references any more, deleted in the repair's own
     // transaction, and the files under Artwork/ only those rows named,

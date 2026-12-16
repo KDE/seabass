@@ -371,6 +371,18 @@ Page {
             notes.push(run.cuesAtStartLeftOut + (run.cuesAtStartLeftOut === 1 ? " cue" : " cues")
                        + " in the first second left out, as Preferences asks (Treat cues in the first second as accidental).");
         }
+        // Covers that did not read whole (#296): the first twenty named,
+        // every one in the log.
+        const coverCount = run.artworkProblemCount || 0;
+        const covers = run.artworkProblems || [];
+        if (coverCount > 0) {
+            notes.push(coverCount + (coverCount === 1 ? " cover" : " covers") + " not backed up"
+                       + (coverCount > covers.length ? ", the first " + covers.length + " named here, every one in the log"
+                                                     : "") + ":");
+            for (let i = 0; i < covers.length; ++i) {
+                notes.push(covers[i]);
+            }
+        }
         const problems = root.analysisNotes(run);
         // Counts that say a choice went the stored copy's way are read too.
         const mustRead = notes.length > 0 || problems.length > 0 || run.tracksSkipped > 0;

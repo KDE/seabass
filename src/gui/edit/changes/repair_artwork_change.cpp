@@ -271,7 +271,9 @@ ChangeOutcome RepairArtworkChange::apply(SaveContext &ctx)
             m_entry.imageOnStick.empty() ? std::string("the image from the track's tags or a stick backup")
                                          : m_entry.imageOnStick;
         std::string why;
-        if (repair.failedReads > 0) {
+        if (!repair.imagesNotReadWhole.empty()) {
+            why = repair.imagesNotReadWhole.front();
+        } else if (repair.failedReads > 0) {
             why = "the database could not be read to check it (" + repair.failureReasons.front() + ")";
         } else if (repair.tracksNoLongerThere > 0) {
             why = "the track is no longer in the library";
@@ -285,6 +287,11 @@ ChangeOutcome RepairArtworkChange::apply(SaveContext &ctx)
             why = source + " could not be read";
         }
         ctx.log().record("artwork: skipped track " + std::to_string(m_entry.trackId) + ": " + why);
+        if (!repair.imagesNotReadWhole.empty()) {
+            // Said with the summary, not only in the log (#296): the stick
+            // may be failing, and the user is the one who can check it.
+            ctx.addSummaryNote(QString::fromStdString(why));
+        }
         return ChangeOutcome::skip();
     }
     session.noteItemApplied();

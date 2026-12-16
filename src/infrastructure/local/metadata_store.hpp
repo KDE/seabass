@@ -75,6 +75,9 @@ struct MetadataBackupSummary
     std::vector<std::int64_t> rowIds;
     int artworkFilesAdded = 0;
     std::uint64_t artworkBytesAdded = 0;
+    // Covers that are there but did not read whole (#296), each saying
+    // what happened and what to do. None of them was kept.
+    std::vector<std::string> artworkProblems;
     bool cancelled = false;
 };
 

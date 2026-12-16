@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <stdexcept>
 #include <system_error>
@@ -28,6 +29,7 @@
 #include "infrastructure/engine/engine_artwork.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -1707,6 +1709,52 @@ int main(int argc, char **argv)
         audit.unreadable[1].imageOnStick = "/stick/PIONEER/Artwork/1.jpg";
         assert(audit.backupProblemLeft().empty());
         std::cout << "case 29 (an unsearched backup is said only while a cover has no copy) OK\n";
+    }
+
+    // 30. #296: an image on the stick whose read stops partway, as on a
+    //     damaged stick, is not written as the cover. The part that came
+    //     used to be copied into Artwork/ and the track pointed at it.
+    //     Nothing is written, and the reason says what to do; once the
+    //     image reads whole, the same repair gives the track its cover.
+    {
+        Fixture fixture(seabass::testing::scratchRoot() / "seabass_engine_artwork_read_stops");
+        sqlite3 *db = fixture.open();
+        exec(db, "INSERT INTO AlbumArt (id, hash) VALUES "
+                 "(1, 'image://fileart//media/WHALESHARK2/PIONEER/Artwork/00001/a5_m.jpg');");
+        exec(db, "INSERT INTO Track (id, title, artist, albumArtId) VALUES (9, 'Cut short', 'A', 1);");
+        sqlite3_close(db);
+        const fs::path image = fixture.stick / "PIONEER" / "Artwork" / "00001" / "a5_m.jpg";
+
+        const ArtworkAudit audit = auditArtwork(pathToUtf8(fixture.library));
+        assert(audit.repairable() == 1);
+        assert(fs::equivalent(pathFromUtf8(audit.unreadable[0].imageOnStick), image));
+        {
+            seabass::infrastructure::readStopsAtForTesting() = [&image](const std::string &read)
+                -> std::optional<std::size_t> {
+                std::error_code ec;
+                return fs::equivalent(pathFromUtf8(read), image, ec) ? std::optional<std::size_t>(6) : std::nullopt;
+            };
+            const ArtworkRepair repair = repairArtwork(pathToUtf8(fixture.library), audit.unreadable);
+            const std::string named = artworkFileForImage(pathToUtf8(fixture.library), pathToUtf8(image));
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            assert(repair.error.empty());
+            assert(repair.repaired == 0 && "part of an image is not a cover");
+            assert(repair.filesWritten.empty());
+            assert(!fs::exists(fixture.library / "Artwork") || fs::is_empty(fixture.library / "Artwork"));
+            assert(repair.imagesNotReadWhole.size() == 1);
+            const std::string &said = repair.imagesNotReadWhole.front();
+            assert(said.find("a5_m.jpg") != std::string::npos && said.find("6 of its") != std::string::npos
+                   && said.find("repair the cover art again") != std::string::npos);
+            assert(said.find("--") == std::string::npos);
+            assert(named.empty() && "an image that does not read whole has no name");
+        }
+        db = fixture.open();
+        assert(hashOf(db, 9).rfind("image://", 0) == 0 && "the track still names its own image");
+        sqlite3_close(db);
+
+        const ArtworkRepair again = repairArtwork(pathToUtf8(fixture.library), audit.unreadable);
+        assert(again.error.empty() && again.repaired == 1 && again.imagesNotReadWhole.empty());
+        std::cout << "case 30 (an image that does not read whole is not written as the cover) OK\n";
     }
 
     std::cout << "engine_artwork_test: all cases passed\n";

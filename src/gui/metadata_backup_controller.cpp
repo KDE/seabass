@@ -1191,6 +1191,8 @@ void MetadataBackupController::onSaveFinished()
         {"cuesAtStartLeftOut", summary.cuesAtStartLeftOut},
         {"artworkFilesAdded", summary.artworkFilesAdded},
         {"artworkBytesAdded", static_cast<qint64>(summary.artworkBytesAdded)},
+        {"artworkProblemCount", static_cast<int>(summary.artworkProblems.size())},
+        {"artworkProblems", analysisProblemsForPage(summary.artworkProblems)},
         {"cancelled", summary.cancelled},
         {"analysesRead", result.analyses.analysesRead},
         {"analysisTracksKept", result.analyses.tracksToKeep},
@@ -1219,6 +1221,9 @@ void MetadataBackupController::onSaveFinished()
     }
     // Every problem named in the log; the page's summary gets the count and
     // the first few.
+    for (const std::string &line : summary.artworkProblems) {
+        qCWarning(lcMetadataBackup).noquote() << "cover art:" << QString::fromStdString(line);
+    }
     for (const std::string &line : result.analyses.problems) {
         qCWarning(lcMetadataBackup).noquote() << "beat grids and waveforms:" << QString::fromStdString(line);
     }

@@ -701,6 +701,8 @@ std::int64_t createEngineTrack(const std::string &writeRoot, const NewEngineTrac
         if (!cover->written) {
             if (!repaired.error.empty()) {
                 cover->problem = repaired.error;
+            } else if (!repaired.imagesNotReadWhole.empty()) {
+                cover->problem = repaired.imagesNotReadWhole.front();
             } else if (repaired.notAnImage > 0) {
                 cover->problem = source.artworkPath + " is neither a JPEG nor a PNG";
             } else if (!repaired.failureReasons.empty()) {

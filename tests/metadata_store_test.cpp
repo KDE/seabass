@@ -27,6 +27,7 @@
 #include "domain/track.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 #include "scratch_path.hpp"
 
@@ -2154,6 +2155,50 @@ int main()
             assert(std::abs(metadata.readAll().at(0).engineCues.at(0).positionMs - 100000.0) < 0.5);
         }
         std::cout << "case 36 (cues that are Engine's alone) OK\n";
+    }
+
+    // ---- case 37: a cover whose read stops partway is not kept (#296) --
+    //
+    // As on a damaged stick: the read ends early as the end of the file
+    // does. The part that came used to be kept under its own hash and
+    // named as the track's cover, and since a row with a cover keeps it,
+    // no later run fetched the whole one. Now nothing is kept, the run
+    // says so, and the next run takes the cover once it reads whole.
+    {
+        const fs::path cutDb = root / "cover-cut-short" / "metadata.db";
+        MetadataStore metadata(cutDb);
+        const fs::path coverFile = stick / "PIONEER" / "Artwork" / "cut-short.jpg";
+        writeFile(coverFile, "a cover whose read stops at a bad sector");
+        Track track = sampleTrack(stick, "Contents/CutShort/Track.mp3", "Cut Short");
+        track.artworkPath = pathToUtf8(coverFile);
+        track.cues = {hotCue(1, 4'000.0)};
+        {
+            seabass::infrastructure::readStopsAtForTesting() = [&coverFile](const std::string &read)
+                -> std::optional<std::size_t> {
+                std::error_code ec;
+                return fs::equivalent(pathFromUtf8(read), coverFile, ec) ? std::optional<std::size_t>(9)
+                                                                         : std::nullopt;
+            };
+            const auto summary = store(metadata, {track}, sourceFor(stick));
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            assert(summary.tracksAdded == 1);
+            assert(summary.artworkFilesAdded == 0 && "part of a cover is not kept");
+            assert(summary.artworkProblems.size() == 1);
+            const std::string &said = summary.artworkProblems.front();
+            assert(said.find("cut-short.jpg") != std::string::npos && said.find("9 of its") != std::string::npos
+                   && said.find("next backup tries it again") != std::string::npos);
+            assert(said.find("--") == std::string::npos);
+            const auto rows = metadata.browse("Cut Short", 10, 0);
+            assert(rows.size() == 1 && rows[0].cueCount == 1 && "the track and its cues are kept");
+            assert(rows[0].artworkPath.empty() && "no cover is named for it");
+            assert(metadata.artworkBytesOnDisk() == 0);
+        }
+        const auto again = store(metadata, {track}, sourceFor(stick));
+        assert(again.artworkFilesAdded == 1 && again.artworkProblems.empty());
+        const auto rows = metadata.browse("Cut Short", 10, 0);
+        assert(rows.size() == 1 && !rows[0].artworkPath.empty());
+        assert(metadata.artworkBytesOnDisk() == std::string("a cover whose read stops at a bad sector").size());
+        std::cout << "case 37 (a cover whose read stops partway is not kept, and is taken whole later) OK\n";
     }
 
     return 0;

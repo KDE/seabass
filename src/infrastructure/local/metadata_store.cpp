@@ -50,6 +50,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -872,6 +873,8 @@ struct ArtworkIntake
     std::string extension;
     bool copied = false;
     std::uint64_t bytes = 0;
+    // Why an image that is there was not kept: it did not read whole.
+    std::string problem;
 };
 
 // Copies a cover image next to the database under its own SHA-256, and
@@ -888,7 +891,21 @@ ArtworkIntake intakeArtwork(const std::string &sourcePath, const fs::path &artwo
     if (sourcePath.empty()) {
         return intake;
     }
-    const std::string bytes = readWholeFile(pathFromUtf8(sourcePath));
+    // Whole or not at all (#296): part of a cover kept under the hash of
+    // that part would pass for the track's cover, and is never fetched
+    // again, since a row with a cover keeps it.
+    std::string why;
+    bool opened = false;
+    const std::optional<std::string> read = infrastructure::readWholeFile(pathFromUtf8(sourcePath), &why, &opened);
+    if (!read) {
+        if (opened) {
+            intake.problem = "The cover " + sourcePath + " could not be read: " + why
+                             + ". It is not backed up this time; check the stick (a damaged one reads short), "
+                               "and the next backup tries it again.";
+        }
+        return intake;
+    }
+    const std::string &bytes = *read;
     if (bytes.empty()) {
         return intake;
     }
@@ -1291,6 +1308,9 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
         ArtworkIntake artworkIntake;
         if (storedArtworkSha.empty() && !track.artworkPath.empty()) {
             artworkIntake = intakeArtwork(track.artworkPath, artwork);
+            if (!artworkIntake.problem.empty()) {
+                summary.artworkProblems.push_back(artworkIntake.problem);
+            }
             if (artworkIntake.copied) {
                 summary.artworkFilesAdded++;
                 summary.artworkBytesAdded += artworkIntake.bytes;
