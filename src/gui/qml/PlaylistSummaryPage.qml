@@ -159,7 +159,7 @@ Item {
         id: scroller
         anchors.fill: parent
         contentWidth: width
-        contentHeight: content.implicitHeight + 2 * Theme.pageMargin
+        contentHeight: content.implicitHeight + 2 * page.inset
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
@@ -169,7 +169,7 @@ Item {
             id: content
             objectName: "summaryPageContent"
             x: page.inset
-            y: Theme.pageMargin
+            y: page.inset
             width: scroller.width - 2 * page.inset
             spacing: Theme.sectionSpacing
 

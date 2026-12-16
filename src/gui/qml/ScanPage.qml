@@ -4996,7 +4996,9 @@ Page {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: root.summaryPageShown
-                inset: root.trackRowInset
+                // A summary is not a list: it stands clear of the sidebar
+                // and of the window's edge instead of on the rows' line.
+                inset: 2 * Theme.pageMargin
                 folder: root.folderShown
                 title: root.folderShown ? root.folderLabel : root.summaryPlaylistLabel
                 summary: root.pageSummary
