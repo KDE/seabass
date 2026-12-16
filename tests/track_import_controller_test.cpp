@@ -6901,6 +6901,21 @@ int main(int argc, char **argv)
             assert(controller.lastResult().value("staged").toInt() == 3);
             assert(onStickNamed("eager one.wav") && onStickNamed("eager two.wav"));
 
+            // Taken in and Save, both while the flush runs, and the flush
+            // goes well: the offer is prepared again with them, and that
+            // Save saves the batch and them together, in one save.
+            answerDuringFlush("keen", 166);
+            assert(controller.importPossibleDuplicates());
+            session->save();
+            assert(!session->writing() && controller.aheadSaveAsked());
+            controller.resultClosed();
+            savedAfterFlush();
+            std::cerr << "  33q keen said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().isEmpty());
+            assert(controller.lastResult().value("staged").toInt() == 3);
+            assert(controller.lastResult().value("possibleDuplicates").toInt() == 0);
+            assert(onStickNamed("keen one.wav") && onStickNamed("keen two.wav"));
+
             // Taken back while the flush runs.
             answerDuringFlush("hasty", 116);
             controller.dropStaged();
