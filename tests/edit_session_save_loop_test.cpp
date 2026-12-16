@@ -143,8 +143,8 @@ public:
 class BacksUpFiles : public PendingChange
 {
 public:
-    BacksUpFiles(QString id, std::vector<std::string> files, QString playlist = {})
-        : m_id(std::move(id)), m_files(std::move(files)), m_playlist(std::move(playlist))
+    BacksUpFiles(QString id, std::vector<std::string> files, QString playlist = {}, std::string label = "test")
+        : m_id(std::move(id)), m_files(std::move(files)), m_playlist(std::move(playlist)), m_label(std::move(label))
     {
     }
     QString id() const override { return m_id; }
@@ -156,7 +156,7 @@ public:
     {
         std::vector<BackupTarget> targets;
         for (const auto &file : m_files) {
-            targets.push_back({file, "test"});
+            targets.push_back({file, m_label});
         }
         return targets;
     }
@@ -166,6 +166,7 @@ private:
     QString m_id;
     std::vector<std::string> m_files;
     QString m_playlist;
+    std::string m_label;
 };
 
 fs::path makeStick(const fs::path &root)
@@ -433,28 +434,38 @@ int main()
     }
 
     // 1e. #345: a file that shrinks after it was copied (a checkpoint of a
-    //     WAL, say) does not step the bar back at the end of its label:
-    //     the label's stretch is what the copy ticked, not its files'
-    //     sizes asked again.
+    //     WAL, say) does not hold the bar back: a label's stretch is what
+    //     its copy told, not its files' sizes asked again. Two labels: the
+    //     first copies big.db (three units), then export.pdb (one), and as
+    //     export.pdb is read big.db shrinks to one unit. Counted again, the
+    //     first label would be two units, not the four its copy told, and
+    //     the second label's ticks would start from there: under the four
+    //     already shown, so the bar (which never steps back) would stand
+    //     still through second.db instead of moving with each chunk.
     {
         Log log;
         CancellationToken token;
         RecordingReporter progress;
+        constexpr std::uint64_t chunkBytes = seabass::infrastructure::backup::FilesystemBackupStore::CopyChunkBytes;
+        const auto writeBig = [](const fs::path &file, std::uint64_t bytes) {
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            const std::string content(static_cast<std::size_t>(bytes), 'x');
+            out.write(content.data(), static_cast<std::streamsize>(content.size()));
+            assert(out.good());
+        };
         const std::string pdb = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
         const fs::path big = pioneer / "rekordbox" / "big.db";
-        {
-            std::ofstream out(big, std::ios::binary | std::ios::trunc);
-            const std::string bytes(static_cast<std::size_t>(
-                                        2 * seabass::infrastructure::backup::FilesystemBackupStore::CopyChunkBytes + 1),
-                                    'x');
-            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        }
-        // Asked by the store as it reads each file into the archive, and
-        // by nothing else here: big.db is copied first, and as export.pdb
-        // is read after it, big.db shrinks to one unit.
+        const fs::path second = pioneer / "rekordbox" / "second.db";
+        writeBig(big, 2 * chunkBytes + 1);
+        writeBig(second, 2 * chunkBytes + 1);
+        const std::string bigPath = pathToUtf8(big);
+        const std::string secondPath = pathToUtf8(second);
+        // Asked by the store as it reads each file into the archive, and by
+        // nothing else here. When second.db is first read, the ticks so far
+        // are the first label's.
         bool bigAsked = false;
         bool shrunk = false;
-        const std::string bigPath = pathToUtf8(big);
+        size_t firstLabelTicks = 0;
         seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
             if (path == bigPath) {
                 bigAsked = true;
@@ -463,21 +474,50 @@ int main()
                 shrunk = true;
                 std::ofstream(big, std::ios::binary | std::ios::trunc) << "small";
             }
+            if (path == secondPath && firstLabelTicks == 0) {
+                firstLabelTicks = progress.ticks.size();
+            }
             return std::nullopt;
         };
         SaveContext ctx(token, progress, [&](const QString &s) { log.statuses << s; }, rb, {});
         std::vector<std::shared_ptr<PendingChange>> changes = {
-            std::make_shared<BacksUpFiles>("a", std::vector<std::string>{bigPath, pdb}),
+            std::make_shared<BacksUpFiles>("a", std::vector<std::string>{bigPath, pdb}, QString(), "first"),
+            std::make_shared<BacksUpFiles>("b", std::vector<std::string>{secondPath}, QString(), "second"),
         };
-        (void)runSaveLoop(changes, ctx);
+        const auto result = runSaveLoop(changes, ctx);
         seabass::infrastructure::readStopsAtForTesting() = nullptr;
-        assert(shrunk && "the big file was copied before export.pdb, then shrank");
+        assert(result.error.isEmpty() && result.appliedIds == (QStringList{"a", "b"}) && "the save goes through");
+        assert(result.backups.size() == 2 && "one record per label");
+        assert(shrunk && "the precondition: big.db was copied before export.pdb, then shrank");
+        // Four units for the first label, three for the second; the two
+        // items and the commit get at least as much again, three units each.
+        const size_t firstUnits = 3 + 1;
+        const size_t copyUnits = firstUnits + 3;
+        assert(progress.starts.size() == 1 && progress.starts[0].second == copyUnits + 3 * 3);
+        assert(firstLabelTicks > 0 && progress.ticks[firstLabelTicks - 1] == firstUnits
+               && "the first label told its four units");
         for (size_t i = 1; i < progress.ticks.size(); ++i) {
             assert(progress.ticks[i] >= progress.ticks[i - 1] && "a shrunk file never steps the bar back");
         }
+        // The second label's copy: every tick from its start to the end of
+        // the copy's stretch. Each chunk of second.db moves the bar on from
+        // the first label's four units: 5, 6, 7.
+        std::vector<size_t> secondLabel;
+        for (size_t i = firstLabelTicks; i < progress.ticks.size() && progress.ticks[i] <= copyUnits; ++i) {
+            secondLabel.push_back(progress.ticks[i]);
+        }
+        assert(!secondLabel.empty());
+        for (const size_t tick : secondLabel) {
+            assert(tick > firstUnits && "the second label's ticks rise above the first label's told units");
+        }
+        for (const size_t reached : {firstUnits + 1, firstUnits + 2, firstUnits + 3}) {
+            assert(std::find(secondLabel.begin(), secondLabel.end(), reached) != secondLabel.end()
+                   && "each chunk of the second label moves the bar");
+        }
         std::error_code ec;
         fs::remove(big, ec);
-        std::cout << "case 1e (a file that shrank after its copy does not step the bar back, #345) OK\n";
+        fs::remove(second, ec);
+        std::cout << "case 1e (a file that shrank after its copy does not hold the bar back, #345) OK\n";
     }
 
     // 2. Cancel lands between changes: the change that was running when
