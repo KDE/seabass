@@ -281,7 +281,7 @@ TestCase {
         const page = makeSummaryPage();
         const card = part(page, "summaryCuesCard");
         compare(part(card, "summaryCuesLine").text, "29 with, 391 without");
-        compare(part(card, "summaryCuesShare").text, "7 of 100 tracks are prepared");
+        compare(part(card, "summaryCuesShare").text, "7% of the tracks have cue points");
         const bar = part(card, "summaryCuesBar");
         const fill = part(card, "summaryCuesBarFill");
         verify(bar.width > 100);
@@ -290,12 +290,12 @@ TestCase {
 
     function test_cuesShare_data() {
         return [
-            {tag: "none", withCues: 0, without: 10, share: "0 of 100 tracks are prepared"},
-            {tag: "all", withCues: 10, without: 0, share: "100 of 100 tracks are prepared"},
+            {tag: "none", withCues: 0, without: 10, share: "0% of the tracks have cue points"},
+            {tag: "all", withCues: 10, without: 0, share: "100% of the tracks have cue points"},
             // One among a thousand is not "none".
-            {tag: "hardly any", withCues: 1, without: 999, share: "1 of 100 tracks are prepared"},
+            {tag: "hardly any", withCues: 1, without: 999, share: "1% of the tracks have cue points"},
             // And all but one is not "all".
-            {tag: "nearly all", withCues: 999, without: 1, share: "99 of 100 tracks are prepared"},
+            {tag: "nearly all", withCues: 999, without: 1, share: "99% of the tracks have cue points"},
         ];
     }
     function test_cuesShare(data) {
@@ -627,7 +627,7 @@ TestCase {
         // Tracks 1 to 4 have cue points (the held library gives track i
         // i % 5 of them).
         compare(part(summary, "summaryCuesLine").text, "4 with, 2 without");
-        compare(part(summary, "summaryCuesShare").text, "67 of 100 tracks are prepared");
+        compare(part(summary, "summaryCuesShare").text, "67% of the tracks have cue points");
         // The covers are the tracks' own.
         const scan = part(page, "scanController");
         const middle = scan.folderTracks(["Sets/Peak", "Sets/Warm Up", "Sets/Deep/Late"])[2];

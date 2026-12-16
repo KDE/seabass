@@ -460,7 +460,7 @@ Item {
                         Label {
                             objectName: "summaryCuesShare"
                             Layout.fillWidth: true
-                            text: qsTr("%1 of 100 tracks are prepared").arg(page.preparedOfHundred)
+                            text: qsTr("%1% of the tracks have cue points").arg(page.preparedOfHundred)
                             color: Theme.textMuted
                             wrapMode: Text.Wrap
                         }
