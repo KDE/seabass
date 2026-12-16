@@ -7031,6 +7031,66 @@ int main(int argc, char **argv)
             assert(onStickNamed("careful one.wav") && onStickNamed("careful two.wav"));
             controller.resultClosed();
 
+            // The same, and Save pressed again while the copy is taken off:
+            // that save finds the stick held and fails, and is still
+            // writing when the copy's end comes. The Save pressed first
+            // still runs once that save has ended, as the words say.
+            {
+                auto removeHeld = std::make_shared<std::atomic<bool>>(true);
+                auto inRemove = std::make_shared<std::atomic<bool>>(false);
+                controller.setAheadRemoveForTesting([removeHeld, inRemove]() {
+                    inRemove->store(true);
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                    while (removeHeld->load() && std::chrono::steady_clock::now() < until) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                });
+                answerDuringFlush("owed", 162);
+                assert(controller.importPossibleDuplicates());
+                session->save();
+                controller.resultClosed();
+                controller.cancel();
+                flushHeld->store(false);
+                assert(waitUntil([&] {
+                    return inRemove->load();
+                }));
+                assert(controller.errorMessage().contains(
+                    QLatin1String("not taken in, because Save was pressed first")));
+                assert(finished.isEmpty() && !lockFree());
+                QSignalSpy aheadEnded(&controller, &TrackImportController::aheadChanged);
+                bool endedWhileWriting = false;
+                LibraryEditSession::setFollowUpHookForTesting([&](LibraryEditSession::FollowUpPoint point) {
+                    if (point != LibraryEditSession::FollowUpPoint::SaveFinished || endedWhileWriting) {
+                        return;
+                    }
+                    // The copy's end, while this save still writes.
+                    aheadEnded.clear();
+                    removeHeld->store(false);
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                    while (aheadEnded.isEmpty() && std::chrono::steady_clock::now() < until) {
+                        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    endedWhileWriting = !aheadEnded.isEmpty() && session->writing();
+                });
+                session->save();
+                assert(waitUntil([&] {
+                    return finished.size() >= 2 && !session->writing() && lockFree();
+                }));
+                settle();
+                LibraryEditSession::setFollowUpHookForTesting({});
+                controller.setAheadRemoveForTesting({});
+                std::cerr << "  33q owed saves: " << finished.size() << ", first said: "
+                          << finished.at(0).at(0).toMap().value("error").toString().toStdString() << "\n";
+                assert(endedWhileWriting);
+                assert(!finished.at(0).at(0).toMap().value("error").toString().isEmpty());
+                assert(finished.size() == 2 && !controller.busy() && !session->writing());
+                assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+                assert(waitingFiles().empty());
+                assert(onStickNamed("owed one.wav") && onStickNamed("owed two.wav"));
+                controller.resultClosed();
+            }
+
             // Taken in while the flush runs, and the flush fails: the copy
             // goes with its words, and the answer still holds: prepared
             // again with them, to wait for Save.

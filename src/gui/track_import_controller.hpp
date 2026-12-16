@@ -355,6 +355,10 @@ public:
     // the stick is flushed: for a test that holds the flush, or (a
     // non-empty answer) has it fail with those words. Null: none.
     void setAheadFlushForTesting(std::function<std::string()> hook) { m_aheadFlushForTesting = std::move(hook); }
+    // Runs on the thread that takes a copy ahead off the stick, before it
+    // does, the stick's write lock still held: for a test that holds it
+    // there. Null: none.
+    void setAheadRemoveForTesting(std::function<void()> hook) { m_aheadRemoveForTesting = std::move(hook); }
     // Changes the options of the next copy ahead (its free room asked of
     // a stick that fills up, or stops answering): for a test. Null: none.
     void setCopyAheadOptionsForTesting(std::function<void(infrastructure::track_import::CopyAhead::Options &)> hook)
@@ -581,6 +585,9 @@ private:
     // save once the lock is let go: a second save could not take the
     // lock. `on` false lets save() be the session's own again.
     void holdSaves(bool on);
+    // The Save owed (m_aheadSaveOwed), once nothing is taken off any more
+    // and no other save writes; otherwise left for when that has ended.
+    void runOwedSave();
     // `work` on the write pool, `then` here with what it returned.
     QFuture<QString> runAhead(std::function<QString()> work, std::function<void(const QString &)> then);
 
@@ -719,6 +726,7 @@ private:
     // with, which an offer prepared again replaces in m_aheadPlan.
     std::vector<infrastructure::track_import::CopyAheadFile> m_aheadFiles;
     std::function<std::string()> m_aheadFlushForTesting;
+    std::function<void()> m_aheadRemoveForTesting;
     std::function<void(infrastructure::track_import::CopyAhead::Options &)> m_aheadOptionsForTesting;
     bool m_aheadCancelled = false;
     // The save that takes them runs.
@@ -726,6 +734,10 @@ private:
     // Copies ahead still being taken off (dropAhead()): nothing else
     // writes to the stick until they are.
     int m_aheadEnding = 0;
+    // A Save pressed while the copy held the lock, whose files were taken
+    // off without a save: run once the last copy is off the stick, or,
+    // when another save writes then, once that save has ended.
+    bool m_aheadSaveOwed = false;
 };
 
 }  // namespace seabass::gui

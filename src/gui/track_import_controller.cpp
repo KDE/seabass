@@ -659,6 +659,7 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
             refreshStagedImport();
         }
         m_session = session;
+        m_aheadSaveOwed = false;
         // The queue was of the stick that went, and so was the result it
         // waited for.
         m_resultOpen = false;
@@ -738,6 +739,17 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
                                           "you press Save.")
                                            .arg(m_session ? m_session->stickName() : QString())
                                      : QString());
+                }
+                // A Save owed since a copy was taken off, while this save
+                // wrote: run now, unless this one was cancelled or went
+                // back, whose words say what to do, or nothing waits.
+                if (m_aheadSaveOwed) {
+                    if (summary.value("cancelled").toBool() || summary.value("rolledBack").toBool()
+                        || !m_session || m_session->pendingCount() == 0) {
+                        m_aheadSaveOwed = false;
+                    } else {
+                        QMetaObject::invokeMethod(this, &TrackImportController::runOwedSave, Qt::QueuedConnection);
+                    }
                 }
                 if (m_appliedTracks > 0) {
                     refreshStagedImport();
@@ -2134,12 +2146,16 @@ void TrackImportController::dropAhead(const QString &why)
             }
         }
     }
+    m_aheadSaveOwed = m_aheadSaveOwed || saveAsked;
     auto ahead = std::move(m_ahead);
     auto locks = std::move(m_aheadLocks);
     m_ahead.reset();
     m_aheadLocks.reset();
     if (!ahead) {
         emit aheadChanged();
+        if (m_aheadSaveOwed) {
+            QMetaObject::invokeMethod(this, &TrackImportController::runOwedSave, Qt::QueuedConnection);
+        }
         return;
     }
     ahead->cancel();
@@ -2147,9 +2163,12 @@ void TrackImportController::dropAhead(const QString &why)
     emit aheadChanged();
     // On a thread: the stick may be slow, or gone.
     runAhead(
-        [ahead = std::move(ahead), locks = std::move(locks)]() mutable {
+        [ahead = std::move(ahead), locks = std::move(locks), hook = m_aheadRemoveForTesting]() mutable {
             try {
                 ahead->wait();
+                if (hook) {
+                    hook();
+                }
                 ahead->removeCopied();
             } catch (...) {
                 // A stick that went: its files stay, as an unplug leaves
@@ -2159,15 +2178,24 @@ void TrackImportController::dropAhead(const QString &why)
             locks.reset();
             return QString();
         },
-        [this, saveAsked](const QString &) {
+        [this](const QString &) {
             --m_aheadEnding;
             m_aheadOnStick = 0;
             emit aheadChanged();
-            if (saveAsked && m_aheadEnding == 0 && !m_ahead && m_session && !m_session->writing()) {
-                m_session->save();
-            }
+            runOwedSave();
             pumpSoon();
         });
+}
+
+void TrackImportController::runOwedSave()
+{
+    // Still taken off, or another save writes (saveFinished runs it).
+    if (!m_aheadSaveOwed || m_aheadEnding > 0 || !m_session || m_session->writing()) {
+        return;
+    }
+    m_aheadSaveOwed = false;
+    // A copy started since holds the stick: this is a Save pressed to it.
+    m_session->save();
 }
 
 void TrackImportController::holdSaves(bool on)
