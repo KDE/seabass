@@ -241,7 +241,12 @@ QString RowWaveformService::keyFor(const RowStripRequest &request)
         if (const auto found = m_injected.constFind(request.sourceId); found != m_injected.constEnd()) {
             // The file key a test fakes: unchanged when its data is replaced.
             who = QStringLiteral("test|") + found->folder + QLatin1Char('|') + request.sourceId;
-            folder = found->folder.toLower();
+            // The same normalizer as the write hook's (forgetWrittenFolders
+            // spells a noted path's folder through folderKey), so the two
+            // keys match on every platform: on Windows a leading-slash path
+            // is drive-relative, and absolutePath() prepends the current
+            // drive there, while the raw injected folder kept it off.
+            folder = folderKey(found->folder + QStringLiteral("/x"));
         }
     }
     if (who.isEmpty() && request.format == QLatin1String("rekordbox")) {
