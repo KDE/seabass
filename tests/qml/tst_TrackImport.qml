@@ -596,6 +596,20 @@ TestCase {
         // Cancel stops the analysis and its copy alike.
         mouseClick(findChild(strip, "passiveProgressCancel"));
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["cancel"]]));
+        // Analysed: the copy is written out before its save. The progress
+        // stays, and Cancel with it.
+        fake.busy = false;
+        fake.progressStep = "";
+        wait(50);
+        verify(strip.visible, "the progress stays while the copied tracks are written out");
+        compare(findChild(strip, "passiveProgressNote").text,
+                "3 of 3 tracks copied to the stick. They are saved in a moment. Do not remove the stick until then.");
+        compare(strip.summary, "Import: saving the tracks copied to the stick");
+        compare(strip.steps.length, 0);
+        const cancelWhileEnding = findChild(strip, "passiveProgressCancel");
+        verify(cancelWhileEnding !== null && cancelWhileEnding.visible, "Cancel is offered while they are written out");
+        mouseClick(cancelWhileEnding);
+        compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["cancel"]]));
         fake.copyingAhead = false;
         fake.busy = false;
         fake.progressStep = "";

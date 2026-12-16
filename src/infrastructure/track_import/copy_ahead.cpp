@@ -390,6 +390,11 @@ bool CopyAhead::cancelled() const
     return m_state->cancelled;
 }
 
+bool CopyAhead::cancelRequested() const
+{
+    return m_state->cancel.cancelled();
+}
+
 std::string CopyAhead::flush()
 {
     wait();

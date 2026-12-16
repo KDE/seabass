@@ -153,7 +153,10 @@ public:
     // (the stick ran out of room), in words for the person; empty
     // otherwise.
     std::string stopped() const;
+    // Whether the worker stopped for a cancel.
     bool cancelled() const;
+    // Whether cancel() was called, whether or not the worker saw it.
+    bool cancelRequested() const;
 
     // After wait(): flushes the stick once, for every file copied, and
     // marks them flushed. Empty when it did; otherwise why not, and none

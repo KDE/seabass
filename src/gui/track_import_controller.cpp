@@ -436,8 +436,14 @@ void TrackImportController::cancel()
         }
         emit aheadChanged();
     } else if (m_aheadFlushing) {
-        // Prepared, not yet saved: taken off rather than saved.
+        // Prepared, not yet saved: taken off rather than saved. The copy
+        // stops at once, and the flush does not start; the progress shows
+        // until they are off.
         m_aheadCancelled = true;
+        if (m_ahead) {
+            m_ahead->cancel();
+        }
+        emit aheadChanged();
     }
 }
 
@@ -1830,10 +1836,16 @@ void TrackImportController::finishAhead(bool staged)
     runAhead(
         [ahead = m_ahead, hook = m_aheadFlushForTesting]() {
             ahead->wait();
+            if (ahead->cancelRequested()) {
+                return QString();
+            }
             if (hook) {
                 if (const std::string failed = hook(); !failed.empty()) {
                     return QString::fromStdString(failed);
                 }
+            }
+            if (ahead->cancelRequested()) {
+                return QString();
             }
             return QString::fromStdString(ahead->flush());
         },

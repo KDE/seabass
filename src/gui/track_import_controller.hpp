@@ -311,9 +311,10 @@ public:
     {
         return static_cast<int>(m_aheadPlan.size());
     }
+    // From Import now until its files are flushed, before their save.
     bool copyingAhead() const
     {
-        return m_keep && m_ahead != nullptr;
+        return m_ahead != nullptr && (m_keep || m_aheadFlushing);
     }
     int aheadOnStick() const
     {

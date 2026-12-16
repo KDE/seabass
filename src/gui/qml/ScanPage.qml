@@ -4707,7 +4707,7 @@ Page {
                 // Nothing runs, only the queue waits: for the Save of what
                 // is staged, or to be started again.
                 readonly property bool queueOnly: queue.length > 0 && !copying && !copyDone
-                    && root.trackImportController.busy !== true
+                    && root.trackImportController.busy !== true && !copyingAhead
                 waiting: queue.map(queued => ({
                     key: String(queued.id),
                     text: queued.playlist.length > 0 ? qsTr("%1, into \"%2\"").arg(queued.name).arg(queued.playlist)
@@ -4717,6 +4717,10 @@ Page {
                 // analysed, and are saved as soon as that is done.
                 readonly property bool canImportNow: root.trackImportController.canImportNow === true
                 readonly property bool copyingAhead: root.trackImportController.copyingAhead === true
+                // Analysed: the copy ends and its tracks are written out to
+                // the stick, before the save that takes them shows its own.
+                readonly property bool aheadEnding: copyingAhead && root.trackImportController.busy !== true
+                    && !copying && !copyDone
                 actions: queuePaused ? [{key: "resumeQueue", text: qsTr("Start again")}]
                     : canImportNow ? [{key: "importNow",
                                        text: qsTr("Import %n tracks", "", root.trackImportController.importNowCount ?? 0)}]
@@ -4745,6 +4749,7 @@ Page {
                                                            : ["stick", "files", "check", "analysis"]
                 readonly property int stepIndex: stepKeys.indexOf(step)
                 running: root.trackImportController.busy === true || copying || copyDone || queue.length > 0
+                    || copyingAhead
                 // One bar for the whole run (progressFraction); the steps'
                 // own counts are in the panel. Until the work is counted
                 // (the stick read, the folders walked) how far it is cannot
@@ -4753,10 +4758,12 @@ Page {
                 // so the busy look rather than a bar that stands at 0.
                 done: copyDone ? 1
                     : queueOnly ? 0
+                    : aheadEnding ? root.trackImportController.aheadOnStick ?? 0
                     : copying ? (writeSession !== null ? writeSession.writeCurrent : 0)
                     : root.trackImportController.progressFraction ?? 0
                 total: copyDone ? 1
                     : queueOnly ? 0
+                    : aheadEnding ? root.trackImportController.aheadTotal ?? 0
                     : copying ? (writeSession !== null ? writeSession.writeTotal : 0)
                     : root.trackImportController.progressPlanned === true ? 1 : 0
                 // The keyboard back where it was when the run ends on it.
@@ -4782,13 +4789,16 @@ Page {
                     }
                 }
                 readonly property string lastFile: root.trackImportController.progressFile ?? ""
-                detail: copying || copyDone || queueOnly ? ""
+                detail: copying || copyDone || queueOnly || aheadEnding ? ""
                     : step === "analysis" && lastFile.length > 0 ? qsTr("Last done: %1").arg(lastFile) : ""
-                activity: copying || copyDone || queueOnly ? [] : (root.trackImportController.progressFiles ?? []).map(
+                activity: copying || copyDone || queueOnly || aheadEnding ? [] : (root.trackImportController.progressFiles ?? []).map(
                     file => step === "analysis" ? qsTr("Analysing %1").arg(file) : qsTr("Reading %1").arg(file))
                 note: copyNotice.length > 0 ? copyNotice
                     : copying ? qsTr("Do not remove the stick until the copy is done. Edits wait until then.")
                     : copyDone ? ""
+                    : aheadEnding ? qsTr("%1 of %n tracks copied to the stick. They are saved in a moment. Do not "
+                                         + "remove the stick until then.", "", root.trackImportController.aheadTotal ?? 0)
+                                        .arg(root.trackImportController.aheadOnStick ?? 0)
                     : copyingAhead ? qsTr("%1 of %n tracks copied to the stick. They are saved as soon as the analysis "
                                           + "is done. Do not remove the stick until then.", "",
                                           root.trackImportController.aheadTotal ?? 0)
@@ -4796,6 +4806,7 @@ Page {
                     : qsTr("Nothing is written until you save.")
                 summary: copying ? root.trackImportController.copyText ?? ""
                     : copyDone ? root.copyDoneText
+                    : aheadEnding ? qsTr("Import: saving the tracks copied to the stick")
                     : queueOnly ? (queuePaused ? qsTr("The queue stopped: %1 waiting").arg(queue.length)
                                    : root.trackImportController.queueWaitsForResult === true
                                    ? qsTr("The next import starts when the last one's result is closed: %1 waiting").arg(queue.length)
@@ -4818,7 +4829,7 @@ Page {
                         ? qsTr("Import: reading cover %1 of %2").arg(Math.min(stepTotal, stepDone + 1)).arg(stepTotal)
                     : step === "check" ? qsTr("Import: checking against the stick")
                     : qsTr("Import: reading the stick")
-                steps: copying || copyDone || queueOnly ? [] : (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
+                steps: copying || copyDone || queueOnly || aheadEnding ? [] : (reanalysis ? [qsTr("Read the stick"), qsTr("Analyse the tracks")]
                         : [qsTr("Read the stick"), qsTr("Read the files"), qsTr("Check against the stick"),
                            qsTr("Analyse the tracks")]).map((label, index) => ({
                             label: label,

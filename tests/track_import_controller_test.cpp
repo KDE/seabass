@@ -6496,6 +6496,26 @@ int main(int argc, char **argv)
         assert(onStickNamed("flush one.wav") && onStickNamed("flush two.wav") && waitingFiles().empty());
         std::cout << "case 33g (Save pressed during the flush is the save of the files copied ahead) OK\n";
 
+        // 33h. Cancel while the files copied ahead are flushed: the
+        //      progress stays until they are off, nothing is saved, and the
+        //      batch waits for Save.
+        writeWav(computer / "Halt" / "halt one.wav", 44100, 63);
+        writeWav(computer / "Halt" / "halt two.wav", 44100, 64);
+        importNow(computer / "Halt", QStringLiteral("Halt"));
+        holdTheFlush();
+        assert(controller.copyingAhead() && "the progress shows while the files are written out");
+        controller.cancel();
+        assert(controller.copyingAhead() && "and after a Cancel, until they are off");
+        flushHeld->store(false);
+        assert(waitUntil([&] {
+            return !controller.copyingAhead() && lockFree() && waitingFiles().empty();
+        }));
+        assert(finished.isEmpty() && !session->writing());
+        assert(!onStickNamed("halt one.wav") && !onStickNamed("halt two.wav"));
+        assert(session->pendingCount() > 0);
+        session->discard();
+        std::cout << "case 33h (Cancel during the flush takes the files copied ahead off) OK\n";
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }
