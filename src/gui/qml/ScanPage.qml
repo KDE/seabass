@@ -1102,8 +1102,11 @@ Page {
                 text: qsTr("Analyse again")
                 DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: {
-                    importResultDialog.close();
+                    // Asked before the dialog closes: closed first, the
+                    // tracks copied ahead would be saved as the batch is
+                    // now, while the new analysis prepares it again.
                     root.trackImportController.analyseUnanalysedAgain();
+                    importResultDialog.close();
                 }
             }
             Button {

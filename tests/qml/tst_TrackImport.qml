@@ -111,7 +111,14 @@ TestCase {
                 return true;
             }
             function importPossibleDuplicates() { calls.push(["duplicates"]); return true; }
-            function analyseUnanalysedAgain() { calls.push(["analyseUnanalysedAgain"]); return true; }
+            // How many results had closed when Analyse again was asked: it
+            // must come before the close, which saves the tracks copied ahead.
+            property int closedAtAgain: -1
+            function analyseUnanalysedAgain() {
+                calls.push(["analyseUnanalysedAgain"]);
+                closedAtAgain = resultsClosed;
+                return true;
+            }
             function dropStaged() {
                 calls.push(["drop"]);
                 stagedCount = 0;
@@ -1904,9 +1911,14 @@ TestCase {
                         "b.wav: no beat could be found; analysing again cannot help: the whole file was read and no beat was found in it"]);
         compare(again.visible, true);
         compare(again.text, "Analyse again");
+        const closedBefore = fake.resultsClosed;
         again.clicked();
         tryCompare(dialog, "visible", false);
         compare(JSON.stringify(fake.calls), JSON.stringify([["analyseUnanalysedAgain"]]));
+        // Asked while the result was still open: the copy ahead is let go
+        // before the close could save it.
+        compare(fake.closedAtAgain, closedBefore);
+        verify(fake.resultsClosed > closedBefore);
 
         // Not offered with Experimental switched off: it would be refused.
         realAppSettings.experimentalFeaturesEnabled = false;

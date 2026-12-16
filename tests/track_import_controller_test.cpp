@@ -6949,6 +6949,25 @@ int main(int argc, char **argv)
             }));
             assert(!onStickNamed("yanked one.wav") && !onStickNamed("yanked two.wav"));
             session->discard();
+
+            // Analyse again while the flush runs: the copy goes first, so
+            // the old batch is not saved while the new run prepares it
+            // anew; that batch waits for Save, nothing saved.
+            answerDuringFlush("anew", 140);
+            int before = results.count();
+            assert(controller.analyseUnanalysedAgain());
+            controller.resultClosed();
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return results.count() > before && !controller.busy() && !controller.copyingAhead() && lockFree()
+                    && waitingFiles().empty();
+            }));
+            QCoreApplication::processEvents();
+            std::cerr << "  33q anew said: " << controller.errorMessage().toStdString() << "\n";
+            assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
+            assert(!onStickNamed("anew one.wav") && !onStickNamed("anew two.wav"));
+            session->discard();
+            controller.resultClosed();
             std::cout << "case 33q (possible duplicates answered during the flush: the answer holds) OK\n";
         }
 
@@ -7017,6 +7036,34 @@ int main(int argc, char **argv)
             assert(!onStickNamed("queued one.wav") && !onStickNamed("queued two.wav"));
             session->discard();
             std::cout << "case 33r (the stick pulled while the answer is open: said, nothing saved) OK\n";
+        }
+
+        // 33s. Analyse again while the tracks copied ahead wait for the
+        //      answer about possible duplicates: the copy is let go before
+        //      the new run prepares the batch, so the close saves nothing.
+        {
+            writeWav(computer / "Again" / "again one.wav", 44100, 143);
+            writeWav(computer / "Again" / "again two.wav", 44100, 144);
+            writeWav(computer / "Again" / "now one.wav", 44100, 145);
+            importNow(computer / "Again", QStringLiteral("Again"));
+            finished.clear();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead();
+            }));
+            assert(controller.lastResult().value("possibleDuplicates").toInt() == 1 && !lockFree());
+            const int before = results.count();
+            assert(controller.analyseUnanalysedAgain());
+            controller.resultClosed();
+            assert(waitUntil([&] {
+                return results.count() > before && !controller.busy() && lockFree() && waitingFiles().empty();
+            }));
+            QCoreApplication::processEvents();
+            assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
+            assert(!onStickNamed("again one.wav") && !onStickNamed("again two.wav"));
+            session->discard();
+            controller.resultClosed();
+            std::cout << "case 33s (Analyse again while the answer is open: the copy goes first) OK\n";
         }
 
         controller.setAheadFlushForTesting(nullptr);

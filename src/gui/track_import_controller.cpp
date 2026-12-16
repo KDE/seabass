@@ -915,7 +915,7 @@ bool TrackImportController::importPossibleDuplicates()
     // result opens before that ends): prepared again once it has ended,
     // so that the copy is not flushed twice at once (finishAhead()).
     if (m_ahead && m_aheadFlushing) {
-        m_aheadTakeLater = true;
+        m_aheadLater = AheadLater::TakeIn;
         return true;
     }
     ImportRequest again = m_request;
@@ -1439,6 +1439,16 @@ bool TrackImportController::analyseUnanalysedAgain()
                                  : tr("No track waiting to be imported is without a beat grid."));
         return false;
     }
+    // The tracks copied ahead would be saved as the batch is now, while
+    // this run prepares it anew over the same changes: let go of first.
+    // Still written out: once that has ended (finishAhead()).
+    if (m_ahead && m_aheadFlushing) {
+        m_aheadLater = AheadLater::AnalyseAgain;
+        return true;
+    }
+    if (m_ahead && m_aheadAwaiting) {
+        dropAhead();
+    }
     ImportRequest again = m_request;
     again.analysedBefore = std::move(kept);
     again.notAnalysedBefore = std::move(keptReasons);
@@ -1875,7 +1885,7 @@ void TrackImportController::finishAhead(bool staged)
     }
     m_aheadFlushing = true;
     m_aheadCancelled = false;
-    m_aheadTakeLater = false;
+    m_aheadLater = AheadLater::Nothing;
     emit aheadChanged();
     m_aheadFlush = runAhead(
         [ahead = m_ahead, hook = m_aheadFlushForTesting]() mutable {
@@ -1899,17 +1909,17 @@ void TrackImportController::finishAhead(bool staged)
         [this](const QString &flushError) {
             m_aheadFlushing = false;
             m_aheadFlush = {};
-            // Taken in while the flush ran: what follows does it, whether
-            // the copy is saved or let go.
-            const bool takeIn = std::exchange(m_aheadTakeLater, false);
+            // Asked while the flush ran: what follows does it, whether the
+            // copy is saved or let go.
+            const AheadLater later = std::exchange(m_aheadLater, AheadLater::Nothing);
             if (std::exchange(m_aheadCancelled, false)) {
-                dropAheadTakingIn({}, takeIn);
+                dropAheadThen({}, later);
                 return;
             }
             if (!flushError.isEmpty()) {
                 // Its own words: what, why, what next. The batch still
                 // waits for a normal Save.
-                dropAheadTakingIn(flushError, takeIn);
+                dropAheadThen(flushError, later);
                 return;
             }
             if (!m_ahead) {
@@ -1918,10 +1928,10 @@ void TrackImportController::finishAhead(bool staged)
             // A copy that stopped short (the stick full, or not
             // answering): a save now would meet the same.
             if (const std::string stopped = m_ahead->stopped(); !stopped.empty()) {
-                dropAheadTakingIn(QString::fromStdString(stopped) + QLatin1Char(' ')
+                dropAheadThen(QString::fromStdString(stopped) + QLatin1Char(' ')
                                       + tr("Nothing was saved, and the tracks copied ahead were taken off again. "
                                            "The import waits for Save."),
-                                  takeIn);
+                              later);
                 return;
             }
             if (!m_session) {
@@ -1929,17 +1939,17 @@ void TrackImportController::finishAhead(bool staged)
                 return;
             }
             if (!m_session->stickPresent()) {
-                dropAheadTakingIn(tr("%1 was removed while the tracks copied ahead were written out, so nothing "
+                dropAheadThen(tr("%1 was removed while the tracks copied ahead were written out, so nothing "
                                      "was saved. The import waits for Save: plug %1 back in, then press Save.")
                                       .arg(m_session->stickName()),
-                                  takeIn);
+                              later);
                 return;
             }
             if (m_session->writing()) {
-                dropAheadTakingIn(
+                dropAheadThen(
                     tr("Another save started while the tracks copied ahead were written out, so they were "
                        "taken off again. The import waits for Save: press Save once that save has finished."),
-                    takeIn);
+                    later);
                 return;
             }
             // Answered while the flush ran: the person may answer as soon
@@ -1951,7 +1961,14 @@ void TrackImportController::finishAhead(bool staged)
             }
             // Taken in: prepared again with them, and saved in one save
             // (importPossibleDuplicates()); refused, its words say why.
-            if (takeIn) {
+            // Analyse again: its run prepares the batch anew, over these
+            // same changes, and takes long; the copy goes first, and the
+            // batch waits for Save.
+            if (later == AheadLater::AnalyseAgain) {
+                dropAheadThen({}, later);
+                return;
+            }
+            if (later == AheadLater::TakeIn) {
                 m_aheadAwaiting = true;
                 if (!importPossibleDuplicates()) {
                     dropAhead();
@@ -2031,13 +2048,15 @@ void TrackImportController::saveAhead()
     }
 }
 
-void TrackImportController::dropAheadTakingIn(const QString &why, bool takeIn)
+void TrackImportController::dropAheadThen(const QString &why, AheadLater later)
 {
     dropAhead(why);
-    if (!takeIn) {
+    if (later == AheadLater::Nothing) {
         return;
     }
-    const QString notTaken = tr("The possible duplicates were not taken in: import them again.");
+    const bool takeIn = later == AheadLater::TakeIn;
+    const QString notDone = takeIn ? tr("The possible duplicates were not taken in: import them again.")
+                                   : tr("Analyse again did not run: the tracks wait for Save as they were analysed.");
     const auto say = [this](const QString &first, const QString &then) {
         setErrorSource(QStringLiteral("import"));
         setErrorMessage(first.isEmpty() || then.isEmpty() ? first + then : first + QLatin1Char(' ') + then);
@@ -2045,14 +2064,14 @@ void TrackImportController::dropAheadTakingIn(const QString &why, bool takeIn)
     // Without the stick, or with another save writing, the batch cannot
     // be read again now.
     if (m_stagedImports.empty() || !m_session || !m_session->stickPresent() || m_session->writing()) {
-        say(why, notTaken);
+        say(why, notDone);
         return;
     }
-    // Prepared again with them, to wait for Save: the copy is gone, so
-    // nothing is saved without Save.
-    if (!importPossibleDuplicates()) {
+    // Prepared again, to wait for Save: the copy is gone, so nothing is
+    // saved without Save.
+    if (!(takeIn ? importPossibleDuplicates() : analyseUnanalysedAgain())) {
         if (m_errorMessage.isEmpty()) {
-            say(why, notTaken);
+            say(why, notDone);
         }
         return;
     }
@@ -2070,7 +2089,7 @@ void TrackImportController::dropAhead(const QString &why)
     }
     m_keep = false;
     m_aheadAwaiting = false;
-    m_aheadTakeLater = false;
+    m_aheadLater = AheadLater::Nothing;
     holdSaves(false);
     // A Save pressed while the lock was held runs once it is let go;
     // not after a failure, whose words say what to do.

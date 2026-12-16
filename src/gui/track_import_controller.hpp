@@ -564,11 +564,13 @@ private:
     // possible duplicates means (saveAwaited()).
     QString aheadGoneWhileAwaiting() const;
     void dropAhead(const QString &why = {});
+    // What is asked during the flush, done once it has ended (m_aheadLater).
+    enum class AheadLater { Nothing, TakeIn, AnalyseAgain };
     // dropAhead() at the end of a flush during which the possible
-    // duplicates were taken in: that answer still holds for the batch,
-    // which is prepared again with them (no copy ahead), or, where it
-    // cannot be, the words say they were not taken in.
-    void dropAheadTakingIn(const QString &why, bool takeIn);
+    // duplicates were taken in, or Analyse again pressed: that answer
+    // still holds for the batch, which is prepared again (no copy ahead),
+    // or, where it cannot be, the words say it was not done.
+    void dropAheadThen(const QString &why, AheadLater later);
     // While the copy ahead holds the stick's write lock, a Save pressed
     // is answered by the save it starts (saveAhead()), which saves every
     // edit waiting, or, when its files are taken off without one, by a
@@ -704,9 +706,11 @@ private:
     // Copied and flushed, held back from the save while the offer's
     // possible duplicates wait for an answer (saveAwaited()).
     bool m_aheadAwaiting = false;
-    // The possible duplicates were taken in while the copy was flushed:
-    // the offer is prepared again with them once the flush has ended.
-    bool m_aheadTakeLater = false;
+    // Asked while the copy was flushed, done once the flush has ended
+    // (finishAhead()), so that two runs never prepare over the same batch:
+    // the possible duplicates taken in (the offer is prepared again with
+    // them), or Analyse again (the copy is let go first).
+    AheadLater m_aheadLater = AheadLater::Nothing;
     // What the copy ahead copies, in its order: the plan it was started
     // with, which an offer prepared again replaces in m_aheadPlan.
     std::vector<infrastructure::track_import::CopyAheadFile> m_aheadFiles;
