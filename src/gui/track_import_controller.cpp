@@ -940,6 +940,8 @@ bool TrackImportController::importPossibleDuplicates()
         m_aheadLater = AheadLater::TakeIn;
         return true;
     }
+    // Prepared again, a track copied ahead may get another destination (a
+    // folder now split): copied once more there, a wasted copy, nothing lost.
     ImportRequest again = m_request;
     again.importAnyway.insert(m_possibleDuplicates.begin(), m_possibleDuplicates.end());
     // The batch staged from the offer waits until the new one is ready,
