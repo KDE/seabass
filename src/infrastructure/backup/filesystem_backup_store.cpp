@@ -957,7 +957,7 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             };
             const auto failedTwice = [&](const char *later) {
                 return "could not read " + pathToUtf8(source) + " to back it up: " + firstWhy
-                    + ", and reading it again failed as well (" + later
+                    + ", and the next try failed as well (" + later
                     + "). Check the stick for errors, then save again.";
             };
             bool copied = false;

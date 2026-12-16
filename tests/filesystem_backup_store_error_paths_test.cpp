@@ -10,10 +10,15 @@
 // is untouched.
 
 #if !defined(_WIN32)
+#include <sys/resource.h>
 #include <unistd.h>
+
+#include <csignal>
 #endif
 
 #include <cassert>
+#include <cerrno>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -378,6 +383,147 @@ int main()
         assert(contains(said, "No space left on device") && "beside the second try's");
         assert(entriesIn(s.backups) == recordsBefore && "and no record is left behind");
         std::cout << "case 16 (a retry that fails another way keeps the first reason) OK\n";
+    }
+#endif
+
+    // The claim the retry is built on: a try that stops leaves only what
+    // it wrote before stopping, and the try after it that reads through
+    // costs one entry. backup.zip grows by what the same file costs when
+    // it reads first time, plus at most the first try's bytes: its local
+    // header and the 4 bytes that came.
+#if !defined(_WIN32)
+    {
+        const auto grownBy = [&](const fs::path &at, bool stopOnce) {
+            Stick s(at);
+            const fs::path other = s.root / "PIONEER" / "USBANLZ" / "ANLZ0000.DAT";
+            writeFile(other, "ten bytes.");
+            const auto before = fs::file_size(s.archive);
+            int asked = 0;
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                if (!stopOnce || path != pathToUtf8(other) || ++asked > 1) {
+                    return std::nullopt;
+                }
+                return 4;
+            };
+            s.store.addToArchive(s.record.id, {pathToUtf8(other)});
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            assert(asked == (stopOnce ? 2 : 0) && "the precondition: the first try stopped and the second was asked");
+            assert(s.store.restore(s.record.id) && readFile(other) == "ten bytes." && "and the entry is whole");
+            return fs::file_size(s.archive) - before;
+        };
+        const auto oneEntry = grownBy(root / "reads-first-time", false);
+        const auto retried = grownBy(root / "reads-second-time", true);
+        // A local header is 30 bytes, its name and a Zip64 extra of at
+        // most 32; the first try's 4 bytes at most 4 more once deflated.
+        const std::uintmax_t firstTry = 30 + std::string("PIONEER/USBANLZ/ANLZ0000.DAT").size() + 32 + 4;
+        std::cout << "  one entry costs " << oneEntry << " bytes, with a retry " << retried << '\n';
+        assert(retried >= oneEntry && retried <= oneEntry + firstTry
+               && "a retry that reads through costs one entry plus at most the first try's bytes");
+        std::cout << "case 17 (a retry that reads through costs one entry plus the first try) OK\n";
+    }
+
+    // The writes the stick really refuses, provoked without a full disk:
+    // a write past RLIMIT_FSIZE fails with EFBIG once SIGXFSZ is ignored,
+    // the same mid-write failure a full stick gives (it fails as
+    // ArchiveIoError, not ArchiveDiskFullError, which only ENOSPC and
+    // EDQUOT give). Nothing is printed while the limit is on: a cout past
+    // it would fail and silence the rest of the test.
+    {
+        struct rlimit unlimited{};
+        assert(getrlimit(RLIMIT_FSIZE, &unlimited) == 0);
+        const auto xfszBefore = std::signal(SIGXFSZ, SIG_IGN);
+        const auto limitWritesTo = [&](rlim_t bytes) {
+            struct rlimit limit = unlimited;
+            limit.rlim_cur = bytes;
+            assert(setrlimit(RLIMIT_FSIZE, &limit) == 0);
+        };
+        const auto liftTheLimit = [&]() { assert(setrlimit(RLIMIT_FSIZE, &unlimited) == 0); };
+        constexpr std::size_t big = 2 * 1024 * 1024;
+
+        // A file that stops at the same place on every try. The later
+        // tries only read, so the stick has room for the first try's dead
+        // bytes and nothing more, and what is told is why the file did
+        // not read, not that the stick is full.
+        {
+            Stick s(root / "stops-every-time");
+            const fs::path other = s.root / "PIONEER" / "USBANLZ" / "ANLZ0001.DAT";
+            writeFile(other, seabass::testing::incompressible(big, 11));
+            const auto archiveBefore = readFile(s.archive);
+            const auto manifestBefore = readFile(s.manifest);
+            constexpr std::size_t stop = 1024 * 1024 + 1000;
+            int asked = 0;
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                if (path != pathToUtf8(other)) {
+                    return std::nullopt;
+                }
+                ++asked;
+                return stop;
+            };
+            bool archiveError = false;
+            std::string said;
+            limitWritesTo(archiveBefore.size() + stop + stop / 2);
+            try {
+                s.store.addToArchive(s.record.id, {pathToUtf8(other)});
+            } catch (const seabass::infrastructure::stick_backup::ArchiveIoError &e) {
+                archiveError = true;
+                said = e.what();
+            } catch (const std::exception &e) {
+                said = e.what();
+            }
+            liftTheLimit();
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            std::cout << "  the append failed as arranged: " << said << '\n';
+            assert(asked >= 2 && "the precondition: the read was tried again");
+            assert(!archiveError && "the second try did not write, so the stick did not fill");
+            assert(contains(said, std::to_string(stop) + " of its " + std::to_string(big) + " bytes came")
+                   && "the read's own reason is told");
+            assert(readFile(s.archive) == archiveBefore && readFile(s.manifest) == manifestBefore);
+            std::cout << "case 18 (a read that stops every time does not fill the stick twice) OK\n";
+        }
+
+        // The second try reads through, and the stick then fills while it
+        // stores the file: a real write refused by beginFile or the
+        // entry's own writes, not a hook. The write's error stays an
+        // archive error, the first try's reason is told beside it, and the
+        // record is cut back to what it was.
+        {
+            Stick s(root / "reads-through-then-full");
+            const fs::path other = s.root / "PIONEER" / "USBANLZ" / "ANLZ0001.DAT";
+            writeFile(other, seabass::testing::incompressible(big, 12));
+            const auto archiveBefore = readFile(s.archive);
+            const auto manifestBefore = readFile(s.manifest);
+            int asked = 0;
+            seabass::infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                if (path != pathToUtf8(other) || ++asked > 1) {
+                    return std::nullopt;
+                }
+                return 4;
+            };
+            bool archiveError = false;
+            std::string said;
+            limitWritesTo(archiveBefore.size() + 64 * 1024);
+            try {
+                s.store.addToArchive(s.record.id, {pathToUtf8(other)});
+            } catch (const seabass::infrastructure::stick_backup::ArchiveIoError &e) {
+                archiveError = true;
+                said = e.what();
+            } catch (const std::exception &e) {
+                said = e.what();
+            }
+            liftTheLimit();
+            seabass::infrastructure::readStopsAtForTesting() = nullptr;
+            std::cout << "  the append failed as arranged: " << said << '\n';
+            assert(asked == 2 && "the precondition: the second try was asked");
+            assert(archiveError && "a write the stick refuses stays an archive error");
+            assert(contains(said, "4 of its " + std::to_string(big) + " bytes came") && "the first try's reason is kept");
+            assert(contains(said, std::strerror(EFBIG)) && "beside the write's own");
+            assert(!contains(said, "reading it again") && "a refused write is not told as a failed read");
+            assert(readFile(s.archive) == archiveBefore && readFile(s.manifest) == manifestBefore
+                   && "the record is what it was");
+            assert(s.store.restore(s.record.id) && readFile(s.file) == "what was backed up");
+            std::cout << "case 19 (a retry that reads through, then meets a full stick, tells both) OK\n";
+        }
+        std::signal(SIGXFSZ, xfszBefore);
     }
 #endif
 
