@@ -23,6 +23,7 @@
 #include "gui/edit/damaged_audio.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "infrastructure/rekordbox/anlz_builder.hpp"
+#include "infrastructure/track_import/copy_ahead.hpp"
 
 namespace seabass::gui
 {
@@ -441,6 +442,17 @@ public:
     // the change before anything is written. Nothing is written to the
     // other stick.
     void setStickSource(StickTrackSource source);
+
+    // The audio file is on the stick already, copied ahead of the save
+    // (infrastructure::track_import::CopyAhead) under its waiting name:
+    // apply() renames it into its place instead of copying the file
+    // again. Taken only for this change's destination, once flushed, and
+    // when the file still has the size and digest it was copied with;
+    // otherwise the change fails before anything is written. Its size
+    // and time stand for the source's in the rows and against the
+    // analysis. A failed save or Undo removes the file at its place, as
+    // for one copied in the save. Without this, apply() copies as before.
+    void setCopiedAhead(infrastructure::track_import::CopiedAhead copied) { m_copiedAhead = std::move(copied); }
     const std::optional<StickTrackSource> &stickSource() const { return m_stickSource; }
 
     // Why the libraries named would refuse a row for `track`, a file of
@@ -499,6 +511,7 @@ private:
     CoverReader m_coverReader;
     std::shared_ptr<const ImportAnalysis> m_analysis;
     std::optional<StickTrackSource> m_stickSource;
+    std::optional<infrastructure::track_import::CopiedAhead> m_copiedAhead;
     std::string m_notAnalysed;
     std::uint32_t m_deviceLibraryId = 0;
     std::int64_t m_oneLibraryId = -1;

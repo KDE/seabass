@@ -25,7 +25,9 @@
 // 11. the files an import makes beside its audio file (analysis files,
 //    cover pictures, Engine's artwork) are noted for Undo in one manifest
 //    write per track, and a failed save or an Undo still takes every one
-//    of them away.
+//    of them away;
+// 13. a file copied ahead of the save is renamed into its place, not
+//    copied again, and only while it is flushed and its own bytes.
 
 #include <cassert>
 #include <filesystem>
@@ -51,6 +53,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/track_import/copy_ahead.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 #include "infrastructure/work_counters.hpp"
 #include "engine_change_fixture.hpp"
@@ -829,6 +832,110 @@ int main(int argc, char **argv)
         }
         assert(engine && "the import opened an Engine session");
         std::cout << "case 12 (the import's nine closes per track reach the Engine session, and only it) OK\n";
+    }
+
+    // 13. A file copied ahead (CopyAhead) is renamed into its place by
+    //     the save, not copied again: the source can be gone by then. Undo
+    //     takes it away as it does a file the save copied. A copy that was
+    //     not flushed, or whose bytes changed on the stick, is refused
+    //     before anything is written. A save after a cancelled copy ahead
+    //     (removeCopied, no setCopiedAhead) copies as before.
+    {
+        using infrastructure::track_import::CopyAhead;
+        using infrastructure::track_import::CopyAheadFile;
+        const testing::EngineChangeStick stick = testing::makeEngineChangeStick(fixture, "import_track_ahead");
+        testing::levelImportCounter(stick);
+        const fs::path pdb = stick.pioneer / "rekordbox" / "export.pdb";
+        const std::string pdbBefore = testing::fileBytes(pdb);
+        const Counts before = countsOf(stick);
+        const fs::path destination = stick.root / "Contents" / "Hand Built" / "From Disk" / pathFromUtf8("04 Imported S\xc3\xb6ng.flac");
+        const fs::path waiting = infrastructure::track_import::waitingNameFor(destination);
+        const auto makeChange = [&](const fs::path &from) {
+            return std::make_shared<ImportTrackChange>(pathToUtf8(from), pathToQString(stick.root), stick.pioneerPath(),
+                                                       stick.enginePath(), description(stickPath), AllThree, 1);
+        };
+        const auto copyAhead = [&](const fs::path &from, bool flush) {
+            auto copy = std::make_unique<CopyAhead>(stick.root, std::vector<CopyAheadFile>{{from, destination}}, CopyAhead::Options{});
+            assert(copy->start().empty());
+            copy->wait();
+            assert(copy->copied(0) && fs::exists(waiting) && !fs::exists(destination));
+            if (flush) {
+                assert(copy->flush().empty());
+            }
+            return copy;
+        };
+
+        {
+            const fs::path ahead = makeSource(computer, "copied ahead.flac");
+            auto copy = copyAhead(ahead, true);
+            fs::remove(ahead);  // a second copy would fail now
+            auto change = makeChange(ahead);
+            change->setCopiedAhead(*copy->copied(0));
+            const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            if (!saved.error.isEmpty()) {
+                std::cerr << "save: " << saved.error.toStdString() << "\n";
+            }
+            assert(saved.error.isEmpty() && saved.appliedIds == QStringList{change->id()});
+            assert(testing::fileBytes(destination) == sourceBytes && !fs::exists(waiting));
+            assert(change->deviceLibraryId() > 0 && change->oneLibraryId() > 0 && change->engineId() > 0);
+            const auto row = testing::sqlRows(stick.db, "SELECT fileBytes FROM Track WHERE id = " + std::to_string(change->engineId()) + ";");
+            assert(row.size() == 1 && row[0][0] == std::to_string(sourceBytes.size()));
+            assert(copy->removeCopied().empty() && fs::exists(destination) && "the saved file is never removed");
+
+            const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+            assert(undone.error.isEmpty());
+            assert(!fs::exists(destination) && !fs::exists(waiting));
+            assert(countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
+            std::cout << "case 13a (a file copied ahead is renamed into place, not copied twice; Undo takes it) OK\n";
+        }
+        {
+            auto copy = copyAhead(source, false);
+            auto change = makeChange(source);
+            change->setCopiedAhead(*copy->copied(0));
+            const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            assert(!saved.error.isEmpty() && saved.appliedIds.isEmpty());
+            assert(saved.error.contains(QStringLiteral("not written out")));
+            assert(!fs::exists(destination) && countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
+
+            assert(copy->flush().empty());
+            {
+                std::fstream out(waiting, std::ios::binary | std::ios::in | std::ios::out);
+                out.seekp(1000);
+                out.put(static_cast<char>(sourceBytes[1000] ^ 0x5a));
+            }
+            change = makeChange(source);
+            change->setCopiedAhead(*copy->copied(0));
+            const SaveLoopResult changed = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            assert(!changed.error.isEmpty() && changed.appliedIds.isEmpty());
+            assert(changed.error.contains(QStringLiteral("not the one that was made")));
+            assert(!fs::exists(destination) && countsOf(stick) == before && testing::fileBytes(pdb) == pdbBefore);
+            assert(copy->removeCopied().size() == 1 && !fs::exists(waiting));
+            std::cout << "case 13b (a copy ahead not flushed, or changed on the stick, is refused; nothing written) OK\n";
+        }
+        {
+            CopyAhead::Options options;
+            options.chunkSize = 4096;
+            CopyAhead *self = nullptr;
+            options.progress = [&](std::size_t, std::uint64_t written) {
+                if (written >= 8192) {
+                    self->cancel();
+                }
+            };
+            CopyAhead copy(stick.root, {{source, destination}}, options);
+            self = &copy;
+            assert(copy.start().empty());
+            copy.wait();
+            assert(copy.cancelled() && !copy.copied(0));
+            copy.removeCopied();
+            assert(!fs::exists(waiting) && !fs::exists(destination));
+            auto change = makeChange(source);
+            const SaveLoopResult saved = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
+            assert(saved.error.isEmpty() && saved.appliedIds == QStringList{change->id()});
+            assert(testing::fileBytes(destination) == sourceBytes && !fs::exists(waiting));
+            const SaveLoopResult undone = testing::undoSave(saved, stick.pioneerPath(), stick.enginePath());
+            assert(undone.error.isEmpty() && !fs::exists(destination) && countsOf(stick) == before);
+            std::cout << "case 13c (after a cancelled copy ahead the save copies as before) OK\n";
+        }
     }
 
     std::cout << "import_track_change_test: all cases passed\n";

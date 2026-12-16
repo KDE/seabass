@@ -47,6 +47,8 @@
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "infrastructure/no_replace_rename.hpp"
+#include "infrastructure/track_import/copy_ahead.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
 
 namespace seabass::gui
@@ -734,7 +736,33 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     // before it included, so a refusal has to come while nothing is
     // written, not after the file is on the stick.
     std::error_code ec;
-    const std::uintmax_t sourceSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), ec);
+    // A file copied ahead (setCopiedAhead) is taken only as what it was
+    // when it was copied: for this destination, flushed to the device,
+    // and still those bytes. Its size and time are then the copy's, which
+    // copyFileVerified checked against the source and gave the source's
+    // time: the analysis is compared with them, not with the computer's
+    // file, which may have changed since.
+    std::optional<std::string> waiting;
+    if (m_copiedAhead) {
+        const infrastructure::track_import::CopiedAhead &ahead = *m_copiedAhead;
+        if (pathFromUtf8(destination).lexically_normal() != ahead.destination.lexically_normal()) {
+            return ChangeOutcome::failure(
+                QStringLiteral("The copy of %1 on the stick was made for another place. Nothing was imported.").arg(sourceName()));
+        }
+        if (!ahead.flushed) {
+            return ChangeOutcome::failure(
+                QStringLiteral("The copy of %1 on the stick was not written out to it. Nothing was imported.").arg(sourceName()));
+        }
+        if (const std::string differs = infrastructure::track_import::fileMatches(ahead.waiting, ahead.bytes, ahead.sha256);
+            !differs.empty()) {
+            return ChangeOutcome::failure(
+                QStringLiteral("The copy of %1 on the stick is not the one that was made (%2). Nothing was imported.")
+                    .arg(sourceName(), QString::fromStdString(differs)));
+        }
+        waiting = pathToUtf8(ahead.waiting);
+    }
+    const std::uintmax_t sourceSize =
+        waiting ? m_copiedAhead->bytes : fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), ec);
     if (ec) {
         return ChangeOutcome::failure(QStringLiteral("%1 is not a file that can be read. Nothing was imported.").arg(sourceName()));
     }
@@ -754,7 +782,20 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
     std::shared_ptr<const ImportAnalysis> analysis = m_analysis;
     domain::ImportedTrack track = m_track;
     bool keyFromAnalysis = m_keyFromAnalysis;
-    const std::optional<std::int64_t> sourceMtime = fileMtimeUnixOf(source);
+    const std::optional<std::int64_t> sourceMtime = fileMtimeUnixOf(waiting ? *waiting : source);
+    if (waiting) {
+        std::error_code sizeError;
+        const std::uintmax_t nowSize = fs::file_size(infrastructure::longPathSafe(pathFromUtf8(source)), sizeError);
+        const std::optional<std::int64_t> nowMtime = fileMtimeUnixOf(source);
+        // To within 2 seconds: the copy's time is kept to two on FAT.
+        const bool sameTime = nowMtime && sourceMtime
+                              && (*nowMtime > *sourceMtime ? *nowMtime - *sourceMtime : *sourceMtime - *nowMtime) <= 2;
+        if (sizeError || nowSize != sourceSize || !sameTime) {
+            ctx.log().record(std::string(Label) + ": " + m_track.stickPath
+                             + ": the file on the computer changed or went after it was copied to the stick; the "
+                               "copy made then is imported");
+        }
+    }
     const auto isTheFileAnalysed = [&](const ImportAnalysis::Provenance &analysed) {
         if (sourceSize != analysed.fileSize || !sourceMtime) {
             return false;
@@ -1081,20 +1122,49 @@ ChangeOutcome ImportTrackChange::applyToStick(SaveContext &ctx)
         // cancel waits for this one file.
         // The bar counts tracks; a large file says beside it how far its
         // own copy is, every 8 MB.
-        infrastructure::track_import::FileCopyOptions copying;
-        const QString megabytes = QString::number((sourceSize + (1u << 20) - 1) >> 20);
-        std::uint64_t said = 0;
-        ctx.status(QStringLiteral("Copying %1").arg(subject()));
-        copying.progress = [&](std::uint64_t written) {
-            if (written - said >= (8u << 20)) {
-                said = written;
-                ctx.status(QStringLiteral("Copying %1 (%2 of %3 MB)").arg(subject()).arg(written >> 20).arg(megabytes));
+        infrastructure::track_import::FileCopyResult copied;
+        if (waiting) {
+            // Copied ahead and checked above: renamed into its place, not
+            // copied again. The place was found free above, and
+            // renameNoReplace never replaces a file that came there since.
+            ctx.status(QStringLiteral("Adding %1").arg(subject()));
+            const infrastructure::NoReplaceRename renamed =
+                infrastructure::renameNoReplace(pathFromUtf8(*waiting), pathFromUtf8(destination));
+            if (renamed.status == infrastructure::NoReplaceRename::Status::TargetExists) {
+                return ChangeOutcome::failure(QStringLiteral("%1 is on the stick already; not replaced. Nothing was imported.")
+                                                  .arg(QString::fromStdString(track.stickPath)));
             }
-        };
-        const infrastructure::track_import::FileCopyResult copied =
-            infrastructure::track_import::copyFileVerified(pathFromUtf8(source), pathFromUtf8(destination), copying);
-        if (!copied.copied) {
-            return ChangeOutcome::failure(QString::fromStdString(copied.error));
+            if (renamed.status != infrastructure::NoReplaceRename::Status::Renamed) {
+                return ChangeOutcome::failure(QStringLiteral("The copy of %1 on the stick could not be put in its place (%2).")
+                                                  .arg(sourceName(), QString::fromStdString(renamed.error)));
+            }
+            if (renamed.oldNameRemains) {
+                std::error_code removeError;
+                fs::remove(infrastructure::longPathSafe(pathFromUtf8(*waiting)), removeError);
+                if (removeError) {
+                    ctx.log().record(std::string(Label) + ": " + *waiting + " is a second name of " + track.stickPath
+                                     + " and could not be removed (" + removeError.message() + ")");
+                }
+            }
+            infrastructure::fsyncDirectoryContaining(destination);
+            copied.copied = true;
+            copied.bytes = m_copiedAhead->bytes;
+            copied.sha256 = m_copiedAhead->sha256;
+        } else {
+            infrastructure::track_import::FileCopyOptions copying;
+            const QString megabytes = QString::number((sourceSize + (1u << 20) - 1) >> 20);
+            std::uint64_t said = 0;
+            ctx.status(QStringLiteral("Copying %1").arg(subject()));
+            copying.progress = [&](std::uint64_t written) {
+                if (written - said >= (8u << 20)) {
+                    said = written;
+                    ctx.status(QStringLiteral("Copying %1 (%2 of %3 MB)").arg(subject()).arg(written >> 20).arg(megabytes));
+                }
+            };
+            copied = infrastructure::track_import::copyFileVerified(pathFromUtf8(source), pathFromUtf8(destination), copying);
+            if (!copied.copied) {
+                return ChangeOutcome::failure(QString::fromStdString(copied.error));
+            }
         }
         // The row holds the size that was measured before the copy: a
         // file that is another size now is not the file the row is for.
