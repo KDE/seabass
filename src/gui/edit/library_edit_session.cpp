@@ -763,6 +763,7 @@ void LibraryEditSession::saveInBackground()
     save();
     if (!m_writing) {
         m_writingPassively = false;
+        m_heldStickLocks.reset();
     }
 }
 
@@ -800,6 +801,7 @@ void LibraryEditSession::save()
             emit stateChanged();
             m_registry->sessionStateChanged();
         }
+        m_heldStickLocks.reset();
         emit saveFinished(m_lastSummary);
         if (undoing) {
             releaseLockIfUnneeded();
@@ -967,10 +969,27 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
     const QString NothingChanged = "N" + nothingChanged.mid(1);
     const QString wroteNothing = secondHalf ? QStringLiteral("Seabass wrote nothing more") : QStringLiteral("Seabass wrote nothing");
     qCInfo(lcSave) << "session: save queued," << changes.size() << "change(s)";
-    m_watcher.setFuture(QtConcurrent::run([changes, rekordboxPath, enginePath, cancel, bridge, stickName, StickName,
-                                           waitedForStick, waitOver, stickIdentity, heldBefore, speedRoot,
-                                           speedLabel, spare, notice, undoing, secondHalf,
-                                           nothingChanged, NothingChanged, wroteNothing]() {
+    m_watcher.setFuture(QtConcurrent::run([changes,
+                                           rekordboxPath,
+                                           enginePath,
+                                           cancel,
+                                           bridge,
+                                           stickName,
+                                           StickName,
+                                           waitedForStick,
+                                           waitOver,
+                                           stickIdentity,
+                                           heldBefore,
+                                           speedRoot,
+                                           speedLabel,
+                                           spare,
+                                           notice,
+                                           undoing,
+                                           secondHalf,
+                                           nothingChanged,
+                                           NothingChanged,
+                                           wroteNothing,
+                                           held = m_heldStickLocks]() {
         qCInfo(lcSave) << "worker: started";
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
@@ -981,7 +1000,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
         try {
             const QString &any = rekordboxPath.isEmpty() ? enginePath : rekordboxPath;
             const std::string lockDir = infrastructure::backup::backupDirForCatalogPath(any.toStdString());
-            auto locks = infrastructure::backup::acquireStickLocks({lockDir});
+            // Taken by the caller already (setHeldStickLocks()), or now.
+            std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>> locks;
+            if (!held || held->empty()) {
+                locks = infrastructure::backup::acquireStickLocks({lockDir});
+            }
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
             qCInfo(lcSave) << "worker: stick locked";
             // The background prefetches on this stick stop, and the save
@@ -1131,8 +1154,12 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             if (reads.stickCameBack()) {
                 // The lock taken before the wait was on the filesystem
                 // that went away; another task may hold the one on the
-                // filesystem that came back.
+                // filesystem that came back. One handed over goes too: its
+                // holder is told by the end of the save.
                 locks.clear();
+                if (held) {
+                    held->clear();
+                }
                 try {
                     locks = infrastructure::backup::acquireStickLocks({lockDir});
                 } catch (const infrastructure::backup::StickBusyError &) {
@@ -1539,6 +1566,7 @@ void LibraryEditSession::onSaveFinished()
     emit pendingChanged();
     emit stateChanged();
     m_registry->sessionStateChanged();
+    m_heldStickLocks.reset();
     qCInfo(lcSave) << "session: emitting saveFinished";
     emit saveFinished(m_lastSummary);
     if (std::exchange(m_discardAfterWrite, false)) {

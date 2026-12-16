@@ -74,6 +74,7 @@
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
 #include "gui/edit/track_reanalysis_prepare.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -6205,6 +6206,43 @@ int main(int argc, char **argv)
         (void)prepareTrackImport(none, application::CancellationToken{});
         assert(std::count(order.begin(), order.end(), std::string("planned")) == 0);
         std::cout << "case 33a (the preparation tells the files to copy ahead, before covers and analysis) OK\n";
+
+        // 33b. A save takes the stick's write lock handed to it instead of
+        //      its own, and lets go of it when it has ended; without one
+        //      handed over, a lock held elsewhere refuses it.
+        const std::string lockDir = infrastructure::backup::backupDirForCatalogPath(pioneer.toStdString());
+        request.onPlanned = nullptr;
+        request.coverReader = nullptr;
+        request.analyser = nullptr;
+        session->setLibraryPaths(pioneer, engine);
+        {
+            auto locks = std::make_shared<LibraryEditSession::HeldStickLocks::element_type>(
+                infrastructure::backup::acquireStickLocks({lockDir}));
+            const PreparedImport again = prepareTrackImport(request, application::CancellationToken{});
+            assert(again.refusal.empty() && !again.staged.changes.empty());
+            assert(session->stageAll(again.staged.changes));
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] {
+                return !finished.isEmpty();
+            }));
+            assert(session->lastSummary().value("written").toInt() == 0);
+            assert(!session->lastSummary().value("error").toString().isEmpty());
+            assert(session->pendingCount() > 0);
+
+            session->setHeldStickLocks(locks);
+            locks.reset();
+            finished.clear();
+            session->saveInBackground();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] {
+                return !finished.isEmpty();
+            }));
+            assert(session->lastSummary().value("error").toString().isEmpty());
+            assert(session->lastSummary().value("written").toInt() > 0);
+            // Let go of: the lock can be taken again.
+            assert(!infrastructure::backup::acquireStickLocks({lockDir}).empty());
+        }
+        std::cout << "case 33b (a save takes the write lock handed to it, and lets go of it at its end) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";

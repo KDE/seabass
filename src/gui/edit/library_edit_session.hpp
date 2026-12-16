@@ -21,6 +21,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "infrastructure/backup/stick_space.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -255,6 +256,17 @@ public:
     // import copying its tracks): writingPassively is true for as long
     // as writing is, and the user can carry on elsewhere meanwhile.
     Q_INVOKABLE void saveInBackground();
+    // The stick's write lock, taken already by a caller that wrote to the
+    // stick before this save and must let nobody in between (an import
+    // that copied its files ahead): the next save takes these instead of
+    // taking its own, which it could not, the lock being one a second
+    // open of it cannot share. The session lets go of them when that save
+    // has ended, as saveFinished is told, or when it did not start.
+    using HeldStickLocks = std::shared_ptr<std::vector<std::unique_ptr<infrastructure::backup::StickWriteLock>>>;
+    void setHeldStickLocks(HeldStickLocks locks)
+    {
+        m_heldStickLocks = std::move(locks);
+    }
     Q_INVOKABLE void discard();
     Q_INVOKABLE void cancelWrite();
     // Stages one change that restores every backup the last save made,
@@ -372,6 +384,7 @@ private:
     bool m_cancelRequested = false;
     bool m_writing = false;
     bool m_writingPassively = false;
+    HeldStickLocks m_heldStickLocks;
     bool m_lockHeld = false;
     bool m_stickPresent = true;
     QString m_stickIdentityStrength;
