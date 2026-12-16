@@ -274,9 +274,12 @@ public:
     Q_INVOKABLE bool movePlaylist(const QString &rekordboxPath, const QString &enginePath,
                                   const QStringList &playlistTitles, const QStringList &parentTitles,
                                   const QString &beforeSibling);
-    // Creates an empty folder at the top level, last there
-    // (CreateFolderChange). It may be the target of a move staged after it.
-    Q_INVOKABLE bool createFolder(const QString &rekordboxPath, const QString &enginePath, const QString &name);
+    // Creates an empty folder inside the folder `parentTitles` (titles from
+    // the top level down, as movePlaylist's; empty: the top level), last
+    // there (CreateFolderChange). The parent may be a folder staged before
+    // it. It may be the target of a move or new folder staged after it.
+    Q_INVOKABLE bool createFolder(const QString &rekordboxPath, const QString &enginePath, const QString &name,
+                                  const QStringList &parentTitles = {});
     // True for a folder this controller made and saved in this session.
     // An empty Engine folder reads back as a playlist (Engine keeps no
     // folder flag), so the list asks this to keep showing it as a folder.
@@ -285,7 +288,8 @@ public:
     // The moves and new folders staged, in the order they will be written,
     // for the playlist list to show them before Save: {kind: "move",
     // titles, parent, before} (the titles of movePlaylist's arguments, as
-    // lists) or {kind: "folder", name}. Read again when pendingRevision
+    // lists) or {kind: "folder", name, parent} (parent: the titles of the
+    // folder it goes into, empty for the top level). Read again when pendingRevision
     // moves.
     Q_INVOKABLE QVariantList stagedTreeEdits() const;
 

@@ -102,13 +102,13 @@ TestCase {
             // `refuseWith` comes back as errorMessage instead.
             property string refuseWith: ""
             property var treeEdits: []
-            function createFolder(rekordboxPath, enginePath, name) {
-                calls.push(["createFolder", rekordboxPath, enginePath, name]);
+            function createFolder(rekordboxPath, enginePath, name, parentTitles) {
+                calls.push(["createFolder", rekordboxPath, enginePath, name, (parentTitles ?? []).join("/")]);
                 if (refuseWith !== "") {
                     errorMessage = refuseWith;
                     return false;
                 }
-                treeEdits = treeEdits.concat([{kind: "folder", name: name}]);
+                treeEdits = treeEdits.concat([{kind: "folder", name: name, parent: parentTitles ?? []}]);
                 pendingRevision++;
                 return true;
             }
@@ -1632,7 +1632,40 @@ TestCase {
         compare(calls.length, 1);
         compare(calls[0][0], "createFolder");
         compare(calls[0][3], "Track IDs");
+        compare(calls[0][4], "", "nothing picked: the top level");
         compare(page.playlistEditController.treeEdits.length, 1);
+    }
+
+    // A folder picked in the list: the new folder goes inside it, and the
+    // dialog says where. Here the folder picked is itself staged, not saved.
+    function test_aNewFolderGoesIntoTheFolderPicked() {
+        const page = makeEditingPage();
+        const edits = page.playlistEditController;
+        page.openNewFolderDialog();
+        const dialog = findChild(page, "newFolderDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.headline.indexOf("top of the playlist list") >= 0, dialog.headline);
+        findChild(page, "newFolderNameField").text = "Sets";
+        dialog.accept();
+        tryCompare(dialog, "opened", false);
+        const list = findChild(page, "playlistList");
+        tryVerify(() => list.model.indexOf("Sets") >= 0, 2000, "the staged folder is listed");
+        page.showFolder("Sets", []);
+        page.openNewFolderDialog();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "New folder in \"Sets\"");
+        findChild(page, "newFolderNameField").text = "Fresh";
+        dialog.accept();
+        compare(edits.calls.length, 2);
+        compare(edits.calls[1][3], "Fresh");
+        compare(edits.calls[1][4], "Sets");
+        tryVerify(() => list.model.indexOf("Sets/Fresh") >= 0, 2000, "listed inside Sets");
+        // Back to All tracks: the top level again.
+        page.leaveFolder();
+        page.openNewFolderDialog();
+        tryCompare(dialog, "opened", true);
+        verify(dialog.headline.indexOf("top of the playlist list") >= 0, dialog.headline);
+        dialog.reject();
     }
 
     function test_newFolderCancelledStagesNothing() {

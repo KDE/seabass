@@ -203,6 +203,21 @@ Snapshot created(const Snapshot &s, const std::string &name, bool folderFlag)
     return out;
 }
 
+// A new folder last inside the folder `parent` ("" the top level).
+Snapshot createdIn(const Snapshot &s, const std::string &parent, const std::string &name, bool folderFlag)
+{
+    if (parent.empty()) {
+        return created(s, name, folderFlag);
+    }
+    Snapshot out = s;
+    int kids = 0;
+    for (const auto &[path, node] : s) {
+        kids += parentOf(path) == parent ? 1 : 0;
+    }
+    out[parent + "/" + name] = Node{kids, folderFlag, {}};
+    return out;
+}
+
 // export.pdb through the kaitai reader, entries through the row writer's
 // own parse; sort_order checked to run 0..n-1 on every level.
 Snapshot pdbSnapshot(const fs::path &pioneer, const std::string &what)
@@ -554,6 +569,12 @@ std::shared_ptr<PendingChange> move(const Stick &k, const std::string &node, con
 std::shared_ptr<PendingChange> folder(const Stick &k, const std::string &name)
 {
     return std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, name, k.list);
+}
+
+// A new folder inside the folder at `parent` ("" the top level).
+std::shared_ptr<PendingChange> folderIn(const Stick &k, const std::string &parent, const std::string &name)
+{
+    return std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, name, k.list, split(parent));
 }
 
 // Presses Cancel while the save runs, between the changes around it.
@@ -1227,6 +1248,63 @@ int main(int argc, char **argv)
                        }),
                        "new stack");
         std::cout << "case 17 (a new folder through a stack of moves) done\n";
+    }
+
+    // 18. A new folder inside a folder, last there, in all three: beside a
+    //     top-level folder of the same name, inside a folder made earlier
+    //     in the same Save, and the refusals of a parent that is missing,
+    //     a playlist, or holds the name already.
+    {
+        const Stick k = stick("nested-create");
+        made.push_back(k.root);
+        const auto was = k.snap("nested (before)");
+        const std::vector<std::shared_ptr<PendingChange>> stack{folder(k, "House"), folderIn(k, "F1", "House"),
+                                                                folderIn(k, "F1/House", "Deep")};
+        const SaveLoopResult r = save(k, stack);
+        check(r.error.isEmpty() && r.appliedIds == idsOf(stack) && r.skippedIds.isEmpty(),
+              "nested: all three applied (got \"" + r.error.toStdString() + "\")");
+        check(stack[0]->id() != stack[1]->id(), "nested: a folder in F1 and one at the top level have their own ids");
+        sameEverywhere(k, k.snap("nested (after)"), expect(was, [](const Snapshot &s, bool f) {
+                           return createdIn(createdIn(created(s, "House", f), "F1", "House", f), "F1/House", "Deep",
+                                            f);
+                       }),
+                       "nested");
+        const auto where = playlistWhereabouts(k.pioneerQ, k.libraryQ, "F1/House/Deep");
+        check(where.having == k.list, "nested: the deepest folder is found by its path in all three");
+
+        // The same folder in the same place again: there, a skip.
+        const auto before = k.snap("nested again (before)");
+        const SaveLoopResult s = save(k, {folderIn(k, "F1", "House")});
+        check(s.error.isEmpty() && s.skippedIds.size() == 1, "nested again: skipped (got \"" + s.error.toStdString()
+                                                                 + "\")");
+        sameEverywhere(k, k.snap("nested again (after)"), before, "nested again: unchanged");
+
+        expectRefused(k, "nested in a missing folder", {folderIn(k, "Nope", "In")},
+                      {"The folder \"In\" is not created in \"Nope\", nothing was changed",
+                       "rekordbox has no folder \"Nope\" to create it in; create that folder there first",
+                       "Engine DJ has no folder \"Nope\" to create it in",
+                       "Discard the staged changes, then create the folder again once that is done."});
+        expectRefused(k, "nested in a playlist", {folderIn(k, "P2", "In")},
+                      {"rekordbox's \"P2\" is a playlist, not a folder, so nothing can go inside it; choose a folder",
+                       "Engine DJ's \"P2\" is a playlist with tracks, not a folder"});
+        expectRefused(k, "nested over a playlist", {folderIn(k, "F1", "F1A")},
+                      {"rekordbox has a playlist of that name in \"F1\"; rename it, or choose another name for the "
+                       "folder",
+                       "Engine DJ has a playlist of that name in \"F1\""},
+                      {"at the top level"});
+        expectRefused(k, "nested with a slash", {folderIn(k, "F1", "A/B")}, {"\"A/B\" cannot be a folder name"});
+    }
+    {
+        // Engine alone: its empty F2 is undecided, so it takes the folder
+        // as it takes a move.
+        const Stick k = stick("nested-engine", Libs{false, false, true});
+        made.push_back(k.root);
+        const auto was = k.snap("nested Engine (before)");
+        const SaveLoopResult r = save(k, {folderIn(k, "F2", "In")});
+        check(r.error.isEmpty() && r.appliedIds.size() == 1,
+              "nested Engine: applied (got \"" + r.error.toStdString() + "\")");
+        same(k.snap("nested Engine (after)").engine, createdIn(was.engine, "F2", "In", false), "nested Engine");
+        std::cout << "case 18 (a new folder inside a folder) done\n";
     }
 
     if (g_failures != 0) {

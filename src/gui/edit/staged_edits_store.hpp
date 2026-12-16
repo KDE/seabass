@@ -23,7 +23,10 @@ namespace seabass::gui
 //             the stick has; for "move-playlist", the moved node's titles
 //             joined by PlaylistFileSeparator, and `title` the target
 //             folder's the same way (empty: the top level), `newName` the
-//             sibling it goes before (empty: last)
+//             sibling it goes before (empty: last); for "create-folder",
+//             the folder's name, and `title` the folder it goes into the
+//             same way (empty, as in batches kept before it had one: the
+//             top level)
 //   file: the track's file, absolute in memory, relative to the stick's
 //         mount point on disk
 //   anyway: an add the user confirmed past "Not in every library"

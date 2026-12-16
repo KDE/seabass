@@ -371,7 +371,7 @@ ListView {
     // names) gives a flat one, the full names at the top level.
     // Moves and new folders staged but not saved (the playlist edit
     // controller's stagedTreeEdits(): {kind: "move", titles, parent,
-    // before} and {kind: "folder", name}) are replayed over it, so the list
+    // before} and {kind: "folder", name, parent}) are replayed over it, so the list
     // shows the tree as Save will leave it. A moved row keeps its path (the
     // name the rest of the page knows it by) and its key, and is marked
     // `moved`; a folder still to be made is marked `staged`.
@@ -425,7 +425,19 @@ ListView {
         const holds = (node, other) => node === other || node.children.some(c => holds(c, other));
         for (const edit of edits) {
             if (edit.kind === "folder") {
-                roots.push({row: {path: edit.name, key: edit.name, name: edit.name, depth: 0, folder: true,
+                // Last in the folder it is made in (its parent's titles),
+                // or at the top level; not shown when that folder is gone.
+                const parentTitles = edit.parent ?? [];
+                let level = roots;
+                if (parentTitles.length > 0) {
+                    const target = locate(parentTitles);
+                    if (target === null) {
+                        continue;
+                    }
+                    level = target.node.children;
+                }
+                const path = parentTitles.concat([edit.name]).join("/");
+                level.push({row: {path: path, key: path, name: edit.name, depth: 0, folder: true,
                                   playlist: false, parent: "", staged: true}, children: []});
                 continue;
             }
@@ -773,7 +785,43 @@ ListView {
         return (root.treeEdits ?? []).filter(e => e.kind === "move" && same(e.titles, titles)
                                              && same(e.parent, parent)).length;
     }
+    // The new folders staged so far, by path: one staged since opens the
+    // folders it is made in, so it is in sight. Not again later, so a
+    // folder the user closes over it stays closed.
+    property var stagedFoldersSeen: []
+    // Opens the folders the titles name from the top level down, found in
+    // the rows by their titles (a staged move may have taken one there).
+    function openFolders(titles) {
+        const rows = root.treeRows;
+        let from = 0;
+        let end = rows.length;
+        for (let depth = 0; depth < titles.length; ++depth) {
+            let at = -1;
+            for (let i = from; i < end; ++i) {
+                if (rows[i].depth === depth && rows[i].name === titles[depth]) {
+                    at = i;
+                    break;
+                }
+            }
+            if (at < 0) {
+                return;
+            }
+            if (rows[at].folder && root.closedFolders.has(rows[at].key)) {
+                root.scanController.setPlaylistFolderCollapsed(rows[at].key, false);
+            }
+            from = at + 1;
+            end = root.subtreeEnd(rows, at);
+        }
+    }
     onTreeEditsChanged: {
+        const folders = (root.treeEdits ?? []).filter(e => e.kind === "folder");
+        const seen = folders.map(e => (e.parent ?? []).concat([e.name]).join("/"));
+        for (let i = 0; i < folders.length; ++i) {
+            if (root.stagedFoldersSeen.indexOf(seen[i]) < 0 && (folders[i].parent ?? []).length > 0) {
+                root.openFolders(folders[i].parent);
+            }
+        }
+        root.stagedFoldersSeen = seen;
         const wait = root.folderToOpen;
         if (wait !== null && root.stagedMoveCount(wait.titles, wait.parent) > wait.count) {
             root.folderToOpen = null;

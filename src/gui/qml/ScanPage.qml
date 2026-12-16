@@ -2093,16 +2093,24 @@ Page {
         createPlaylistDialog.open();
     }
 
-    // The list's "New Folder...": a name for an empty folder at the top
-    // level, made on Save. A refusal (a name taken, a playlist or move
-    // already staged) comes as the controller's text, shown as a create's.
+    // The list's "New Folder...": a name for an empty folder, made on Save:
+    // inside the folder picked in the list (last there), else at the top
+    // level. A refusal (a name taken, a playlist or move already staged)
+    // comes as the controller's text, shown as a create's.
     SeabassDialog {
         id: newFolderDialog
         objectName: "newFolderDialog"
+        // The titles of the folder it goes into, from the top level; empty
+        // for the top level. Taken when the dialog opens.
+        property var parentTitles: []
         severity: SeabassDialog.Question
         title: qsTr("New Folder")
-        headline: qsTr("It is made at the top of the playlist list, in every library on this stick.")
-        detailText: qsTr("Nothing changes until you Save. Drag playlists onto it to fill it.")
+        headline: newFolderDialog.parentTitles.length > 0
+            ? qsTr("New folder in \"%1\"").arg(newFolderDialog.parentTitles.join("/"))
+            : qsTr("It is made at the top of the playlist list, in every library on this stick.")
+        detailText: newFolderDialog.parentTitles.length > 0
+            ? qsTr("It is made last in that folder, in every library on this stick. Nothing changes until you Save.")
+            : qsTr("Nothing changes until you Save. Drag playlists onto it to fill it.")
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAboutToShow: newFolderNameField.text = ""
         onOpened: Qt.callLater(() => {
@@ -2123,10 +2131,20 @@ Page {
             }
         }
         onAccepted: root.playlistEditController.createFolder(root.rekordboxPath, root.enginePath,
-                                                             newFolderNameField.text)
+                                                             newFolderNameField.text, newFolderDialog.parentTitles)
+    }
+
+    // The titles from the top level of the folder row at `path` in the
+    // sidebar's tree (a moved one keeps its path), or none when the list
+    // has no such folder.
+    function folderTitles(path) {
+        const rows = playlistSidebarList.treeRows;
+        const at = path.length > 0 ? rows.findIndex(r => r.path === path) : -1;
+        return at >= 0 && rows[at].folder ? playlistSidebarList.titlesAt(rows, at) : [];
     }
 
     function openNewFolderDialog() {
+        newFolderDialog.parentTitles = root.folderTitles(root.shownFolder);
         newFolderDialog.open();
     }
 

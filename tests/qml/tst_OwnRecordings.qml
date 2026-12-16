@@ -3526,8 +3526,8 @@ TestCase {
                 "\"Full\" is a playlist with tracks in Engine, not a folder, and a playlist takes only tracks. "
                 + "Choose a folder to move into.");
         compare(edited(edits, edits.createFolder(pioneer, engine, "Full")),
-                "There is already a playlist \"Full\" with tracks in Engine. Rename it, or choose another name for "
-                + "the folder.");
+                "There is already a playlist \"Full\" with tracks in Engine at the top level. Rename it, or choose "
+                + "another name for the folder.");
         compare(edited(edits, edits.createFolder(pioneer, engine, "Empty")),
                 "Engine already has \"Empty\" at the top level. Choose another name for the folder.");
         compare(session.pendingCount, 0, JSON.stringify(session.pendingDescriptions));

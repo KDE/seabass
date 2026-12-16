@@ -683,24 +683,31 @@ private:
     int m_staging = 0;
 };
 
-// Creates an empty folder named `name` at the top level, last there, in
-// each library on the stick named: export.pdb and OneLibrary as a folder
-// node, Engine (which has no folder type) as an empty playlist that turns
-// into a folder once something is moved into it. A library that already
-// has a folder of that name at the top level is left alone; one with a
-// playlist of that name there refuses the whole change, nothing written.
-// Engine's top-level playlist of that name: left alone when it holds
-// only others, or is empty and rekordbox or OneLibrary has the folder;
-// refused when it holds tracks, and as a name clash when it is empty
-// with no such folder beside it.
+// Creates an empty folder named `name` inside the folder `parent` (titles
+// from the top level down, as a move names its target; empty: the top
+// level), last there, in each library on the stick named: export.pdb and
+// OneLibrary as a folder node, Engine (which has no folder type) as an
+// empty playlist that turns into a folder once something is moved into
+// it. The parent is checked as a move's target is: missing, two of its
+// titles, or a playlist refuses the whole change; Engine's parent holding
+// tracks is refused, an empty one is what rekordbox or OneLibrary call
+// it, and on Engine alone it takes the folder. A library that already has
+// a folder of that name there is left alone; one with a playlist of that
+// name there refuses the whole change, nothing written. Engine's row of
+// that name there: left alone when it holds only others, or is empty and
+// rekordbox or OneLibrary has the folder; refused when it holds tracks,
+// when there are two of them, and as a name clash when it is empty with
+// no such folder beside it.
 // A name that is empty (trimmed), or holds "/" or ";", fails. Created
 // nowhere is a skip.
 class CreateFolderChange : public PendingChange
 {
 public:
-    CreateFolderChange(QString pioneerRoot, QString enginePath, std::string name, QStringList libraries);
+    CreateFolderChange(QString pioneerRoot, QString enginePath, std::string name, QStringList libraries,
+                       std::vector<std::string> parent = {});
 
-    static QString idFor(const std::string &name);
+    // `path`: the new folder's titles joined by "/", parent first.
+    static QString idFor(const std::string &path);
 
     QString id() const override;
     QString owner() const override;
@@ -716,13 +723,18 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     bool sharesHeldWrites() const override { return true; }
     bool reshapesPlaylistTree() const override { return true; }
-    QStringList playlistNamesReliedOn() const override { return {QString::fromStdString(m_name)}; }
+    // The new folder's path, and the folder it goes into.
+    QStringList playlistNamesReliedOn() const override;
 
 private:
+    // The new folder's titles joined by "/", parent first.
+    std::string path() const;
+
     QString m_pioneerRoot;
     QString m_enginePath;
     std::string m_name;
     QStringList m_libraries;
+    std::vector<std::string> m_parent;
 };
 
 }  // namespace seabass::gui

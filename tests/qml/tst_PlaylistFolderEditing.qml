@@ -504,6 +504,41 @@ TestCase {
         compare(m.list.moves.join(), "Solo > Fresh > ");
     }
 
+    // A folder made inside a folder: last there, one level in, and the
+    // folder it goes into opens so it is seen.
+    function test_aStagedNewFolderInAFolderShowsLastThereAndOpensIt() {
+        const m = makeList();
+        m.fake.collapsedPlaylistFolders = ["Sets"];
+        compare(names(m.list), "All tracks|Sets|Solo|Crate|Crate/Inner|Empty");
+        m.list.treeEdits = [{kind: "folder", name: "Fresh", parent: ["Sets"]}];
+        tryCompare(m.fake, "collapsedPlaylistFolders", [], 2000, "Sets opens");
+        compare(m.fake.toggled.join(), "Sets:open");
+        compare(names(m.list), "All tracks|Sets|Sets/Warmup|Sets/Peak|Sets/Fresh|Solo|Crate|Crate/Inner|Empty");
+        const fresh = row(m.list, "Sets/Fresh");
+        verify(fresh.isFolder);
+        verify(fresh.pendingNew);
+        compare(fresh.depth, 1);
+        compare(fresh.label, "Fresh");
+        // Seen once: closed again by the user, it stays closed.
+        m.fake.setPlaylistFolderCollapsed("Sets", true);
+        m.list.treeEdits = m.list.treeEdits.concat([{kind: "move", titles: ["Solo"], parent: ["Crate"], before: ""}]);
+        compare(m.fake.collapsedPlaylistFolders.join(), "Sets");
+        // Deeper: a folder made in a staged folder.
+        m.fake.setPlaylistFolderCollapsed("Sets", false);
+        m.list.treeEdits = [{kind: "folder", name: "Fresh", parent: ["Sets"]},
+                            {kind: "folder", name: "Deep", parent: ["Sets", "Fresh"]}];
+        compare(names(m.list),
+                "All tracks|Sets|Sets/Warmup|Sets/Peak|Sets/Fresh|Sets/Fresh/Deep|Solo|Crate|Crate/Inner|Empty");
+        compare(row(m.list, "Sets/Fresh/Deep").depth, 2);
+    }
+
+    function test_aStagedNewFolderInAFolderThatIsGoneIsNotShown() {
+        const m = makeList();
+        m.list.treeEdits = [{kind: "folder", name: "Fresh", parent: ["Gone"]}];
+        compare(names(m.list), "All tracks|Sets|Sets/Warmup|Sets/Peak|Solo|Crate|Crate/Inner|Empty");
+        compare(m.fake.toggled.length, 0);
+    }
+
     function test_aMoveIntoAFolderStagedAfterItsCreation() {
         const m = makeList();
         m.list.treeEdits = [{kind: "folder", name: "Fresh"},
@@ -612,6 +647,74 @@ TestCase {
         };
         refused(["AC", "DC"], []);
         refused(["Picked"], ["AC", "DC"]);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    Component {
+        id: signalSpy
+        SignalSpy {}
+    }
+
+    // createFolder with the folder it goes into: staged there, named at
+    // that level (the same name at the top level and inside is no clash,
+    // twice at one level is), in a folder that is itself only staged, and
+    // kept over a crash with its parent, as a batch kept before folders
+    // had one comes back at the top level.
+    function test_aFolderIsCreatedInAFolderAndKeptOverACrash() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        compare(stickFixture.plantPlaylist(stick, "Picked", ["rekordbox", "onelibrary"], 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const created = (name, parent) => {
+            verify(edits.createFolder(pioneer, engine, name, parent), edits.errorMessage);
+            tryCompare(edits, "busy", false, 60000);
+            compare(edits.errorMessage, "");
+        };
+        const folders = () => JSON.stringify(edits.stagedTreeEdits().filter(e => e.kind === "folder")
+                                             .map(e => e.parent.concat([e.name]).join("/")));
+        // Nothing goes inside a playlist: asked at once while no other
+        // tree edit waits (with one waiting, Save asks over the tree it
+        // leaves).
+        edits.createFolder(pioneer, engine, "Inside", ["Picked"]);
+        tryCompare(edits, "busy", false, 60000);
+        verify(edits.errorMessage.indexOf("\"Picked\"") >= 0, "nothing goes inside a playlist: " + edits.errorMessage);
+        compare(session.pendingCount, 0);
+        created("Crate", []);
+        created("Inner", ["Crate"]);
+        created("Inner", []);
+        compare(folders(), JSON.stringify(["Crate", "Crate/Inner", "Inner"]));
+        compare(session.pendingCount, 3);
+        verify(!edits.createFolder(pioneer, engine, "Inner", ["Crate"]), "twice in one folder");
+        compare(edits.errorMessage.indexOf("The folder \"Inner\" is already waiting to be created in \"Crate\"."), 0,
+                edits.errorMessage);
+
+        // Kept over a crash, parent and all; a hand-written old batch
+        // entry without one comes back at the top level.
+        const file = edits.leftOverEditsFile(pioneer, engine);
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        const batch = JSON.parse(stickFixture.readText(file));
+        compare(batch.edits.length, 3);
+        const old = Object.assign({}, batch.edits[0]);
+        old.playlist = "Older";
+        delete old.title;
+        batch.edits.push(old);
+        verify(stickFixture.writeText(file, JSON.stringify(batch)));
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        kept.destroy();
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([4, 4]), JSON.stringify(refusals));
+        compare(folders(), JSON.stringify(["Crate", "Crate/Inner", "Inner", "Older"]));
+        session.discard();
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
