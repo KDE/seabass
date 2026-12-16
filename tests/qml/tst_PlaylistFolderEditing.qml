@@ -920,16 +920,19 @@ TestCase {
     // A folder with a playlist in all three libraries, saved: the
     // playlist's move into it waits, and the delete is refused (in
     // either order); asked, it says what goes; staged, the folder and
-    // the playlist wait, Keep takes both back, a delete agreed for fewer
-    // playlists than it holds is refused; kept over a crash; saved, the
-    // folder is gone, and Undo Last Save brings it back with its
-    // playlist.
+    // the playlist wait, Keep takes both back, as Keep on its playlist
+    // does; a delete agreed for what it held before is refused when it
+    // holds as many playlists, but others; kept over a crash, and refused
+    // when the record says it held something else; saved, the folder is
+    // gone, and Undo Last Save brings it back with its playlist.
     function test_aFolderWithAPlaylistIsDeletedKeptAndUndone() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");
         const all = ["rekordbox", "onelibrary", "engine"];
-        compare(stickFixture.plantPlaylist(stick, "Picked", all, 1).length, 1);
-        compare(stickFixture.plantPlaylist(stick, "Other", all, 1).length, 1);
+        const picked = stickFixture.plantPlaylist(stick, "Picked", all, 1);
+        compare(picked.length, 1);
+        const other = stickFixture.plantPlaylist(stick, "Other", all, 1);
+        compare(other.length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
@@ -957,7 +960,7 @@ TestCase {
         compare(JSON.stringify([plan.name, plan.titles, plan.playlists, plan.subfolders]),
                 JSON.stringify(["Box", ["Box"], 1, 0]));
         compare(session.pendingCount, 0, "asking stages nothing");
-        verify(edits.deleteFolder(pioneer, engine, ["Box"], 1), edits.errorMessage);
+        verify(edits.deleteFolder(pioneer, engine, ["Box"], plan.contents), edits.errorMessage);
         compare(settledEdits(edits), "");
         compare(session.pendingCount, 2);
         verify(edits.isFolderDeleteStaged("Box"));
@@ -969,32 +972,82 @@ TestCase {
         edits.movePlaylist(pioneer, engine, ["Box", "Picked"], [], "");
         verify(settledEdits(edits).length > 0, "a playlist of a folder staged to go does not move out");
         compare(session.pendingCount, 2);
+        // Nor does a track go into its playlist, out of it, or move in it.
+        const going = "the folder \"Box\" waits to be deleted";
+        verify(!edits.addToPlaylist(pioneer, engine, "Box/Picked", other[0], "Other's", -1));
+        verify(edits.errorMessage.indexOf("Adding a track to \"Box/Picked\"") === 0, edits.errorMessage);
+        verify(edits.errorMessage.indexOf(going) > 0, edits.errorMessage);
+        verify(!edits.addToPlaylist(pioneer, engine, "Other", picked[0], "Picked's", -1, "Box/Picked"));
+        verify(edits.errorMessage.indexOf(going) > 0, "nor is one moved out of it: " + edits.errorMessage);
+        verify(!edits.moveInPlaylist(pioneer, engine, "Box/Picked", picked[0], "Picked's", 0));
+        verify(edits.errorMessage.indexOf("Moving a track in \"Box/Picked\"") === 0, edits.errorMessage);
+        verify(!edits.removeFromPlaylist(pioneer, engine, "Box/Picked", picked[0], "Picked's"));
+        verify(edits.errorMessage.indexOf("Removing a track from \"Box/Picked\"") === 0, edits.errorMessage);
+        compare(session.pendingCount, 2);
 
-        // Keep takes all of it back; agreed for none, it is refused.
+        // Keep takes all of it back, and so does Keep on its playlist.
         edits.keepFolder("Box");
         compare(session.pendingCount, 0);
         verify(!edits.isFolderDeleteStaged("Box"));
         verify(!edits.isPlaylistStaged("Box/Picked"));
-        edits.deleteFolder(pioneer, engine, ["Box"], 0);
-        verify(settledEdits(edits).indexOf("holds more playlists now") >= 0, edits.errorMessage);
-        compare(session.pendingCount, 0);
+        verify(edits.deleteFolder(pioneer, engine, ["Box"], plan.contents), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 2);
+        edits.keepPlaylist("Box/Picked");
+        compare(session.pendingCount, 0, "the playlist is kept with its folder");
+        verify(!edits.isFolderDeleteStaged("Box"));
+        verify(!edits.isPlaylistStaged("Box/Picked"));
 
-        // Kept over a crash.
-        verify(edits.deleteFolder(pioneer, engine, ["Box"], 1), edits.errorMessage);
+        // Agreed for what it held: one playlist in, the other out, it holds
+        // as many as before, and the delete is refused.
+        verify(edits.movePlaylist(pioneer, engine, ["Other"], ["Box"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        verify(edits.movePlaylist(pioneer, engine, ["Box", "Picked"], [], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        edits.deleteFolder(pioneer, engine, ["Box"], plan.contents);
+        const drifted = settledEdits(edits);
+        verify(drifted.indexOf("The folder \"Box\" is not as it was when you chose to delete it") === 0, drifted);
+        verify(drifted.indexOf("\"Box/Other\" is new in it") >= 0, drifted);
+        verify(drifted.indexOf("\"Box/Picked\" is gone from it") >= 0, drifted);
+        compare(session.pendingCount, 0);
+        const now = plannedDelete(edits, pioneer, engine, ["Box"]);
+        verify(now !== null, edits.errorMessage);
+        compare(now.playlists, 1);
+
+        // Kept over a crash; a record that says it held something else is
+        // refused, as written it is kept.
+        verify(edits.deleteFolder(pioneer, engine, ["Box"], now.contents), edits.errorMessage);
         compare(settledEdits(edits), "");
         compare(session.pendingCount, 2);
         const file = edits.leftOverEditsFile(pioneer, engine);
-        compare(JSON.parse(stickFixture.readText(file)).edits.length, 1, "one call staged it all");
         edits.destroy();
         wait(50);
         EditSessionRegistry.discardAll();
+        const written = stickFixture.readText(file);
+        const record = JSON.parse(written);
+        compare(record.edits.length, 1, "one call staged it all");
+        verify(record.edits[0].title.indexOf("Box/Other") >= 0, JSON.stringify(record.edits[0]));
+        record.edits[0].title = record.edits[0].title.split("Box/Other").join("Box/Elsewhere");
+        verify(stickFixture.writeText(file, JSON.stringify(record)));
+        const keptOnce = (expectKept) => {
+            const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+            verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+            tryCompare(kept, "count", 1, 60000);
+            const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+            kept.destroy();
+            compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([expectKept, 1]), JSON.stringify(refusals));
+            return refusals.join(" ");
+        };
         edits = createTemporaryObject(realEditsComponent, testCase);
-        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
-        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
-        tryCompare(kept, "count", 1, 60000);
-        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
-        kept.destroy();
-        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([1, 1]), JSON.stringify(refusals));
+        const refused = keptOnce(0);
+        verify(refused.indexOf("not as it was when you chose to delete it") >= 0, refused);
+        verify(refused.indexOf("\"Box/Other\" is new in it") >= 0, refused);
+        verify(refused.indexOf("\"Box/Elsewhere\" is gone from it") >= 0, refused);
+        compare(session.pendingCount, 0);
+        verify(stickFixture.writeText(file, written));
+        keptOnce(1);
         compare(session.pendingCount, 2);
         verify(edits.isFolderDeleteStaged("Box"));
 
@@ -1038,7 +1091,7 @@ TestCase {
         const plan = plannedDelete(edits, pioneer, engine, ["Empty"]);
         verify(plan !== null, edits.errorMessage);
         compare(JSON.stringify([plan.playlists, plan.subfolders]), JSON.stringify([0, 0]));
-        verify(edits.deleteFolder(pioneer, engine, ["Empty"], 0), edits.errorMessage);
+        verify(edits.deleteFolder(pioneer, engine, ["Empty"], plan.contents), edits.errorMessage);
         compare(settledEdits(edits), "");
         compare(session.pendingCount, 1);
         verify(edits.isFolderDeleteStaged("Empty"));
@@ -1069,16 +1122,93 @@ TestCase {
         compare(plannedDelete(edits, pioneer, engine, ["Grown"]), null);
         verify(edits.errorMessage.indexOf("\"Grown\" is a folder in rekordbox but a playlist with tracks in Engine")
                === 0, edits.errorMessage);
-        edits.deleteFolder(pioneer, engine, ["Grown"], 0);
+        edits.deleteFolder(pioneer, engine, ["Grown"], []);
         verify(settledEdits(edits).indexOf("a playlist with tracks in Engine") >= 0, edits.errorMessage);
         compare(session.pendingCount, 0);
 
         compare(plannedDelete(edits, pioneer, engine, ["Both Ways"]), null);
         verify(edits.errorMessage.indexOf("\"Both Ways\" holds tracks as well as playlists in Engine") === 0,
                edits.errorMessage);
-        edits.deleteFolder(pioneer, engine, ["Both Ways"], 1);
+        edits.deleteFolder(pioneer, engine, ["Both Ways"], []);
         verify(settledEdits(edits).indexOf("holds tracks as well as playlists in Engine") >= 0, edits.errorMessage);
         compare(session.pendingCount, 0);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A name that is a folder in rekordbox and a playlist in OneLibrary
+    // is refused when its delete is asked: Seabass cannot tell what it
+    // would take.
+    function test_aFolderThatIsAPlaylistElsewhereIsRefused() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantFolder(stick, "Mix", "rekordbox"));
+        compare(stickFixture.plantPlaylist(stick, "Mix", ["onelibrary"], 0).length, 0);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        compare(plannedDelete(edits, pioneer, engine, ["Mix"]), null);
+        verify(edits.errorMessage.indexOf("\"Mix\" is a folder in one library and a playlist in another") === 0,
+               edits.errorMessage);
+        compare(session.pendingCount, 0);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A folder's playlist deleted by the first half of a Save, the folder
+    // refused by the second (export.pdb's new copy has a folder in its
+    // way; the playlist is OneLibrary's alone, so the first half never
+    // writes export.pdb): the summary says the playlists are gone, the
+    // folder is not, and that Undo Last Save brings them back.
+    function test_aFolderRefusedAfterItsPlaylistsWentSaysHowToUndo() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantFolder(stick, "Box", "rekordbox"));
+        verify(stickFixture.plantFolder(stick, "Box", "onelibrary"));
+        compare(stickFixture.plantPlaylist(stick, "In", ["onelibrary"], 0).length, 0);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.movePlaylist(pioneer, engine, ["In"], ["Box"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Box/In") >= 0,
+               JSON.stringify(stickFixture.playlistsIn(stick, "onelibrary")));
+
+        const plan = plannedDelete(edits, pioneer, engine, ["Box"]);
+        verify(plan !== null, edits.errorMessage);
+        compare(plan.playlists, 1);
+        verify(edits.deleteFolder(pioneer, engine, ["Box"], plan.contents), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 2);
+
+        const obstacle = pioneer + "/rekordbox/export.pdb.tmp-seabass-write";
+        verify(stickFixture.makeDirectory(obstacle + "/in the way"));
+        let summary = null;
+        const done = result => { summary = result; };
+        session.saveFinished.connect(done);
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        session.saveFinished.disconnect(done);
+        verify(stickFixture.removePath(obstacle + "/in the way") && stickFixture.removePath(obstacle));
+        const said = summary.error ?? "";
+        verify(said.indexOf("Your other edits are saved") === 0, JSON.stringify(summary));
+        verify(said.indexOf("The playlists inside \"Box\" are deleted already and the folder is not") > 0, said);
+        verify(said.indexOf("Undo Last Save") > 0, said);
+        verify(said.indexOf("nothing of it was changed") < 0, said);
+        verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Box/In") < 0, "the first half deleted it");
+        verify(edits.isFolderDeleteStaged("Box"));
+
+        // As it says: keep the folder, then Undo Last Save.
+        edits.keepFolder("Box");
+        compare(session.pendingCount, 0);
+        verify(session.canUndo);
+        undone(session);
+        verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Box/In") >= 0, "Undo brought it back");
         edits.discardLeftOverEdits(pioneer, engine);
     }
 

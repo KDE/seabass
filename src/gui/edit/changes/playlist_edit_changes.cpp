@@ -540,6 +540,120 @@ FolderContents folderContents(const QString &pioneerRoot, const QString &engineP
     return contents;
 }
 
+QStringList folderEntries(const FolderContents &contents)
+{
+    QStringList entries;
+    for (const FolderContents::Node &node : contents.nodes) {
+        QStringList folderIn = node.folderIn;
+        QStringList playlistIn = node.playlistIn;
+        folderIn.sort();
+        playlistIn.sort();
+        entries << QString::fromStdString(node.path) + FolderEntrySeparator + folderIn.join(QLatin1Char(','))
+                       + FolderEntrySeparator + playlistIn.join(QLatin1Char(','));
+    }
+    entries.sort();
+    return entries;
+}
+
+QString folderDrift(const QStringList &expected, const QStringList &now)
+{
+    const auto byPath = [](const QStringList &entries) {
+        std::map<QString, QString> paths;
+        for (const QString &entry : entries) {
+            paths[entry.section(FolderEntrySeparator, 0, 0)] = entry;
+        }
+        return paths;
+    };
+    const std::map<QString, QString> was = byPath(expected);
+    const std::map<QString, QString> is = byPath(now);
+    QStringList differences;
+    for (const auto &[path, entry] : is) {
+        const auto before = was.find(path);
+        if (before == was.end()) {
+            differences << QStringLiteral("\"%1\" is new in it").arg(path);
+        } else if (before->second != entry) {
+            differences << QStringLiteral("\"%1\" is a folder or a playlist in other libraries than before").arg(path);
+        }
+    }
+    for (const auto &[path, entry] : was) {
+        if (is.count(path) == 0) {
+            differences << QStringLiteral("\"%1\" is gone from it").arg(path);
+        }
+    }
+    if (differences.isEmpty()) {
+        return {};
+    }
+    constexpr qsizetype Named = 3;
+    if (differences.size() > Named) {
+        const qsizetype more = differences.size() - Named;
+        differences = differences.mid(0, Named);
+        differences << QStringLiteral("%1 more %2").arg(more).arg(more == 1 ? "change" : "changes");
+    }
+    return differences.join(QStringLiteral("; "));
+}
+
+namespace
+{
+// Why a folder's delete cannot go ahead on what the stick holds now, as
+// a clause for an error; empty when it can. Read once for each half of a
+// save, however many of the delete's changes ask. `foldersOnly`: in the
+// second half, its playlists deleted by the first, only the folder and
+// its subfolders are looked for.
+QString folderGuardRefusal(SaveContext &ctx, const FolderDeleteGuard &guard, bool foldersOnly)
+{
+    const std::string key = "folder-delete-guard:" + std::to_string(reinterpret_cast<std::uintptr_t>(&guard));
+    const FolderContents &now = ctx.sharedForWholeSave<FolderContents>(key, [&guard]() {
+        return std::make_unique<FolderContents>(folderContents(guard.pioneerRoot, guard.enginePath, guard.titles));
+    });
+    const auto named = [](const QStringList &libraries) {
+        QStringList names;
+        for (const QString &l : libraries) {
+            names << (l == QLatin1String("onelibrary") ? QStringLiteral("OneLibrary")
+                      : l == QLatin1String("engine")   ? QStringLiteral("Engine DJ")
+                                                       : l);
+        }
+        return names.join(QStringLiteral(" and "));
+    };
+    if (!now.unreadable.isEmpty()) {
+        return QStringLiteral("Seabass could not read %1 to check what it holds").arg(named(now.unreadable));
+    }
+    if (!now.several.isEmpty()) {
+        return QStringLiteral("%1 has more than one playlist or folder spelled \"%2\"")
+            .arg(named(now.several), QString::fromStdString(now.severalPath));
+    }
+    QStringList expected = guard.expected;
+    QStringList found = folderEntries(now);
+    if (foldersOnly) {
+        expected.removeIf([&guard](const QString &entry) {
+            return !guard.folderPaths.contains(entry.section(FolderEntrySeparator, 0, 0));
+        });
+        // Engine has no folder type: a folder row emptied by the first half
+        // reads as a playlist now. Its row counts as the folder either way
+        // here; one listing tracks of its own is refused at the write.
+        const auto engineAsFolder = [](QStringList entries) {
+            for (QString &entry : entries) {
+                QStringList folderIn = entry.section(FolderEntrySeparator, 1, 1).split(u',', Qt::SkipEmptyParts);
+                QStringList playlistIn = entry.section(FolderEntrySeparator, 2, 2).split(u',', Qt::SkipEmptyParts);
+                const QString engineName = QStringLiteral("engine");
+                if (playlistIn.removeAll(engineName) > 0 && !folderIn.contains(engineName)) {
+                    folderIn << engineName;
+                    folderIn.sort();
+                }
+                entry = entry.section(FolderEntrySeparator, 0, 0) + FolderEntrySeparator
+                        + folderIn.join(QLatin1Char(',')) + FolderEntrySeparator + playlistIn.join(QLatin1Char(','));
+            }
+            entries.sort();
+            return entries;
+        };
+        expected = engineAsFolder(expected);
+        found = engineAsFolder(found);
+    }
+    const QString drift = folderDrift(expected, found);
+    return drift.isEmpty() ? QString()
+                           : QStringLiteral("it is not as it was when you chose to delete it (%1)").arg(drift);
+}
+}  // namespace
+
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath)
 {
@@ -1036,8 +1150,25 @@ std::vector<BackupTarget> DeletePlaylistChange::filesToBackup(SaveContext &) con
     return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, m_label.c_str());
 }
 
+void DeletePlaylistChange::beforeSave(SaveContext &ctx)
+{
+    // Read only: nothing is written before the first change applies.
+    m_guardRefusal = m_guard ? folderGuardRefusal(ctx, *m_guard, false) : QString();
+}
+
 ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
 {
+    if (!m_guardRefusal.isEmpty()) {
+        // Before the save's first write: the whole half goes back, and the
+        // folder's other playlists with it.
+        const QString folder = QString::fromStdString(joinedTitles(m_guard->titles));
+        ctx.log().record("folder-delete: \"" + folder.toStdString() + "\" refused before writing: "
+                         + m_guardRefusal.toStdString());
+        return ChangeOutcome::failure(
+            QStringLiteral("The folder \"%1\" is not deleted, nothing of it was changed: %2. Keep the folder (its "
+                           "menu, Keep this folder), then choose Delete folder again to see what it holds.")
+                .arg(folder, m_guardRefusal));
+    }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int deleted = 0;
     // Left alone for what the node is there: a folder, or a playlist
@@ -2918,6 +3049,33 @@ std::vector<BackupTarget> DeleteFolderChange::filesToBackup(SaveContext &) const
     return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderDeleteLabel);
 }
 
+bool DeleteFolderChange::playlistsGone() const
+{
+    // Written in the save's second half, after the first deleted them.
+    return m_guard && !m_guard->playlistIds.isEmpty();
+}
+
+void DeleteFolderChange::beforeSave(SaveContext &ctx)
+{
+    // Read only: nothing is written before the first change applies.
+    m_guardRefusal = m_guard ? folderGuardRefusal(ctx, *m_guard, true) : QString();
+}
+
+QString DeleteFolderChange::leftByOtherEdits(const QStringList &stillPending) const
+{
+    // Said once, by the folder the user chose; and only when its playlists
+    // are deleted, none of them still waiting.
+    if (!playlistsGone() || m_guard->titles != m_titles
+        || std::any_of(m_guard->playlistIds.begin(), m_guard->playlistIds.end(),
+                       [&](const QString &id) { return stillPending.contains(id); })) {
+        return {};
+    }
+    return QStringLiteral("The playlists inside \"%1\" are deleted already and the folder is not. To bring them "
+                          "back instead, keep the folder (its menu, Keep this folder), discard what else still "
+                          "waits, then use Undo Last Save; that takes back the rest of this save too.")
+        .arg(QString::fromStdString(spokenTitles(m_titles)));
+}
+
 ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
 {
     if (m_titles.empty()
@@ -2927,6 +3085,18 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
     const std::string spoken = spokenTitles(m_titles);
+    // Its playlists deleted by the save's first half, the folder is not
+    // "nothing changed": the save's summary says what is, and the way back.
+    const QString notDeleted = playlistsGone()
+                                   ? QStringLiteral("The folder \"%1\" is not deleted: %2.")
+                                   : QStringLiteral("The folder \"%1\" is not deleted, nothing of it was changed: %2.");
+    if (!m_guardRefusal.isEmpty()) {
+        ctx.log().record("folder-delete: \"" + spoken + "\" refused before writing: " + m_guardRefusal.toStdString());
+        return ChangeOutcome::failure(
+            notDeleted.arg(QString::fromStdString(spoken), m_guardRefusal)
+            + QStringLiteral(" Keep the folder (its menu, Keep this folder), then choose Delete folder again to see "
+                             "what it holds."));
+    }
     std::vector<std::string> refused;
     std::vector<std::string> leftAlone;
     // A rekordbox or OneLibrary tree: the one folder of these titles,
@@ -3001,10 +3171,9 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
                 ctx.log().record("folder-delete: \"" + spoken + "\" not deleted anywhere: " + why);
                 joined += (joined.empty() ? "" : "; ") + why;
             }
-            return ChangeOutcome::failure(
-                QStringLiteral("The folder \"%1\" is not deleted, nothing of it was changed: %2. Keep the folder (its "
-                               "menu, Keep this folder), save, then delete it again.")
-                    .arg(QString::fromStdString(spoken), QString::fromStdString(joined)));
+            return ChangeOutcome::failure(notDeleted.arg(QString::fromStdString(spoken), QString::fromStdString(joined))
+                                          + QStringLiteral(" Keep the folder (its menu, Keep this folder), save, "
+                                                           "then delete it again."));
         }
         if (pdbId) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, FolderDeleteLabel);

@@ -27,14 +27,14 @@ namespace seabass::gui
 //             the folder's name, and `title` the folder it goes into the
 //             same way (empty, as in batches kept before it had one: the
 //             top level); for "delete-folder", the folder's titles
-//             joined by PlaylistFileSeparator, and `toIndex` the number of
-//             playlists in it the user agreed to delete
+//             joined by PlaylistFileSeparator, and `title` what it held
+//             when the user agreed to delete it: its folderEntries()
+//             joined by U+001E, so it is refused if that changed
 //   file: the track's file, absolute in memory, relative to the stick's
 //         mount point on disk
 //   anyway: an add the user confirmed past "Not in every library"
 //   toIndex: a place in the playlist; for "deleteWithTracks", the number
-//            of tracks the user agreed to let go; for "delete-folder", see
-//            above
+//            of tracks the user agreed to let go
 struct StagedEditRequest
 {
     QString kind;

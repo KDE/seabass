@@ -260,6 +260,18 @@ public:
     virtual QStringList playlistNamesReliedOn() const { return {}; }
     virtual QStringList playlistNamesRemoved() const { return {}; }
 
+    // Asked of a change still waiting after a save wrote other changes it
+    // belongs with (`stillPending`: the ids of every change still
+    // waiting): what the stick holds of their work without this one, and
+    // how to take it back, for the save's summary. Empty by default: most
+    // changes stand on their own. A folder's delete whose playlists were
+    // deleted, the folder not, says so here.
+    virtual QString leftByOtherEdits(const QStringList &stillPending) const
+    {
+        (void)stillPending;
+        return {};
+    }
+
     virtual ChangeOutcome apply(SaveContext &ctx) = 0;
 };
 

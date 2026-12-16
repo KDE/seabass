@@ -1533,6 +1533,9 @@ Page {
         id: deleteFolderDialog
         objectName: "deleteFolderDialog"
         property var titles: []
+        // What the folder held as this dialog says it: the delete is
+        // refused if that changed before OK.
+        property var contents: []
         property string folderName: ""
         property int playlists: 0
         property int subfolders: 0
@@ -1553,7 +1556,7 @@ Page {
         detailText: qsTr("The tracks stay on the stick and are still listed under All tracks. Nothing changes until you Save.")
         standardButtons: Dialog.Ok | Dialog.Cancel
         onAccepted: root.playlistEditController.deleteFolder(root.rekordboxPath, root.enginePath,
-                                                             deleteFolderDialog.titles, deleteFolderDialog.playlists)
+                                                             deleteFolderDialog.titles, deleteFolderDialog.contents)
     }
 
     Menu {
@@ -2041,10 +2044,12 @@ Page {
             const subfolders = plan.subfolders ?? 0;
             // Empty: nothing to ask, it only marks the folder.
             if (playlists === 0 && subfolders === 0) {
-                root.playlistEditController.deleteFolder(root.rekordboxPath, root.enginePath, plan.titles, 0);
+                root.playlistEditController.deleteFolder(root.rekordboxPath, root.enginePath, plan.titles,
+                                                         plan.contents ?? []);
                 return;
             }
             deleteFolderDialog.titles = plan.titles;
+            deleteFolderDialog.contents = plan.contents ?? [];
             deleteFolderDialog.folderName = plan.name;
             deleteFolderDialog.playlists = playlists;
             deleteFolderDialog.subfolders = subfolders;

@@ -327,6 +327,10 @@ private:
     // One summary of the two halves of a save, the first saved: `second`
     // as the second half ended (or was refused).
     QVariantMap bothHalvesSummary(const QVariantMap &first, const QVariantMap &second) const;
+    // What the changes still waiting say of the work a save wrote without
+    // them (PendingChange::leftByOtherEdits), each after a space; empty
+    // when none says anything.
+    QString leftByOtherEdits() const;
     // Why the second half of a save (the tree edits) was never started;
     // added to the summary's notes, which say so and what to do next.
     enum class TreeEditsNotTried { Failed, Cancelled, OtherEditsLeft };

@@ -33,6 +33,10 @@ namespace seabass::gui
 namespace
 {
 
+// Between the entries of a folder's contents (folderEntries()) where a
+// staged delete-folder is kept over a crash: no entry holds it.
+constexpr QChar FolderEntriesSeparator = u'\x1e';
+
 QString displayNames(const QStringList &libraries)
 {
     QStringList names;
@@ -965,13 +969,16 @@ bool PlaylistEditController::planFolderDelete(const QString &rekordboxPath, cons
                                   {QStringLiteral("name"), titles.back()},
                                   {QStringLiteral("titles"), titles},
                                   {QStringLiteral("playlists"), static_cast<int>(plan.playlists.size())},
-                                  {QStringLiteral("subfolders"), static_cast<int>(plan.folders.size()) - 1}});
+                                  {QStringLiteral("subfolders"), static_cast<int>(plan.folders.size()) - 1},
+                                  // What it holds as the user is shown it:
+                                  // handed back to deleteFolder() as is.
+                                  {QStringLiteral("contents"), folderEntries(*where.folder)}});
     });
     return true;
 }
 
 bool PlaylistEditController::deleteFolder(const QString &rekordboxPath, const QString &enginePath,
-                                          const QStringList &titles, int expectedPlaylists)
+                                          const QStringList &titles, const QStringList &contents)
 {
     setErrorMessage({});
     std::vector<std::string> folder;
@@ -1002,14 +1009,27 @@ bool PlaylistEditController::deleteFolder(const QString &rekordboxPath, const QS
             setErrorMessage(plan.refusal);
             return;
         }
-        if (expectedPlaylists >= 0 && static_cast<int>(plan.playlists.size()) > expectedPlaylists) {
-            setErrorMessage(QStringLiteral("The folder \"%1\" holds more playlists now than when you chose to delete "
-                                           "it (%2, not %3). Nothing is staged. Choose Delete folder again to see "
-                                           "what it holds.")
-                                .arg(path)
-                                .arg(plan.playlists.size())
-                                .arg(expectedPlaylists));
+        // The delete was chosen for what the folder held then: anything
+        // in it since, or gone from it, is not taken along unasked.
+        const QStringList now = folderEntries(*where.folder);
+        if (const QString drift = folderDrift(contents, now); !drift.isEmpty()) {
+            setErrorMessage(QStringLiteral("The folder \"%1\" is not as it was when you chose to delete it: %2. Nothing "
+                                           "is staged. Choose Delete folder again to see what it holds.")
+                                .arg(path, drift));
             return;
+        }
+        // Each change looks again before the save writes: the stick may
+        // change between now and then.
+        auto guard = std::make_shared<FolderDeleteGuard>();
+        guard->pioneerRoot = rekordboxPath;
+        guard->enginePath = enginePath;
+        guard->titles = folder;
+        guard->expected = now;
+        for (const FolderStep &step : plan.folders) {
+            guard->folderPaths << QString::fromStdString(step.path);
+        }
+        for (const FolderStep &step : plan.playlists) {
+            guard->playlistIds << DeletePlaylistChange::idFor(step.path);
         }
         // All of it or nothing: one refused by the session takes back the
         // ones staged before it.
@@ -1020,16 +1040,18 @@ bool PlaylistEditController::deleteFolder(const QString &rekordboxPath, const QS
             }
         };
         for (const FolderStep &step : plan.playlists) {
-            if (!m_session->stage(
-                    std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, step.path, step.libraries))) {
+            auto change = std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, step.path, step.libraries);
+            change->guardFolder(guard);
+            if (!m_session->stage(std::move(change))) {
                 rollBack();
                 return;  // the session reported why
             }
             ids.push_back(DeletePlaylistChange::idFor(step.path));
         }
         for (const FolderStep &step : plan.folders) {
-            if (!m_session->stage(
-                    std::make_unique<DeleteFolderChange>(rekordboxPath, enginePath, step.titles, step.libraries))) {
+            auto change = std::make_unique<DeleteFolderChange>(rekordboxPath, enginePath, step.titles, step.libraries);
+            change->guardFolder(guard);
+            if (!m_session->stage(std::move(change))) {
                 rollBack();
                 return;
             }
@@ -1037,11 +1059,12 @@ bool PlaylistEditController::deleteFolder(const QString &rekordboxPath, const QS
         }
         m_staged.insert(ids.begin(), ids.end());
         m_folderDeletes[path] = ids;
-        // Kept over a crash as the one call that staged it all: made
-        // again, it reads the folder as it is then.
+        // Kept over a crash as the one call that staged it all, with what
+        // the folder held: made again, it is refused when the folder is
+        // not as the user saw it.
         record(DeleteFolderChange::idFor(path.toStdString()),
-               {QStringLiteral("delete-folder"), titles.join(PlaylistFileSeparator), QString(), QString(),
-                static_cast<int>(plan.playlists.size())});
+               {QStringLiteral("delete-folder"), titles.join(PlaylistFileSeparator), QString(),
+                now.join(FolderEntriesSeparator), 0});
         ++m_pendingRevision;
         emit pendingChanged();
     });
@@ -1271,6 +1294,11 @@ bool PlaylistEditController::stageCreateWhereMissing(const QString &rekordboxPat
 
 QString PlaylistEditController::whereMissingRefusal(const QString &playlist) const
 {
+    if (const QString refusal =
+            folderDeleteRefusal(namesOf(playlist), QStringLiteral("Adding a track to \"%1\"").arg(playlist));
+        !refusal.isEmpty()) {
+        return refusal;
+    }
     if (isPlaylistStaged(playlist)) {
         return QStringLiteral("\"%1\" is to be deleted when you Save. Keep it first (the row's menu), then add to it.")
             .arg(playlist);
@@ -1440,7 +1468,20 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
                          .arg(playlist)
                    : QString();
     };
+    // Into a playlist, or out of one, of a folder staged to go: the
+    // folder's delete would meet it at Save. Asked again at the lookup.
+    const auto inFolderGoing = [=, this]() -> QString {
+        QStringList names = namesOf(playlist);
+        if (!moveFrom.isEmpty()) {
+            names << namesOf(moveFrom);
+        }
+        return folderDeleteRefusal(names, QStringLiteral("Adding a track to \"%1\"").arg(playlist));
+    };
     if (const QString refusal = madeByImport(); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
+    if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
         setErrorMessage(refusal);
         return false;
     }
@@ -1461,6 +1502,10 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
         rekordboxPath, enginePath, stickPathOf(playlist).toStdString(),
         [=, this](const PlaylistWhereabouts &where) {
             if (const QString refusal = madeByImport(); !refusal.isEmpty()) {
+                setErrorMessage(refusal);
+                return;
+            }
+            if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
                 setErrorMessage(refusal);
                 return;
             }
@@ -1711,8 +1756,21 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
     if (playlist.isEmpty() || filePath.isEmpty() || toIndex < 0 || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
+    // A playlist of a folder staged to go is not reordered: the folder's
+    // delete would meet the move at Save. Asked again at the lookup.
+    const auto inFolderGoing = [=, this]() {
+        return folderDeleteRefusal(namesOf(playlist), QStringLiteral("Moving a track in \"%1\"").arg(playlist));
+    };
+    if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     const std::string name = playlist.toStdString();
     lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
+        if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+            setErrorMessage(refusal);
+            return;
+        }
         // A playlist staged to be created holds only what is staged into
         // it, and is written in every library on the stick.
         const QStringList libraries = isNewPlaylistStaged(playlist) ? where.onStick : where.having;
@@ -2140,8 +2198,21 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
+    // Nor is a track taken out of one: the playlist goes whole with its
+    // folder. Asked again at the lookup.
+    const auto inFolderGoing = [=, this]() {
+        return folderDeleteRefusal(namesOf(playlist), QStringLiteral("Removing a track from \"%1\"").arg(playlist));
+    };
+    if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
+    }
     const std::string name = playlist.toStdString();
     lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
+        if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
+            setErrorMessage(refusal);
+            return;
+        }
         if (where.having.isEmpty()) {
             setErrorMessage(QStringLiteral("No library on the stick has a playlist \"%1\".").arg(playlist));
             return;
@@ -3030,7 +3101,8 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
         return createFolder(rb, en, r.playlist, r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
     }
     if (r.kind == QLatin1String("delete-folder")) {
-        return deleteFolder(rb, en, r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts), r.toIndex);
+        return deleteFolder(rb, en, r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts),
+                            r.title.split(FolderEntriesSeparator, Qt::SkipEmptyParts));
     }
     m_replayError = QStringLiteral("Seabass does not know the edit \"%1\".").arg(r.kind);
     return false;

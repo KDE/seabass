@@ -1505,6 +1505,11 @@ void LibraryEditSession::onSaveFinished()
                 addTreeEditsNotTriedNote(summary, userStopped ? TreeEditsNotTried::Cancelled
                                                   : !finished ? TreeEditsNotTried::Failed
                                                               : TreeEditsNotTried::OtherEditsLeft);
+                // What the part of the first half that landed left half done.
+                if (const QString left = leftByOtherEdits().trimmed(); !left.isEmpty()) {
+                    const QString notes = summary.value(QStringLiteral("notes")).toString();
+                    summary[QStringLiteral("notes")] = notes + QLatin1Char('\n') + left;
+                }
             }
             m_savingHalf = SaveHalf::None;
         }
@@ -1583,15 +1588,31 @@ QVariantMap LibraryEditSession::bothHalvesSummary(const QVariantMap &first, cons
     // stick then holds part of it, and its backups (m_lastBackups, offered
     // as Undo Last Save) are the way back to how the first half left it.
     both[QStringLiteral("error")] =
-        m_interruptedSave
-            ? QStringLiteral("Your other edits are saved. The folder moves and new folders are not: %1. Seabass could "
-                             "not put the stick back as it was before them: discard them, then use Undo Last Save to "
-                             "do that.")
-                  .arg(why)
-            : QStringLiteral("Your other edits are saved. The folder moves and new folders are not: %1. They are still "
-                             "waiting: fix what stopped them, then Save again, or discard them.")
-                  .arg(why);
+        (m_interruptedSave
+             ? QStringLiteral("Your other edits are saved. The folder moves and new folders are not: %1. Seabass could "
+                              "not put the stick back as it was before them: discard them, then use Undo Last Save to "
+                              "do that.")
+                   .arg(why)
+             : QStringLiteral("Your other edits are saved. The folder moves and new folders are not: %1. They are still "
+                              "waiting: fix what stopped them, then Save again, or discard them.")
+                   .arg(why))
+        + leftByOtherEdits();
     return both;
+}
+
+QString LibraryEditSession::leftByOtherEdits() const
+{
+    QStringList pending;
+    for (const auto &change : m_changes) {
+        pending << change->id();
+    }
+    QString said;
+    for (const auto &change : m_changes) {
+        if (const QString note = change->leftByOtherEdits(pending); !note.isEmpty()) {
+            said += QLatin1Char(' ') + note;
+        }
+    }
+    return said;
 }
 
 void LibraryEditSession::addTreeEditsNotTriedNote(QVariantMap &summary, TreeEditsNotTried why)

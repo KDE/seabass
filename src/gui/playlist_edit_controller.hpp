@@ -301,14 +301,16 @@ public:
     // folders). Tracks stay on the stick, listed under All tracks.
     // Nothing is written before Save. planFolderDelete reads what the
     // folder holds now and says it (folderDeletePlanned: path, name,
-    // titles, playlists, subfolders), for the page to ask; deleteFolder
-    // stages it, refused when it holds more playlists than
-    // `expectedPlaylists` by then (-1: not asked). Refused while an edit
-    // waits inside the folder, or a move or new folder relies on it.
+    // titles, playlists, subfolders, contents), for the page to ask;
+    // deleteFolder stages it, refused unless the folder still holds what
+    // `contents` (the plan's, as it was shown) says, and every change it
+    // stages is refused at Save when the folder is no longer so then.
+    // Refused while an edit waits inside the folder, or a move or new
+    // folder relies on it.
     Q_INVOKABLE bool planFolderDelete(const QString &rekordboxPath, const QString &enginePath,
                                       const QStringList &titles);
     Q_INVOKABLE bool deleteFolder(const QString &rekordboxPath, const QString &enginePath, const QStringList &titles,
-                                  int expectedPlaylists = -1);
+                                  const QStringList &contents);
     // Takes a folder's delete back, everything staged with it; `path` the
     // folder's titles joined by "/", or anything inside it.
     Q_INVOKABLE void keepFolder(const QString &path);
@@ -375,7 +377,8 @@ signals:
     // rounded up; 0 when no size is known).
     void deleteWithTracksPlanned(const QVariantMap &plan);
     // What planFolderDelete found: path (titles joined by "/"), name,
-    // titles, playlists (how many go with it) and subfolders.
+    // titles, playlists (how many go with it), subfolders and contents
+    // (what it holds, folderEntries(): for deleteFolder, not to show).
     void folderDeletePlanned(const QVariantMap &plan);
     // An edit asked for is staged, and leaves some library alone that the
     // person may have expected it to reach (a folder of the playlist's

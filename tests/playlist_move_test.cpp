@@ -1414,6 +1414,112 @@ int main(int argc, char **argv)
         std::cout << "case 20 (a folder over an Engine track list) done\n";
     }
 
+    // 21, 22. A folder's delete guarded by what it held when chosen (the
+    //     folder menu's FolderDeleteGuard). 21: its playlists' deletes,
+    //     the save's first half, refused before anything is written when
+    //     the folder changed since. 22: the folder's own delete, the second
+    //     half, its playlists gone: refused when a subfolder came in, and
+    //     the text does not say nothing changed; the way back (Undo Last
+    //     Save) is the summary's, through leftByOtherEdits.
+    const auto guardFor = [](const Stick &k, const std::string &path) {
+        auto guard = std::make_shared<FolderDeleteGuard>();
+        guard->pioneerRoot = k.pioneerQ;
+        guard->enginePath = k.libraryQ;
+        guard->titles = split(path);
+        guard->expected = folderEntries(folderContents(k.pioneerQ, k.libraryQ, guard->titles));
+        guard->folderPaths << QString::fromStdString(path);
+        return guard;
+    };
+    const auto guardedPlaylist = [](const Stick &k, const std::string &path,
+                                    const std::shared_ptr<const FolderDeleteGuard> &guard) {
+        auto change = std::make_shared<DeletePlaylistChange>(k.pioneerQ, k.libraryQ, path, k.list);
+        change->guardFolder(guard);
+        return change;
+    };
+    const auto guardedFolder = [](const Stick &k, const std::string &path,
+                                  const std::shared_ptr<const FolderDeleteGuard> &guard) {
+        auto change = std::make_shared<DeleteFolderChange>(k.pioneerQ, k.libraryQ, split(path), k.list);
+        change->guardFolder(guard);
+        return change;
+    };
+    {
+        const Stick k = stick("del-guard-first");
+        made.push_back(k.root);
+        const auto guard = guardFor(k, "F1");
+        guard->playlistIds << DeletePlaylistChange::idFor("F1/F1A") << DeletePlaylistChange::idFor("F1/F1B");
+        const SaveLoopResult c = save(k, {folderIn(k, "F1", "New")});
+        check(c.error.isEmpty() && c.appliedIds.size() == 1, "guarded first half: F1/New made");
+        expectRefused(k, "guarded first half on a changed folder",
+                      {guardedPlaylist(k, "F1/F1A", guard), guardedPlaylist(k, "F1/F1B", guard)},
+                      {"The folder \"F1\" is not deleted, nothing of it was changed",
+                       "it is not as it was when you chose to delete it", "\"F1/New\" is new in it",
+                       "Keep the folder (its menu, Keep this folder)"});
+        std::cout << "case 21 (a guarded first half refused) done\n";
+    }
+    {
+        const Stick k = stick("del-guard-second");
+        made.push_back(k.root);
+        const auto guard = guardFor(k, "F1");
+        guard->playlistIds << DeletePlaylistChange::idFor("F1/F1A") << DeletePlaylistChange::idFor("F1/F1B");
+        const SaveLoopResult first =
+            save(k, {guardedPlaylist(k, "F1/F1A", guard), guardedPlaylist(k, "F1/F1B", guard)});
+        check(first.error.isEmpty() && first.appliedIds.size() == 2,
+              "guarded second half: the playlists deleted (got \"" + first.error.toStdString() + "\")");
+        const SaveLoopResult c = save(k, {folderIn(k, "F1", "Late")});
+        check(c.error.isEmpty() && c.appliedIds.size() == 1, "guarded second half: F1/Late made");
+        const auto folderDelete = guardedFolder(k, "F1", guard);
+        expectRefused(k, "guarded second half after its playlists went", {folderDelete},
+                      {"The folder \"F1\" is not deleted: ", "it is not as it was when you chose to delete it",
+                       "\"F1/Late\" is new in it"},
+                      {"nothing of it was changed"});
+        const QString left = folderDelete->leftByOtherEdits({});
+        check(left.contains(QStringLiteral("The playlists inside \"F1\" are deleted already"))
+                  && left.contains(QStringLiteral("Undo Last Save")),
+              "guarded second half: the summary names the way back (got \"" + left.toStdString() + "\")");
+        check(folderDelete->leftByOtherEdits({DeletePlaylistChange::idFor("F1/F1A")}).isEmpty(),
+              "guarded second half: nothing said while a playlist still waits");
+        // F1/Late gone again, the folder is as chosen, and goes.
+        const SaveLoopResult d = save(k, {dropFolder(k, "F1/Late")});
+        check(d.error.isEmpty() && d.appliedIds.size() == 1, "guarded second half: F1/Late deleted");
+        const auto was = k.snap("guarded second half (before)");
+        const SaveLoopResult r = save(k, {guardedFolder(k, "F1", guard)});
+        check(r.error.isEmpty() && r.appliedIds.size() == 1,
+              "guarded second half: F1 deleted (got \"" + r.error.toStdString() + "\")");
+        sameEverywhere(k, k.snap("guarded second half (after)"),
+                       expect(was, [](const Snapshot &s, bool) { return removed(s, "F1"); }), "guarded second half");
+        std::cout << "case 22 (a guarded second half) done\n";
+    }
+
+    // 23. OneLibrary deletes by path: a top-level playlist titled "F2/X"
+    //     spells the same path as the folder X in F2, so deleting that
+    //     folder is refused, both kept.
+    {
+        const Stick k = stick("del-ol-spelled", Libs{false, true, false});
+        made.push_back(k.root);
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(k.pioneer));
+            w.createPlaylist("F2", "X", true);
+            w.createPlaylistUnder(0, "F2/X", false);
+        }
+        expectRefused(k, "delete a folder OneLibrary spells twice", {dropFolder(k, "F2/X")},
+                      {"The folder \"F2/X\" is not deleted, nothing of it was changed",
+                       "OneLibrary has more than one playlist or folder spelled \"F2/X\""});
+        std::cout << "case 23 (a folder path OneLibrary spells twice) done\n";
+    }
+
+    // 24. A new folder inside P3, an empty playlist in rekordbox and
+    //     OneLibrary and an empty row in Engine: what they call it decides
+    //     for Engine's row, so it is refused, nothing written.
+    {
+        const Stick k = stick("new-in-playlist");
+        made.push_back(k.root);
+        expectRefused(k, "a new folder inside an empty playlist", {folderIn(k, "P3", "Sub")},
+                      {"rekordbox's \"P3\" is a playlist, not a folder",
+                       "OneLibrary's \"P3\" is a playlist, not a folder"},
+                      {"Engine DJ has no folder"});
+        std::cout << "case 24 (a new folder inside an empty playlist) done\n";
+    }
+
     if (g_failures != 0) {
         std::cerr << "playlist_move_test: " << g_failures << " check(s) failed\n";
         return 1;

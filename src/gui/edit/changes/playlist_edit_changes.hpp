@@ -216,6 +216,38 @@ struct FolderContents
 FolderContents folderContents(const QString &pioneerRoot, const QString &enginePath,
                               const std::vector<std::string> &titles);
 
+// What a folder holds, as one sorted entry per node (the folder itself
+// among them): its spelled path, then the libraries where it is a folder,
+// then those where it is a playlist, apart by FolderEntrySeparator. Two
+// readings of one folder that give the same entries hold the same
+// playlists and subfolders, in the same libraries.
+inline constexpr QChar FolderEntrySeparator = u'\x1f';
+QStringList folderEntries(const FolderContents &contents);
+// How `now` differs from `expected` (both folderEntries()), in words for
+// an error: a few of the nodes that are new, gone or changed. Empty when
+// they are the same.
+QString folderDrift(const QStringList &expected, const QStringList &now);
+
+// What the user saw in a folder when choosing to delete it, shared by
+// every change that delete staged. Each looks at the stick again before
+// the save writes anything (beforeSave) and is refused when the folder
+// is not as it was then: the delete was chosen for what it held, so a
+// playlist that came in since is never taken along unasked.
+struct FolderDeleteGuard
+{
+    QString pioneerRoot;
+    QString enginePath;
+    std::vector<std::string> titles;
+    // folderEntries() of the folder when the user chose to delete it.
+    QStringList expected;
+    // The spelled paths of the folder and its subfolders: what is left
+    // of it once its playlists are deleted, in the save's second half.
+    QStringList folderPaths;
+    // The ids of the playlist deletes staged with it, empty for a folder
+    // holding no playlists.
+    QStringList playlistIds;
+};
+
 class SaveContext;
 
 // Creates an empty playlist at `playlist` ("Folder/List") in each library
@@ -355,6 +387,11 @@ public:
         m_leftOutHolding = std::move(holdingOthers);
     }
 
+    // Staged as part of a folder's delete: refused, before the save writes
+    // anything, when the folder is no longer as the user saw it.
+    void guardFolder(std::shared_ptr<const FolderDeleteGuard> guard) { m_guard = std::move(guard); }
+    void beforeSave(SaveContext &ctx) override;
+
 private:
     QString m_pioneerRoot;
     QString m_enginePath;
@@ -365,6 +402,8 @@ private:
     std::string m_label;
     QStringList m_leftOutFolders;
     QStringList m_leftOutHolding;
+    std::shared_ptr<const FolderDeleteGuard> m_guard;
+    QString m_guardRefusal;
 };
 
 // Puts one file at the end of a playlist in every library on the stick
@@ -818,11 +857,24 @@ public:
     // The folder's path.
     QStringList playlistNamesReliedOn() const override;
 
+    // Staged as part of a folder's delete (see DeletePlaylistChange).
+    void guardFolder(std::shared_ptr<const FolderDeleteGuard> guard) { m_guard = std::move(guard); }
+    void beforeSave(SaveContext &ctx) override;
+    // The delete's root folder, once its playlists are deleted and it is
+    // not: says so, and how to bring them back.
+    QString leftByOtherEdits(const QStringList &stillPending) const override;
+
 private:
+    // Whether the playlists deleted with this folder are gone already:
+    // what a refusal of it may no longer call "nothing changed".
+    bool playlistsGone() const;
+
     QString m_pioneerRoot;
     QString m_enginePath;
     std::vector<std::string> m_titles;
     QStringList m_libraries;
+    std::shared_ptr<const FolderDeleteGuard> m_guard;
+    QString m_guardRefusal;
 };
 
 }  // namespace seabass::gui
