@@ -669,6 +669,11 @@ int main()
         assert(importDestination(t) == "Contents/Someone/_CON/take 1.wav");
         t.filePath = "D:\\take 1.wav";
         assert(importDestination(t) == "Contents/Someone/UnknownAlbum/take 1.wav");
+        // The same drive root in the long form Windows also hands out.
+        t.filePath = "\\\\?\\C:\\take 1.wav";
+        assert(importDestination(t) == "Contents/Someone/UnknownAlbum/take 1.wav");
+        t.filePath = "\\\\?\\C:\\Music\\Sets\\take 1.wav";
+        assert(importDestination(t) == "Contents/Someone/Sets/take 1.wav");
         t.filePath = "/take 1.wav";
         assert(importDestination(t) == "Contents/Someone/UnknownAlbum/take 1.wav");
         t.filePath = "take 1.wav";

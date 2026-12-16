@@ -277,6 +277,11 @@ std::string importDestination(const Track &file)
     std::string album = stickSafePathSegment(file.album, "", 60);
     if (album.empty()) {
         std::string folder = file.filePath;
+        // The long form Windows also hands out, \\?\C:\x.mp3, names the
+        // same folder as C:\x.mp3.
+        if (folder.rfind("\\\\?\\", 0) == 0) {
+            folder.erase(0, 4);
+        }
         while (!folder.empty() && (folder.back() == '/' || folder.back() == '\\')) {
             folder.pop_back();
         }
