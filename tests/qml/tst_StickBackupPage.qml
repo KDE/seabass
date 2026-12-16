@@ -251,21 +251,38 @@ TestCase {
         compare(findChild(page, "backUpButton").enabled, false);
     }
 
-    function test_runningBackupShowsCancelInsteadOfBackUp() {
+    // While a backup runs, Cancel belongs to the progress it stops: inside
+    // the shared ProgressReport, on its bottom line, at the bottom right
+    // of the progress display (#355), not up at the top right of the
+    // section. A click cancels.
+    function test_runningBackupShowsCancelAtTheBottomOfTheProgress() {
         var page = makePage({busy: true, backingUp: true, activity: "backup", phase: "reading",
                              filesDone: 441, filesTotal: 1161, bytesDone: 500, bytesTotal: 1000});
         compare(findChild(page, "backUpButton").visible, false);
+        var progress = findChild(page, "backupProgress");
+        verify(progress !== null && progress.visible, "the progress display is there while running");
         var cancel = findChild(page, "cancelButton");
+        verify(cancel !== null, "the shared ProgressReport's own Cancel");
         compare(cancel.visible, true);
-        // At the card's right edge, like the Back Up Now button it replaces.
-        // Measured against the card, not the button's own column: that column
-        // was right-aligned all along while the row around it had shrunk.
+        // Inside the progress display, on its bottom line.
+        var cancelRow = findChild(progress, "cancelRow");
+        verify(cancelRow !== null, "the report's bottom line");
+        compare(cancel.parent, cancelRow, "Cancel is on the progress display's bottom line");
         waitForRendering(page);
+        var track = findChild(progress, "progressTrack");
+        var rowTop = cancelRow.mapToItem(page, 0, 0).y;
+        var trackBottom = track.mapToItem(page, 0, track.height).y;
+        verify(rowTop >= trackBottom - 1,
+               "the bottom line is under the bar: " + rowTop + " vs " + trackBottom);
+        // At the bottom right of the progress display.
         var cancelRight = cancel.mapToItem(page, cancel.width, 0).x;
-        var content = findChild(page, "backUpFrame").contentItem;
-        var contentRight = content.mapToItem(page, content.width, 0).x;
-        verify(Math.abs(cancelRight - contentRight) <= 1,
-               "Cancel must sit at the card's right edge: " + cancelRight + " vs " + contentRight);
+        var progressRight = progress.mapToItem(page, progress.width, 0).x;
+        verify(Math.abs(cancelRight - progressRight) <= 1,
+               "Cancel must sit at the progress display's right edge: " + cancelRight + " vs " + progressRight);
+        // The hint that says what Cancel does, beside it on the same line.
+        var hint = findChild(progress, "remainingLabel");
+        verify(hint !== null);
+        compare(hint.text, "Stops after the current file.");
         if (screenshotDir && screenshotDir.length > 0) {
             grabImage(page).save(screenshotDir + "/stick-backup-running.png");
         }

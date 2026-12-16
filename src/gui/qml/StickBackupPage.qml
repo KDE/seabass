@@ -670,9 +670,10 @@ Page {
                                 }
                             }
                         }
-                        // Everything in this column hugs the right edge: the
-                        // hint under Cancel is wider than the button, and
-                        // left-aligned the button drifted in from the side.
+                        // Everything in this column hugs the right edge.
+                        // Cancel is not here any more: it belongs to the
+                        // progress it stops, so the shared ProgressReport
+                        // below carries it on its own bottom line (#355).
                         ColumnLayout {
                             spacing: 4
                             Layout.alignment: Qt.AlignTop
@@ -684,20 +685,6 @@ Page {
                                 highlighted: true
                                 enabled: root.canBackUp
                                 onClicked: root.controller.backUp()
-                            }
-                            Button {
-                                objectName: "cancelButton"
-                                Layout.alignment: Qt.AlignRight
-                                visible: root.controller.busy === true && root.controller.activity !== "decide"
-                                text: "Cancel"
-                                onClicked: root.controller.cancel()
-                            }
-                            Label {
-                                Layout.alignment: Qt.AlignRight
-                                visible: root.controller.backingUp === true
-                                color: Theme.textMuted
-                                font.pointSize: Theme.fontSmall
-                                text: "Stops after the current file."
                             }
                             Label {
                                 Layout.alignment: Qt.AlignRight
@@ -778,7 +765,10 @@ Page {
                     // rate and ETA written out by hand -- the same
                     // ninety lines as TransferProgressFrame, drifted
                     // apart in small ways nobody could have kept in
-                    // step. It is the shared ProgressReport now.
+                    // step. It is the shared ProgressReport now, and it
+                    // carries the Cancel too: on the report's own bottom
+                    // line, at the bottom of the progress display, like
+                    // every other progress display in the app (#355).
                     ProgressReport {
                         objectName: "backupProgress"
                         visible: root.controller.busy === true && root.controller.activity !== "decide"
@@ -800,6 +790,11 @@ Page {
                         bytesPerSecond: root.controller.bytesPerSecond
                         etaSeconds: root.controller.etaSeconds
                         currentItem: root.controller.currentFile
+                        cancellable: true
+                        onCancelRequested: root.controller.cancel()
+                        // What Cancel does, said beside it on the same
+                        // line (the report's remainingText slot).
+                        remainingText: root.controller.backingUp === true ? "Stops after the current file." : ""
                     }
 
                     Label {
