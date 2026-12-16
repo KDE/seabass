@@ -564,6 +564,11 @@ private:
     // possible duplicates means (saveAwaited()).
     QString aheadGoneWhileAwaiting() const;
     void dropAhead(const QString &why = {});
+    // dropAhead() at the end of a flush during which the possible
+    // duplicates were taken in: that answer still holds for the batch,
+    // which is prepared again with them (no copy ahead), or, where it
+    // cannot be, the words say they were not taken in.
+    void dropAheadTakingIn(const QString &why, bool takeIn);
     // While the copy ahead holds the stick's write lock, a Save pressed
     // is answered by the save it starts (saveAhead()), which saves every
     // edit waiting, or, when its files are taken off without one, by a

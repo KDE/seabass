@@ -6908,6 +6908,47 @@ int main(int argc, char **argv)
             }));
             assert(finished.isEmpty() && session->pendingCount() == 0);
             assert(!onStickNamed("hasty one.wav") && !onStickNamed("hasty two.wav"));
+
+            // Taken in, then Cancel while the flush runs: the copy goes,
+            // the answer holds. Prepared again with them, nothing saved.
+            answerDuringFlush("wary", 130);
+            assert(controller.importPossibleDuplicates());
+            controller.resultClosed();
+            controller.cancel();
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree() && waitingFiles().empty()
+                    && controller.lastResult().value("staged").toInt() == 3;
+            }));
+            QCoreApplication::processEvents();
+            assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
+            assert(controller.lastResult().value("possibleDuplicates").toInt() == 0);
+            assert(!onStickNamed("wary one.wav") && !onStickNamed("wary two.wav"));
+            session->discard();
+            controller.resultClosed();
+
+            // Taken in, then the stick pulled while the flush runs: the
+            // copy goes, and the words say the answer was not carried out.
+            answerDuringFlush("yanked", 133);
+            assert(controller.importPossibleDuplicates());
+            controller.resultClosed();
+            const QString strength = session->stickIdentityStrength();
+            session->setStickPresent(false, strength);
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree();
+            }));
+            std::cerr << "  33q yanked said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().contains(QLatin1String("was removed while the tracks copied ahead")));
+            assert(controller.errorMessage().contains(QLatin1String("possible duplicates were not taken in")));
+            QCoreApplication::processEvents();
+            assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
+            session->setStickPresent(true, strength);
+            assert(waitUntil([&] {
+                return waitingFiles().empty();
+            }));
+            assert(!onStickNamed("yanked one.wav") && !onStickNamed("yanked two.wav"));
+            session->discard();
             std::cout << "case 33q (possible duplicates answered during the flush: the answer holds) OK\n";
         }
 
