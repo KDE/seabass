@@ -632,9 +632,14 @@ bool recordStillThere(const fs::path &recordDir)
 
 // The reason a removal does not count: the stick went, and the file is
 // still on it. Built in one place for the look before the removal and the
-// look after it.
-std::string removalLostStick(const fs::path &target)
+// look after it. A file recorded at an absolute path is off the stick, so
+// the pull did not keep it there: it may well be gone, and only the Undo
+// is unfinished.
+std::string removalLostStick(const std::string &recorded, const fs::path &target)
 {
+    if (pathFromUtf8(recorded).is_absolute()) {
+        return "the stick was taken out while " + pathToUtf8(target) + ", which the backed-up save created, was being removed";
+    }
     return "could not remove " + pathToUtf8(target) + ", which the backed-up save created"
            + ": the stick was taken out, and the file is still on it";
 }
@@ -1518,7 +1523,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             if (recordStillThere(dir)) {
                 continue;
             }
-            m_lastRestoreError = removalLostStick(target);
+            m_lastRestoreError = removalLostStick(manifest.absent[i], target);
             restored = false;
             break;
         }
@@ -1537,7 +1542,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         // has just answered "gone" for it. Only a removal with the stick
         // still there counts as removed (#297).
         if (!recordStillThere(dir)) {
-            m_lastRestoreError = removalLostStick(target);
+            m_lastRestoreError = removalLostStick(manifest.absent[i], target);
             restored = false;
             break;
         }

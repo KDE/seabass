@@ -54,7 +54,8 @@ std::string readFile(const fs::path &path)
 // What a pull takes away, as far as a restore looks: the library folder
 // and the manifest of the record being restored. Not the whole stick: the
 // restore has the record's archive open, and Windows renames no folder
-// above an open file.
+// above an open file. The manifest is always ".manifest" in the record's
+// folder (ManifestFileName in filesystem_backup_store.cpp).
 struct PulledStick
 {
     fs::path library;
@@ -1252,7 +1253,43 @@ int main()
         fs::remove_all(engine);
         assert(store.restore(creation.id) && "a library folder deleted since is no pulled stick");
         assert(store.lastRestoreError().empty());
+        assert(!fs::exists(engine) && "the restore does not make the folder again");
+        assert(store.isRestorable(creation.id) && "the record is still a good one");
         std::cout << "case: a file gone with its own folder or its whole library folder counts as removed OK\n";
+    }
+
+    // A file the save created off the stick, recorded at its absolute path.
+    // Gone with its own folder, it counts as removed. With the stick pulled
+    // while it is removed, the restore is unfinished, but the file was
+    // never on the stick and the reason must not say it still is.
+    {
+        fs::path stick = root / "off-stick";
+        fs::path kept = stick / "PIONEER" / "rekordbox" / "export.pdb";
+        fs::path created = root / "off-stick-local" / "made-by-the-save.txt";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        writeFile(kept, "before");
+        auto record = store.backup({pathToUtf8(kept)}, "sync");
+        store.recordAbsent(record.id, {pathToUtf8(created)});
+        writeFile(created, "made by the save");
+        fs::remove_all(created.parent_path());
+        assert(store.restore(record.id) && "an off-stick file gone with its folder counts as removed");
+
+        writeFile(created, "made by the save");
+        const PulledStick pulled{stick / "PIONEER", pathFromUtf8(record.path) / ".manifest", root / "off-stick-away"};
+        FilesystemBackupStore::setBeforeRemoveEntryForTesting([&](const std::string &target) {
+            if (target == pathToUtf8(created)) {
+                pulled.pull();
+            }
+        });
+        assert(!store.restore(record.id) && "a restore that lost the stick is not complete");
+        FilesystemBackupStore::setBeforeRemoveEntryForTesting(nullptr);
+        assert(!fs::exists(created) && "the off-stick file was removed");
+        assert(store.lastRestoreError().find("the stick was taken out") != std::string::npos);
+        assert(store.lastRestoreError().find("still on it") == std::string::npos
+               && "the reason does not put an off-stick file on the stick");
+        pulled.putBack();
+        assert(store.restore(record.id) && "with the stick back the restore completes");
+        std::cout << "case: a file off the stick, gone with its folder or removed as the stick goes OK\n";
     }
 
     // The check after the removal: the library folder is taken away in the
