@@ -8,8 +8,6 @@
 
 #include <algorithm>
 #include <exception>
-#include <fstream>
-#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -23,6 +21,7 @@
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::local
 {
@@ -68,6 +67,7 @@ bool onStick(const fs::path &stickRoot, const std::string &analyzePath, const ch
 }
 
 constexpr const char *BackupDamaged = "the backup of it is damaged";
+constexpr const char *StickUnreadable = "its analysis files on the stick cannot be read";
 
 Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAnalysis &facts, const fs::path &pioneer,
                       const std::string &analyzePath)
@@ -86,22 +86,21 @@ Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAna
     if (!there("DAT")) {
         standing.kind = Kind::FillsAGap;
     } else {
-        std::ifstream in(anlzSetFile(pioneer, analyzePath, "DAT"), std::ios::binary);
-        const std::string now((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (!in.is_open() || in.bad()) {
-            return refused("its analysis files on the stick cannot be read");
+        // Part of it would pass for another grid, to be replaced (#296).
+        datNow = readWholeFile(anlzSetFile(pioneer, analyzePath, "DAT"));
+        if (!datNow) {
+            return refused(StickUnreadable);
         }
-        if (hashing::toHex(hashing::Sha256::of(now)) != kept->sha) {
+        if (hashing::toHex(hashing::Sha256::of(*datNow)) != kept->sha) {
             std::string error;
             const auto before = store.analysisPart(kept->sha, &error);
             if (!before) {
                 return refused(BackupDamaged);
             }
-            if (analysisOfDat(now) != analysisOfDat(*before)) {
+            if (analysisOfDat(*datNow) != analysisOfDat(*before)) {
                 standing.kind = Kind::Replaces;
             }
         }
-        datNow = now;
     }
     for (const char *extension : {"EXT", "2EX"}) {
         if (partNamed(facts, extension) && !there(extension) && standing.kind == Kind::Nothing) {
@@ -125,9 +124,11 @@ Standing anlzStanding(const MetadataStore &store, const MetadataStore::NewestAna
         if (!dat) {
             return refused(BackupDamaged);
         }
-        std::ifstream in(anlzSetFile(pioneer, analyzePath, "EXT"), std::ios::binary);
-        const std::string ext((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (leavesTwoGrids(*dat, ext, datNow)) {
+        const auto ext = readWholeFile(anlzSetFile(pioneer, analyzePath, "EXT"));
+        if (!ext) {
+            return refused(StickUnreadable);
+        }
+        if (leavesTwoGrids(*dat, *ext, datNow)) {
             return refused(TwoGridsRefusal);
         }
     }

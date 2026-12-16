@@ -104,6 +104,7 @@
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/local/metadata_analysis_backup.hpp"
+#include "infrastructure/local/metadata_analysis_restore.hpp"
 #include "infrastructure/local/metadata_store.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/hashing/sha256.hpp"
@@ -2138,6 +2139,54 @@ void thirdReviewRunCases(const Stick &s, const TwoRows &pick)
 // backUpAnalyses(): a track whose OneLibrary row names other analysis
 // files than its export.pdb row gets a record of each; a second run skips
 // them; a changed file is read again; the detailed waveforms switched off.
+// What Restore Metadata offers where a file of the set on the stick does
+// not read whole (#296): nothing, and it says so. Part of a .DAT would pass
+// for another grid, part of an .EXT says nothing of its own.
+void restoreReadCases(const Stick &s, const TwoRows &pick)
+{
+    domain::Track track = pick.track;
+    track.catalogRows = {{local::AnalysisLibraryRekordbox, track.sourceId, {}, pick.track.analysisFile, 120.0}};
+    application::NullProgressReporter progress;
+    application::CancellationToken cancel;
+    const StoredRow row = storeTrack(s, track, "restore-read");
+    local::MetadataStore store(row.databasePath);
+    local::AnalysisBackupOptions options;
+    options.detailedWaveforms = false;  // the record leaves the .EXT to the stick
+    const auto summary = local::backUpAnalyses(store, {track}, {row.id}, s.root, options, progress, cancel);
+    if (!require(summary.analysesAdded == 1, "restore read: the .DAT is kept")) {
+        return;
+    }
+    const std::string unreadable = "its analysis files on the stick cannot be read";
+    const auto offer = [&]() { return local::AnalysisRestorePlanner(store, {track}, s.root).offerFor(track, row.id); };
+    using Kind = domain::RestoreAnalysisOffer::Kind;
+    const fs::path dat = anlzFile(s, pick.track.analysisFile, "DAT");
+    const fs::path ext = anlzFile(s, pick.track.analysisFile, "EXT");
+    const std::string datBytes = readFile(dat);
+    const auto time = fs::last_write_time(dat);
+
+    check(offer().kind == Kind::Nothing, "restore read: the .DAT as kept, nothing to offer");
+    {
+        const ReadStops stops(dat, 40);
+        const auto now = offer();
+        check(now.kind == Kind::Refused && now.refusal == unreadable,
+              "restore read: a .DAT cut short as it is read is refused, got \"" + now.refusal + "\"");
+    }
+    // The .DAT gone: the kept one fills the gap beside the stick's .EXT,
+    // whose grid is read to see that the two go together.
+    fs::remove(dat);
+    const auto whole = offer();
+    check(whole.kind != Kind::Nothing && whole.refusal != unreadable,
+          "restore read: a .DAT gone is a gap, got \"" + whole.refusal + "\"");
+    {
+        const ReadStops stops(ext, 40);
+        const auto now = offer();
+        check(now.kind == Kind::Refused && now.refusal == unreadable,
+              "restore read: an .EXT cut short as it is read is refused, got \"" + now.refusal + "\"");
+    }
+    replaceFile(dat, datBytes);
+    fs::last_write_time(dat, time);
+}
+
 void runCases(const Stick &s, const TwoRows &pick)
 {
     domain::Track track = pick.track;
@@ -2504,6 +2553,7 @@ void anlzLibraryCases(const fs::path &fixture, const std::string &library)
         partTimeCases(s, track, *kept);
         engine1xCases(s, track);
         storeCases(s, track, *kept);
+        restoreReadCases(s, *pick);
         runCases(s, *pick);
         thirdReviewRunCases(s, *pick);
     }
