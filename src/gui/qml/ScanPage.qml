@@ -954,6 +954,12 @@ Page {
             + (staged > 0 && added > 0
                 ? "\n\n" + qsTr("%n more are on the stick already and go into the playlist too.", "", added) : "")
             + ((outcome.note ?? "").length > 0 ? (staged + added > 0 ? "\n\n" : "") + outcome.note : "")
+            // Import now: the copy holds the stick until this is answered.
+            + (possibleDuplicates > 0 && root.trackImportController.aheadAwaitingAnswer === true
+                ? "\n\n" + qsTr("The tracks copied ahead are on the stick and wait for this answer: they are saved "
+                                + "when you close this, with the possible duplicates if you import them too. Until "
+                                + "then, other tasks cannot write to the stick.")
+                : "")
         // The files left out: their number, and which ones on request.
         property bool showNotImported: false
         onAboutToShow: {

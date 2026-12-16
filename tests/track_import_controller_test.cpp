@@ -6593,6 +6593,8 @@ int main(int argc, char **argv)
                 }
                 assert(finished.isEmpty() && !session->writing() && "the save waits for the answer");
                 assert(session->pendingCount() > 0 && waitingFiles().size() == 2 && !lockFree());
+                // The result says that the stick waits for the answer.
+                assert(controller.aheadAwaitingAnswer());
             };
             const auto savedWhole = [&]() {
                 assert(waitUntil([&] {

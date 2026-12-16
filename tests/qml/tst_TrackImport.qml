@@ -81,6 +81,7 @@ TestCase {
             property bool copyingAhead: false
             property int aheadOnStick: 0
             property int aheadTotal: 0
+            property bool aheadAwaitingAnswer: false
             function importNow() { calls.push(["importNow"]); return true; }
             // Held while a result is open; counted apart from calls, so
             // the tests that compare calls need not know of it.
@@ -830,6 +831,13 @@ TestCase {
         compare(dialog.headline, "3 tracks ready to import into \"Peak\".");
         verify(dialog.detailText.indexOf("42 MB") > 0, dialog.detailText);
         verify(dialog.detailText.indexOf("no beat grid or waveform yet") > 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("copied ahead") < 0, dialog.detailText);
+        // Import now: the copy waits for the answer, and the stick with it.
+        fake.aheadAwaitingAnswer = true;
+        verify(dialog.detailText.indexOf("saved when you close this") > 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("other tasks cannot write to the stick") > 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("\u2014") < 0 && dialog.detailText.indexOf("--") < 0, "no dashes on screen");
+        fake.aheadAwaitingAnswer = false;
         // The files left out are counted; which ones, on request.
         const lines = findChild(page, "importNotImportedList");
         const scroll = findChild(page, "importNotImportedScroll");

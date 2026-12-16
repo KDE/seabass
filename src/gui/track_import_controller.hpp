@@ -252,6 +252,10 @@ class TrackImportController : public QObject
     // Of those, how many are on the stick, copied whole and checked.
     Q_PROPERTY(int aheadOnStick READ aheadOnStick NOTIFY aheadChanged)
     Q_PROPERTY(int aheadTotal READ aheadTotal NOTIFY aheadChanged)
+    // The tracks copied ahead are written out, or wait on the stick, with
+    // its write lock held, until the result's possible duplicates are
+    // answered: the result says so.
+    Q_PROPERTY(bool aheadAwaitingAnswer READ aheadAwaitingAnswer NOTIFY aheadChanged)
 
 public:
     explicit TrackImportController(QObject *parent = nullptr);
@@ -320,6 +324,10 @@ public:
     int aheadOnStick() const
     {
         return m_aheadOnStick;
+    }
+    bool aheadAwaitingAnswer() const
+    {
+        return m_ahead != nullptr && (m_aheadAwaiting || m_aheadFlushing);
     }
     int aheadTotal() const
     {
