@@ -1546,7 +1546,8 @@ Page {
             const folders = subfolders === 0 ? ""
                 : subfolders === 1 ? qsTr("1 folder") : qsTr("%1 folders").arg(subfolders);
             const list = what.length > 0 && folders.length > 0 ? qsTr("%1 and %2").arg(what).arg(folders)
-                : what.length > 0 ? what : qsTr("its %1").arg(folders);
+                : what.length > 0 ? what
+                : subfolders === 1 ? qsTr("the folder inside it") : qsTr("the %1 folders inside it").arg(subfolders);
             return qsTr("Delete the folder \"%1\" and %2?").arg(folderName).arg(list);
         }
         detailText: qsTr("The tracks stay on the stick and are still listed under All tracks. Nothing changes until you Save.")

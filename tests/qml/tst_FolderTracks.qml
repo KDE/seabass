@@ -372,7 +372,8 @@ TestCase {
         compare(asked(4, 0), "Delete the folder \"Sets\" and its 4 playlists?");
         compare(asked(1, 0), "Delete the folder \"Sets\" and its playlist?");
         compare(asked(3, 1), "Delete the folder \"Sets\" and its 3 playlists and 1 folder?");
-        compare(asked(0, 2), "Delete the folder \"Sets\" and its 2 folders?");
+        compare(asked(0, 2), "Delete the folder \"Sets\" and the 2 folders inside it?");
+        compare(asked(0, 1), "Delete the folder \"Sets\" and the folder inside it?");
         compare(dialog.detailText, "The tracks stay on the stick and are still listed under All tracks. "
                 + "Nothing changes until you Save.");
     }
@@ -438,7 +439,8 @@ TestCase {
         // The pointer coming on moves it at once, not at the first tick.
         stack.hovering = true;
         verify(timer.running);
-        tryCompare(stack, "flipIndex", 1);
+        // Well under the timer's first tick, so the tick cannot pass this.
+        tryCompare(stack, "flipIndex", 1, 1000);
         tryCompare(stack, "slide", 0);
         timer.triggered();
         tryCompare(stack, "flipIndex", 2);
