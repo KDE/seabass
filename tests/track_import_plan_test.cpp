@@ -734,6 +734,30 @@ int main()
         std::cout << "case 22 (a full folder takes new files into letter folders) OK\n";
     }
 
+    // 23. A file found already on the stick is counted once, as the stick
+    //     file it is: offering a folder again with one new file does not
+    //     count the files imported before twice and split the folder.
+    {
+        ImportStick s = stick();
+        s.freeBytes = UINT64_MAX / 2;
+        std::vector<ImportFile> again;
+        g_bytes.clear();
+        for (size_t i = 0; i < 260; ++i) {
+            const std::string name = "take" + std::to_string(i) + ".wav";
+            const std::string there = "/media/STICK/Contents/UnknownArtist/rec/" + name;
+            s.files.push_back({there, 1000 + i});
+            again.push_back(offer("/home/dj/rec/" + name, 1000 + i));
+            g_bytes[there] = g_bytes["/home/dj/rec/" + name] = "take" + std::to_string(i);
+        }
+        again.push_back(offer("/home/dj/rec/new.wav", 99));
+        const auto plan = planTrackImport(again, s, tools(), {});
+        assert(plan.count(ImportVerdict::AlreadyOnStick) == 260);
+        assert(plan.count(ImportVerdict::Import) == 1);
+        assert(plan.entries[260].destination == "Contents/UnknownArtist/rec/new.wav");
+        g_bytes.clear();
+        std::cout << "case 23 (a file already on the stick is counted once) OK\n";
+    }
+
     std::cout << "ALL TRACK IMPORT PLAN CASES PASSED\n";
     return 0;
 }

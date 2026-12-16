@@ -522,12 +522,38 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
             decidable.push_back(file);
         }
     }
+    // The stick file each decidable file already is, by its bytes: found
+    // once, here, for the count below and for the verdict.
+    std::vector<const StickAudioFile *> sameOnStick(offered.size(), nullptr);
+    for (size_t i = 0; i < offered.size(); ++i) {
+        if (decidableIndex[i] == offered.size() || onStick(tools.pathKey(files[i].filePath))) {
+            continue;
+        }
+        const auto sameSize = stickFilesBySize.find(files[i].fileSizeBytes);
+        if (sameSize == stickFilesBySize.end()) {
+            continue;
+        }
+        for (const StickAudioFile *onTheStick : sameSize->second) {
+            // A copy under a name the libraries do not take cannot carry
+            // the row: the file is imported under its own.
+            if (stick.acceptedExtensions.count(extensionOf(basenameOf(onTheStick->path))) == 0) {
+                continue;
+            }
+            if (tools.sameBytes(files[i].filePath, onTheStick->path)) {
+                sameOnStick[i] = onTheStick;
+                break;
+            }
+        }
+    }
     // The files this plan may bring to each folder, counted before any is
     // decided: a folder is split for all of them or for none, so an
     // import does not leave half its tracks beside the letter folders.
+    // A file the stick has already is counted where it is (filesUnder),
+    // not again here.
     std::map<std::string, size_t> offeredTo;
     for (size_t i = 0; i < offered.size(); ++i) {
-        if (decidableIndex[i] != offered.size()) {
+        if (decidableIndex[i] != offered.size() && sameOnStick[i] == nullptr
+            && !onStick(tools.pathKey(files[i].filePath))) {
             const std::string wanted = importDestination(files[i]);
             ++offeredTo[tools.pathKey(wanted.substr(0, wanted.find_last_of('/')))];
         }
@@ -625,20 +651,10 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
                 }
             }
 
-            if (const auto sameSize = stickFilesBySize.find(file.fileSizeBytes); sameSize != stickFilesBySize.end()) {
-                for (const StickAudioFile *onTheStick : sameSize->second) {
-                    // A copy under a name the libraries do not take
-                    // cannot carry the row: the file is imported under
-                    // its own.
-                    if (stick.acceptedExtensions.count(extensionOf(basenameOf(onTheStick->path))) == 0) {
-                        continue;
-                    }
-                    if (tools.sameBytes(source, onTheStick->path)) {
-                        entry.existingPath = onTheStick->path;
-                        entry.inLibrary = libraryKeys.count(tools.pathKey(onTheStick->path)) > 0;
-                        return ImportVerdict::AlreadyOnStick;
-                    }
-                }
+            if (const StickAudioFile *onTheStick = sameOnStick[i]) {
+                entry.existingPath = onTheStick->path;
+                entry.inLibrary = libraryKeys.count(tools.pathKey(onTheStick->path)) > 0;
+                return ImportVerdict::AlreadyOnStick;
             }
 
             if (stick.maxFileBytes > 0 && file.fileSizeBytes > stick.maxFileBytes) {
