@@ -275,6 +275,10 @@ ListView {
     signal playlistCheckToggled(string name, bool checked)
     signal createRequested()
     signal newFolderRequested()
+    // A dragged row was dropped on the "New Folder..." row: the titles of
+    // the row dragged, and of the folder the new one goes into (the
+    // dragged row's parent when that is a folder, else the top level).
+    signal newFolderDropRequested(var titles, var parentTitles)
     // A playlist staged to be created was clicked.
     signal newPlaylistPicked(string name)
     // Hovering a playlist shows its summary (PlaylistSummaryPopup.qml),
@@ -713,7 +717,9 @@ ListView {
         const at = root.indexAt(root.width / 2, y);
         const item = at >= root.fixedRowCount ? root.itemAtIndex(at) : null;
         if (si >= 0 && at < 0) {
-            return root.planDropBelowTheRows(rows, si, y);
+            // Over "New Folder..." the drop asks for a new folder holding
+            // the row, not for a move to the end of the top level.
+            return root.planOverNewFolderRow(rows, si, y) ?? root.planDropBelowTheRows(rows, si, y);
         }
         if (si < 0 || item === null || item === undefined || item.treeRow === undefined || item.isNew) {
             return null;
@@ -789,6 +795,49 @@ ListView {
         return {intoPath: "", parentTitles: [], before: "", lineY: item.y + item.height, lineDepth: 0,
                 rowHeight: item.height};
     }
+    // The "New Folder..." row of the footer, found there as an id in the
+    // footer's own scope is no part of this one.
+    readonly property Item newFolderFooterRow: {
+        const footer = root.footerItem;
+        if (footer === null) {
+            return null;
+        }
+        for (const child of footer.children) {
+            if (child.objectName === "newFolderRow") {
+                return child;
+            }
+        }
+        return null;
+    }
+    // A drop on the "New Folder..." row: a new folder holding the row
+    // dragged, made where that row was (its parent when that is a folder;
+    // a playlist holding tracks cannot hold a folder, so then at the top
+    // level). Null when the pointer is not on that row, or creating and
+    // moving are not both on.
+    function planOverNewFolderRow(rows, si, y) {
+        if (!root.canCreate || !root.canMoveTree || root.dragRow === null) {
+            return null;
+        }
+        const footer = root.footerItem;
+        const row = root.newFolderFooterRow;
+        if (footer === null || row === null || !row.visible) {
+            return null;
+        }
+        // Where the row stands without the gap's shift of the footer: the
+        // plan itself closes the gap, so the row is read where it stands.
+        const top = footer.y + row.y;
+        if (y < top || y > top + row.height) {
+            return null;
+        }
+        const titles = root.titlesAt(rows, si);
+        let parentTitles = titles.slice(0, titles.length - 1);
+        const parent = root.treeRowByPath.get(parentTitles.join("/"));
+        if (parentTitles.length > 0 && (parent === undefined || !parent.folder || parent.playlist)) {
+            parentTitles = [];
+        }
+        return {intoNewFolder: true, intoPath: "", parentTitles: parentTitles, before: "",
+                lineY: top, lineDepth: 0, rowHeight: row.height};
+    }
     function beginRowDrag(row) {
         root.dragRow = row ?? null;
         root.dropPlan = null;
@@ -808,7 +857,11 @@ ListView {
         }
         let y = p.y + root.contentY;
         const plan = root.dropPlan;
-        if (plan !== null && plan.intoPath.length === 0) {
+        // Below the rows (over the footer) the pointer is read where it
+        // stands: the plans there are made against the rows and the footer
+        // as they stand without a gap.
+        const rowsBottom = root.contentHeight - (root.footerItem !== null ? root.footerItem.height : 0);
+        if (plan !== null && plan.intoPath.length === 0 && plan.intoNewFolder !== true && y < rowsBottom) {
             // The gap is open: the rows below it sit a row lower, so the
             // pointer there is over the row a row above; over the gap
             // itself the plan stays (the same way the track list does it).
@@ -829,7 +882,8 @@ ListView {
     // open gap.
     function gapShiftFor(y) {
         const plan = root.dropPlan;
-        return plan !== null && plan.intoPath.length === 0 && y >= plan.lineY ? plan.rowHeight : 0;
+        return plan !== null && plan.intoPath.length === 0 && plan.intoNewFolder !== true && y >= plan.lineY
+            ? plan.rowHeight : 0;
     }
     // Escape puts the drag away: nothing is dropped.
     function cancelRowDrag() {
@@ -855,6 +909,12 @@ ListView {
             return;
         }
         const titles = root.titlesAt(rows, at);
+        // Dropped on "New Folder...": the host asks for the new folder's
+        // name and stages the folder and the move into it.
+        if (plan.intoNewFolder === true) {
+            root.newFolderDropRequested(titles, plan.parentTitles);
+            return;
+        }
         // The folder it goes into opens, so the row dropped is not lost
         // from sight: once the host has staged the move (it shows among
         // treeEdits), not on a refusal.
@@ -928,7 +988,7 @@ ListView {
         parent: root.contentItem
         z: 5
         readonly property bool shown: root.dropPlan !== null && root.dropPlan.intoPath.length === 0
-            && root.dragRow !== null
+            && root.dropPlan.intoNewFolder !== true && root.dragRow !== null
         readonly property int depth: shown ? root.dropPlan.lineDepth : 0
         visible: shown
         enabled: false
@@ -1271,6 +1331,17 @@ ListView {
             height: 32
             leftPadding: 8
             onClicked: root.newFolderRequested()
+            // A dragged row held over it wears the same outline a folder
+            // row wears for a drop into it.
+            Rectangle {
+                objectName: "newFolderDropOutline"
+                anchors.fill: parent
+                visible: root.dropPlan !== null && root.dropPlan.intoNewFolder === true
+                color: "transparent"
+                border.color: Theme.accent
+                border.width: 2
+                radius: Theme.cornerRadius
+            }
             contentItem: Row {
                 spacing: Theme.tightSpacing
                 SeabassIcon {

@@ -450,7 +450,27 @@ bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QS
                                           const QStringList &playlistTitles, const QStringList &parentTitles,
                                           const QString &beforeSibling)
 {
+    return movePlaylistWithRefusal(rekordboxPath, enginePath, playlistTitles, parentTitles, beforeSibling, nullptr);
+}
+
+// movePlaylist, with `onRefused` called wherever the move is refused --
+// at once, or later in the lookup's callback: a caller that staged
+// something for the move (createFolderHolding's new folder) takes it back
+// then, so a refused move leaves nothing staged.
+bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPath, const QString &enginePath,
+                                                     const QStringList &playlistTitles, const QStringList &parentTitles,
+                                                     const QString &beforeSibling,
+                                                     const std::function<void(const QString &)> &onRefused)
+{
     setErrorMessage({});
+    // onRefused by value: the lookup's callback can run after this call has
+    // returned, and a reference to the parameter would dangle then.
+    const auto refuse = [this, onRefused](const QString &why) {
+        setErrorMessage(why);
+        if (onRefused) {
+            onRefused(why);
+        }
+    };
     std::vector<std::string> playlist;
     std::vector<std::string> parent;
     for (const QString &t : playlistTitles) {
@@ -462,17 +482,27 @@ bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QS
     const std::string before = beforeSibling.toStdString();
     if (playlist.empty() || std::any_of(playlist.begin(), playlist.end(), [](const auto &t) { return t.empty(); })
         || std::any_of(parent.begin(), parent.end(), [](const auto &t) { return t.empty(); })) {
-        setErrorMessage(QStringLiteral("Seabass was not told which playlist to move, or where to. Choose the "
-                                       "playlist and a folder, then try again."));
+        refuse(QStringLiteral("Seabass was not told which playlist to move, or where to. Choose the "
+                              "playlist and a folder, then try again."));
         return false;
     }
     if (titlesWithin(parent, playlist)) {
-        setErrorMessage(QStringLiteral("\"%1\" cannot go inside itself or one of its own folders. Choose a folder "
-                                       "outside it.")
-                            .arg(playlistTitles.back()));
+        refuse(QStringLiteral("\"%1\" cannot go inside itself or one of its own folders. Choose a folder "
+                              "outside it.")
+                   .arg(playlistTitles.back()));
         return false;
     }
     if (!attachSession(rekordboxPath, enginePath)) {
+        // attachSession said why (no session for these paths, or a save
+        // writing): the move is not staged, and whatever was staged for it
+        // -- createFolderHolding's new folder -- is taken back through
+        // onRefused.
+        const QString why = errorMessage();
+        const QString next = m_session && m_session->writing()
+                                 ? QString()
+                                 : QStringLiteral("Open the stick from the stick list, then try again. ");
+        refuse(QStringLiteral("Moving \"%1\" was not staged: %2 %3Nothing is waiting to be saved for the move.")
+                   .arg(playlistTitles.back(), why, next));
         return false;
     }
     // Moves stack: one id per move asked, each replayed over the tree as
@@ -493,46 +523,68 @@ bool PlaylistEditController::movePlaylist(const QString &rekordboxPath, const QS
     }
     const QString what = QStringLiteral("Moving \"%1\"").arg(playlistTitles.back());
     if (const QString refusal = folderDeleteRefusal(reliedOn, what); !refusal.isEmpty()) {
-        setErrorMessage(refusal);
+        refuse(refusal);
         return false;
     }
     if (const QString refusal = treeEditReliesOnRemoved(reliedOn, what); !refusal.isEmpty()) {
-        setErrorMessage(refusal);
+        refuse(refusal);
         return false;
     }
     lookUp(rekordboxPath, enginePath, playlistTitles.join(QLatin1Char('/')).toStdString(), target.toStdString(),
            [=, this](const PlaylistWhereabouts &where, const PlaylistWhereabouts &into) {
                if (where.onStick.isEmpty()) {
-                   setErrorMessage(QStringLiteral("This stick has no library to move a playlist in."));
+                   refuse(QStringLiteral("This stick has no library to move a playlist in."));
                    return;
                }
                // Two playlists spelling one path: the move would have to
                // guess which one, so it is refused now, as a delete is,
                // rather than staged to fail at Save.
                if (!where.several.isEmpty()) {
-                   setErrorMessage(ambiguous(playlistTitles.join(QLatin1Char('/')), where.several));
+                   refuse(ambiguous(playlistTitles.join(QLatin1Char('/')), where.several));
                    return;
                }
                if (!target.isEmpty() && !into.several.isEmpty()) {
-                   setErrorMessage(ambiguous(target, into.several));
+                   refuse(ambiguous(target, into.several));
                    return;
                }
                // Asked again: another page may have staged since.
                if (const QString refusal = folderDeleteRefusal(reliedOn, what); !refusal.isEmpty()) {
-                   setErrorMessage(refusal);
+                   refuse(refusal);
                    return;
                }
                if (const QString refusal = treeEditReliesOnRemoved(reliedOn, what); !refusal.isEmpty()) {
-                   setErrorMessage(refusal);
+                   refuse(refusal);
                    return;
                }
                if (const QString refusal = moveTargetRefusal(target, into); !refusal.isEmpty()) {
-                   setErrorMessage(refusal);
+                   refuse(refusal);
                    return;
                }
                if (!m_session->stage(std::make_unique<MovePlaylistChange>(rekordboxPath, enginePath, playlist, parent,
                                                                           before, where.onStick, staging))) {
-                   return;  // the session reported why (another page's edits)
+                   // The session refused the change itself: the stick locked
+                   // by another Seabass, or another page's edits (one library
+                   // is edited by one page at a time). Say what happened, why
+                   // and what next, and take back whatever was staged for the
+                   // move through onRefused (createFolderHolding's folder).
+                   QString why;
+                   QString next;
+                   if (m_session->writing()) {
+                       why = m_session->writeRefusalText();
+                   } else if (const QString libraryId = libraryIdFor(rekordboxPath, enginePath);
+                              EditSessionRegistry::instance()->isLockedByOther(libraryId)) {
+                       why = QStringLiteral("another Seabass has the stick locked");
+                       next = QStringLiteral("Remove the lock in the stick's lock dialog, or wait for the other "
+                                             "Seabass to finish, then try again. ");
+                   } else {
+                       why = QStringLiteral("another page is editing this stick's playlists now");
+                       next = QStringLiteral("Save or discard that page's edits, then try again. ");
+                   }
+                   refuse(QStringLiteral("Moving \"%1\" into \"%2\" was not staged: %3 %4Nothing is waiting to be "
+                                         "saved for the move.")
+                              .arg(playlistTitles.back(),
+                                   target.isEmpty() ? QStringLiteral("the top level") : target, why, next));
+                   return;
                }
                m_staged.insert(id);
                record(id, {QStringLiteral("move-playlist"), playlistTitles.join(PlaylistFileSeparator), QString(),
@@ -608,11 +660,30 @@ QString PlaylistEditController::moveTargetRefusal(const QString &target, const P
 bool PlaylistEditController::createFolder(const QString &rekordboxPath, const QString &enginePath, const QString &name,
                                           const QStringList &parentTitles)
 {
+    return createFolderImpl(rekordboxPath, enginePath, name, parentTitles, {});
+}
+
+bool PlaylistEditController::createFolderHolding(const QString &rekordboxPath, const QString &enginePath,
+                                                 const QString &name, const QStringList &parentTitles,
+                                                 const QStringList &moveTitles)
+{
+    return createFolderImpl(rekordboxPath, enginePath, name, parentTitles, moveTitles);
+}
+
+bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, const QString &enginePath, const QString &name,
+                                              const QStringList &parentTitles, const QStringList &moveTitles)
+{
     setErrorMessage({});
     QString why;
     const QString folder = playlistName(name, why);
     if (folder.isEmpty()) {
         setErrorMessage(why);
+        return false;
+    }
+    if (!moveTitles.isEmpty()
+        && std::any_of(moveTitles.begin(), moveTitles.end(), [](const QString &t) { return t.isEmpty(); })) {
+        setErrorMessage(QStringLiteral("Seabass was not told which playlist to move, or where to. Choose the "
+                                       "playlist and a folder, then try again."));
         return false;
     }
     std::vector<std::string> parent;
@@ -750,6 +821,29 @@ bool PlaylistEditController::createFolder(const QString &rekordboxPath, const QS
                            parentTitles.join(PlaylistFileSeparator)});
                ++m_pendingRevision;
                emit pendingChanged();
+               if (!moveTitles.isEmpty()) {
+                   // The row dropped on "New Folder..." goes into the folder
+                   // just staged, through the same path as a move asked for
+                   // on its own: the folder waits in the session by now, so
+                   // the move's target rules see it. Refused there -- the new
+                   // folder takes the dragged row's own name, say -- the
+                   // folder is unstaged again, so a refused move leaves
+                   // neither edit staged, and the message says both.
+                   QStringList into = parentTitles;
+                   into << folder;
+                   // stagedIn by value: attachSession inside the move may have
+                   // moved on from the session the folder staged in, and the
+                   // unstage has to reach that one.
+                   LibraryEditSession *stagedIn = m_session;
+                   movePlaylistWithRefusal(rekordboxPath, enginePath, moveTitles, into, QString(),
+                                           [this, id, folder, stagedIn](const QString &why) {
+                                               unstageIn(stagedIn, id);
+                                               setErrorMessage(why + QStringLiteral(" The new folder \"%1\" is not "
+                                                                                    "staged either, so nothing is waiting "
+                                                                                    "to be saved.")
+                                                                            .arg(folder));
+                                           });
+               }
            });
     return true;
 }
@@ -3222,11 +3316,16 @@ void PlaylistEditController::setBusy(bool busy)
 
 void PlaylistEditController::unstage(const QString &changeId)
 {
+    unstageIn(m_session, changeId);
+}
+
+void PlaylistEditController::unstageIn(LibraryEditSession *session, const QString &changeId)
+{
     if (m_staged.erase(changeId) == 0) {
         return;
     }
-    if (m_session) {
-        m_session->unstage(changeId);
+    if (session) {
+        session->unstage(changeId);
     }
     forgetUnstagedNewPlaylists();
     ++m_pendingRevision;

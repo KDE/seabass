@@ -145,6 +145,21 @@ TestCase {
                 pendingRevision++;
                 return true;
             }
+            // A row dropped on "New Folder...": the folder and the move
+            // into it, as the real controller stages them.
+            function createFolderHolding(rekordboxPath, enginePath, name, parentTitles, moveTitles) {
+                calls.push(["createFolderHolding", rekordboxPath, enginePath, name, (parentTitles ?? []).join("/"),
+                            (moveTitles ?? []).join("/")]);
+                if (refuseWith !== "") {
+                    errorMessage = refuseWith;
+                    return false;
+                }
+                treeEdits = treeEdits.concat([{kind: "folder", name: name, parent: parentTitles ?? []},
+                                              {kind: "move", titles: moveTitles ?? [],
+                                               parent: (parentTitles ?? []).concat([name]), before: ""}]);
+                pendingRevision++;
+                return true;
+            }
             function movePlaylist(rekordboxPath, enginePath, titles, parentTitles, beforeSibling) {
                 calls.push(["move", rekordboxPath, enginePath, titles.join("/"), parentTitles.join("/"), beforeSibling]);
                 if (refuseWith !== "") {
@@ -1966,6 +1981,41 @@ TestCase {
         tryCompare(dialog, "opened", true);
         dialog.reject();
         compare(page.playlistEditController.calls.length, 0);
+    }
+
+    // A folder row dropped on the list's "New Folder..." (#365): the same
+    // name dialog opens, and OK stages the new folder and the move of the
+    // dragged row into it as one ask; Cancel stages nothing.
+    function test_aFolderDroppedOnNewFolderRowAsksForTheNameAndStagesBoth() {
+        const page = makeEditingPage();
+        const list = findChild(page, "playlistList");
+        list.newFolderDropRequested(["Sets"], []);
+        const dialog = findChild(page, "newFolderDialog");
+        tryCompare(dialog, "opened", true);
+        verify(dialog.headline.indexOf("top of the playlist list") >= 0, dialog.headline);
+        findChild(page, "newFolderNameField").text = "Fresh";
+        dialog.accept();
+        const calls = page.playlistEditController.calls;
+        compare(calls.length, 1);
+        compare(calls[0][0], "createFolderHolding");
+        compare(calls[0][3], "Fresh");
+        compare(calls[0][4], "", "the dragged row was at the top level");
+        compare(calls[0][5], "Sets");
+        const edits = page.playlistEditController.treeEdits;
+        compare(edits.length, 2, "both staged edits");
+        compare(edits[0].kind, "folder");
+        compare(edits[0].name, "Fresh");
+        compare(edits[1].kind, "move");
+        compare(JSON.stringify(edits[1].titles), JSON.stringify(["Sets"]));
+        compare(JSON.stringify(edits[1].parent), JSON.stringify(["Fresh"]));
+        // Inside a folder: the new folder goes at that level, and the
+        // dialog says so.
+        list.newFolderDropRequested(["Inner"], ["Sets"]);
+        tryCompare(dialog, "opened", true);
+        compare(dialog.headline, "New folder in \"Sets\"");
+        dialog.reject();
+        compare(page.playlistEditController.calls.length, 1, "Cancel stages nothing");
+        compare(page.playlistEditController.treeEdits.length, 2);
     }
 
     // A drop the list reports is asked of the edit controller with the

@@ -286,12 +286,28 @@ public:
     Q_INVOKABLE bool movePlaylist(const QString &rekordboxPath, const QString &enginePath,
                                   const QStringList &playlistTitles, const QStringList &parentTitles,
                                   const QString &beforeSibling);
+    // movePlaylist, with `onRefused` called wherever the move is refused,
+    // at once or later in the lookup's callback: createFolderHolding uses
+    // it to take the new folder back when the move into it is refused.
+    bool movePlaylistWithRefusal(const QString &rekordboxPath, const QString &enginePath,
+                                  const QStringList &playlistTitles, const QStringList &parentTitles,
+                                  const QString &beforeSibling, const std::function<void(const QString &)> &onRefused);
     // Creates an empty folder inside the folder `parentTitles` (titles from
     // the top level down, as movePlaylist's; empty: the top level), last
     // there (CreateFolderChange). The parent may be a folder staged before
     // it. It may be the target of a move or new folder staged after it.
     Q_INVOKABLE bool createFolder(const QString &rekordboxPath, const QString &enginePath, const QString &name,
                                   const QStringList &parentTitles = {});
+    // createFolder, and the row `moveTitles` names (from the top level
+    // down, as movePlaylist's) moved into the new folder: the two edits
+    // staged through the same paths as createFolder and movePlaylist, the
+    // folder first, then the move into it, so one Save writes one folder
+    // holding the row. Refused as createFolder is when the name cannot be
+    // used, and refused as movePlaylist is when the move into the new
+    // folder cannot be (the new folder takes the dragged row's own name,
+    // say): then neither edit is staged, and the message says why.
+    Q_INVOKABLE bool createFolderHolding(const QString &rekordboxPath, const QString &enginePath, const QString &name,
+                                         const QStringList &parentTitles, const QStringList &moveTitles);
     // True for a folder this controller made and saved in this session.
     // An empty Engine folder reads back as a playlist (Engine keeps no
     // folder flag), so the list asks this to keep showing it as a folder.
@@ -474,6 +490,10 @@ private:
     // stagedWithNote(message), unless kept calls are being made again.
     void notify(const QString &message);
     void unstage(const QString &changeId);
+    // unstage in the session it was staged in, which attachSession may have
+    // since moved on from (a refused move takes a folder staged for it back
+    // there).
+    void unstageIn(LibraryEditSession *session, const QString &changeId);
     // Drops from m_newPlaylists every name whose create is no longer
     // staged, and from m_additions, m_removals and m_moves every change
     // that is not.
@@ -630,6 +650,10 @@ private:
     // top level), as the stick (`into`) and this session tell; empty when
     // it can, or when only Save can tell (a move or new folder waits).
     QString moveTargetRefusal(const QString &target, const PlaylistWhereabouts &into) const;
+    // createFolder's checks and staging; `moveTitles` (empty for a plain
+    // createFolder) names a row to move into the folder once it is staged.
+    bool createFolderImpl(const QString &rekordboxPath, const QString &enginePath, const QString &name,
+                          const QStringList &parentTitles, const QStringList &moveTitles);
     // A move or a new folder is staged on this stick, by any controller.
     bool treeEditWaiting() const;
     // Why an edit that makes, renames or deletes `names` cannot be staged

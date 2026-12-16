@@ -2812,6 +2812,9 @@ Page {
         // The titles of the folder it goes into, from the top level; empty
         // for the top level. Taken when the dialog opens.
         property var parentTitles: []
+        // The row dropped on the list's "New Folder...", to be moved into
+        // the new folder; empty for a plain click on the row.
+        property var moveTitles: []
         severity: SeabassDialog.Question
         title: qsTr("New Folder")
         headline: newFolderDialog.parentTitles.length > 0
@@ -2839,8 +2842,16 @@ Page {
                 }
             }
         }
-        onAccepted: root.playlistEditController.createFolder(root.rekordboxPath, root.enginePath,
-                                                             newFolderNameField.text, newFolderDialog.parentTitles)
+        onAccepted: {
+            if (newFolderDialog.moveTitles.length > 0) {
+                root.playlistEditController.createFolderHolding(root.rekordboxPath, root.enginePath,
+                                                               newFolderNameField.text, newFolderDialog.parentTitles,
+                                                               newFolderDialog.moveTitles);
+            } else {
+                root.playlistEditController.createFolder(root.rekordboxPath, root.enginePath,
+                                                         newFolderNameField.text, newFolderDialog.parentTitles);
+            }
+        }
     }
 
     // The titles from the top level of the folder row at `path` in the
@@ -2886,6 +2897,15 @@ Page {
         // Two folders of that path: not known which is shown, so at the top.
         const twins = playlistSidebarList.treeRows.filter(r => r.folder && r.path === root.shownFolder).length > 1;
         newFolderDialog.parentTitles = twins ? [] : root.folderTitles(root.shownFolder);
+        newFolderDialog.moveTitles = [];
+        newFolderDialog.open();
+    }
+
+    // A row was dropped on the list's "New Folder...": the same dialog,
+    // with the dragged row waiting to be moved into the new folder.
+    function openNewFolderDialogForMove(titles, parentTitles) {
+        newFolderDialog.parentTitles = parentTitles;
+        newFolderDialog.moveTitles = titles;
         newFolderDialog.open();
     }
 
@@ -5450,6 +5470,8 @@ Page {
                     onNewPlaylistPicked: name => root.selectPlaylist(-1, name)
                     onCreateRequested: root.openCreatePlaylistDialog()
                     onNewFolderRequested: root.openNewFolderDialog()
+                    onNewFolderDropRequested: (titles, parentTitles) => root.openNewFolderDialogForMove(titles,
+                                                                                                         parentTitles)
                     // Dragging a row onto a folder or between rows stages a
                     // move; the controller's refusal is shown like any other
                     // playlist edit's (playlistEditMessage).

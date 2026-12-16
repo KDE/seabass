@@ -63,9 +63,18 @@ TestCase {
             treeDragEnabled: true
             property var picked: []
             property var moves: []
+            property var folderDrops: []
             property int folderAsks: 0
             onPlaylistPicked: (index, name) => picked = picked.concat([index + ":" + name])
             onNewFolderRequested: folderAsks++
+            // Like the page: the drop asks for a name, then both edits are
+            // staged (the new folder, and the move into it).
+            onNewFolderDropRequested: (titles, parentTitles) => {
+                folderDrops = folderDrops.concat([titles.join("/") + " > " + parentTitles.join("/")]);
+                Qt.callLater(() => treeEdits = treeEdits.concat(
+                    [{kind: "folder", name: "Fresh", parent: parentTitles},
+                     {kind: "move", titles: titles, parent: parentTitles.concat(["Fresh"]), before: ""}]));
+            }
             // Like the page: the move is staged later (after a lookup), and
             // shows among treeEdits; refuseMoves stands for a refusal.
             property bool refuseMoves: false
@@ -649,6 +658,97 @@ TestCase {
         compare(row(m.list, "Solo").depth, 1);
     }
 
+    // ---- Dropping a row on "New Folder..." (#365) ----
+
+    // A point on the "New Folder..." row, in the list's own coordinates,
+    // where the row stands without the gap's shift of the footer.
+    function newFolderPoint(list) {
+        const row = findChild(list, "newFolderRow");
+        verify(row !== null, "the New Folder row is there");
+        const top = list.footerItem.y + row.y;
+        return Qt.point(120, top + row.height / 2);
+    }
+
+    // A folder dragged onto "New Folder...": the row wears the drop
+    // outline while held, and the drop asks for a new folder holding it
+    // (the signal carries the dragged titles and the level the new
+    // folder goes at), which stages both edits.
+    function test_aFolderDroppedOnNewFolderRowAsksForAFolderHoldingIt() {
+        const m = makeList();
+        const outline = findChild(m.list, "newFolderDropOutline");
+        verify(outline !== null);
+        verify(!outline.visible);
+        dragStart(m.list, "Empty");
+        const p = newFolderPoint(m.list);
+        mouseMove(m.list, p.x, p.y, 20, Qt.LeftButton);
+        tryVerify(() => outline.visible, 2000, "the outline shows while held");
+        verify(m.list.dropPlan !== null && m.list.dropPlan.intoNewFolder === true, "the plan is the new folder");
+        verify(!findChild(m.list, "playlistDropGhost").visible, "no ghost row, only the outline");
+        drop(m.list);
+        tryVerify(() => !outline.visible, 2000, "the outline goes with the drop");
+        compare(m.list.folderDrops.join(), "Empty > ");
+        compare(m.list.moves.length, 0, "no plain move is asked");
+        tryVerify(() => m.list.treeEdits.length === 2, 2000, "both edits staged");
+        compare(JSON.stringify(m.list.treeEdits.map(e => e.kind === "folder"
+                    ? "folder:" + (e.parent ?? []).concat([e.name]).join("/")
+                    : "move:" + e.titles.join("/") + ">" + e.parent.join("/"))),
+                JSON.stringify(["folder:Fresh", "move:Empty>Fresh"]));
+        compare(names(m.list), "All tracks|Sets|Sets/Warmup|Sets/Peak|Solo|Crate|Crate/Inner|Fresh|Empty");
+        compare(row(m.list, "Empty").depth, 1);
+        verify(row(m.list, "Fresh").pendingNew);
+    }
+
+    // The new folder goes where the dragged row was: inside its parent
+    // when that is a folder, at the top level when the parent is a playlist
+    // holding tracks (Engine's both, which cannot hold a folder) or the
+    // row was at the top level.
+    function test_theNewFolderGoesWhereTheDraggedRowWas() {
+        for (const [from, expected] of [["Sets/Warmup", "Sets/Warmup > Sets"],
+                                         ["Crate/Inner", "Crate/Inner > "],
+                                         ["Solo", "Solo > "]]) {
+            const m = makeList();
+            dragStart(m.list, from);
+            const p = newFolderPoint(m.list);
+            mouseMove(m.list, p.x, p.y, 20, Qt.LeftButton);
+            drop(m.list);
+            compare(m.list.folderDrops.join(), expected, from);
+            compare(m.list.moves.length, 0);
+        }
+    }
+
+    // Escape over "New Folder..." stages nothing, and neither does a drop
+    // where creating or moving is off.
+    function test_escapeOrNoCreatingOverNewFolderRowStagesNothing() {
+        const m = makeList();
+        dragStart(m.list, "Empty");
+        const p = newFolderPoint(m.list);
+        mouseMove(m.list, p.x, p.y, 20, Qt.LeftButton);
+        tryVerify(() => findChild(m.list, "newFolderDropOutline").visible, 2000);
+        keyClick(Qt.Key_Escape);
+        verify(!m.list.rowDragging);
+        drop(m.list);
+        compare(m.list.folderDrops.length, 0);
+        compare(m.list.treeEdits.length, 0);
+        compare(m.list.moves.length, 0);
+        // No "New Folder..." row where creating is off: no drop on it.
+        const off = makeList({canCreate: false});
+        verify(!findChild(off.list, "newFolderRow").visible);
+        dragStart(off.list, "Empty");
+        const q = newFolderPoint(off.list);
+        mouseMove(off.list, q.x, q.y, 20, Qt.LeftButton);
+        verify(off.list.dropPlan === null || off.list.dropPlan.intoNewFolder !== true);
+        drop(off.list);
+        compare(off.list.folderDrops.length, 0);
+        // Nor where the host does not move rows.
+        const noMove = makeList({treeDragEnabled: false});
+        dragStart(noMove.list, "Empty");
+        const r = newFolderPoint(noMove.list);
+        mouseMove(noMove.list, r.x, r.y, 20, Qt.LeftButton);
+        verify(noMove.list.dropPlan === null);
+        drop(noMove.list);
+        compare(noMove.list.folderDrops.length, 0);
+    }
+
     // ---- Against the real playlist edit controller, on a stick copy ----
 
     // tests/qml/ -> tests/fixtures/anonymized_library.
@@ -676,6 +776,10 @@ TestCase {
             treeEdits: edits !== null && edits.pendingRevision >= 0 ? edits.stagedTreeEdits() : []
             onTreeMoveRequested: (titles, parentTitles, before) => edits.movePlaylist(pioneer, engine, titles,
                                                                                       parentTitles, before)
+            // Wired like the page: the drop on "New Folder..." stages the
+            // folder and the move into it as one ask.
+            onNewFolderDropRequested: (titles, parentTitles) => edits.createFolderHolding(pioneer, engine, "Fresh",
+                                                                                          parentTitles, titles)
         }
     }
 
@@ -766,6 +870,205 @@ TestCase {
         compare(JSON.stringify(edits.stagedTreeEdits().map(e => e.kind === "folder" ? e.name
                                                          : e.titles.join("/") + ">" + e.parent.join("/"))),
                 JSON.stringify(["Fresh", "Box>Fresh", "Picked>Fresh"]));
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A folder dragged onto "New Folder..." (wired like the page) and
+    // saved: one new folder holding the dragged one, in every library on
+    // the stick (rekordbox, OneLibrary, Engine), and Undo Last Save
+    // takes both back.
+    function test_aFolderDroppedOnNewFolderRowSavesAsOneFolderHoldingIt() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        for (const library of all) {
+            verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const fake = createTemporaryObject(fakeScanComponent, testCase, {
+            playlistTreeRows: [node("Box", 0, true, false), node("Picked", 0, false, true)],
+            playlistTrackCounts: ({"Picked": 1})});
+        const list = createTemporaryObject(realListComponent, testCase, {
+            scanController: fake, edits: edits, pioneer: pioneer, engine: engine});
+        waitForRendering(list);
+        compare(names(list), "All tracks|Box|Picked");
+        // Drag the Box row onto "New Folder..." and let go.
+        dragStart(list, "Box");
+        const p = newFolderPoint(list);
+        mouseMove(list, p.x, p.y, 20, Qt.LeftButton);
+        tryVerify(() => list.dropPlan !== null && list.dropPlan.intoNewFolder === true, 2000, "the plan");
+        drop(list);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        compare(session.pendingCount, 2, "the folder and the move into it");
+        compare(JSON.stringify(edits.stagedTreeEdits().map(e => e.kind === "folder" ? e.name
+                                                         : e.titles.join("/") + ">" + e.parent.join("/"))),
+                JSON.stringify(["Fresh", "Box>Fresh"]));
+        tryVerify(() => names(list) === "All tracks|Picked|Fresh|Box", 2000, "shown as Save will leave it: "
+                   + names(list));
+        saved(session);
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            const playlists = stickFixture.playlistsIn(stick, library);
+            verify(playlists.indexOf("Fresh/Box/In") >= 0, "Fresh/Box/In in " + library + ": "
+                   + JSON.stringify(playlists));
+            verify(playlists.indexOf("Box/In") < 0, "Box/In is gone from " + library + ": "
+                   + JSON.stringify(playlists));
+        }
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Fresh") >= 0,
+                   "Fresh is a top-level folder in " + library);
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Box") < 0,
+                   "Box is no longer top-level in " + library);
+        }
+        // Undo Last Save takes both back.
+        verify(session.canUndo);
+        undone(session);
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            const playlists = stickFixture.playlistsIn(stick, library);
+            verify(playlists.indexOf("Box/In") >= 0, "Box/In is back in " + library + ": " + JSON.stringify(playlists));
+            verify(playlists.indexOf("Fresh/Box/In") < 0, "Fresh/Box/In is gone from " + library);
+        }
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Fresh") < 0,
+                   "Fresh is gone from " + library);
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Box") >= 0, "Box is back in " + library);
+        }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A name already used at that level is refused with the same message
+    // the click gives, and nothing of either edit is staged.
+    function test_aTakenNameForTheDroppedFolderRefusesAndStagesNothing() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        for (const library of all) {
+            verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Taken", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        edits.createFolderHolding(pioneer, engine, "Taken", [], ["Box"]);
+        const said = settledEdits(edits);
+        verify(said.indexOf("There is already a playlist \"Taken\"") === 0, said);
+        compare(session.pendingCount, 0, "nothing staged");
+        compare(edits.stagedTreeEdits().length, 0);
+        // The stick is as it was.
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            verify(stickFixture.playlistsIn(stick, library).indexOf("Box/In") >= 0, library);
+        }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A folder dropped on "New Folder..." under the dragged folder's own
+    // name: the move into the new folder is refused ("cannot go inside
+    // itself"), and the new folder is unstaged again, so neither edit is
+    // staged and the message says why and that nothing is waiting.
+    function test_aRefusedMoveUnstagesTheDroppedFolderAndSaysSo() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        for (const library of all) {
+            verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        // The new folder takes the dragged folder's own name: the folder
+        // stages (the name check skips folders), the move into it is refused.
+        edits.createFolderHolding(pioneer, engine, "Box", [], ["Box"]);
+        const said = settledEdits(edits);
+        verify(said.indexOf("\"Box\" cannot go inside itself") === 0, said);
+        verify(said.indexOf("The new folder \"Box\" is not staged either") > 0, said);
+        compare(session.pendingCount, 0, "neither edit is staged");
+        compare(edits.stagedTreeEdits().length, 0);
+        // The stick is as it was.
+        for (const library of all) {
+            verify(stickFixture.playlistsIn(stick, library).indexOf("Box/In") >= 0, library);
+        }
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Box") >= 0, library);
+        }
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A move the session's stage() refuses -- the stick locked by another
+    // Seabass here -- is said: what happened, why, and what next, and
+    // nothing is staged. (Before, the callback returned without a word.)
+    function test_aMoveTheSessionRefusesAtStagingSaysSoAndStagesNothing() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        for (const library of all) {
+            verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const libraryId = EditSessionRegistry.libraryIdForPath(pioneer);
+        verify(libraryId.length > 0, "the stick has a library id");
+        const session = EditSessionRegistry.sessionFor(libraryId);
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        // Another Seabass takes the library's lock: the session's stage()
+        // refuses the move when its lookup lands.
+        controllerFixture.holdLibraryAsAnotherInstance(libraryId);
+        edits.movePlaylist(pioneer, engine, ["Box", "In"], [], "");
+        const said = settledEdits(edits);
+        verify(said.indexOf("was not staged") >= 0, said);
+        verify(said.indexOf("locked") >= 0, said);
+        verify(said.indexOf("Nothing is waiting to be saved") >= 0, said);
+        compare(session.pendingCount, 0, "nothing staged");
+        compare(edits.stagedTreeEdits().length, 0);
+        controllerFixture.releaseOtherInstanceHold();
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A move asked while a save writes is refused at once, with what
+    // happened, why, and what next -- not only the save's own sentence.
+    function test_aMoveAskedWhileASaveWritesIsRefusedAndSaysSo() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        for (const library of all) {
+            verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "Pre"), edits.errorMessage);
+        tryCompare(edits, "busy", false, 60000);
+        compare(session.pendingCount, 1, "the folder is staged");
+        // The save starts (writing is set at once), then the move is asked.
+        session.save();
+        tryCompare(session, "writing", true, 5000);
+        edits.movePlaylist(pioneer, engine, ["Box", "In"], [], "");
+        const said = edits.errorMessage;
+        verify(said.indexOf("was not staged") >= 0, said);
+        verify(said.indexOf("saving") >= 0, said);
+        verify(said.indexOf("Nothing is waiting to be saved") >= 0, said);
+        tryVerify(() => !session.writing, 120000, "the save finishes");
+        compare(session.pendingCount, 0, "only the save's folder went");
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
