@@ -18,8 +18,12 @@ import SeabassGui
 // playlists from either place stays in sync.
 ListView {
     id: root
-    // Not draggable when everything already fits.
-    interactive: contentHeight > height
+    // Not draggable when everything already fits, and not while the pointer
+    // is down on a row that can be dragged away: the list would scroll under
+    // the pointer (Qt 6.8 on macOS), and the row is dropped where the pointer
+    // is.
+    interactive: contentHeight > height && !rowHeld
+    property bool rowHeld: false
     required property var scanController
     property string searchQuery: ""
     property int selectedIndex: 0
@@ -997,6 +1001,7 @@ ListView {
             y: root.gapShiftFor(contentTop)
             Behavior on y { NumberAnimation { duration: Theme.shortTransitionDuration } }
         }
+        onHeldChanged: root.rowHeld = held
         onRowDragStarted: root.beginRowDrag(treeRow)
         onRowDragMoved: scenePosition => root.moveRowDrag(scenePosition)
         onRowDragFinished: root.endRowDrag()

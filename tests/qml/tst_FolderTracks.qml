@@ -461,6 +461,18 @@ TestCase {
     // ---- Moving rows onto a folder still to be made ----
 
     // A point on a sidebar row, in the list's coordinates (f: 0 top, 1 bottom).
+    // Every row has come to rest: the gap's shift is animated, and a point
+    // on a row is read where the row is shown.
+    function rowsAtRest(list) {
+        for (const item of list.contentItem.children) {
+            if (item.transform !== undefined && item.transform.length > 0
+                    && item.transform[0].y !== list.gapShiftFor(item.y)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     function pointOn(list, path, f) {
         const at = list.model.indexOf(path);
         verify(at >= 0, path + " is listed");
@@ -490,6 +502,7 @@ TestCase {
                 tryVerify(() => list.rowDragging, 2000, from + " is dragged");
                 let p = start;
                 for (let i = 0; i < 60; ++i) {
+                    tryVerify(() => rowsAtRest(list), 2000, "rows at rest");
                     const goal = pointOn(list, fresh, 0.5);
                     if (Math.abs(goal.y - p.y) < 2) {
                         break;

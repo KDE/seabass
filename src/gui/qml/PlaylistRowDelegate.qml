@@ -84,6 +84,10 @@ Rectangle {
     readonly property bool dragging: rowDrag.active
     property bool moveDropTarget: false
     property bool pendingMove: false
+    // The pointer is down on a row that can be dragged away, or it is
+    // being: the list under it must not scroll (Qt 6.8 on macOS scrolls it
+    // before the drag handler takes over).
+    readonly property bool held: dragEnabled && (rowDrag.centroid.pressedButtons !== Qt.NoButton || rowDrag.active)
     signal rowDragStarted()
     signal rowDragMoved(point scenePosition)
     signal rowDragFinished()
