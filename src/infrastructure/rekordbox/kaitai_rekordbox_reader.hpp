@@ -54,7 +54,8 @@ public:
 // `cuesDamaged` is set when cues the files hold may be missing from the
 // result: a legacy list could not be read, and the modern ones do not
 // hold as many. It is set as well before AnalysisFileUnreadable is thrown.
-// Without it such a legacy list throws too: the caller has no way to tell.
+// Without it such a legacy list throws too, and so does a file of the pair
+// that is there and cannot be read whole: the caller has no way to tell.
 //
 // With `cueLists`, also compares the two generations of cue list in the
 // bytes just read, the way the cue list audit does

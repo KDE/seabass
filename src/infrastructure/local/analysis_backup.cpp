@@ -48,7 +48,8 @@ constexpr std::uint32_t Pqtz = 0x5051545a;  // "PQTZ"
 std::optional<std::string> readIfThere(const fs::path &path)
 {
     std::error_code ec;
-    if (!fs::exists(path, ec)) {
+    // Prefixed, since Windows calls a file past MAX_PATH absent.
+    if (!fs::exists(longPathSafe(path), ec)) {
         if (ec) {
             throw std::runtime_error("cannot look for " + pathToUtf8(path) + ": " + ec.message());
         }
@@ -175,14 +176,14 @@ std::optional<BackedUpAnalysis> readAnlzAnalysisForBackup(const fs::path &pionee
             const fs::path path = anlzSetFile(pioneerRoot, analyzePath, extension);
             if (!detailedWaveforms && !dat) {
                 std::error_code ec;
-                if (fs::exists(path, ec) || ec) {
+                if (fs::exists(longPathSafe(path), ec) || ec) {
                     analysis.partsNotKept.push_back(extension);
                 }
                 continue;
             }
             try {
                 std::error_code ec;
-                if (const auto size = fs::file_size(path, ec); !ec && size > AnalysisPartLimit) {
+                if (const auto size = fs::file_size(longPathSafe(path), ec); !ec && size > AnalysisPartLimit) {
                     throw std::runtime_error(std::to_string(size) + " bytes, more than an analysis file is: not kept");
                 }
                 auto bytes = readIfThere(path);

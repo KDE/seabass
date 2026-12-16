@@ -435,7 +435,18 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
     // damage, not a missing file, so the cues it holds are reported as
     // possibly missing rather than as never analysed.
     bool damaged = false;
+    // A caller that does not ask for it must not take the file for one
+    // without cues: an undo would be planned on that.
+    const auto refuseDamaged = [&](bool wantExt) {
+        if (damaged && !cuesDamaged) {
+            if (cueLists) {
+                *cueLists = CueListsCheck::Unreadable;
+            }
+            throw AnalysisFileUnreadable(anlzRelativePath(analyzePath, wantExt) + " could not be read whole");
+        }
+    };
     auto bytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/true), &damaged);
+    refuseDamaged(true);
     // A pulled stick leaves files of 0 bytes: no file, and none to write to.
     if (!bytes || bytes->empty()) {
         if (cueLists) {
@@ -451,6 +462,7 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
     // one of the pair (8 KB against 167 KB on a real track), and a missing
     // one just yields nothing.
     auto datBytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/false), &damaged);
+    refuseDamaged(false);
     if (cueLists) {
         // The cue list audit's own comparison, of the bytes in hand. A
         // file missing or not an analysis file is unreadable there too.

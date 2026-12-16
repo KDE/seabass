@@ -112,7 +112,7 @@ std::string readForBackup(const fs::path &path)
     });
     if (!read || !contents) {
         throw std::runtime_error("could not read " + pathToUtf8(path) + " to back it up"
-                                 + infrastructure::lastReplaceNote() + (why.empty() ? "" : ": " + why));
+                                 + (why.empty() ? "" : ": " + why) + infrastructure::lastReplaceNote());
     }
     return std::move(*contents);
 }
@@ -650,7 +650,7 @@ void noteAbsentIn(Manifest &manifest, const std::vector<std::string> &filePaths,
     for (const std::string &file : filePaths) {
         const fs::path source = pathFromUtf8(file);
         std::error_code existsEc;
-        if (fs::exists(source, existsEc) || existsEc) {
+        if (fs::exists(longPathSafe(source), existsEc) || existsEc) {
             throw std::runtime_error(pathToUtf8(source) + " is there, so it cannot be recorded as absent");
         }
         const std::string recorded = recordedPathFor(source);
@@ -1389,8 +1389,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         const fs::path to = resolveRecordedPath(note.to);
         std::error_code fromEc;
         std::error_code toEc;
-        const bool atFrom = fs::exists(from, fromEc);
-        const bool atTo = fs::exists(to, toEc);
+        const bool atFrom = fs::exists(longPathSafe(from), fromEc);
+        const bool atTo = fs::exists(longPathSafe(to), toEc);
         if (fromEc || toEc) {
             m_lastRestoreError = "could not tell whether " + pathToUtf8(fromEc ? from : to) + " is there";
             return false;
@@ -1405,7 +1405,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             return false;
         }
         std::error_code sizeEc;
-        const std::uintmax_t size = fs::file_size(to, sizeEc);
+        const std::uintmax_t size = fs::file_size(longPathSafe(to), sizeEc);
         if (sizeEc) {
             m_lastRestoreError = "could not read the size of " + pathToUtf8(to) + ": " + sizeEc.message();
             return false;
@@ -1433,7 +1433,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         // protected rather than quietly written over -- and it is also
         // what the free-space check is computed from.
         std::error_code existsEc;
-        if (fs::exists(target, existsEc) || existsEc) {
+        if (fs::exists(longPathSafe(target), existsEc) || existsEc) {
             currentPaths.push_back(pathToUtf8(target));
         }
     }
@@ -1442,7 +1442,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     for (const std::string &recorded : manifest.absent) {
         const fs::path target = resolveRecordedPath(recorded);
         std::error_code existsEc;
-        if (fs::exists(target, existsEc) || existsEc) {
+        if (fs::exists(longPathSafe(target), existsEc) || existsEc) {
             currentPaths.push_back(pathToUtf8(target));
         }
     }
@@ -1508,7 +1508,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             beforeRemovalHook()(pathToUtf8(target));
         }
         std::error_code existsEc;
-        if (!fs::exists(target, existsEc) && !existsEc) {
+        if (!fs::exists(longPathSafe(target), existsEc) && !existsEc) {
             // Gone already -- or the stick is gone with it, which is a
             // pulled stick and a file still on it. removeEntry() answers
             // "gone" for both; the record on the stick tells them apart.

@@ -7,6 +7,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
+#include <cerrno>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -44,12 +45,15 @@ inline std::optional<std::string> readWholeFile(const std::filesystem::path &pat
         return std::nullopt;
     };
     const std::filesystem::path prefixed = longPathSafe(path);
+    errno = 0;
     std::ifstream in(prefixed, std::ios::binary);
+    const int openError = errno;
     if (opened) {
         *opened = in.is_open();
     }
     if (!in.is_open()) {
-        return failed("it does not open");
+        return failed("it does not open"
+                      + (openError ? " (" + std::generic_category().message(openError) + ")" : std::string()));
     }
     std::error_code ec;
     const std::uintmax_t size = std::filesystem::file_size(prefixed, ec);
@@ -65,6 +69,9 @@ inline std::optional<std::string> readWholeFile(const std::filesystem::path &pat
         }
     }
     if (came != size) {
+        if (const auto now = std::filesystem::file_size(prefixed, ec); !ec && now != size) {
+            return failed("it changed while it was read");
+        }
         return failed(std::to_string(came) + " of its " + std::to_string(size) + " bytes came");
     }
     if (in.peek() != std::ifstream::traits_type::eof()) {

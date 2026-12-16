@@ -9,16 +9,19 @@
 // The undo record's side is in filesystem_backup_store_error_paths_test.
 
 #include <cassert>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_byte_source.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/whole_file.hpp"
 #include "infrastructure/zip_archive_writer.hpp"
 
@@ -80,7 +83,7 @@ int main()
     {
         std::string why;
         bool opened = true;
-        assert(!readWholeFile(root / "none.bin", &why, &opened) && !opened && contains(why, "does not open"));
+        assert(!readWholeFile(root / "none.bin", &why, &opened) && !opened && contains(why, "does not open (" + std::generic_category().message(ENOENT) + ")"));
         for (const std::size_t stop : {std::size_t{0}, std::size_t{3}}) {
             const ReadStops stops(file, stop);
             opened = false;
@@ -104,6 +107,15 @@ int main()
         assert(!read && contains(why, "grew"));
         assert(readWholeFile(growing) == "first and more");
         std::cout << "case: a file that grows while it is read OK\n";
+
+        readStopsAtForTesting() = [&](const std::string &) -> std::optional<std::size_t> {
+            fs::resize_file(growing, 5);
+            return 5;
+        };
+        const auto shrunk = readWholeFile(growing, &why);
+        readStopsAtForTesting() = nullptr;
+        assert(!shrunk && contains(why, "it changed while it was read"));
+        std::cout << "case: a file that shrinks while it is read OK\n";
     }
 
     // An analysis file: not there is no cues, cut short is damage.
@@ -120,6 +132,39 @@ int main()
         assert(damaged);
         assert(!source.read(relative) && "nor to a reader that does not ask");
         std::cout << "case: an analysis file cut short is damaged, one not there is not OK\n";
+    }
+
+    // The cue reader, asked by a caller that does not ask for damage: a file
+    // of the pair cut short is refused, never read as one without cues.
+    {
+        using namespace seabass::infrastructure::rekordbox;
+        const fs::path pioneer = root / "cues" / "PIONEER";
+        const fs::path set = pioneer / "USBANLZ" / "P001";
+        const std::string analyzePath = "/PIONEER/USBANLZ/P001/ANLZ0000.DAT";
+        // The file header alone: an analysis file with no section in it.
+        const std::string header = std::string("PMAI\0\0\0\x1c\0\0\0\x1c", 12) + std::string(16, '\0');
+        writeFile(set / "ANLZ0000.DAT", header);
+        writeFile(set / "ANLZ0000.EXT", header);
+        FilesystemAnlzSource source(pathToUtf8(pioneer));
+        const auto whole = readAnalysisFileCues(source, analyzePath);
+        assert(whole && whole->empty() && "precondition: both files whole read as no cues");
+        for (const char *name : {"ANLZ0000.EXT", "ANLZ0000.DAT"}) {
+            const ReadStops stops(set / name, 10);
+            std::string refusal;
+            try {
+                readAnalysisFileCues(source, analyzePath);
+            } catch (const AnalysisFileUnreadable &e) {
+                refusal = e.what();
+            }
+            if (!contains(refusal, name) || !contains(refusal, "could not be read whole")) {
+                std::cerr << "a cut " << name << " was not refused: \"" << refusal << "\"\n";
+                return 1;
+            }
+            bool damaged = false;
+            readAnalysisFileCues(source, analyzePath, nullptr, &damaged);
+            assert(damaged && "a caller that asks is told");
+        }
+        std::cout << "case: the cues of an analysis file cut short are refused OK\n";
     }
 
     {

@@ -440,7 +440,8 @@ SaveContext::BackupPlan SaveContext::planBackup(const std::vector<BackupTarget> 
             // A stat that fails is not "absent": that file goes the
             // ordinary way, and a removal is never recorded on a guess.
             std::error_code ec;
-            absent = !fs::exists(pathFromUtf8(target.file), ec) && !ec;
+            // Prefixed, since Windows calls a file past MAX_PATH absent.
+            absent = !fs::exists(infrastructure::longPathSafe(pathFromUtf8(target.file)), ec) && !ec;
         }
         add(target.file, target.label, absent);
     }

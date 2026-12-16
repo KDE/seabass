@@ -121,7 +121,7 @@ public:
                 return file.bytes;
             }
         }
-        return FilesystemAnlzSource::read(relativePath);
+        return FilesystemAnlzSource::read(relativePath, damaged);
     }
 
 private:
