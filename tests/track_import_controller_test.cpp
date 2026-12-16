@@ -6791,6 +6791,64 @@ int main(int argc, char **argv)
             std::cout << "case 33o (the stick pulled during the flush: said as that) OK\n";
         }
 
+        // 33p. A controller that goes while the tracks copied ahead are
+        //      written out keeps the stick's write lock until that has
+        //      ended: the copy's files are taken off under it.
+        {
+            auto gone = std::make_unique<TrackImportController>();
+            gone->setExperimentalEnabled(true);
+            gone->setAnalyserForTesting(
+                [hold](const std::string &, const application::CancellationToken &, std::string *) {
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                    while (hold->load() && std::chrono::steady_clock::now() < until) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    return std::shared_ptr<const ImportAnalysis>();
+                });
+            gone->setAheadFlushForTesting([flushHeld, inFlush]() {
+                inFlush->store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                return std::string();
+            });
+            writeWav(computer / "Gone" / "gone one.wav", 44100, 100);
+            writeWav(computer / "Gone" / "gone two.wav", 44100, 101);
+            hold->store(true);
+            assert(session->pendingCount() == 0);
+            assert(gone->importFiles(pioneer,
+                                     engine,
+                                     {QUrl::fromLocalFile(pathToQString(computer / "Gone"))},
+                                     QStringLiteral("Gone"),
+                                     true));
+            assert(waitUntil([&] {
+                return gone->canImportNow();
+            }));
+            assert(gone->importNow());
+            assert(waitUntil([&] {
+                return gone->aheadOnStick() == 2;
+            }));
+            holdTheFlush();
+            gone.reset();
+            // The flush still holds the copy: the lock stays with it.
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+            bool letGo = false;
+            while (!letGo && std::chrono::steady_clock::now() < until) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                letGo = lockFree();
+            }
+            std::cerr << "  33p lock let go during the flush: " << letGo << "\n";
+            assert(!letGo && "the lock stays while the flush holds the copy");
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return lockFree() && waitingFiles().empty();
+            }));
+            session->discard();
+            std::cout << "case 33p (a controller gone during the flush keeps the lock until it has ended) OK\n";
+        }
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }

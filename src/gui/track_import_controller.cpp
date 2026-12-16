@@ -154,13 +154,19 @@ TrackImportController::~TrackImportController()
         // A copy ahead goes on its own: its files are taken off, and its
         // lock let go, on a thread, once the save that takes them has
         // ended, or at once when none runs. Never here: the stick may not
-        // answer.
+        // answer. A flush still running holds the copy too: the lock is
+        // let go only after it has ended, so that the copy's files are
+        // taken off under it.
         m_ahead->cancel();
-        auto end = [ahead = std::move(m_ahead), locks = std::move(m_aheadLocks)]() mutable {
-            (void)QtConcurrent::run([ahead = std::move(ahead), locks = std::move(locks)]() mutable {
-                ahead.reset();
-                locks.reset();
-            });
+        auto end = [ahead = std::move(m_ahead),
+                    locks = std::move(m_aheadLocks),
+                    flush = m_aheadFlushing ? m_aheadFlush : QFuture<QString>()]() mutable {
+            (void)QtConcurrent::run(
+                [ahead = std::move(ahead), locks = std::move(locks), flush = std::move(flush)]() mutable {
+                    flush.waitForFinished();
+                    ahead.reset();
+                    locks.reset();
+                });
         };
         if (m_aheadSaving && m_session && m_session->writing()) {
             connect(m_session, &LibraryEditSession::saveFinished, m_session, end, Qt::SingleShotConnection);
@@ -1861,10 +1867,13 @@ void TrackImportController::finishAhead(bool staged)
     // so that it does not leave out tracks the person still takes in.
     const bool awaitAnswer = !m_possibleDuplicates.empty();
     emit aheadChanged();
-    runAhead(
-        [ahead = m_ahead, hook = m_aheadFlushForTesting]() {
-            ahead->wait();
-            if (ahead->cancelRequested()) {
+    m_aheadFlush = runAhead(
+        [ahead = m_ahead, hook = m_aheadFlushForTesting]() mutable {
+            // Let go of the copy before the task ends, not when the task
+            // is deleted: the controller's destructor waits for that end.
+            const auto held = std::move(ahead);
+            held->wait();
+            if (held->cancelRequested()) {
                 return QString();
             }
             if (hook) {
@@ -1872,13 +1881,14 @@ void TrackImportController::finishAhead(bool staged)
                     return QString::fromStdString(failed);
                 }
             }
-            if (ahead->cancelRequested()) {
+            if (held->cancelRequested()) {
                 return QString();
             }
-            return QString::fromStdString(ahead->flush());
+            return QString::fromStdString(held->flush());
         },
         [this, awaitAnswer](const QString &flushError) {
             m_aheadFlushing = false;
+            m_aheadFlush = {};
             if (std::exchange(m_aheadCancelled, false)) {
                 dropAhead();
                 return;
@@ -2063,7 +2073,8 @@ void TrackImportController::holdSaves(bool on)
     });
 }
 
-void TrackImportController::runAhead(std::function<QString()> work, std::function<void(const QString &)> then)
+QFuture<QString> TrackImportController::runAhead(std::function<QString()> work,
+                                                 std::function<void(const QString &)> then)
 {
     auto *watcher = new QFutureWatcher<QString>(this);
     connect(watcher, &QFutureWatcher<QString>::finished, this, [watcher, then = std::move(then)]() {
@@ -2071,7 +2082,9 @@ void TrackImportController::runAhead(std::function<QString()> work, std::functio
         watcher->deleteLater();
         then(result);
     });
-    watcher->setFuture(QtConcurrent::run(std::move(work)));
+    QFuture<QString> future = QtConcurrent::run(std::move(work));
+    watcher->setFuture(future);
+    return future;
 }
 
 void TrackImportController::cancelCopy()

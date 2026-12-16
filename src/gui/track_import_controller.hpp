@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <QFuture>
 #include <QFutureWatcher>
 #include <QObject>
 #include <QPointer>
@@ -552,7 +553,7 @@ private:
     // lock. `on` false lets save() be the session's own again.
     void holdSaves(bool on);
     // `work` on the write pool, `then` here with what it returned.
-    void runAhead(std::function<QString()> work, std::function<void(const QString &)> then);
+    QFuture<QString> runAhead(std::function<QString()> work, std::function<void(const QString &)> then);
 
     QPointer<LibraryEditSession> m_session;
     QFutureWatcher<PreparedImport> m_watcher;
@@ -672,6 +673,9 @@ private:
     // The files are being flushed, before the save: a Cancel then takes
     // them off rather than saving them.
     bool m_aheadFlushing = false;
+    // The flush task while m_aheadFlushing: it holds the copy ahead until
+    // it ends, so the destructor keeps the lock until then.
+    QFuture<QString> m_aheadFlush;
     // Save was pressed while the copy held the lock (holdSaves()).
     bool m_aheadSaveAsked = false;
     // Copied and flushed, held back from the save while the offer's
