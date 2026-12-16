@@ -338,7 +338,7 @@ public:
     }
     int aheadTotal() const
     {
-        return m_ahead ? static_cast<int>(m_aheadPlan.size()) : 0;
+        return m_ahead ? static_cast<int>(m_aheadFiles.size()) : 0;
     }
     // Starts copying the offer's files to the stick while the analysis
     // runs, the stick's write lock held from now until the save that
