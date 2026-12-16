@@ -4733,7 +4733,7 @@ Page {
                     : canImportNow ? [{key: "importNow",
                                        text: (root.trackImportController.importNowCount ?? 0) === 1
                                            ? qsTr("Import 1 track")
-                                           : qsTr("Import %1 tracks").arg(root.trackImportController.importNowCount ?? 0)}]
+                                           : qsTr("Import %n tracks", "", root.trackImportController.importNowCount ?? 0)}]
                     : []
                 onActionTriggered: (key) => {
                     if (key === "resumeQueue") {
@@ -4810,10 +4810,10 @@ Page {
                                          ? qsTr("%1 of 1 track copied to the stick. It is saved in a moment. Do not "
                                                 + "remove the stick until then.")
                                                .arg(root.trackImportController.aheadOnStick ?? 0)
-                                         : qsTr("%1 of %2 tracks copied to the stick. They are saved in a moment. Do not "
-                                                + "remove the stick until then.")
-                                               .arg(root.trackImportController.aheadOnStick ?? 0)
-                                               .arg(root.trackImportController.aheadTotal ?? 0))
+                                         : qsTr("%1 of %n tracks copied to the stick. They are saved in a moment. Do not "
+                                                + "remove the stick until then.", "",
+                                                root.trackImportController.aheadTotal ?? 0)
+                                               .arg(root.trackImportController.aheadOnStick ?? 0))
                     // Save pressed during the analysis: answered here, or it
                     // looks as if it did nothing.
                     : copyingAhead && root.trackImportController.aheadSaveAsked === true
@@ -4829,10 +4829,10 @@ Page {
                                           ? qsTr("%1 of 1 track copied to the stick. It is saved as soon as the analysis "
                                                  + "is done. Do not remove the stick until then.")
                                                 .arg(root.trackImportController.aheadOnStick ?? 0)
-                                          : qsTr("%1 of %2 tracks copied to the stick. They are saved as soon as the "
-                                                 + "analysis is done. Do not remove the stick until then.")
-                                                .arg(root.trackImportController.aheadOnStick ?? 0)
-                                                .arg(root.trackImportController.aheadTotal ?? 0))
+                                          : qsTr("%1 of %n tracks copied to the stick. They are saved as soon as the "
+                                                 + "analysis is done. Do not remove the stick until then.", "",
+                                                 root.trackImportController.aheadTotal ?? 0)
+                                                .arg(root.trackImportController.aheadOnStick ?? 0))
                     : qsTr("Nothing is written until you save.")
                 summary: copying ? root.trackImportController.copyText ?? ""
                     : copyDone ? root.copyDoneText
