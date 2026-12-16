@@ -1899,12 +1899,20 @@ void TrackImportController::finishAhead(bool staged)
                                "waits for Save."));
                 return;
             }
-            if (!m_session || m_session->writing() || !m_session->stickPresent()) {
+            if (!m_session) {
+                dropAhead();
+                return;
+            }
+            if (!m_session->stickPresent()) {
+                dropAhead(tr("%1 was removed while the tracks copied ahead were written out, so nothing was saved. "
+                             "The import waits for Save: plug %1 back in, then press Save.")
+                              .arg(m_session->stickName()));
+                return;
+            }
+            if (m_session->writing()) {
                 dropAhead(
-                    tr("The stick changed while the tracks copied ahead were "
-                       "written out, so they were "
-                       "taken off again. The import waits for Save: press Save "
-                       "when the stick is ready."));
+                    tr("Another save started while the tracks copied ahead were written out, so they were "
+                       "taken off again. The import waits for Save: press Save once that save has finished."));
                 return;
             }
             if (awaitAnswer && !m_aheadSaveAsked) {

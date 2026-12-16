@@ -6752,6 +6752,37 @@ int main(int argc, char **argv)
             std::cout << "case 33n (the write lock cannot be made: said in words) OK\n";
         }
 
+        // 33o. The stick pulled while the tracks copied ahead are written
+        //      out: said as that, not as a stick that changed.
+        {
+            controller.setAheadFlushForTesting([flushHeld, inFlush]() {
+                inFlush->store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                return std::string();
+            });
+            writeWav(computer / "Out" / "out one.wav", 44100, 98);
+            writeWav(computer / "Out" / "out two.wav", 44100, 99);
+            importNow(computer / "Out", QStringLiteral("Out"));
+            holdTheFlush();
+            const QString strength = session->stickIdentityStrength();
+            session->setStickPresent(false, strength);
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !controller.copyingAhead() && lockFree();
+            }));
+            std::cerr << "  33o said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().contains(
+                QLatin1String("was removed while the tracks copied ahead were written out")));
+            assert(controller.errorMessage().contains(QLatin1String("plug ")));
+            assert(finished.isEmpty() && session->pendingCount() > 0);
+            session->setStickPresent(true, strength);
+            session->discard();
+            std::cout << "case 33o (the stick pulled during the flush: said as that) OK\n";
+        }
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }
