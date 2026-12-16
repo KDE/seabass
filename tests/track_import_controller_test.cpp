@@ -6907,6 +6907,42 @@ int main(int argc, char **argv)
             std::cout << "case 33q (possible duplicates answered during the flush: the answer holds) OK\n";
         }
 
+        // 33r. The stick pulled while the tracks copied ahead wait for the
+        //      answer about possible duplicates: said as that, the lock let
+        //      go at once, and nothing is saved when the result closes.
+        {
+            writeWav(computer / "Unplugged" / "unplugged one.wav", 44100, 120);
+            writeWav(computer / "Unplugged" / "unplugged two.wav", 44100, 121);
+            writeWav(computer / "Unplugged" / "now one.wav", 44100, 122);
+            importNow(computer / "Unplugged", QStringLiteral("Unplugged"));
+            finished.clear();
+            hold->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead();
+            }));
+            assert(controller.lastResult().value("possibleDuplicates").toInt() == 1);
+            assert(finished.isEmpty() && !lockFree() && "the copy waits for the answer");
+            const QString strength = session->stickIdentityStrength();
+            session->setStickPresent(false, strength);
+            assert(waitUntil([&] {
+                return lockFree();
+            }));
+            std::cerr << "  33r said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().contains(QLatin1String("was removed while the import waited")));
+            assert(controller.errorMessage().contains(QLatin1String("plug ")));
+            controller.resultClosed();
+            QCoreApplication::processEvents();
+            assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
+            assert(controller.errorMessage().contains(QLatin1String("was removed while the import waited")));
+            session->setStickPresent(true, strength);
+            assert(waitUntil([&] {
+                return waitingFiles().empty();
+            }));
+            assert(!onStickNamed("unplugged one.wav") && !onStickNamed("unplugged two.wav"));
+            session->discard();
+            std::cout << "case 33r (the stick pulled while the answer is open: said, nothing saved) OK\n";
+        }
+
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
     }

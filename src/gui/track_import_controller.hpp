@@ -545,6 +545,9 @@ private:
     // The answer to the possible duplicates came without taking them in
     // (the result closed, or Save pressed): the copy ahead is saved.
     void saveAwaited();
+    // What a stick pulled while the copy waited for the answer to its
+    // possible duplicates means (saveAwaited()).
+    QString aheadGoneWhileAwaiting() const;
     void dropAhead(const QString &why = {});
     // While the copy ahead holds the stick's write lock, a Save pressed
     // is answered by the save it starts (saveAhead()), which saves every

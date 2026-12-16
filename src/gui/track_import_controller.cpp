@@ -674,6 +674,11 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
             // be read or written.
             connect(m_session, &LibraryEditSession::stickPresenceChanged, this, [this]() {
                 if (m_session && !m_session->stickPresent()) {
+                    // The tracks copied ahead that waited for the answer
+                    // about possible duplicates cannot be saved now.
+                    if (m_aheadAwaiting) {
+                        dropAhead(aheadGoneWhileAwaiting());
+                    }
                     clearQueue(tr("%1 was removed.").arg(m_session->stickName()),
                                tr("Plug %1 back in, then offer them again to import them.")
                                    .arg(m_session->stickName()));
@@ -1968,7 +1973,18 @@ void TrackImportController::saveAwaited()
         dropAhead();
         return;
     }
+    if (!m_session->stickPresent()) {
+        dropAhead(aheadGoneWhileAwaiting());
+        return;
+    }
     saveAhead();
+}
+
+QString TrackImportController::aheadGoneWhileAwaiting() const
+{
+    return tr("%1 was removed while the import waited for your answer about possible duplicates, so nothing was "
+              "saved. The import waits for Save: plug %1 back in, then press Save.")
+        .arg(m_session ? m_session->stickName() : QString());
 }
 
 void TrackImportController::saveAhead()
