@@ -2040,8 +2040,9 @@ void TrackImportController::dropAhead(const QString &why)
     const bool saveAsked = std::exchange(m_aheadSaveAsked, false) && why.isEmpty();
     // What waits for Save copies from the computer again: these files go,
     // or, without the stick, are no longer held, and any import into
-    // their folder sweeps them.
-    if (m_session) {
+    // their folder sweeps them. Not while a save runs: it reads these
+    // changes on its own thread, and what it takes it writes out itself.
+    if (m_session && !m_session->writing()) {
         for (const auto &change : m_session->pendingChanges()) {
             if (const auto import = std::dynamic_pointer_cast<ImportTrackChange>(change)) {
                 import->clearCopiedAhead();
