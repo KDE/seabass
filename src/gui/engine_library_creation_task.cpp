@@ -249,6 +249,11 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
             result.playlistsRenamed << QString::fromStdString(infrastructure::engine::describePlaylistRenamed(entry));
         }
         for (const auto &entry : creation.playlistsNotCreated) {
+            if (entry.tracksNamed) {
+                // Its tracks' sentence names it with the reason already
+                // (#336); a second line would say the same playlist twice.
+                continue;
+            }
             result.playlistsNotCreated << QString::fromStdString(
                 infrastructure::engine::describePlaylistNotCreated(entry));
         }

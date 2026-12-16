@@ -443,12 +443,19 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
     std::map<std::pair<std::uint32_t, std::int64_t>, std::size_t> duplicateIndex;
     // source playlist id -> its "could not be added" entry, one per playlist
     std::map<std::uint32_t, std::size_t> failureIndex;
+    // source playlist id -> its "playlist not created" entry, one per playlist
+    std::map<std::uint32_t, std::size_t> notCreatedIndex;
+    // (source playlist id, Engine track id) already named there: a track the
+    // source lists twice in such a playlist is one track left out, not two.
+    std::set<std::pair<std::uint32_t, std::int64_t>> notCreatedTracks;
     for (const auto &[id, entries] : members) {
         if (cancel.cancelled()) {
             break;
         }
         const auto playlist = made.find(id);
         if (playlist != made.end()) {
+            // The playlist was made: add its tracks at the positions the
+            // source recorded.
             std::vector<PlaylistMember> ordered = entries;
             std::stable_sort(ordered.begin(), ordered.end(), [](const PlaylistMember &a, const PlaylistMember &b) {
                 const bool aPlaced = a.position >= 0;
@@ -508,9 +515,40 @@ int createPlaylists(djinterop::database &db, const std::vector<domain::PlaylistI
                     }
                 }
             }
+        } else {
+            // The playlist was not created, named in playlistsNotCreated
+            // below, so its tracks have no place to go. They are named
+            // here with their playlist too, not dropped without a word
+            // (#336); the tracks themselves stay in the library.
+            const auto refusedIt = refused.find(id);
+            const PlaylistNotCreatedWhy why =
+                refusedIt != refused.end() ? refusedIt->second.why : PlaylistNotCreatedWhy::CreateFailed;
+            for (const PlaylistMember &member : entries) {
+                if (!notCreatedTracks.insert({id, member.track.id()}).second) {
+                    continue;
+                }
+                const auto seen = notCreatedIndex.find(id);
+                if (seen != notCreatedIndex.end()) {
+                    PlaylistEntryNotAdded &existing = result.playlistEntriesNotAdded[seen->second];
+                    ++existing.failedTracks;
+                    if (existing.failedExamples.size() < 3) {
+                        existing.failedExamples.push_back(member.title);
+                    }
+                } else {
+                    PlaylistEntryNotAdded notAdded;
+                    notAdded.playlistPath = spelled(id);
+                    notAdded.playlistNotCreated = true;
+                    notAdded.notCreatedWhy = why;
+                    notAdded.failedTracks = 1;
+                    notAdded.failedExamples.push_back(member.title);
+                    notCreatedIndex.emplace(id, result.playlistEntriesNotAdded.size());
+                    result.playlistEntriesNotAdded.push_back(std::move(notAdded));
+                    if (refusedIt != refused.end()) {
+                        refusedIt->second.tracksNamed = true;
+                    }
+                }
+            }
         }
-        // A membership whose playlist was not created is covered by
-        // playlistsNotCreated; its track stays in the library itself.
         reporter.tick(++done);
     }
     reporter.finish();
@@ -1258,34 +1296,57 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
 
 using infrastructure::ScratchDirGuard;
 
+namespace
+{
+// The parenthetical reason a playlist was not created, shared by
+// describePlaylistNotCreated and the track lines that name the same
+// playlist (#336).
+std::string notCreatedReason(PlaylistNotCreatedWhy why)
+{
+    switch (why) {
+    case PlaylistNotCreatedWhy::ParentNotInSource:
+        return "its folder is not in the source";
+    case PlaylistNotCreatedWhy::InParentCycle:
+        return "the source lists it inside itself";
+    case PlaylistNotCreatedWhy::FolderNotCreated:
+        return "its folder could not be created";
+    case PlaylistNotCreatedWhy::NotInSourceTree:
+        return "it is not in the source's playlist list";
+    case PlaylistNotCreatedWhy::NoFoldersInThisEngine:
+        return "this Engine library version has no folders";
+    case PlaylistNotCreatedWhy::CreateFailed:
+        return "Engine did not accept it";
+    }
+    return "";
+}
+}  // namespace
+
 std::string describePlaylistNotCreated(const PlaylistNotCreated &entry)
 {
-    const char *reason = "";
-    switch (entry.why) {
-    case PlaylistNotCreatedWhy::ParentNotInSource:
-        reason = "its folder is not in the source";
-        break;
-    case PlaylistNotCreatedWhy::InParentCycle:
-        reason = "the source lists it inside itself";
-        break;
-    case PlaylistNotCreatedWhy::FolderNotCreated:
-        reason = "its folder could not be created";
-        break;
-    case PlaylistNotCreatedWhy::NotInSourceTree:
-        reason = "it is not in the source's playlist list";
-        break;
-    case PlaylistNotCreatedWhy::NoFoldersInThisEngine:
-        reason = "this Engine library version has no folders";
-        break;
-    case PlaylistNotCreatedWhy::CreateFailed:
-        reason = "Engine did not accept it";
-        break;
-    }
-    return entry.path + " (" + reason + ")";
+    return entry.path + " (" + notCreatedReason(entry.why) + ")";
 }
 
 std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry)
 {
+    if (entry.playlistNotCreated) {
+        // The playlist itself was not created (named in playlistsNotCreated
+        // too): its tracks are in the library, but there was no playlist to
+        // add them to. Named here with their playlist, not dropped without
+        // a word (#336).
+        std::string named;
+        for (std::size_t i = 0; i < entry.failedExamples.size(); ++i) {
+            named += (i == 0 ? "" : ", ") + entry.failedExamples[i];
+        }
+        const int more = entry.failedTracks - static_cast<int>(entry.failedExamples.size());
+        if (more > 0) {
+            named += " and " + std::to_string(more) + " more";
+        }
+        const bool one = entry.failedTracks == 1;
+        return (one ? std::string("One track (") : std::to_string(entry.failedTracks) + " tracks (") + named
+               + ") could not be added to " + entry.playlistPath + ", because that playlist could not be created ("
+               + notCreatedReason(entry.notCreatedWhy) + "). " + (one ? "It is" : "They are")
+               + " in the library itself";
+    }
     if (entry.failedTracks > 0) {
         std::string named;
         for (std::size_t i = 0; i < entry.failedExamples.size(); ++i) {

@@ -49,6 +49,10 @@ struct PlaylistNotCreated
 {
     std::string path;  // spelled "Folder/List", for display only
     PlaylistNotCreatedWhy why = PlaylistNotCreatedWhy::CreateFailed;
+    // Set when a PlaylistEntryNotAdded names this playlist with its tracks:
+    // that sentence already gives the path and the reason, so a summary
+    // shows only it and not this line as well.
+    bool tracksNamed = false;
 };
 
 // One calm line for a left-out playlist: its path and the reason, e.g.
@@ -89,6 +93,12 @@ struct PlaylistEntryNotAdded
     int failedTracks = 0;
     std::vector<std::string> failedExamples;  // up to 3 of their titles
     std::string failedReason;                 // the first refusal's text, trimmed; shown with the sentence
+    // When the playlist itself could not be created (#336): its tracks are
+    // in the library, but there is no playlist to add them to, and this
+    // says which one and why (the playlist is named in
+    // playlistsNotCreated too). Counted and exemplified like failedTracks.
+    bool playlistNotCreated = false;
+    PlaylistNotCreatedWhy notCreatedWhy = PlaylistNotCreatedWhy::CreateFailed;
 };
 
 // One calm sentence, e.g. "Song One by Artist is in Techno/Peak Time twice.
@@ -118,8 +128,9 @@ struct EngineLibraryCreationResult
     // the top level (#326).
     std::vector<PlaylistNotCreated> playlistsNotCreated;
     // Tracks that appear more than once in one source playlist (Engine keeps
-    // one entry, the extra ones are not added), and playlists that refused
-    // tracks for another reason (#339). Named here, not dropped quietly.
+    // one entry, the extra ones are not added), playlists that refused
+    // tracks for another reason (#339), and tracks whose playlist could not
+    // be created at all (#336). Named here, not dropped quietly.
     std::vector<PlaylistEntryNotAdded> playlistEntriesNotAdded;
     int artworkCopied = 0;     // tracks that ended up with a cover
     int tracksLeftForDeviceAnalysis = 0;  // tracks the player is asked to analyse itself

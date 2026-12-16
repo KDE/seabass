@@ -210,8 +210,9 @@ void EngineLibraryCreatorController::onCreateFinished()
         }
         for (const QString &notAdded : result.playlistEntriesNotAdded) {
             // A track in one source playlist more than once (Engine keeps one
-            // entry), or tracks a playlist refused for another reason: said,
-            // not dropped quietly (#339).
+            // entry), tracks a playlist refused for another reason, or tracks
+            // whose playlist could not be created at all: said, not dropped
+            // quietly (#339, #336).
             detailLines << notAdded + QStringLiteral(".");
         }
         if (!result.analysisWarning.isEmpty()) {

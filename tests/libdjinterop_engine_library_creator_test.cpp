@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <cmath>
@@ -761,6 +762,83 @@ int main()
             sqlite3_close(db);
         }
         std::cout << "case 10 (a track listed twice or three times in one playlist is named once) OK\n";
+    }
+
+    // Case 11 (issue #336): a track whose playlist could not be created is
+    // named in the summary with its playlist and the reason, the same way
+    // #326 names the playlist itself, not dropped without a word. Here
+    // the source playlist's folder is not in the source tree, so the
+    // playlist is refused (ParentNotInSource); the two tracks listed in it
+    // are named in one sentence, and both stay in the library. One of them
+    // is listed twice and still counts once. The track sentence already
+    // names the playlist and its reason, so the summary leaves out the
+    // playlist's own line for it; an empty refused playlist keeps its own.
+    {
+        using seabass::infrastructure::engine::PlaylistNotCreatedWhy;
+        using seabass::infrastructure::engine::describePlaylistEntryNotAdded;
+        fs::path path = root / "Engine Library not-created playlist";
+        Track one = makeTrack("n1", "One", "Artist", pathToUtf8(root / "song1.mp3"));
+        one.playlists = {{"Orphan", 0, 2}, {"Orphan", 2, 2}};  // listed twice
+        Track two = makeTrack("n2", "Two", "Artist", pathToUtf8(root / "song2.mp3"));
+        two.playlists = {{"Orphan", 1, 2}};
+        const std::vector<seabass::domain::PlaylistInfo> tree = {
+            {"Orphan", false, 2, 99, "Orphan", 0},  // its folder (99) is not in the tree
+            {"Lonely", false, 3, 98, "Lonely", 1},  // nor is this one's (98); no tracks
+        };
+        auto result = EngineLibraryCreator::create(pathToUtf8(path), {one, two}, EngineSchemaGeneration::V2, tree);
+        assert(result.errorMessage.empty());
+        assert(result.tracksCreated == 2);
+        assert(result.playlistsCreated == 0);
+        assert(result.playlistsNotCreated.size() == 2);
+        const auto refused = [&](const std::string &name) {
+            const auto it = std::find_if(result.playlistsNotCreated.begin(), result.playlistsNotCreated.end(),
+                                         [&](const auto &p) { return p.path == name; });
+            assert(it != result.playlistsNotCreated.end());
+            return *it;
+        };
+        assert(refused("Orphan").why == PlaylistNotCreatedWhy::ParentNotInSource);
+        assert(refused("Orphan").tracksNamed && "its tracks' sentence names it; no second line");
+        assert(refused("Lonely").why == PlaylistNotCreatedWhy::ParentNotInSource);
+        assert(!refused("Lonely").tracksNamed && "an empty refused playlist keeps its own line");
+        // Both tracks named with their playlist, in one entry for it.
+        assert(result.playlistEntriesNotAdded.size() == 1);
+        const auto &entry = result.playlistEntriesNotAdded[0];
+        assert(entry.playlistNotCreated);
+        assert(entry.notCreatedWhy == PlaylistNotCreatedWhy::ParentNotInSource);
+        assert(entry.playlistPath == "Orphan");
+        assert(entry.failedTracks == 2);
+        assert((entry.failedExamples == std::vector<std::string>{"One", "Two"}));
+        assert(describePlaylistEntryNotAdded(entry)
+               == "2 tracks (One, Two) could not be added to Orphan, because that playlist could not be created "
+                  "(its folder is not in the source). They are in the library itself");
+        // The one-track wording, and another reason.
+        seabass::infrastructure::engine::PlaylistEntryNotAdded single;
+        single.playlistNotCreated = true;
+        single.notCreatedWhy = PlaylistNotCreatedWhy::FolderNotCreated;
+        single.playlistPath = "Folder/Child";
+        single.failedTracks = 1;
+        single.failedExamples = {"One"};
+        assert(describePlaylistEntryNotAdded(single)
+               == "One track (One) could not be added to Folder/Child, because that playlist could not be created "
+                  "(its folder could not be created). It is in the library itself");
+        // Both tracks are in the library; no playlist entry was made anywhere.
+        {
+            sqlite3 *db = nullptr;
+            const std::string dbPath = pathToUtf8(path / "Database2" / "m.db");
+            assert(sqlite3_open_v2(dbPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+            const auto count = [db](const char *sql) {
+                sqlite3_stmt *stmt = nullptr;
+                assert(sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK);
+                assert(sqlite3_step(stmt) == SQLITE_ROW);
+                const int value = sqlite3_column_int(stmt, 0);
+                sqlite3_finalize(stmt);
+                return value;
+            };
+            assert(count("SELECT count(*) FROM Track;") == 2);
+            assert(count("SELECT count(*) FROM PlaylistEntity;") == 0);
+            sqlite3_close(db);
+        }
+        std::cout << "case 11 (a track whose playlist was not created is named with it, #336) OK\n";
     }
 
     // The player is asked to do the analysis itself. This project has no
