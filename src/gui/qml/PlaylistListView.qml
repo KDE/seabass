@@ -727,9 +727,14 @@ ListView {
             // The gap is open: the rows below it sit a row lower, so the
             // pointer there is over the row a row above; over the gap
             // itself the plan stays (the same way the track list does it).
+            // Unless the gap pushed the row below it out of the list (the
+            // last row of a full list, as a new folder is): that row is
+            // then out of reach, so over the gap the pointer is read
+            // against the rows where they stand without it.
+            const pushedOut = plan.lineY + 2 * plan.rowHeight > root.contentY + root.height;
             if (y >= plan.lineY + plan.rowHeight) {
                 y -= plan.rowHeight;
-            } else if (y >= plan.lineY) {
+            } else if (y >= plan.lineY && !pushedOut) {
                 return;
             }
         }

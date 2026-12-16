@@ -413,4 +413,55 @@ TestCase {
         cardChild(card, "folderStack").hovering = true;
         verify(!cardChild(card, "folderFlipTimer").running);
     }
+    // ---- Moving rows onto a folder still to be made ----
+
+    // A point on a sidebar row, in the list's coordinates (f: 0 top, 1 bottom).
+    function pointOn(list, path, f) {
+        const at = list.model.indexOf(path);
+        verify(at >= 0, path + " is listed");
+        list.positionViewAtIndex(at, ListView.Contain);
+        const r = list.itemAtIndex(at);
+        verify(r !== null, path + " has a row");
+        return Qt.point(r.width * 0.6, r.mapToItem(list, 0, 0).y + r.height * f);
+    }
+
+    // On the page, a playlist and a folder held over a staged new folder
+    // mark it as a saved folder is marked, the pointer moved there as a
+    // hand moves it: in small steps, and then held still.
+    function test_aRowHeldOverANewFolderOnThePageMarksIt() {
+        const page = makePage();
+        const list = findChild(page, "playlistList");
+        verify(list.treeDragEnabled, "the page turns drag on");
+        for (const [parent, fresh] of [[[], "Fresh"], [["Sets"], "Sets/Fresh"]]) {
+            list.treeEdits = [{kind: "folder", name: "Fresh", parent: parent}];
+            tryVerify(() => list.model.indexOf(fresh) >= 0, 2000, fresh + " is listed");
+            for (const from of ["Nothing", "Held Playlist", "Sets/Peak"]) {
+                if (from === "Sets/Peak" && fresh === "Sets/Fresh") {
+                    continue;
+                }
+                const start = pointOn(list, from, 0.5);
+                mousePress(list, start.x, start.y, Qt.LeftButton);
+                mouseMove(list, start.x, start.y + 12, 20, Qt.LeftButton);
+                tryVerify(() => list.rowDragging, 2000, from + " is dragged");
+                let p = start;
+                for (let i = 0; i < 60; ++i) {
+                    const goal = pointOn(list, fresh, 0.5);
+                    if (Math.abs(goal.y - p.y) < 2) {
+                        break;
+                    }
+                    p = Qt.point(p.x, p.y + Math.max(-6, Math.min(6, goal.y - p.y)));
+                    mouseMove(list, p.x, p.y, 15, Qt.LeftButton);
+                }
+                wait(400);
+                const target = list.itemAtIndex(list.model.indexOf(fresh));
+                verify(target.moveDropTarget, from + " held over " + fresh + " marks it (plan: "
+                       + JSON.stringify(list.dropPlan) + ")");
+                // Put away, not dropped: the page's controller has no stick
+                // to stage on here (the list tests drop).
+                list.cancelRowDrag();
+                mouseRelease(list, p.x, p.y, Qt.LeftButton);
+                tryVerify(() => !list.rowDragging, 2000);
+            }
+        }
+    }
 }

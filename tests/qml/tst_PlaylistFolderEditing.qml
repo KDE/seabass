@@ -504,6 +504,108 @@ TestCase {
         compare(m.list.moves.join(), "Solo > Fresh > ");
     }
 
+    // Held over a folder still to be made, a dragged playlist or folder
+    // marks it with the accent outline, as a saved folder is marked, and
+    // the drop asks for the move into it.
+    function heldOverAndDropped(list, from, onto, expected) {
+        const before = list.moves.length;
+        dragStart(list, from);
+        dragTo(list, onto, 0.5);
+        tryVerify(() => row(list, onto).moveDropTarget, 2000, from + " held over " + onto + " marks it");
+        drop(list);
+        tryVerify(() => !row(list, onto).moveDropTarget, 2000, "the mark goes with the drop");
+        compare(list.moves.slice(before).join(), expected);
+    }
+    function test_aStagedNewFolderIsMarkedWhenARowIsHeldOverIt() {
+        for (const from of ["Solo", "Empty", "Sets"]) {
+            const m = makeList({refuseMoves: true});
+            m.list.treeEdits = [{kind: "folder", name: "Fresh"}];
+            heldOverAndDropped(m.list, from, "Fresh", from + " > Fresh > ");
+        }
+    }
+    function test_aStagedNewFolderInAFolderIsMarkedWhenARowIsHeldOverIt() {
+        for (const from of ["Solo", "Empty", "Crate"]) {
+            const m = makeList({refuseMoves: true});
+            m.list.treeEdits = [{kind: "folder", name: "Fresh", parent: ["Sets"]}];
+            heldOverAndDropped(m.list, from, "Sets/Fresh", from + " > Sets/Fresh > ");
+        }
+    }
+
+    // A list just as tall as its rows, as on a stick with many playlists
+    // scrolled to the end: the new folder is the last row, at the very
+    // bottom. A row walked down onto it from the row above still marks it,
+    // and the drop asks for the move into it.
+    function test_aNewFolderLastInAFullListIsMarkedWhenARowIsWalkedOntoIt() {
+        for (const parent of [[], ["Crate"]]) {
+            for (const from of ["Solo", "Sets"]) {
+                const m = makeList({refuseMoves: true});
+                m.list.treeEdits = [{kind: "folder", name: "Fresh", parent: parent}];
+                const onto = parent.concat(["Fresh"]).join("/");
+                if (parent.length > 0) {
+                    // Last in its folder, the folder last of all.
+                    m.list.treeEdits = m.list.treeEdits.concat(
+                        [{kind: "move", titles: ["Empty"], parent: [], before: "Crate"}]);
+                }
+                compare(m.list.model[m.list.model.length - 1], onto, onto + " is the last row");
+                const target = row(m.list, onto);
+                m.list.height = target.y + target.height;
+                waitForRendering(m.list);
+                dragStart(m.list, from);
+                // Down from the middle of the row above, a few pixels a step.
+                const above = m.list.model[m.list.model.length - 2];
+                let y = at(m.list, above, 0.5).y;
+                for (let i = 0; i < 40 && !target.moveDropTarget; ++i) {
+                    y = Math.min(y + 3, m.list.height - 1);
+                    mouseMove(m.list, 120, y, 15, Qt.LeftButton);
+                    tryVerify(() => settled(m.list), 2000, "rows at rest");
+                }
+                verify(target.moveDropTarget, from + " walked onto " + onto + " marks it; plan "
+                       + JSON.stringify(m.list.dropPlan));
+                drop(m.list);
+                compare(m.list.moves.join(), from + " > " + onto + " > ");
+            }
+        }
+    }
+
+    // A track dragged in from the track list (the page's drag card) is
+    // taken by playlists only: no folder lights up under it, a saved one,
+    // one still to be made, or one still to be made inside a folder.
+    Component {
+        id: trackCardComponent
+        Rectangle {
+            width: 40
+            height: 10
+            property string sourceId: "1"
+            Drag.keys: ["seabass/track"]
+            Drag.hotSpot.x: 20
+            Drag.hotSpot.y: 5
+        }
+    }
+    function test_aTrackHeldOverAFolderMarksNoFolder() {
+        const m = makeList({trackDropsEnabled: true});
+        m.list.treeEdits = [{kind: "folder", name: "Fresh"}, {kind: "folder", name: "Fresh", parent: ["Sets"]}];
+        const card = createTemporaryObject(trackCardComponent, testCase);
+        const holdOver = name => {
+            const r = row(m.list, name);
+            const p = r.mapToItem(testCase, r.width / 2, r.height / 2);
+            card.Drag.active = false;
+            card.x = p.x - 20;
+            card.y = p.y - 5;
+            card.Drag.active = true;
+            wait(50);
+            return r;
+        };
+        // The card does light up a playlist: the drag is a real one.
+        tryVerify(() => holdOver("Solo").dropTarget, 2000, "a playlist takes the track");
+        for (const name of ["Sets", "Empty", "Fresh", "Sets/Fresh"]) {
+            const r = holdOver(name);
+            verify(!r.dropTarget, name + " takes no track");
+            verify(!r.moveDropTarget, name + " is not marked for a move");
+            compare(r.border.width, 0, name + " wears no outline");
+        }
+        card.Drag.active = false;
+    }
+
     // A folder made inside a folder: last there, one level in, and the
     // folder it goes into opens so it is seen.
     function test_aStagedNewFolderInAFolderShowsLastThereAndOpensIt() {
@@ -620,6 +722,50 @@ TestCase {
         compare(JSON.stringify(edits.stagedTreeEdits().map(e => e.kind === "folder" ? e.name
                                                          : e.titles.join("/") + ">" + e.parent.join("/"))),
                 JSON.stringify(["Crate", "Picked>Crate", "Crate/Picked>", "Picked>Crate"]));
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A saved folder and a playlist dragged onto a folder made in this
+    // session and not saved yet, wired like the page: the new folder is
+    // marked while each is held over it, and each drop is staged.
+    function test_aSavedFolderAndAPlaylistAreDroppedOnANewFolder() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantFolder(stick, "Box", "rekordbox"));
+        verify(stickFixture.plantFolder(stick, "Box", "onelibrary"));
+        compare(stickFixture.plantPlaylist(stick, "Picked", ["rekordbox", "onelibrary"], 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "Fresh"), edits.errorMessage);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        const fake = createTemporaryObject(fakeScanComponent, testCase, {
+            playlistTreeRows: [node("Box", 0, true, false), node("Picked", 0, false, true)],
+            playlistTrackCounts: ({"Picked": 1})});
+        const list = createTemporaryObject(realListComponent, testCase, {
+            scanController: fake, edits: edits, pioneer: pioneer, engine: engine});
+        waitForRendering(list);
+        compare(names(list), "All tracks|Box|Picked|Fresh");
+        const heldOver = (from, count) => {
+            dragStart(list, from);
+            dragTo(list, "Fresh", 0.5);
+            tryVerify(() => row(list, "Fresh").moveDropTarget, 2000, from + " held over Fresh marks it");
+            drop(list);
+            tryCompare(edits, "busy", false, 60000);
+            compare(edits.errorMessage, "");
+            tryCompare(session, "pendingCount", count, 5000);
+            tryVerify(() => list.treeRowByPath.get(from).depth === 1, 2000, from + " is in Fresh");
+        };
+        heldOver("Box", 2);
+        heldOver("Picked", 3);
+        compare(names(list), "All tracks|Fresh|Box|Picked");
+        compare(JSON.stringify(edits.stagedTreeEdits().map(e => e.kind === "folder" ? e.name
+                                                         : e.titles.join("/") + ">" + e.parent.join("/"))),
+                JSON.stringify(["Fresh", "Box>Fresh", "Picked>Fresh"]));
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
