@@ -7018,6 +7018,69 @@ int main(int argc, char **argv)
             assert(controller.errorMessage().contains(QLatin1String("not taken in, because Save was pressed first")));
             assert(onStickNamed("careful one.wav") && onStickNamed("careful two.wav"));
             controller.resultClosed();
+
+            // Taken in while the flush runs, and the flush fails: the copy
+            // goes with its words, and the answer still holds: prepared
+            // again with them, to wait for Save.
+            const std::string unflushed = "The stick did not take the tracks copied ahead. Press Save to copy them "
+                                          "again.";
+            controller.setAheadFlushForTesting([flushHeld, inFlush, unflushed]() {
+                inFlush->store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                return unflushed;
+            });
+            answerDuringFlush("failing", 156);
+            assert(controller.importPossibleDuplicates());
+            controller.resultClosed();
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree() && waitingFiles().empty()
+                    && controller.lastResult().value("staged").toInt() == 3;
+            }));
+            settle();
+            std::cerr << "  33q failing said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().startsWith(QString::fromStdString(unflushed)));
+            assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
+            assert(controller.lastResult().value("possibleDuplicates").toInt() == 0);
+            assert(!onStickNamed("failing one.wav") && !onStickNamed("failing two.wav"));
+            session->discard();
+            controller.resultClosed();
+
+            // The same, with the stick gone by the flush's end: the batch
+            // cannot be read again, and the words say the duplicates were
+            // not taken in.
+            answerDuringFlush("failed", 159);
+            assert(controller.importPossibleDuplicates());
+            controller.resultClosed();
+            const QString strengthAtFail = session->stickIdentityStrength();
+            session->setStickPresent(false, strengthAtFail);
+            flushHeld->store(false);
+            assert(waitUntil([&] {
+                return !controller.busy() && !controller.copyingAhead() && lockFree();
+            }));
+            std::cerr << "  33q failed said: " << controller.errorMessage().toStdString() << "\n";
+            assert(controller.errorMessage().startsWith(QString::fromStdString(unflushed)));
+            assert(controller.errorMessage().contains(QLatin1String("possible duplicates were not taken in")));
+            QCoreApplication::processEvents();
+            assert(finished.isEmpty() && !session->writing() && session->pendingCount() > 0);
+            session->setStickPresent(true, strengthAtFail);
+            assert(waitUntil([&] {
+                return waitingFiles().empty();
+            }));
+            assert(!onStickNamed("failed one.wav") && !onStickNamed("failed two.wav"));
+            session->discard();
+            controller.resultClosed();
+            controller.setAheadFlushForTesting([flushHeld, inFlush]() {
+                inFlush->store(true);
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+                while (flushHeld->load() && std::chrono::steady_clock::now() < until) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                return std::string();
+            });
             std::cout << "case 33q (possible duplicates answered during the flush: the answer holds) OK\n";
         }
 
