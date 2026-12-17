@@ -1954,7 +1954,6 @@ bool insertEntry(const std::string &engineLibraryPath, std::int64_t listId, std:
 bool insertIntoEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
                               std::int64_t trackId, std::optional<std::int64_t> afterTrackId)
 {
-    splitPlaylistPath(playlistPath);
     return insertIntoEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath),
                                         trackId, afterTrackId);
 }
@@ -1968,7 +1967,6 @@ bool insertIntoEnginePlaylistById(const std::string &engineLibraryPath, std::int
 bool insertAtStartOfEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
                                    std::int64_t trackId)
 {
-    splitPlaylistPath(playlistPath);
     return insertAtStartOfEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath),
                                              trackId);
 }
@@ -1982,7 +1980,6 @@ bool insertAtStartOfEnginePlaylistById(const std::string &engineLibraryPath, std
 bool removeFromEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
                               std::int64_t trackId)
 {
-    splitPlaylistPath(playlistPath);
     return removeFromEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath), trackId);
 }
 
@@ -2032,7 +2029,6 @@ bool removeFromEnginePlaylistById(const std::string &engineLibraryPath, std::int
 
 std::vector<std::int64_t> engineTrackIdsInPlaylist(const std::string &engineLibraryPath, const std::string &playlistPath)
 {
-    splitPlaylistPath(playlistPath);
     return engineTrackIdsInPlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath));
 }
 
@@ -2050,7 +2046,6 @@ std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engine
 bool moveInEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath, std::int64_t trackId,
                           std::optional<std::int64_t> afterTrackId)
 {
-    splitPlaylistPath(playlistPath);
     return moveInEnginePlaylistById(engineLibraryPath, resolveEnginePlaylistId(engineLibraryPath, playlistPath), trackId, afterTrackId);
 }
 

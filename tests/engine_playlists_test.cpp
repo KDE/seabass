@@ -1054,6 +1054,17 @@ int main(int argc, char **argv)
         assert(throws([&] { renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Part"}, &notes); },
                       "rename by id: back onto a spelling the folder chain holds"));
         assert(!renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Renamed"}, &notes) && "same titles: nothing to do");
+        // A title that ends in "/" is one playlist the path names: written
+        // and read by path, never refused for an empty piece (#324).
+        const std::int64_t warmup = createEnginePlaylist(lib, Titles{"Warmup/"});
+        assert(resolveEnginePlaylistId(lib, std::string("Warmup/")) == warmup);
+        assert(insertIntoEnginePlaylist(lib, "Warmup/", t1, std::nullopt));
+        assert(insertAtStartOfEnginePlaylist(lib, "Warmup/", t2));
+        assert((engineTrackIdsInPlaylist(lib, "Warmup/") == std::vector<std::int64_t>{t2, t1}));
+        assert(moveInEnginePlaylist(lib, "Warmup/", t2, t1));
+        assert((engineTrackIdsInPlaylist(lib, "Warmup/") == std::vector<std::int64_t>{t1, t2}));
+        assert(removeFromEnginePlaylist(lib, "Warmup/", t1));
+        assert((engineTrackIdsInPlaylistById(lib, warmup) == std::vector<std::int64_t>{t2}));
         // A root "Id/Slash" moved into the folder "Twin" as "Slash": a
         // different place though the spelling "Id/Slash" is what a path says.
         createEnginePlaylist(lib, Titles{"Twin", "Id"});
