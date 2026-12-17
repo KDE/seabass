@@ -1334,13 +1334,16 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
     // name from its folder; a "/" in a title would put the cut in the
     // wrong place (#327).
     const bool byTitles = !titles.empty() && joinedTitles(titles) == playlist;
-    const size_t slash = playlist.rfind('/');
-    const std::string parent = byTitles ? joinedTitles(std::vector<std::string>(titles.begin(), titles.end() - 1))
-                               : slash == std::string::npos ? std::string()
-                                                            : playlist.substr(0, slash);
-    const std::string name = byTitles ? titles.back()
-                             : slash == std::string::npos ? playlist
-                                                          : playlist.substr(slash + 1);
+    // Without them a path holding a "/" may be a playlist inside a folder
+    // or one top-level playlist whose name holds the "/": Seabass cannot
+    // tell, so it creates neither (#324). Without a "/" it is top-level.
+    if (!byTitles && playlist.find('/') != std::string::npos) {
+        throw std::runtime_error("\"" + playlist
+                                 + "\" is not created: without its titles Seabass cannot tell a playlist inside a "
+                                   "folder from one whose name holds a \"/\"");
+    }
+    const std::string parent = byTitles ? joinedTitles(std::vector<std::string>(titles.begin(), titles.end() - 1)) : std::string();
+    const std::string name = byTitles ? titles.back() : playlist;
     QStringList created;
     if (makeFolders && byTitles) {
         return createPlaylistByTitlesIn(ctx, pioneerRoot, enginePath, titles, libraries, itemCountHint, label);

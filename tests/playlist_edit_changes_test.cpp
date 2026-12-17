@@ -2279,12 +2279,15 @@ int main(int argc, char **argv)
         // Create below a path only the top-level playlist spells.
         (void)engine::createEnginePlaylist(enginePath, Titles{"YA/YB"});
         {
-            const auto made = save(std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, "YA/YB/New", engineOnly));
+            auto create = std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, "YA/YB/New", engineOnly);
+            create->makeFoldersFrom({"YA/YB", "New"});
+            const auto made = save(create);
             assert(made.appliedIds.size() == 1);
             assert((titlesAt("YA/YB/New") == Titles{"YA/YB", "New"}) && "inside the top-level playlist, no folder YA made");
             assert(engine::enginePlaylistCountAtPath(enginePath, "YA") == 0);
         }
-        // The folder twin appears: the same create is refused, nothing written.
+        // The folder twin appears: a create without titles below the twin
+        // path is refused (it could be in either), nothing written.
         {
             auto db = djinterop::engine::load_database(enginePath);
             db.create_root_playlist("YA").create_sub_playlist("YB");
@@ -2293,8 +2296,7 @@ int main(int argc, char **argv)
         {
             const std::string before = mdbBytes();
             const SaveLoopResult r = refused(std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, "YA/YB/Other", engineOnly));
-            assert(r.appliedIds.isEmpty() && r.error.contains(QStringLiteral("Engine has 2 playlists named \"YA/YB\"")));
-            assert(r.error.contains(QStringLiteral("scan the stick again")));
+            assert(r.appliedIds.isEmpty() && r.error.contains(QStringLiteral("\"YA/YB/Other\" is not created")));
             assert(mdbBytes() == before && "nothing written");
             const SaveLoopResult renamed = refused(rename("YA/YB", "YC", engineOnly));
             assert(renamed.appliedIds.isEmpty() && renamed.error.contains(QStringLiteral("2 playlists")));
@@ -2314,6 +2316,22 @@ int main(int argc, char **argv)
         }
     }
     std::cout << "case 22b (Engine twins spelling one path: the right one created in or renamed, ambiguity refused) OK\n";
+
+    // 22d. A create without its titles, of a path holding a "/" (#324):
+    //      "F1/Newer" may be Newer inside the folder F1, or one top-level
+    //      playlist whose name holds the "/". Seabass cannot tell, so the
+    //      create is refused, saying why, and no library is written.
+    {
+        const std::string spelled = "F1/Newer"; // path-ok: the path a caller without titles would pass
+        const QStringList pioneerOnes{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
+        assert(playlistWhereabouts(pioneerQ, libraryQ, "F1").folders == pioneerOnes && "precondition: F1 a folder");
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+        const SaveLoopResult r = runSaveLoop({std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, spelled, pioneerOnes)}, ctx);
+        assert(r.appliedIds.isEmpty() && "refused, not guessed");
+        assert(r.error.contains(QStringLiteral("\"F1/Newer\" is not created")) && r.error.contains(QStringLiteral("titles")));
+        assert(playlistWhereabouts(pioneerQ, libraryQ, spelled).having.isEmpty() && "made in no library");
+    }
+    std::cout << "case 22d (a create of a path with a \"/\" and no titles: refused, never guessed) OK\n";
 
     // 23. A rename one library refuses is made nowhere (#331): every
     //     library is checked before the first write, so rekordbox,

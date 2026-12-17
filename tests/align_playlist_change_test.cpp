@@ -385,7 +385,7 @@ int main(int argc, char **argv)
     std::cout << "case 3 (Follow Engine creates the playlist where it is missing, with what each library lists) OK\n";
 
     // 3b. "F1/Sub", in Engine only, is created in the folder F1 the other
-    //     two have.
+    //     two have: its titles say which "F1/Sub" it is (#324).
     {
         domain::Track a01 = catalogRow("rekordbox", "1", file(A01));
         domain::PlaylistAlignment toPdb;
@@ -395,8 +395,14 @@ int main(int argc, char **argv)
         domain::PlaylistAlignment toOneLibrary = toPdb;
         toOneLibrary.format = "onelibrary";
         toOneLibrary.add[0].format = "onelibrary";
-        const auto result = save(std::make_shared<AlignPlaylistChange>(
-            pioneerQ, engineQ, "F1/Sub", "engine", std::vector<domain::PlaylistAlignment>{toPdb, toOneLibrary}, 1));
+        const auto result = save(std::make_shared<AlignPlaylistChange>(pioneerQ,
+                                                                       engineQ,
+                                                                       "F1/Sub",
+                                                                       "engine",
+                                                                       std::vector<domain::PlaylistAlignment>{toPdb, toOneLibrary},
+                                                                       1,
+                                                                       std::map<std::string, int>{},
+                                                                       std::vector<std::string>{"F1", "Sub"}));
         assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
         assert((pdbMembers(pioneer, "F1/Sub") == std::vector<uint32_t>{1}) && "export.pdb: in the folder F1");
         assert((oneLibraryMembers(pioneer, "F1/Sub", {file(A01)}) == std::vector<std::string>{file(A01)})

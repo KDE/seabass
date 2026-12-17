@@ -354,7 +354,12 @@ void testPairedTracksChildIsItsEnginePlaylist(const fs::path &fixture, const fs:
     assert(files.size() == 2);
     const QStringList rekordboxOnly{QStringLiteral("rekordbox")};
     std::vector<std::shared_ptr<gui::PendingChange>> changes;
-    changes.push_back(std::make_shared<gui::CreatePlaylistChange>(pioneerQ, QString(), "Holder/Holder tracks", rekordboxOnly));
+    {
+        // Its titles say it goes inside the folder Holder (#324).
+        auto create = std::make_shared<gui::CreatePlaylistChange>(pioneerQ, QString(), "Holder/Holder tracks", rekordboxOnly);
+        create->makeFoldersFrom({"Holder", "Holder tracks"});
+        changes.push_back(create);
+    }
     for (const auto &file : files) {
         changes.push_back(std::make_shared<gui::AddToPlaylistChange>(pioneerQ, QString(), "Holder/Holder tracks", file,
                                                                      QString::fromStdString(file), rekordboxOnly));
