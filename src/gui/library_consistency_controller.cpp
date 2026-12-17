@@ -27,6 +27,8 @@
 #include "domain/moved_files.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
 #include "gui/edit/changes/remove_import_leftover_change.hpp"
+#include "gui/edit/changes/kept_analysis_save.hpp"
+#include "gui/backup_changelog_text.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
@@ -3362,6 +3364,23 @@ void LibraryConsistencyController::removeImportLeftovers()
         return;
     }
     setErrorMessage({});
+    // The save backs every file up on the stick before it removes it, so
+    // Undo can put it back: the stick needs room for all of them at once.
+    std::uint64_t backupBytes = 0;
+    for (const auto &leftover : m_importLeftovers) {
+        backupBytes += leftover.bytes;
+    }
+    constexpr std::uint64_t InHand = 16ull * 1024 * 1024;  // the backup's record, the folders
+    if (const auto available = stickBytesAvailable(m_importLeftoverStickRoot);
+        available && *available < backupBytes + InHand) {
+        setErrorMessage(QStringLiteral("Seabass did not stage removing these files. Before it removes a file, it "
+                                       "keeps a backup of it on the stick so Undo can put it back, and the stick "
+                                       "has %1 free where these backups need %2. Make room on the stick, for "
+                                       "example by pruning the backups of earlier saves under Free Up Space, then "
+                                       "try again.")
+                            .arg(humanBytes(*available), humanBytes(backupBytes + InHand)));
+        return;
+    }
     if (!ensureSessionForStaging()) {
         return;
     }

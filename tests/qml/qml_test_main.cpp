@@ -24,6 +24,7 @@
 #include <memory>
 #include <thread>
 #include "application/path_key.hpp"
+#include "gui/edit/changes/kept_analysis_save.hpp"
 #include "application/prefetch_registry.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "application/sync_analysis_policy.hpp"
@@ -727,6 +728,19 @@ public:
         if (auto *model = qobject_cast<seabass::gui::RekordboxExportSyncListModel *>(rows)) {
             model->setProposal(largeExportSyncProposal(), "/stick");
         }
+    }
+
+    // What the stick's free space reads as to a save (stickBytesAvailable),
+    // in bytes; below zero, the stick's own again.
+    Q_INVOKABLE void setStickBytesAvailable(double bytes)
+    {
+        if (bytes < 0) {
+            seabass::gui::setStickBytesAvailableForTesting({});
+            return;
+        }
+        const auto answer = static_cast<std::uint64_t>(bytes);
+        seabass::gui::setStickBytesAvailableForTesting(
+            [answer](const std::string &) { return std::optional<std::uint64_t>(answer); });
     }
 
     // The stick's root, or empty on failure (which the test then fails

@@ -46,6 +46,7 @@ TestCase {
     }
 
     function cleanup() {
+        stickFixture.setStickBytesAvailable(-1);
         EditSessionRegistry.discardAll();
     }
 
@@ -148,6 +149,9 @@ TestCase {
         verify(card.summary.indexOf("a.mp3") >= 0 && card.summary.indexOf("b.flac") >= 0, card.summary);
         verify(card.summary.indexOf("did not finish") >= 0, card.summary);
         verify(card.summary.indexOf("import it again") >= 0, card.summary);
+        // The space comes back only once the save's backup goes: say so.
+        verify(card.summary.indexOf("free the space") < 0, card.summary);
+        verify(card.summary.indexOf("backup") >= 0 && card.summary.indexOf("Free Up Space") >= 0, card.summary);
         verify(noDashes(card.summary), card.summary);
         compare(card.actionLabel, "Remove these files");
         card.actionRequested();
@@ -158,5 +162,24 @@ TestCase {
         card.actionRequested();
         compare(controller.importLeftoverStagedCount, 0);
         compare(card.actionLabel, "Remove these files");
+    }
+
+    // A stick without room for the backup a removal keeps: nothing is
+    // staged, and the page says what happened, why, and what to do.
+    function test_noRoomForTheBackupStagesNothing() {
+        const planted = plantedStick();
+        const controller = scanned(planted.stick);
+        stickFixture.setStickBytesAvailable(4);
+        controller.removeImportLeftovers();
+        compare(controller.importLeftoverStagedCount, 0);
+        const message = controller.errorMessage;
+        verify(message.indexOf("did not stage") >= 0, message);
+        verify(message.indexOf("backup") >= 0, message);
+        verify(message.indexOf("Free Up Space") >= 0, message);
+        verify(noDashes(message), message);
+        stickFixture.setStickBytesAvailable(-1);
+        controller.removeImportLeftovers();
+        compare(controller.importLeftoverStagedCount, 2);
+        compare(controller.errorMessage, "");
     }
 }

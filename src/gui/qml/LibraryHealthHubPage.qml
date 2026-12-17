@@ -466,7 +466,9 @@ Page {
         }
         return what + " To keep a track, import it again: Seabass takes the finished copy in without"
             + " copying it a second time. Otherwise remove "
-            + (count === 1 ? "it" : "them") + " to free the space.";
+            + (count === 1 ? "it" : "them") + ". Seabass keeps a backup on the stick so Undo can put "
+            + (count === 1 ? "it" : "them") + " back; the space comes back once you prune the backups of"
+            + " earlier saves under Free Up Space.";
     }
     readonly property bool movedFilesShown: healthController.movedFilesChecked
         || healthController.movedFilesError.length > 0
