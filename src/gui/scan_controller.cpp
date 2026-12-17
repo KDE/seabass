@@ -10,6 +10,7 @@
 #include "gui/unsupported_schema.hpp"
 
 #include <QDateTime>
+#include <QHash>
 #include <QSettings>
 #include <QUrl>
 #include <QtConcurrent/QtConcurrentRun>
@@ -55,16 +56,13 @@ namespace seabass::gui
 namespace
 {
 
-// `name` under the renames in `aliases` ({from: to}): a renamed playlist,
-// or one inside a renamed folder, with its new path; any other unchanged.
+// `name` under `aliases` ({scanned path: path shown}, every renamed path
+// spelled out, as ScanController::treeAliases() makes it): its new path,
+// or unchanged. Never by a prefix: a title may hold a "/" (#324).
 QString aliasedPlaylistName(const QVariantMap &aliases, const QString &name)
 {
-    for (auto it = aliases.constBegin(); it != aliases.constEnd(); ++it) {
-        if (name == it.key() || name.startsWith(it.key() + QLatin1Char('/'))) {
-            return it.value().toString() + name.mid(it.key().size());
-        }
-    }
-    return name;
+    const auto it = aliases.constFind(name);
+    return it == aliases.constEnd() ? name : it->toString();
 }
 
 // For each recording listed, the one of `flacs` (files of the library on
@@ -844,6 +842,8 @@ void ScanController::publishTracks(ScanTaskResult &result)
     m_model.setFallbackArtwork(std::move(result.fallbackArtwork));
     collectPlaylistThumbnails(result.tracks);
     m_previousPlaylistAliases = m_playlistAliases;
+    m_playlistAliases = treeAliases(m_playlistRenames);
+    m_model.setPlaylistAliases(m_playlistAliases);
     rebuildPlaylistNames();
 
     // m_allTracks (which totalTrackCount() reads) must be updated before
@@ -1048,19 +1048,61 @@ void ScanController::collectPlaylistThumbnails(const std::vector<domain::Track> 
 QString ScanController::scannedPlaylistName(const QVariantMap &aliases, const QString &shown)
 {
     for (auto it = aliases.constBegin(); it != aliases.constEnd(); ++it) {
-        const QString to = it.value().toString();
-        if (shown == to || shown.startsWith(to + QLatin1Char('/'))) {
-            return it.key() + shown.mid(to.size());
+        if (it.value().toString() == shown) {
+            return it.key();
         }
     }
     return shown;
 }
 
-void ScanController::setPlaylistAliases(const QVariantMap &aliases)
+QVariantMap ScanController::treeAliases(const QVariantMap &renames) const
 {
-    if (m_playlistAliases == aliases) {
+    QVariantMap aliases;
+    if (renames.isEmpty()) {
+        return aliases;
+    }
+    // Each scanned path's parent by its own title, from the tree: a path
+    // is inside a renamed folder only where the tree says so, never because
+    // it starts with the folder's name and a "/" (#324).
+    QHash<QString, QString> ownNames;
+    for (const ScannedTreeRow &row : m_scannedTreeRows) {
+        ownNames.insert(row.path, row.ownName);
+    }
+    const auto parentOf = [&ownNames](const QString &path) {
+        const QString own = ownNames.value(path);
+        if (own.isEmpty() || own.size() >= path.size() || !path.endsWith(QLatin1Char('/') + own)) {
+            return QString();
+        }
+        return path.left(path.size() - own.size() - 1);
+    };
+    for (auto it = ownNames.constBegin(); it != ownNames.constEnd(); ++it) {
+        // The outermost renamed one of the path and the folders above it.
+        QString renamed;
+        for (QString at = it.key(); !at.isEmpty(); at = parentOf(at)) {
+            if (renames.contains(at)) {
+                renamed = at;
+            }
+        }
+        if (!renamed.isEmpty()) {
+            aliases.insert(it.key(), renames.value(renamed).toString() + it.key().mid(renamed.size()));
+        }
+    }
+    // A rename of a path the tree does not list stands as it is.
+    for (auto it = renames.constBegin(); it != renames.constEnd(); ++it) {
+        if (!aliases.contains(it.key())) {
+            aliases.insert(it.key(), it.value());
+        }
+    }
+    return aliases;
+}
+
+void ScanController::setPlaylistAliases(const QVariantMap &renames)
+{
+    if (m_playlistRenames == renames) {
         return;
     }
+    m_playlistRenames = renames;
+    const QVariantMap aliases = treeAliases(renames);
     // The playlist shown keeps being shown across a rename or its
     // take-back, under the name it has now.
     const QString filterAfter = m_currentPlaylistFilter.isEmpty()

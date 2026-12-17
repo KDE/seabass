@@ -154,6 +154,31 @@ TestCase {
                 "1004 Peak +1, 1003 Peak, 1002 Peak +1, 1000 Warmer, 1001 Warmer, 1005 Late");
     }
 
+    // A staged folder rename renames what is inside the folder by the
+    // tree, never a top-level playlist whose title starts with the
+    // folder's name and a "/" (#324): "Sets/Solo" stays, and "Gigs/Solo",
+    // a title of its own, is not taken back to "Sets/Solo".
+    function test_aFolderRenameLeavesTitlesWithASlashAlone() {
+        browseFixture.holdCues(6, false, false, "", extra + "|Sets/Solo@0-1|Gigs/Solo@3-5");
+        browseFixture.setPlaylistNodes(treeNodes.concat([
+            {path: "Sets/Solo", ownName: "Sets/Solo", depth: 0, folder: false},
+            {path: "Gigs/Solo", ownName: "Gigs/Solo", depth: 0, folder: false}]));
+        const scan = createTemporaryObject(scanControllerComponent, testCase);
+        scan.scan("rekordbox", "/nonexistent/HELD/PIONEER");
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 10000, "the list read");
+        scan.setPlaylistAliases({"Sets": "Gigs"});
+        compare(scan.playlistNames.filter(n => n.indexOf("/") >= 0).join(", "),
+                "Gigs/Peak, Gigs/Warm Up, Gigs/Deep/Late, Sets/Solo, Gigs/Solo");
+        compare(scan.playlistTreeRows.filter(r => r.path === "Sets/Solo").map(r => r.name + "|" + r.parent).join(),
+                "Sets/Solo|");
+        scan.filterByPlaylist("Gigs/Solo");
+        compare(rows(scan).join(", "), "1003 , 1004 , 1005 ", "the playlist titled Gigs/Solo");
+        scan.filterByPlaylist("Sets/Solo");
+        compare(rows(scan).join(", "), "1000 , 1001 ", "the playlist titled Sets/Solo");
+        scan.filterByPlaylist("Gigs/Peak");
+        compare(rows(scan).join(", "), "1004 , 1003 , 1002 ", "the renamed folder's playlist");
+    }
+
     // ---- The page ----
 
     function makePage() {

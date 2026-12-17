@@ -140,8 +140,9 @@ public:
     };
     void setRecordingRows(std::unordered_map<std::string, RecordingInfo> rows) { m_recordingRows = std::move(rows); }
     void setFolderPlaylists(std::unordered_map<std::string, QString> names) { m_folderPlaylists = std::move(names); }
-    // Staged renames, {scanned path: new path}: playlistNames serves the
-    // new names.
+    // Staged renames, {scanned path: new path} with every renamed path
+    // spelled out (ScanController::treeAliases()): playlistNames serves
+    // the new names.
     void setPlaylistAliases(QVariantMap aliases) { m_playlistAliases = std::move(aliases); }
 
     // Random-access read of one row, by index into *this currently
@@ -505,9 +506,10 @@ public:
     // PlaylistEditController::pendingRenames has them: listed, filtered by
     // and shown in the rows' playlistNames under the new name until Save,
     // their tracks and counts the scanned playlist's. A renamed folder's
-    // children are listed under it. The scan is not touched: taking a
-    // rename back lists the old name again.
-    Q_INVOKABLE void setPlaylistAliases(const QVariantMap &aliases);
+    // children, by the scanned tree, are listed under it; a playlist whose
+    // title starts with the folder's name and a "/" is not one (#324). The
+    // scan is not touched: taking a rename back lists the old name again.
+    Q_INVOKABLE void setPlaylistAliases(const QVariantMap &renames);
     // `name` as playlistNames spells it now: across the last change of the
     // aliases (a name listed before it, renamed or given back since), or
     // a scanned name under its alias. What the page re-picks its playlist
@@ -758,11 +760,19 @@ private:
     QVariantMap m_scannedPlaylistThumbnails;
     QVariantMap m_playlistThumbnails;
     void collectPlaylistThumbnails(const std::vector<domain::Track> &tracks);
+    // The staged renames as setPlaylistAliases() was given them, {path:
+    // new path}, and m_playlistAliases: what they make of every scanned
+    // path, by the tree (treeAliases()).
+    QVariantMap m_playlistRenames;
     QVariantMap m_playlistAliases;
     // The aliases before their last change (the same after a scan).
     QVariantMap m_previousPlaylistAliases;
+    // {scanned path: path shown} for every path a rename in `renames`
+    // touches: the renamed one and, by the scanned tree, what it holds.
+    QVariantMap treeAliases(const QVariantMap &renames) const;
     void rebuildPlaylistNames();
-    // The scanned path of a playlist listed as `shown` under `aliases`.
+    // The scanned path of a playlist listed as `shown` under `aliases`
+    // (treeAliases()'s).
     static QString scannedPlaylistName(const QVariantMap &aliases, const QString &shown);
     QString scannedPlaylistName(const QString &shown) const { return scannedPlaylistName(m_playlistAliases, shown); }
     QString m_currentPlaylistFilter;
