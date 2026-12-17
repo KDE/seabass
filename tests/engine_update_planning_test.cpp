@@ -1372,6 +1372,62 @@ int main()
         }
         std::cout << "folder A's rename leaves a top-level \"A/B\" where it is (#324) OK\n";
     }
+    // #324: rekordbox gave folder A's id to a new playlist Q. Engine's
+    // top-level playlist "A/B" is not inside folder A, so it does not stand
+    // in the way: A is deleted, Q created, and "A/B" left alone.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}}, {"A/B", false, 2, 0, "A/B", 1, {"A/B"}}};
+        w.enginePlaylists = {{"A", true, 1, {"A"}}, {"A/B", false, 1, {"A/B"}}};
+        const auto base = baselineOf(w);
+        w.rekordboxPlaylists = {{"Q", false, 1, 0, "Q", 0, {"Q"}}, {"A/B", false, 2, 0, "A/B", 1, {"A/B"}}};
+        const auto p = plan(w, base);
+        for (const auto &conflict : p.conflicts) {
+            std::cerr << "FAIL: folder A given to Q is refused: " << conflict.header.reasonText << "\n";
+        }
+        assert(p.conflicts.empty());
+        assert(p.playlistsToDelete.size() == 1 && p.playlistsToDelete[0].pdbId == 1
+               && p.playlistsToDelete[0].pathNow == "A" && p.playlistsToDelete[0].folder);
+        assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].path == "Q");
+        assert(p.playlistsToRename.empty() && p.membership.empty());
+        // (The harness's apply() goes by path and would take "A/B" with A;
+        // Engine deletes by row.)
+        std::cout << "folder A given to a new playlist Q leaves a top-level \"A/B\" alone (#324) OK\n";
+    }
+    // #324: as above, with C inside folder A deleted in rekordbox and still
+    // in Engine. What keeps A is rekordbox's own delete of C, offered here;
+    // the top-level "A/B" beside A is not inside it and changes nothing.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}},
+                                {"A/C", false, 3, 1, "C", 0, {"A", "C"}},
+                                {"A/B", false, 2, 0, "A/B", 1, {"A/B"}}};
+        w.enginePlaylists = {{"A", true, 1, {"A"}}, {"A/C", false, 1, {"A", "C"}}, {"A/B", false, 1, {"A/B"}}};
+        const auto base = baselineOf(w);
+        w.rekordboxPlaylists = {{"Q", false, 1, 0, "Q", 0, {"Q"}}, {"A/B", false, 2, 0, "A/B", 1, {"A/B"}}};
+        const auto p = plan(w, base);
+        const EngineUpdateConflict *refused = nullptr;
+        for (const auto &conflict : p.conflicts) {
+            if (conflict.header.key == "playlist:1") {
+                refused = &conflict;
+            }
+        }
+        assert(refused);
+        if (refused->header.reasonText.find("still holds what rekordbox moved out of it or deleted from it")
+            == std::string::npos) {
+            std::cerr << "FAIL: folder A given to Q is refused for the wrong reason: " << refused->header.reasonText
+                      << "\n";
+        }
+        assert(refused->header.reasonText.find("still holds what rekordbox moved out of it or deleted from it")
+               != std::string::npos);
+        std::cout << "folder A given to Q waits on C's delete only, not on a top-level \"A/B\" (#324) OK\n";
+    }
 
 
     // #137: rekordbox moved F/Y out to H/Y and deleted folder F. Engine's
