@@ -703,6 +703,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/analysis_ledger_status.cpp
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
+    src/infrastructure/local/engine_folder_marks.cpp
     src/infrastructure/local/cue_origins_file.cpp
     src/infrastructure/local/cue_origins_record.cpp
     src/infrastructure/paths/seabass_paths.cpp
@@ -923,6 +924,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/analysis_ledger_status.cpp
     src/infrastructure/local/kept_engine_analysis_file.cpp
     src/infrastructure/local/kept_rekordbox_analysis_file.cpp
+    src/infrastructure/local/engine_folder_marks.cpp
     src/infrastructure/local/cue_origins_file.cpp
     src/infrastructure/local/cue_origins_record.cpp
     src/infrastructure/long_paths.cpp

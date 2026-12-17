@@ -201,6 +201,13 @@ fs::path stickKeptEngineAnalysisDir(const fs::path &stickRoot);
 // (local/kept_rekordbox_analysis_file.hpp), so Restore original analysis
 // can put them back. One file per track, beside the Engine ones.
 fs::path stickKeptRekordboxAnalysisDir(const fs::path &stickRoot);
+// <stick>/Seabass/engine-folders -- one file per Engine library (its
+// Information.uuid), the playlists Seabass made as folders there, one
+// playlist entity UUID per line (local/engine_folder_marks.hpp). Engine
+// keeps no folder flag, so an empty folder Seabass made reads back as an
+// empty playlist; this is Seabass's own side store, never the Engine
+// database (#360).
+fs::path stickEngineFolderMarksDir(const fs::path &stickRoot);
 // Where the DJ first put every cue Seabass moved (#192,
 // local/cue_origins_file.hpp): one small file per audio file.
 fs::path stickCueOriginsDir(const fs::path &stickRoot);

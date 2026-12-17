@@ -1152,6 +1152,48 @@ bool SaveContext::backupOnce(const std::string &file, const std::string &label)
     return true;
 }
 
+bool SaveContext::backupOnceRemovable(const std::string &file, const std::string &label)
+{
+    if (file.empty() || m_backedUp.contains(application::normalizedPathKey(file))) {
+        protectForThisChange(file);
+        return false;
+    }
+    if (m_undoCopyPending.contains(application::normalizedPathKey(file))) {
+        // In the undo copy being taken: that copy is the one for the
+        // whole save, registered at the join, before the stick is written.
+        protectForThisChange(file);
+        return false;
+    }
+    std::error_code ec;
+    // Absent only when the filesystem says so; a stat that failed is not
+    // "absent" and the file goes the ordinary way.
+    if (!fs::exists(infrastructure::longPathSafe(pathFromUtf8(file)), ec) && !ec) {
+        joinUndoCopy();
+        noteBeforeCopying(file);
+        auto existing = m_recordByLabel.find(label);
+        std::string id;
+        if (existing == m_recordByLabel.end()) {
+            // A record with no copies in it, as a label with only absent
+            // files gets: the note is what its restore acts on.
+            const application::BackupRecord record = archiveStore().backup({}, label);
+            id = record.id;
+            m_recordByLabel[label] = id;
+            m_backups.push_back({pathToQString(pathFromUtf8(record.path).parent_path()),
+                                 QString::fromStdString(record.id)});
+            noteSaveInProgress();
+        } else {
+            id = existing->second;
+        }
+        archiveStore().recordAbsent(id, {file});
+        log().record(label + ": " + pathToUtf8(pathFromUtf8(file).filename())
+                     + " is not there yet; undoing this save removes it");
+        m_backedUp[application::normalizedPathKey(file)] = id;
+        protectForThisChange(file);
+        return true;
+    }
+    return backupOnce(file, label);
+}
+
 void SaveContext::noteMoved(const std::string &from, const std::string &to, const std::string &label)
 {
     joinUndoCopy();

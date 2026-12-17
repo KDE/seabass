@@ -334,6 +334,42 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
                              const char *label, const std::vector<std::string> &titles = {},
                              bool makeFolders = false);
 
+// Creates the playlist at `titles` in the Engine library whose write
+// session root is `writeRoot` (createEnginePlaylist), then marks in
+// Seabass's own side store on the stick (<stick>/Seabass/engine-folders,
+// one file per Engine library, keyed by the playlist entity UUID) every
+// row the call made as a folder: each level of `titles` that did not exist
+// before the call, and the last level as well when `folderLast` (it is
+// the folder itself, as CreateFolderChange's is). The store file is
+// backed up through `ctx` before it is written, so Undo Last Save takes
+// the marks back with the rows. Engine's database is never marked
+// (#360). Returns the new playlist's id.
+std::int64_t createEnginePlaylistMarkingFolders(SaveContext &ctx, const std::string &enginePath,
+                                                 const std::string &writeRoot, const std::vector<std::string> &titles,
+                                                 bool spellingMayRepeat, bool folderLast, const std::string &label);
+
+// After a save renamed or moved Engine playlist rows at `writeRoot` (a
+// write session's root): re-reads the folder-marks side store on the stick
+// strictly and rewrites it with the marks that still match their rows,
+// each carrying its row's title and parentListId as the save left them,
+// so a marked folder the save renamed or moved still reads as a folder
+// after a restart, and a mark whose row is gone or holds tracks now is
+// dropped. Runs inside the save, under the stick lock. Throws when the
+// stick root or library uuid is gone, the store cannot be read, or the
+// write fails, so the save fails and says so instead of losing a mark
+// quietly (#360).
+void refreshEngineFolderMarksAfterTreeEdit(SaveContext &ctx, const std::string &enginePath,
+                                           const std::string &writeRoot, const std::string &label,
+                                           const std::string &whatFor,
+                                           const std::set<std::int64_t> &changedIds = {});
+
+// The folder-marks side store file of the Engine library at `enginePath`
+// as a backup target (removeOnRestoreIfAbsent, so Undo Last Save removes
+// a file the save created), or nothing when the library is not on a
+// stick or its uuid cannot be read. For every change whose filesToBackup
+// lists what it writes in Engine: the store is one of those writes (#360).
+std::vector<BackupTarget> engineFolderMarksBackupTargets(const QString &enginePath, const char *label);
+
 // Creates an empty playlist at the top level, last there, in every
 // library on the stick named, each through its own writer (#62's
 // reference export for the two rekordbox ones). A library that has a

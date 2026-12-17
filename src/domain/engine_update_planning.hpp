@@ -476,6 +476,11 @@ struct EnginePlaylistInfo
     // tracks this node holds, so a scan can tell two nodes that spell one
     // path apart (#324).
     std::int64_t id = 0;
+    // Whether the node has children, Engine's own notion of a folder. Kept
+    // beside `folder` because a folder Seabass made reads back as an empty
+    // playlist: its side store's mark (engineMarkedFolderIds) says folder,
+    // where no child does yet (#360).
+    bool hasChildren = false;
 };
 
 struct EngineUpdateInput

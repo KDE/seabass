@@ -2460,6 +2460,51 @@ public:
         return out;
     }
 
+    // The marks Seabass made as folders in its side store on a stick copy
+    // (<stick>/Seabass/engine-folders), across every Engine library there,
+    // without the store's format header line; nothing when there is no store
+    // or it cannot be read.
+    Q_INVOKABLE QStringList engineFolderMarks(const QString &stickRoot) const
+    {
+        namespace fs = std::filesystem;
+        QStringList out;
+        try {
+            const fs::path dir = seabass::infrastructure::paths::stickEngineFolderMarksDir(
+                seabass::pathFromUtf8(stickRoot.toStdString()));
+            std::error_code ec;
+            if (!fs::is_directory(dir, ec) || ec) {
+                return out;
+            }
+            for (const auto &entry : fs::directory_iterator(dir, ec)) {
+                if (ec || !entry.is_regular_file()) {
+                    continue;
+                }
+                std::ifstream in(entry.path(), std::ios::binary);
+                if (!in) {
+                    continue;
+                }
+                const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                std::size_t at = 0;
+                bool first = true;
+                while (at <= text.size()) {
+                    const std::size_t nl = text.find('\n', at);
+                    const std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+                    if (!line.empty() && !(first && line.rfind("seabass-engine-folder-marks", 0) == 0)) {
+                        out << QString::fromStdString(line);
+                    }
+                    first = false;
+                    if (nl == std::string::npos) {
+                        break;
+                    }
+                    at = nl + 1;
+                }
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "engineFolderMarks:" << e.what();
+        }
+        return out;
+    }
+
     // How many tracks the playlist at `path` (its titles joined by "/")
     // holds in export.pdb ("rekordbox") or OneLibrary ("onelibrary") on a
     // stick copy, read from the files; -1 when no playlist (a folder is

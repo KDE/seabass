@@ -181,6 +181,7 @@ std::vector<BackupTarget> AlignPlaylistChange::filesToBackup(SaveContext &) cons
 {
     std::vector<BackupTarget> targets;
     const std::string pioneer = m_pioneerRoot.toStdString();
+    bool engine = false;
     for (const auto &a : m_alignments) {
         if (a.format == "rekordbox") {
             targets.push_back({pathToUtf8(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb"), Label});
@@ -188,6 +189,16 @@ std::vector<BackupTarget> AlignPlaylistChange::filesToBackup(SaveContext &) cons
             targets.push_back({infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label});
         } else if (a.format == "engine") {
             targets.push_back({pathToUtf8(pathFromUtf8(m_enginePath.toStdString()) / "Database2" / "m.db"), Label});
+            engine = true;
+        }
+    }
+    if (engine) {
+        // The folder-marks side store, which a create that makes folder
+        // levels in Engine (a.create) also writes: backed up with m.db, and
+        // an absent file noted absent, so Undo Last Save removes what the
+        // save created.
+        for (auto &target : engineFolderMarksBackupTargets(m_enginePath, Label)) {
+            targets.push_back(std::move(target));
         }
     }
     return targets;

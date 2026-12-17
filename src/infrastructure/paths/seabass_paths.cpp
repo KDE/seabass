@@ -420,6 +420,11 @@ fs::path stickKeptRekordboxAnalysisDir(const fs::path &stickRoot)
     return stickDir(stickRoot) / "rekordbox-analysis";
 }
 
+fs::path stickEngineFolderMarksDir(const fs::path &stickRoot)
+{
+    return stickDir(stickRoot) / "engine-folders";
+}
+
 fs::path stickCueOriginsDir(const fs::path &stickRoot)
 {
     return stickDir(stickRoot) / "cue-origins";

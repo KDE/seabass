@@ -346,6 +346,9 @@ private:
     // Engine playlist members by Engine path, in Engine's order.
     std::map<std::string, std::vector<std::string>> eMembers;
     std::map<std::string, int> eCount;
+    // Whether Engine's node at a path is a folder, including an empty one a
+    // folder Seabass made, whose side store's mark reads folder=true (#360).
+    std::map<std::string, bool> eFolderAt;
     // Engine playlist entries the plan cannot see, by Engine path: streaming
     // tracks and tracks with no key (not on the stick). Not in eMembers.
     std::map<std::string, std::vector<const Track *>> unseenIn;
@@ -712,6 +715,7 @@ private:
         // Two entries at one path are ambiguous whatever countAtPath says.
         for (const auto &playlist : in.enginePlaylists) {
             ++eCount[playlist.path];
+            eFolderAt[playlist.path] = eFolderAt[playlist.path] || playlist.folder;
         }
         for (const auto &playlist : in.enginePlaylists) {
             auto &count = eCount[playlist.path];
@@ -1966,6 +1970,25 @@ private:
                 }
             }
             if (countAt(r.path) == 1 && !twinMovesAway) {
+                // Engine's node at the path is a folder -- an empty one
+                // Seabass made, whose mark reads folder=true, included
+                // (#360) -- where rekordbox has a playlist: a folder takes
+                // no tracks, so nothing is planned into it and nothing of
+                // the playlist is dropped silently either; the DJ decides.
+                if (!r.folder && eFolderAt[r.path]) {
+                    claimedEnginePaths.insert(r.path);
+                    EngineUpdateConflict conflict;
+                    conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
+                                                 engineName + " has a folder " + quoted(r.path)
+                                                     + " where rekordbox has a playlist of the same name, and a folder "
+                                                       "takes no tracks, so Seabass does not put them into it; "
+                                                       "rename one of the two, then sync again",
+                                                 state, parentDeps);
+                    // A refusal: no buttons, the reason says what to do.
+                    out.conflicts.push_back(std::move(conflict));
+                    status[r.id] = st;
+                    continue;
+                }
                 // Engine's playlist at the path is this one; the record's
                 // item of the id, when certainly another, is the deletes'
                 // below (#126).

@@ -5,6 +5,7 @@
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -19,6 +20,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/local/engine_folder_marks.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -212,7 +214,7 @@ bool enginePlaylistsBelow(const std::string &engineLibraryPath, const std::strin
 {
     const auto playlists = infrastructure::engine::listEnginePlaylists(engineLibraryPath);
     return std::any_of(playlists.begin(), playlists.end(),
-                       [&](const auto &info) { return info.path == path && info.folder; });
+                       [&](const auto &info) { return info.path == path && info.hasChildren; });
 }
 
 // The libraries in `found` or `told`, each once, in the stick's order:
@@ -588,6 +590,37 @@ QStringList touched(const QStringList &libraries)
     return libraries;
 }
 
+// Where the folder-marks side store of the Engine library at `enginePath`
+// lives, or nothing when the library is not on a stick or its uuid cannot
+// be read: the stick root and the library's uuid, the pair the store is
+// keyed by.
+struct EngineMarksLocation
+{
+    std::filesystem::path root;
+    std::string uuid;
+    std::filesystem::path file;
+};
+
+std::optional<EngineMarksLocation> engineMarksLocation(const QString &enginePath)
+{
+    if (enginePath.isEmpty()) {
+        return std::nullopt;
+    }
+    const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(enginePath.toStdString());
+    if (stickRoot.empty()) {
+        return std::nullopt;
+    }
+    const std::string uuid = infrastructure::engine::engineLibraryUuid(enginePath.toStdString());
+    if (uuid.empty()) {
+        return std::nullopt;
+    }
+    EngineMarksLocation loc;
+    loc.root = pathFromUtf8(stickRoot);
+    loc.uuid = uuid;
+    loc.file = infrastructure::local::engineFolderMarksFile(loc.root, uuid);
+    return loc;
+}
+
 std::vector<BackupTarget> backupsFor(const QStringList &libraries, const QString &pioneerRoot, const QString &enginePath,
                                      const char *label)
 {
@@ -599,6 +632,15 @@ std::vector<BackupTarget> backupsFor(const QStringList &libraries, const QString
             targets.push_back({infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneerRoot.toStdString()), label});
         } else if (library == QLatin1String("engine")) {
             targets.push_back({engineDbOf(enginePath.toStdString()), label});
+        }
+    }
+    if (libraries.contains(QLatin1String("engine"))) {
+        // The folder-marks side store on the stick, which a save that
+        // writes Engine playlist rows also writes: backed up with them,
+        // and an absent file noted absent, so Undo Last Save removes what
+        // the save created (#360 review, MUST 1).
+        for (auto &target : engineFolderMarksBackupTargets(enginePath, label)) {
+            targets.push_back(std::move(target));
         }
     }
     return targets;
@@ -628,6 +670,19 @@ std::optional<std::vector<Id>> movedOrder(const std::vector<Id> &order, const st
 }
 
 }  // namespace
+
+// The side store's file as a backup target, when there is one: declared
+// removeOnRestoreIfAbsent, so an Undo of a save that created the file
+// removes it again (BackupTarget's rule; a file some other program might
+// create later is not Undo's to delete, and this one is Seabass's own).
+std::vector<BackupTarget> engineFolderMarksBackupTargets(const QString &enginePath, const char *label)
+{
+    const auto loc = engineMarksLocation(enginePath);
+    if (!loc) {
+        return {};
+    }
+    return {{pathToUtf8(loc->file), label, /*removeOnRestoreIfAbsent=*/true}};
+}
 
 std::size_t pdbPlaylistCountAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path)
 {
@@ -1188,7 +1243,22 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 // Only a look at the stick, not a save's: its read copy (#110).
                 const int count = infrastructure::engine::enginePlaylistCountAtPath(engine, playlist,
                                                                                     infrastructure::ReadFor::Reading);
-                note("engine", count, false, count > 0 && enginePlaylistsBelow(engine, playlist));
+                const bool holding = count > 0 && enginePlaylistsBelow(engine, playlist);
+                const bool tracks = count > 0
+                    && infrastructure::engine::enginePlaylistTracksAtPath(engine, playlist,
+                                                                          infrastructure::ReadFor::Reading)
+                           > 0;
+                // A folder Seabass made and that holds neither child nor
+                // track yet reads as a folder through its mark (#360): it
+                // takes no tracks, like a folder in any other library.
+                bool markedFolder = false;
+                if (count == 1 && !holding && !tracks) {
+                    const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(engine, playlist);
+                    if (ids.size() == 1) {
+                        markedFolder = infrastructure::engine::engineMarkedFolderIds(engine).count(ids.front()) > 0;
+                    }
+                }
+                note("engine", count, markedFolder, holding);
                 if (count == 1) {
                     for (const auto &info : infrastructure::engine::listEnginePlaylistsInPlayerOrder(engine)) {
                         if (info.path == playlist) {
@@ -1196,10 +1266,7 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                         }
                     }
                 }
-                if (count > 0
-                    && infrastructure::engine::enginePlaylistTracksAtPath(engine, playlist,
-                                                                          infrastructure::ReadFor::Reading)
-                           > 0) {
+                if (tracks) {
                     where.holdingTracks << QStringLiteral("engine");
                 }
             } catch (const std::exception &) {
@@ -1403,7 +1470,8 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
             throw twice("Engine");
         }
         if (there.empty()) {
-            infrastructure::engine::createEnginePlaylist(session.writeRoot(), titles, /*spellingMayRepeat=*/true);
+            createEnginePlaylistMarkingFolders(ctx, enginePath.toStdString(), session.writeRoot(), titles,
+                                               /*spellingMayRepeat=*/true, /*folderLast=*/false, label);
             session.noteItemApplied();
             created << QStringLiteral("engine");
         }
@@ -1421,6 +1489,180 @@ std::string createRefusalFor(const std::string &playlist, const std::vector<std:
     return "\"" + playlist
            + "\" is not created: without its titles Seabass cannot tell a playlist inside a folder from one whose "
              "name holds a \"/\". Scan the stick again and stage it once more.";
+}
+
+namespace
+{
+
+// The marks that still match their rows in the library at `writeRoot`
+// (a save's scratch copy or the stick itself). A mark whose row is in
+// `adoptFor` -- the rows this save just renamed or moved -- follows the
+// row to its title and parentListId as they are now. Every other mark must
+// still match its row as it was written: a row gone since (an Undo or a
+// restored backup went back past it), a row that took the id over, and a row
+// that holds entries now (the player put tracks into the marked folder)
+// lose theirs. One query for all of the ids.
+std::set<infrastructure::local::EngineFolderMark>
+marksMatchingRows(const std::string &writeRoot, const std::string &uuid,
+                  const std::set<infrastructure::local::EngineFolderMark> &marks,
+                  const std::set<std::int64_t> &adoptFor = {})
+{
+    std::set<infrastructure::local::EngineFolderMark> kept;
+    std::vector<std::int64_t> ids;
+    for (const auto &mark : marks) {
+        if (mark.libraryUuid == uuid) {
+            ids.push_back(mark.playlistId);
+        }
+    }
+    const auto rows = infrastructure::engine::enginePlaylistRowsInfoById(writeRoot, ids);
+    for (const auto &mark : marks) {
+        if (mark.libraryUuid != uuid) {
+            continue;
+        }
+        const auto found = rows.find(mark.playlistId);
+        if (found == rows.end() || found->second.entries > 0) {
+            continue;
+        }
+        if (adoptFor.count(mark.playlistId) > 0) {
+            kept.insert(infrastructure::local::EngineFolderMark{uuid, mark.playlistId, found->second.parentListId,
+                                                               found->second.title});
+        } else if (found->second.parentListId == mark.parentListId && found->second.title == mark.title) {
+            kept.insert(mark);
+        }
+    }
+    return kept;
+}
+
+// The store's place for the Engine library at `enginePath`, or a throw
+// saying what is missing, why it matters, and what to do next: a save that
+// makes a folder in Engine must be able to write its mark, and one that
+// cannot says so instead of reporting the folder done.
+EngineMarksLocation engineMarksLocationOrThrow(const std::string &enginePath, const std::string &whatFor)
+{
+    const auto loc = engineMarksLocation(QString::fromStdString(enginePath));
+    if (loc) {
+        return *loc;
+    }
+    // stickRootForCatalogPath() is the catalog's parent_path(), which is
+    // empty only for a path without a parent: an Engine library folder
+    // always has the stick root above it, so what is missing here is the
+    // uuid.
+    assert(!infrastructure::paths::stickRootForCatalogPath(enginePath).empty()
+           && "an Engine library folder always has a stick root above it");
+    throw std::runtime_error(whatFor + ": the Engine library at \"" + enginePath
+                             + "\" could not be read for its uuid (Database2/m.db), so the folder mark could not "
+                               "be keyed to it. Nothing was saved. Scan the stick again, then save again.");
+}
+
+// Reads the store strictly -- a store that cannot be read is an error here,
+// not an empty set, or this write would take its lines for none and lose
+// the marks it holds. The error names the folder-marks file as the cause and
+// says what to do about it.
+std::set<infrastructure::local::EngineFolderMark> readMarksStrict(const EngineMarksLocation &loc,
+                                                                const std::string &whatFor)
+{
+    try {
+        return infrastructure::local::readEngineFolderMarks(loc.root, loc.uuid);
+    } catch (const infrastructure::local::EngineFolderMarksError &e) {
+        throw std::runtime_error(std::string(whatFor) + " was refused because the folder-marks file "
+                                 + pathToUtf8(loc.file) + " on the stick could not be read (" + e.what()
+                                 + "). Nothing was written. If a newer Seabass wrote that file, update Seabass to a "
+                                   "build that reads it; otherwise move the file away, and empty folders will "
+                                   "then read as playlists until then. Then save again.");
+    }
+}
+
+// Writes the store through the save's own write: backed up first, an absent
+// file noted absent so Undo Last Save removes what the save created, then
+// written whole. Throws when the write fails, saying what happened and
+// what to do next.
+void writeMarksThroughSave(SaveContext &ctx, const EngineMarksLocation &loc,
+                           const std::set<infrastructure::local::EngineFolderMark> &marks, const std::string &label,
+                           const std::string &whatFor)
+{
+    ctx.backupOnceRemovable(pathToUtf8(loc.file), label);
+    if (!infrastructure::local::writeEngineFolderMarks(loc.root, loc.uuid, marks)) {
+        throw std::runtime_error(whatFor + ": the folder was made in Engine, but its mark could not be written to "
+                                 + pathToUtf8(loc.file)
+                                 + " (the stick may be read-only or full), so after a restart the folder would read "
+                                   "as an empty playlist and take tracks. The save goes back whole. Free space on "
+                                   "the stick or make it writable, then save again.");
+    }
+}
+
+}  // namespace
+
+std::int64_t createEnginePlaylistMarkingFolders(SaveContext &ctx, const std::string &enginePath,
+                                                 const std::string &writeRoot, const std::vector<std::string> &titles,
+                                                 bool spellingMayRepeat, bool folderLast, const std::string &label)
+{
+    namespace engine = infrastructure::engine;
+    namespace local = infrastructure::local;
+    const std::string whatFor = "creating \"" + joinedTitles(titles) + "\" in Engine";
+    // Which levels of `titles` exist already: an existing row keeps its own
+    // meaning (a playlist with entries can hold the new one), so only the
+    // levels this call makes are marked as folders.
+    std::vector<bool> existed(titles.size(), false);
+    for (std::size_t i = 0; i < titles.size(); ++i) {
+        const std::vector<std::string> prefix(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1));
+        existed[i] = !engine::enginePlaylistIdsByTitles(writeRoot, prefix).empty();
+    }
+    const EngineMarksLocation loc = engineMarksLocationOrThrow(enginePath, whatFor);
+    // Read strictly and prune what no longer matches its row BEFORE the
+    // create, inside the save and under the stick lock: a stale mark whose
+    // row is gone (a crash before the commit, an older backup restored over
+    // m.db) must not survive into a new row that reuses the id with the same
+    // title and parent, or the new playlist would read as a folder. A row
+    // gone since, one that took its id over, and one that holds tracks now
+    // (the player put tracks into the marked folder) lose their marks here,
+    // never on a read.
+    const std::set<local::EngineFolderMark> raw = readMarksStrict(loc, whatFor);
+    std::set<local::EngineFolderMark> marks = marksMatchingRows(writeRoot, loc.uuid, raw);
+    const std::int64_t id = engine::createEnginePlaylist(writeRoot, titles, spellingMayRepeat);
+    const std::size_t folderLevels = titles.empty() ? 0 : (folderLast ? titles.size() : titles.size() - 1);
+    for (std::size_t i = 0; i < folderLevels; ++i) {
+        if (existed[i]) {
+            continue;
+        }
+        const std::vector<std::string> prefix(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1));
+        const auto ids = engine::enginePlaylistIdsByTitles(writeRoot, prefix);
+        if (ids.size() == 1) {
+            // The mark carries the row's title and parentListId as the save
+            // left them, so a row that later takes the id over does not
+            // match it and is not read as a folder.
+            const auto rows = engine::enginePlaylistRowsInfoById(writeRoot, {ids.front()});
+            const auto found = rows.find(ids.front());
+            if (found != rows.end()) {
+                marks.insert(local::EngineFolderMark{loc.uuid, ids.front(), found->second.parentListId,
+                                                     found->second.title});
+            }
+        }
+    }
+    if (marks != raw) {
+        // The store file is a save's own write: backed up first (an
+        // absent one noted absent), so Undo Last Save takes the marks back
+        // with the rows they name -- or removes the file the save created.
+        writeMarksThroughSave(ctx, loc, marks, label, whatFor);
+    }
+    return id;
+}
+
+// After a save renamed or moved Engine playlist rows: the marks that still
+// match their rows keep the title and parentListId the save left, so a
+// marked folder moved or renamed by this save still reads as a folder, and
+// the marks whose rows are gone or hold tracks now are dropped. Inside the
+// save, under the stick lock; throws when the store cannot be read or
+// written, so the save fails and says so instead of losing a mark quietly.
+void refreshEngineFolderMarksAfterTreeEdit(SaveContext &ctx, const std::string &enginePath,
+                                            const std::string &writeRoot, const std::string &label,
+                                            const std::string &whatFor, const std::set<std::int64_t> &changedIds)
+{
+    const EngineMarksLocation loc = engineMarksLocationOrThrow(enginePath, whatFor);
+    const std::set<infrastructure::local::EngineFolderMark> raw = readMarksStrict(loc, whatFor);
+    const std::set<infrastructure::local::EngineFolderMark> marks = marksMatchingRows(writeRoot, loc.uuid, raw, changedIds);
+    if (marks != raw) {
+        writeMarksThroughSave(ctx, loc, marks, label, whatFor);
+    }
 }
 
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
@@ -1484,7 +1726,8 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
             // Engine builds the folders it lacks, each from its own title
             // as the library this playlist is followed from has it, so a
             // title with a "/" stays one playlist (#327).
-            infrastructure::engine::createEnginePlaylist(session.writeRoot(), titles);
+            createEnginePlaylistMarkingFolders(ctx, enginePath.toStdString(), session.writeRoot(), titles,
+                                               /*spellingMayRepeat=*/false, /*folderLast=*/false, label);
             session.noteItemApplied();
             created << QStringLiteral("engine");
         } else if (!there) {
@@ -1505,7 +1748,8 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
                 madeTitles = infrastructure::engine::enginePlaylistTitlesOfId(session.writeRoot(), *folder);
             }
             madeTitles.push_back(name);
-            infrastructure::engine::createEnginePlaylist(session.writeRoot(), madeTitles);
+            createEnginePlaylistMarkingFolders(ctx, enginePath.toStdString(), session.writeRoot(), madeTitles,
+                                               /*spellingMayRepeat=*/false, /*folderLast=*/false, label);
             session.noteItemApplied();
             created << QStringLiteral("engine");
         }
@@ -3019,6 +3263,11 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             if (renamed) {
                 session.noteItemApplied();
                 ++done;
+                // A marked folder renamed here keeps its mark, with the
+                // title the save left on the row.
+                refreshEngineFolderMarksAfterTreeEdit(ctx, m_enginePath.toStdString(), root, RenameLabel,
+                                                       "renaming \"" + m_playlist + "\" in Engine",
+                                                       {enginePlan.id});
             }
         }
     } catch (const std::exception &e) {
@@ -3439,7 +3688,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                         plan.beforeId = before.front();
                     }
                 }
-                const std::vector<std::string> oldParent(m_playlist.begin(), m_playlist.end() - 1);
+                const std::vector<std::string> oldParent(
+                    m_playlist.empty() ? std::vector<std::string>()
+                                       : std::vector<std::string>(m_playlist.begin(), m_playlist.end() - 1));
                 if (plan.write && oldParent != m_parent) {
                     // Engine files a smart playlist by its parent's path,
                     // which a move does not follow (as for a rename).
@@ -3520,10 +3771,15 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
         if (enginePlan.write) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, TreeMoveLabel);
-            if (infrastructure::engine::moveEnginePlaylistById(session.writeRoot(), enginePlan.id, enginePlan.parentId,
+            const std::string root = session.writeRoot();
+            if (infrastructure::engine::moveEnginePlaylistById(root, enginePlan.id, enginePlan.parentId,
                                                                enginePlan.beforeId)) {
                 session.noteItemApplied();
                 ++done;
+                // A marked folder moved here keeps its mark, with the parent
+                // and title the save left on the row.
+                refreshEngineFolderMarksAfterTreeEdit(ctx, m_enginePath.toStdString(), root, TreeMoveLabel,
+                                                       "moving \"" + name + "\" in Engine", {enginePlan.id});
             } else {
                 leftAlone.push_back("Engine DJ has it in that place already");
             }
@@ -3850,7 +4106,8 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
         if (engineWrite) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, FolderLabel);
-            infrastructure::engine::createEnginePlaylist(session.writeRoot(), engineTitles);
+            createEnginePlaylistMarkingFolders(ctx, m_enginePath.toStdString(), session.writeRoot(), engineTitles,
+                                               /*spellingMayRepeat=*/false, /*folderLast=*/true, FolderLabel);
             session.noteItemApplied();
             ++done;
         }

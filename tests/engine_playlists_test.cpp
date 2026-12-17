@@ -59,12 +59,16 @@
 #include <sqlite3.h>
 
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/file_clock.hpp"
+#include "infrastructure/local/engine_folder_marks.hpp"
+#include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
 using namespace seabass;
 using namespace seabass::infrastructure::engine;
+namespace local = seabass::infrastructure::local;
 
 namespace
 {
@@ -1091,6 +1095,287 @@ int main(int argc, char **argv)
         assert(throws([&] { createEnginePlaylist(lib, Titles{"Pin ", " Twin"}, true); }, "flag: same title twice"));
         assert(throws([&] { createEnginePlaylist(lib, Titles{"Semi;colon"}, true); }, "flag: a ';'"));
         assert(throws([&] { createEnginePlaylist(lib, Titles{"Pin ", "Semi;colon"}, true); }, "flag: a ';' inside"));
+    }
+
+    // #360, reworked: a folder Seabass made in an Engine library reads back
+    // as a folder through the mark in Seabass's own side store on the stick
+    // (never the Engine database), keyed by the playlist entity UUID and
+    // carrying the row's title and parentListId, so a row that later takes
+    // the id over does not match it. Reading never writes to the stick.
+    {
+        const fs::path marksStick = scratch / "marks360";
+        fs::remove_all(marksStick);
+        fs::create_directories(marksStick);
+        const fs::path lib360Path = marksStick / "Engine Library";
+        fs::copy(fixture / "engine", lib360Path, fs::copy_options::recursive);
+        const std::string lib360 = pathToUtf8(lib360Path);
+        const std::string db360 = pathToUtf8(lib360Path / "Database2" / "m.db");
+        const std::string uuid = engineLibraryUuid(lib360);
+        assert(!uuid.empty());
+        // m.db as it was before any of this block wrote to it, to put back
+        // the way an Undo Last Save or a restored backup puts it back
+        // whole, sqlite_sequence included.
+        const fs::path mdbBefore = scratch / "marks360-mdb-before";
+        fs::remove_all(mdbBefore);
+        fs::create_directories(mdbBefore);
+        fs::copy(lib360Path / "Database2" / "m.db", mdbBefore / "m.db");
+        // No mark: an empty playlist reads as a playlist, as the player
+        // sees it too.
+        const std::int64_t freshId = createEnginePlaylist(lib360, "Fresh");
+        std::int64_t reused = 0;
+        assert(engineMarkedFolderIds(lib360).empty());
+        assert(local::readEngineFolderMarks(marksStick, uuid).empty());
+        {
+            const auto infos = listEnginePlaylists(lib360);
+            const auto found = std::find_if(infos.begin(), infos.end(),
+                                           [](const auto &i) { return i.path == "Fresh"; });
+            assert(found != infos.end() && !found->folder && !found->hasChildren && found->id == freshId);
+            const auto ordered = listEnginePlaylistsInPlayerOrder(lib360);
+            const auto foundO = std::find_if(ordered.begin(), ordered.end(),
+                                             [](const auto &i) { return i.path == "Fresh"; });
+            assert(foundO != ordered.end() && !foundO->folder && !foundO->hasChildren);
+        }
+        // The store writes a header line with the format version, then one
+        // mark per line: <uuid>:<id>:<parentListId>:<title>. A title holding
+        // ":" or a newline round-trips.
+        const local::EngineFolderMark mark{uuid, freshId, 0, "Fresh"};
+        assert(local::writeEngineFolderMarks(marksStick, uuid, {mark}));
+        const fs::path marksFile = local::engineFolderMarksFile(marksStick, uuid);
+        {
+            std::ifstream in(marksFile, std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            assert(text.rfind("seabass-engine-folder-marks\t1\n", 0) == 0);
+            assert(text.find("\n" + uuid + ":" + std::to_string(freshId) + ":0:Fresh\n") != std::string::npos);
+        }
+        assert(local::readEngineFolderMarks(marksStick, uuid) == std::set<local::EngineFolderMark>{mark});
+        assert(local::writeEngineFolderMarks(marksStick, uuid, {local::EngineFolderMark{uuid, freshId, 0, "Odd:\nName"}}));
+        assert((local::readEngineFolderMarks(marksStick, uuid)
+                == std::set<local::EngineFolderMark>{local::EngineFolderMark{uuid, freshId, 0, "Odd:\nName"}}));
+        assert(local::writeEngineFolderMarks(marksStick, uuid, {mark}));
+        assert(local::readEngineFolderMarks(marksStick, uuid) == std::set<local::EngineFolderMark>{mark});
+        // The mark applies: both listings read the empty row as a folder.
+        assert(engineMarkedFolderIds(lib360) == std::set<std::int64_t>{freshId});
+        {
+            const auto infos = listEnginePlaylists(lib360);
+            const auto found = std::find_if(infos.begin(), infos.end(),
+                                           [](const auto &i) { return i.path == "Fresh"; });
+            assert(found != infos.end() && found->folder && !found->hasChildren && "marked: a folder, no child needed");
+            const auto ordered = listEnginePlaylistsInPlayerOrder(lib360);
+            const auto foundO = std::find_if(ordered.begin(), ordered.end(),
+                                             [](const auto &i) { return i.path == "Fresh"; });
+            assert(foundO != ordered.end() && foundO->folder && !foundO->hasChildren);
+        }
+        // Reading never writes: the store file is left byte for byte and
+        // with its mtime, whatever the rows hold. A marked row that gained
+        // tracks is a playlist again on the read, and its mark is NOT dropped
+        // from the file -- only a save drops it.
+        {
+            using namespace std::chrono;
+            const fs::path file = local::engineFolderMarksFile(marksStick, uuid);
+            std::ifstream in(file, std::ios::binary);
+            const std::string before((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            infrastructure::setLastWriteTime(file, infrastructure::toFileClock(sys_seconds{seconds{1700000000}}));
+            const auto stamp = infrastructure::lastWriteTime(file);
+            const std::int64_t trackId = static_cast<std::int64_t>(scalar(db360, "SELECT id FROM Track LIMIT 1;"));
+            insertIntoEnginePlaylist(lib360, "Fresh", trackId, std::nullopt);
+            for (int round = 0; round < 3; ++round) {  // a red check of times repeats
+                (void)listEnginePlaylists(lib360);
+                (void)listEnginePlaylistsInPlayerOrder(lib360);
+                (void)engineMarkedFolderIds(lib360);
+                std::ifstream in2(file, std::ios::binary);
+                const std::string after((std::istreambuf_iterator<char>(in2)), std::istreambuf_iterator<char>());
+                assert(after == before && "listing wrote nothing: the file is byte for byte the same");
+                assert(infrastructure::lastWriteTime(file) == stamp && "listing wrote nothing: the mtime is the same");
+            }
+            {
+                const auto infos = listEnginePlaylists(lib360);
+                const auto found = std::find_if(infos.begin(), infos.end(),
+                                               [](const auto &i) { return i.path == "Fresh"; });
+                assert(found != infos.end() && !found->folder && "a row with tracks is not a folder when read");
+                assert(engineMarkedFolderIds(lib360).empty());
+                assert(local::readEngineFolderMarks(marksStick, uuid) == std::set<local::EngineFolderMark>{mark}
+                       && "the mark is still in the store: only a save drops it");
+            }
+            (void)removeFromEnginePlaylistById(lib360, freshId, trackId);
+            // The row is empty again: the mark matches and it is a folder
+            // again, still without any write.
+            assert(engineMarkedFolderIds(lib360) == std::set<std::int64_t>{freshId});
+        }
+        // A reused id is not a folder: the mark names the row's title and
+        // parent, and a new row that took the id over does not match.
+        {
+            assert(renameEnginePlaylist(lib360, "Fresh", "Taken Over"));
+            assert(engineMarkedFolderIds(lib360).empty() && "the row's title moved on: the mark no longer matches");
+            {
+                const auto infos = listEnginePlaylists(lib360);
+                const auto found = std::find_if(infos.begin(), infos.end(),
+                                               [](const auto &i) { return i.path == "Taken Over"; });
+                assert(found != infos.end() && !found->folder && "a renamed row is not read as a folder through a stale mark");
+            }
+            // m.db goes back whole, the way an Undo Last Save or a Manage
+            // Backups restore of an older m.db puts it back (the marks file
+            // is not in that record when it predates the folder's save): the
+            // row is gone, the sequence with it, and the mark is still in the
+            // file.
+            for (const char *side : {"m.db", "m.db-wal", "m.db-shm", "m.db-journal"}) {
+                std::error_code ec;
+                fs::remove(lib360Path / "Database2" / side, ec);
+            }
+            fs::copy(mdbBefore / "m.db", lib360Path / "Database2" / "m.db");
+            assert(scalar(db360, "SELECT count(*) FROM Playlist WHERE id = " + std::to_string(freshId) + ";") == 0);
+            assert(engineMarkedFolderIds(lib360).empty());
+            assert(local::readEngineFolderMarks(marksStick, uuid) == std::set<local::EngineFolderMark>{mark});
+            // The next playlist made takes the id over (sqlite_sequence went
+            // back with the restore): not a folder.
+            reused = createEnginePlaylist(lib360, "Reused");
+            assert(reused == freshId && "the id was reused, the case the mark must survive");
+            assert(engineMarkedFolderIds(lib360).empty() && "a reused id is not a folder");
+            {
+                const auto infos = listEnginePlaylists(lib360);
+                const auto found = std::find_if(infos.begin(), infos.end(),
+                                               [](const auto &i) { return i.path == "Reused"; });
+                assert(found != infos.end() && !found->folder && found->id == reused
+                       && "the new playlist with the reused id reads as a playlist, not a folder");
+            }
+        }
+        // "Cannot read" is an error, different from "no file": garbage, an
+        // empty file, and a newer version all throw, and the read paths
+        // (listings) take them as no marks without writing anything.
+        {
+            const fs::path file = local::engineFolderMarksFile(marksStick, uuid);
+            auto writeText = [&](const std::string &text) {
+                std::ofstream out(file, std::ios::binary | std::ios::trunc);
+                out << text;
+            };
+            writeText("garbage, no header\n" + uuid + ":" + std::to_string(reused) + ":0:Reused\n");
+            bool threw = false;
+            try {
+                (void)local::readEngineFolderMarks(marksStick, uuid);
+            } catch (const local::EngineFolderMarksError &e) {
+                threw = true;
+                assert(std::string(e.what()).find("not a folder-marks file") != std::string::npos);
+            }
+            assert(threw && "garbage is an error, not an empty set");
+            assert(local::readEngineFolderMarksOrEmpty(marksStick, uuid).empty());
+            // The listings go on and write nothing.
+            using namespace std::chrono;
+            infrastructure::setLastWriteTime(file, infrastructure::toFileClock(sys_seconds{seconds{1700000100}}));
+            const auto stamp = infrastructure::lastWriteTime(file);
+            std::ifstream in(file, std::ios::binary);
+            const std::string before((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            (void)listEnginePlaylists(lib360);
+            (void)listEnginePlaylistsInPlayerOrder(lib360);
+            std::ifstream in2(file, std::ios::binary);
+            const std::string after((std::istreambuf_iterator<char>(in2)), std::istreambuf_iterator<char>());
+            assert(after == before && infrastructure::lastWriteTime(file) == stamp
+                   && "a store that cannot be read is left alone by the read paths");
+            assert(engineMarkedFolderIds(lib360).empty());
+            // A newer version: refused with a message that says so.
+            writeText("seabass-engine-folder-marks\t99\n");
+            threw = false;
+            try {
+                (void)local::readEngineFolderMarks(marksStick, uuid);
+            } catch (const local::EngineFolderMarksError &e) {
+                threw = true;
+                assert(std::string(e.what()).find("newer than this build reads") != std::string::npos);
+            }
+            assert(threw && "a newer version is refused with a clear message");
+            // An empty file is not a store this build wrote either.
+            writeText("");
+            threw = false;
+            try {
+                (void)local::readEngineFolderMarks(marksStick, uuid);
+            } catch (const local::EngineFolderMarksError &) {
+                threw = true;
+            }
+            assert(threw && "an empty file is garbage, not an empty set");
+            // A bad mark line under a good header is garbage too.
+            writeText("seabass-engine-folder-marks\t1\nnot a mark\n");
+            threw = false;
+            try {
+                (void)local::readEngineFolderMarks(marksStick, uuid);
+            } catch (const local::EngineFolderMarksError &) {
+                threw = true;
+            }
+            assert(threw && "a line that is not a mark is garbage");
+            // No file again: an empty set, no error.
+            fs::remove(file);
+            assert(local::readEngineFolderMarks(marksStick, uuid).empty());
+            assert(local::readEngineFolderMarksOrEmpty(marksStick, uuid).empty());
+        }
+        // Writing no marks removes the file.
+        {
+            const local::EngineFolderMark m{uuid, reused, 0, "Reused"};
+            assert(local::writeEngineFolderMarks(marksStick, uuid, {m}));
+            assert(fs::exists(local::engineFolderMarksFile(marksStick, uuid)));
+            assert(local::writeEngineFolderMarks(marksStick, uuid, {}));
+            assert(!fs::exists(local::engineFolderMarksFile(marksStick, uuid)) && "the file goes with the last mark");
+        }
+    }
+
+    // --- an Engine 1.x library: m.db at the top of its folder, no Database2
+    // The layout the reader finds as well: the listings must open that
+    // top-level m.db, so the playlists are listed with their ids, and a
+    // folder mark in the side store applies there too. Built here with
+    // libdjinterop's own 1.x schema.
+    {
+        const fs::path v1stick = scratch / "v1stick";
+        fs::remove_all(v1stick);
+        const fs::path v1lib = v1stick / "Engine Library";
+        fs::create_directories(v1lib);
+        {
+            auto db = djinterop::engine::create_database(pathToUtf8(v1lib),
+                                                        djinterop::engine::engine_schema::schema_1_18_0_os);
+            db.create_root_playlist("One");
+            db.create_root_playlist("Two");
+            djinterop::track_snapshot s;
+            s.relative_path = "../Contents/a.mp3";
+            const auto t = db.create_track(s);
+            db.root_playlist_by_name("One")->add_track_back(t);
+        }
+        const std::string lib1 = pathToUtf8(v1lib);
+        const std::string v1db = pathToUtf8(v1lib / "m.db");
+        assert(fs::exists(v1lib / "m.db") && !fs::exists(v1lib / "Database2" / "m.db"));
+        // The player-order listing lists both playlists, with the ids m.db
+        // holds for them.
+        const auto ordered = listEnginePlaylistsInPlayerOrder(lib1);
+        std::map<std::string, domain::EnginePlaylistInfo> byPath;
+        for (const auto &info : ordered) {
+            byPath[info.path] = info;
+        }
+        const std::int64_t oneId = scalar(v1db, "SELECT id FROM Playlist WHERE title = 'One';");
+        const std::int64_t twoId = scalar(v1db, "SELECT id FROM Playlist WHERE title = 'Two';");
+        assert(oneId > 0 && twoId > 0 && oneId != twoId);
+        assert(byPath.size() == 2 && "both playlists of the 1.x library are listed");
+        assert(byPath.count("One") == 1 && byPath.at("One").id == oneId && !byPath.at("One").folder);
+        assert(byPath.count("Two") == 1 && byPath.at("Two").id == twoId && !byPath.at("Two").folder);
+        // The library's uuid reads from the top-level m.db, so the side
+        // store is keyed as on any other stick.
+        const std::string uuid1 = engineLibraryUuid(lib1);
+        assert(!uuid1.empty());
+        // A mark applies there too: "Two" reads as a folder through it.
+        assert(local::writeEngineFolderMarks(v1stick, uuid1, {local::EngineFolderMark{uuid1, twoId, 0, "Two"}}));
+        assert(engineMarkedFolderIds(lib1) == std::set<std::int64_t>{twoId});
+        const auto marked = listEnginePlaylistsInPlayerOrder(lib1);
+        const auto two = std::find_if(marked.begin(), marked.end(), [](const auto &i) { return i.path == "Two"; });
+        assert(two != marked.end() && two->id == twoId && two->folder && !two->hasChildren
+               && "a marked empty row of a 1.x library reads as a folder");
+        const auto one = std::find_if(marked.begin(), marked.end(), [](const auto &i) { return i.path == "One"; });
+        assert(one != marked.end() && !one->folder);
+        // A 1.x row that holds tracks is a playlist even when marked (the
+        // read never writes: the mark stays in the file, it just stops
+        // applying).
+        {
+            auto db = djinterop::engine::load_database(lib1);
+            djinterop::track_snapshot s;
+            s.relative_path = "../Contents/b.mp3";
+            const auto t = db.create_track(s);
+            db.root_playlist_by_name("Two")->add_track_back(t);
+        }
+        assert(engineMarkedFolderIds(lib1).empty() && "a 1.x row with tracks is not a folder");
+        assert((local::readEngineFolderMarks(v1stick, uuid1)
+                == std::set<local::EngineFolderMark>{local::EngineFolderMark{uuid1, twoId, 0, "Two"}})
+               && "the read did not write the store");
     }
 
     std::cout << "engine_playlists_test: all passed\n";

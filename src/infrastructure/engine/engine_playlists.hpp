@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -234,15 +235,53 @@ std::vector<std::string> engineRenamedTitlesOf(const std::string &engineLibraryP
 // order, each with its path as the Engine reader spells it, whether it
 // has children (Engine's only notion of a folder), and how many
 // playlists spell that path (enginePlaylistCountAtPath's reading, taken
-// in the same walk). For Sync after Rekordbox Export's planner. Throws
-// when the library cannot be opened.
+// in the same walk). A playlist Seabass made as a folder and that holds
+// no child yet reads as a folder too, through the side store's mark (see
+// engineMarkedFolderIds). For Sync after Rekordbox Export's planner.
+// Throws when the library cannot be opened.
 std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &engineLibraryPath);
 
 // The same playlists, in the order the player shows them: folders before
 // what they hold, siblings by the Playlist table's nextListId chain, and a
 // chain that is broken or loops loses and repeats none (the rest follows,
-// by id). Throws when the library cannot be opened.
+// by id). Marked folders read as folders here too. Throws when the
+// library cannot be opened.
 std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const std::string &engineLibraryPath);
+
+// "A/B/C" as its titles, cut at "/" the way createEnginePlaylist cuts a
+// path it is given, for a caller that holds a path, not titles (#327).
+std::vector<std::string> enginePlaylistTitlesOfPath(const std::string &playlistPath);
+
+// The library's Information.uuid, read from its database; empty when there
+// is none or it cannot be read. Never throws.
+std::string engineLibraryUuid(const std::string &engineLibraryPath);
+
+// The ids of the playlists in the library at `engineLibraryPath` that
+// Seabass marked as folders in its side store on the stick
+// (<stick>/Seabass/engine-folders), so an empty folder it made keeps
+// reading as a folder after a restart (#360). A marked row counts only
+// while its mark still matches it: the row is there, holds the title and
+// parentListId the mark was written with (a reused id does not match),
+// and holds no entries since -- the player put tracks into the marked
+// folder, so it is a playlist now. Reading never writes to the stick; a
+// mark is dropped only inside a save. Empty when there is no store, the
+// store cannot be read, or the library cannot be opened. Never throws.
+std::set<std::int64_t> engineMarkedFolderIds(const std::string &engineLibraryPath);
+
+// One row of the Playlist table by its id, read from the library at
+// `databaseRoot` (a write root: the stick's library or a save's scratch
+// copy) in one query together with every id given: its parentListId,
+// its title, and how many PlaylistEntity entries it holds. Empty when the
+// database cannot be read. For a save keeping the side store's marks in
+// step with the rows it writes.
+struct EnginePlaylistRowInfo
+{
+    std::int64_t parentListId = 0;
+    std::string title;
+    std::int64_t entries = 0;
+};
+std::map<std::int64_t, EnginePlaylistRowInfo> enginePlaylistRowsInfoById(const std::string &databaseRoot,
+                                                                          const std::vector<std::int64_t> &ids);
 
 // The ids of every track some playlist in the library holds.
 std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLibraryPath);

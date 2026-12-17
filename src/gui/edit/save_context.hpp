@@ -240,6 +240,13 @@ public:
     // Backs `file` up under `label` unless this save already did; records
     // the backup for undo. Returns true when a backup was made now.
     bool backupOnce(const std::string &file, const std::string &label);
+    // backupOnce(), and when `file` is not there, notes it absent in the
+    // label's record instead of skipping it silently: the save creates it
+    // (a side store it is the first to write), and Undo Last Save then
+    // removes it (BackupTarget::removeOnRestoreIfAbsent, which filesToBackup
+    // declares; this covers a file a change could not declare up front).
+    // Returns true when a backup or an absent note was made now.
+    bool backupOnceRemovable(const std::string &file, const std::string &label);
     // Backs every target up in one pass, grouped by label, before the save
     // applies anything. One archive per label rather than one append per
     // file, so a 201-cue save pays one durable write instead of 201 -- and

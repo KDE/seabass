@@ -4941,6 +4941,57 @@ int main()
         std::cout << "a tracks child folds back into Engine's playlist; one gone is asked, never removed (#361) OK\n";
     }
 
+    // #360 review SHOULD 5: an empty folder Seabass made in Engine (its mark
+    // reads folder=true, no children) next to a rekordbox playlist of the same
+    // path holding tracks: the planner never silently puts the tracks into
+    // the folder and never silently drops the playlist; it asks. With the mark
+    // off (an empty playlist in Engine) the tracks go in, as before.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"X", 0}}, 3)};
+        w.engine = {en("e1", "Music/A.mp3")};  // no playlist holds it
+        w.rekordboxPlaylists = {{"X", false, 9}};
+        w.importKey = {{"e1", 14204}};
+        // A baseline without any "X": rekordbox's playlist "X" is new since
+        // the record, so the planner would put its tracks into Engine's "X".
+        World wb;
+        wb.rekordbox = {rb("1", "Music/A.mp3")};
+        wb.engine = {en("e1", "Music/A.mp3")};
+        wb.rekordboxPlaylists = {};
+        wb.importKey = {{"e1", 14204}};
+        const auto base = baselineOf(wb);
+
+        // The marked empty row: folder through the side store, no children.
+        w.enginePlaylists = {{"X", true, 1, {}, 42, false}};
+        const auto p = plan(w, base);
+        assert(p.playlistsToDelete.empty() && p.playlistsToCreate.empty() && p.playlistsToRename.empty());
+        assert(p.membership.empty() && "no track is planned into a folder");
+        assert(p.conflicts.size() == 1 && p.conflicts[0].header.key == "playlist:9");
+        assert(p.conflicts[0].header.reasonText.find("has a folder \"X\" where rekordbox has a playlist") != std::string::npos);
+        assert(p.conflicts[0].rekordboxChoice.empty() && p.conflicts[0].engineChoice.empty()
+               && "a refusal: no buttons, the reason says what to do");
+        assert(p.engineOwnKept.empty() && "the folder is accounted for by the conflict");
+        // The record keeps the playlist, so it comes back at the next sync.
+        const auto open = recordAfterSave(base, w, p);
+        assert(!recorded(open, 9));
+
+        // The same with the mark off (an empty playlist in Engine): the track
+        // goes in, as it always did.
+        w.enginePlaylists = {{"X", false, 1, {}, 42, false}};
+        const auto q = plan(w, base);
+        assert(q.conflicts.empty() && q.playlistsToCreate.empty() && q.playlistsToDelete.empty());
+        assert(q.membership.size() == 1 && q.membership[0].kind == MembershipEdit::Kind::Add
+               && q.membership[0].playlistPath == "X" && q.membership[0].pathKey == "music/a.mp3");
+
+        // And with no Engine node at "X" at all: the plain create.
+        w.enginePlaylists = {};
+        const auto r = plan(w, base);
+        assert(r.playlistsToCreate.size() == 1 && r.playlistsToCreate[0].path == "X" && !r.playlistsToCreate[0].folder);
+        assert(r.membership.size() == 1 && r.membership[0].kind == MembershipEdit::Kind::Add);
+        std::cout << "an empty Seabass folder next to a same-named rekordbox playlist: a conflict, never a silent "
+                     "drop (#360 review) OK\n";
+    }
+
     std::cout << "engine_update_planning_test: all OK\n";
     return 0;
 }

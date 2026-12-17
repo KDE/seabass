@@ -25,6 +25,7 @@
 #include "application/path_key.hpp"
 #include "domain/playlist_tree_order.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/local/engine_folder_marks.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/utc_timestamp.hpp"
@@ -623,40 +624,49 @@ namespace
 
 using PlaylistIdByParentAndTitle = std::map<std::pair<std::int64_t, std::string>, std::int64_t>;
 
-// Playlist.id by (parentListId, title) from a read-only open of m.db under
-// `databaseRoot`; m.db allows one title once under one parent. libdjinterop's
-// playlist has no id to ask for. Empty when the table cannot be read: every
-// id is then 0, "not known".
-PlaylistIdByParentAndTitle readPlaylistIdsOf(const std::string &databaseRoot)
+// One read-only open of the library's m.db, on the read copy's path when
+// there is one, so a listing opens the database once however many things
+// it asks of it. `flat` out: an Engine 1.x library, whose Playlist table
+// has no parentListId (m.db at the top, not under Database2). Null when
+// the open fails.
+sqlite3 *openEngineDbReadOnly(const StickDatabaseRead &read, bool &flat)
+{
+    std::error_code existsError;
+    const std::filesystem::path root = pathFromUtf8(read.rootUtf8());
+    flat = !std::filesystem::exists(root / "Database2" / "m.db", existsError);
+    // An Engine 1.x library keeps its m.db at the top of its folder, while
+    // the read's path is always Database2/m.db: name that file here then.
+    const std::filesystem::path file = flat ? root / "m.db" : pathFromUtf8(read.pathUtf8());
+    sqlite3 *db = nullptr;
+    if (sqlite3_open_v2(pathToUtf8(file).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+        sqlite3_close(db);
+        return nullptr;
+    }
+    sqlite3_busy_timeout(db, 5000);
+    return db;
+}
+
+// Playlist.id by (parentListId, title) from the one open `db`; m.db allows
+// one title once under one parent. libdjinterop's playlist has no id to
+// ask for. Empty when the table cannot be read: every id is then 0,
+// "not known".
+PlaylistIdByParentAndTitle readPlaylistIdsOf(sqlite3 *db, bool flat)
 {
     PlaylistIdByParentAndTitle ids;
-    sqlite3 *db = nullptr;
-    std::filesystem::path dbFile = pathFromUtf8(databaseRoot) / "Database2" / "m.db";
-    std::error_code existsError;
-    bool flat = false;
-    if (!std::filesystem::exists(dbFile, existsError)) {
-        // An Engine 1.x library, as the reader finds it: m.db at the top
-        // and a Playlist table of (id, title) only, every playlist at the
-        // top level.
-        dbFile = pathFromUtf8(databaseRoot) / "m.db";
-        flat = true;
+    if (db == nullptr) {
+        return ids;
     }
-    const std::string file = pathToUtf8(dbFile);
-    if (sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
-        sqlite3_busy_timeout(db, 5000);
-        sqlite3_stmt *stmt = nullptr;
-        if (sqlite3_prepare_v2(db, flat ? "SELECT id, 0, title FROM Playlist;" : "SELECT id, parentListId, title FROM Playlist;",
-                               -1, &stmt, nullptr)
-            == SQLITE_OK) {
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
-                const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-                ids.emplace(std::pair{sqlite3_column_int64(stmt, 1), std::string(title ? title : "")},
-                            sqlite3_column_int64(stmt, 0));
-            }
-            sqlite3_finalize(stmt);
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, flat ? "SELECT id, 0, title FROM Playlist;" : "SELECT id, parentListId, title FROM Playlist;",
+                           -1, &stmt, nullptr)
+        == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
+            ids.emplace(std::pair{sqlite3_column_int64(stmt, 1), std::string(title ? title : "")},
+                        sqlite3_column_int64(stmt, 0));
         }
+        sqlite3_finalize(stmt);
     }
-    sqlite3_close(db);
     return ids;
 }
 
@@ -677,15 +687,205 @@ void collectPlaylists(const djinterop::playlist &pl, const std::string &prefix, 
 
 }  // namespace
 
+namespace
+{
+
+// The library's Information.uuid from the one open `db`; empty when there
+// is none or it cannot be read.
+std::string libraryUuidOf(sqlite3 *db)
+{
+    std::string uuid;
+    if (db == nullptr) {
+        return uuid;
+    }
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, "SELECT uuid FROM Information LIMIT 1;", -1, &stmt, nullptr) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            const auto *u = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
+            if (u != nullptr) {
+                uuid = u;
+            }
+        }
+        sqlite3_finalize(stmt);
+    }
+    return uuid;
+}
+
+// The ids of the Engine playlist rows Seabass marked as folders in its
+// side store on the stick, where the mark still matches its row: the row
+// is there, holds the title and parentListId the mark was written with,
+// and holds no entries since -- the player put tracks into a marked
+// folder, so it is a playlist now, simply not treated as a folder when
+// read. Reading never writes to the stick: the store is taken as it is
+// (one that cannot be read gives no marks here), and a mark is dropped
+// only inside a save, under the stick lock (createEnginePlaylistMarkingFolders).
+std::set<std::int64_t> markedFolderIds(sqlite3 *db, bool flat, const std::string &stickRoot, const std::string &uuid)
+{
+    std::set<std::int64_t> out;
+    if (db == nullptr || uuid.empty() || stickRoot.empty()) {
+        return out;
+    }
+    const std::set<local::EngineFolderMark> marks =
+        local::readEngineFolderMarksOrEmpty(pathFromUtf8(stickRoot), uuid);
+    std::set<local::EngineFolderMark> own;
+    for (const auto &mark : marks) {
+        if (mark.libraryUuid == uuid) {
+            own.insert(mark);
+        }
+    }
+    if (own.empty()) {
+        return out;
+    }
+    // One query: every marked row's (parentListId, title) as stored, and
+    // how many entries it holds. A 1.x library keeps its entries in
+    // ListTrackList, seen as PlaylistTrackList; PlaylistEntity is 2.x up.
+    std::string sql = flat
+        ? "SELECT p.id, 0, p.title, (SELECT count(*) FROM PlaylistTrackList e WHERE e.playlistId = p.id) "
+          "FROM Playlist p WHERE p.id IN ("
+        : "SELECT p.id, p.parentListId, p.title, (SELECT count(*) FROM PlaylistEntity e WHERE e.listId = p.id) "
+          "FROM Playlist p WHERE p.id IN (";
+    for (std::size_t i = 0; i < own.size(); ++i) {
+        sql += (i ? ",?" : "?");
+    }
+    sql += ");";
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return out;
+    }
+    int at = 1;
+    for (const auto &mark : own) {
+        sqlite3_bind_int64(stmt, at++, mark.playlistId);
+    }
+    std::map<std::int64_t, std::tuple<std::int64_t, std::string, std::int64_t>> rows;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
+        rows.emplace(sqlite3_column_int64(stmt, 0),
+                     std::make_tuple(sqlite3_column_int64(stmt, 1), title ? title : "",
+                                     sqlite3_column_int64(stmt, 3)));
+    }
+    sqlite3_finalize(stmt);
+    for (const auto &mark : own) {
+        const auto found = rows.find(mark.playlistId);
+        if (found == rows.end()) {
+            continue;  // the row is gone: an Undo or a restored backup went back past it
+        }
+        if (std::get<0>(found->second) != mark.parentListId || std::get<1>(found->second) != mark.title) {
+            continue;  // another row took the id over: a reused id is not a folder
+        }
+        if (std::get<2>(found->second) > 0) {
+            continue;  // tracks in it since: a playlist now
+        }
+        out.insert(mark.playlistId);
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string engineLibraryUuid(const std::string &engineLibraryPath)
+{
+    try {
+        const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
+        bool flat = false;
+        sqlite3 *raw = openEngineDbReadOnly(read, flat);
+        const std::string uuid = libraryUuidOf(raw);
+        sqlite3_close(raw);
+        return uuid;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+std::set<std::int64_t> engineMarkedFolderIds(const std::string &engineLibraryPath)
+{
+    try {
+        const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
+        bool flat = false;
+        sqlite3 *raw = openEngineDbReadOnly(read, flat);
+        if (raw == nullptr) {
+            return {};
+        }
+        const std::string uuid = libraryUuidOf(raw);
+        const std::string stickRoot = paths::stickRootForCatalogPath(engineLibraryPath);
+        const std::set<std::int64_t> out = markedFolderIds(raw, flat, stickRoot, uuid);
+        sqlite3_close(raw);
+        return out;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+std::map<std::int64_t, EnginePlaylistRowInfo> enginePlaylistRowsInfoById(const std::string &databaseRoot,
+                                                                      const std::vector<std::int64_t> &ids)
+{
+    std::map<std::int64_t, EnginePlaylistRowInfo> out;
+    if (ids.empty()) {
+        return out;
+    }
+    // A write root is read live, never through a copy: a save asks of the
+    // scratch copy it is writing.
+    const StickDatabaseRead read =
+        StickDatabaseRead::engine(databaseRoot, StickDatabaseRead::IfNoCopy::Make, ReadFor::Writing);
+    bool flat = false;
+    sqlite3 *db = openEngineDbReadOnly(read, flat);
+    if (db == nullptr) {
+        return out;
+    }
+    // A 1.x library's entries are in PlaylistTrackList, not PlaylistEntity.
+    std::string sql = flat
+        ? "SELECT p.id, 0, p.title, (SELECT count(*) FROM PlaylistTrackList e WHERE e.playlistId = p.id) "
+          "FROM Playlist p WHERE p.id IN ("
+        : "SELECT p.id, p.parentListId, p.title, (SELECT count(*) FROM PlaylistEntity e WHERE e.listId = p.id) "
+          "FROM Playlist p WHERE p.id IN (";
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        sql += (i ? ",?" : "?");
+    }
+    sql += ");";
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+        int at = 1;
+        for (const std::int64_t id : ids) {
+            sqlite3_bind_int64(stmt, at++, id);
+        }
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
+            EnginePlaylistRowInfo info;
+            info.parentListId = sqlite3_column_int64(stmt, 1);
+            info.title = title ? title : "";
+            info.entries = sqlite3_column_int64(stmt, 3);
+            out.emplace(sqlite3_column_int64(stmt, 0), std::move(info));
+        }
+        sqlite3_finalize(stmt);
+    }
+    sqlite3_close(db);
+    return out;
+}
+
 std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &engineLibraryPath)
 {
     // From a copy when a read would write beside m.db (#110).
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
     auto db = openEngineForReading(read);
+    // One read-only open of m.db for everything asked of it below.
+    bool flat = false;
+    sqlite3 *raw = openEngineDbReadOnly(read, flat);
+    const std::string uuid = libraryUuidOf(raw);
+    const PlaylistIdByParentAndTitle ids = readPlaylistIdsOf(raw, flat);
     std::vector<domain::EnginePlaylistInfo> out;
-    const PlaylistIdByParentAndTitle ids = readPlaylistIdsOf(read.rootUtf8());
     for (const auto &root : db.root_playlists()) {
         collectPlaylists(root, "", {}, 0, ids, out);
+    }
+    // A folder Seabass made reads as a folder through its mark, until a
+    // child or a track arrives (#360). The read never writes: a row that
+    // holds tracks is simply not among the marked.
+    const std::string stickRoot = paths::stickRootForCatalogPath(engineLibraryPath);
+    const std::set<std::int64_t> marked = markedFolderIds(raw, flat, stickRoot, uuid);
+    sqlite3_close(raw);
+    for (auto &info : out) {
+        info.hasChildren = info.folder;
+        if (!info.folder && marked.count(info.id) > 0) {
+            info.folder = true;
+        }
     }
     std::map<std::string, int> spellings;
     for (const auto &playlist : out) {
@@ -708,37 +908,27 @@ struct EnginePlaylistRawRow
     std::string title;
 };
 
-// Every Playlist row of m.db under `databaseRoot`, as stored. An Engine 1.x
+// Every Playlist row of the one open `db`, as stored. An Engine 1.x
 // library has (id, title) only, every playlist at the top level.
-std::vector<EnginePlaylistRawRow> readEnginePlaylistRows(const std::string &databaseRoot)
+std::vector<EnginePlaylistRawRow> readEnginePlaylistRows(sqlite3 *db, bool flat)
 {
     std::vector<EnginePlaylistRawRow> rows;
-    std::filesystem::path dbFile = pathFromUtf8(databaseRoot) / "Database2" / "m.db";
-    std::error_code existsError;
-    bool flat = false;
-    if (!std::filesystem::exists(dbFile, existsError)) {
-        dbFile = pathFromUtf8(databaseRoot) / "m.db";
-        flat = true;
+    if (db == nullptr) {
+        return rows;
     }
-    sqlite3 *db = nullptr;
-    const std::string file = pathToUtf8(dbFile);
-    if (sqlite3_open_v2(file.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK) {
-        sqlite3_busy_timeout(db, 5000);
-        sqlite3_stmt *stmt = nullptr;
-        if (sqlite3_prepare_v2(db,
-                               flat ? "SELECT id, 0, 0, title FROM Playlist;"
-                                    : "SELECT id, parentListId, nextListId, title FROM Playlist;",
-                               -1, &stmt, nullptr)
-            == SQLITE_OK) {
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
-                const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
-                rows.push_back({sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1),
-                                sqlite3_column_int64(stmt, 2), title ? title : ""});
-            }
-            sqlite3_finalize(stmt);
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db,
+                           flat ? "SELECT id, 0, 0, title FROM Playlist;"
+                                : "SELECT id, parentListId, nextListId, title FROM Playlist;",
+                           -1, &stmt, nullptr)
+        == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const auto *title = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
+            rows.push_back({sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1),
+                            sqlite3_column_int64(stmt, 2), title ? title : ""});
         }
+        sqlite3_finalize(stmt);
     }
-    sqlite3_close(db);
     return rows;
 }
 
@@ -750,7 +940,10 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const s
     // fails the same way.
     const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
     [[maybe_unused]] auto db = openEngineForReading(read);
-    const std::vector<EnginePlaylistRawRow> rows = readEnginePlaylistRows(read.rootUtf8());
+    // One read-only open of m.db for the rows and the marks alike.
+    bool flat = false;
+    sqlite3 *raw = openEngineDbReadOnly(read, flat);
+    const std::vector<EnginePlaylistRawRow> rows = readEnginePlaylistRows(raw, flat);
 
     std::vector<domain::EngineChainRow> chain;
     chain.reserve(rows.size());
@@ -786,6 +979,18 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const s
             spelled += (i ? "/" : "") + titles[i];
         }
         out.push_back(domain::EnginePlaylistInfo{spelled, hasChildren.count(row.id) > 0, 1, titles, row.id});
+        out.back().hasChildren = hasChildren.count(row.id) > 0;
+    }
+    // A folder Seabass made reads as a folder through its mark, until a
+    // child or a track arrives (#360). The read never writes.
+    const std::string stickRoot = paths::stickRootForCatalogPath(engineLibraryPath);
+    const std::string uuid = libraryUuidOf(raw);
+    const std::set<std::int64_t> marked = markedFolderIds(raw, flat, stickRoot, uuid);
+    sqlite3_close(raw);
+    for (auto &info : out) {
+        if (!info.hasChildren && marked.count(info.id) > 0) {
+            info.folder = true;
+        }
     }
     std::map<std::string, int> spellings;
     for (const auto &playlist : out) {
@@ -883,6 +1088,7 @@ std::vector<std::string> splitPlaylistPath(const std::string &path)
         start = slash + 1;
     }
 }
+
 
 std::string joinPlaylistPath(const std::vector<std::string> &parts, size_t count)
 {
@@ -1149,7 +1355,9 @@ RenameTarget renameTarget(const PlaylistTree &tree, std::int64_t subject, const 
 {
     RenameTarget target;
     target.oldParent = tree.rows.at(subject).parent;
-    const std::vector<std::string> parentTitles(toTitles.begin(), toTitles.end() - 1);
+    const std::vector<std::string> parentTitles(
+        toTitles.empty() ? std::vector<std::string>()
+                          : std::vector<std::string>(toTitles.begin(), toTitles.end() - 1));
     target.parentPath = joinPlaylistPath(parentTitles, parentTitles.size());
     // The same parent by its titles, or (#331) by its spelling: a move to
     // a parent spelled like the old one is taken as staying in place, not
@@ -1289,6 +1497,13 @@ std::string engineEditTime()
 }
 
 }  // namespace
+
+// "A/B/C" as its titles, for a caller that holds a path, not titles
+// (#327): the cut is the same one createEnginePlaylist makes.
+std::vector<std::string> enginePlaylistTitlesOfPath(const std::string &playlistPath)
+{
+    return splitPlaylistPath(playlistPath);
+}
 
 std::vector<std::int64_t> enginePlaylistIdsAtPath(const std::string &engineLibraryPath, const std::string &playlistPath)
 {

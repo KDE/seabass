@@ -22,8 +22,15 @@ std::vector<BackupTarget> engineDatabaseTarget(const QString &enginePath)
     if (!engineRowWriteRefusal(enginePath).isEmpty()) {
         return {};
     }
-    return {{FormatWriteSession::databaseFileFor("engine", enginePath.toStdString()),
-             rekordboxExportSyncOwner().toStdString()}};
+    std::vector<BackupTarget> targets = {{FormatWriteSession::databaseFileFor("engine", enginePath.toStdString()),
+                                         rekordboxExportSyncOwner().toStdString()}};
+    // The folder-marks side store, which a create that makes folder levels
+    // in Engine also writes: backed up with the database, and an absent
+    // file noted absent, so Undo Last Save removes what the save created.
+    for (auto &target : engineFolderMarksBackupTargets(enginePath, rekordboxExportSyncOwner().toStdString().c_str())) {
+        targets.push_back(std::move(target));
+    }
+    return targets;
 }
 
 }  // namespace
@@ -107,8 +114,12 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
                     .arg(existing)
                     .arg(quotedPath(m_path)));
         }
-        const std::int64_t id = m_titles.empty() ? infrastructure::engine::createEnginePlaylist(root, m_path)
-                                                 : infrastructure::engine::createEnginePlaylist(root, m_titles);
+        const std::vector<std::string> titles = m_titles.empty()
+            ? infrastructure::engine::enginePlaylistTitlesOfPath(m_path)
+            : m_titles;
+        const std::int64_t id = createEnginePlaylistMarkingFolders(ctx, m_enginePath.toStdString(), root, titles,
+                                                                    /*spellingMayRepeat=*/false, /*folderLast=*/false,
+                                                                    label);
         // The created playlist, by its id, must be the one playlist the path
         // spells now.
         if (infrastructure::engine::enginePlaylistIdsAtPath(root, m_path) != std::vector<std::int64_t>{id}) {
@@ -240,6 +251,10 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
             ctx.log().record(label + ": \"" + m_from + "\" is its own new name; nothing to rename");
             return ChangeOutcome::skip();
         }
+        // A marked folder renamed here keeps its mark, with the title the
+        // save left on the row.
+        refreshEngineFolderMarksAfterTreeEdit(ctx, m_enginePath.toStdString(), root, label,
+                                              "renaming \"" + m_from + "\" in Engine", {fromId});
         // After the rename the same playlist, by id, is the one at the new
         // path, and nothing is left at the old one.
         if (!infrastructure::engine::enginePlaylistIdsAtPath(root, m_from).empty()

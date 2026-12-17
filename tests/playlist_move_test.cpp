@@ -38,8 +38,11 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/local/engine_folder_marks.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
@@ -568,6 +571,42 @@ SaveLoopResult save(const Stick &k, std::vector<std::shared_ptr<PendingChange>> 
 {
     SaveContext ctx(g_token, application::NullProgressReporter::instance(), nullptr, {}, k.libraryQ);
     return runSaveLoop(changes, ctx);
+}
+
+// Undo Last Save of one save's backups, the way LibraryEditSession does.
+SaveLoopResult undo(const Stick &k, const std::vector<UndoableBackup> &backups)
+{
+    SaveContext ctx(g_token, application::NullProgressReporter::instance(), nullptr, {}, k.libraryQ);
+    std::vector<std::shared_ptr<PendingChange>> changes = {std::make_shared<RestoreBackupsChange>(backups)};
+    return runSaveLoop(changes, ctx);
+}
+
+// The folder-marks store of the stick's Engine library, and its marks.
+std::set<infrastructure::local::EngineFolderMark> marksOf(const Stick &k)
+{
+    const std::string uuid = infrastructure::engine::engineLibraryUuid(pathToUtf8(k.library));
+    if (uuid.empty()) {
+        return {};
+    }
+    return infrastructure::local::readEngineFolderMarks(k.root, uuid);
+}
+
+fs::path marksFileOf(const Stick &k)
+{
+    const std::string uuid = infrastructure::engine::engineLibraryUuid(pathToUtf8(k.library));
+    return infrastructure::local::engineFolderMarksFile(k.root, uuid);
+}
+
+std::string readWhole(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+int enginePlaylistId(const Stick &k, const std::string &path)
+{
+    const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(pathToUtf8(k.library), path);
+    return ids.empty() ? -1 : static_cast<int>(ids.front());
 }
 
 std::vector<std::string> split(const std::string &path)
@@ -1561,6 +1600,280 @@ int main(int argc, char **argv)
               "one path, two nodes: one changed is said (got \"" + changed.toStdString() + "\")");
         check(folderDrift(was, was).isEmpty(), "one path, two nodes: the same lists say nothing");
         std::cout << "case 26 (one path spelled by two libraries) done\n";
+    }
+
+    // 27. #360 review MUST 1: a saved folder's mark is in the side store,
+    //     and Undo Last Save removes the file the save created; the id the
+    //     undo frees is not read as a folder when a new playlist takes it.
+    {
+        const Stick k = stick("marks-undo");
+        made.push_back(k.root);
+        const std::string lib = pathToUtf8(k.library);
+        const std::string mdb = pathToUtf8(k.library / "Database2" / "m.db");
+        check(!fs::exists(marksFileOf(k)), "marks-undo: no store before the save");
+        const SaveLoopResult r = save(k, {folder(k, "Fresh")});
+        check(r.error.isEmpty(), "marks-undo: the folder save goes through (got \"" + r.error.toStdString() + "\")");
+        check(fs::exists(marksFileOf(k)), "marks-undo: the save created the store file");
+        const auto marks = marksOf(k);
+        check(marks.size() == 1 && marks.begin()->title == "Fresh" && marks.begin()->parentListId == 0,
+              "marks-undo: one mark, Fresh at the top level");
+        const std::int64_t freshId = marks.empty() ? 0 : marks.begin()->playlistId;
+        check(freshId == enginePlaylistId(k, "Fresh"), "marks-undo: the mark names the row");
+        check(infrastructure::engine::engineMarkedFolderIds(lib) == std::set<std::int64_t>{freshId},
+              "marks-undo: Engine reads the empty row as a folder");
+        // Undo Last Save: m.db and the store file both go back.
+        const SaveLoopResult u = undo(k, r.backups);
+        check(u.error.isEmpty(), "marks-undo: the undo goes through (got \"" + u.error.toStdString() + "\")");
+        check(!fs::exists(marksFileOf(k)), "marks-undo: Undo removed the store file the save created");
+        // The undo rewrote m.db behind the read copies' back: drop them,
+        // or a copy keyed on the old size and second reads the old rows.
+        infrastructure::StickReadSnapshots::instance().forget();
+        check(enginePlaylistId(k, "Fresh") == -1, "marks-undo: the row is gone with the undo");
+        // The next playlist made takes the id over (sqlite_sequence went back
+        // with m.db): it is a playlist, not a folder.
+        const SaveLoopResult r2 = save(k, {std::make_shared<CreatePlaylistChange>(k.pioneerQ, k.libraryQ, "Reused", k.list)});
+        check(r2.error.isEmpty(), "marks-undo: the next playlist's save goes through");
+        const std::int64_t reusedId = enginePlaylistId(k, "Reused");
+        check(reusedId == freshId, "marks-undo: the id was reused after the undo (got " + std::to_string(reusedId)
+                                     + ", wanted " + std::to_string(freshId) + ")");
+        check(infrastructure::engine::engineMarkedFolderIds(lib).empty(),
+              "marks-undo: a reused id is not a folder");
+        const auto infos = infrastructure::engine::listEnginePlaylists(lib);
+        const auto found = std::find_if(infos.begin(), infos.end(), [](const auto &i) { return i.path == "Reused"; });
+        check(found != infos.end() && !found->folder && found->id == reusedId,
+              "marks-undo: the new playlist with the reused id reads as a playlist, not a folder");
+        std::cout << "case 27 (undo takes the marks file back; a reused id is not a folder) done\n";
+    }
+
+    // 28. #360 review MUST 1: a Manage Backups restore of an older m.db whose
+    //     record does not hold the store (it predates the folder's save):
+    //     the store file survives, m.db goes back, and the reused id is
+    //     still not a folder.
+    {
+        const Stick k = stick("marks-older-restore");
+        made.push_back(k.root);
+        const std::string lib = pathToUtf8(k.library);
+        const std::string mdb = pathToUtf8(k.library / "Database2" / "m.db");
+        // m.db as it was before the folder's save, put back by a record that
+        // holds it alone, the way an older backup does.
+        const fs::path mdbBefore = k.root / "mdb-before";
+        fs::remove_all(mdbBefore);
+        fs::create_directories(mdbBefore);
+        fs::copy(k.library / "Database2" / "m.db", mdbBefore / "m.db");
+        const SaveLoopResult r = save(k, {folder(k, "Fresh")});
+        check(r.error.isEmpty(), "marks-older-restore: the folder save goes through");
+        const auto marks = marksOf(k);
+        check(marks.size() == 1, "marks-older-restore: one mark");
+        const std::int64_t freshId = marks.empty() ? 0 : marks.begin()->playlistId;
+        // The older record: m.db alone, made before the folder's save.
+        fs::copy(mdbBefore / "m.db", k.library / "Database2" / "m.db", fs::copy_options::overwrite_existing);
+        for (const char *side : {"m.db-wal", "m.db-shm", "m.db-journal"}) {
+            std::error_code ec;
+            fs::remove(k.library / "Database2" / side, ec);
+        }
+        infrastructure::backup::FilesystemBackupStore store(pathToUtf8(k.root / "Seabass" / "backups"));
+        const auto record = store.backup({mdb}, "older-record");
+        const SaveLoopResult u = undo(k, {{pathToQString(k.root / "Seabass" / "backups"), QString::fromStdString(record.id)}});
+        check(u.error.isEmpty(), "marks-older-restore: the restore goes through (got \"" + u.error.toStdString() + "\")");
+        check(fs::exists(marksFileOf(k)), "marks-older-restore: the store file is not in that record, it survives");
+        check(enginePlaylistId(k, "Fresh") == -1, "marks-older-restore: the row is gone with the restore");
+        // The restore rewrote m.db behind the read copies' back: drop them.
+        infrastructure::StickReadSnapshots::instance().forget();
+        const SaveLoopResult r2 = save(k, {std::make_shared<CreatePlaylistChange>(k.pioneerQ, k.libraryQ, "Reused2", k.list)});
+        check(r2.error.isEmpty(), "marks-older-restore: the next playlist's save goes through");
+        const std::int64_t reusedId = enginePlaylistId(k, "Reused2");
+        check(reusedId == freshId, "marks-older-restore: the id was reused (got " + std::to_string(reusedId) + ")");
+        check(infrastructure::engine::engineMarkedFolderIds(lib).empty(),
+              "marks-older-restore: the reused id is not a folder though the mark survived");
+        std::cout << "case 28 (an older m.db restore leaves the store; a reused id is not a folder) done\n";
+    }
+
+    // 29. #360 review SHOULD 3: a save whose marks write fails says so and
+    //     goes back whole: no folder in any library, no store file.
+    {
+        const Stick k = stick("marks-write-fails");
+        made.push_back(k.root);
+        // The store's folder cannot be made: a file sits where it would go.
+        fs::create_directories(k.root / "Seabass");
+        { std::ofstream out(k.root / "Seabass" / "engine-folders", std::ios::binary); out << "not a folder"; }
+        const auto was = k.snap("marks-write-fails (before)");
+        const SaveLoopResult r = save(k, {folder(k, "Fresh")});
+        check(!r.error.isEmpty(), "marks-write-fails: the save fails");
+        check(r.error.contains(QStringLiteral("engine-folders")),
+              "marks-write-fails: the error names the store (got \"" + r.error.toStdString() + "\")");
+        check(r.error.contains(QStringLiteral("read-only or full")),
+              "marks-write-fails: the error says what to do (got \"" + r.error.toStdString() + "\")");
+        const auto now = k.snap("marks-write-fails (after)");
+        sameEverywhere(k, now, was, "marks-write-fails: nothing changed anywhere");
+        check(!fs::exists(marksFileOf(k)), "marks-write-fails: no store file was made");
+        std::cout << "case 29 (a failed marks write fails the save and says why) done\n";
+    }
+
+    // 30. #360 review SHOULD 4: a store that cannot be read is an error for
+    //     a save, not an empty set: the save fails, and the file is left
+    //     byte for byte, not overwritten with only the new marks.
+    {
+        const Stick k = stick("marks-garbage");
+        made.push_back(k.root);
+        const SaveLoopResult r0 = save(k, {folder(k, "Kept")});
+        check(r0.error.isEmpty(), "marks-garbage: the first folder save goes through");
+        const fs::path file = marksFileOf(k);
+        check(fs::exists(file), "marks-garbage: the store exists");
+        const std::string garbage = "garbage, no header\n";
+        { std::ofstream out(file, std::ios::binary | std::ios::trunc); out << garbage; }
+        const SaveLoopResult r = save(k, {folder(k, "Fresh")});
+        check(!r.error.isEmpty(), "marks-garbage: the save fails on the unreadable store");
+        check(r.error.contains(QStringLiteral("folder-marks file")),
+              "marks-garbage: the error names the folder-marks file as the cause (got \"" + r.error.toStdString()
+                  + "\")");
+        check(r.error.contains(pathToQString(file)),
+              "marks-garbage: the error says where that file is (got \"" + r.error.toStdString() + "\")");
+        check(r.error.contains(QStringLiteral("not a folder-marks file")),
+              "marks-garbage: the error says what is wrong with it (got \"" + r.error.toStdString() + "\")");
+        check(r.error.contains(QStringLiteral("move the file away")),
+              "marks-garbage: the error says what to do (got \"" + r.error.toStdString() + "\")");
+        check(r.error.contains(QStringLiteral("empty folders will then read as playlists")),
+              "marks-garbage: the error says what that means (got \"" + r.error.toStdString() + "\")");
+        check(r.error.contains(QStringLiteral("update Seabass")),
+              "marks-garbage: the error says to update Seabass for a newer file (got \"" + r.error.toStdString()
+                  + "\")");
+        check(readWhole(file) == garbage, "marks-garbage: the unreadable store is not overwritten");
+        check(enginePlaylistId(k, "Fresh") == -1, "marks-garbage: the folder was not created");
+        // A newer version of the store fails the same way, and says to
+        // update Seabass for it.
+        {
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            out << "seabass-engine-folder-marks\t99\n";
+        }
+        const SaveLoopResult r99 = save(k, {folder(k, "Fresh")});
+        check(!r99.error.isEmpty(), "marks-garbage: a newer-version store fails the save too");
+        check(r99.error.contains(QStringLiteral("folder-marks file")) && r99.error.contains(pathToQString(file)),
+              "marks-garbage: the newer-version error names the file and where it is (got \""
+                  + r99.error.toStdString() + "\")");
+        check(r99.error.contains(QStringLiteral("newer than this build reads")),
+              "marks-garbage: the newer-version error says what the file is (got \"" + r99.error.toStdString() + "\")");
+        check(r99.error.contains(QStringLiteral("update Seabass")),
+              "marks-garbage: the newer-version error says what to do (got \"" + r99.error.toStdString() + "\")");
+        check(readWhole(file) == "seabass-engine-folder-marks\t99\n",
+              "marks-garbage: the newer-version store is not overwritten");
+        check(enginePlaylistId(k, "Fresh") == -1, "marks-garbage: still no folder was created");
+        std::cout << "case 30 (a garbage or newer store fails the save, says which file and what to do, and is left alone) done\n";
+    }
+
+    // 31. #360 review SHOULD 7: through createEnginePlaylistMarkingFolders
+    //     itself: a playlist create that makes its folder level marks only
+    //     the levels it made (existed[]), the last level stays a playlist
+    //     (folderLast=false); moving the marked folder itself keeps its
+    //     mark, with the parent the save left.
+    {
+        const Stick k = stick("marks-through-create");
+        made.push_back(k.root);
+        const std::string lib = pathToUtf8(k.library);
+        auto withTitles = [&](const std::string &path, std::vector<std::string> titles) {
+            auto c = std::make_shared<CreatePlaylistChange>(k.pioneerQ, k.libraryQ, path, k.list);
+            c->makeFoldersFrom(std::move(titles));
+            return c;
+        };
+        // "NewF/Deep": both levels new; the folder level is marked, the
+        // playlist level is not.
+        SaveLoopResult r = save(k, {withTitles("NewF/Deep", {"NewF", "Deep"})});
+        check(r.error.isEmpty(), "marks-through-create: NewF/Deep save (got \"" + r.error.toStdString() + "\")");
+        {
+            const auto marks = marksOf(k);
+            check(marks.size() == 1 && marks.begin()->title == "NewF" && marks.begin()->parentListId == 0,
+                  "marks-through-create: only the folder level is marked");
+            check(marks.begin()->playlistId == enginePlaylistId(k, "NewF"), "marks-through-create: the mark names NewF's row");
+            const auto infos = infrastructure::engine::listEnginePlaylists(lib);
+            const auto nf = std::find_if(infos.begin(), infos.end(), [](const auto &i) { return i.path == "NewF"; });
+            const auto deep = std::find_if(infos.begin(), infos.end(), [](const auto &i) { return i.path == "NewF/Deep"; });
+            check(nf != infos.end() && nf->folder, "marks-through-create: NewF reads as a folder");
+            check(deep != infos.end() && !deep->folder, "marks-through-create: NewF/Deep reads as a playlist");
+        }
+        // "F2/Deep2": the folder level existed, so nothing new is marked.
+        r = save(k, {withTitles("F2/Deep2", {"F2", "Deep2"})});
+        check(r.error.isEmpty(), "marks-through-create: F2/Deep2 save");
+        check(marksOf(k).size() == 1, "marks-through-create: an existing folder level is not marked again (existed[])");
+        // Move the marked folder itself into F2: the mark follows, with the
+        // parent the save left on the row.
+        r = save(k, {move(k, "NewF", "F2", "")});
+        check(r.error.isEmpty(), "marks-through-create: the move of the marked folder (got \"" + r.error.toStdString() + "\")");
+        {
+            const auto marks = marksOf(k);
+            check(marks.size() == 1 && marks.begin()->title == "NewF", "marks-through-create: the mark survived the move");
+            const std::int64_t f2 = enginePlaylistId(k, "F2");
+            check(marks.begin()->parentListId == f2,
+                  "marks-through-create: the mark carries the new parent (got " + std::to_string(marks.begin()->parentListId)
+                      + ", wanted " + std::to_string(f2) + ")");
+            const auto infos = infrastructure::engine::listEnginePlaylists(lib);
+            const auto movedFolder = std::find_if(infos.begin(), infos.end(), [](const auto &i) { return i.path == "F2/NewF"; });
+            check(movedFolder != infos.end() && movedFolder->folder,
+                  "marks-through-create: the moved folder still reads as a folder");
+            check(infrastructure::engine::engineMarkedFolderIds(lib)
+                      == std::set<std::int64_t>{marks.begin()->playlistId},
+                  "marks-through-create: the moved folder is among the marked");
+        }
+        // Rename the marked folder: the mark keeps the new title too.
+        r = save(k, {std::make_shared<RenamePlaylistChange>(k.pioneerQ, k.libraryQ, "F2/NewF", "RenamedF", k.list)});
+        check(r.error.isEmpty(), "marks-through-create: the rename of the marked folder (got \"" + r.error.toStdString() + "\")");
+        {
+            const auto marks = marksOf(k);
+            check(marks.size() == 1 && marks.begin()->title == "RenamedF",
+                  "marks-through-create: the mark carries the new title");
+            const auto infos = infrastructure::engine::listEnginePlaylists(lib);
+            const auto renamed = std::find_if(infos.begin(), infos.end(), [](const auto &i) { return i.path == "F2/RenamedF"; });
+            check(renamed != infos.end() && renamed->folder,
+                  "marks-through-create: the renamed folder still reads as a folder");
+        }
+        std::cout << "case 31 (marks through the create and the move/rename of the marked folder) done\n";
+    }
+
+    // 32. A stale mark must not survive into a new row that reuses the id
+    //     with the same title and parent: the prune runs before the
+    //     create, so a save that makes a playlist of the same name again
+    //     after an older m.db restore (the mark for the old row still in
+    //     the store, which that restore's record does not hold) leaves it
+    //     a playlist, not a folder.
+    {
+        const Stick k = stick("marks-reuse-same-name");
+        made.push_back(k.root);
+        const std::string lib = pathToUtf8(k.library);
+        // m.db as it was before the folder's save, put back over the row the
+        // way an older backup's record puts it back.
+        const fs::path mdbBefore = k.root / "mdb-before";
+        fs::remove_all(mdbBefore);
+        fs::create_directories(mdbBefore);
+        fs::copy(k.library / "Database2" / "m.db", mdbBefore / "m.db");
+        const SaveLoopResult r = save(k, {folder(k, "Fresh")});
+        check(r.error.isEmpty(), "marks-reuse-same-name: the folder save goes through (got \""
+                                      + r.error.toStdString() + "\")");
+        const auto marks = marksOf(k);
+        check(marks.size() == 1 && marks.begin()->title == "Fresh" && marks.begin()->parentListId == 0,
+              "marks-reuse-same-name: one mark, Fresh at the top level");
+        const std::int64_t freshId = marks.empty() ? 0 : marks.begin()->playlistId;
+        fs::copy(mdbBefore / "m.db", k.library / "Database2" / "m.db", fs::copy_options::overwrite_existing);
+        for (const char *side : {"m.db-wal", "m.db-shm", "m.db-journal"}) {
+            std::error_code ec;
+            fs::remove(k.library / "Database2" / side, ec);
+        }
+        // The restore rewrote m.db behind the read copies' back: drop them.
+        infrastructure::StickReadSnapshots::instance().forget();
+        check(enginePlaylistId(k, "Fresh") == -1, "marks-reuse-same-name: the row is gone with the restore");
+        check(marksOf(k).size() == 1, "marks-reuse-same-name: the stale mark is still in the store");
+        // The same title at the same parent: the new row takes the id over.
+        const SaveLoopResult r2 = save(k, {std::make_shared<CreatePlaylistChange>(k.pioneerQ, k.libraryQ, "Fresh", k.list)});
+        check(r2.error.isEmpty(), "marks-reuse-same-name: the playlist's save goes through (got \""
+                                      + r2.error.toStdString() + "\")");
+        const std::int64_t reusedId = enginePlaylistId(k, "Fresh");
+        check(reusedId == freshId, "marks-reuse-same-name: the id was reused (got " + std::to_string(reusedId) + ")");
+        check(marksOf(k).empty(), "marks-reuse-same-name: the stale mark was pruned before the create");
+        check(!fs::exists(marksFileOf(k)), "marks-reuse-same-name: the store file went with the last mark");
+        check(infrastructure::engine::engineMarkedFolderIds(lib).empty(),
+              "marks-reuse-same-name: the reused id is not a folder though the title and parent match the mark");
+        const auto infos = infrastructure::engine::listEnginePlaylists(lib);
+        const auto found = std::find_if(infos.begin(), infos.end(), [](const auto &i) { return i.path == "Fresh"; });
+        check(found != infos.end() && !found->folder && found->id == reusedId,
+              "marks-reuse-same-name: the new playlist with the reused id reads as a playlist, not a folder");
+        std::cout << "case 32 (a same-title same-parent reused id is not a folder: pruned before the create) done\n";
     }
 
     if (g_failures != 0) {

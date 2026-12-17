@@ -43,6 +43,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/local/engine_folder_marks.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
@@ -160,6 +161,11 @@ int main(int argc, char **argv)
     }
     const QString pioneerQ = pathToQString(pioneer);
     const QString libraryQ = pathToQString(library);
+    // The folder-marks side store on the stick, which a change that writes
+    // Engine playlist rows backs up with them (declared removable, so an
+    // Undo takes a store the save created back).
+    const std::string marksFile = pathToUtf8(infrastructure::local::engineFolderMarksFile(
+        stick, infrastructure::engine::engineLibraryUuid(pathToUtf8(library))));
 
     // 1. Which libraries have a playlist, read from the stick.
     const QStringList all{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
@@ -466,7 +472,7 @@ int main(int argc, char **argv)
         {
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
             const auto targets = move(A03, 0)->filesToBackup(ctx);
-            assert(targets.size() == 3 && "every library it writes is backed up");
+            assert(targets.size() == 4 && "every library it writes is backed up, the marks store with them");
 #if defined(_WIN32)
             // One spelling per target: a root handed over with '/' and joined with
             // fs::path's '\' read C:/x/PIONEER\rekordbox\export.pdb.
@@ -478,6 +484,8 @@ int main(int argc, char **argv)
             assert(targets[0].file == pdbPath && targets[0].label == "playlist-move");
             assert(targets[1].file == infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer)));
             assert(targets[2].file == pathToUtf8(library / "Database2" / "m.db") && targets[2].label == "playlist-move");
+            assert(targets[3].file == marksFile && targets[3].removeOnRestoreIfAbsent
+                   && "the marks store is backed up, removable when the save created it");
             assert(move(A03, 0)->id() == QStringLiteral("addcue:move-in-playlist:Q1") + PlaylistFileSeparator + QString::fromStdString(file(A03)));
             assert(move(A03, 0)->id() == move(A03, 3)->id() && "a second move of the file replaces the first");
         }
@@ -551,8 +559,9 @@ int main(int argc, char **argv)
         assert(placedAdd(A03, 2)->unit() == QStringLiteral("playlist entries") && placedAdd(A03, 2)->verb() == "added");
         {
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
-            assert(placedAdd(A03, 2)->filesToBackup(ctx).size() == 3
-                   && "every library it writes is backed up; Q1 is no folder anywhere, so no pairing file (#361)");
+            assert(placedAdd(A03, 2)->filesToBackup(ctx).size() == 4
+                   && "every library it writes is backed up, the marks store with them; Q1 is no folder anywhere, "
+                      "so no pairing file (#361)");
         }
 
         takeOut(A03);
@@ -622,7 +631,7 @@ int main(int argc, char **argv)
         {
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
             const auto targets = rename("Q1", "Q One", all)->filesToBackup(ctx);
-            assert(targets.size() == 3 && "every library it writes is backed up");
+            assert(targets.size() == 4 && "every library it writes is backed up, the marks store with them");
 #if defined(_WIN32)
             // One spelling per target: a root handed over with '/' and joined with
             // fs::path's '\' read C:/x/PIONEER\rekordbox\export.pdb.
@@ -634,6 +643,8 @@ int main(int argc, char **argv)
             assert(targets[0].file == pdbPath && targets[0].label == "playlist-rename");
             assert(targets[1].file == infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer)));
             assert(targets[2].file == mdb && targets[2].label == "playlist-rename");
+            assert(targets[3].file == marksFile && targets[3].removeOnRestoreIfAbsent
+                   && "the marks store is backed up, removable when the save created it");
             assert(rename("Q1", "Q One", all)->id() == QStringLiteral("addcue:rename-playlist:Q1"));
         }
         auto result = save(rename("Q1", "Q One", all));

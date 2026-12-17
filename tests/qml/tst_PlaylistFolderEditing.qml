@@ -1004,6 +1004,125 @@ TestCase {
         for (const library of ["rekordbox", "onelibrary"]) {
             verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Box") >= 0, library);
         }
+        compare(stickFixture.engineFolderMarks(stick).length, 0, "no marks on the stick");
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // ---- #360: an empty Engine folder Seabass made stays a folder ----
+
+    // A folder created and saved on a stick: on Engine the row is marked
+    // in Seabass's own side store (<stick>/Seabass/engine-folders, never
+    // the Engine database), so after a restart it still reads as a folder
+    // (not among the playlists), takes no tracks, and the mark survives a
+    // rename. When the player puts tracks into it, it is a playlist again
+    // and the mark is dropped.
+    function test_anEmptyFolderSeabassMadeStaysAFolderAfterARestart() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        const picked = stickFixture.plantPlaylist(stick, "Picked", all, 1);
+        compare(picked.length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "Fresh"), edits.errorMessage);
+        verify(edits.createFolder(pioneer, engine, "Empty2"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        // The folders are in every library, and the marks are in the side
+        // store, keyed by the playlist entity UUID (one line each).
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Fresh") >= 0, library);
+        }
+        const marks = stickFixture.engineFolderMarks(stick);
+        compare(marks.length, 2, "one mark per folder: " + JSON.stringify(marks));
+        verify(marks[0].indexOf(":") > 0, "an entity UUID, <library uuid>:<id>: " + marks[0]);
+        // After a restart (a fresh read): Engine reads "Fresh" as a folder,
+        // not a playlist.
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Fresh") < 0,
+               "Fresh is no playlist in Engine: " + JSON.stringify(stickFixture.playlistsIn(stick, "engine")));
+        // No track goes into it: asked of a fresh controller, so the
+        // refusal comes from the mark on the stick, not this session's
+        // memory of making the folder.
+        const edits2 = createTemporaryObject(realEditsComponent, testCase);
+        edits2.discardLeftOverEdits(pioneer, engine);
+        edits2.addToPlaylist(pioneer, engine, "Fresh", picked[0], "Picked's", -1);
+        const said = settledEdits(edits2);
+        verify(said.indexOf("\"Fresh\" is a folder in rekordbox, OneLibrary and Engine, not a playlist, so it takes no tracks") === 0, said);
+        compare(session.pendingCount, 0, "nothing staged");
+        edits2.destroy();
+        wait(50);
+        // A move keeps the row's id, so the mark holds: "Picked" goes
+        // into the marked folder, and the folder still reads as one.
+        verify(edits.movePlaylist(pioneer, engine, ["Picked"], ["Fresh"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        const enginePlaylists = stickFixture.playlistsIn(stick, "engine");
+        verify(enginePlaylists.indexOf("Fresh/Picked") >= 0,
+               "Fresh/Picked is a playlist in Engine: " + JSON.stringify(enginePlaylists));
+        verify(enginePlaylists.indexOf("Fresh") < 0, "Fresh is still no playlist (a folder) in Engine");
+        compare(stickFixture.engineFolderMarks(stick).length, 2, "the marks survived the move");
+        // The player puts tracks into the other marked folder, which holds
+        // no child: a playlist now. A read never writes the store, so the
+        // mark is still in the file but no longer applies; the next save that
+        // writes Engine playlist rows drops it (here: the move of Picked back
+        // out to the top level).
+        verify(stickFixture.fillEnginePlaylist(stick, "Empty2", 2) > 0);
+        const afterTracks = stickFixture.playlistsIn(stick, "engine");
+        verify(afterTracks.indexOf("Empty2") >= 0,
+               "with tracks in it, Empty2 is a playlist in Engine: " + JSON.stringify(afterTracks));
+        compare(stickFixture.engineFolderMarks(stick).length, 2, "the read path does not write the store");
+        verify(edits.movePlaylist(pioneer, engine, ["Fresh", "Picked"], [], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        const enginePlaylists2 = stickFixture.playlistsIn(stick, "engine");
+        verify(enginePlaylists2.indexOf("Picked") >= 0 && enginePlaylists2.indexOf("Fresh/Picked") < 0,
+               "Picked is back at the top level: " + JSON.stringify(enginePlaylists2));
+        verify(enginePlaylists2.indexOf("Fresh") < 0, "Fresh is still a folder in Engine");
+        compare(stickFixture.engineFolderMarks(stick).length, 1,
+                "the save dropped the mark of the row that gained tracks; the folder's own stays");
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A folder saved on a stick, then Undo Last Save: the mark is taken
+    // back with the row -- the side store file the save created is removed
+    // -- and the playlist made next, which takes the freed id over, is a
+    // playlist, not a folder.
+    function test_undoLastSaveTakesTheMarksFileBackAndAReusedIdIsAPlaylist() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "Fresh"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        compare(stickFixture.engineFolderMarks(stick).length, 1, "the save wrote one mark");
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Fresh") < 0,
+               "Fresh is no playlist in Engine (a folder through its mark)");
+        // Undo Last Save takes the folder and its mark back.
+        verify(session.canUndo);
+        undone(session);
+        compare(stickFixture.engineFolderMarks(stick).length, 0,
+                "Undo Last Save removed the marks file the save created");
+        for (const library of all) {
+            verify(stickFixture.playlistsIn(stick, library).indexOf("Fresh") < 0, "Fresh is gone from " + library);
+        }
+        // The next playlist made takes the freed id over: a playlist, not a
+        // folder, and no mark appears for it.
+        verify(edits.createPlaylist(pioneer, engine, "Reused"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        compare(stickFixture.engineFolderMarks(stick).length, 0, "no mark for the reused id");
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Reused") >= 0,
+               "the reused id is a playlist in Engine: " + JSON.stringify(stickFixture.playlistsIn(stick, "engine")));
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
