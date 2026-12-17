@@ -2300,6 +2300,23 @@ TestCase {
         realPlayback.stop();
     }
 
+    // The player bar's "details" button: the pane on the track that is
+    // playing, wherever it was turned to or shut.
+    function test_thePlayerBarsDetailsButtonOpensThePaneOnThePlayingTrack() {
+        const page = makePage();
+        const pane = findChild(page, "trackDetailPanel");
+        const row = {sourceId: "17", title: "Played From The List", artist: "Someone", filePath: "/nonexistent/a.mp3",
+                     artworkPath: "", cues: [], durationSeconds: 300, playlistNames: [], streamingSource: "",
+                     rating: -1, bpm: 124, key: "8A", bitrate: 0, playCount: 0, comment: "", album: ""};
+        page.playRow(row);
+        page.trackPanelOpen = false;
+        compare(page.showPlayingTrackDetails(), true);
+        compare(page.trackPanelOpen, true, "the pane opens");
+        compare(pane.trackSourceId, "17", "on the playing track");
+        realPlayback.stop();
+        compare(page.showPlayingTrackDetails(), false, "nothing playing, nothing to show");
+    }
+
     // Another library chosen closes the details pane and Matching: they
     // show a row of the list they were opened from, and its id is another
     // track in the library now listed (Engine's 786 is "1985" in that

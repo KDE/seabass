@@ -15,6 +15,27 @@ Frame {
     // Over the player, so the close button can show itself only then.
     HoverHandler { id: playerHover }
 
+    // The details of the loaded track are asked for: the owner (Main.qml)
+    // shows them on Browse's details pane.
+    signal trackDetailsRequested()
+
+    // A small icon button of the title row, shaped as the zoom button's.
+    component SmallBarButton: IconToolButton {
+        implicitWidth: Theme.snap(Theme.iconSizeSmall * 0.75)
+        implicitHeight: Theme.snap(Theme.iconSizeSmall * 0.75)
+        // Every side named: FluentWinUI3 sets a button's sides itself
+        // (8 and 11 here), which `padding` alone does not reach (#230).
+        padding: 0
+        topPadding: 0
+        bottomPadding: 0
+        leftPadding: 0
+        rightPadding: 0
+        flat: true
+        iconSize: Theme.iconSizeSmall * 0.5
+        ToolTip.visible: hovered
+        ToolTip.text: text
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 12
@@ -433,6 +454,20 @@ Frame {
                         text: "Extracting audio from the backup"
                         color: Theme.textMuted
                         elide: Text.ElideRight
+                    }
+                    // The animated "now playing" view the cover opens too.
+                    SmallBarButton {
+                        objectName: "openNowPlayingButton"
+                        text: "Open the now playing view"
+                        iconName: "view-fullscreen"
+                        onClicked: barFullscreen.open()
+                    }
+                    // The track's details, on Browse's details pane.
+                    SmallBarButton {
+                        objectName: "openTrackDetailsButton"
+                        text: "Show the details of this track"
+                        iconName: "view-list-details"
+                        onClicked: root.trackDetailsRequested()
                     }
                     // The waveform zoomed in, the way a player shows it (#104):
                     // the bar's own waveform keeps its click for seeking.

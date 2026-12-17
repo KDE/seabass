@@ -167,6 +167,26 @@ ApplicationWindow {
         windowToast.show(text);
     }
 
+    // The player bar's details button: Browse's details pane on the track
+    // that is loaded, going back to the Browse page that has it when
+    // another page is over it.
+    function showPlayingTrackDetails() {
+        const page = stackView.find(item => item && typeof item.showPlayingTrackDetails === "function");
+        if (page && page !== stackView.currentItem) {
+            // Pages over Browse may hold changes that wait for Save: not
+            // left from here.
+            if (EditSessionRegistry.anyDirty) {
+                windowToast.show(qsTr("Save or discard the changes on this page first."));
+                return;
+            }
+            stackView.pop(page);
+        }
+        if (page && page === stackView.currentItem && page.showPlayingTrackDetails()) {
+            return;
+        }
+        windowToast.show(qsTr("Open the library this track is from in Browse to see its details."));
+    }
+
     function quitNow() {
         // Before anything posted meanwhile runs: nothing new starts.
         EditSessionRegistry.quitting = true;
@@ -465,6 +485,7 @@ ApplicationWindow {
             visible: playbackCtrl.hasTrack
             controller: playbackCtrl
             settings: appSettingsCtrl
+            onTrackDetailsRequested: window.showPlayingTrackDetails()
         }
     }
 

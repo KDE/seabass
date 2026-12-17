@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import QtQuick
+import QtQuick.Controls
 import QtTest
 import SeabassGui
 import "PixelScale.js" as PixelScale
@@ -383,4 +384,37 @@ TestCase {
         tryCompare(key, "morph", 0, Theme.transportMorphDuration + 500);
         key.morphChanged.disconnect(note);
     }
+    // Two small buttons beside the waveform zoom: the "now playing" view
+    // the cover already opens, and the details of the loaded track.
+    function test_nowPlayingAndDetailsButtons() {
+        const controller = fakeController();
+        const bar = createTemporaryObject(barComponent, testCase, {controller: controller});
+        verify(bar !== null);
+        waitForRendering(bar);
+        const view = findChild(bar, "openNowPlayingButton");
+        const details = findChild(bar, "openTrackDetailsButton");
+        verify(view !== null, "a button for the now playing view");
+        verify(details !== null, "a button for the track's details");
+        compare(view.iconName, "view-fullscreen");
+        compare(details.iconName, "view-list-details");
+        verify(view.ToolTip.text.length > 0 && details.ToolTip.text.length > 0, "each has a tooltip");
+        verify(view.ToolTip.text !== details.ToolTip.text);
+        for (const button of [view, details]) {
+            compare([button.topPadding, button.bottomPadding, button.leftPadding, button.rightPadding],
+                    [0, 0, 0, 0], button.objectName);
+        }
+
+        const fullscreen = findChild(bar, "playerBarFullscreen");
+        compare(fullscreen.visible, false);
+        mouseClick(view);
+        tryCompare(fullscreen, "visible", true, 3000);
+        fullscreen.close();
+        tryCompare(fullscreen, "visible", false, 3000);
+
+        const asked = createTemporaryObject(spyComponent, testCase, {target: bar, signalName: "trackDetailsRequested"});
+        mouseClick(details);
+        compare(asked.count, 1, "the details of the playing track are asked for");
+    }
+    Component { id: spyComponent; SignalSpy {} }
+
 }

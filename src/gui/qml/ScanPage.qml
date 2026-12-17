@@ -3189,6 +3189,26 @@ Page {
         folderMenu.titles = root.folderTitles(path);
         folderMenu.isNew = at >= 0 && rows[at].staged === true;
         folderMenu.hasContent = at >= 0 && at + 1 < rows.length && rows[at + 1].depth > rows[at].depth;
+    // The player bar's "details" button: the pane on the track that is
+    // loaded. The list's own row for it where the list has one, else what
+    // the pane already shows of it (it was opened on it and shut).
+    // False when nothing is loaded, or the track is of another library.
+    function showPlayingTrackDetails() {
+        const player = root.playbackController;
+        const id = player.currentSourceId;
+        if (!player.hasTrack || id.length === 0 || player.currentLibraryPath !== root.currentPath()) {
+            return false;
+        }
+        const index = scanController.tracks.indexOfSourceId(id);
+        if (index >= 0 && root.openDetails(scanController.tracks.trackAt(index))) {
+            return true;
+        }
+        if (trackDetailPanel.trackSourceId === id) {
+            root.trackPanelOpen = true;
+            return true;
+        }
+        return false;
+    }
         folderMenu.popup(row);
     }
 
