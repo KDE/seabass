@@ -1257,6 +1257,30 @@ public:
         return ids;
     }
 
+    // The track's .EXT in a stick copy, damaged: its cues cannot be read.
+    Q_INVOKABLE bool damageAnalysisFile(const QString &pioneerRoot, const QString &trackId)
+    {
+        try {
+            const auto analyze = seabass::infrastructure::rekordbox::findAnlzPathForTrackId(
+                pioneerRoot.toStdString(), static_cast<uint32_t>(trackId.toUInt()));
+            if (!analyze) {
+                return false;
+            }
+            const std::filesystem::path target = seabass::pathFromUtf8(pioneerRoot.toStdString())
+                / seabass::pathFromUtf8(seabass::infrastructure::rekordbox::anlzSiblingRelativePath(*analyze, ".EXT"));
+            // Unlinked first: see plantScrollWaveform().
+            std::error_code ec;
+            if (!std::filesystem::remove(target, ec) || std::filesystem::exists(target)) {
+                return false;
+            }
+            std::ofstream out(target, std::ios::binary | std::ios::trunc);
+            out << "rubbish";
+            return static_cast<bool>(out);
+        } catch (const std::exception &) {
+            return false;
+        }
+    }
+
     // Writes a .2EX beside the track's analysis file holding a PWV7 of
     // `columns` entries (low 100, mid 50, high 25): the scrolling waveform
     // the anonymised fixture does not carry (the zoomed popup, #104).

@@ -247,6 +247,34 @@ int main(int argc, char **argv)
         check(said(controller), all, "and can be made again after a restore");
     }
 
+    // What another task came across: listed beside what a check found, once,
+    // until a check has read all of them or a task writes the stick.
+    {
+        const auto met = [&] { return QString::number(controller.met().size()); };
+        const QVariantMap listed = controller.broken().first().toMap();
+        const QVariantList tracks{QVariantMap{{"filePath", listed.value("filePath")}}, QVariantMap{{"filePath", "/other.mp3"}}};
+        controller.noteMet(pioneer, tracks);
+        check(met(), "1", "a track the check listed is not said twice");
+        // Stopped within the first track, which may be the listed one.
+        hold.set(true);
+        controller.scan(pioneer);
+        controller.stop();
+        hold.set(false);
+        waitUntilDone(controller);
+        check(controller.met().isEmpty() ? "none" : "some", "some", "a check that was stopped says nothing of them");
+        controller.scan(pioneer);
+        waitUntilDone(controller);
+        check(met(), "0", "one that read them all does");
+        AnalysisFilesController fresh;
+        fresh.noteMet(pioneer, tracks);
+        check(QString::number(fresh.met().size()), "2", "noted before any check");
+        {
+            const auto write = application::PrefetchRegistry::instance().beginWrite(pathToUtf8(stick));
+        }
+        QCoreApplication::processEvents();
+        check(QString::number(fresh.met().size()), "0", "gone once the stick is written");
+    }
+
     // One library cannot be read: the other's tracks are checked, and said.
     std::ofstream(stick / "PIONEER" / "rekordbox" / "export.pdb", std::ios::trunc) << "not a library";
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick));

@@ -359,11 +359,6 @@ TestCase {
         signalName: "detailRequested"
     }
 
-    // Every card that offers a review asks for its OWN check's page. They
-    // all used to open one shared page with every check's repair on it, so
-    // a press on "Review sample rates" landed on a list of missing files;
-    // a section repeated between two cards would put that back for them.
-    // Main maps each of these to a page (healthCheckPage()).
     // Nothing runs before it is asked to, so the way in has to be there on
     // a page just opened, and the card claims neither a pass nor a finding.
     function test_theBrokenAnalysisFilesCheckCanBeOpened() {
@@ -390,6 +385,29 @@ TestCase {
         verify(findByObjectName(card, "checkAction").visible);
     }
 
+    // #363. A broken analysis file the hub's own scan comes across is said
+    // there and then, with its repair offered before any check was asked for.
+    function test_aBrokenAnalysisFileTheScanMeetsIsSaid() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const ids = stickFixture.rekordboxTrackIds(stick + "/PIONEER", 1);
+        verify(ids.length === 1 && stickFixture.damageAnalysisFile(stick + "/PIONEER", ids[0]));
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        tryVerify(() => !page.consistencyController.busy, 300000, "the check finishes");
+        const files = page.analysisFilesController;
+        compare(files.met.length, 1, "one track, whichever libraries list it");
+        verify(!files.checked, "and nothing was read for it");
+        const card = findByObjectName(page, "analysisFilesCard");
+        verify(!card.ok && !card.notRun);
+        compare(card.actionLabel, "Review broken files");
+        verify(card.summary.startsWith("Seabass could not read the cue points of 1 track"));
+    }
+
+    // Every card that offers a review asks for its OWN check's page. They
+    // all used to open one shared page with every check's repair on it, so
+    // a press on "Review sample rates" landed on a list of missing files;
+    // a section repeated between two cards would put that back for them.
+    // Main maps each of these to a page (healthCheckPage()).
     function test_eachCardAsksForItsOwnChecksPage() {
         var page = createTemporaryObject(pageComponent, testCase);
         tryCompare(page.consistencyController, "busy", false);

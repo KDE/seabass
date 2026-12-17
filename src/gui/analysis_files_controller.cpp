@@ -6,6 +6,7 @@
 
 #include <QLoggingCategory>
 #include <QMetaObject>
+#include <QSet>
 #include <QVariantMap>
 
 #include <exception>
@@ -122,8 +123,47 @@ void AnalysisFilesController::forgetResult()
     emit scanChanged();
 }
 
+QVariantList AnalysisFilesController::met() const
+{
+    const auto pathOf = [](const QVariant &track) { return track.toMap().value(QStringLiteral("filePath")).toString(); };
+    QSet<QString> listed;
+    if (!m_outdated) {
+        for (const QVariant &track : m_broken) {
+            listed << pathOf(track);
+        }
+    }
+    QVariantList more;
+    for (const QVariant &track : m_met) {
+        if (!listed.contains(pathOf(track))) {
+            more << track;
+        }
+    }
+    return more;
+}
+
+void AnalysisFilesController::noteMet(const QString &rekordboxPath, const QVariantList &tracks)
+{
+    if (tracks == m_met) {
+        return;
+    }
+    watch(rekordboxPath);
+    m_met = tracks;
+    emit scanChanged();
+}
+
+void AnalysisFilesController::watch(const QString &rekordboxPath)
+{
+    application::PrefetchRegistry::instance().watchWrites(this, rekordboxPath.toStdString(), [this] {
+        QMetaObject::invokeMethod(this, [this] { onWrite(); }, Qt::QueuedConnection);
+    });
+}
+
 void AnalysisFilesController::onWrite()
 {
+    if (!m_met.isEmpty()) {
+        m_met.clear();
+        emit scanChanged();
+    }
     if (m_scan.busy()) {
         m_scan.cancel();
         forgetResult();
@@ -141,7 +181,7 @@ void AnalysisFilesController::scan(const QString &rekordboxPath)
     const std::string path = rekordboxPath.toStdString();
     // Watched first: a write that begins after the question is posted, and
     // stops the check once it runs.
-    registry.watchWrites(this, path, [this] { QMetaObject::invokeMethod(this, [this] { onWrite(); }, Qt::QueuedConnection); });
+    watch(rekordboxPath);
     if (registry.writing(path)) {
         setErrorMessage(tr("Seabass is writing to the stick. Check again when that has finished."));
         return;
@@ -167,6 +207,9 @@ void AnalysisFilesController::scan(const QString &rekordboxPath)
         m_result = std::move(result);
         m_outdated = false;
         m_broken.clear();
+        if (!m_result->found.cancelled && m_result->unreadLibraries.isEmpty()) {
+            m_met.clear();
+        }
         for (const auto &track : m_result->found.broken) {
             QVariantList files;
             for (const BrokenAnlzFile &file : track.files) {

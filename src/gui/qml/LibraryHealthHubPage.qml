@@ -98,6 +98,13 @@ Page {
         id: analysisFiles
     }
     readonly property var analysisFilesController: analysisFiles
+    // The broken ones the hub's own scan came across as it read the cues.
+    Connections {
+        target: healthController
+        function onDamagedAnalysisChanged() {
+            analysisFiles.noteMet(root.rekordboxPath, healthController.damagedAnalysisTracks);
+        }
+    }
 
     readonly property bool scanning: healthController.busy
     readonly property bool scanned: internal.hasScanned && !root.scanning
@@ -645,6 +652,12 @@ Page {
         if (analysisFiles.errorMessage.length > 0) {
             return analysisFiles.errorMessage;
         }
+        const met = analysisFiles.met.length;
+        if (met > 0 && (!analysisFiles.checked || analysisFiles.outdated)) {
+            return (met === 1 ? "Seabass could not read the cue points of 1 track: its analysis file is broken."
+                              : "Seabass could not read the cue points of " + met + " tracks: their analysis files are broken.")
+                + " Repair them, or check the whole stick for more.";
+        }
         if (!analysisFiles.checked) {
             return "Not checked. This reads every track's beat grid and waveform files, which can take a while on "
                 + "a big stick, so it starts only when you ask for it.";
@@ -932,13 +945,14 @@ Page {
                 summary: root.analysisFilesSummary
                 visible: root.rekordboxPath.length > 0
                 running: analysisFiles.busy
-                notRun: !analysisFiles.checked || analysisFiles.outdated
-                ok: analysisFiles.brokenCount === 0 && analysisFiles.unreadLibraries.length === 0
+                notRun: analysisFiles.met.length === 0 && (!analysisFiles.checked || analysisFiles.outdated)
+                ok: analysisFiles.met.length === 0 && analysisFiles.brokenCount === 0
+                    && analysisFiles.unreadLibraries.length === 0
                 failed: analysisFiles.errorMessage.length > 0
                 actionWhileRunning: true
                 actionLabel: analysisFiles.busy ? "Show check"
-                    : !analysisFiles.outdated && analysisFiles.brokenCount > 0 ? "Review broken files"
-                                                                               : "Check analysis files"
+                    : analysisFiles.met.length > 0 || (!analysisFiles.outdated && analysisFiles.brokenCount > 0)
+                        ? "Review broken files" : "Check analysis files"
                 onActionRequested: root.detailRequested("analysisfiles")
             }
 

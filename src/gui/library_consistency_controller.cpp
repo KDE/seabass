@@ -840,6 +840,16 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             }
         }
 
+        if (full && format != QStringLiteral("engine")) {
+            for (const domain::Track &track : tracks) {
+                if (track.cuesDamaged && !track.filePath.empty()) {
+                    std::error_code ec;
+                    result.damagedAnalysis.push_back({track.filePath, track.title, track.artist,
+                                                      std::filesystem::exists(pathFromUtf8(track.filePath), ec)});
+                }
+            }
+        }
+
         if (full && format == QStringLiteral("rekordbox")) {
             // What this catalog holds per audio file, for the Engine pass
             // that follows: Engine keeps its own copies of the art, so
@@ -1346,6 +1356,8 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     m_cueTables = {};
     m_cueTablesChecked = false;
     m_cueTablesError.clear();
+    m_damagedAnalysis.clear();
+    emit damagedAnalysisChanged();
     m_movedFiles.clear();
     m_movedFilesChecked = false;
     m_movedFilesError.clear();
@@ -1589,6 +1601,13 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
             m_cueTablesChecked = result.cueTablesChecked;
             m_cueTablesError = QString::fromStdString(result.cueTablesError);
             emit cueTablesChanged();
+        }
+        if (!result.damagedAnalysis.empty()) {
+            for (DamagedAnalysisTrack &track : result.damagedAnalysis) {
+                const std::string key = application::normalizedPathKey(track.filePath);
+                m_damagedAnalysis.emplace(key, std::move(track));
+            }
+            emit damagedAnalysisChanged();
         }
         if (result.movedFilesChecked || !result.movedFilesError.empty()) {
             m_movedFiles = std::move(result.movedFiles);
@@ -3046,6 +3065,19 @@ QVariantList LibraryConsistencyController::cueTableRows() const
                                            : QString::fromStdString(domain::describeCuePlaces(e.row.cues));
         m["staged"] = cueTableRowStaged(std::stoll(e.row.sourceId));
         out << m;
+    }
+    return out;
+}
+
+QVariantList LibraryConsistencyController::damagedAnalysisTracks() const
+{
+    QVariantList out;
+    for (const auto &[key, track] : m_damagedAnalysis) {
+        const std::string name = pathToUtf8(pathFromUtf8(track.filePath).filename());
+        out << QVariantMap{{QStringLiteral("title"), QString::fromStdString(track.title.empty() ? name : track.title)},
+                           {QStringLiteral("artist"), QString::fromStdString(track.artist)},
+                           {QStringLiteral("filePath"), QString::fromStdString(track.filePath)},
+                           {QStringLiteral("audioThere"), track.audioThere}};
     }
     return out;
 }

@@ -254,6 +254,14 @@ struct MovedFileEntry
     std::string relinkRefusal;
 };
 
+struct DamagedAnalysisTrack
+{
+    std::string filePath;
+    std::string title;
+    std::string artist;
+    bool audioThere = false;  // else it cannot be analysed again
+};
+
 struct LibraryConsistencyScanResult
 {
     // Filled by the first leg, which counts for the chain; empty after.
@@ -305,6 +313,9 @@ struct LibraryConsistencyScanResult
     domain::CueTableAudit cueTables;
     bool cueTablesChecked = false;
     std::string cueTablesError;
+    // The rekordbox and OneLibrary legs: tracks with cue points that could
+    // not be read out of their analysis file (#363).
+    std::vector<DamagedAnalysisTrack> damagedAnalysis;
     // The last leg only: rows whose file is gone, paired with the files
     // on the stick no catalog names (#103, domain::findMovedFiles). The
     // walk of the stick happens only when some row is missing.
@@ -509,6 +520,11 @@ private:
     Q_PROPERTY(QVariantList cueTableRows READ cueTableRows NOTIFY cueTablesChanged)
     Q_PROPERTY(int cueTableStagedCount READ cueTableStagedCount NOTIFY cueTablesChanged)
     Q_PROPERTY(int cueTableLeftAloneCount READ cueTableLeftAloneCount NOTIFY cueTablesChanged)
+    // Tracks whose analysis file the scan came across damaged or unreadable
+    // as it read their cues (#363), by audio file: {title, artist,
+    // filePath, audioThere}. Not every broken one: a waveform or a beat
+    // grid is not read here (AnalysisFilesController reads them all).
+    Q_PROPERTY(QVariantList damagedAnalysisTracks READ damagedAnalysisTracks NOTIFY damagedAnalysisChanged)
     // Tracks whose rows point at a file that is gone, and the files on
     // the stick that may be it (#103): "N tracks point at a file that has
     // moved. Found on the stick: M." Checked by the last leg of a full
@@ -675,6 +691,7 @@ public:
     QString cueTablesError() const { return m_cueTablesError; }
     int cueTableRowCount() const { return static_cast<int>(m_cueTables.excess.size()); }
     QVariantList cueTableRows() const;
+    QVariantList damagedAnalysisTracks() const;
     int cueTableLeftAloneCount() const { return m_cueTables.noReadableFile + m_cueTables.notUnderstood; }
     int cueTableStagedCount() const;
     bool movedFilesChecked() const { return m_movedFilesChecked; }
@@ -847,6 +864,7 @@ signals:
     void sampleRatesChanged();
     void playlistsChanged();
     void cueTablesChanged();
+    void damagedAnalysisChanged();
     void movedFilesChanged();
     void importLeftoversChanged();
     void importStateChanged();
@@ -993,6 +1011,7 @@ private:
     domain::CueTableAudit m_cueTables;
     bool m_cueTablesChecked = false;
     QString m_cueTablesError;
+    std::map<std::string, DamagedAnalysisTrack> m_damagedAnalysis;  // by path key
     std::set<int64_t> m_stagedCueTables;  // content ids
     // Stages one LevelCueTableChange for the listed rows among `wanted`,
     // in place of the one staged before. False when staging refused.

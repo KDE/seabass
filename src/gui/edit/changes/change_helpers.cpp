@@ -191,7 +191,7 @@ void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::
     }
     ctx.addSummaryNote(note
                        + QStringLiteral(" The rest of the save went through. Analyse again repairs the file; then make "
-                                        "the change again."));
+                                        "the change again. Library Health looks for other broken files."));
     ctx.log().record(logTag + ": left track id=" + sourceId + " on " + format
                      + " alone: its analysis file for cues is damaged or empty");
 }

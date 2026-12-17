@@ -31,6 +31,7 @@ TestCase {
             property int brokenCount: broken.length
             property var unreadLibraries: []
             property var broken: []
+            property var met: []
             property var asked: []
             function scan(path) {
                 asked = asked.concat([path]);
@@ -119,6 +120,34 @@ TestCase {
         controller.unreadLibraries = [];
         controller.broken = [];
         compare(summary.text, "1200 tracks checked. No broken analysis files found.");
+    }
+
+    // Those another task came across: repaired without a check of them all.
+    function test_whatWasMetCanBeRepairedAtOnce() {
+        const controller = createTemporaryObject(fakeController, testCase);
+        const repairer = createTemporaryObject(fakeRepairer, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller,
+            repairerForTesting: repairer, experimentalFeaturesEnabled: true});
+        const button = findChild(page, "analysisFilesRepairButton");
+        const said = findChild(page, "analysisFilesMet");
+        verify(!button.visible && !said.visible);
+        controller.met = [{title: "Met", artist: "", filePath: "/m.mp3", audioThere: true}];
+        verify(said.visible && said.text.endsWith("There may be more. Check All Tracks finds them."));
+        tryVerify(() => findChild(page, "analysisFilesState_0") !== null);
+        compare(findChild(page, "analysisFilesState_0").text, "Its cue points could not be read.");
+        compare(button.text, "Repair 1 Track...");
+        button.clicked();
+        compare(repairer.asked[0][2], "/m.mp3");
+        repairer.answer(1, 0, []);
+
+        // Beside an old list: only these, as the old ones may be mended.
+        controller.broken = [{title: "Old", artist: "", filePath: "/o.mp3", audioThere: true,
+                              files: [{name: "ANLZ0000.DAT", state: "damaged"}]}];
+        controller.checked = true;
+        compare(button.text, "Repair 2 Tracks...");
+        controller.outdated = true;
+        compare(button.text, "Repair 1 Track...");
+        compare(findChild(page, "analysisFilesScanButton").text, "Check All Tracks");
     }
 
     function test_repairTakesTheTracksWithAudioAndAsksAboutUnreadableFiles() {

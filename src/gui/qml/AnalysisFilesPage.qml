@@ -54,8 +54,12 @@ Page {
     // read, then asks about the others.
     property var outcome: null
 
+    // Those the check found, and those Library Health came across by itself.
+    readonly property var met: root.controller?.met ?? []
+    readonly property var tracks: (root.outdated ? [] : root.controller?.broken ?? []).concat(root.met)
     // The tracks whose audio is there to analyse.
-    readonly property var repairable: (root.controller?.broken ?? []).filter(track => track.audioThere)
+    readonly property var repairable: root.tracks.filter(track => track.audioThere)
+    readonly property bool canRepair: !root.busy && root.repairable.length > 0
 
     function check() {
         root.outcome = null;
@@ -169,13 +173,13 @@ Page {
             spacing: Theme.rowSpacing
             Button {
                 objectName: "analysisFilesScanButton"
-                text: root.busy ? "Stop" : root.checked ? "Check Again" : "Check All Tracks"
+                text: root.busy ? "Stop" : root.checked && !root.outdated ? "Check Again" : "Check All Tracks"
                 enabled: root.rekordboxPath.length > 0 && !root.repairing && !editHost.writing
                 onClicked: root.busy ? root.controller.stop() : root.check()
             }
             Button {
                 objectName: "analysisFilesRepairButton"
-                visible: root.repairing || (root.checked && !root.busy && root.repairable.length > 0 && !root.outdated)
+                visible: root.repairing || root.canRepair
                 text: root.repairing ? "Cancel Repair"
                     : root.repairable.length === 1 ? "Repair 1 Track..." : "Repair " + root.repairable.length + " Tracks..."
                 enabled: root.repairing || (root.experimentalFeaturesEnabled && !editHost.writing)
@@ -195,7 +199,7 @@ Page {
                 onClicked: replaceDialog.open()
             }
             ExperimentalBadge {
-                visible: root.checked && !root.busy && root.repairable.length > 0 && !root.outdated
+                visible: root.canRepair
             }
             ProgressBar {
                 objectName: "analysisFilesProgress"
@@ -228,19 +232,19 @@ Page {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             text: {
-                if (root.outdated) {
+                if (root.outdated && root.met.length === 0) {
                     return "The stick was written to since this check. Check again to see what is broken now.";
                 }
                 if (root.outcome !== null) {
                     return root.outcomeText(root.outcome);
                 }
-                return !root.experimentalFeaturesEnabled && root.checked && root.repairable.length > 0
+                return !root.experimentalFeaturesEnabled && root.canRepair
                     ? "Repair is an experimental feature. Switch on experimental features in Preferences to use it." : "";
             }
         }
         Label {
             objectName: "analysisFilesSummary"
-            visible: root.checked && !root.busy
+            visible: root.checked && !root.busy && !root.outdated
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             text: {
@@ -256,6 +260,17 @@ Page {
                     ? " " + root.unreadLibraries.join(" and ") + " could not be read, so its tracks were not checked." : "");
             }
         }
+        Label {
+            objectName: "analysisFilesMet"
+            visible: root.met.length > 0 && !root.busy
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: (root.met.length === 1
+                    ? "Seabass could not read the cue points of 1 track: its analysis file is broken."
+                    : "Seabass could not read the cue points of " + root.met.length + " tracks: their analysis files are broken.")
+                + (root.controller?.stopped || !root.checked || root.outdated
+                    ? " There may be more. Check All Tracks finds them." : "")
+        }
         ListView {
             id: list
             objectName: "analysisFilesList"
@@ -263,7 +278,7 @@ Page {
             Layout.fillHeight: true
             clip: true
             spacing: Theme.sectionSpacing
-            model: root.controller?.broken ?? []
+            model: root.tracks
             ScrollBar.vertical: BigScrollBar {}
             delegate: ColumnLayout {
                 id: trackRow
@@ -288,7 +303,8 @@ Page {
                     objectName: "analysisFilesState_" + trackRow.index
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: trackRow.modelData.files.map(file => root.stateText(file)).join(", ") + "."
+                    text: (trackRow.modelData.files === undefined ? "Its cue points could not be read."
+                            : trackRow.modelData.files.map(file => root.stateText(file)).join(", ") + ".")
                         + (trackRow.modelData.audioThere ? "" : " Its audio file is not on the stick either.")
                 }
             }

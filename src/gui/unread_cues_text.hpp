@@ -90,7 +90,8 @@ inline QString unreadCuesText(const std::vector<domain::Track> &tracks)
     };
     say(rekordbox, QStringLiteral("The cues of 1 track could not be read"),
         QStringLiteral("The cues of %1 tracks could not be read"),
-        QStringLiteral(" ") + restoreMetadataBringsCuesBack());
+        QStringLiteral(" ") + restoreMetadataBringsCuesBack()
+            + QStringLiteral(" Library Health can repair the analysis files."));
     say(engine, QStringLiteral("The Engine cues of 1 track could not be read"),
         QStringLiteral("The Engine cues of %1 tracks could not be read"), {});
     missing.removeDuplicates();

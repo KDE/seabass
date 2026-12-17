@@ -65,6 +65,11 @@ class AnalysisFilesController : public QObject
     // One map a track: {title, artist, filePath, audioThere, files}, each
     // of `files` {name, state ("missing", "damaged", "unreadable")}.
     Q_PROPERTY(QVariantList broken READ broken NOTIFY scanChanged)
+    // Tracks another task came across with a broken analysis file
+    // (noteMet()), without those in `broken`: {title, artist, filePath,
+    // audioThere}. Gone once a check has read them all, or a task writes
+    // the stick.
+    Q_PROPERTY(QVariantList met READ met NOTIFY scanChanged)
 
 public:
     explicit AnalysisFilesController(QObject *parent = nullptr);
@@ -82,11 +87,14 @@ public:
     int brokenCount() const { return static_cast<int>(m_broken.size()); }
     QStringList unreadLibraries() const { return m_result ? m_result->unreadLibraries : QStringList(); }
     QVariantList broken() const { return m_broken; }
+    QVariantList met() const;
 
     // rekordboxPath is the stick's PIONEER folder. A task that writes the stick
     // meanwhile ends it, as it would read files half replaced.
     Q_INVOKABLE void scan(const QString &rekordboxPath);
     Q_INVOKABLE void stop();
+    // `tracks` in place of those met before, of the same stick.
+    Q_INVOKABLE void noteMet(const QString &rekordboxPath, const QVariantList &tracks);
 
 signals:
     void busyChanged();
@@ -97,6 +105,7 @@ signals:
 private:
     void setErrorMessage(const QString &message);
     void onWrite();
+    void watch(const QString &rekordboxPath);
     void forgetResult();
     void setScanProgress(int current, int total);
 
@@ -105,6 +114,7 @@ private:
     int m_scanTotal = 0;
     std::shared_ptr<const AnalysisFilesScan> m_result;
     QVariantList m_broken;
+    QVariantList m_met;
     bool m_outdated = false;
     application::CancellationToken m_stop;
     AsyncRequest<std::shared_ptr<const AnalysisFilesScan>> m_scan{this, [this] { emit busyChanged(); }};
