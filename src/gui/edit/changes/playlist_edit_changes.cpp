@@ -1828,10 +1828,18 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         // Not in the undo copy (rekordbox has a plain playlist there, so
         // filesToBackup() left the pairing file out): nothing is paired.
         if (!addMayPair(ctx, m_libraries, m_pioneerRoot, m_playlist, m_titles)) {
-            childNotes << QStringLiteral("In %1 \"%2\" is a folder, but it was a playlist in rekordbox when the "
-                                         "save began, so the track was added in Engine only. Sync after Rekordbox "
-                                         "Export asks what to do with these tracks.")
-                              .arg(library, QString::fromStdString(m_playlist));
+            // No pair is made, so nothing for Sync to ask about later:
+            // the note says what to do instead.
+            const QString name = QString::fromStdString(m_playlist);
+            childNotes << (format == "onelibrary"
+                               ? QStringLiteral("\"%1\" was added in Engine and rekordbox, not in OneLibrary: there "
+                                                "\"%2\" is a folder, while in rekordbox it was a playlist when the save "
+                                                "began. Add the track to a playlist inside that folder in OneLibrary, "
+                                                "or rename one of the two.")
+                                     .arg(m_title, name)
+                               : QStringLiteral("\"%1\" was not added to \"%2\" in %3: it became a folder there in "
+                                                "this same save. Add the track again to have it go into that folder.")
+                                     .arg(m_title, name, library));
             return std::nullopt;
         }
         if (!children) {

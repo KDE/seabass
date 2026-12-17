@@ -1455,6 +1455,40 @@ int main(int argc, char **argv)
                    && "moved on the Pioneer side only: the pairing goes");
         }
         std::cout << "case 13o (a paired folder moved: the pairing follows Engine, or goes) OK\n";
+
+        // p. A folder in OneLibrary where rekordbox has a plain playlist:
+        //    the pairing file was left out of the undo copy, so nothing is
+        //    paired. The track goes to Engine and rekordbox, and the note
+        //    says so and what to do next; no Sync is promised.
+        {
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+                rows.createPlaylist(0, "Split", false);
+                assert(rows.commit());
+                infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+                w.createPlaylist("", "Split", true);
+                w.createPlaylist("Split", "Sub", false);
+                auto db = djinterop::engine::load_database(pathToUtf8(library));
+                db.create_root_playlist("Split");
+            }
+            const std::string before = pairsText();
+            result = save(addTo("Split", A01));
+            assert(result.appliedIds.size() == 1);
+            const QString notes = result.notes.join(QLatin1Char(' '));
+            const QString said = QStringLiteral(
+                "\"Tone %1\" was added in Engine and rekordbox, not in OneLibrary: there \"Split\" is a folder, while "
+                "in rekordbox it was a playlist when the save began. Add the track to a playlist inside that folder in "
+                "OneLibrary, or rename one of the two.").arg(QString::fromUtf8(A01.relative));
+            if (!notes.contains(said) || notes.contains(QStringLiteral("Sync after Rekordbox Export"))) {
+                std::cerr << "case 13p notes: " << notes.toStdString() << "\n";
+            }
+            assert(notes.contains(said));
+            assert(!notes.contains(QStringLiteral("Sync after Rekordbox Export")) && "no Sync is promised");
+            assert((oneLibraryChildrenOf("Split") == OneLibraryChildren{{"Sub", 0}, {"(folder's own)", 0}})
+                   && "no child made in OneLibrary");
+            assert(pairsText() == before && "nothing paired");
+        }
+        std::cout << "case 13p (a OneLibrary folder that is a rekordbox playlist: not paired, the note says why) OK\n";
     }
 
     // 13b. A path Engine spells twice (the folder Twice holding Child, and a
