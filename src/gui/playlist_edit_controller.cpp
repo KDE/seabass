@@ -2361,7 +2361,7 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
     // first's place in the order), and edits staged under the first's new
     // name would then address a name nothing gives it.
     if (const auto earlier = renameOf(playlist); earlier != m_renames.end()) {
-        if (!editsOfPlaylist(playlist).empty() || m_staged.count(DeletePlaylistChange::idFor(playlist.toStdString())) > 0) {
+        if (!editsOfPlaylist(playlist).empty() || !editsUnder(*earlier).empty() || m_staged.count(DeletePlaylistChange::idFor(playlist.toStdString())) > 0) {
             setErrorMessage(QStringLiteral("\"%1\" has edits staged under its new name. Save them first, or take them "
                                            "back, to rename it again.")
                                 .arg(playlist));
@@ -2568,8 +2568,9 @@ void PlaylistEditController::keepPlaylistName(const QString &playlist)
         return;
     }
     const Rename taken = *rename;
-    // The edits asked for under the new name would find nothing at Save.
-    for (const QString &id : editsOfPlaylist(taken.to)) {
+    // The edits asked for under the new name, in it or inside it, would
+    // find nothing at Save.
+    for (const QString &id : editsUnder(taken)) {
         unstage(id);
     }
     unstage(taken.id);
@@ -2627,14 +2628,28 @@ bool PlaylistEditController::madeAs(const QString &path, bool folder) const
     return it != m_madeAsFolder.end() && it->second == folder;
 }
 
-QString PlaylistEditController::stickPathOf(const QString &shown) const
+const PlaylistEditController::Rename *PlaylistEditController::renameGiving(const QString &shown) const
 {
     for (const Rename &r : m_renames) {
         if (m_staged.count(r.id) > 0 && within(shown, r.to)) {
-            return r.from + shown.mid(r.to.size());
+            return &r;
         }
     }
-    return shown;
+    return nullptr;
+}
+
+QString PlaylistEditController::stickPathOf(const QString &shown) const
+{
+    const Rename *r = renameGiving(shown);
+    return r ? r->from + shown.mid(r->to.size()) : shown;
+}
+
+std::vector<QString> PlaylistEditController::editsUnder(const Rename &rename) const
+{
+    return editsAddressing([&](const QString &name) {
+        const Rename *r = renameGiving(name);
+        return r && r->id == rename.id;
+    });
 }
 
 QStringList PlaylistEditController::namesOf(const QString &shown) const

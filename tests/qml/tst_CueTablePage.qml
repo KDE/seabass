@@ -704,6 +704,37 @@ TestCase {
         verify(browse.isAdditionStaged("Slash/001", file));
     }
 
+    // A rename of an Engine playlist holding others, taken back, takes
+    // along the edits made inside it under the new name: an add to
+    // "Dash/Inside" was staged there only because "Slash" became "Dash",
+    // and kept, it would name a playlist that is not there. Renaming it
+    // again with that edit staged is refused like one made on it (#324).
+    function test_aRenameTakenBackTakesTheEditsInsideIt() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantFolder(stick, "Slash", "engine"), "Engine's Slash holds Slash/Inside");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        const file = playlistFilesOf(stick, "engine", "Playlist 001")[0];
+        verify(file !== undefined && file.length > 0);
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Slash", "Dash")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Dash/Inside", file, "Added")), browse.errorMessage);
+        compare(session.pendingCount, 2);
+
+        verify(!edited(browse, browse.renamePlaylist(pioneer, engine, "Dash", "Again")),
+               "renamed again with an edit inside it under the new name");
+        verify(browse.errorMessage.indexOf("edits staged under its new name") >= 0, browse.errorMessage);
+        compare(session.pendingCount, 2);
+
+        browse.keepPlaylistName("Dash");
+        compare(session.pendingCount, 0, "the rename and the add inside it both taken back");
+        verify(!browse.isAdditionStaged("Dash/Inside", file));
+        browse.discardLeftOverEdits(pioneer, engine);
+    }
+
     // Browse's rename with the real controllers on a stick copy. Staged,
     // the list names the playlist anew and shows its tracks under the new
     // name; a track then added to it is looked up by the old name (the

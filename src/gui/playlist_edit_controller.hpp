@@ -476,6 +476,13 @@ private:
     // rename's new path mapped back to its old one, a renamed folder's
     // children too.
     QString stickPathOf(const QString &shown) const;
+    struct Rename;
+    // The staged rename stickPathOf maps `shown` through, or none.
+    const Rename *renameGiving(const QString &shown) const;
+    // The edits staged under a name `rename` gives: the renamed
+    // playlist's own and those of the playlists inside it, which were
+    // looked up through it (#324).
+    std::vector<QString> editsUnder(const Rename &rename) const;
     // `shown` and, when a rename maps it, the stick's path: the names an
     // edit of it may have been staged under.
     QStringList namesOf(const QString &shown) const;
@@ -487,8 +494,9 @@ private:
     // The edits staged under a name `addresses` takes.
     std::vector<QString> editsAddressing(const std::function<bool(const QString &)> &addresses) const;
     // The edits staged under the playlist `playlist`, and that name only:
-    // a playlist holds no other, and a title that starts with its name
-    // and "/" is another playlist beside it (#324).
+    // a title that starts with its name and "/" may be another playlist
+    // beside it (#324). Those of the playlists inside a renamed one:
+    // editsUnder.
     std::vector<QString> editsOfPlaylist(const QString &playlist) const;
     // The new folder this page staged at `path`, and what this page made
     // in it or moved into it, as paths. Found by titles: nothing on the
