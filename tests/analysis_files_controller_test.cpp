@@ -11,11 +11,16 @@
 #include <QSignalSpy>
 #include <QVariantMap>
 
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "application/prefetch_registry.hpp"
@@ -26,6 +31,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -58,6 +64,38 @@ void waitUntilDone(const AnalysisFilesController &controller, const std::functio
         }
     }
 }
+
+// Holds a check at the first analysis file it reads, so that what the test
+// does meanwhile always comes before the check's end. Set up once: the
+// worker of a check that was ended may still be at the hook.
+class Hold
+{
+public:
+    Hold()
+    {
+        infrastructure::readStopsAtForTesting() = [this](const std::string &path) -> std::optional<std::size_t> {
+            if (path.find("USBANLZ") != std::string::npos) {
+                std::unique_lock<std::mutex> lock(m_mutex);
+                // The limit is for a test that fails, not for one that passes.
+                m_changed.wait_for(lock, std::chrono::seconds(30), [this] { return !m_held; });
+            }
+            return std::nullopt;
+        };
+    }
+    void set(bool held)
+    {
+        {
+            const std::lock_guard<std::mutex> lock(m_mutex);
+            m_held = held;
+        }
+        m_changed.notify_all();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_changed;
+    bool m_held = false;
+};
 
 // A save of one change that writes nothing.
 class Nothing : public PendingChange
@@ -106,6 +144,7 @@ int main(int argc, char **argv)
         }
     }
 
+    static Hold hold;
     AnalysisFilesController controller;
     check(controller.checked() ? "checked" : "", "", "nothing is checked by itself");
     controller.scan(pioneer);
@@ -127,11 +166,15 @@ int main(int argc, char **argv)
     check(said(controller), all, "each broken file is listed");
     check(QString::number(controller.brokenCount()), "3", "by track");
 
-    // Stopped before it starts on the files: a result, of no track.
+    // Stopped before it has read the first track's files: a result, of that
+    // track at most.
+    hold.set(true);
     controller.scan(pioneer);
     controller.stop();
+    hold.set(false);
     waitUntilDone(controller);
-    check(said(controller) + ' ' + QString::number(controller.checkedCount()), "; stopped 0", "a stop ends in a result");
+    check(QString(controller.stopped() ? "stopped" : "") + (controller.checkedCount() <= 1 ? " early" : " late"),
+          "stopped early", "a stop ends in a result");
     controller.scan(pioneer);
     waitUntilDone(controller);
     check(said(controller), all, "and the next check runs whole again");
@@ -162,8 +205,10 @@ int main(int argc, char **argv)
         return 1;
     }
     check(controller.outdated() ? "old" : "", "old", "old after a save");
+    hold.set(true);
     controller.scan(pioneer);
     save();
+    hold.set(false);
     check(QString(controller.busy() ? "busy " : "") + (controller.checked() ? "checked " : "")
               + controller.errorMessage().left(24),
           "Seabass started to write", "a check is stopped by a save");
@@ -188,11 +233,13 @@ int main(int argc, char **argv)
             check(controller.busy() ? "busy" : controller.errorMessage().left(18), "Seabass is writing",
                   "no check starts during one");
         }
+        hold.set(true);
         controller.scan(pioneer);
         {
             const auto restore = writes.beginWrite(pathToUtf8(stick));
         }
         waitUntilDone(controller);
+        hold.set(false);
         check(QString(controller.checked() ? "checked " : "") + controller.errorMessage().left(24),
               "Seabass started to write", "a check is stopped by a restore");
         controller.scan(pioneer);
