@@ -232,6 +232,23 @@ int main()
         const auto back = MixCache(seabass::pathToUtf8(root)).lookup(other);
         check(back && back->isValid() && back->beatIntervalMs == sample().beatIntervalMs,
               "a cancelled measurement does not replace the stored one in the file");
+        // Never written, so a line that says it was made by hand or
+        // elsewhere: not trusted, even with every measure beside it.
+        const fs::path file = root / "Seabass" / "caches" / "mix.jsonl";
+        std::ifstream in(file, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        const std::string none = "\"error\":\"\"";
+        const std::size_t path = text.find("\"path\":\"Contents/b/short.mp3\"");
+        const std::size_t lineStart = path == std::string::npos ? std::string::npos : text.rfind('\n', path);
+        const std::size_t empty = text.find(none, lineStart == std::string::npos ? 0 : lineStart);
+        const std::size_t lineEnd = text.find('\n', path == std::string::npos ? 0 : path);
+        check(path != std::string::npos && empty != std::string::npos && empty < lineEnd, "the measured line to change to cancelled");
+        if (empty != std::string::npos) {
+            text.replace(empty, none.size(), "\"error\":\"cancelled\"");
+            writeFile(file, text);
+            check(!MixCache(seabass::pathToUtf8(root)).lookup(other).has_value(), "a hand-written \"cancelled\" line: not trusted");
+        }
     }
 
     // No lag (fewer than 16 kicks): none read back.

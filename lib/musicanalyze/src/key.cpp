@@ -1713,7 +1713,11 @@ public:
 KeyAnalyzer::KeyAnalyzer(int sampleRateHz) : m_state(std::make_unique<State>(sampleRateHz)) {}
 
 KeyAnalyzer::~KeyAnalyzer() = default;
-KeyAnalyzer::KeyAnalyzer(KeyAnalyzer &&other) noexcept : m_state(std::move(other.m_state)), m_cancelled(other.m_cancelled.load(std::memory_order_relaxed)){}
+KeyAnalyzer::KeyAnalyzer(KeyAnalyzer &&other) noexcept
+    : m_state(std::move(other.m_state))
+    , m_cancelled(other.m_cancelled.load(std::memory_order_relaxed))
+{
+}
 KeyAnalyzer &KeyAnalyzer::operator=(KeyAnalyzer &&other) noexcept
 {
     m_state = std::move(other.m_state);

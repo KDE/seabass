@@ -125,10 +125,10 @@ constexpr std::string_view storedWord(musicanalyze::AnalysisError error)
         return "grid does not fit";
     case musicanalyze::AnalysisError::AlreadyFinished:
         return "finished";
-    // Never written: store() keeps no cancelled measurement. Not in
-    // StoredErrors either, so a line that had it would not be trusted.
+    // No word: store() keeps no cancelled measurement, so none is ever
+    // written, and a line that says "cancelled" is not trusted.
     case musicanalyze::AnalysisError::Cancelled:
-        return "cancelled";
+        return {};
     }
     return {};
 }

@@ -146,10 +146,10 @@ double quantile(std::vector<double> values, double share)
 }
 
 // The largest half-length fft() keeps its room for (see there).
-// MUSICANALYZE_SMALL_CACHE keeps none of the lengths the grid asks for:
-// every transform then makes its twiddles anew (see cache.hpp).
+// MUSICANALYZE_SMALL_CACHE keeps none: every transform then makes its
+// twiddles anew (see cache.hpp).
 #ifdef MUSICANALYZE_SMALL_CACHE
-constexpr std::size_t LargestKept = 4096;
+constexpr std::size_t LargestKept = 0;
 #else
 constexpr std::size_t LargestKept = 16384;
 #endif
@@ -3085,7 +3085,12 @@ BeatGridAnalyzer::BeatGridAnalyzer(int sampleRateHz, const GridOptions &options,
 }
 
 BeatGridAnalyzer::~BeatGridAnalyzer() = default;
-BeatGridAnalyzer::BeatGridAnalyzer(BeatGridAnalyzer &&other) noexcept : m_state(std::move(other.m_state)), m_cancelled(other.m_cancelled.load(std::memory_order_relaxed)), m_cachePolicy(other.m_cachePolicy){}
+BeatGridAnalyzer::BeatGridAnalyzer(BeatGridAnalyzer &&other) noexcept
+    : m_state(std::move(other.m_state))
+    , m_cancelled(other.m_cancelled.load(std::memory_order_relaxed))
+    , m_cachePolicy(other.m_cachePolicy)
+{
+}
 BeatGridAnalyzer &BeatGridAnalyzer::operator=(BeatGridAnalyzer &&other) noexcept
 {
     m_state = std::move(other.m_state);

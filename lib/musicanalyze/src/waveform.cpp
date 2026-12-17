@@ -183,7 +183,11 @@ public:
 WaveformMeter::WaveformMeter(int sampleRateHz) : m_state(std::make_unique<State>(sampleRateHz)) {}
 
 WaveformMeter::~WaveformMeter() = default;
-WaveformMeter::WaveformMeter(WaveformMeter &&other) noexcept : m_state(std::move(other.m_state)), m_cancelled(other.m_cancelled.load(std::memory_order_relaxed)){}
+WaveformMeter::WaveformMeter(WaveformMeter &&other) noexcept
+    : m_state(std::move(other.m_state))
+    , m_cancelled(other.m_cancelled.load(std::memory_order_relaxed))
+{
+}
 WaveformMeter &WaveformMeter::operator=(WaveformMeter &&other) noexcept
 {
     m_state = std::move(other.m_state);

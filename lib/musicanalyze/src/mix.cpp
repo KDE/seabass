@@ -1314,7 +1314,11 @@ MixMeter::MixMeter(int sampleRateHz, double longestSeconds)
 {
 }
 MixMeter::~MixMeter() = default;
-MixMeter::MixMeter(MixMeter &&other) noexcept : m_state(std::move(other.m_state)), m_cancelled(other.m_cancelled.load(std::memory_order_relaxed)){}
+MixMeter::MixMeter(MixMeter &&other) noexcept
+    : m_state(std::move(other.m_state))
+    , m_cancelled(other.m_cancelled.load(std::memory_order_relaxed))
+{
+}
 MixMeter &MixMeter::operator=(MixMeter &&other) noexcept
 {
     m_state = std::move(other.m_state);
