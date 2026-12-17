@@ -642,9 +642,22 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                             "remove it to have Seabass start that list again.");
                     }
                     for (auto &catalog : catalogs) {
-                        if (catalog.format != "engine") {
-                            domain::foldTracksChildMemberships(catalog.tracks, catalog.format, *pairs);
+                        if (catalog.format == "engine" || pairs->empty()) {
+                            continue;
                         }
+                        // The library's tree, by id: which node a pairing
+                        // names, and its titles (never cut from a path).
+                        const auto read = playlistPathsIn(catalog.format, rekordboxPath.toStdString());
+                        if (!read.error.empty()) {
+                            throw std::runtime_error("Seabass cannot read the playlists of " + catalog.format + " ("
+                                                     + read.error + "), so it did not compare the playlists. Plug "
+                                                     "the stick in again and scan it once more.");
+                        }
+                        std::vector<domain::TracksChildNode> tree;
+                        for (const auto &node : read.nodes) {
+                            tree.push_back({node.id, node.path, node.titles});
+                        }
+                        domain::foldTracksChildMemberships(catalog.tracks, catalog.format, *pairs, tree);
                     }
                 }
                 const auto key = [](const std::string &file) { return application::normalizedPathKey(file); };

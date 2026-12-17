@@ -471,15 +471,15 @@ std::vector<std::string> oneLibraryPlaylistFiles(infrastructure::onelibrary::One
 
 // #361. The child the pairing of `format`'s folder `folderId` names, when
 // Seabass can show it is the one it made for the Engine playlist
-// `engineId` at `enginePath`: still a playlist in that folder, and still
-// named "<name> tracks" or holding only tracks of that Engine playlist
+// `engineId`: still a playlist in that folder, and still named
+// "<folder> tracks" or holding only tracks of that Engine playlist
 // (`onlyEngine`). Ids are reused on the Pioneer side, so an id alone
 // proves nothing.
 enum class PairedChild { None, Valid, Gone, Stale };
 
 PairedChild pairedChildIn(const domain::PlaylistTracksChildren &pairs, const std::string &format,
-                          std::int64_t folderId, std::int64_t engineId, const std::string &enginePath,
-                          const std::vector<TreeNode> &tree, const std::function<bool(std::int64_t)> &onlyEngine,
+                          std::int64_t folderId, std::int64_t engineId, const std::vector<TreeNode> &tree,
+                          const std::function<bool(std::int64_t)> &onlyEngine,
                           std::int64_t &childId)
 {
     const domain::PlaylistTracksChild *pair = domain::pairedChildOf(pairs, format, folderId);
@@ -493,13 +493,7 @@ PairedChild pairedChildIn(const domain::PlaylistTracksChildren &pairs, const std
     };
     const TreeNode *folder = node(folderId);
     const TreeNode *child = node(pair->childId);
-    const auto leaf = [](const std::string &path) {
-        const auto slash = path.rfind('/');
-        return slash == std::string::npos ? path : path.substr(slash + 1);
-    };
-    const bool named = child
-                       && ((folder && child->name == domain::playlistTracksChildName(folder->name))
-                           || child->name == domain::playlistTracksChildName(leaf(enginePath)));
+    const bool named = child && folder && child->name == domain::playlistTracksChildName(folder->name);
     if (child && child->parentId == folderId && !child->isFolder && (named || onlyEngine(pair->childId))) {
         return PairedChild::Valid;
     }
@@ -528,7 +522,7 @@ std::optional<std::int64_t> tracksChildIn(TracksChildren &children, bool &change
     const TreeNode *folder = folderAt == tree.end() ? nullptr : &*folderAt;
     const QString folderName = QString::fromStdString(folder ? folder->name : enginePath);
     std::int64_t childId = 0;
-    switch (pairedChildIn(children.pairs, format, folderId, engineId, enginePath, tree, onlyEngine, childId)) {
+    switch (pairedChildIn(children.pairs, format, folderId, engineId, tree, onlyEngine, childId)) {
     case PairedChild::Valid: {
         auto pair = std::find_if(children.pairs.begin(), children.pairs.end(),
                                  [&](const auto &p) { return p.format == format && p.folderId == folderId; });
@@ -669,7 +663,7 @@ std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const Q
     // By its place and its name only: what the scan folded (the same
     // test, domain::foldTracksChildMemberships()) is what is written.
     std::int64_t childId = 0;
-    if (pairedChildIn(children.pairs, format, *folderId, pair->engineId, pair->enginePath, treeNodesOf(tree),
+    if (pairedChildIn(children.pairs, format, *folderId, pair->engineId, treeNodesOf(tree),
                       [](std::int64_t) { return false; }, childId)
         != PairedChild::Valid) {
         return std::nullopt;
@@ -685,12 +679,27 @@ std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const Q
 bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
                               const std::vector<PioneerPlaylistNode> &tree, const std::string &path)
 {
-    const auto slash = path.rfind('/');
-    if (slash == std::string::npos) {
+    // The node `path` spells, and its parent's path by its parentId: a
+    // title may hold a "/", so the path is never cut at one.
+    const auto spelled = spelledPaths(tree);
+    std::optional<std::int64_t> parentId;
+    int spelling = 0;
+    for (const auto &[node, at] : spelled) {
+        if (at == path) {
+            ++spelling;
+            parentId = node.parentId;
+        }
+    }
+    if (spelling != 1 || !parentId || *parentId == 0) {
         return false;
     }
-    const auto child = pioneerTracksChildAt(ctx, pioneerRoot, format, tree, path.substr(0, slash));
-    return child && child->path == path;
+    for (const auto &[node, at] : spelled) {
+        if (node.id == *parentId) {
+            const auto child = pioneerTracksChildAt(ctx, pioneerRoot, format, tree, at);
+            return child && child->path == path;
+        }
+    }
+    return false;
 }
 
 std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles)
@@ -2143,7 +2152,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
         const auto onlyEngine = [&](std::int64_t id) {
             return onlyEngineTracks(ctx, m_enginePath, *engineId, filesOf(id), RemoveLabel);
         };
-        if (pairedChildIn(children.pairs, format, folderId, *engineId, m_playlist, tree, onlyEngine, childId)
+        if (pairedChildIn(children.pairs, format, folderId, *engineId, tree, onlyEngine, childId)
             != PairedChild::Valid) {
             return std::nullopt;
         }

@@ -328,7 +328,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             return ChangeOutcome::failure(why);
         }
         if (pioneerTracksChild) {
-            const auto slash = m_playlist.rfind('/');
+            const auto slash = m_playlist.rfind('/');  // path-ok: display only, names the folder in a refusal
             return ChangeOutcome::failure(
                 QStringLiteral("\"%1\" holds the tracks of Engine's playlist \"%2\" on the Pioneer side, so Seabass "
                                "does not make it in Engine as a playlist of its own: nothing was changed. Scan the "

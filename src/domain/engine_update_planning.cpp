@@ -3613,18 +3613,30 @@ namespace
 // declines of the child's members and order the folder's. A record that
 // has no such child (made after the fold, or never with it) is left as
 // it is.
-// The last part of a "Folder/List" path.
-std::string pathLeaf(const std::string &path)
+// A node's own title, by its parentId: its path is its parent's path, a
+// separator and the title, so the title is what follows the parent's
+// path; at the top level, the whole path. Never cut at a "/": a title may
+// hold one (#327). Empty when the parent is not among `nodes`.
+template<typename Node>
+std::string titleBelowParent(const std::vector<Node> &nodes, const Node &node)
 {
-    const auto slash = path.rfind('/');
-    return slash == std::string::npos ? path : path.substr(slash + 1);
+    if (node.parentId == 0) {
+        return node.path;
+    }
+    for (const auto &parent : nodes) {
+        if (parent.id == node.parentId && node.path.size() > parent.path.size()
+            && node.path.compare(0, parent.path.size(), parent.path) == 0) {
+            return node.path.substr(parent.path.size() + 1);
+        }
+    }
+    return {};
 }
 
-// A node's own name: the reader's title when it gave one, else the last
-// part of its path.
-std::string nodeLeaf(const PlaylistInfo &node)
+// A node's own name: the reader's title when it gave one, else the one
+// its parent's path leaves.
+std::string nodeLeaf(const std::vector<PlaylistInfo> &nodes, const PlaylistInfo &node)
 {
-    return node.name.empty() ? pathLeaf(node.path) : node.name;
+    return !node.name.empty() ? node.name : !node.titles.empty() ? node.titles.back() : titleBelowParent(nodes, node);
 }
 
 void foldRecordedChild(RekordboxBaseline &baseline, const PlaylistTracksChild &pair, std::uint32_t folderId,
@@ -3638,7 +3650,7 @@ void foldRecordedChild(RekordboxBaseline &baseline, const PlaylistTracksChild &p
         return p.id == folderId && p.folder;
     });
     if (child == lists.end() || folder == lists.end()
-        || !tracksChildFits(pair, folder->path, pathLeaf(folder->path), pathLeaf(child->path))) {
+        || !tracksChildFits(pair, folder->path, titleBelowParent(lists, *folder), titleBelowParent(lists, *child))) {
         return;  // not recorded, or the record's ids are another folder's
     }
     folder->members = child->members;
@@ -3683,7 +3695,7 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
         const auto child = std::find_if(playlists.begin(), playlists.end(), [&](const PlaylistInfo &p) {
             return p.id == childId && p.parentId == folderId && !p.folder;
         });
-        if (child != playlists.end() && !tracksChildFits(pair, folder->path, nodeLeaf(*folder), nodeLeaf(*child))) {
+        if (child != playlists.end() && !tracksChildFits(pair, folder->path, nodeLeaf(playlists, *folder), nodeLeaf(playlists, *child))) {
             continue;  // stale: the ids are another folder's now (reused, or numbered anew)
         }
         if (child == playlists.end()) {
