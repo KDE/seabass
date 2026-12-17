@@ -42,6 +42,10 @@ ColumnLayout {
     // change what Browse itself is showing.
     required property int browseSelectedPlaylistIndex
     signal closeRequested()
+    // A track of Browse's was dragged onto the panel and dropped: it is
+    // to become the Source. Its drag card's roles: sourceId, title, artist,
+    // key, bpm, artworkPath, fallbackArtworkPath, playlistNames.
+    signal anchorDropped(var track)
     // A candidate's cover was clicked: play it, as a Browse row's cover does.
     signal playRequested(var candidate)
     // A candidate's menu button was clicked: Browse opens its row menu
@@ -374,6 +378,40 @@ ColumnLayout {
     // Browse or past the window edge instead of staying inside the
     // panel's own margins.
     clip: true
+
+    // Over the whole panel, out of the layout's way: a zero-sized item
+    // (the layout gives it no room) whose drop area is as large as the
+    // panel and stands over what is in it. Only a track of Browse's drag
+    // card (it has an id) is taken; files and text pass by.
+    Item {
+        Layout.preferredWidth: 0
+        Layout.preferredHeight: 0
+        z: 1000
+        DropArea {
+            id: anchorDropArea
+            objectName: "anchorDropArea"
+            width: root.width
+            height: root.height
+            keys: ["seabass/track"]
+            onEntered: drag => {
+                if (!drag.source || drag.source.sourceId === undefined || drag.hasUrls) {
+                    drag.accepted = false;
+                }
+            }
+            onDropped: drop => {
+                const card = drop.source;
+                if (!card || card.sourceId === undefined) {
+                    drop.accepted = false;
+                    return;
+                }
+                drop.accept(Qt.CopyAction);
+                root.anchorDropped({
+                    sourceId: card.sourceId, title: card.title, artist: card.artist, key: card.key,
+                    bpm: card.bpm, artworkPath: card.artworkPath,
+                    fallbackArtworkPath: card.fallbackArtworkPath, playlistNames: card.playlistNames});
+            }
+        }
+    }
 
     ColumnLayout {
         Layout.fillWidth: true

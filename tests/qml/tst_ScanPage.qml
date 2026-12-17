@@ -2317,6 +2317,23 @@ TestCase {
         compare(page.showPlayingTrackDetails(), false, "nothing playing, nothing to show");
     }
 
+    // A track dropped on Matching becomes its Source, as the edit button
+    // of its row makes it.
+    function test_aTrackDroppedOnMatchingBecomesTheSource() {
+        const page = makePage();
+        page.matchingPanelOpen = true;
+        const matching = findChild(page, "matchingPage");
+        verify(matching !== null);
+        matching.anchorDropped({sourceId: "786", title: "Discotech", artist: "Huntemann", key: "8A", bpm: 138,
+                                artworkPath: "", fallbackArtworkPath: "", playlistNames: ["Peak"]});
+        compare(page.anchorSourceId, "786");
+        compare(page.anchorTitle, "Discotech");
+        compare(page.anchorArtist, "Huntemann");
+        compare(page.anchorBpm, 138);
+        compare(JSON.stringify(page.anchorPlaylistNames), JSON.stringify(["Peak"]));
+        compare(page.matchingPanelOpen, true);
+    }
+
     // Another library chosen closes the details pane and Matching: they
     // show a row of the list they were opened from, and its id is another
     // track in the library now listed (Engine's 786 is "1985" in that

@@ -4227,14 +4227,20 @@ Page {
             root.matchingPanelOpen = false;
             return;
         }
-        root.anchorSourceId = delegate.sourceId;
-        root.anchorTitle = delegate.title;
-        root.anchorArtist = delegate.artist;
-        root.anchorKey = delegate.key;
-        root.anchorBpm = delegate.bpm;
-        root.anchorArtworkPath = delegate.artworkPath;
-        root.anchorFallbackArtworkPath = delegate.fallbackArtworkPath;
-        root.anchorPlaylistNames = delegate.playlistNames;
+        root.setAnchor(delegate);
+    }
+    // `track` has what a row has: sourceId, title, artist, key, bpm,
+    // artworkPath, fallbackArtworkPath and playlistNames (a row, or the
+    // drag card of one). Becomes the Source and opens the panel.
+    function setAnchor(track) {
+        root.anchorSourceId = track.sourceId;
+        root.anchorTitle = track.title;
+        root.anchorArtist = track.artist;
+        root.anchorKey = track.key;
+        root.anchorBpm = track.bpm;
+        root.anchorArtworkPath = track.artworkPath;
+        root.anchorFallbackArtworkPath = track.fallbackArtworkPath;
+        root.anchorPlaylistNames = track.playlistNames;
         root.matchingPanelOpen = true;
     }
 
@@ -6769,6 +6775,9 @@ Page {
             experimentalFeaturesEnabled: root.appSettingsController.experimentalFeaturesEnabled === true
             mixFitController: scanController.mixFit
             onCloseRequested: root.matchingPanelOpen = false
+            // A track dragged onto the panel is the Source, as the edit
+            // button of its row makes it.
+            onAnchorDropped: track => root.setAnchor(track)
             onMenuRequested: (candidate, at) => root.openTrackMenu(candidate, at)
             trackDrag: root.trackDragCard
             // Just play it: the detail panel a Browse row opens shares

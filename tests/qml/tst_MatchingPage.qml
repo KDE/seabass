@@ -990,4 +990,63 @@ TestCase {
         verify(askStaged({[full]: [member.filePath]}).some(c => c.sourceId === member.sourceId),
                "a member staged out of the playlist is shown again");
     }
+    // A track dragged onto the panel becomes its Source: the page asks its
+    // owner for it, with what the drag card of a Browse row carries.
+    Component {
+        id: dragCardComponent
+        Item {
+            width: 40
+            height: 40
+            property string sourceId: "77"
+            property string title: "Dropped"
+            property string artist: "Someone"
+            property string key: "5A"
+            property double bpm: 126
+            property string artworkPath: ""
+            property string fallbackArtworkPath: ""
+            property var playlistNames: ["Peak"]
+            property bool keysRight: true
+            Drag.keys: ["seabass/track"]
+            Drag.supportedActions: Qt.CopyAction
+            Drag.dragType: Drag.Internal
+        }
+    }
+
+    function test_aTrackDroppedOnThePanelBecomesTheSource() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        verify(page !== null);
+        waitForRendering(page);
+        const dropped = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "anchorDropped"});
+        const card = createTemporaryObject(dragCardComponent, testCase, {x: 300, y: 300});
+        verify(card !== null);
+        card.Drag.active = true;
+        card.x = 320;
+        wait(50);
+        card.Drag.drop();
+        card.Drag.active = false;
+        compare(dropped.count, 1, "the panel took the drop");
+        const track = dropped.signalArguments[0][0];
+        compare(track.sourceId, "77");
+        compare(track.title, "Dropped");
+        compare(track.artist, "Someone");
+        compare(track.key, "5A");
+        compare(track.bpm, 126);
+        compare(JSON.stringify(track.playlistNames), JSON.stringify(["Peak"]));
+    }
+
+    // Anything else dragged over it (no track of the page's: no id) is not
+    // taken.
+    function test_somethingThatIsNoTrackIsNotTaken() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        waitForRendering(page);
+        const dropped = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "anchorDropped"});
+        const card = createTemporaryObject(dragCardComponent, testCase, {x: 300, y: 300});
+        card.Drag.keys = ["text/plain"];
+        card.Drag.active = true;
+        card.x = 320;
+        wait(50);
+        card.Drag.drop();
+        card.Drag.active = false;
+        compare(dropped.count, 0);
+    }
 }
