@@ -1005,7 +1005,8 @@ TestCase {
             property string artworkPath: ""
             property string fallbackArtworkPath: ""
             property var playlistNames: ["Peak"]
-            property bool keysRight: true
+            // The item the press that armed the card was on (TrackDragItem).
+            property var armedFrom: null
             Drag.keys: ["seabass/track"]
             Drag.supportedActions: Qt.CopyAction
             Drag.dragType: Drag.Internal
@@ -1042,6 +1043,22 @@ TestCase {
         const dropped = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "anchorDropped"});
         const card = createTemporaryObject(dragCardComponent, testCase, {x: 300, y: 300});
         card.Drag.keys = ["text/plain"];
+        card.Drag.active = true;
+        card.x = 320;
+        wait(50);
+        card.Drag.drop();
+        card.Drag.active = false;
+        compare(dropped.count, 0);
+    }
+    // A result dragged out of the panel and let go over it again is no new
+    // Source: the drag began inside it.
+    function test_aDragThatBeganInThePanelIsNotTaken() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        waitForRendering(page);
+        const dropped = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "anchorDropped"});
+        const card = createTemporaryObject(dragCardComponent, testCase, {x: 300, y: 300});
+        card.armedFrom = findChild(page, "anchorDropArea");
+        verify(card.armedFrom !== null);
         card.Drag.active = true;
         card.x = 320;
         wait(50);

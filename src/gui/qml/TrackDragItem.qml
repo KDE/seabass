@@ -33,6 +33,9 @@ Rectangle {
     id: card
 
     // ---- The dragged track (the contract) ----
+    // The item the press that armed the card was on: a drop area can tell
+    // a drag that began in itself.
+    property var armedFrom: null
     property string sourceId: ""
     property string filePath: ""
     property string title: ""
@@ -112,6 +115,7 @@ Rectangle {
         }
         fadeOut.stop();
         internal.phase = "idle";
+        card.armedFrom = from;
         card.sourceId = track.sourceId || "";
         card.filePath = track.filePath || "";
         card.title = track.title || "";

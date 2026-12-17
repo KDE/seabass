@@ -393,14 +393,25 @@ ColumnLayout {
             width: root.width
             height: root.height
             keys: ["seabass/track"]
+            // A drag that began inside the panel (a result dragged out and
+            // back) is not a new Source.
+            function beganHere(card) {
+                for (let item = card ? card.armedFrom : null; item; item = item.parent) {
+                    if (item === root) {
+                        return true;
+                    }
+                }
+                return false;
+            }
             onEntered: drag => {
-                if (!drag.source || drag.source.sourceId === undefined || drag.hasUrls) {
+                if (!drag.source || drag.source.sourceId === undefined || drag.hasUrls
+                        || anchorDropArea.beganHere(drag.source)) {
                     drag.accepted = false;
                 }
             }
             onDropped: drop => {
                 const card = drop.source;
-                if (!card || card.sourceId === undefined) {
+                if (!card || card.sourceId === undefined || anchorDropArea.beganHere(card)) {
                     drop.accepted = false;
                     return;
                 }
