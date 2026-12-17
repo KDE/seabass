@@ -2967,6 +2967,10 @@ Page {
     // An entry whose playlist is gone from the targets is taken out of
     // the menu and kept, hidden, for as long as the page lives: a few
     // items at most, and nothing a list still holds is ever destroyed.
+    Item {
+        id: addToEntryHome
+        visible: false
+    }
     Menu {
         id: addToMenu
         objectName: "addToMenu"
@@ -3005,6 +3009,10 @@ Page {
             }
         }
 
+        // Where a new entry is made: an Item in the scene, hidden. The
+        // Menu is no Item, and an entry made under it alone is a visual
+        // object with no place in the scene (Qt warns). insertItem moves
+        // it into the menu's own content; it is never destroyed.
         function syncEntries() {
             const targets = trackMenu.addTargets;
             const wanted = new Set(targets);
@@ -3030,7 +3038,7 @@ Page {
                         addToMenu.parked.delete(name);
                         item.visible = true;
                     } else {
-                        item = addToEntryComponent.createObject(addToMenu, {playlist: name});
+                        item = addToEntryComponent.createObject(addToEntryHome, {playlist: name});
                     }
                     addToMenu.entries.set(name, item);
                     addToMenu.insertItem(i, item);
@@ -5784,9 +5792,22 @@ Page {
                             columns: root.rowSizeStop === 0 ? 2 : 1
                             columnSpacing: 8
                             rowSpacing: root.rowSizeStop === 1 ? 0 : 1
+                            // Compact: the title's cap, 65% of this cell. Read
+                            // from the width in a handler, not bound to it: a
+                            // child's maximum bound to its own layout's width
+                            // is a loop (the layout sizes the cell from what
+                            // the child allows, the child allows what the cell
+                            // is), which Qt cuts with "recursive rearrange".
+                            // Taken after the layout has settled instead.
+                            property int titleCap: -1
+                            function takeTitleCap() {
+                                titleCell.titleCap = Math.round(titleCell.width * 0.65);
+                            }
+                            onWidthChanged: Qt.callLater(titleCell.takeTitleCap)
+                            Component.onCompleted: Qt.callLater(titleCell.takeTitleCap)
                             RowLayout {
                                 Layout.fillWidth: root.rowSizeStop !== 0
-                                Layout.maximumWidth: root.rowSizeStop === 0 ? Math.round(titleCell.width * 0.65) : -1
+                                Layout.maximumWidth: root.rowSizeStop === 0 && titleCell.titleCap >= 0 ? titleCell.titleCap : -1
                                 spacing: 6
                                 Label {
                                     objectName: "rowTitle"

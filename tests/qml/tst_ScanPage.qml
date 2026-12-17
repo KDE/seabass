@@ -2338,6 +2338,11 @@ TestCase {
     property string lastPlaylistBefore: ""
     function init() {
         lastPlaylistBefore = realAppSettings.lastPlaylistName;
+        // Neither is allowed on the terminal: the Compact row's title cap
+        // bound to its own layout's width, and the Add to entries made
+        // under a Menu, which is no Item.
+        failOnWarning(/recursive rearrange/);
+        failOnWarning(/not placed in the graphics scene/);
     }
 
     function cleanup() {
