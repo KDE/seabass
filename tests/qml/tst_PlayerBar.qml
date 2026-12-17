@@ -4,6 +4,7 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtTest
 import SeabassGui
 import "PixelScale.js" as PixelScale
@@ -417,4 +418,49 @@ TestCase {
     }
     Component { id: spyComponent; SignalSpy {} }
 
+    // The window lays the page and the bar out in a column, as Main.qml
+    // does: a page's floating Save button (anchored in the page's corner)
+    // ends above the bar while a track plays, never under it, and the page
+    // gets its room back when the bar goes.
+    Component {
+        id: windowLikeComponent
+        ColumnLayout {
+            id: windowLike
+            property alias bar: playerBar
+            property alias save: saveButton
+            width: 800
+            height: 500
+            spacing: 0
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                SaveOverlayButton {
+                    id: saveButton
+                    session: ({dirty: true, pendingCount: 2, state: "idle", pendingDescriptions: ["a", "b"]})
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 24
+                }
+            }
+            PlayerBar {
+                id: playerBar
+                Layout.fillWidth: true
+                visible: windowLike.controller.hasTrack
+                controller: windowLike.controller
+            }
+            property var controller: null
+        }
+    }
+    function test_theSaveButtonStaysAboveThePlayerBar() {
+        const controller = fakeController();
+        controller.hasTrack = true;
+        const window = createTemporaryObject(windowLikeComponent, testCase, {controller: controller});
+        verify(window !== null);
+        waitForRendering(window);
+        verify(window.save.visible);
+        const saveBottom = window.save.mapToItem(window, 0, window.save.height).y;
+        verify(window.bar.visible && window.bar.height > 0);
+        verify(saveBottom + 24 <= window.bar.y + 0.5, "Save ends above the bar: " + saveBottom + " vs " + window.bar.y);
+        verify(window.save.mapToItem(window, window.save.width, 0).x <= window.width - 24 + 0.5);
+    }
 }
