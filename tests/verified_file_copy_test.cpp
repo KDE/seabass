@@ -468,6 +468,29 @@ int main()
         std::cout << "case 11 (Library Health finds the leftovers under Contents, and only those) OK\n";
     }
 
+    // 12. The temporary file of a copy a live CopyAhead is making
+    //     ("<waiting>.seabass-import-tmp", the waiting name held) is not a
+    //     leftover: Library Health neither lists it nor lets it be
+    //     removed while that copy runs, and the sweep keeps it.
+    {
+        const fs::path health = root / "health12";
+        const fs::path folder = health / "Contents" / "A";
+        fs::path waiting = folder / "copying.mp3";
+        waiting += ImportVerifiedSuffix;
+        fs::path temp = waiting;
+        temp += ImportTempSuffix;
+        write(temp, pattern(100));
+        assert(holdImportWaitingFile(waiting));
+        assert(findImportLeftovers(health, {}).empty());
+        assert(!importLeftoverRefusal(health, temp).empty());
+        assert(sweepImportLeftovers(health, folder).empty());
+        assert(fs::exists(temp));
+        releaseImportWaitingFile(waiting);
+        assert(findImportLeftovers(health, {}).size() == 1);
+        assert(importLeftoverRefusal(health, temp).empty());
+        std::cout << "case 12 (the temporary file of a live copy is held with its waiting name) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "ALL VERIFIED FILE COPY CASES PASSED\n";
     return 0;

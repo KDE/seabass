@@ -386,6 +386,22 @@ bool leftoverName(const std::string &name)
     return endsWithTempSuffix(name) || endsWith(name, ImportVerifiedSuffix);
 }
 
+// Whether a live CopyAhead holds this leftover: a waiting file by its own
+// name, and the temporary file it is copying into
+// ("<waiting>.seabass-import-tmp") by the waiting name it will get.
+bool leftoverHeld(const fs::path &file)
+{
+    if (importWaitingFileHeld(file)) {
+        return true;
+    }
+    const std::string name = pathToUtf8(file.filename());
+    if (!endsWithTempSuffix(name)) {
+        return false;
+    }
+    const std::string waiting = name.substr(0, name.size() - std::char_traits<char>::length(ImportTempSuffix));
+    return endsWith(waiting, ImportVerifiedSuffix) && importWaitingFileHeld(file.parent_path() / pathFromUtf8(waiting));
+}
+
 std::vector<fs::path> sweep(const fs::path &stickRoot, const fs::path &folder)
 {
     std::vector<fs::path> removed;
@@ -409,7 +425,7 @@ std::vector<fs::path> sweep(const fs::path &stickRoot, const fs::path &folder)
                 continue;
             }
             const std::string name = pathToUtf8(child.filename());
-            if (endsWithTempSuffix(name) || (endsWith(name, ImportVerifiedSuffix) && !importWaitingFileHeld(child))) {
+            if (leftoverName(name) && !leftoverHeld(child)) {
                 leftovers.push_back(child);
             }
         }
@@ -609,7 +625,7 @@ std::vector<ImportLeftover> findImportLeftovers(const fs::path &stickRoot, const
                 continue;
             }
             std::uint64_t bytes = 0;
-            if (!realFile(child, &bytes) || importWaitingFileHeld(child)) {
+            if (!realFile(child, &bytes) || leftoverHeld(child)) {
                 continue;
             }
             found.push_back({child, endsWith(name, ImportVerifiedSuffix), bytes});
@@ -641,7 +657,7 @@ std::string importLeftoverRefusal(const fs::path &stickRoot, const fs::path &pat
         if (!realFile(file, nullptr)) {
             return "This is a link or a folder, not a file Seabass copied, so Seabass leaves it alone.";
         }
-        if (importWaitingFileHeld(file)) {
+        if (leftoverHeld(file)) {
             return "An import is copying into this file right now. Seabass leaves it until that import is done.";
         }
         return {};
