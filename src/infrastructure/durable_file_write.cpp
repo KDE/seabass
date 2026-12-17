@@ -1107,7 +1107,22 @@ bool DeferredDurableWrites::commit(std::string &error)
         }
 #endif
         std::error_code flushError;
-        const FilesystemFlush flushed = flushFilesystemOfChecked(folder, flushError);
+        FilesystemFlush flushed = flushFilesystemOfChecked(folder, flushError);
+#if defined(__APPLE__)
+        // The volume's full sync is the only flush a batch has on macOS, so
+        // a test's failing flush stands in for its answer here, as it does
+        // in the file flush on Linux and Windows.
+        if (flushed == FilesystemFlush::Done) {
+            const std::string &firstTemp =
+                std::find_if(m_entries.begin(), m_entries.end(), [&](const Entry &e) {
+                    return e.path == firstFiles[f];
+                })->temp;
+            if (failsForTests(pathFromUtf8(firstTemp), DurableStep::Flush)) {
+                flushError = std::error_code(errno, std::generic_category());
+                flushed = FilesystemFlush::Failed;
+            }
+        }
+#endif
         if (flushed == FilesystemFlush::Failed) {
             noteDeviceWriteError(pathFromUtf8(firstFiles[f]), flushError);
             return failWith(firstFiles[f], flushError ? flushError.message() : std::string());
