@@ -161,7 +161,7 @@ TestCase {
         button.clicked();
         compare(repairer.asked[2][2], "/a.mp3,/c.mp3");
         verify(!question.visible);
-        const cannot = {name: "c.mp3", why: "cannot be read", unreadable: true};
+        const cannot = {name: "c.mp3", why: "cannot be read", unreadable: true, exportAgain: true};
         const late = {name: "d.mp3", why: "could not be decoded", unreadable: false};
         repairer.answer(1, 1, [cannot, late]);
         tryVerify(() => question.opened);
@@ -170,6 +170,7 @@ TestCase {
         tryVerify(() => !question.visible);
         compare(repairer.asked.length, 3, "nothing more without a yes");
         verify(note.text.startsWith("New analysis files for 1 track are ready. Save writes them. Left as they are:\nc.mp3: "));
+        verify(note.text.endsWith("Exporting a track from rekordbox again can bring a damaged or unreadable analysis file back."));
         const again = findChild(page, "analysisFilesRepairUnreadableButton");
         verify(again.visible);
         again.clicked();
@@ -178,7 +179,7 @@ TestCase {
         compare(repairer.asked[3], "replace");
         repairer.answer(1, 0, []);
         compare(note.text, "New analysis files for 2 tracks are ready. Save writes them. Left as they are:\n"
-                + "d.mp3: could not be decoded\nExporting these tracks from rekordbox again can bring their files back.");
+                + "d.mp3: could not be decoded", "no word of rekordbox, which cannot help here");
         verify(!again.visible);
 
         // Written to since: the list is old, and nothing is offered on it.

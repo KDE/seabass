@@ -32,6 +32,8 @@ Rectangle {
     property bool running: false
     // Nobody asked for this check yet: neither a finding nor a pass.
     property bool notRun: false
+    // The way to a page that can stop the check, so it stays while it runs.
+    property bool actionWhileRunning: false
 
     // How much of what this check found Seabass can put right itself,
     // drawn big and coloured beside the title: read before the sentence
@@ -190,7 +192,7 @@ Rectangle {
             Layout.row: 1
             Layout.column: 1
             Layout.alignment: Qt.AlignRight | Qt.AlignTop
-            visible: card.actionLabel.length > 0 && !card.running
+            visible: card.actionLabel.length > 0 && (!card.running || card.actionWhileRunning)
             text: card.actionLabel
             enabled: card.actionEnabled
             onClicked: card.actionRequested()

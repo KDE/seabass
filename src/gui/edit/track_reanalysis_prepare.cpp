@@ -602,7 +602,10 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                     why = "its analysis file is missing, so its cue points cannot follow a new grid. "
                           + exportFromRekordboxAgainBringsThemBack().toStdString();
                 }
+                // The other reasons say it themselves.
+                const bool exportAgain = onlyUnread || (oldGrids[i].datDamaged && !analysing[i]->cuesUnread);
                 prepared.leftAlone.push_back({analysing[i]->filePath, std::move(why)});
+                prepared.leftAlone.back().exportAgain = exportAgain;
                 continue;
             }
             if (kept != i) {

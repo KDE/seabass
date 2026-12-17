@@ -42,7 +42,7 @@ Page {
     property QtObject repairerForTesting: null
     readonly property QtObject repairer: root.repairerForTesting !== null ? root.repairerForTesting : ownRepairer
     readonly property bool repairing: root.repairer?.busy ?? false
-    // A save or an undo wrote to the stick since the check.
+    // A save, an undo or a restore wrote to the stick since the check.
     readonly property bool outdated: root.controller?.outdated ?? false
     onOutdatedChanged: {
         if (root.outdated) {
@@ -73,7 +73,8 @@ Page {
             return ready;
         }
         return ready + " Left as they are:" + outcome.left.map(track => "\n" + track.name + ": " + track.why).join("")
-            + (outcome.unreadable > 0 ? "" : "\nExporting these tracks from rekordbox again can bring their files back.");
+            + (outcome.left.some(track => track.exportAgain)
+               ? "\nExporting a track from rekordbox again can bring a damaged or unreadable analysis file back." : "");
     }
     Connections {
         target: root.repairer

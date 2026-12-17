@@ -449,6 +449,28 @@ int main()
         std::cout << "case 15 (a waiting read ends: " << how << ") OK\n";
     }
 
+    // Case 16: a page is told as a task begins to write its stick, and
+    // writing() says so until the task is over.
+    {
+        PrefetchRegistry registry;
+        int page = 0;
+        int told = 0;
+        registry.watchWrites(&page, "/media/a/PIONEER", [&] { ++told; });
+        {
+            const auto elsewhere = registry.beginWrite("/media/ab");
+            assert(told == 0 && !registry.writing("/media/a/PIONEER"));
+        }
+        {
+            const auto scope = registry.beginWrite("/media/a");
+            assert(told == 1 && registry.writing("/media/a/PIONEER"));
+        }
+        assert(told == 1 && !registry.writing("/media/a/PIONEER"));
+        registry.forgetWriteWatch(&page);
+        const auto scope = registry.beginWrite("/media/a");
+        assert(told == 1);
+        std::cout << "case 16 (a page is told of a write) OK\n";
+    }
+
     std::cout << "prefetch_registry_test OK\n";
     return 0;
 }

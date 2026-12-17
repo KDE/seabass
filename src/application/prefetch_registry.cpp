@@ -250,6 +250,24 @@ void PrefetchRegistry::forgetOwner(const void *owner)
     }
 }
 
+void PrefetchRegistry::watchWrites(const void *owner, const std::string &path, std::function<void()> onWrite)
+{
+    std::lock_guard<std::mutex> watching(m_watchMutex);
+    m_watches.insert_or_assign(owner, Watch{path, std::move(onWrite)});
+}
+
+void PrefetchRegistry::forgetWriteWatch(const void *owner)
+{
+    std::lock_guard<std::mutex> watching(m_watchMutex);
+    m_watches.erase(owner);
+}
+
+bool PrefetchRegistry::writing(const std::string &path)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return writerOnLocked(path);
+}
+
 PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &stickRoot, const WaitOptions &options)
 {
     // The task's own token wakes it: no caller has to remember to.
@@ -274,6 +292,14 @@ PrefetchRegistry::WriteScope PrefetchRegistry::beginWrite(const std::string &sti
         }
     }
     lock.unlock();
+    {
+        std::lock_guard<std::mutex> watching(m_watchMutex);
+        for (const auto &[owner, watch] : m_watches) {
+            if (sameStick(watch.path, stickRoot)) {
+                watch.onWrite();
+            }
+        }
+    }
     for (CancellationToken &token : stop) {
         token.cancel();
     }

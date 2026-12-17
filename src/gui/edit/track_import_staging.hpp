@@ -85,6 +85,9 @@ struct LeftOut
     // the stick that could not be listed or put into the playlist is not
     // marked.
     bool onStick = false;
+    // Its analysis file is damaged or cannot be read, and `why` does not
+    // say that an export from rekordbox can bring it back.
+    bool exportAgain = false;
 };
 
 // What the stick's libraries say about an audio file that is on it.

@@ -1693,7 +1693,8 @@ void TrackImportController::onReanalysed()
     for (const LeftOut &left : prepared.leftAlone) {
         leftAloneTracks << QVariantMap{{QStringLiteral("name"), pathToQString(pathFromUtf8(left.sourceFile).filename())},
                                        {QStringLiteral("why"), QString::fromStdString(left.why)},
-                                       {QStringLiteral("unreadable"), m_unreadable.contains(left.sourceFile)}};
+                                       {QStringLiteral("unreadable"), m_unreadable.contains(left.sourceFile)},
+                                       {QStringLiteral("exportAgain"), left.exportAgain}};
     }
     m_lastReanalysis = QVariantMap{
         {QStringLiteral("unreadableTracks"), static_cast<int>(m_unreadable.size())},

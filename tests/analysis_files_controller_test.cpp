@@ -18,14 +18,15 @@
 #include <memory>
 #include <vector>
 
+#include "application/prefetch_registry.hpp"
 #include "gui/analysis_files_controller.hpp"
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/edit/pending_change.hpp"
-#include "nothing_else_running.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -164,11 +165,40 @@ int main(int argc, char **argv)
     controller.scan(pioneer);
     save();
     check(QString(controller.busy() ? "busy " : "") + (controller.checked() ? "checked " : "")
-              + controller.errorMessage().left(14),
-          "A save started", "a check is stopped by a save");
+              + controller.errorMessage().left(24),
+          "Seabass started to write", "a check is stopped by a save");
     controller.scan(pioneer);
     waitUntilDone(controller);
     check(said(controller) + (controller.outdated() ? " old" : ""), all, "and can be made again after it");
+
+    // A backup restored on the stick writes it without a save, under such a
+    // scope of its own: the same then, on another stick nothing.
+    {
+        auto &writes = application::PrefetchRegistry::instance();
+        {
+            const auto elsewhere = writes.beginWrite(pathToUtf8(stick) + "2");
+        }
+        QCoreApplication::processEvents();
+        check(controller.outdated() ? "old" : "", "", "a restore on another stick changes nothing");
+        {
+            const auto restore = writes.beginWrite(pathToUtf8(stick));
+            QCoreApplication::processEvents();
+            check(controller.outdated() ? "old" : "", "old", "old after a restore");
+            controller.scan(pioneer);
+            check(controller.busy() ? "busy" : controller.errorMessage().left(18), "Seabass is writing",
+                  "no check starts during one");
+        }
+        controller.scan(pioneer);
+        {
+            const auto restore = writes.beginWrite(pathToUtf8(stick));
+        }
+        waitUntilDone(controller);
+        check(QString(controller.checked() ? "checked " : "") + controller.errorMessage().left(24),
+              "Seabass started to write", "a check is stopped by a restore");
+        controller.scan(pioneer);
+        waitUntilDone(controller);
+        check(said(controller), all, "and can be made again after a restore");
+    }
 
     // One library cannot be read: the other's tracks are checked, and said.
     std::ofstream(stick / "PIONEER" / "rekordbox" / "export.pdb", std::ios::trunc) << "not a library";

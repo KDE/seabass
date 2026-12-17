@@ -230,6 +230,15 @@ public:
     WriteScope beginWrite(const std::string &stickRoot, const WaitOptions &options);
     WriteScope beginWrite(const std::string &stickRoot);
 
+    // Calls `onWrite` as a task begins to write the stick `path` is on,
+    // before its first write: for a page that shows what it read there.
+    // Called on the task's thread, so it must be quick and only post. One
+    // per owner, the last given; none once forgetWriteWatch() has returned.
+    void watchWrites(const void *owner, const std::string &path, std::function<void()> onWrite);
+    void forgetWriteWatch(const void *owner);
+    // Whether a task writes that stick now, or waits to.
+    bool writing(const std::string &path);
+
     // Wakes the tasks waiting, so each looks at its token again. A token
     // given as WaitOptions::cancel wakes its own task when set; this is
     // for anything else a task may wait on.
@@ -315,6 +324,13 @@ private:
     // picks.
     void runOwed(const std::function<bool(const Owed &)> &take);
 
+    struct Watch
+    {
+        std::string path;
+        std::function<void()> onWrite;
+    };
+    std::mutex m_watchMutex;  // held while one is called; never with m_mutex
+    std::map<const void *, Watch> m_watches;
     std::mutex m_runMutex;  // taken before m_mutex, never after
     std::mutex m_mutex;
     std::condition_variable m_released;

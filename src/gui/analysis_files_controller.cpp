@@ -4,6 +4,8 @@
 
 #include "gui/analysis_files_controller.hpp"
 
+#include <QLoggingCategory>
+#include <QMetaObject>
 #include <QVariantMap>
 
 #include <exception>
@@ -14,9 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "application/prefetch_registry.hpp"
 #include "domain/track.hpp"
-#include "gui/edit/edit_session_registry.hpp"
-#include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/qt_progress_reporter.hpp"
@@ -26,6 +27,8 @@
 
 namespace seabass::gui
 {
+
+Q_LOGGING_CATEGORY(lcAnalysisFiles, "seabass.analysisfiles", QtWarningMsg)
 
 namespace fs = std::filesystem;
 using infrastructure::rekordbox::BrokenAnlzFile;
@@ -91,7 +94,10 @@ std::shared_ptr<const AnalysisFilesScan> scanAnalysisFiles(const QString &rekord
 
 AnalysisFilesController::AnalysisFilesController(QObject *parent) : QObject(parent) {}
 
-AnalysisFilesController::~AnalysisFilesController() = default;
+AnalysisFilesController::~AnalysisFilesController()
+{
+    application::PrefetchRegistry::instance().forgetWriteWatch(this);
+}
 
 void AnalysisFilesController::setErrorMessage(const QString &message)
 {
@@ -116,31 +122,13 @@ void AnalysisFilesController::forgetResult()
     emit scanChanged();
 }
 
-void AnalysisFilesController::attachSession(const QString &rekordboxPath)
+void AnalysisFilesController::onWrite()
 {
-    auto *registry = EditSessionRegistry::instance();
-    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(rekordboxPath));
-    if (session == m_session) {
-        return;
-    }
-    if (m_session) {
-        disconnect(m_session, nullptr, this, nullptr);
-    }
-    m_session = session;
-    if (m_session) {
-        connect(m_session, &LibraryEditSession::stateChanged, this, &AnalysisFilesController::onSessionState);
-    }
-}
-
-void AnalysisFilesController::onSessionState()
-{
-    if (!m_session || !m_session->writing()) {
-        return;
-    }
     if (m_scan.busy()) {
         m_scan.cancel();
         forgetResult();
-        setErrorMessage(tr("A save started, so the check was stopped. Check again when the save has finished."));
+        setErrorMessage(tr("Seabass started to write to the stick, so the check was stopped. Check again when that has "
+                           "finished."));
     } else if (m_result && !m_outdated) {
         m_outdated = true;
         emit scanChanged();
@@ -149,9 +137,13 @@ void AnalysisFilesController::onSessionState()
 
 void AnalysisFilesController::scan(const QString &rekordboxPath)
 {
-    attachSession(rekordboxPath);
-    if (m_session && m_session->writing()) {
-        setErrorMessage(tr("A save is writing to the stick. Check again when it has finished."));
+    auto &registry = application::PrefetchRegistry::instance();
+    const std::string path = rekordboxPath.toStdString();
+    // Watched first: a write that begins after the question is posted, and
+    // stops the check once it runs.
+    registry.watchWrites(this, path, [this] { QMetaObject::invokeMethod(this, [this] { onWrite(); }, Qt::QueuedConnection); });
+    if (registry.writing(path)) {
+        setErrorMessage(tr("Seabass is writing to the stick. Check again when that has finished."));
         return;
     }
     setErrorMessage({});
@@ -196,9 +188,9 @@ void AnalysisFilesController::scan(const QString &rekordboxPath)
     };
     ending.error = [this](const QString &message) {
         forgetResult();
+        qCWarning(lcAnalysisFiles).noquote() << "the check failed:" << message;
         setErrorMessage(tr("The analysis files could not be checked. Make sure that the stick is plugged in, then press "
-                           "Check All Tracks. (%1)")
-                            .arg(message));
+                           "Check All Tracks."));
     };
     ending.cancelled = [] {};
     const QString stickRoot = QString::fromStdString(

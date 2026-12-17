@@ -26,10 +26,12 @@
 #include <string>
 #include <thread>
 
+#include "application/prefetch_registry.hpp"
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/compact_stick_backup.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 
+#include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::application;
@@ -178,7 +180,12 @@ int main()
         restoreOptions.archivePath = f.archive;
         restoreOptions.targetRoot = f.root / "restore-target";
         fs::create_directories(restoreOptions.targetRoot);
+        // A page that shows what it read on that stick is told (#363).
+        int told = 0;
+        auto &registry = PrefetchRegistry::instance();
+        registry.watchWrites(&told, seabass::pathToUtf8(restoreOptions.targetRoot / "PIONEER"), [&] { ++told; });
         RestoreSummary restoreResult = RestoreStickBackup::execute(restoreOptions);
+        registry.forgetWriteWatch(&told);
         if (restoreResult.status != RestoreSummary::Status::Restored) {
             std::cerr << "restore did not succeed after the lock released: " << restoreResult.message << "\n";
             for (const std::string &err : restoreResult.writeErrors) {
@@ -186,6 +193,7 @@ int main()
             }
         }
         assert(restoreResult.status == RestoreSummary::Status::Restored);
+        assert(told == 1);
         std::cout << "case 4 (the lock releases after the backup finishes: a restore then succeeds) OK\n";
     }
 

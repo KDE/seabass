@@ -935,8 +935,10 @@ Page {
                 notRun: !analysisFiles.checked || analysisFiles.outdated
                 ok: analysisFiles.brokenCount === 0 && analysisFiles.unreadLibraries.length === 0
                 failed: analysisFiles.errorMessage.length > 0
-                actionLabel: !analysisFiles.outdated && analysisFiles.brokenCount > 0 ? "Review broken files"
-                                                                                    : "Check analysis files"
+                actionWhileRunning: true
+                actionLabel: analysisFiles.busy ? "Show check"
+                    : !analysisFiles.outdated && analysisFiles.brokenCount > 0 ? "Review broken files"
+                                                                               : "Check analysis files"
                 onActionRequested: root.detailRequested("analysisfiles")
             }
 

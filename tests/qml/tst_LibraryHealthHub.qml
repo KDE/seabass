@@ -380,6 +380,16 @@ TestCase {
         compare(detailSpy.signalArguments[0][0], "analysisfiles");
     }
 
+    // The page behind it is where a check that runs can be stopped.
+    function test_aCardCanKeepItsActionWhileItsCheckRuns() {
+        const card = createTemporaryObject(cardComponent, testCase, {
+            title: "Broken analysis files", summary: "Checking...", ok: true, running: true, actionLabel: "Show check"
+        });
+        verify(!findByObjectName(card, "checkAction").visible);
+        card.actionWhileRunning = true;
+        verify(findByObjectName(card, "checkAction").visible);
+    }
+
     function test_eachCardAsksForItsOwnChecksPage() {
         var page = createTemporaryObject(pageComponent, testCase);
         tryCompare(page.consistencyController, "busy", false);
