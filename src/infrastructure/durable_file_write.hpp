@@ -51,7 +51,8 @@ constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 // missing permission or a file that is open. On its own the number does not
 // say that the device is failing: a stick that was pulled answers so too,
 // and so does a damaged FAT. Errors on POSIX only; 0 on Windows. What SQLite
-// writes into a database by itself is in neither number.
+// writes into a database by itself is in neither number; what a save writes
+// for itself (its backup, its notes) is in both.
 class DeviceWriteErrorWatch
 {
 public:

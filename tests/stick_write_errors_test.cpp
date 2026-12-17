@@ -150,6 +150,11 @@ int main(int argc, char **argv)
     failAt(DurableStep::Write, ENOSPC);
     check(landed(stick, writes) == 0 && landed(stick, appends) == 0, "nor one that fails");
     infrastructure::setDurableStepFailureForTests({});
+    // Its last step: every file has its name by then.
+    infrastructure::setDirectorySyncFailureForTests(
+        [](const std::string &) { return std::make_error_code(std::errc::io_error); });
+    check(landed(stick, batch) == 0, "nor the files of a batch that fails at its end");
+    infrastructure::setDirectorySyncFailureForTests({});
 
     // Saves of a session. What the stick is, before and after, is faked.
     const gui::StickWriteKey key{"test-stick-write-errors", {}};

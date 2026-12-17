@@ -40,7 +40,8 @@ void noteStickTrouble(const std::optional<StickWriteKey> &stick, domain::StickTr
 // later, as a pulled stick fails its writes a moment before it is gone.
 // Nothing is written to the stick to find out.
 //
-// A save without an error, in which a file landed on the stick, is noted
+// A save without an error, in which a file landed on the stick (its own
+// backup or note is one too), is noted
 // while a write error stands, so that the stick is let go again
 // (domain::standingWriteErrors()).
 class SaveStickWatch
