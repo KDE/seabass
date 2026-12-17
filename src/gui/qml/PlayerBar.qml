@@ -496,6 +496,7 @@ Frame {
                         durationMs: face.durationMs
                         settings: root.settings
                         playing: root.controller.playing === true && !face.isLeaving
+                        seekSource: root.controller
                         onTimingsConfused: root.noteTimings()
                     }
                 }

@@ -146,6 +146,8 @@ TestCase {
             property bool playWhenExtracted: false
             property bool damagedInBackup: false
             property var calls: []
+            // As the real player: told before the position follows.
+            signal seeked(real positionMs)
             function beatTicksAt(durationMs, widthPx) { return []; }
             function togglePlay() { playing = !playing; }
             function seek(ms) { calls.push("seek"); }
@@ -516,5 +518,33 @@ TestCase {
         verify(window.bar.visible && window.bar.height > 0);
         verify(saveBottom + 24 <= window.bar.y + 0.5, "Save ends above the bar: " + saveBottom + " vs " + window.bar.y);
         verify(window.save.mapToItem(window, window.save.width, 0).x <= window.width - 24 + 0.5);
+    }
+    // A seek back that the user made (a key, a click on the waveform) is
+    // not the time left misbehaving: the player says it seeked, and the
+    // position that follows is not counted. Switching between the time
+    // played and the time left starts the count again.
+    function test_seeksAndModeChangesAreNoConfusion() {
+        const controller = createTemporaryObject(liveController, testCase, {playing: true, position: 200000});
+        const bar = createTemporaryObject(barComponent, testCase, {controller: controller, noteGapMs: 600});
+        waitForRendering(bar);
+        const note = findChild(bar, "timingNote");
+        const time = findChild(bar, "playerTime");
+        mouseClick(time);
+        verify(time.showsLeft);
+        for (let i = 0; i < 5; ++i) {
+            controller.seeked(controller.position - 5000);
+            controller.position -= 5000;
+            wait(5);
+        }
+        wait(100);
+        compare(note.showing, false, "seeks back are the user's doing");
+
+        jumpBack(controller, 2);
+        mouseClick(time);
+        mouseClick(time);
+        verify(time.showsLeft);
+        jumpBack(controller, 1);
+        wait(100);
+        compare(note.showing, false, "the count began again with the mode");
     }
 }

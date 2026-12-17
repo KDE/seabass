@@ -42,6 +42,19 @@ AbstractButton {
     property int confusedJumps: 3
     property int confusedWindowMs: 30000
     signal timingsConfused()
+    // The player (anything with a seeked() signal): a seek it makes is the
+    // user's doing, and the position that follows is not counted.
+    property var seekSource: null
+    Connections {
+        target: root.seekSource
+        ignoreUnknownSignals: true
+        function onSeeked() {
+            root.lastPositionMs = -1;
+            root.jumpTimes = [];
+        }
+    }
+    // The time played and the time left start the count again.
+    onShowsLeftChanged: root.jumpTimes = []
     property real lastPositionMs: -1
     property var jumpTimes: []
     onPositionMsChanged: {
