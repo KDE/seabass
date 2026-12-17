@@ -1056,6 +1056,53 @@ TestCase {
         }
     }
 
+    // #361: the scan reads the stick's pairings and compares a paired
+    // "<name> tracks" child as its Engine playlist "<name>". Unpaired, the
+    // child is a playlist of its own that Engine lacks; paired, it is
+    // listed as "Holder" and never under its own name. A pairing file the
+    // scan cannot read stops the playlist check and says so, rather than
+    // comparing the child as a playlist of its own.
+    function test_aPairedTracksChildIsComparedAsItsEnginePlaylist() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(stickFixture.plantFolder(stick, "Holder", "rekordbox"), "rekordbox's Holder");
+        verify(stickFixture.plantFolder(stick, "Holder", "onelibrary"), "OneLibrary's Holder");
+        verify(stickFixture.plantFolder(stick, "Holder", "engine"), "Engine's Holder, holding a playlist");
+        const files = stickFixture.plantPlaylist(stick, "Holder/Holder tracks", ["rekordbox", "onelibrary"], 2);
+        compare(files.length, 2, "the child in rekordbox and OneLibrary");
+        compare(stickFixture.shareWithEngine(stick, files).length, 2, "Engine lists the two tracks");
+        const scan = () => {
+            const page = createTemporaryObject(stickPageComponent, testCase,
+                                               {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+            const controller = page.consistencyController;
+            tryVerify(() => !controller.busy, 300000, "the check finishes");
+            return controller;
+        };
+        const side = (row, format) => row.sides.find((x) => x.format === format);
+
+        let controller = scan();
+        compare(controller.playlistsError, "");
+        let child = controller.playlistDifferences.find((d) => d.name === "Holder/Holder tracks");
+        verify(child !== undefined && child.missingSomewhere, "unpaired: a playlist Engine lacks");
+
+        verify(stickFixture.pairTracksChild(stick, "Holder"), "paired");
+        controller = scan();
+        compare(controller.playlistsError, "");
+        child = controller.playlistDifferences.find((d) => d.name === "Holder/Holder tracks");
+        verify(child === undefined, "paired: never under its own name: " + JSON.stringify(child));
+        const holder = controller.playlistDifferences.find((d) => d.name === "Holder");
+        verify(holder !== undefined, "compared as Engine's Holder");
+        compare(side(holder, "rekordbox").members, 2, "rekordbox's child counts as Holder");
+        compare(side(holder, "onelibrary").members, 2, "OneLibrary's child counts as Holder");
+
+        verify(stickFixture.writeText(stick + "/Seabass/playlist-tracks-children.tsv", "not this format\n"));
+        controller = scan();
+        verify(controller.playlistsError.indexOf("cannot read its list of the playlists that hold an Engine "
+                                                 + "playlist's own tracks") >= 0,
+               "an unreadable pairing file stops the check: " + controller.playlistsError);
+        compare(controller.playlistDifferences.length, 0, "nothing compared");
+    }
+
     // #327/#328: a playlist inside a folder, followed from rekordbox, is
     // made inside that folder in OneLibrary. Only Engine builds folders it
     // lacks, and the fixture's Engine shares no tracks with the other two,

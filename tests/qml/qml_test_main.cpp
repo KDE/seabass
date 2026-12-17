@@ -50,6 +50,7 @@
 #include "infrastructure/local/kept_engine_analysis_file.hpp"
 #include "infrastructure/local/kept_rekordbox_analysis_file.hpp"
 #include "infrastructure/local/metadata_store.hpp"
+#include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "gui/qt_workarounds.hpp"
 #include "gui/app_color_scheme.hpp"
@@ -2039,6 +2040,53 @@ public:
             qWarning() << "plantFolder:" << e.what();
         }
         return false;
+    }
+
+    // #361: pairs the top-level folder `folder` in export.pdb and OneLibrary
+    // with its "<folder> tracks" playlist directly inside it, as Seabass's
+    // own add does, for the Engine playlist at path `folder` (engine id 1:
+    // nothing here reads Engine for it). Written straight to the stick's
+    // pairing file. False when a side lacks the folder or the playlist.
+    Q_INVOKABLE bool pairTracksChild(const QString &stickRoot, const QString &folder)
+    {
+        namespace domain = seabass::domain;
+        const std::string pioneer = (stickRoot + QStringLiteral("/PIONEER")).toStdString();
+        const std::string name = folder.toStdString();
+        const std::string child = domain::playlistTracksChildName(name);
+        domain::PlaylistTracksChildren pairs;
+        const auto pairIn = [&](const std::string &format, const auto &tree) {
+            for (const auto &top : tree) {
+                if (top.parentId != 0 || !top.isFolder || top.name != name) {
+                    continue;
+                }
+                for (const auto &inner : tree) {
+                    if (inner.parentId == top.id && !inner.isFolder && inner.name == child) {
+                        pairs.push_back({format, static_cast<std::int64_t>(top.id),
+                                         static_cast<std::int64_t>(inner.id), 1, name});
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        try {
+            seabass::infrastructure::rekordbox::PdbRowWriter rows(pioneer + "/rekordbox/export.pdb");
+            if (!pairIn("rekordbox", rows.playlistTree())
+                || !pairIn("onelibrary", seabass::infrastructure::onelibrary::OneLibraryCueWriter(pioneer).playlistTree())) {
+                return false;
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "pairTracksChild:" << e.what();
+            return false;
+        }
+        std::string error;
+        if (!seabass::infrastructure::local::writePlaylistTracksChildren(
+                seabass::pathFromUtf8(stickRoot.toStdString()), pairs,
+                [](const std::string &) {}, &error)) {
+            qWarning() << "pairTracksChild:" << QString::fromStdString(error);
+            return false;
+        }
+        return true;
     }
 
     // Two Engine playlists spelling "<folder>/<inner>" on a stick copy: one
