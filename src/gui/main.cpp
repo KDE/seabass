@@ -154,6 +154,8 @@ int main(int argc, char **argv)
     // otherwise falls back to its own non-native one (#222).
     QApplication app(argc, argv);
     seabass::infrastructure::neverWaitOnThisThread();
+    // Before any analysis can run lowered (durable_file_write.hpp).
+    seabass::infrastructure::startDeferredCloses();
 #if defined(Q_OS_WIN)
     // Elsewhere a file that plays can be moved and removed, and plays on.
     seabass::infrastructure::letGoOfFile() = [](const std::string &path) {

@@ -241,6 +241,8 @@ void testDeferredClosesRunAtNormalPriority()
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
+    // As the application's main() does (case 4 checks it holds).
+    infrastructure::startDeferredCloses();
     // Started already well below normal (nice above 9, as under "nice -n
     // 19 ctest"), the lowering has fewer than its ten steps left, or none,
     // so cases 1 to 3 cannot tell it worked: they are skipped, and say so.

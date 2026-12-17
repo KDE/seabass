@@ -405,6 +405,11 @@ void setFilesystemFlushForTests(FilesystemFlushForTests flush);
 #if !defined(_WIN32)
 void closeLater(int fd, const std::string &name, std::string_view firstBytes);
 #endif
+// Starts the threads behind closeLater(). Call it from main(), on the
+// thread that starts the process and before any work is lowered: threads
+// take their maker's priority, and else the first closeLater() starts them,
+// perhaps from a lowered analysis worker. Never throws. A no-op on Windows.
+void startDeferredCloses() noexcept;
 // Returns once every descriptor handed to closeLater() so far is closed.
 // Never throws. A no-op on Windows.
 void drainDeferredCloses() noexcept;

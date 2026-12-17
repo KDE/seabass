@@ -44,6 +44,10 @@
 #else
 #include <fcntl.h>
 #include <pthread.h>
+#if defined(__linux__)
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -174,8 +178,8 @@ public:
         return *pool;
     }
 
-    // Starts the threads, once. Called before main() (see below), on the
-    // thread that starts the process: a thread inherits its maker's
+    // Starts the threads, once. Called from main() (startDeferredCloses()),
+    // on the thread that starts the process: a thread inherits its maker's
     // priority, and the first file handed over may come from an analysis
     // worker that runs lowered, whose priority no thread can give back.
     void start()
@@ -228,6 +232,19 @@ private:
             return;
         }
         m_started = true;
+#if defined(__linux__)
+        // Started late, by a thread below the process's priority: every
+        // close of the run waits behind that thread's work. Said once (this
+        // runs once), so a main() that forgot startDeferredCloses() shows.
+        errno = 0;
+        const int process = ::getpriority(PRIO_PROCESS, static_cast<id_t>(::getpid()));
+        const int caller = ::getpriority(PRIO_PROCESS, static_cast<id_t>(::syscall(SYS_gettid)));
+        if (errno == 0 && caller > process) {
+            std::cerr << "durable write: the threads that close files later were started by a thread at nice "
+                      << caller << ", below the process's " << process
+                      << ", and keep that priority; call startDeferredCloses() from main()\n";
+        }
+#endif
         for (unsigned i = 0; i < Threads; ++i) {
             try {
                 std::thread([this] { run(); }).detach();
@@ -290,17 +307,6 @@ private:
     bool m_started = false;
     std::atomic<unsigned> m_delayMs{0};
 };
-
-// The pool starts with the process, before main(), at the process's own
-// priority (see DeferredCloses::start()). Should it fail, the first
-// closeLater() tries again.
-[[maybe_unused]] const bool deferredClosesStarted = [] {
-    try {
-        DeferredCloses::instance().start();
-    } catch (...) {
-    }
-    return true;
-}();
 
 DurableStepFailureForTests &durableStepFailureForTests()
 {
@@ -1316,6 +1322,7 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
 
 #if defined(_WIN32)
 
+void startDeferredCloses() noexcept {}
 void drainDeferredCloses() noexcept {}
 
 std::size_t deferredClosesPending()
@@ -1339,6 +1346,15 @@ void closeLater(int fd, const std::string &name, std::string_view firstBytes)
         }
     }
     ::close(fd);
+}
+
+void startDeferredCloses() noexcept
+{
+    try {
+        DeferredCloses::instance().start();
+    } catch (...) {
+        // Started by the first closeLater() instead.
+    }
 }
 
 void drainDeferredCloses() noexcept

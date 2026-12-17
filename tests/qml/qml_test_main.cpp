@@ -27,6 +27,7 @@
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "application/prefetch_registry.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "application/sync_analysis_policy.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
@@ -5649,6 +5650,8 @@ int main(int argc, char **argv)
     // The same collector mode the app runs with (gui/qt_workarounds.hpp):
     // the suite tests the product as shipped, not a Qt the product avoids.
     seabass::gui::keepJsCollectorInOneStep();
+    // As the app's main() does: before any import runs its analysis lowered.
+    seabass::infrastructure::startDeferredCloses();
     QTEST_SET_MAIN_SOURCE_PATH
     Setup setup;
     return quick_test_main_with_setup(argc, argv, "SeabassGuiQmlTests", nullptr, &setup);
