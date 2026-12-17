@@ -49,6 +49,8 @@ TestCase {
         return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
     }
 
+    Component { id: spyComponent; SignalSpy {} }
+
     Component {
         id: fakeImportComponent
         QtObject {
@@ -107,6 +109,11 @@ TestCase {
             property bool stagedPlaylistIsNew: false
             property var lastResult: ({})
             signal resultReady()
+            // Not every track fits (#359): asked, and the two answers.
+            property var noRoom: ({})
+            signal noRoomAsked()
+            function importWhatFits() { calls.push(["importWhatFits"]); return true; }
+            function importNothing() { calls.push(["importNothing"]); }
             signal tracksImported()
             function importFiles(rekordboxPath, enginePath, files, playlist, create, atIndex) {
                 calls.push(["import", rekordboxPath, enginePath, files.map(f => f.toString()), playlist, create, atIndex]);
@@ -1035,6 +1042,117 @@ TestCase {
     }
 
     // A refusal from the controller is shown.
+    readonly property real mib: 1024 * 1024
+
+    // Not every track fits (#359): asked before anything is staged, with
+    // sizes that add up. Import nothing is the default, and what Escape
+    // and Free Up Space do.
+    function test_notEverythingFitsIsAskedFirst() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const question = findChild(page, "importNoRoomDialog");
+        verify(question !== null, "there is a question");
+        const nothing = findChild(page, "importNoRoomNothingButton");
+        const whatFits = findChild(page, "importNoRoomWhatFitsButton");
+        const freeUp = findChild(page, "importNoRoomFreeUpButton");
+        const freeUpSpy = createTemporaryObject(spyComponent, testCase,
+                                                {target: page, signalName: "freeUpSpaceRequested"});
+        fake.noRoom = {fit: 30, left: 12, needBytes: 1.4 * 1024 * mib, roomLeftBytes: 300 * mib,
+                       reserveBytes: 40 * mib, anythingFits: true};
+        const ask = () => {
+            fake.calls = [];
+            fake.noRoomAsked();
+            tryCompare(question, "opened", true);
+            // The step `opened` queues gives the default the focus; a key
+            // sent before it goes nowhere.
+            tryCompare(question, "focusSettled", true);
+            tryCompare(nothing, "activeFocus", true, 5000, "the default has the focus");
+        };
+        ask();
+        compare(question.headline, "Not everything fits on TESTSTICK.");
+        verify(question.detailText.indexOf("30 of 42 tracks fit. The other 12 need 1.4 GiB, and the stick has "
+                                           + "300.0 MiB left after the ones that fit.") === 0, question.detailText);
+        verify(question.detailText.indexOf("keeps 40.0 MiB free") > 0, question.detailText);
+        verify(question.detailText.indexOf("\u2014") < 0 && question.detailText.indexOf("--") < 0,
+               "no dashes on screen");
+        compare(question.footerDefaultButton, nothing, "Import nothing is the default");
+        compare(whatFits.visible, true);
+        compare(freeUp.visible, true);
+        compare(fake.calls.length, 0, "nothing before the answer");
+
+        keyClick(Qt.Key_Escape);
+        tryCompare(question, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["importNothing"]]), "Escape imports nothing");
+
+        ask();
+        keyClick(Qt.Key_Return);
+        tryCompare(question, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["importNothing"]]), "Return takes the default");
+
+        ask();
+        whatFits.clicked();
+        tryCompare(question, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["importWhatFits"]]));
+
+        ask();
+        freeUp.clicked();
+        tryCompare(question, "visible", false);
+        compare(freeUpSpy.count, 1, "the Free Up Space page");
+        compare(JSON.stringify(fake.calls), JSON.stringify([["importNothing"]]));
+    }
+
+    // Nothing fits at all: no Import what fits.
+    function test_nothingFitsOffersNoSecondChoice() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const question = findChild(page, "importNoRoomDialog");
+        fake.noRoom = {fit: 0, left: 3, needBytes: 3 * mib, roomLeftBytes: 500 * 1024, reserveBytes: 40 * mib,
+                       anythingFits: false};
+        fake.calls = [];
+        fake.noRoomAsked();
+        tryCompare(question, "opened", true);
+        compare(question.headline, "None of the tracks fit on TESTSTICK.");
+        verify(question.detailText.indexOf("The 3 tracks need 3.0 MiB, and the stick has 500.0 KiB free.") === 0,
+               question.detailText);
+        verify(question.detailText.indexOf("Import what fits") < 0, question.detailText);
+        compare(findChild(page, "importNoRoomWhatFitsButton").visible, false);
+        keyClick(Qt.Key_Return);
+        tryCompare(question, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["importNothing"]]));
+    }
+
+    // Imported what fits: the result says, with sizes, what did not fit.
+    function test_theResultSaysWhatDidNotFit() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const freeUpSpy = createTemporaryObject(spyComponent, testCase,
+                                                {target: page, signalName: "freeUpSpaceRequested"});
+        fake.lastResult = {staged: 30, megabytes: 300, playlist: "Peak", playlistIsNew: false, note: "",
+                           notImported: [{name: "a.wav", why: "does not fit", noRoom: true, needBytes: 100 * mib},
+                                         {name: "b.wav", why: "does not fit", noRoom: true, needBytes: 100 * mib}],
+                           noRoom: {fit: 30, left: 2, needBytes: 200 * mib, roomLeftBytes: 10 * mib,
+                                    reserveBytes: 40 * mib}};
+        fake.stagedCount = 30;
+        fake.resultReady();
+        const dialog = findChild(page, "importResultDialog");
+        tryCompare(dialog, "opened", true);
+        const said = findChild(page, "importNoRoomText");
+        compare(said.visible, true);
+        compare(said.text, "2 tracks did not fit on the stick. They need 200.0 MiB, and the stick has 10.0 MiB left.");
+        const freeUp = findChild(page, "importFreeUpSpaceButton");
+        compare(freeUp.visible, true);
+        freeUp.clicked();
+        tryCompare(dialog, "visible", false);
+        compare(freeUpSpy.count, 1);
+
+        // Everything fitted: nothing said of room.
+        fake.lastResult = {staged: 3, megabytes: 30, playlist: "Peak", playlistIsNew: false, note: "",
+                           notImported: [], noRoom: {}};
+        fake.resultReady();
+        tryCompare(dialog, "opened", true);
+        compare(findChild(page, "importNoRoomText").visible, false);
+    }
+
     function test_aRefusalIsShown() {
         const page = makePage(true);
         page.trackImportController.errorMessage = "This stick has no library to import tracks into.";

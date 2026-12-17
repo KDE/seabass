@@ -373,6 +373,10 @@ public:
     // does, the stick's write lock still held: for a test that holds it
     // there. Null: none.
     void setAheadRemoveForTesting(std::function<void()> hook) { m_aheadRemoveForTesting = std::move(hook); }
+    // The stick's room for tracks (its free bytes less the reserve) the
+    // next offers are planned with, in place of what the filesystem
+    // says: for a test. Unset: the filesystem's.
+    void setRoomForTracksForTesting(std::optional<std::uint64_t> bytes) { m_roomForTracksForTesting = bytes; }
     // Changes the options of the next copy ahead (its free room asked of
     // a stick that fills up, or stops answering): for a test. Null: none.
     void setCopyAheadOptionsForTesting(std::function<void(infrastructure::track_import::CopyAhead::Options &)> hook)
@@ -700,6 +704,7 @@ private:
     QString m_queueStopText;
     // See queueWaitsForResult.
     bool m_resultOpen = false;
+    std::optional<std::uint64_t> m_roomForTracksForTesting;
     // stagePrepared(quiet): errors are not said.
     bool m_keepUnsaid = false;
     int m_nextQueueId = 1;

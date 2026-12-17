@@ -4925,7 +4925,7 @@ if(TARGET seabass_edit)
         else()
             set(_seabass_import_test_timeout 900)
         endif()
-        foreach(part 1 2 3 4 5)
+        foreach(part 1 2 3 4 5 6)
             add_test(NAME track_import_controller_test_${part} COMMAND track_import_controller_test
                 ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library ${part})
             set_tests_properties(track_import_controller_test_${part} PROPERTIES LABELS "integration"

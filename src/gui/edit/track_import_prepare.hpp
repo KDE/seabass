@@ -72,6 +72,9 @@ struct ImportRequest
     // taken from another stick (ImportTrackChange::setStickSource) is
     // not among them. Not told when no file is to be copied.
     std::function<void(std::vector<infrastructure::track_import::CopyAheadFile>)> onPlanned;
+    // For tests: the stick's room for tracks, its free bytes less the
+    // reserve, in place of what the filesystem says.
+    std::optional<std::uint64_t> roomForTracksForTesting;
 };
 
 struct PreparedImport

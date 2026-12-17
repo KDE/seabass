@@ -1065,6 +1065,7 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
         }
     }
     request.coverReader = readCoverPictures;
+    request.roomForTracksForTesting = m_roomForTracksForTesting;
     request.analysisJobs = importAnalysisJobs();
     request.analyser = analyser();
     request.date = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")).toStdString();

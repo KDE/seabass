@@ -398,6 +398,9 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
         libraries += sizeOf(pathFromUtf8(target.enginePath.toStdString()) / "Database2" / "m.db");
     }
     stick.reserveBytes = 2 * libraries + 32ull * 1024 * 1024;
+    if (request.roomForTracksForTesting) {
+        stick.freeBytes = stick.reserveBytes + *request.roomForTracksForTesting;
+    }
     // And for each track, what the save writes beside its audio file.
     stick.sideWrites = domain::importSideWrites(formats, static_cast<bool>(request.analyser),
                                                 static_cast<bool>(request.coverReader));

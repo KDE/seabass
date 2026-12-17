@@ -426,9 +426,10 @@ int main(int argc, char **argv)
     }
     // One part of the cases, as ctest runs them side by side (1: the
     // import, its ledger and its rows; 2: Analyse again and its first
-    // cue cases; 3: the rest of the cue cases); all without one.
+    // cue cases; 3: the rest of the cue cases; 6: a stick without room
+    // for all); all without one.
     const int part = argc > 2 ? std::atoi(argv[2]) : 0;
-    if (part < 0 || part > 5) {
+    if (part < 0 || part > 6) {
         std::cerr << "track_import_controller_test: no part " << part << "\n";
         return 2;
     }
@@ -7738,6 +7739,118 @@ int main(int argc, char **argv)
 
         controller.setAheadFlushForTesting(nullptr);
         controller.setAnalyserForTesting(nullptr);
+    }
+
+    if (runs(6)) {
+        // 40. Not everything fits on the stick (#359): asked first, nothing
+        //     staged or copied until the answer. The room for tracks is set
+        //     here (after the reserve for the libraries), as the scratch
+        //     disk has more than enough.
+        controller.resultClosed();
+        session->discard();
+        assert(session->pendingCount() == 0);
+        writeWav(computer / "NoRoom" / "a small.wav", 44100, 160);
+        writeWav(computer / "NoRoom" / "b big.wav", 20 * 44100, 161);
+        writeWav(computer / "NoRoom" / "c big.wav", 20 * 44100, 162);
+        const QVariantList full{pathToQString(computer / "NoRoom")};
+        QSignalSpy asked(&controller, SIGNAL(noRoomAsked()));
+        const auto noRoom = [&] { return controller.property("noRoom").toMap(); };
+        const auto offerFull = [&] {
+            const int before = results.count();
+            asked.clear();
+            assert(controller.importFiles(pioneer, engine, full, QStringLiteral("No Room"), true));
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            return results.count() > before;
+        };
+        const auto onStickNamed = [&](const std::string &name) {
+            for (const auto &entry : fs::recursive_directory_iterator(stick.root)) {
+                if (entry.path().filename() == pathFromUtf8(name)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        controller.setRoomForTracksForTesting(1024 * 1024);
+        const bool resultShown = offerFull();
+        assert(asked.count() == 1 && "the question comes before anything is staged");
+        assert(!resultShown && "no result before the answer");
+        QVariantMap question = noRoom();
+        std::cerr << "  40 asked: fit " << question.value("fit").toInt() << ", left " << question.value("left").toInt()
+                  << ", need " << question.value("needBytes").toULongLong() << ", room left "
+                  << question.value("roomLeftBytes").toULongLong() << ", reserve "
+                  << question.value("reserveBytes").toULongLong() << "\n";
+        assert(question.value("fit").toInt() == 1 && question.value("left").toInt() == 2);
+        assert(question.value("anythingFits").toBool());
+        assert(question.value("reserveBytes").toULongLong() > 0);
+        // The numbers add up: what is left does not fit in the room left.
+        assert(question.value("roomLeftBytes").toULongLong() < 1024 * 1024);
+        assert(question.value("needBytes").toULongLong() > question.value("roomLeftBytes").toULongLong());
+        assert(question.value("needBytes").toULongLong() >= 2 * fs::file_size(computer / "NoRoom" / "b big.wav"));
+        assert(session->pendingCount() == 0 && controller.stagedCount() == 0);
+        assert(!controller.copyingAhead() && !onStickNamed("a small.wav"));
+        assert(controller.errorMessage().isEmpty() && "asked, not failed");
+        std::cout << "case 40 (not everything fits: asked first, nothing staged or copied) OK\n";
+
+        // 40b. Import nothing (the default, and what Escape does): the
+        //      session as it was, and the next offer goes on.
+        assert(QMetaObject::invokeMethod(&controller, "importNothing"));
+        assert(noRoom().isEmpty());
+        QCoreApplication::processEvents();
+        assert(session->pendingCount() == 0 && controller.stagedCount() == 0 && !controller.busy());
+        assert(!onStickNamed("a small.wav"));
+        std::cout << "case 40b (Import nothing: nothing staged, the session as it was) OK\n";
+
+        // 40c. Import what fits: today's result, the rest said as not
+        //      fitting, with its size.
+        assert(!offerFull() && asked.count() == 1);
+        bool started = false;
+        const int before = results.count();
+        assert(QMetaObject::invokeMethod(&controller, "importWhatFits", Q_RETURN_ARG(bool, started)));
+        assert(started);
+        assert(waitFor(&controller, &TrackImportController::busyChanged,
+                       [&] { return !controller.busy() && results.count() > before; }));
+        QVariantMap result = controller.lastResult();
+        assert(result.value("staged").toInt() == 1 && controller.stagedCount() == 1);
+        assert(session->pendingCount() > 0);
+        const QVariantList left = result.value("notImported").toList();
+        assert(left.size() == 2);
+        for (const QVariant &line : left) {
+            const QVariantMap map = line.toMap();
+            assert(map.value("name").toString().endsWith(QLatin1String("big.wav")));
+            assert(map.value("noRoom").toBool() && !map.value("onStick").toBool());
+            assert(map.value("needBytes").toULongLong() > fs::file_size(computer / "NoRoom" / "b big.wav") / 2);
+            assert(!map.value("why").toString().isEmpty());
+        }
+        const QVariantMap said = result.value("noRoom").toMap();
+        assert(said.value("fit").toInt() == 1 && said.value("left").toInt() == 2);
+        assert(said.value("needBytes").toULongLong() == question.value("needBytes").toULongLong());
+        assert(noRoom().isEmpty() && asked.count() == 1 && "asked once only");
+        controller.resultClosed();
+        session->discard();
+        assert(session->pendingCount() == 0);
+        std::cout << "case 40c (Import what fits: the fitting track staged, the rest said with sizes) OK\n";
+
+        // 40d. Nothing fits at all: asked, with nothing to import.
+        controller.setRoomForTracksForTesting(1000);
+        assert(!offerFull() && asked.count() == 1);
+        question = noRoom();
+        assert(question.value("fit").toInt() == 0 && question.value("left").toInt() == 3);
+        assert(!question.value("anythingFits").toBool());
+        assert(session->pendingCount() == 0);
+        assert(QMetaObject::invokeMethod(&controller, "importNothing"));
+        assert(session->pendingCount() == 0 && noRoom().isEmpty());
+        std::cout << "case 40d (nothing fits: asked, nothing to import) OK\n";
+
+        // 40e. Everything fits: no question.
+        controller.setRoomForTracksForTesting(100ull * 1024 * 1024);
+        assert(offerFull() && asked.isEmpty() && noRoom().isEmpty());
+        result = controller.lastResult();
+        assert(result.value("staged").toInt() == 3 && result.value("noRoom").toMap().isEmpty());
+        controller.resultClosed();
+        session->discard();
+        controller.setRoomForTracksForTesting(std::nullopt);
+        std::cout << "case 40e (everything fits: no question) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";
