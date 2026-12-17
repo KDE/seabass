@@ -14,6 +14,7 @@
 #include <variant>
 #include <vector>
 
+#include "domain/playlist_tracks_child.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track.hpp"
@@ -144,6 +145,12 @@ enum class EngineUpdateReason {
     // they differ (#136): the user picks. Raised beside the plan, not by
     // the planner, from what the stick's analysis holds.
     AnalysisDiffers,
+    // The "<name> tracks" playlist Seabass made inside rekordbox's folder
+    // for the tracks of Engine's playlist <name> (#361) is gone: deleted,
+    // moved out of the folder, or made a folder. A member Engine's
+    // playlist still holds is a conflict, kept in Engine unless the DJ
+    // takes it out; never a remove of its own.
+    TracksChildGone,
 };
 
 // One cue item a cue row covers (rekordbox_baseline.hpp's cue keys).
@@ -489,7 +496,33 @@ struct EngineUpdateInput
     // file's Engine row, never a twin copy's with the same tags (#307,
     // #337). Unset means paths and tags only.
     const StickFiles *stickFiles = nullptr;
+    // The pairs foldTracksChildren could not fold, their child gone from
+    // its folder (#361): the planner asks about each member Engine's
+    // playlist would lose, instead of planning the remove.
+    std::vector<PlaylistTracksChild> tracksChildrenGone;
 };
+
+// #361: Engine's playlist that holds tracks and playlists at once is a
+// folder on the Pioneer side, its tracks in a child "<name> tracks"
+// (playlist-tracks-children.tsv pairs them). Sync reads that child back
+// as the folder's own tracks, so Engine's ONE playlist gets them and no
+// "<name>/<name> tracks" is ever planned. For each "rekordbox" pair whose
+// child is still a playlist directly inside its folder: the child's
+// memberships move to the folder (positions kept), the child node goes,
+// and the folder becomes a playlist; a rename of the child keeps it
+// paired. The baseline, when given, is folded the same way, declines of
+// the child's members and order moved to the folder's id, so a record
+// made before the fold reads as one made after it.
+// Returns the pairs whose folder is still there and whose child is not
+// (deleted, moved out, or now a folder): EngineUpdateInput's
+// tracksChildrenGone. Their folder reads as an empty playlist where the
+// baseline records it as one, so nothing turns it into a folder in
+// Engine. A pair whose folder id is gone or names a playlist is stale
+// and left out: whatever is at that id is planned as it is.
+std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbox,
+                                                    std::vector<PlaylistInfo> &playlists,
+                                                    RekordboxBaseline *baseline,
+                                                    const std::vector<PlaylistTracksChild> &pairs);
 
 class EngineUpdatePlanner
 {

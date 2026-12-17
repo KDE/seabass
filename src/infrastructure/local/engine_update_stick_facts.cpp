@@ -8,6 +8,7 @@
 
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
+#include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/local/rekordbox_baseline_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -43,6 +44,23 @@ application::EngineUpdateStickFacts readEngineUpdateStickFacts(const std::string
     facts.baseline = readRekordboxBaseline(pathFromUtf8(facts.stickRoot), &error);
     if (!error.empty()) {
         throw std::runtime_error(error);
+    }
+    // #361: which "<name> tracks" playlists are Engine playlists' own
+    // tracks. Unread, they would plan as playlists of their own: a twin
+    // "<name>/<name> tracks" in Engine.
+    const auto pairs = readPlaylistTracksChildren(pathFromUtf8(facts.stickRoot), &error);
+    if (!pairs) {
+        throw std::runtime_error(
+            "Seabass cannot tell which \"... tracks\" playlists in rekordbox hold the tracks of an Engine "
+            "playlist: "
+            + error
+            + ". Sync stops here, so it does not copy them into Engine as playlists of their own. Undo the last "
+              "save to put the file back as it was, then sync again.");
+    }
+    for (const auto &pair : *pairs) {
+        if (pair.format == "rekordbox") {
+            facts.tracksChildren.push_back(pair);
+        }
     }
     facts.fileExists = application::fileExistsUnder(facts.stickRoot);
     return facts;

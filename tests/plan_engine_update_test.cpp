@@ -217,6 +217,57 @@ void testTwinCopyPairsWithItsOwnRow()
     assert(pairs[0].second->sourceId == "e-own");
 }
 
+// #361: the stick's "<name> tracks" pairs reach the planner through the
+// facts. A paired child is read as its folder's own tracks: one Engine
+// playlist "X", never a twin "X/X tracks". Folding twice (the GUI folds
+// before it keeps rekordbox's side for the record, then builds the input)
+// changes nothing, and a pair whose child is gone reaches the planner.
+void testTracksChildrenFold()
+{
+    const std::string root = "/media/me/STICK";
+    const std::vector<Track> rekordbox = {
+        track("rekordbox", "1", root + "/Contents/A/a.mp3", {{"X/X tracks", 1, 11}}),
+    };
+    EngineUpdateStickFacts facts;
+    facts.stickRoot = root;
+    facts.rekordboxPlaylists = {{"X", true, 10, 0, "X"}, {"X/X tracks", false, 11, 10, "X tracks"}};
+    facts.currentSequence = 3;
+    facts.fileExists = [](const std::string &) { return true; };
+
+    const auto created = [](const EngineUpdateProposal &p, const std::string &path) {
+        for (const auto &c : p.playlistsToCreate) {
+            if (c.path == path) {
+                return &c;
+            }
+        }
+        return static_cast<const decltype(p.playlistsToCreate)::value_type *>(nullptr);
+    };
+
+    // No pairs: today's plan, the child is a playlist of its own.
+    const EngineUpdateProposal unpaired = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));
+    assert(created(unpaired, "X/X tracks") != nullptr);
+
+    facts.tracksChildren = {{"rekordbox", 10, 11, 77, "X"}};
+    const EngineUpdateProposal paired = EngineUpdatePlanner::plan(buildEngineUpdateInput(rekordbox, {}, facts));
+    assert(created(paired, "X/X tracks") == nullptr);
+    assert(created(paired, "X") != nullptr && !created(paired, "X")->folder);
+
+    std::vector<Track> foldedFirst = rekordbox;
+    EngineUpdateStickFacts once = facts;
+    application::foldEngineUpdateTracksChildren(foldedFirst, once);
+    assert(once.tracksChildrenFolded);
+    assert(foldedFirst[0].playlists.size() == 1 && foldedFirst[0].playlists[0].name == "X");
+    assert(foldedFirst[0].playlists[0].playlistId == 10);
+    const EngineUpdateProposal twice = EngineUpdatePlanner::plan(buildEngineUpdateInput(foldedFirst, {}, once));
+    assert(created(twice, "X/X tracks") == nullptr);
+    assert(created(twice, "X") != nullptr && !created(twice, "X")->folder);
+
+    // The child gone: the pair is handed on, for the planner to ask.
+    facts.tracksChildren = {{"rekordbox", 10, 99, 77, "X"}};
+    const EngineUpdateInput gone = buildEngineUpdateInput(rekordbox, {}, facts);
+    assert(gone.tracksChildrenGone.size() == 1 && gone.tracksChildrenGone[0].childId == 99);
+}
+
 void testFileExistsUnder()
 {
     namespace fs = std::filesystem;
@@ -240,6 +291,7 @@ int main()
     testPathFunctionsAndFacts();
     testPlanFromBuiltInput();
     testTwinCopyPairsWithItsOwnRow();
+    testTracksChildrenFold();
     testFileExistsUnder();
     std::cout << "plan_engine_update_test: all passed\n";
     return 0;

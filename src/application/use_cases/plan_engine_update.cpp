@@ -42,10 +42,23 @@ std::function<bool(const std::string &)> fileExistsUnder(const std::string &stic
     };
 }
 
+void foldEngineUpdateTracksChildren(std::vector<domain::Track> &rekordbox, EngineUpdateStickFacts &facts)
+{
+    if (facts.tracksChildrenFolded) {
+        return;
+    }
+    facts.tracksChildrenGone =
+        domain::foldTracksChildren(rekordbox, facts.rekordboxPlaylists, facts.baseline ? &*facts.baseline : nullptr,
+                                   facts.tracksChildren);
+    facts.tracksChildrenFolded = true;
+}
+
 domain::EngineUpdateInput buildEngineUpdateInput(std::vector<domain::Track> rekordbox,
                                                  std::vector<domain::Track> engine, EngineUpdateStickFacts facts)
 {
+    foldEngineUpdateTracksChildren(rekordbox, facts);
     domain::EngineUpdateInput in;
+    in.tracksChildrenGone = std::move(facts.tracksChildrenGone);
     in.rekordbox = std::move(rekordbox);
     in.engine = std::move(engine);
     in.rekordboxPlaylists = std::move(facts.rekordboxPlaylists);

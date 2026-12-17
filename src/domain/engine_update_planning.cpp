@@ -51,6 +51,12 @@ std::string starsText(std::optional<int> rating)
     return std::to_string(*rating) + (*rating == 1 ? " star" : " stars");
 }
 
+// A pair's export.pdb id, or 0 where it cannot be one.
+std::uint32_t pdbIdOf(std::int64_t id)
+{
+    return id > 0 && id <= static_cast<std::int64_t>(UINT32_MAX) ? static_cast<std::uint32_t>(id) : 0;
+}
+
 std::string quoted(const std::string &text)
 {
     return "\"" + text + "\"";
@@ -315,6 +321,7 @@ public:
         planTracks();
         planPlaylists();
         planMembership();
+        askTracksChildrenGone();
         planMetadata();
         planCues();
         suppressDeclined();
@@ -2120,6 +2127,70 @@ private:
 
     // Membership: a three-way merge of each playlist's member set, then of
     // the order of the members both sides keep.
+    // #361: a member of Engine's playlist whose "<name> tracks" child is
+    // gone from rekordbox's folder. That child was the only place
+    // rekordbox showed these tracks, so its loss is no word that Engine's
+    // playlist should lose them: each is asked, kept unless the DJ says
+    // otherwise, never a remove of its own.
+    void askTracksChildrenGone()
+    {
+        std::set<std::uint32_t> gone;
+        for (const auto &pair : in.tracksChildrenGone) {
+            if (const std::uint32_t id = pdbIdOf(pair.folderId); id != 0) {
+                gone.insert(id);
+            }
+        }
+        if (gone.empty()) {
+            return;
+        }
+        const std::string engineName = catalogDisplayName("engine");
+        const auto reasonFor = [&](const std::string &path) {
+            const std::string list = quoted(path);
+            return "The playlist " + quoted(playlistTracksChildName(leafOf(path))) + " that held the tracks of "
+                + list + " in rekordbox is gone: it was deleted, moved out of " + list + " or made a folder. "
+                + engineName + " still has this track in " + list + ". Keep it there, or take it out of "
+                + engineName + " too.";
+        };
+        std::vector<MembershipEdit> kept;
+        for (auto &edit : out.membership) {
+            if (edit.kind != MembershipEdit::Kind::Remove || !gone.count(edit.pdbId)) {
+                kept.push_back(std::move(edit));
+                continue;
+            }
+            EngineUpdateConflict conflict;
+            conflict.header = edit.header;
+            conflict.header.checkedByDefault = false;
+            conflict.header.conflict = true;
+            conflict.header.reason = EngineUpdateReason::TracksChildGone;
+            conflict.header.reasonText = reasonFor(edit.playlistPath);
+            const std::string &path = edit.playlistPath;
+            conflict.rekordboxSide = "Take it out of " + quoted(path) + " in " + engineName;
+            conflict.engineSide = "Keep it in " + quoted(path) + " in " + engineName;
+            edit.header.checkedByDefault = true;
+            edit.header.conflict = false;
+            conflict.rekordboxChoice.emplace_back(std::move(edit));
+            out.conflicts.push_back(std::move(conflict));
+        }
+        out.membership = std::move(kept);
+        // Members already asked about (no record to say whose they are):
+        // the same question, with the reason that is known.
+        for (auto &conflict : out.conflicts) {
+            const auto item = parseItemKey(conflict.header.key);
+            if (!item || item->kind != ItemKey::Kind::Member || !gone.count(item->playlistId)
+                || conflict.header.reason == EngineUpdateReason::TracksChildGone) {
+                continue;
+            }
+            for (const auto &edit : conflict.rekordboxChoice) {
+                if (const auto *remove = std::get_if<MembershipEdit>(&edit);
+                    remove && remove->kind == MembershipEdit::Kind::Remove) {
+                    conflict.header.reason = EngineUpdateReason::TracksChildGone;
+                    conflict.header.reasonText = reasonFor(remove->playlistPath);
+                    break;
+                }
+            }
+        }
+    }
+
     void planMembership()
     {
         const std::string engineName = catalogDisplayName("engine");
@@ -3532,6 +3603,98 @@ bool EngineUpdateProposal::onlyCues() const
     return cueConflictsOnly && playlistsToCreate.empty() && tracksToAdd.empty() && playlistsToRename.empty()
         && membership.empty() && metadataToEngine.empty() && playlistsToDelete.empty() && tracksToRemove.empty()
         && restoresToRekordbox.empty();
+}
+
+namespace
+{
+
+// The record's child `childId` inside its folder `folderId`, folded into
+// the folder: its members the folder's, the folder a playlist, and the
+// declines of the child's members and order the folder's. A record that
+// has no such child (made after the fold, or never with it) is left as
+// it is.
+void foldRecordedChild(RekordboxBaseline &baseline, std::uint32_t folderId, std::uint32_t childId)
+{
+    auto &lists = baseline.playlists;
+    const auto child = std::find_if(lists.begin(), lists.end(), [&](const BaselinePlaylist &p) {
+        return p.id == childId && p.parentId == folderId && !p.folder;
+    });
+    const auto folder = std::find_if(lists.begin(), lists.end(), [&](const BaselinePlaylist &p) {
+        return p.id == folderId && p.folder;
+    });
+    if (child == lists.end() || folder == lists.end()) {
+        return;
+    }
+    folder->members = child->members;
+    folder->folder = false;
+    lists.erase(child);
+    std::map<std::string, std::string> declined;
+    for (auto &[key, state] : baseline.declined) {
+        auto item = parseItemKey(key);
+        if (item && item->playlistId == childId
+            && (item->kind == ItemKey::Kind::Member || item->kind == ItemKey::Kind::Order)) {
+            item->playlistId = folderId;
+            declined[itemKey(*item)] = state;
+        } else if (!(item && item->kind == ItemKey::Kind::Playlist && item->playlistId == childId)) {
+            declined.emplace(key, state);
+        }
+    }
+    baseline.declined = std::move(declined);
+}
+
+}  // namespace
+
+std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbox,
+                                                    std::vector<PlaylistInfo> &playlists,
+                                                    RekordboxBaseline *baseline,
+                                                    const std::vector<PlaylistTracksChild> &pairs)
+{
+    std::vector<PlaylistTracksChild> gone;
+    for (const auto &pair : pairs) {
+        const std::uint32_t folderId = pdbIdOf(pair.folderId);
+        const std::uint32_t childId = pdbIdOf(pair.childId);
+        if (pair.format != "rekordbox" || folderId == 0 || childId == 0 || folderId == childId) {
+            continue;
+        }
+        if (baseline) {
+            foldRecordedChild(*baseline, folderId, childId);
+        }
+        const auto folder = std::find_if(playlists.begin(), playlists.end(),
+                                         [&](const PlaylistInfo &p) { return p.id == folderId; });
+        if (folder == playlists.end() || !folder->folder) {
+            continue;  // stale: the folder is gone, or its id is a playlist's now
+        }
+        const auto child = std::find_if(playlists.begin(), playlists.end(), [&](const PlaylistInfo &p) {
+            return p.id == childId && p.parentId == folderId && !p.folder;
+        });
+        if (child == playlists.end()) {
+            gone.push_back(pair);
+            // An empty playlist where the record has one, not a folder:
+            // a folder there would read as Engine's playlist made a
+            // folder, which takes its playlists with it.
+            if (baseline) {
+                for (const auto &recorded : baseline->playlists) {
+                    if (recorded.id == folderId && !recorded.folder) {
+                        folder->folder = false;
+                    }
+                }
+            }
+            continue;
+        }
+        const std::string childPath = child->path;
+        const std::string folderPath = folder->path;
+        for (auto &track : rekordbox) {
+            for (auto &membership : track.playlists) {
+                if (membership.playlistId == childId || (membership.playlistId == 0 && membership.name == childPath)) {
+                    membership.name = folderPath;
+                    membership.playlistId = folderId;
+                }
+            }
+        }
+        folder->folder = false;
+        playlists.erase(child);
+    }
+    return gone;
 }
 
 EngineUpdateProposal EngineUpdatePlanner::plan(const EngineUpdateInput &input)

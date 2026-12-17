@@ -510,6 +510,9 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
             cache.tracksFor("engine", engine, LibraryCatalogCache::Detail::Full, progress, cancel);
         cancel.throwIfCancelled();
 
+        // #361: the record this save makes holds rekordbox as planned,
+        // each "<name> tracks" child read back as its folder's tracks.
+        application::foldEngineUpdateTracksChildren(rekordboxTracks, facts);
         result.rekordbox = rekordboxTracks;
         result.rekordboxPlaylists = facts.rekordboxPlaylists;
         result.baseline = facts.baseline;

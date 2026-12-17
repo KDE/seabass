@@ -15,6 +15,7 @@
 #include <cassert>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -4293,6 +4294,157 @@ int main()
         }
         std::cout << "a playlist moved into a folder Engine deleted: a conflict, never a rename that fails the save "
                      "(#128) OK\n";
+    }
+
+    // #361: Engine's playlist "X" holds tracks (A, B) and the playlist
+    // "X/Sub" (C). On the Pioneer side Seabass made it the folder "X"
+    // (id 10) with the child "X tracks" (id 11) for A and B, paired in
+    // playlist-tracks-children.tsv. Sync folds the child back into X:
+    // never a create of "X/X tracks", rekordbox's adds there land on
+    // Engine's X, and a child gone from rekordbox asks before Engine's X
+    // loses anything.
+    {
+        const std::vector<PlaylistTracksChild> pairs = {{"rekordbox", 10, 11, 77, "X"}};
+        const auto pioneer = [] {
+            World w;
+            w.rekordbox = {rb("1", "Music/A.mp3", {{"X/X tracks", 0, 11}}),
+                           rb("2", "Music/B.mp3", {{"X/X tracks", 1, 11}}),
+                           rb("3", "Music/C.mp3", {{"X/Sub", 0, 12}})};
+            w.engine = {en("e1", "Music/A.mp3", {{"X", 0}}), en("e2", "Music/B.mp3", {{"X", 1}}),
+                        en("e3", "Music/C.mp3", {{"X/Sub", 0}})};
+            w.rekordboxPlaylists = {{"X", true, 10, 0, "X"}, {"X/X tracks", false, 11, 10, "X tracks"},
+                                    {"X/Sub", false, 12, 10, "Sub"}};
+            // A playlist holding tracks and playlists reads as a folder.
+            w.enginePlaylists = {{"X", true, 1}, {"X/Sub", false, 1}};
+            return w;
+        }();
+        const auto folded = [&](World w, std::optional<RekordboxBaseline> base,
+                                const std::vector<PlaylistTracksChild> &with) {
+            EngineUpdateInput in;
+            in.tracksChildrenGone = foldTracksChildren(w.rekordbox, w.rekordboxPlaylists, base ? &*base : nullptr, with);
+            in.rekordbox = w.rekordbox;
+            in.engine = w.engine;
+            in.rekordboxPlaylists = w.rekordboxPlaylists;
+            in.enginePlaylists = w.enginePlaylists;
+            in.baseline = std::move(base);
+            in.currentSequence = 15132;
+            in.enginePdbImportKey = w.importKey;
+            in.stickRelativeOf = stickRelative;
+            in.pathKeyOf = lowerKey;
+            return EngineUpdatePlanner::plan(in);
+        };
+        const auto noTracksChild = [](const EngineUpdateProposal &p) {
+            for (const auto &c : p.playlistsToCreate) {
+                if (c.path.find("tracks") != std::string::npos) {
+                    std::cerr << "FAIL: a create of \"" << c.path << "\"\n";
+                    return false;
+                }
+            }
+            for (const auto &m : p.membership) {
+                if (m.playlistPath.find("tracks") != std::string::npos) {
+                    std::cerr << "FAIL: a member of \"" << m.playlistPath << "\"\n";
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto removes = [](const EngineUpdateProposal &p) {
+            int n = 0;
+            for (const auto &m : p.membership) {
+                n += m.kind == MembershipEdit::Kind::Remove;
+            }
+            return n;
+        };
+
+        // No pairs: today's plan, the child a playlist Engine lacks.
+        {
+            const auto p = folded(pioneer, std::nullopt, {});
+            assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].path == "X/X tracks");
+        }
+        // Paired, no record: nothing to do, Engine's X already holds A, B.
+        {
+            const auto p = folded(pioneer, std::nullopt, pairs);
+            for (const auto &c : p.conflicts) {
+                std::cerr << "FAIL: conflict \"" << c.header.reasonText << "\"\n";
+            }
+            assert(noTracksChild(p) && p.membership.empty() && p.conflicts.empty() && p.playlistsToDelete.empty());
+        }
+        // Paired, recorded before the fold (the child its own playlist in
+        // the record), rekordbox added D to the child: D goes into X.
+        // The child renamed in rekordbox ("Mine") folds the same.
+        for (const std::string childName : {"X tracks", "Mine"}) {
+            const auto base = baselineOf(pioneer);
+            World w = pioneer;
+            w.rekordboxPlaylists[1].path = "X/" + childName;
+            w.rekordboxPlaylists[1].name = childName;
+            for (auto &t : w.rekordbox) {
+                for (auto &m : t.playlists) {
+                    if (m.playlistId == 11) {
+                        m.name = "X/" + childName;
+                    }
+                }
+            }
+            w.rekordbox.push_back(rb("4", "Music/D.mp3", {{"X/" + childName, 2, 11}}));
+            const auto p = folded(w, base, pairs);
+            assert(noTracksChild(p) && p.playlistsToDelete.empty() && p.playlistsToRename.empty());
+            for (const auto &c : p.conflicts) {
+                std::cerr << "FAIL: conflict \"" << c.header.reasonText << "\"\n";
+            }
+            assert(p.conflicts.empty() && removes(p) == 0);
+            assert(p.tracksToAdd.size() == 1);
+            const MembershipEdit *add = nullptr;
+            for (const auto &m : p.membership) {
+                if (m.kind == MembershipEdit::Kind::Add) {
+                    assert(!add);
+                    add = &m;
+                }
+            }
+            assert(add && add->playlistPath == "X" && add->pdbId == 10 && add->pathKey == "music/d.mp3"
+                   && add->afterPathKey == "music/b.mp3" && add->header.checkedByDefault);
+        }
+        // The child deleted in rekordbox, or moved out of X: Engine's X
+        // keeps A and B unless the DJ says otherwise, one question each.
+        for (const bool moved : {false, true}) {
+            auto base = baselineOf(pioneer);
+            foldTracksChildren(*std::make_unique<std::vector<Track>>(pioneer.rekordbox),
+                               *std::make_unique<std::vector<PlaylistInfo>>(pioneer.rekordboxPlaylists), &base, pairs);
+            World w = pioneer;
+            if (moved) {
+                w.rekordboxPlaylists[1] = {"X tracks", false, 11, 0, "X tracks"};
+                w.rekordbox[0].playlists = {{"X tracks", 0, 11}};
+                w.rekordbox[1].playlists = {{"X tracks", 1, 11}};
+            } else {
+                w.rekordboxPlaylists.erase(w.rekordboxPlaylists.begin() + 1);
+                w.rekordbox[0].playlists.clear();
+                w.rekordbox[1].playlists.clear();
+            }
+            const auto p = folded(w, base, pairs);
+            assert(removes(p) == 0 && p.playlistsToDelete.empty());
+            int asked = 0;
+            for (const auto &c : p.conflicts) {
+                if (c.header.reason != EngineUpdateReason::TracksChildGone) {
+                    std::cerr << "FAIL: conflict \"" << c.header.reasonText << "\"\n";
+                    continue;
+                }
+                ++asked;
+                assert(!c.header.checkedByDefault && c.engineChoice.empty() && c.rekordboxChoice.size() == 1);
+                const auto *remove = std::get_if<MembershipEdit>(&c.rekordboxChoice[0]);
+                assert(remove && remove->kind == MembershipEdit::Kind::Remove && remove->playlistPath == "X");
+                assert(c.header.reasonText.find("\"X tracks\"") != std::string::npos
+                       && c.header.reasonText.find("Keep it there") != std::string::npos);
+                if (asked == 1) {
+                    std::cout << "  #361: " << c.header.reasonText << "\n    [" << c.rekordboxSide << "] ["
+                              << c.engineSide << "]\n";
+                }
+            }
+            assert(asked == 2 && p.conflicts.size() == 2);
+            if (moved) {
+                assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].path == "X tracks");
+            } else {
+                assert(p.playlistsToCreate.empty());
+            }
+        }
+        std::cout << "a tracks child folds back into Engine's playlist; one gone is asked, never removed (#361) OK\n";
     }
 
     std::cout << "engine_update_planning_test: all OK\n";

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "domain/engine_update_planning.hpp"
+#include "domain/playlist_tracks_child.hpp"
 #include "domain/rekordbox_baseline.hpp"
 #include "domain/track.hpp"
 
@@ -48,7 +49,24 @@ struct EngineUpdateStickFacts
     // file is taken to be there, which proposes adds for files that are
     // not; a caller with a stick passes fileExistsUnder(stickRoot).
     std::function<bool(const std::string &stickRelativePath)> fileExists;
+    // The stick's "<name> tracks" pairings (#361,
+    // infrastructure/local/playlist_tracks_children_file), only the
+    // "rekordbox" ones: export.pdb's ids. A file that exists and cannot be
+    // read is the caller's error to report, never an empty list here.
+    std::vector<domain::PlaylistTracksChild> tracksChildren;
+    // Set by foldEngineUpdateTracksChildren: the pairs it could not fold,
+    // and that it ran, so a second call changes nothing.
+    std::vector<domain::PlaylistTracksChild> tracksChildrenGone;
+    bool tracksChildrenFolded = false;
 };
+
+// domain::foldTracksChildren over `rekordbox` and the facts' playlists and
+// baseline, once: each "<name> tracks" child read back as its folder's
+// own tracks. A caller that keeps rekordbox's side for the record the
+// save makes (nextBaseline) calls this before taking its copy, so the
+// record holds what the plan was made from; buildEngineUpdateInput calls
+// it for everyone else.
+void foldEngineUpdateTracksChildren(std::vector<domain::Track> &rekordbox, EngineUpdateStickFacts &facts);
 
 // `filePath` relative to `stickRoot`, with forward slashes, worked out
 // on the strings alone (no filesystem access, so it answers the same for
