@@ -16,12 +16,14 @@ namespace seabass::domain
 // The playlist tree of a rekordbox XML collection (DJ_PLAYLISTS'
 // <PLAYLISTS> section), rebuilt from what the tracks themselves say.
 //
-// Neither catalog stores a tree: both give each track a list of
-// PlaylistMembership, whose name is the full path of the playlist it sits
-// in ("Techno/Peak Time") plus its position there. The tree is therefore
-// implied by those paths, and this is where it gets made explicit --
-// rekordbox's XML needs real nesting, a FOLDER node per path segment with
-// a PLAYLIST node at the leaf.
+// The tracks carry no tree: each gives a list of PlaylistMembership, the
+// titles of the playlist it sits in and of the folders above it
+// ({"Techno", "Peak Time"}) plus its position there. The tree is
+// therefore implied by those titles, and this is where it gets made
+// explicit -- rekordbox's XML needs real nesting, a FOLDER node per
+// folder title with a PLAYLIST node at the leaf. The joined name is never
+// cut at its slashes: a title may hold one (#324). A membership without
+// titles is one playlist at the top level, named by its whole name.
 struct XmlPlaylistNode
 {
     std::string name;  // this node's own segment, not the full path

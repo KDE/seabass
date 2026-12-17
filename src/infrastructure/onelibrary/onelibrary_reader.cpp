@@ -4,6 +4,7 @@
 
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -39,11 +40,11 @@ struct PlaylistInfo
     int64_t parentId = 0;
 };
 
-// Mirrors KaitaiRekordboxReader's playlistPath() exactly -- same "walk
+// Mirrors KaitaiRekordboxReader's playlistTitles() exactly -- same "walk
 // parent links up to the root, guard against a cyclic chain" shape, just
 // against exportLibrary.db's own playlist/playlist_id_parent columns
-// instead of export.pdb's PLAYLIST_TREE.
-std::string playlistPath(int64_t id, const std::unordered_map<int64_t, PlaylistInfo> &tree)
+// instead of export.pdb's PLAYLIST_TREE. Top level first.
+std::vector<std::string> playlistTitles(int64_t id, const std::unordered_map<int64_t, PlaylistInfo> &tree)
 {
     std::vector<std::string> parts;
     int64_t current = id;
@@ -55,12 +56,19 @@ std::string playlistPath(int64_t id, const std::unordered_map<int64_t, PlaylistI
         parts.push_back(it->second.name);
         current = it->second.parentId;
     }
+    std::reverse(parts.begin(), parts.end());
+    return parts;
+}
+
+// The titles joined with "/", for display ("Techno/Peak Time").
+std::string joinedTitles(const std::vector<std::string> &titles)
+{
     std::string path;
-    for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+    for (const auto &title : titles) {
         if (!path.empty()) {
             path += "/";
         }
-        path += *it;
+        path += title;
     }
     return path;
 }
@@ -85,12 +93,13 @@ std::unordered_map<int64_t, std::vector<PlaylistMembership>> playlistMemberships
     while (stmt.step()) {
         checkCancel();
         int64_t contentId = stmt.columnInt64(0);
-        std::string path = playlistPath(stmt.columnInt64(1), playlistTree);
+        std::vector<std::string> titles = playlistTitles(stmt.columnInt64(1), playlistTree);
+        std::string path = joinedTitles(titles);
         if (path.empty()) {
             continue;
         }
-        playlistsByContentId[contentId].push_back(PlaylistMembership{
-            path, static_cast<int>(stmt.columnInt64(2)), static_cast<std::uint32_t>(stmt.columnInt64(1))});
+        playlistsByContentId[contentId].push_back(
+            PlaylistMembership{path, static_cast<int>(stmt.columnInt64(2)), static_cast<std::uint32_t>(stmt.columnInt64(1)), std::move(titles)});
     }
     return playlistsByContentId;
 }

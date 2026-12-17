@@ -274,9 +274,9 @@ void testStreamingAndPathlessRowsAreSkipped()
 void testPlaylistsSurviveTheMerge()
 {
     Track rb = row("rekordbox", "1", "/stick/Contents/d.mp3", "Shared");
-    rb.playlists.push_back(PlaylistMembership{"Whaleshark/Peaktime", 3});
+    rb.playlists.push_back(PlaylistMembership{"Whaleshark/Peaktime", 3, 0, {"Whaleshark", "Peaktime"}});
     Track engine = row("engine", "1", "/stick/Contents/d.mp3", "Shared");
-    engine.playlists.push_back(PlaylistMembership{"Whaleshark/Peaktime", 3});
+    engine.playlists.push_back(PlaylistMembership{"Whaleshark/Peaktime", 3, 0, {"Whaleshark", "Peaktime"}});
 
     const auto result = ExportRekordboxXml().execute({rb, engine});
     assert(result.playlistsWritten == 1);

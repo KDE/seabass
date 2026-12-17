@@ -16,10 +16,11 @@
 #include "domain/track.hpp"
 #include "infrastructure/rekordbox/rekordbox_xml_writer.hpp"
 
+using seabass::domain::buildPlaylistTree;
 using seabass::domain::CuePoint;
 using seabass::domain::PlaylistMembership;
 using seabass::domain::Track;
-using seabass::domain::buildPlaylistTree;
+using seabass::domain::XmlPlaylistNode;
 using seabass::infrastructure::rekordbox::escapeXmlText;
 using seabass::infrastructure::rekordbox::toRekordboxLocation;
 using seabass::infrastructure::rekordbox::writeRekordboxXml;
@@ -156,9 +157,9 @@ void testKindFollowsExtension()
 void testPlaylistTreeNesting()
 {
     Track a = track("a", "x", "/m/a.mp3");
-    a.playlists.push_back(PlaylistMembership{"Techno/Peak Time", 1});
+    a.playlists.push_back(PlaylistMembership{"Techno/Peak Time", 1, 0, {"Techno", "Peak Time"}});
     Track b = track("b", "x", "/m/b.mp3");
-    b.playlists.push_back(PlaylistMembership{"Techno/Peak Time", 0});
+    b.playlists.push_back(PlaylistMembership{"Techno/Peak Time", 0, 0, {"Techno", "Peak Time"}});
 
     const std::vector<Track> tracks{a, b};
     const std::string xml = writeRekordboxXml(tracks, buildPlaylistTree(tracks));
@@ -196,7 +197,7 @@ void testFolderThatAlsoHoldsTracks()
     Track inFolder = track("direct", "x", "/m/direct.mp3");
     inFolder.playlists.push_back(PlaylistMembership{"Techno", 0});
     Track nested = track("nested", "x", "/m/nested.mp3");
-    nested.playlists.push_back(PlaylistMembership{"Techno/Peak Time", 0});
+    nested.playlists.push_back(PlaylistMembership{"Techno/Peak Time", 0, 0, {"Techno", "Peak Time"}});
 
     const std::vector<Track> tracks{inFolder, nested};
     const std::string xml = writeRekordboxXml(tracks, buildPlaylistTree(tracks));
@@ -204,6 +205,34 @@ void testFolderThatAlsoHoldsTracks()
     assert(contains(xml, "<NODE Name=\"Techno\" Type=\"0\" Count=\"2\">"));
     assert(contains(xml, "<NODE Name=\"Techno\" Type=\"1\" KeyType=\"0\" Entries=\"1\">"));
     assert(contains(xml, "<NODE Name=\"Peak Time\" Type=\"1\" KeyType=\"0\" Entries=\"1\">"));
+}
+
+void testSlashInATitleIsNotAFolder()
+{
+    // #324: a top-level playlist titled "A/B" is one playlist, not "B"
+    // inside folder "A". Its titles say so; cutting the joined name at
+    // its slash put its tracks into the folder that really is "A".
+    Track top = track("top", "x", "/m/top.mp3");
+    top.playlists.push_back(PlaylistMembership{"A/B", 0, 7, {"A/B"}});
+    Track nested = track("nested", "x", "/m/nested.mp3");
+    nested.playlists.push_back(PlaylistMembership{"A/One", 0, 8, {"A", "One"}});
+
+    const std::vector<Track> tracks{top, nested};
+    const XmlPlaylistNode tree = buildPlaylistTree(tracks);
+    assert(tree.children.size() == 2);
+    const auto named = [&](const std::string &name) -> const XmlPlaylistNode * {
+        for (const auto &child : tree.children) {
+            if (child.name == name) {
+                return &child;
+            }
+        }
+        return nullptr;
+    };
+    const XmlPlaylistNode *slashed = named("A/B");
+    assert(slashed != nullptr && !slashed->isFolder() && slashed->trackIndices == std::vector<std::size_t>{0});
+    const XmlPlaylistNode *folder = named("A");
+    assert(folder != nullptr && folder->children.size() == 1 && folder->children[0].name == "One");
+    assert(folder->children[0].trackIndices == std::vector<std::size_t>{1});
 }
 
 void testEmptyCollectionStillValid()
@@ -219,8 +248,8 @@ void testEmptyCollectionStillValid()
 void testDeterministicOutput()
 {
     Track a = track("a", "x", "/m/a.mp3");
-    a.playlists.push_back(PlaylistMembership{"B/Two", 0});
-    a.playlists.push_back(PlaylistMembership{"A/One", 0});
+    a.playlists.push_back(PlaylistMembership{"B/Two", 0, 0, {"B", "Two"}});
+    a.playlists.push_back(PlaylistMembership{"A/One", 0, 0, {"A", "One"}});
     const std::vector<Track> tracks{a};
     // Byte-identical across runs is what makes the output diffable and
     // these assertions meaningful at all.
@@ -269,6 +298,7 @@ int main()
     testPlaylistTreeNesting();
     testPositionMinusOneSortsLast();
     testFolderThatAlsoHoldsTracks();
+    testSlashInATitleIsNotAFolder();
     testEmptyCollectionStillValid();
     testDeterministicOutput();
     std::cout << "rekordbox_xml_writer_test passed\n";

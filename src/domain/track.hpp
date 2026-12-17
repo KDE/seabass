@@ -107,6 +107,12 @@ struct PlaylistMembership
     // name at one level, and only the id says which of them holds the
     // track; with 0, the name decides.
     std::uint32_t playlistId = 0;
+    // The titles of the playlist and of every folder above it, top level
+    // first, where the reader knows them: `name` is them joined with "/",
+    // but a title may itself hold a "/", so `name` cannot be cut back into
+    // them (#324). Empty: not known, and `name` is one title. As
+    // PlaylistInfo::titles.
+    std::vector<std::string> titles;
 };
 
 // One node of a source library's playlist tree, as a reader gives it:

@@ -23,24 +23,12 @@ struct Entry
     std::size_t order = 0;  // tie-breaker: the order the catalogs handed them to us
 };
 
-std::vector<std::string> splitPath(const std::string &path)
+// The playlist's titles, top level first: the reader's when it gave
+// them, else the whole name as one title. The name is never cut at its
+// slashes: a title may hold one (#324).
+std::vector<std::string> titlesOf(const PlaylistMembership &membership)
 {
-    std::vector<std::string> parts;
-    std::string current;
-    for (char c : path) {
-        if (c == '/') {
-            if (!current.empty()) {
-                parts.push_back(current);
-                current.clear();
-            }
-            continue;
-        }
-        current.push_back(c);
-    }
-    if (!current.empty()) {
-        parts.push_back(current);
-    }
-    return parts;
+    return membership.titles.empty() ? std::vector<std::string>{membership.name} : membership.titles;
 }
 
 XmlPlaylistNode *childNamed(XmlPlaylistNode &parent, const std::string &name)
@@ -57,26 +45,26 @@ XmlPlaylistNode *childNamed(XmlPlaylistNode &parent, const std::string &name)
 
 XmlPlaylistNode buildPlaylistTree(const std::vector<Track> &tracks)
 {
-    // Collected per full path first, so every membership of one playlist
-    // is sorted together regardless of which track (or which catalog)
-    // mentioned it. std::map keeps the paths in a stable, predictable
+    // Collected per list of titles first, so every membership of one
+    // playlist is sorted together regardless of which track (or which
+    // catalog) mentioned it. std::map keeps them in a stable, predictable
     // order -- two runs over the same library produce byte-identical XML,
     // which is what makes the output diffable and the tests assertable.
-    std::map<std::string, std::vector<Entry>> byPath;
+    std::map<std::vector<std::string>, std::vector<Entry>> byPath;
     std::size_t order = 0;
     for (std::size_t i = 0; i < tracks.size(); ++i) {
         for (const auto &membership : tracks[i].playlists) {
             if (membership.name.empty()) {
                 continue;
             }
-            byPath[membership.name].push_back(Entry{i, membership.position, order++});
+            byPath[titlesOf(membership)].push_back(Entry{i, membership.position, order++});
         }
     }
 
     XmlPlaylistNode root;
     root.name = "ROOT";
 
-    for (auto &[path, entries] : byPath) {
+    for (auto &[segments, entries] : byPath) {
         std::stable_sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
             // -1 means "the reader could not tell", which is a weaker
             // claim than any real position, so those go last rather than
@@ -91,11 +79,6 @@ XmlPlaylistNode buildPlaylistTree(const std::vector<Track> &tracks)
             }
             return a.order < b.order;
         });
-
-        auto segments = splitPath(path);
-        if (segments.empty()) {
-            continue;
-        }
 
         XmlPlaylistNode *node = &root;
         for (const auto &segment : segments) {

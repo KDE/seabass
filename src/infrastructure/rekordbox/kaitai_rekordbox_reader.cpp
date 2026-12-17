@@ -415,6 +415,7 @@ std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistMe
                         playlistPath(rowEntry->playlist_id(), playlistTreeById),
                         static_cast<int>(rowEntry->entry_index()),
                         rowEntry->playlist_id(),
+                        playlistTitles(rowEntry->playlist_id(), playlistTreeById),
                     });
                 }
             }

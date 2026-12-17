@@ -158,23 +158,32 @@ PlaylistIdByParentAndTitle readPlaylistIds(const std::string &databaseRoot)
 }
 
 // Recursively walks a playlist tree, recording each track's full playlist
-// path(s) (e.g. "Techno/Peak Time") and the playlist's own id. Best-effort:
+// path(s) (e.g. "Techno/Peak Time"), its titles and the playlist's own id.
+// `titlesAbove` are the folders' titles, top level first. Best-effort:
 // any failure here just leaves playlists empty rather than failing the
 // whole scan, since membership is supplementary information, not core
 // track data.
-void collectPlaylistMemberships(const djinterop::playlist &pl, const std::string &pathPrefix, int64_t parentId,
+void collectPlaylistMemberships(const djinterop::playlist &pl,
+                                const std::vector<std::string> &titlesAbove,
+                                int64_t parentId,
                                 const PlaylistIdByParentAndTitle &ids,
                                 std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> &membership)
 {
-    std::string path = pathPrefix.empty() ? pl.name() : pathPrefix + "/" + pl.name();
-    const auto found = ids.find({parentId, pl.name()});
+    const std::string name = pl.name();
+    std::vector<std::string> titles = titlesAbove;
+    titles.push_back(name);
+    std::string path;
+    for (const auto &title : titles) {
+        path += (path.empty() ? "" : "/") + title;
+    }
+    const auto found = ids.find({parentId, name});
     const int64_t id = found != ids.end() ? found->second : 0;
     int position = 0;
     for (const auto &tr : pl.tracks()) {
-        membership[tr.id()].push_back(domain::PlaylistMembership{path, position++, static_cast<std::uint32_t>(id)});
+        membership[tr.id()].push_back(domain::PlaylistMembership{path, position++, static_cast<std::uint32_t>(id), titles});
     }
     for (const auto &child : pl.children()) {
-        collectPlaylistMemberships(child, path, id, ids, membership);
+        collectPlaylistMemberships(child, titles, id, ids, membership);
     }
 }
 
@@ -1372,7 +1381,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
                              + "). Playlists are still read by name.");
         }
         for (const auto &root : db.root_playlists()) {
-            collectPlaylistMemberships(root, "", 0, playlistIds, playlistsByTrackId);
+            collectPlaylistMemberships(root, {}, 0, playlistIds, playlistsByTrackId);
         }
     } catch (const std::exception &e) {
         failOnLock(e);
@@ -1566,7 +1575,7 @@ std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> enginePlayl
     const PlaylistIdByParentAndTitle playlistIds = readPlaylistIds(read.rootUtf8());
     std::unordered_map<int64_t, std::vector<domain::PlaylistMembership>> membership;
     for (const auto &root : db.root_playlists()) {
-        collectPlaylistMemberships(root, "", 0, playlistIds, membership);
+        collectPlaylistMemberships(root, {}, 0, playlistIds, membership);
     }
     return membership;
 }
