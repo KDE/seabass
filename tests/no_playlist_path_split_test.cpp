@@ -58,9 +58,6 @@ const std::map<std::string, int> &allowlist()
         {"src/domain/rekordbox_xml.cpp", 1},
         {"src/gui/edit/changes/playlist_edit_changes.cpp", 2},
         {"src/gui/playlist_edit_controller.cpp", 1},
-        {"src/gui/qml/AnonymizeLibraryPage.qml", 1},
-        {"src/gui/qml/DuplicatesPage.qml", 1},
-        {"src/gui/qml/LibraryHealthHubPage.qml", 1},
         {"src/gui/scan_controller.cpp", 2},
         {"src/infrastructure/engine/engine_playlists.cpp", 1},
     };

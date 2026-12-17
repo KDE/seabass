@@ -442,7 +442,7 @@ Page {
                 acceptText: "Show in Folder"
                 rejectText: "Close"
                 onAccepted: {
-                    const lastSlash = controller.outputZipPath.lastIndexOf("/");
+                    const lastSlash = controller.outputZipPath.lastIndexOf("/");  // path-ok: the folder of the exported zip file
                     const folder = lastSlash >= 0
                         ? controller.outputZipPath.substring(0, lastSlash) : controller.outputZipPath;
                     Qt.openUrlExternally(appSettingsController.toLocalFileUrl(folder));

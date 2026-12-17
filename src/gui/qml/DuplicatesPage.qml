@@ -73,7 +73,7 @@ Page {
         var lines = [];
         for (var i = 0; i < tracks.length; i++) {
             var t = tracks[i];
-            var label = t.filePath && t.filePath.length > 0 ? t.filePath.split("/").pop() : ("Copy " + (i + 1));
+            var label = t.filePath && t.filePath.length > 0 ? t.filePath.split("/").pop() : ("Copy " + (i + 1));  // path-ok: the file name of a copy
             lines.push(label + ": " + root.cueSummary(t));
         }
         return lines.join("\n");

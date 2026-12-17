@@ -53,7 +53,7 @@ Page {
     // The stick's own root: the catalog paths sit one level inside it.
     readonly property string stickRoot: {
         var path = root.enginePath.length > 0 ? root.enginePath : root.rekordboxPath;
-        var cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+        var cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));  // path-ok: the stick root from a catalog folder path
         return cut > 0 ? path.substring(0, cut) : path;
     }
 
