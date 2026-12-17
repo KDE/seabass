@@ -8,6 +8,7 @@
 #include <QVariantMap>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <map>
@@ -29,6 +30,7 @@
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/unread_cues_text.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_playlists.hpp"
@@ -36,10 +38,12 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
+#include "infrastructure/rekordbox/anlz_salvage.hpp"
 #include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -245,8 +249,8 @@ std::vector<BackupTarget> ReanalyseTrackChange::filesToBackup(SaveContext &) con
     for (const AnalysisFileOf &file : m_analysisFiles) {
         libraries.insert(file.library.toStdString());
         // Each noted absent where it is not there: a .2EX the track lacks
-        // is made, and Undo takes it away again. A missing .DAT or .EXT is
-        // never made, so noting it absent restores nothing.
+        // is made, and Undo takes it away again, as it does a missing .DAT
+        // and the .EXT made with it (#362).
         for (const std::string &anlz : anlzFilesOf(file.datPath)) {
             targets.push_back({anlz, Label, true});
         }
@@ -336,6 +340,11 @@ struct ReanalysisNotes
     // what is said of each (damaged_audio.hpp): counted among those that
     // landed.
     std::map<QString, std::string> damagedAudio;
+    // The tracks whose damaged or missing analysis file was made new, and
+    // those of them that may have had cue points nothing on the stick holds
+    // any more, by name (#362).
+    std::map<QString, std::string> mended;
+    std::map<QString, std::string> cuesMayBeMissing;
 };
 
 ReanalysisNotes &saveNotesOf(SaveContext &ctx)
@@ -365,6 +374,28 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
                            : QStringLiteral("The cue points of %1 tracks analysed again were left where they are: they "
                                             "changed since the review, or the libraries hold different ones.")
                                  .arg(n));
+            }
+            if (const int n = landed(notes->mended); n > 0) {
+                ctx.addSummaryNote(n == 1 ? QStringLiteral("One track had a damaged or missing analysis file: Seabass "
+                                                           "made a new one.")
+                                          : QStringLiteral("%1 tracks had damaged or missing analysis files: Seabass "
+                                                           "made new ones.")
+                                                .arg(n));
+            }
+            if (const int n = landed(notes->cuesMayBeMissing); n > 0) {
+                constexpr int Named = 10;
+                QStringList names;
+                for (const auto &[id, name] : notes->cuesMayBeMissing) {
+                    if (names.size() < Named && after.appliedIds.contains(id) && !after.skippedIds.contains(id)) {
+                        names << QStringLiteral("\"%1\"").arg(QString::fromStdString(name));
+                    }
+                }
+                const QString which = names.join(QStringLiteral(", "))
+                    + (n > Named ? QStringLiteral(" and %1 more").arg(n - Named) : QString());
+                ctx.addSummaryNote(
+                    QStringLiteral("Cue points may be missing from %1: the analysis file was damaged, and nothing else "
+                                   "on the stick has them all. %2")
+                        .arg(which, restoreMetadataBringsCuesBack()));
             }
             const auto skipped = [&](const std::map<QString, bool> &of) {
                 int n = 0;
@@ -936,6 +967,44 @@ std::vector<RekordboxWrite> ReanalyseTrackChange::rekordboxWrites() const
     return {*m_written};
 }
 
+namespace
+{
+
+// The analysis file at `path`; `unread` is set when it is there, or may be,
+// and cannot be read whole.
+infrastructure::rekordbox::FoundAnlz foundAnlzAt(const std::string &path, std::string &unread)
+{
+    infrastructure::rekordbox::FoundAnlz found;
+    const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
+    std::error_code ec;
+    const fs::file_type type = fs::status(file, ec).type();
+    if (type == fs::file_type::not_found) {
+        return found;
+    }
+    if (type != fs::file_type::regular) {
+        unread = path + (ec ? ": " + ec.message() : std::string(" is not a file"));
+        return found;
+    }
+    try {
+        // Read this way a sound file is not written over once it changed.
+        AnlzFile sound = AnlzFile::readRaw(path);
+        if (infrastructure::rekordbox::cueListsAreWhole(sound)) {
+            found.sound = std::move(sound);
+            return found;
+        }
+    } catch (const std::exception &) {
+        // Damaged, or not to be read: the bytes tell.
+    }
+    std::string why;
+    if (std::optional<std::string> bytes = infrastructure::readWholeFile(pathFromUtf8(path), &why)) {
+        return infrastructure::rekordbox::foundAnlz(std::move(*bytes));
+    }
+    unread = path + ": " + why;
+    return found;
+}
+
+}  // namespace
+
 ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
 {
     m_written.reset();
@@ -984,8 +1053,16 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         std::vector<std::string> paths;  // .DAT, .EXT, .2EX
         infrastructure::rekordbox::MergedTrackAnlzFiles merged;
         bool twoExIsNew = false;
-        // The files as they are now, for keeping rekordbox's analysis.
+        // The files as they are now, for keeping rekordbox's analysis: a
+        // damaged one is not among them (#362).
         infrastructure::local::KeptAnlzFileSet before;
+        // What was damaged or not there, and the cues left in it.
+        infrastructure::rekordbox::MendedTrackAnlz mended;
+        // Whether `before` is rekordbox's analysis: a set without its .DAT
+        // or .EXT would, put back, take the cue lists away.
+        bool canBeKept() const { return !mended.datMade && !mended.extMade; }
+        // The cues its emptied lists are filled with.
+        std::optional<std::vector<domain::CuePoint>> cues;
     };
     std::vector<MergedFiles> merges;
     // The rekordbox libraries whose every analysis file takes the new
@@ -1000,42 +1077,49 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             continue;
         }
         const std::vector<std::string> paths = anlzFilesOf(file.datPath);
-        infrastructure::rekordbox::TrackAnlzFiles old;
-        try {
-            if (isFile(paths[0])) {
-                old.dat = AnlzFile::readRaw(paths[0]);
-            }
-            if (isFile(paths[1])) {
-                old.ext = AnlzFile::readRaw(paths[1]);
-            }
-            if (isFile(paths[2])) {
-                old.twoEx = AnlzFile::readRaw(paths[2]);
-            }
-        } catch (const std::exception &e) {
+        // A damaged file is mended and one that is not there made (#362).
+        // One that is there and whose bytes do not come, or of which that
+        // cannot be told, is neither: it is left as it is.
+        std::array<infrastructure::rekordbox::FoundAnlz, 3> found;
+        std::string unread;
+        for (std::size_t i = 0; i < found.size() && unread.empty(); ++i) {
+            found[i] = foundAnlzAt(paths[i], unread);
+        }
+        if (!unread.empty()) {
             left.push_back(file.library.toStdString() + ": the analysis files at " + file.datPath
-                           + " could not be read (" + e.what() + ")");
+                           + " could not be read (" + unread + ")");
             taken->second = false;
             continue;
         }
-        const auto merged =
-            infrastructure::rekordbox::mergeTrackAnlzFiles(old, built.files->dat, built.files->ext, built.files->twoEx);
-        if (!merged) {
+        if (!found[0].sound && !found[0].damaged && !infrastructure::rekordbox::isUsualAnalysisPath(file.datPath)) {
             left.push_back(file.library.toStdString() + ": " + file.datPath + " is not on the stick");
             taken->second = false;
             continue;
         }
-        infrastructure::local::KeptAnlzFileSet before;
-        before.datPath = file.datPath;
-        if (old.dat) {
-            before.dat = old.dat->toBytes();
+        MergedFiles set;
+        set.datPath = file.datPath;
+        set.paths = paths;
+        try {
+            set.mended = infrastructure::rekordbox::mendTrackAnlzFiles(found[0], found[1], found[2], built.files->dat,
+                                                                       built.files->ext, built.files->twoEx);
+            set.merged = infrastructure::rekordbox::mergeTrackAnlzFiles(set.mended.files, built.files->dat,
+                                                                        built.files->ext, built.files->twoEx)
+                             .value();
+        } catch (const std::exception &e) {
+            left.push_back(file.library.toStdString() + ": the analysis files at " + file.datPath
+                           + " could not be made new (" + e.what() + ")");
+            taken->second = false;
+            continue;
         }
-        if (old.ext) {
-            before.ext = old.ext->toBytes();
+        set.twoExIsNew = !found[2].sound;
+        set.before.datPath = file.datPath;
+        for (const auto &[file, bytes] : {std::pair{&found[0], &set.before.dat}, std::pair{&found[1], &set.before.ext},
+                                          std::pair{&found[2], &set.before.twoEx}}) {
+            if (file->sound) {
+                *bytes = file->sound->toBytes();
+            }
         }
-        if (old.twoEx) {
-            before.twoEx = old.twoEx->toBytes();
-        }
-        merges.push_back({file.datPath, paths, *merged, !old.twoEx, std::move(before)});
+        merges.push_back(std::move(set));
     }
     // A library that names a file that could not take it keeps its rows as
     // they are; its other files are not written either.
@@ -1276,6 +1360,87 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             }
         }
 
+        // The rows of a set that lost no cue hold what is left in it: each
+        // library's own reader gives up on such files in its own way, and
+        // the two would seem to differ (#362).
+        for (const MergedFiles &m : toWrite) {
+            if (!m.mended.listsToFill || m.mended.cuesLost()) {
+                continue;
+            }
+            for (auto *rows : {&deviceLibraryRows, &oneLibraryRows}) {
+                for (RowCues &row : *rows) {
+                    if (application::normalizedPathKey(row.analysisFile) == application::normalizedPathKey(m.datPath)) {
+                        row.cues = m.mended.cues;
+                        row.unreadable = false;
+                    }
+                }
+            }
+        }
+
+        // The cues for the lists that were not whole (#362): what is left
+        // of the set's own, else from the track's other analysis files,
+        // OneLibrary's cue table, or Engine.
+        std::string mendedCuesMayBeMissing;
+        for (MergedFiles &m : toWrite) {
+            if (!m.mended.listsToFill) {
+                continue;
+            }
+            std::vector<std::vector<domain::CuePoint>> rekordboxHas;
+            for (const MergedFiles &other : toWrite) {
+                // A sound set has no cues read yet; its rows have.
+                if (&other != &m && other.mended.listsToFill && !other.mended.cuesLost()) {
+                    rekordboxHas.push_back(other.mended.cues);
+                }
+            }
+            const std::string own = application::normalizedPathKey(m.datPath);
+            for (const auto *rows : {&deviceLibraryRows, &oneLibraryRows}) {
+                for (const RowCues &row : *rows) {
+                    const std::string at = application::normalizedPathKey(row.analysisFile);
+                    const bool sound = std::any_of(toWrite.begin(), toWrite.end(), [&](const MergedFiles &other) {
+                        return !other.mended.listsToFill && application::normalizedPathKey(other.datPath) == at;
+                    });
+                    if (at != own && sound && !row.unreadable) {
+                        rekordboxHas.push_back(row.cues);
+                    }
+                }
+            }
+            if (m.mended.cuesLost() && !oneLibraryRows.empty()) {
+                try {
+                    const auto &tables = ctx.sharedForWholeSave<infrastructure::onelibrary::OneLibraryCueTables>(
+                        "track-reanalysis:cue-tables:" + application::normalizedPathKey(pioneer), [&]() {
+                            return std::make_unique<infrastructure::onelibrary::OneLibraryCueTables>(pioneer);
+                        });
+                    for (const RowCues &row : oneLibraryRows) {
+                        const auto &table = tables.of(std::stoll(row.sourceId));
+                        std::vector<domain::CuePoint> cues;
+                        for (const domain::CueTableEntry &entry : table) {
+                            if (entry.understood()) {
+                                cues.push_back(entry.cue);
+                            }
+                        }
+                        if (cues.size() == table.size()) {
+                            rekordboxHas.push_back(std::move(cues));
+                        }
+                    }
+                } catch (const std::exception &e) {
+                    leftAlone(std::string("OneLibrary's cue table could not be read for its lost cue points (")
+                              + e.what() + ")");
+                }
+            }
+            std::vector<domain::CuePoint> engineHas;
+            for (const EngineRow &row : engineRows) {
+                if (engineHas.empty() && !row.track.cuesDamaged) {
+                    engineHas = row.track.cues;
+                }
+            }
+            infrastructure::rekordbox::RescuedCues rescued =
+                infrastructure::rekordbox::rescueCues(m.mended, rekordboxHas, engineHas);
+            if (rescued.mayBeMissing) {
+                mendedCuesMayBeMissing = m.datPath;
+            }
+            m.cues = std::move(rescued.cues);
+        }
+
         // The cue part, all or nothing across the libraries (see the class
         // comment): every library that holds cues for the file planned
         // against the review's grids, before anything is written. Each is
@@ -1327,6 +1492,12 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 }
                 return application::cuesMovedOntoNewGrid(track.cues, plan);
             };
+            // Not the cues the review was made of, or not read for it.
+            for (const MergedFiles &m : toWrite) {
+                if (m.mended.extMade && m.mended.listsToFill) {
+                    refuse("its analysis file was damaged");
+                }
+            }
             // A library that holds cues and keeps its old grid: its cues
             // belong to that grid, and the others' cannot leave them.
             const auto keepsOldGrid = [&](const char *library, const std::vector<RowCues> &rows) {
@@ -1712,6 +1883,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             std::vector<std::string> gridsNew;
             KeepOriginal decision = KeepOriginal::Nothing;
             std::string changedIn;
+            bool notKept = false;
             for (const MergedFiles &m : toWrite) {
                 const std::string fileGridNow = gridOfBytes(m.before.dat, m.datPath);
                 infrastructure::local::KeptRekordboxAnalysis keptFile;
@@ -1722,8 +1894,14 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                         }
                     }
                 }
-                const KeepOriginal one =
-                    keepOriginalDecision(fileGridNow, isSeabassRekordboxGrid(ctx, stickRoot, fileGridNow, record),
+                // What is in a damaged file is no analysis to keep, and no
+                // sign of one changed outside Seabass: an original kept
+                // earlier stays, and without one nothing is kept.
+                notKept = notKept
+                    || (!m.canBeKept() && !kept && !isSeabassRekordboxGrid(ctx, stickRoot, fileGridNow, record));
+                const KeepOriginal one = !m.canBeKept()
+                    ? (kept && record ? KeepOriginal::KeptStays : KeepOriginal::Nothing)
+                    : keepOriginalDecision(fileGridNow, isSeabassRekordboxGrid(ctx, stickRoot, fileGridNow, record),
                                          ledgerBelieved(ctx, stickRoot), kept ? &keptFile : nullptr, record);
                 if (one == KeepOriginal::CannotTell || decision == KeepOriginal::CannotTell) {
                     decision = KeepOriginal::CannotTell;
@@ -1742,6 +1920,14 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                     && std::find(gridsNew.begin(), gridsNew.end(), fileGridNew) == gridsNew.end()) {
                     gridsNew.push_back(fileGridNew);
                 }
+            }
+            if (decision == KeepOriginal::KeepNow
+                && std::any_of(toWrite.begin(), toWrite.end(), [](const MergedFiles &m) { return !m.canBeKept(); })) {
+                decision = KeepOriginal::Nothing;
+                notKept = true;
+            }
+            if (notKept) {
+                done.push_back("rekordbox's analysis not kept, as one of its files was damaged or missing");
             }
             if (decision == KeepOriginal::CannotTell) {
                 if (kept) {
@@ -1854,6 +2040,10 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         // The writes, each library told to the catalog cache as it lands.
         for (const MergedFiles &m : toWrite) {
             const auto &files = m.merged.files;
+            if (m.mended.datMade) {
+                std::error_code ec;
+                fs::create_directories(infrastructure::longPathSafe(pathFromUtf8(m.paths[0]).parent_path()), ec);
+            }
             files.dat->writeRaw(m.paths[0]);
             if (files.ext) {
                 files.ext->writeRaw(m.paths[1]);
@@ -1868,10 +2058,34 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             } else {
                 files.twoEx->writeRaw(m.paths[2]);
             }
+            if (m.cues) {
+                // Every list from the same cues, a kept entry's bytes as
+                // they were: some players read only the older lists.
+                infrastructure::rekordbox::RekordboxCueWriter writer(pioneer);
+                writer.setNamesNewCues(true);
+                writer.writeCuesToAnalysisFile(m.datPath, *m.cues,
+                                               infrastructure::rekordbox::RekordboxCueWriter::Rewrite::OnlyIfChanged);
+            }
+            if (m.mended.datMade || m.mended.extMade || (m.mended.twoExMade && m.before.dat)) {
+                std::string which;
+                for (const auto &[made, name] : {std::pair{m.mended.datMade, ".DAT"}, std::pair{m.mended.extMade, ".EXT"},
+                                                 std::pair{m.mended.twoExMade, ".2EX"}}) {
+                    which += made ? std::string(which.empty() ? "" : ", ") + name : std::string();
+                }
+                done.push_back("damaged or missing, made new: " + which
+                               + (m.cues ? ", with " + std::to_string(m.cues->size()) + " cue point(s)" : ""));
+                saveNotesOf(ctx).mended[id()] = subject().toStdString();
+            }
             done.push_back("analysis files " + m.datPath + (m.twoExIsNew ? " (.2EX made)" : "")
                            + (m.merged.phrasesKept ? ", phrases kept"
                               : m.merged.phrasesRemoved ? ", phrases taken out (they counted the old grid's beats)"
                                                         : ""));
+        }
+        if (!mendedCuesMayBeMissing.empty()) {
+            leftAlone("cue points may be missing from " + mendedCuesMayBeMissing
+                      + ": a cue list in it was damaged, and neither its other lists nor rekordbox's other library hold "
+                        "those cues");
+            saveNotesOf(ctx).cuesMayBeMissing[id()] = subject().toStdString();
         }
         if (!toWrite.empty()) {
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);

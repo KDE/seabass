@@ -153,6 +153,54 @@ void damage(const std::string &name, const std::string &whole, const AnlzFile &b
     check(salvageAnlz(std::string(whole.size(), '\0'), built).cuesMayBeMissing, name + ": a file of zeros");
 }
 
+std::string said(const RescuedCues &rescued)
+{
+    std::string text;
+    for (const auto &cue : rescued.cues) {
+        text += (cue.kind == seabass::domain::CuePoint::Kind::Hot ? std::to_string(cue.hotCueNumber) : "M")
+              + (cue.isLoop ? "L" : "") + "@" + std::to_string(static_cast<int>(cue.positionMs)) + cue.comment + " ";
+    }
+    return text + (rescued.mayBeMissing ? "missing" : "");
+}
+
+// Where the cues of a list that was not whole come from.
+void rescues()
+{
+    using seabass::domain::CuePoint;
+    const auto hot = [](int pad, double at, const std::string &name = {}, bool loop = false) {
+        CuePoint cue;
+        cue.kind = CuePoint::Kind::Hot;
+        cue.hotCueNumber = pad;
+        cue.positionMs = at;
+        cue.comment = name;
+        cue.isLoop = loop;
+        cue.loopEndMs = loop ? at + 1000 : 0.0;
+        return cue;
+    };
+    const auto memory = [](double at) {
+        CuePoint cue;
+        cue.kind = CuePoint::Kind::Memory;
+        cue.positionMs = at;
+        return cue;
+    };
+    MendedTrackAnlz set;
+    set.cues = {hot(1, 1000)};
+    check(said(rescueCues(set, {{hot(1, 1000, "a"), hot(2, 2000)}}, {})) == "1@1000a ",
+          "nothing lost: the set's own cues, named as elsewhere, and no other");
+    check(said(rescueCues(set, {{hot(1, 1500, "a")}}, {})) == "1@1000 ", "not by a cue at another place");
+    set.highPadsLost = set.memoryLost = true;
+    const std::vector<CuePoint> table{hot(1, 1500), hot(2, 2000), hot(5, 5000), memory(7000)};
+    const std::vector<CuePoint> engine{hot(5, 5500), hot(6, 6000), hot(6, 6100, {}, true), hot(7, 7100, {}, true), memory(1)};
+    check(said(rescueCues(set, {table}, engine)) == "1@1000 5@5000 M@7000 ",
+          "what is lost from rekordbox's other place, and nothing the set itself speaks for");
+    check(said(rescueCues(set, {{}, table}, engine)) == "1@1000 5@5000 M@7000 ", "from the first that has any");
+    check(said(rescueCues(set, {{}}, {})) == "1@1000 ", "a track without cues is not said to have lost any");
+    check(said(rescueCues(set, {}, {})) == "1@1000 missing", "nothing to ask: said");
+    check(said(rescueCues(set, {}, engine)) == "1@1000 5@5500 6@6000 7L@7100 missing",
+          "Engine's pads, a hot cue before a loop, never its main cue, and said");
+    check(said(rescueCues(set, {{}}, engine)) == "1@1000 5@5500 6@6000 7L@7100 missing", "also where rekordbox has none");
+}
+
 }  // namespace
 
 int main()
@@ -173,6 +221,33 @@ int main()
     const std::string ext = withCues(bytesOf(fixture / "ANLZ0000.EXT"));
     damage(".DAT", dat, builtDat);
     damage(".EXT", ext, builtExt);
+
+    rescues();
+
+    // A set: which cues nothing in it speaks for any more.
+    const auto mend = [&](const std::optional<std::string> &d, const std::optional<std::string> &e) {
+        return mendTrackAnlzFiles(d ? foundAnlz(*d) : FoundAnlz{}, e ? foundAnlz(*e) : FoundAnlz{}, {}, made.dat,
+                                  made.ext, made.twoEx);
+    };
+    const auto lost = [](const MendedTrackAnlz &set) {
+        return std::string(set.datMade ? "D" : "") + (set.extMade ? "E" : "") + (set.twoExMade ? "2" : "") + " "
+             + (set.lowPadsLost ? "l" : "") + (set.highPadsLost ? "h" : "") + (set.memoryLost ? "m" : "") + " "
+             + (set.files.ext ? "" : "no ext ") + std::to_string(set.cues.size());
+    };
+    check(lost(mend(dat, ext)) == "  0" && !mend(dat, ext).mended(), "two sound files are left alone");
+    check(lost(mend(dat, std::nullopt)) == "  no ext 0", "an .EXT missing beside a sound .DAT stays missing");
+    check(lost(mend("rubbish", ext)) == "D2  2", "a damaged .DAT: the .EXT has every cue: " + lost(mend("rubbish", ext)));
+    check(lost(mend(std::nullopt, ext)) == "D2  2", "so it does for one that is gone");
+    check(lost(mend(dat, "rubbish")) == "E h 2", "a damaged .EXT: pads 4 to 8 are lost: " + lost(mend(dat, "rubbish")));
+    check(lost(mend("rubbish", "")) == "DE2 lhm 0", "both damaged: all");
+    check(lost(mend("rubbish", std::nullopt)) == "DE2 lhm 0", "an .EXT missing beside a damaged .DAT is made too");
+    for (const auto &[path, usual] : {std::pair{"/PIONEER/USBANLZ/P013/00020F27/ANLZ0000.DAT", true},
+                                      std::pair{"/pioneer/usbanlz/p013/x/anlz0000.dat", true},
+                                      std::pair{"/PIONEER/USBANLZ/../../ANLZ0000.DAT", false},
+                                      std::pair{"/Contents/ANLZ0000.DAT", false}, std::pair{"", false},
+                                      std::pair{"/PIONEER/USBANLZ/P013/ANLZ0000.EXT", false}}) {
+        check(isUsualAnalysisPath(path) == usual, std::string("where one may be made: ") + path);
+    }
 
     // The phrases count the beats of the old grid: gone with it.
     TrackAnlzFiles old;

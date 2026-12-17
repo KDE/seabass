@@ -91,6 +91,10 @@
 //     fact once with the number of tracks; a track whose cue
 //     points were to go back and cannot is refused whole, and the review
 //     shows it when it can know.
+// 26. A damaged analysis file (#362) is made new and never kept as
+//     rekordbox's original: without an earlier original nothing is kept, one
+//     kept earlier stays byte for byte and can be restored, and a set whose
+//     .2EX alone is damaged is kept without it.
 //
 // KEPT_RULES_CASE=<n>[,<n>...] runs those cases alone, after the import of
 // their playlists only. ctest runs the cases in several entries
@@ -142,6 +146,7 @@
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/rekordbox/anlz_salvage.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/anlz_file.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -553,7 +558,8 @@ int main(int argc, char **argv)
         {"Relink", {"k one.wav"}}, {"RelinkRb", {"k two.wav"}}, {"Menu", {"w one.wav"}},
         {"RelinkSave", {"k three.wav"}}, {"TwoFiles", {"t one.wav"}}, {"RelinkHalf", {"k four.wav"}},
         {"CueMoved", {"u seven.wav", "u eight.wav", "u nine.wav"}}, {"CueSplit", {"v one.wav"}},
-        {"CueMixed", {"x one.wav", "x two.wav"}}};
+        {"CueMixed", {"x one.wav", "x two.wav"}}, {"HarmNone", {"h one.wav"}}, {"HarmKept", {"h two.wav"}},
+        {"HarmTwoEx", {"h three.wav"}}};
     // The playlists each case works on: only those of the cases run are
     // imported (the import is most of a case's time).
     const std::map<std::string, std::vector<int>> casesOf{
@@ -563,7 +569,7 @@ int main(int argc, char **argv)
         {"CueEdit", {13}}, {"CueNudge", {13}}, {"CueMem", {13}}, {"CueHit", {13}}, {"EngineAlone", {14}},
         {"Relink", {15}}, {"Lost", {16}}, {"Broken", {17}}, {"NoRecord", {18}}, {"EngineCopied", {19}},
         {"Menu", {20}}, {"RelinkRb", {21}}, {"RelinkSave", {22}}, {"TwoFiles", {23}}, {"RelinkHalf", {24}}, {"CueMoved", {25}}, {"CueSplit", {25}},
-        {"CueMixed", {25}}};
+        {"CueMixed", {25}}, {"HarmNone", {26}}, {"HarmKept", {26}}, {"HarmTwoEx", {26}}};
     const auto wanted = [&](const std::string &playlist) {
         const auto of = casesOf.find(playlist);
         require(of != casesOf.end(), playlist + " belongs to a case");
@@ -2341,6 +2347,55 @@ int main(int argc, char **argv)
         ledgerAsBefore(before);
         std::cout << "case 24 (a half-carried relink is taken back; a rename-only save never replaces a ledger it "
                      "cannot believe) OK\n";
+    }
+
+    // 26. Damaged files and the kept original.
+    if (runs(26)) {
+        const auto allSound = [&](const std::string &name) {
+            for (const char *extension : {"DAT", "EXT", "2EX"}) {
+                require(infrastructure::rekordbox::foundAnlz(bytesOf(anlzOf(name, extension))).sound.has_value(),
+                        "26: " + name + ", the ." + extension + " is sound");
+            }
+        };
+        const auto harm = [&](const std::string &name, const char *extension) {
+            const std::string bytes = bytesOf(anlzOf(name, extension));
+            writeBytes(anlzOf(name, extension), bytes.substr(0, bytes.size() / 2));
+            invalidate();
+        };
+        const std::string theirs = exportOver("h one.wav", 27);
+        harm("h one.wav", "EXT");
+        analyseAgainStaged(QStringLiteral("HarmNone"), "26: a damaged .EXT");
+        savedClean("26: a damaged .EXT");
+        allSound("h one.wav");
+        require(!fs::exists(keptFile(keyOf("h one.wav"))), "26: what is left of a damaged file is not kept");
+        require(gridOf("h one.wav") != theirs && logText().find("rekordbox's analysis not kept") != std::string::npos,
+                "26: the new grid is in, and the log says that nothing was kept");
+
+        exportOver("h two.wav", 29);
+        analyseAgainStaged(QStringLiteral("HarmKept"), "26: the original is kept");
+        savedClean("26: the original is kept");
+        const std::string kept = bytesOf(keptFile(keyOf("h two.wav")));
+        const auto original = keptOf(keyOf("h two.wav")).entry;
+        require(!kept.empty(), "26: an original is kept");
+        harm("h two.wav", "DAT");
+        analyseAgainStaged(QStringLiteral("HarmKept"), "26: a damaged .DAT");
+        savedClean("26: a damaged .DAT");
+        allSound("h two.wav");
+        require(bytesOf(keptFile(keyOf("h two.wav"))) == kept, "26: the original kept earlier stays as it was");
+        require(restore(QStringLiteral("HarmKept")).value("staged").toInt() == 1, "26: it can be restored");
+        savedClean("26: the restore");
+        require(gridOf("h two.wav") == original.originalGrid, "26: rekordbox's grid is back");
+
+        exportOver("h three.wav", 31);
+        harm("h three.wav", "2EX");
+        analyseAgainStaged(QStringLiteral("HarmTwoEx"), "26: a damaged .2EX");
+        savedClean("26: a damaged .2EX");
+        allSound("h three.wav");
+        const auto set = keptOf(keyOf("h three.wav")).entry.files.at(0);
+        require(set.dat && set.ext && !set.twoEx, "26: kept without the damaged .2EX");
+        require(restore(QStringLiteral("HarmTwoEx")).value("staged").toInt() == 1, "26: that can be restored too");
+        savedClean("26: the restore without a .2EX");
+        std::cout << "case 26 (a damaged analysis file is made new and never kept as rekordbox's original) OK\n";
     }
 
     // 12. Free Up Space: unticked; the lock. Last: it takes the stick's

@@ -9,7 +9,7 @@
 // the analysis ledger; the rows a batch shows in Browse; the covers and
 // the bar. Each case says what it checks where it runs.
 //
-// The cases run in three parts (the second argument; all without one),
+// The cases run in five parts (the second argument; all without one),
 // which ctest runs side by side:
 // 1. cases 1 to 14 and 17 to 29: the import, its analysis, the ledger,
 //    the rows, the covers, the bar, the background copy and its queue;
@@ -20,8 +20,9 @@
 //    case 31: tracks that go on without a beat grid, named, analysed
 //    again before the save and counted by it; case 32: Analyse again and
 //    a track's old grid;
-// 5. case 33: the files copied onto the stick while the analysis runs
-//    ("Import now"), and how that ends.
+// 5. case 32f: damaged and missing analysis files made new; case 33:
+//    the files copied onto the stick while the analysis runs ("Import
+//    now"), and how that ends.
 // Case 16's opening (16a, 16b) runs in parts 2 and 3, as both build on it.
 //
 // The audio is made here: PCM WAV files of silence with one differing
@@ -38,6 +39,7 @@
 #include <QSignalSpy>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <cmath>
@@ -87,6 +89,8 @@
 #include "gui/track_import_analysis.hpp"
 #include "gui/track_import_controller.hpp"
 #include "gui/unread_cues_text.hpp"
+#include "infrastructure/rekordbox/anlz_salvage.hpp"
+#include "infrastructure/rekordbox/big_endian.hpp"
 #include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #ifdef SEABASS_HAVE_FFMPEG_DECODER
@@ -5740,7 +5744,7 @@ int main(int argc, char **argv)
     //     analysed costs the cues nothing (32a); a grid that cannot be read
     //     leaves a track with cues out, named, and not one without (32b).
     //     The same for a rekordbox .DAT (32c).
-    if (runs(4)) {
+    if (runs(4) || runs(5)) {
         const std::vector<double> aMinor{110.0, 130.81, 164.81, 220.0, 261.63, 329.63};
         const fs::path dir = computer / "Old grids";
         const QString unreadable = QStringLiteral("the beat grid its cue points were set on could not be read.");
@@ -5772,7 +5776,7 @@ int main(int argc, char **argv)
                                                             ms, QStringLiteral("hot"), 1, QStringLiteral("#00FF00"), QString(),
                                                             false, 0.0, QStringLiteral("o"))));
         };
-        {
+        if (runs(4)) {
             const testing::EngineChangeStick alone = testing::makeEngineChangeStick(fixture, "track_import_controller_engine_only");
             fs::remove_all(alone.pioneer);
             LibraryEditSession *aloneSession = registry->sessionFor(registry->libraryIdForPath(alone.enginePath()));
@@ -5843,7 +5847,7 @@ int main(int argc, char **argv)
             std::cout << "case 32b (Engine's grid damaged: the track with a cue left out and named, the one without "
                          "analysed) OK\n";
         }
-        {
+        if (runs(4)) {
             writeBeatChordWav(dir / "o dat.wav", 32, 120.0, aMinor);
             assert(session->pendingCount() == 0);
             assert(offer(QVariantList{pathToQString(dir / "o dat.wav")}, QStringLiteral("Old Dat"), true));
@@ -5868,9 +5872,9 @@ int main(int argc, char **argv)
             tooMany.replace(pqtz + 20, 4, "\x7f\xff\xff\xff");
             std::string none = was;  // a grid of no beats: read, and empty
             none.replace(pqtz + 20, 4, std::string(4, '\0'));
-            for (const auto &[what, bytes, left] : {std::tuple{"a beat count beyond its section", tooMany, true},
-                                                    std::tuple{"not an analysis file", std::string("not one"), true},
-                                                    std::tuple{"no beats", none, false}, std::tuple{"as it was", was, false}}) {
+            for (const auto &[what, bytes, toMove] : {std::tuple{"a beat count beyond its section", tooMany, 1},
+                                                    std::tuple{"not an analysis file", std::string("not one"), 1},
+                                                    std::tuple{"no beats", none, 1}, std::tuple{"as it was", was, 0}}) {
                 std::ofstream(dat, std::ios::binary | std::ios::trunc) << bytes;
                 LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
                 assert(controller.analyseAgain(pioneer, engine, QStringLiteral("Old Dat")));
@@ -5878,14 +5882,14 @@ int main(int argc, char **argv)
                 std::cerr << "  .DAT, " << what << ": " << controller.lastReanalysis().value("analysed").toInt()
                           << " analysed, left: " << leftOf(controller).join(QStringLiteral(" | ")).toStdString() << " "
                           << controller.errorMessage().toStdString() << std::endl;
-                assert(controller.lastReanalysis().value("analysed").toInt() == (left ? 0 : 1));
-                assert(leftOf(controller)
-                       == (left ? QStringList{QStringLiteral("o dat.wav: ") + unreadable} : QStringList{}));
+                // #362: a damaged .DAT is made new by the save, and the cue
+                // goes along from Engine's grid, the one it was set on.
+                assert(controller.lastReanalysis().value("analysed").toInt() == 1 && leftOf(controller).isEmpty());
+                assert(toMove == 0 || controller.lastReanalysis().value("cuesToMove").toInt() == toMove);
                 if (std::string(what) == "no beats") {
                     // A .DAT that is read and empty has no grid for the cue
                     // to sit on: Engine's is the one it was set on, and the
                     // cue goes to the new grid with it.
-                    assert(controller.lastReanalysis().value("cuesToMove").toInt() == 1);
                     controller.setMoveCuesForAll(true);
                     saveOf(session);
                     const domain::Track moved =
@@ -5902,14 +5906,13 @@ int main(int argc, char **argv)
                 controller.dropReanalysis(QStringLiteral("Old Dat"));
             }
             assert(session->pendingCount() == 0);
-            std::cout << "case 32c (a .DAT whose grid cannot be read: left out and named; one with no beats is not, and "
+            std::cout << "case 32c (a .DAT whose grid is damaged, or with no beats: analysed, and "
                          "its cue goes to the new grid from Engine's) OK\n";
         }
-        {
+        if (runs(4)) {
             // 32d. The .EXT gone: the .DAT's own cues are not read, so a
-            //      damaged grid there may be one cues sit on. Left out and
-            //      named, though no cue is listed for the track; with a
-            //      readable grid it is analysed.
+            //      damaged grid there may be one cues sit on. Analysed all
+            //      the same, as the save makes both files new (#362).
             writeBeatChordWav(dir / "o ext.wav", 33, 120.0, aMinor);
             assert(session->pendingCount() == 0);
             assert(offer(QVariantList{pathToQString(dir / "o ext.wav")}, QStringLiteral("Old Ext"), true));
@@ -5931,15 +5934,13 @@ int main(int argc, char **argv)
                 std::cerr << "  .EXT gone, .DAT " << (gridReadable ? "readable" : "damaged") << ": "
                           << controller.lastReanalysis().value("analysed").toInt() << " analysed, left: "
                           << leftOf(controller).join(QStringLiteral(" | ")).toStdString() << std::endl;
-                assert(controller.lastReanalysis().value("analysed").toInt() == (gridReadable ? 1 : 0));
-                assert(leftOf(controller)
-                       == (gridReadable ? QStringList{} : QStringList{QStringLiteral("o ext.wav: ") + unreadable}));
+                assert(controller.lastReanalysis().value("analysed").toInt() == 1 && leftOf(controller).isEmpty());
                 controller.dropReanalysis(QStringLiteral("Old Ext"));
             }
             assert(session->pendingCount() == 0);
-            std::cout << "case 32d (the .EXT gone and the .DAT's grid damaged: left out and named) OK\n";
+            std::cout << "case 32d (the .EXT gone, the .DAT sound or damaged: analysed) OK\n";
         }
-        {
+        if (runs(4)) {
             // 32e. Analysis files lost or damaged, each track analysed again
             //      and saved, with the same music 40 ms later and a hot cue
             //      in Engine. The cue goes to the new grid, or the track is
@@ -5951,10 +5952,6 @@ int main(int argc, char **argv)
                 + exportFromRekordboxAgainBringsThemBack();
             const QString cuesUnreadRestore =
                 QStringLiteral("its cue points could not be read. ") + restoreMetadataBringsCuesBack();
-            const QString cuesUnreadRestoreAndExport = cuesUnreadRestore + QLatin1Char(' ') + exportFromRekordboxAgainBringsThemBack();
-            const QString datGone =
-                QStringLiteral("its analysis file is missing, so its cue points cannot follow a new grid. ")
-                + exportFromRekordboxAgainBringsThemBack();
             const auto bytesAt = [](const fs::path &file) {
                 std::ifstream in(file, std::ios::binary);
                 return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
@@ -5981,6 +5978,7 @@ int main(int argc, char **argv)
                 QString left;  // why it is left out; empty: its cue moves
                 double offEngineBeat = 0.0;
                 bool engineCue = true;
+                bool stays = false;  // analysed, its cue where it was
             };
             const auto withCount = [&](const fs::path &dat, const std::string &count) {
                 std::string bytes = bytesAt(dat);
@@ -5990,11 +5988,10 @@ int main(int argc, char **argv)
             const std::vector<Lost> losses{
                 {"the .DAT gone", false, [](const Files &f) { fs::remove(f.dat); }, QString()},
                 // #288: the .DAT gone, the same hot cue in the .EXT and in
-                // Engine: the save would keep rekordbox's files as they are
-                // and still write Engine's new grid, leaving the cue off its
-                // beat. The track is left out, named, and untouched.
+                // Engine: the .DAT is made again (#362), and the cue goes
+                // to the new grid in every library.
                 {"the .DAT gone, the same hot cue in the .EXT and in Engine", true,
-                 [](const Files &f) { fs::remove(f.dat); }, datGone},
+                 [](const Files &f) { fs::remove(f.dat); }, QString()},
                 // OneLibrary names a set of its own, whose grid is 10 ms
                 // later than Engine's, and the cue is on that one: off
                 // Engine's beat, where it would stay.
@@ -6038,7 +6035,7 @@ int main(int argc, char **argv)
                      bytes.at(bytes.find("PQTZ") + 7) = 8;
                      put(f.dat, bytes);
                  },
-                 unreadable},
+                 QString()},
                 {"the .EXT gone, the .DAT's lists empty", false, [](const Files &f) { fs::remove(f.ext); }, QString()},
                 {"the .EXT gone, no cue anywhere", false, [](const Files &f) { fs::remove(f.ext); }, QString(), 0.0, false},
                 {"the .EXT gone, a cue in the .DAT", true, [](const Files &f) { fs::remove(f.ext); }, cuesUnreadExport},
@@ -6056,9 +6053,9 @@ int main(int argc, char **argv)
                      bytes.replace(entry, 4, "XXXX");
                      put(f.ext, bytes);
                  },
-                 cuesUnreadRestore},
+                 QString(), 0.0, true, true},
                 // #288 follow-up 2: rekordbox's cue list damaged and
-                // OneLibrary's analysis file gone: both hints.
+                // OneLibrary's analysis file gone: both made new (#362).
                 {"rekordbox's cue list damaged, OneLibrary's file gone", true,
                  [&](const Files &f) {
                      std::string bytes = bytesAt(f.ext);
@@ -6073,7 +6070,7 @@ int main(int argc, char **argv)
                      raw.exec("UPDATE content SET analysisDataFilePath = '/PIONEER/USBANLZ/P07E/0000CCCC/ANLZ0000.DAT' "
                               "WHERE analysisDataFilePath = '" + f.row.analysisFile + "';");
                  },
-                 cuesUnreadRestoreAndExport},
+                 QString(), 0.0, true, true},
                 // #288 follow-up: Engine's own loop list damaged and the
                 // .EXT gone: the export hint still says what helps.
                 {"the .EXT gone, Engine's loop list damaged", true,
@@ -6144,7 +6141,7 @@ int main(int argc, char **argv)
                 const bool asWanted =
                     loss.left.isEmpty()
                         ? left.isEmpty() && std::abs(gridBy - 40.0) < 4.0
-                              && (!loss.engineCue || std::abs(movedBy - (40.0 - loss.offEngineBeat)) < 4.0)
+                              && (!loss.engineCue || std::abs(movedBy - (loss.stays ? 0.0 : 40.0 - loss.offEngineBeat)) < 4.0)
                         : left == QStringList{QString::fromStdString(name) + QStringLiteral(": ") + loss.left}
                               && std::abs(gridBy) < 0.01 && std::abs(movedBy) < 1.0 && bytesAt(files.dat) == datBefore;
                 if (!asWanted) {
@@ -6155,6 +6152,197 @@ int main(int argc, char **argv)
             assert(wrong.isEmpty());
             std::cout << "case 32e (analysis files lost or damaged: the cue goes to the new grid, or the track is left out "
                          "and named) OK\n";
+        }
+        if (runs(5)) {
+            // 32f. #362: Analyse again and a save with analysis files that
+            //      are damaged or gone, in every way and in each of the
+            //      three. Each is a sound file with the new grid afterwards,
+            //      every cue is where it was, in the newer lists and the
+            //      older ones, from what is left of them, else from
+            //      OneLibrary's cue table, else Engine's pads; the summary
+            //      names the track only where some may be gone. Undo puts
+            //      the damaged bytes back, and takes away what was not there.
+            using infrastructure::rekordbox::AnlzFile;
+            const auto bytesAt = [](const fs::path &file) -> std::optional<std::string> {
+                if (!fs::exists(file)) {
+                    return std::nullopt;
+                }
+                std::ifstream in(file, std::ios::binary);
+                return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            };
+            const auto put = [](const fs::path &file, const std::string &bytes) {
+                std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+            };
+            using Three = std::array<fs::path, 3>;  // .DAT, .EXT, .2EX
+            const auto cutShort = [&](const fs::path &file, const char *at) {
+                const std::string bytes = *bytesAt(file);
+                const std::size_t where = bytes.find(at);
+                assert(where != std::string::npos);
+                put(file, bytes.substr(0, where + 10));
+            };
+            const auto oneLibrary = [&](const std::string &sql) {
+                const std::string db = pathToUtf8(stick.pioneer / "rekordbox" / "exportLibrary.db");
+                infrastructure::onelibrary::SqlCipherLibrary lib;
+                infrastructure::onelibrary::SqlCipherDb raw(lib, db, false);
+                raw.exec(infrastructure::onelibrary::oneLibraryKeyPragma(db));
+                raw.exec(sql);
+            };
+            struct Damage
+            {
+                const char *what;
+                std::function<void(const Three &, const domain::Track &)> harm;
+                enum Cues { All, Pads, None } cues = All;
+                bool named = false;
+            };
+            const auto emptyTable = [&](const domain::Track &row) {
+                oneLibrary("DELETE FROM cue WHERE content_id IN (SELECT content_id FROM content WHERE "
+                           "analysisDataFilePath = '" + row.analysisFile + "');");
+            };
+            const auto unlisted = [&](const domain::Track &row) {
+                oneLibrary("DELETE FROM content WHERE analysisDataFilePath = '" + row.analysisFile + "';");
+            };
+            const std::vector<Damage> damages{
+                {"an empty .DAT", [&](const Three &f, const domain::Track &) { put(f[0], ""); }},
+                {"an empty .EXT", [&](const Three &f, const domain::Track &) { put(f[1], ""); }},
+                {"an empty .2EX", [&](const Three &f, const domain::Track &) { put(f[2], ""); }},
+                {"a .DAT cut short in its grid", [&](const Three &f, const domain::Track &) { cutShort(f[0], "PQTZ"); }},
+                {"a .DAT cut short in its cues", [&](const Three &f, const domain::Track &) { cutShort(f[0], "PCPT"); }},
+                {"an .EXT cut short in its cues", [&](const Three &f, const domain::Track &) { cutShort(f[1], "PCP2"); }},
+                {"a .2EX cut short", [&](const Three &f, const domain::Track &) { cutShort(f[2], "PWV7"); }},
+                {"a broken list in the .DAT",
+                 [&](const Three &f, const domain::Track &) {
+                     std::string bytes = *bytesAt(f[0]);
+                     bytes.replace(bytes.find("PCPT"), 4, "XXXX");
+                     put(f[0], bytes);
+                 }},
+                {"no file at all", [&](const Three &f, const domain::Track &) { fs::remove_all(f[0].parent_path()); }},
+                {"every file rubbish",
+                 [&](const Three &f, const domain::Track &) {
+                     for (const fs::path &file : f) {
+                         put(file, "not one");
+                     }
+                 }},
+                {"every file rubbish, no row in OneLibrary",
+                 [&](const Three &f, const domain::Track &row) {
+                     unlisted(row);
+                     for (const fs::path &file : f) {
+                         put(file, "not one");
+                     }
+                 },
+                 Damage::Pads, true},
+                {"every file rubbish, OneLibrary's table empty",
+                 [&](const Three &f, const domain::Track &row) {
+                     emptyTable(row);
+                     for (const fs::path &file : f) {
+                         put(file, "not one");
+                     }
+                 },
+                 Damage::Pads, true},
+            };
+            QStringList wrong;
+            int number = 0;
+            for (const Damage &damage : damages) {
+                const std::string name = "o harm " + std::to_string(++number) + ".wav";
+                const QString playlist = QStringLiteral("Harm %1").arg(number);
+                writeBeatChordWav(dir / name, 80 + number, 120.0, aMinor);
+                assert(offer(QVariantList{pathToQString(dir / name)}, playlist, true));
+                saveOf(session);
+                const auto rekordboxRow = [&]() {
+                    return rowOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll(), name);
+                };
+                const auto engineRow = [&]() {
+                    return rowOf(infrastructure::engine::LibdjinteropEngineReader(stick.engineUtf8()).readAll(), name);
+                };
+                const domain::Track row = rekordboxRow();
+                const domain::Track inEngine = engineRow();
+                const auto cue = [&](const QString &format, const QString &library, const domain::Track &of, double at,
+                                     const char *kind, int pad) {
+                    assert(session->stage(std::make_unique<AddCueChange>(
+                        format, library, QString::fromStdString(of.sourceId), at, QString::fromLatin1(kind), pad,
+                        QStringLiteral("#00FF00"), QStringLiteral("drop"), false, 0.0, QStringLiteral("o"))));
+                };
+                for (const auto &[kind, pad, at] : {std::tuple{"hot", 1, 4000.0}, std::tuple{"hot", 5, 9000.0},
+                                                    std::tuple{"memory", 0, 14000.0}}) {
+                    cue(QStringLiteral("rekordbox"), pioneer, row, at, kind, pad);
+                    if (pad > 0) {
+                        cue(QStringLiteral("engine"), engine, inEngine, at, kind, pad);
+                    }
+                }
+                saveOf(session);
+                Three files;
+                files[0] = stick.root / pathFromUtf8(row.analysisFile.substr(1));
+                files[1] = fs::path(files[0]).replace_extension("EXT");
+                files[2] = fs::path(files[0]).replace_extension("2EX");
+                writeBeatChordWav(pathFromUtf8(row.filePath), 80 + number, 120.0, aMinor, 0.29);
+                damage.harm(files, row);
+                std::array<std::optional<std::string>, 3> harmed;
+                for (std::size_t i = 0; i < files.size(); ++i) {
+                    harmed[i] = bytesAt(files[i]);
+                }
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+                assert(controller.analyseAgain(pioneer, engine, playlist));
+                assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+                const bool analysed = leftOf(controller).isEmpty() && session->pendingCount() == 1;
+                if (!analysed) {
+                    std::cerr << "  " << damage.what << ": left: "
+                              << leftOf(controller).join(QStringLiteral(" | ")).toStdString() << std::endl;
+                    wrong << QString::fromLatin1(damage.what);
+                    continue;
+                }
+                saveOf(session);
+                const QString summary = session->lastSummary().value("warning").toString()
+                                        + session->lastSummary().value("message").toString()
+                                        + session->lastSummary().value("notes").toStringList().join(QLatin1Char(' '));
+                bool sound = true;
+                std::array<std::optional<AnlzFile>, 3> now;
+                for (std::size_t i = 0; i < files.size(); ++i) {
+                    const auto bytes = bytesAt(files[i]);
+                    now[i] = bytes ? infrastructure::rekordbox::foundAnlz(*bytes).sound : std::nullopt;
+                    sound = sound && now[i].has_value();
+                }
+                const auto beats = now[0] ? infrastructure::rekordbox::pqtzBeatTimes(*now[0]) : std::vector<double>{};
+                const bool onNewGrid = beats.size() > 20 && std::abs(std::fmod(beats[8], 500.0) - 290.0) < 10.0;
+                std::string cues;
+                const domain::Track after = rekordboxRow();
+                for (const auto &one : after.cues) {
+                    cues += (one.kind == domain::CuePoint::Kind::Hot ? "H" + std::to_string(one.hotCueNumber) : "M") + "@"
+                            + std::to_string(std::lround(one.positionMs)) + " ";
+                }
+                const std::string wanted = damage.cues == Damage::All ? "H1@4000 H5@9000 M@14000 " : "H1@4000 H5@9000 ";
+                // The older lists, as an older player reads them.
+                std::string older;
+                for (const std::size_t i : {0, 1}) {
+                    if (!now[i]) {
+                        continue;
+                    }
+                    for (const auto &section : now[i]->sections) {
+                        if (section.rawBytes.compare(0, 4, "PCOB") == 0) {
+                            older += std::to_string(infrastructure::rekordbox::readU16BE(section.rawBytes, 18)) + " ";
+                        }
+                    }
+                }
+                const bool named = summary.contains(QStringLiteral("Cue points may be missing from"));
+                const bool said = summary.contains(QStringLiteral("made a new one"));
+                QSignalSpy undone(session, &LibraryEditSession::saveFinished);
+                session->undoLastSave();
+                assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !undone.isEmpty(); }));
+                bool back = true;
+                for (std::size_t i = 0; i < files.size(); ++i) {
+                    back = back && bytesAt(files[i]) == harmed[i];
+                }
+                std::cerr << "  " << damage.what << ": sound " << sound << ", new grid " << onNewGrid << ", cues " << cues
+                          << ", older lists " << older << ", named " << named << ", said " << said << ", back " << back
+                          << (wanted == cues ? "" : " WRONG CUES") << "\n    " << summary.toStdString() << std::endl;
+                const int olderCues = static_cast<int>(std::count(older.begin(), older.end(), '1'));
+                if (!sound || !onNewGrid || cues != wanted || named != damage.named || !said || !back
+                    || olderCues != (damage.cues == Damage::All ? 3 : 2)) {
+                    wrong << QString::fromLatin1(damage.what);
+                }
+            }
+            std::cerr << "  32f, wrong: " << wrong.join(QStringLiteral(" | ")).toStdString() << std::endl;
+            assert(wrong.isEmpty());
+            std::cout << "case 32f (damaged and missing analysis files are made new, their cues put back, Undo puts the "
+                         "damaged bytes back) OK\n";
         }
     }
 

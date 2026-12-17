@@ -1989,8 +1989,8 @@ int main(int argc, char **argv)
                                              "before analysing it, saying which track) OK\n";
         }
         // A set whose .DAT is not on the stick, named by OneLibrary rows of
-        // t seven and t eight: the save writes no file of a library with
-        // such a set, so the prepare does not count those rows (#176).
+        // t seven and t eight: the save would make it (#362), for two tracks
+        // at once, so both are left out as with one that is there (#162).
         {
             const std::string missing = "/PIONEER/USBANLZ/P0ZZ/0000ZZZZ/ANLZ0000.DAT";
             require(!fs::exists(stick.root / pathFromUtf8(missing.substr(1))), "16l: the set is not on the stick");
@@ -2005,13 +2005,17 @@ int main(int argc, char **argv)
             pointOneLibraryRowOfSevenAt(missing);
             pointEight(missing);
             const QVariantMap outcome = run();
-            require(outcome.value("analysed").toInt() == 3 && outcome.value("leftAlone").toInt() == 0,
-                    "16l, a set not on the stick: all three staged, none left out for it");
+            require(outcome.value("analysed").toInt() == 1 && outcome.value("leftAlone").toInt() == 2,
+                    "16l, a set not on the stick that two tracks name: both left out, t six staged");
+            require(whyOf(outcome, QStringLiteral("t eight.wav")).contains(QStringLiteral("is also the analysis file of \"t seven"))
+                        && whyOf(outcome, QStringLiteral("t seven.wav")).contains(QStringLiteral("is also the analysis file of \"t eight"))
+                        && !fs::exists(stick.root / pathFromUtf8(missing.substr(1))),
+                    "16l, a set not on the stick: each names the other, and it is not made");
             importer.dropReanalysis(QStringLiteral("Shared"));
             require(session->pendingCount() == 0, "16l, a set not on the stick: taken back");
             pointOneLibraryRowOfSevenAt(sevenDat);
             pointEight(eightDat);
-            std::cout << "case 16l, a set not on the stick (rows of two files naming it do not count) OK\n";
+            std::cout << "case 16l, a set not on the stick (two tracks name it: not made for either, and said) OK\n";
         }
         const QVariantMap ordinary = run();
         require(ordinary.value("analysed").toInt() == 3 && ordinary.value("leftAlone").toInt() == 0,

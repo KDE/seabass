@@ -5,17 +5,22 @@
 #include "infrastructure/rekordbox/anlz_salvage.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
-#include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
+#include "domain/cue_tolerance.hpp"
+#include "infrastructure/rekordbox/anlz_byte_source.hpp"
 #include "infrastructure/rekordbox/anlz_cue_codec.hpp"
 #include "infrastructure/rekordbox/anlz_legacy_cue_codec.hpp"
 #include "infrastructure/rekordbox/big_endian.hpp"
 #include "infrastructure/rekordbox/cue_list_check.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 
 namespace seabass::infrastructure::rekordbox
 {
@@ -26,6 +31,7 @@ namespace
 constexpr std::uint32_t Pmai = 0x504d4149;
 constexpr std::uint32_t Ppth = 0x50505448;
 constexpr std::uint32_t Pcob = 0x50434f42;
+constexpr std::uint32_t Pco2 = 0x50434f32;
 // rekordbox's file header, where the damaged file's own does not say.
 constexpr std::size_t UsualHeader = 28;
 constexpr std::size_t SectionStart = 12;
@@ -91,7 +97,190 @@ bool cueListIsWhole(const AnlzRawSection &section)
     }
 }
 
+using domain::CuePoint;
+
+// A mended pair, for the cue reader.
+class PairInMemory : public AnlzByteSource
+{
+public:
+    PairInMemory(std::string dat, std::optional<std::string> ext) : m_dat(std::move(dat)), m_ext(std::move(ext)) {}
+    std::optional<std::string> read(const std::string &relativePath, bool *) override
+    {
+        return relativePath.ends_with(".EXT") ? m_ext : std::optional(m_dat);
+    }
+
+private:
+    std::string m_dat;
+    std::optional<std::string> m_ext;
+};
+
+bool isLowPad(const CuePoint &cue)
+{
+    return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber >= 1 && cue.hotCueNumber <= 3;
+}
+
+bool isHighPad(const CuePoint &cue)
+{
+    return cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber >= 4 && cue.hotCueNumber <= 8;
+}
+
+bool isLost(const MendedTrackAnlz &set, const CuePoint &cue)
+{
+    return cue.kind == CuePoint::Kind::Memory ? set.memoryLost
+        : isLowPad(cue)                       ? set.lowPadsLost
+                                              : isHighPad(cue) && set.highPadsLost;
+}
+
 }  // namespace
+
+bool isUsualAnalysisPath(const std::string &datPath)
+{
+    std::string path = datPath;
+    std::transform(path.begin(), path.end(), path.begin(), [](unsigned char c) { return std::tolower(c); });
+    return path.starts_with("/pioneer/usbanlz/") && path.ends_with(".dat") && path.find("/../") == std::string::npos
+        && path.find('\\') == std::string::npos;
+}
+
+FoundAnlz foundAnlz(std::string bytes)
+{
+    try {
+        AnlzFile file = AnlzFile::fromBytes(bytes, "an analysis file");
+        if (cueListsAreWhole(file)) {
+            return {std::move(file), std::nullopt};
+        }
+    } catch (const std::exception &) {
+        // Damaged.
+    }
+    return {std::nullopt, std::move(bytes)};
+}
+
+MendedTrackAnlz mendTrackAnlzFiles(const FoundAnlz &dat, const FoundAnlz &ext, const FoundAnlz &twoEx,
+                                   const std::string &builtDat, const std::string &builtExt,
+                                   const std::string &builtTwoEx)
+{
+    MendedTrackAnlz set;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> datLost;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> extLost;
+    const auto mend = [](const FoundAnlz &found, const std::string &built, bool makeMissing, bool &made,
+                         std::vector<std::pair<std::uint32_t, std::uint32_t>> *lost) -> std::optional<AnlzFile> {
+        if (found.sound || (!found.damaged && !makeMissing)) {
+            return found.sound;
+        }
+        made = true;
+        SalvagedAnlz salvaged =
+            salvageAnlz(found.damaged.value_or(std::string()), AnlzFile::fromBytes(built, "the new analysis file"));
+        if (lost) {
+            *lost = std::move(salvaged.listsLost);
+        }
+        return std::move(salvaged.file);
+    };
+    set.files.dat = mend(dat, builtDat, true, set.datMade, &datLost);
+    set.files.ext = mend(ext, builtExt, set.datMade, set.extMade, &extLost);
+    set.files.twoEx = mend(twoEx, builtTwoEx, set.datMade, set.twoExMade, nullptr);
+
+    const auto lostIn = [](const auto &lists, std::uint32_t fourcc, std::uint32_t type) {
+        return std::find(lists.begin(), lists.end(), std::pair(fourcc, type)) != lists.end();
+    };
+    set.listsToFill = !datLost.empty() || !extLost.empty();
+    // The .EXT's newer lists hold every cue; the older ones pads 1 to 3 and
+    // the memory cues in the .DAT, pads 4 to 8 in the .EXT. A cue is lost
+    // only where neither speaks for it. Without an .EXT there is only the
+    // .DAT's word.
+    const bool noNewerHot = !set.files.ext || lostIn(extLost, Pco2, CueListTypeHot);
+    const bool noNewerMemory = !set.files.ext || lostIn(extLost, Pco2, CueListTypeMemory);
+    set.lowPadsLost = noNewerHot && lostIn(datLost, Pcob, CueListTypeHot);
+    set.memoryLost = noNewerMemory && lostIn(datLost, Pcob, CueListTypeMemory);
+    set.highPadsLost = noNewerHot && lostIn(extLost, Pcob, CueListTypeHot);
+    if (set.listsToFill) {
+        PairInMemory pair(set.files.dat->toBytes(),
+                          set.files.ext ? std::optional(set.files.ext->toBytes()) : std::nullopt);
+        set.cues = readAnalysisFileCues(pair, "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT")
+                       .value_or(std::vector<CuePoint>{});
+    }
+    return set;
+}
+
+namespace
+{
+
+// As rekordbox lists them: the pads, then the memory cues by their place.
+void inOrder(std::vector<CuePoint> &cues)
+{
+    std::stable_sort(cues.begin(), cues.end(), [](const CuePoint &a, const CuePoint &b) {
+        const auto rank = [](const CuePoint &cue) {
+            return cue.kind == CuePoint::Kind::Hot ? std::tuple(0, cue.hotCueNumber, 0.0) : std::tuple(1, 0, cue.positionMs);
+        };
+        return rank(a) < rank(b);
+    });
+}
+
+RescuedCues rescue(const MendedTrackAnlz &set, const std::vector<std::vector<CuePoint>> &rekordbox,
+                       const std::vector<CuePoint> &engine)
+{
+    RescuedCues rescued;
+    rescued.cues = set.cues;
+    const auto sameCue = [](const CuePoint &a, const CuePoint &b) {
+        return a.kind == b.kind && a.isLoop == b.isLoop
+            && (a.kind == CuePoint::Kind::Memory || a.hotCueNumber == b.hotCueNumber)
+            && std::abs(a.positionMs - b.positionMs) < domain::CueFallbackToleranceMs;
+    };
+    std::vector<std::vector<CuePoint>> all = rekordbox;
+    all.push_back(engine);
+    for (CuePoint &cue : rescued.cues) {
+        for (const auto &source : all) {
+            const auto named = std::find_if(source.begin(), source.end(), [&](const CuePoint &other) {
+                return cue.comment.empty() && !other.comment.empty() && sameCue(cue, other);
+            });
+            if (named != source.end()) {
+                cue.comment = named->comment;
+                cue.color = named->color.empty() ? cue.color : named->color;
+                break;
+            }
+        }
+    }
+    if (!set.cuesLost()) {
+        return rescued;
+    }
+    const auto take = [&](const CuePoint &cue) {
+        const bool padTaken = cue.kind == CuePoint::Kind::Hot
+            && std::any_of(rescued.cues.begin(), rescued.cues.end(), [&](const CuePoint &own) {
+                   return own.kind == CuePoint::Kind::Hot && own.hotCueNumber == cue.hotCueNumber;
+               });
+        if (isLost(set, cue) && !padTaken) {
+            rescued.cues.push_back(cue);
+        }
+    };
+    if (!rekordbox.empty()) {
+        // One that has cues to give before one that has none.
+        const auto gives = std::find_if(rekordbox.begin(), rekordbox.end(), [&](const auto &source) {
+            return std::any_of(source.begin(), source.end(), [&](const CuePoint &cue) { return isLost(set, cue); });
+        });
+        if (gives != rekordbox.end()) {
+            std::for_each(gives->begin(), gives->end(), take);
+            return rescued;
+        }
+    }
+    // Engine keeps its loops on pads of their own: a hot cue goes first.
+    for (const bool loops : {false, true}) {
+        for (const CuePoint &cue : engine) {
+            if (cue.kind == CuePoint::Kind::Hot && cue.isLoop == loops) {
+                take(cue);
+            }
+        }
+    }
+    rescued.mayBeMissing = rekordbox.empty() || rescued.cues.size() > set.cues.size();
+    return rescued;
+}
+
+}  // namespace
+
+RescuedCues rescueCues(const MendedTrackAnlz &set, const std::vector<std::vector<CuePoint>> &rekordbox,
+                       const std::vector<CuePoint> &engine)
+{
+    RescuedCues rescued = rescue(set, rekordbox, engine);
+    inOrder(rescued.cues);
+    return rescued;
+}
 
 bool cueListsAreWhole(const AnlzFile &file)
 {
@@ -141,6 +330,7 @@ SalvagedAnlz salvageAnlz(const std::string &damaged, const AnlzFile &built)
         });
         if (same == found.end()) {
             salvaged.cuesMayBeMissing = true;
+            salvaged.listsLost.emplace_back(section.fourcc, listTypeOf(section));
         } else {
             section.rawBytes = same->rawBytes;
         }

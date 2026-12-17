@@ -25,6 +25,8 @@
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
 #include "infrastructure/local/analysis_ledger_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/whole_file.hpp"
+#include "infrastructure/rekordbox/anlz_salvage.hpp"
 #include "infrastructure/rekordbox/anlz_analysis_merge.hpp"
 #include "infrastructure/rekordbox/cue_list_check.hpp"
 #include "infrastructure/long_paths.hpp"
@@ -92,6 +94,8 @@ struct OldGrid
     // Engine's own timeline: the file's offset is still to be added.
     bool fromEngine = false;
     bool unreadable = false;
+    // A .DAT's was, and the next one, or Engine's, was asked in its place.
+    bool datDamaged = false;
 };
 
 // Whether a set of analysis files whose .EXT gave no cues may hold some all
@@ -151,8 +155,9 @@ OldGrid oldGridOfDat(const fs::path &dat)
 // library names, that is there and holds a grid, else Engine's, its library
 // opened once. A .DAT that is gone, or read and without one (a single beat
 // is none: no cue can be carried from it), gives the next one, then Engine,
-// its turn: cues may sit on Engine's grid. One that cannot be read, or
-// looked for, settles it as unreadable.
+// its turn: cues may sit on Engine's grid. So does a damaged one, which the
+// save makes new (#362): a cue that is on no beat of the grid asked instead
+// stays where it is. One that cannot be looked for settles it as unreadable.
 std::vector<OldGrid> oldGridsOf(const std::vector<const PlaylistFile *> &files, const fs::path &root,
                                 const QString &enginePath, const application::CancellationToken &cancel)
 {
@@ -176,11 +181,13 @@ std::vector<OldGrid> oldGridsOf(const std::vector<const PlaylistFile *> &files, 
                 continue;
             }
             OldGrid read = oldGridOfDat(infrastructure::longPathSafe(dat));
-            if (read.unreadable || read.beats.size() >= 2) {
+            if (read.beats.size() >= 2) {
+                read.datDamaged = grids[i].datDamaged;
                 grids[i] = std::move(read);
                 settled = true;
                 break;
             }
+            grids[i].datDamaged = grids[i].datDamaged || read.unreadable;
         }
         if (!settled && !files[i]->engineId.empty() && !enginePath.isEmpty()) {
             grids[i].fromEngine = true;
@@ -214,21 +221,57 @@ std::vector<OldGrid> oldGridsOf(const std::vector<const PlaylistFile *> &files, 
     return grids;
 }
 
-// Whether one of the file's analysis files is not there while the library
-// naming it holds cues: the save keeps such a library's files as they are
-// (ReanalyseTrackChange::apply()), so a new grid written to another library
+// Whether the save leaves a library's analysis files as they are because the
+// .DAT its row names is not there and cannot be made (isUsualAnalysisPath()).
+bool datNotToBeMade(const std::string &datPath, const fs::path &root)
+{
+    std::error_code ec;
+    return !infrastructure::rekordbox::isUsualAnalysisPath(datPath)
+        && !fs::is_regular_file(infrastructure::longPathSafe(root / pathFromUtf8(datPath.substr(1))), ec);
+}
+
+// Whether such a library holds cues: a new grid written to another library
 // would leave those cue points off their beats (#288).
 bool missingDatWithCues(const PlaylistFile &file, const fs::path &root)
 {
+    return std::any_of(file.analysisFiles.begin(), file.analysisFiles.end(), [&](const auto &analysisFile) {
+        const auto holds = file.libraryHoldsCues.find(analysisFile.library);
+        return holds != file.libraryHoldsCues.end() && holds->second && datNotToBeMade(analysisFile.datPath, root);
+    });
+}
+
+// What stands in the way of mending a track's damaged analysis files at the
+// save (#362).
+struct AnalysisFilesNow
+{
+    // One is there, or may be, and cannot be read whole: not the same as
+    // damaged, and nothing to write over unasked.
+    bool unread = false;
+    // An .EXT is not there beside a sound .DAT: it stays missing (#149).
+    bool extMissing = false;
+};
+
+AnalysisFilesNow analysisFilesNow(const PlaylistFile &file, const fs::path &root)
+{
+    AnalysisFilesNow now;
     for (const auto &analysisFile : file.analysisFiles) {
-        std::error_code ec;
-        if (!fs::is_regular_file(infrastructure::longPathSafe(root / pathFromUtf8(analysisFile.datPath.substr(1))), ec)
-            && file.libraryHoldsCues.count(analysisFile.library) > 0
-            && file.libraryHoldsCues.at(analysisFile.library)) {
-            return true;
-        }
+        const fs::path dat = root / pathFromUtf8(analysisFile.datPath.substr(1));
+        const auto read = [&now](const fs::path &path) -> std::optional<std::string> {
+            std::error_code ec;
+            const fs::file_type type = fs::status(infrastructure::longPathSafe(path), ec).type();
+            if (type == fs::file_type::not_found) {
+                return std::nullopt;
+            }
+            auto bytes = type == fs::file_type::regular ? infrastructure::readWholeFile(path) : std::nullopt;
+            now.unread = now.unread || !bytes;
+            return bytes;
+        };
+        const auto datBytes = read(dat);
+        const auto extBytes = read(fs::path(dat).replace_extension("EXT"));
+        now.extMissing = now.extMissing
+            || (!extBytes && datBytes && infrastructure::rekordbox::foundAnlz(*datBytes).sound.has_value());
     }
-    return false;
+    return now;
 }
 
 // Why its cue points could not be read, with what to do next: the hints the
@@ -459,13 +502,12 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             prepared.leftAlone.push_back({file.filePath, "is not the file its rows describe (another size)"});
             continue;
         }
-        // A row whose .DAT is not there has no analysis to replace: that
-        // library is left as it is (the change asks again at the save).
+        // A .DAT that is not there is made (#362), unless its row names a
+        // place analysis files are not in: that library is left as it is
+        // (the change asks again at the save).
         bool anyDat = false;
         for (const auto &analysisFile : file.analysisFiles) {
-            anyDat = anyDat
-                     || fs::is_regular_file(infrastructure::longPathSafe(root / pathFromUtf8(analysisFile.datPath.substr(1))),
-                                            ec);
+            anyDat = anyDat || !datNotToBeMade(analysisFile.datPath, root);
         }
         if (!anyDat && !file.inEngine) {
             prepared.leftAlone.push_back({file.filePath, "has no analysis in any library on the stick to replace"});
@@ -480,15 +522,12 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         {
             // Only the sets the save will write, by its own rule
             // (ReanalyseTrackChange::apply()): a library one of whose .DAT
-            // files is not there keeps all its files as they are, so a set
+            // files cannot be made keeps all its files as they are, so a set
             // of it is never written and no other track's row on it counts.
             std::map<QString, bool> libraryTakesIt;
             for (const auto &analysisFile : file.analysisFiles) {
                 auto taken = libraryTakesIt.emplace(analysisFile.library, true).first;
-                taken->second = taken->second
-                                && fs::is_regular_file(infrastructure::longPathSafe(
-                                                           root / pathFromUtf8(analysisFile.datPath.substr(1))),
-                                                       ec);
+                taken->second = taken->second && !datNotToBeMade(analysisFile.datPath, root);
             }
             std::vector<std::string> datPaths;
             for (const auto &analysisFile : file.analysisFiles) {
@@ -511,18 +550,27 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     // meets this read is noticed, one that meets the analysis is not.
     // A track whose grid cannot be read would get a new one with its cues
     // left behind, and so would one whose cues cannot be read; one without
-    // cues loses nothing. So would one whose analysis file is missing while
-    // the library naming it holds cues: the save keeps that library's files
-    // as they are, and a new grid written to another library would leave
-    // those cue points off their beats (#288).
+    // cues loses nothing. Not so where rekordbox's analysis files are
+    // damaged or missing: the save makes them new and puts the cues back
+    // that are left, where they are in the music (#362), so those tracks
+    // are analysed. Left out are still: damage in Engine's own row, a file
+    // whose bytes do not come, and an .EXT that is gone with cues to move.
     std::vector<OldGrid> oldGrids = oldGridsOf(analysing, root, enginePath, cancel);
     {
         std::size_t kept = 0;
         for (std::size_t i = 0; i < analysing.size(); ++i) {
             const bool datGone = missingDatWithCues(*analysing[i], root);
-            if (analysing[i]->cuesUnread || datGone || (oldGrids[i].unreadable && analysing[i]->hasCues)) {
+            const bool gridUnread = oldGrids[i].unreadable && analysing[i]->hasCues;
+            bool leave = datGone;
+            if (!leave && (analysing[i]->cuesUnread || gridUnread || (oldGrids[i].datDamaged && analysing[i]->hasCues))) {
+                const AnalysisFilesNow now = analysisFilesNow(*analysing[i], root);
+                leave = now.unread || (gridUnread && oldGrids[i].fromEngine)
+                    || (analysing[i]->cuesUnreadDamaged && analysing[i]->cuesUnreadDamagedEngineOnly)
+                    || (analysing[i]->cuesUnreadMissing && now.extMissing);
+            }
+            if (leave) {
                 std::string why;
-                if (oldGrids[i].unreadable && analysing[i]->hasCues) {
+                if (gridUnread || (oldGrids[i].datDamaged && !analysing[i]->cuesUnread)) {
                     why = "the beat grid its cue points were set on could not be read.";
                 } else if (analysing[i]->cuesUnread) {
                     why = unreadCuesWhy(*analysing[i]);
@@ -628,7 +676,10 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         for (const domain::Beat &beat : rekordboxAnalysisFilesFor(*made[i], file.filePath, stickPath, 0.0).beats) {
             review.newBeats.push_back(beat.timeMs);
         }
-        review.cues = file.cues.value_or(std::vector<domain::CuePoint>{});
+        // Cues that were read only in part are not offered to move: the save
+        // leaves them, every library's, where they are.
+        review.cues = file.cuesUnread ? std::vector<domain::CuePoint>{}
+                                      : file.cues.value_or(std::vector<domain::CuePoint>{});
         review.plan = application::planCueGridMoves(review.cues, review.oldBeats, review.newBeats);
         review.waveformOffsetMs = *offset;
         review.oldBpm = file.bpm;
