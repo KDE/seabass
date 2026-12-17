@@ -43,6 +43,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -173,20 +174,20 @@ public:
         return *pool;
     }
 
+    // Starts the threads, once. Called before main() (see below), on the
+    // thread that starts the process: a thread inherits its maker's
+    // priority, and the first file handed over may come from an analysis
+    // worker that runs lowered, whose priority no thread can give back.
+    void start()
+    {
+        const std::lock_guard<std::mutex> guard(m_lock);
+        startLocked();
+    }
+
     void add(int fd)
     {
         std::unique_lock<std::mutex> guard(m_lock);
-        if (!m_started) {
-            m_started = true;
-            for (unsigned i = 0; i < Threads; ++i) {
-                try {
-                    std::thread([this] { run(); }).detach();
-                    ++m_threads;
-                } catch (...) {
-                    break;
-                }
-            }
-        }
+        startLocked();
         if (m_threads == 0) {
             // No thread could be started: closed here, as before.
             guard.unlock();
@@ -221,8 +222,28 @@ private:
     static constexpr unsigned Threads = 8;
     static constexpr std::size_t MaxQueued = 64;
 
+    void startLocked()
+    {
+        if (m_started) {
+            return;
+        }
+        m_started = true;
+        for (unsigned i = 0; i < Threads; ++i) {
+            try {
+                std::thread([this] { run(); }).detach();
+                ++m_threads;
+            } catch (...) {
+                break;
+            }
+        }
+    }
+
     void run()
     {
+#if defined(__linux__)
+        // Named, so a test (and a look at the threads) can find them.
+        ::pthread_setname_np(::pthread_self(), "seabass-close");
+#endif
         for (;;) {
             int fd = -1;
             {
@@ -269,6 +290,17 @@ private:
     bool m_started = false;
     std::atomic<unsigned> m_delayMs{0};
 };
+
+// The pool starts with the process, before main(), at the process's own
+// priority (see DeferredCloses::start()). Should it fail, the first
+// closeLater() tries again.
+[[maybe_unused]] const bool deferredClosesStarted = [] {
+    try {
+        DeferredCloses::instance().start();
+    } catch (...) {
+    }
+    return true;
+}();
 
 DurableStepFailureForTests &durableStepFailureForTests()
 {

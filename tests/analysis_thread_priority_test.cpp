@@ -11,6 +11,7 @@
 //      second, the one lowered: the normal one does most of the work.
 
 #include <QCoreApplication>
+#include <QTemporaryDir>
 
 #include <atomic>
 #include <chrono>
@@ -25,13 +26,18 @@
 #include <vector>
 
 #if defined(__linux__)
+#include <fcntl.h>
+#include <filesystem>
+#include <fstream>
 #include <pthread.h>
 #include <sched.h>
+#include <unistd.h>
 #endif
 
 #include "application/ports/cancellation_token.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/track_import_prepare.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/system/thread_priority.hpp"
 
 using namespace seabass;
@@ -192,6 +198,42 @@ void testMeasuredOnOneCore()
     // the lowering did nothing (50 %).
     check(share > 0.75, "case 3: the normal thread goes first on a shared core");
 }
+
+// The threads that close files later are started once and kept. Were the
+// first file handed over by a lowered analysis worker, and the threads
+// started then, they would inherit its priority for the rest of the run,
+// and the closes of every later save would wait behind the analysis.
+void testDeferredClosesRunAtNormalPriority()
+{
+    const int normal = thisThreadPriority();
+    QTemporaryDir dir;
+    check(dir.isValid(), "case 4: a folder to write in");
+    const std::string path = dir.filePath(QStringLiteral("closed-later.bin")).toStdString();
+    std::thread([&] {
+        infrastructure::system::lowerThisThreadPriority();
+        const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        check(fd >= 0, "case 4: the file opens");
+        if (fd >= 0) {
+            infrastructure::closeLater(fd, path, "some bytes");
+        }
+        infrastructure::drainDeferredCloses();
+    }).join();
+    int found = 0;
+    for (const auto &task : std::filesystem::directory_iterator("/proc/self/task")) {
+        std::ifstream comm(task.path() / "comm");
+        std::string name;
+        std::getline(comm, name);
+        if (name != "seabass-close") {
+            continue;
+        }
+        ++found;
+        errno = 0;
+        const int priority = ::getpriority(PRIO_PROCESS, static_cast<id_t>(std::stoi(task.path().filename().string())));
+        check(priority == normal, "case 4: a thread that closes files later runs at " + std::to_string(priority)
+                                      + ", not at the process's " + std::to_string(normal));
+    }
+    check(found > 0, "case 4: the threads that close files later are there");
+}
 #endif
 
 }  // namespace
@@ -204,6 +246,7 @@ int main(int argc, char **argv)
     testEveryAnalyserRunsLowered(3);
 #if defined(__linux__)
     testMeasuredOnOneCore();
+    testDeferredClosesRunAtNormalPriority();
 #endif
     if (failures != 0) {
         std::cerr << failures << " FAILED\n";
