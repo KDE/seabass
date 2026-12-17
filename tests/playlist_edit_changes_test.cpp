@@ -1489,6 +1489,51 @@ int main(int argc, char **argv)
             assert(pairsText() == before && "nothing paired");
         }
         std::cout << "case 13p (a OneLibrary folder that is a rekordbox playlist: not paired, the note says why) OK\n";
+
+        // q. A paired playlist moved in Engine only: the Pioneer folder
+        //    stays, the pairing's Engine path follows Engine's move (as it
+        //    does when both sides move), for the playlist itself and for
+        //    one inside a moved folder; the pairing file is in the undo
+        //    copy of such a move.
+        {
+            makeFolder("Hopper", "", {});
+            makeFolder("Dest2", "", {});
+            makeFolder("Top2", "", {});
+            assert(save(addTo("Hopper", A01)).appliedIds.size() == 1);
+            const std::string hopperId = std::to_string(engineIdOf("Hopper"));
+            assert(pairsText().find("\t" + hopperId + "\tHopper\n") != std::string::npos && "precondition: paired");
+            const QStringList engineOnly{QStringLiteral("engine")};
+            const auto move = std::make_shared<MovePlaylistChange>(
+                pioneerQ, libraryQ, std::vector<std::string>{"Hopper"}, std::vector<std::string>{"Dest2"}, "",
+                engineOnly);
+            {
+                SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+                const auto targets = move->filesToBackup(ctx);
+                assert(std::any_of(targets.begin(), targets.end(),
+                                   [&](const BackupTarget &t) { return pathFromUtf8(t.file) == pairsFile; })
+                       && "the pairing file is in the undo copy of an Engine-only move");
+            }
+            result = save(move);
+            assert(result.appliedIds.size() == 1);
+            std::string now = pairsText();
+            if (now.find("\t" + hopperId + "\tDest2/Hopper\n") == std::string::npos) {
+                std::cerr << "case 13q pairs:\n" << now;
+            }
+            assert(now.find("\t" + hopperId + "\tDest2/Hopper\n") != std::string::npos
+                   && now.find("\t" + hopperId + "\tHopper\n") == std::string::npos
+                   && "moved in Engine only: the pairing follows to the new Engine path");
+
+            result = save(std::make_shared<MovePlaylistChange>(pioneerQ, libraryQ, std::vector<std::string>{"Dest2"},
+                                                               std::vector<std::string>{"Top2"}, "", engineOnly));
+            assert(result.appliedIds.size() == 1);
+            now = pairsText();
+            if (now.find("\t" + hopperId + "\tTop2/Dest2/Hopper\n") == std::string::npos) {
+                std::cerr << "case 13q pairs:\n" << now;
+            }
+            assert(now.find("\t" + hopperId + "\tTop2/Dest2/Hopper\n") != std::string::npos
+                   && "a folder around it moved in Engine only: the pairing follows too");
+        }
+        std::cout << "case 13q (a paired playlist moved in Engine only: the pairing's Engine path follows) OK\n";
     }
 
     // 13b. A path Engine spells twice (the folder Twice holding Child, and a

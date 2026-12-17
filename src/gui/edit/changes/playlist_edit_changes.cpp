@@ -3083,7 +3083,12 @@ std::vector<BackupTarget> MovePlaylistChange::filesToBackup(SaveContext &) const
     auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, TreeMoveLabel);
     // #361: a Pioneer folder's pairing with its "<name> tracks" playlist
     // follows the folder, or goes with it.
-    if (m_libraries.contains(QStringLiteral("rekordbox")) || m_libraries.contains(QStringLiteral("onelibrary"))) {
+    // Moved in Engine only, a pairing's Engine path follows: the file is
+    // only ever changed then, never made.
+    if (m_libraries.contains(QStringLiteral("rekordbox")) || m_libraries.contains(QStringLiteral("onelibrary"))
+        || (m_libraries.contains(QStringLiteral("engine")) && !m_pioneerRoot.isEmpty()
+            && std::filesystem::exists(infrastructure::paths::stickPlaylistTracksChildren(
+                pathFromUtf8(stickRootOfPioneer(m_pioneerRoot)))))) {
         targets.push_back(tracksChildrenBackup(m_pioneerRoot, TreeMoveLabel));
     }
     return targets;
@@ -3356,11 +3361,25 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
         // playlist (its own, and those of the folders inside it) follows
         // to the new Engine path when Engine moves too; where only the
         // Pioneer side moves, the pairing no longer stands for that Engine
-        // playlist and goes. Read before the first write, so a list
-        // Seabass cannot read changes nothing.
+        // playlist and goes. Where only Engine moves, the pairings of the
+        // Engine playlists moved follow it all the same. Read before the
+        // first write, so a list Seabass cannot read changes nothing.
         std::optional<TracksChildren> children;
-        if ((pdbPlan.write && pdbPlan.isFolder) || (oneLibraryPlan.write && oneLibraryPlan.isFolder)) {
+        // By Engine's ids: the playlist moved and every one inside it.
+        std::set<std::int64_t> engineSubtree;
+        if ((pdbPlan.write && pdbPlan.isFolder) || (oneLibraryPlan.write && oneLibraryPlan.isFolder)
+            || (enginePlan.write && !m_pioneerRoot.isEmpty())) {
             children = tracksChildrenOf(ctx, stickRootOfPioneer(m_pioneerRoot));
+        }
+        if (children && enginePlan.write && !children->pairs.empty()) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, TreeMoveLabel);
+            for (const auto &info : infrastructure::engine::listEnginePlaylists(session.writeRoot())) {
+                if (info.titles.size() >= m_playlist.size()
+                    && std::equal(m_playlist.begin(), m_playlist.end(), info.titles.begin())) {
+                    engineSubtree.insert(info.id);
+                }
+            }
         }
         if (pdbPlan.write) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel);
@@ -3417,12 +3436,23 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 return (p.format == "rekordbox" || p.format == "onelibrary") && plan.write
                        && plan.subtree.count(p.folderId) > 0;
             };
+            // By Engine's ids: the pairings of the Engine playlists moved,
+            // whether the Pioneer side moved too or not.
+            const auto engineMoved = [&](const domain::PlaylistTracksChild &p) {
+                return enginePlan.write && engineSubtree.count(p.engineId) > 0;
+            };
+            // The old path itself, or one below it: "Mover 2" is not
+            // inside "Mover".
+            const auto under = [&](const std::string &path) {
+                return path.compare(0, oldPath.size(), oldPath) == 0
+                       && (path.size() == oldPath.size() || path[oldPath.size()] == '/'); // path-ok: the pairs store keeps enginePath joined
+            };
             const auto pairsBefore = children->pairs;
             std::erase_if(children->pairs,
                           [&](const domain::PlaylistTracksChild &p) { return !enginePlan.write && moved(p); });
             if (enginePlan.write) {
                 for (auto &p : children->pairs) {
-                    if (moved(p) && p.enginePath.compare(0, oldPath.size(), oldPath) == 0) {
+                    if ((moved(p) || engineMoved(p)) && under(p.enginePath)) {
                         p.enginePath = newPath + p.enginePath.substr(oldPath.size());
                     }
                 }
