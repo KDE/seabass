@@ -2297,19 +2297,11 @@ int main(int argc, char **argv)
             token.cancel();
         }
         // Each file is stamped once before the first is hashed: a file
-        // looked at again is the first one hashed. The stamps begin with
-        // export.pdb; the playlist trees read before them (whether the add
-        // may pair a folder's tracks playlist, #361) look at
-        // exportLibrary.db through a read copy, and are not counted.
+        // looked at again is the first one hashed.
         const auto savesThread = std::this_thread::get_id();
         std::set<std::string> seen;
-        bool stamping = false;
         infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
-            if (std::this_thread::get_id() != savesThread) {
-                return false;
-            }
-            stamping = stamping || pathFromUtf8(path).filename() == "export.pdb";
-            if (stamping && !seen.insert(path).second) {
+            if (std::this_thread::get_id() == savesThread && !seen.insert(path).second) {
                 token.cancel();
             }
             return false;

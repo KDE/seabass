@@ -1706,58 +1706,66 @@ QStringList AddToPlaylistChange::formatsTouched() const
 
 namespace
 {
-// #361: the Pioneer libraries' playlist trees as the save began, read
-// once for every add of the save (each read opens and closes the
-// catalog).
-struct PioneerTreesAtStart
+// #361: rekordbox's playlist tree as the save began, read once for every
+// add of the save (each read opens and closes export.pdb).
+struct PdbTreeAtStart
 {
-    std::map<std::string, PlaylistPathsRead> byLibrary;
+    std::optional<PlaylistPathsRead> read;
 };
+
+// Whether an add may write the pairing of a folder's "<name> tracks"
+// playlist, so lists the pairing file in its undo copy. Only an add with
+// Engine to a path that is a folder in a Pioneer library can write it; a
+// plain playlist there never does, so its undo copy (and the hashing of
+// it) is left out. The look is at rekordbox's export.pdb, opened
+// directly: OneLibrary's exportLibrary.db is read through a copy of the
+// whole file, too much for every save's start. Without rekordbox, where
+// the path is not there yet (made by this same save) or export.pdb
+// cannot be read, the file is listed all the same. apply() pairs nothing
+// where this said no (a OneLibrary tree that differs from rekordbox's).
+bool addMayPair(SaveContext &ctx, const QStringList &libraries, const QString &pioneerRoot,
+                const std::string &playlist, const std::vector<std::string> &titles)
+{
+    if (!libraries.contains(QStringLiteral("engine"))) {
+        return false;
+    }
+    if (!libraries.contains(QStringLiteral("rekordbox"))) {
+        return libraries.contains(QStringLiteral("onelibrary"));
+    }
+    PdbTreeAtStart &tree = ctx.sharedForWholeSave<PdbTreeAtStart>(
+        "playlist-tracks-child:pdb-tree:" + pioneerRoot.toStdString(),
+        [] { return std::make_unique<PdbTreeAtStart>(); });
+    if (!tree.read) {
+        PlaylistPathsRead read;
+        try {
+            read = playlistPathsIn("rekordbox", pioneerRoot.toStdString());
+        } catch (const std::exception &e) {
+            read.error = e.what();
+        }
+        tree.read = std::move(read);
+    }
+    if (!tree.read->error.empty()) {
+        return true;
+    }
+    bool found = false;
+    for (const PlaylistPathsRead::Node &node : tree.read->nodes) {
+        if (titles.empty() ? node.path == playlist : node.titles == titles) {
+            if (node.folder) {
+                return true;
+            }
+            found = true;
+        }
+    }
+    return !found;
+}
 }
 
 std::vector<BackupTarget> AddToPlaylistChange::filesToBackup(SaveContext &ctx) const
 {
     auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, AddLabel);
-    // #361: the pairing of a folder's "<name> tracks" playlist, which
-    // this add may write first: Undo removes it again. Only an add to a
-    // path that is a folder in a Pioneer library can write it; a plain
-    // playlist there never does, so its undo copy (and the hashing of it)
-    // is left out. Where the path is not there yet (made by this same
-    // save) or the library cannot be read, it is copied all the same.
-    if (!m_libraries.contains(QStringLiteral("engine"))) {
-        return targets;
-    }
-    PioneerTreesAtStart &trees = ctx.sharedForWholeSave<PioneerTreesAtStart>(
-        "playlist-tracks-child:pioneer-trees", [] { return std::make_unique<PioneerTreesAtStart>(); });
-    bool mayWrite = false;
-    for (const char *library : {"rekordbox", "onelibrary"}) {
-        if (!m_libraries.contains(QString::fromLatin1(library))) {
-            continue;
-        }
-        auto tree = trees.byLibrary.find(library);
-        if (tree == trees.byLibrary.end()) {
-            PlaylistPathsRead read;
-            try {
-                read = playlistPathsIn(library, m_pioneerRoot.toStdString());
-            } catch (const std::exception &e) {
-                read.error = e.what();
-            }
-            tree = trees.byLibrary.emplace(library, std::move(read)).first;
-        }
-        if (!tree->second.error.empty()) {
-            mayWrite = true;
-            continue;
-        }
-        bool found = false;
-        for (const PlaylistPathsRead::Node &node : tree->second.nodes) {
-            if (m_titles.empty() ? node.path == m_playlist : node.titles == m_titles) {
-                found = true;
-                mayWrite = mayWrite || node.folder;
-            }
-        }
-        mayWrite = mayWrite || !found;
-    }
-    if (mayWrite) {
+    // #361: the pairing file, which this add may write first: Undo
+    // removes it again.
+    if (addMayPair(ctx, m_libraries, m_pioneerRoot, m_playlist, m_titles)) {
         targets.push_back(tracksChildrenBackup(m_pioneerRoot, AddLabel));
     }
     return targets;
@@ -1815,6 +1823,15 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         -> std::optional<std::int64_t> {
         const auto engineId = engineToo ? engineListId() : std::nullopt;
         if (!engineId) {
+            return std::nullopt;
+        }
+        // Not in the undo copy (rekordbox has a plain playlist there, so
+        // filesToBackup() left the pairing file out): nothing is paired.
+        if (!addMayPair(ctx, m_libraries, m_pioneerRoot, m_playlist, m_titles)) {
+            childNotes << QStringLiteral("In %1 \"%2\" is a folder, but it was a playlist in rekordbox when the "
+                                         "save began, so the track was added in Engine only. Sync after Rekordbox "
+                                         "Export asks what to do with these tracks.")
+                              .arg(library, QString::fromStdString(m_playlist));
             return std::nullopt;
         }
         if (!children) {
