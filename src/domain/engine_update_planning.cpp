@@ -363,8 +363,8 @@ private:
         bool engineLacks = false;
     };
     std::map<std::uint32_t, PlaylistStatus> status;
-    // This plan's renames so far, in order, each under the id it renames.
-    std::vector<std::pair<std::uint32_t, std::pair<std::string, std::string>>> renamesInOrder;
+    // This plan's renames so far, in order.
+    std::vector<RenameStep> renamesInOrder;
     std::set<std::string> claimedEnginePaths;
     // rekordbox playlist ids the record knows as another item that this
     // one certainly is not (reusedForAnother): the record's item of the
@@ -423,26 +423,19 @@ private:
     // A's rename leaves it where it is (#324).
     std::string pathAfterRenames(const BaselinePlaylist &b) const
     {
-        std::vector<std::pair<std::string, std::string>> moving;
-        for (const auto &[id, rename] : renamesInOrder) {
-            if (recordedAtOrAbove(id, b)) {
-                moving.push_back(rename);
-            }
-        }
-        return domain::pathAfterRenames(b.path, moving);
+        return domain::pathAfterRenames(b.path, renamesInOrder, movedBy(b));
     }
 
-    // Whether the record has `id` as `b` or as a folder above it.
-    bool recordedAtOrAbove(std::uint32_t id, const BaselinePlaylist &b) const
+    // The ids of `b` and of the folders above it in the record.
+    std::vector<std::uint32_t> movedBy(const BaselinePlaylist &b) const
     {
+        std::vector<std::uint32_t> ids;
         const BaselinePlaylist *at = &b;
         for (std::size_t steps = 0; at && steps <= base->playlists.size(); ++steps) {
-            if (at->id == id) {
-                return true;
-            }
+            ids.push_back(at->id);
             at = at->parentId != 0 ? base->findPlaylist(at->parentId) : nullptr;
         }
-        return false;
+        return ids;
     }
 
     // The titles that spell a path, top level first: rekordbox's, and
@@ -1057,6 +1050,7 @@ private:
         del.pdbId = b.id;
         del.path = b.path;
         del.pathNow = b.path;
+        del.movedBy = movedBy(b);
         del.folder = b.folder;
         if (const auto members = eMembers.find(b.path); members != eMembers.end()) {
             del.engineMembers = static_cast<int>(members->second.size());
@@ -1397,6 +1391,7 @@ private:
             del.pdbId = b.id;
             del.path = from;
             del.pathNow = b.path;
+            del.movedBy = movedBy(b);
             del.folder = false;
             del.engineMembers = static_cast<int>(em.size());
             del.header = makeHeader(reusedPlaylistItemKey(b.id, b.path), true, false,
@@ -1893,7 +1888,7 @@ private:
                                                            : "rekordbox renamed this playlist from " + quoted(b->path)
                                                        + " to " + quoted(r.path) + since(),
                                                state, parentDeps);
-                    renamesInOrder.push_back({r.id, {rename.fromPath, rename.toPath}});
+                    renamesInOrder.push_back({r.id, rename.fromPath, rename.toPath});
                     out.playlistsToRename.push_back(std::move(rename));
                     st.deps.push_back(key);
                 }
@@ -2129,6 +2124,7 @@ private:
                 del.pdbId = b->id;
                 del.path = pathAfterRenames(*b);
                 del.pathNow = b->path;
+                del.movedBy = movedBy(*b);
                 del.folder = b->folder;
                 const auto members = eMembers.find(b->path);
                 del.engineMembers = members == eMembers.end() ? 0 : static_cast<int>(members->second.size());
@@ -3809,12 +3805,18 @@ std::string analysisItemKey(AnalysisEdit::Part part, const std::string &pathKey)
     return std::string(part == AnalysisEdit::Part::Grid ? "analysis:grid:" : "analysis:waveform:") + pathKey;
 }
 
-std::string pathAfterRenames(std::string path, const std::vector<std::pair<std::string, std::string>> &renames)
+std::string pathAfterRenames(std::string path, const std::vector<RenameStep> &renames,
+                             const std::vector<std::uint32_t> &movedBy)
 {
-    for (const auto &[from, to] : renames) {
+    for (const auto &rename : renames) {
+        if (std::find(movedBy.begin(), movedBy.end(), rename.pdbId) == movedBy.end()) {
+            continue;
+        }
+        const std::string &from = rename.fromPath;
+        const std::string &to = rename.toPath;
         if (path == from) {
             path = to;
-        } else if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '/') {
+        } else if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && path[from.size()] == '/') {  // path-ok: only renames of the playlist or a folder above it by id (movedBy) get here
             path = to + path.substr(from.size());
         }
     }

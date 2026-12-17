@@ -1315,10 +1315,13 @@ int main()
                       << "\"\n";
         }
         assert(del.pathNow == "F/X");
-        const std::vector<std::pair<std::string, std::string>> rename{{"F", "G"}};
-        assert(pathAfterRenames(del.pathNow, {}) == "F/X");
-        assert(pathAfterRenames(del.pathNow, rename) == "G/X");
-        assert(pathAfterRenames("FX", rename) == "FX" && pathAfterRenames("F", rename) == "G");
+        assert(del.movedBy == (std::vector<std::uint32_t>{4, 3}) && "the delete is moved by itself and folder F");
+        const std::vector<RenameStep> rename{{3, "F", "G"}};
+        assert(pathAfterRenames(del.pathNow, {}, del.movedBy) == "F/X");
+        assert(pathAfterRenames(del.pathNow, rename, del.movedBy) == "G/X");
+        assert(pathAfterRenames("FX", rename, {3}) == "FX" && pathAfterRenames("F", rename, {3}) == "G");
+        // #324: a top-level "F/X" (id 9) is not inside folder F, so F's rename leaves it.
+        assert(pathAfterRenames("F/X", rename, {9}) == "F/X");
         std::cout << "a delete under a renamed folder names Engine's path before the save (#112) OK\n";
     }
 

@@ -1545,10 +1545,10 @@ void RekordboxExportSyncController::stageSelected()
     std::size_t renamesStaged = 0;
     // Every rename staged, in its order: what a later delete's path has
     // been through when it applies (#112).
-    std::vector<std::pair<std::string, std::string>> stagedRenames;
+    std::vector<domain::RenameStep> stagedRenames;
     const auto stageRename = [&](std::size_t i) {
         const auto e = std::get<PlaylistRename>(*rows[i].edit);
-        stagedRenames.emplace_back(e.fromPath, e.toPath);
+        stagedRenames.push_back({e.pdbId, e.fromPath, e.toPath});
         planned.push_back({{i}, true, [enginePath, e](int hint) -> std::unique_ptr<PendingChange> {
                                return std::make_unique<RenameEnginePlaylistChange>(enginePath, e.fromPath, e.toPath,
                                                                                    hint, e.toTitles);
@@ -1770,7 +1770,8 @@ void RekordboxExportSyncController::stageSelected()
         // left unticked above it leaves it where it is, and a delete there
         // would find nothing and be skipped as if done.
         const auto &e = std::get<PlaylistDelete>(*rows[i].edit);
-        const std::string path = domain::pathAfterRenames(e.pathNow.empty() ? e.path : e.pathNow, stagedRenames);
+        const std::string path =
+            domain::pathAfterRenames(e.pathNow.empty() ? e.path : e.pathNow, stagedRenames, e.movedBy);
         planned.push_back({{i}, true, [enginePath, path](int hint) -> std::unique_ptr<PendingChange> {
                                return deleteEnginePlaylistChange(enginePath, path, hint);
                            }});

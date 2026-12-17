@@ -72,6 +72,13 @@
 // deletechained  Not a hardware step (#112): a delete under a folder and
 //           its subfolder both renamed, either rename left out
 //           (testDeleteUnderChainedRenames).
+// deletebesiderenamed  Not a hardware step (#324): a top-level "A/B" is
+//           deleted where it is when folder A is renamed in the same save
+//           (testDeleteBesideRenamedFolder).
+// deletebesiderenamedcreate  Not a hardware step (#324): as
+//           deletebesiderenamed, with a new "A2/B" made in the same save:
+//           the delete takes the old top-level "A/B", never the new one
+//           (testDeleteBesideRenamedFolder).
 // foldermovedout  Not a hardware step (#137): a folder's delete goes with
 //           the move of a playlist out of it; the move unticked, the
 //           playlist survives (testFolderDeleteWithUntickedMoveOut).
@@ -4377,6 +4384,111 @@ void testDeleteUnderChainedRenames()
     std::cout << "deletechained: a delete under chained renames is made wherever Engine has it OK\n";
 }
 
+// #324: a top-level playlist titled "T73 Folder/T73 Top" (B01) beside the
+// folder "T73 Folder", in the record and in Engine. rekordbox renames the
+// folder to "T73 Folder 2" and deletes the playlist; both saved. The
+// playlist is not inside the folder, so the folder's rename does not move
+// it: the delete is made at "T73 Folder/T73 Top", Engine has it no more,
+// and nothing is skipped.
+const d::BaselineTrack *recordedTrack(const d::RekordboxBaseline &record, const std::string &name);
+void testDeleteBesideRenamedFolder(bool withCreate)
+{
+    const auto stick = makeStick(withCreate ? "t73_deletebesiderenamedcreate" : "t73_deletebesiderenamed",
+                                 "m-after-R3d.db", "rekordbox-baseline-export128.tsv.gz");
+    std::string error;
+    auto record = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+    assert(record && error.empty());
+    std::string b01;
+    for (const auto &track : record->tracks) {
+        if (track.pathKey.find("t73-b01") != std::string::npos) {
+            b01 = track.pathKey;
+        }
+    }
+    assert(!b01.empty());
+    const d::BaselineTrack *b07 = recordedTrack(*record, "b07");
+    assert(b07);
+    std::uint32_t folderId = 0;
+    std::uint32_t highest = 0;
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter pdb(pathToUtf8(stick.pioneer / "rekordbox" / "export.pdb"));
+        for (const auto &node : pdb.playlistTree()) {
+            highest = std::max(highest, node.id);
+            if (node.name == "T73 Folder" && node.isFolder) {
+                folderId = node.id;
+            }
+        }
+        assert(folderId != 0);
+        assert(pdb.renamePlaylist(folderId, "T73 Folder 2"));
+        if (withCreate) {
+            // The new "T73 Folder 2/T73 Top" spells what the old top-level
+            // playlist becomes if the folder's rename is wrongly applied.
+            const std::uint32_t newId = pdb.createPlaylist(folderId, "T73 Top", false);
+            assert(newId != 0);
+            assert(pdb.appendPlaylistEntries(newId, {b07->pdbId}) == 1);
+        }
+        assert(pdb.commit());
+    }
+    for (const auto &playlist : record->playlists) {
+        highest = std::max(highest, playlist.id);
+    }
+    const std::uint32_t topId = highest + 100;
+    const std::string top = "T73 Folder/T73 Top";
+    record->playlists.push_back(d::BaselinePlaylist{topId, 0, false, top, {b01}});
+    assert(seabass::infrastructure::local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {},
+                                                                    &error));
+    const std::string enginePath = pathToUtf8(stick.engine);
+    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{top}, true) > 0);
+    assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, top, trackIdOf(stick, "B01")));
+    const std::string topTitle = "SELECT count(*) FROM Playlist WHERE title = 'T73 Folder/T73 Top';";
+    assert(testing::sqlScalar(stick.db, topTitle) == 1);
+
+    RekordboxExportSyncController controller;
+    analyze(controller, stick);
+    const auto got = listed(controller);
+    for (const auto &row : got) {
+        std::cout << "  lists: " << row << "\n";
+    }
+    std::multiset<std::string> want{"[x] rename T73 Folder to T73 Folder 2",
+                                    "[x] delete playlist T73 Folder/T73 Top (1)"};
+    if (withCreate) {
+        want.insert("[x] create playlist T73 Folder 2/T73 Top");
+        want.insert("[x] put into T73 Folder 2/T73 Top: " + b07->pathKey + " after (first)");
+    }
+    assert(sameList(want, got));
+    controller.stageSelected();
+    assert(controller.errorMessage().isEmpty());
+    LibraryEditSession *session = sessionOf(stick);
+    std::string staged;
+    for (const auto &change : session->pendingChanges()) {
+        std::cout << "    staged: " << change->description().toStdString() << "\n";
+        staged += change->description().toStdString() + "\n";
+    }
+    const QVariantMap summary = waitForSave(session, controller, false);
+    const auto left = testing::sqlScalar(stick.db, topTitle);
+    const auto made = testing::sqlScalar(
+        stick.db, "SELECT count(*) FROM Playlist p JOIN Playlist f ON p.parentListId = f.id"
+                  " WHERE p.title = 'T73 Top' AND f.title = 'T73 Folder 2';");
+    if (withCreate && made != 1) {
+        std::cerr << "FAIL: the new \"T73 Folder 2/T73 Top\" is gone (" << made << " in Engine)\n";
+    }
+    if (left != 0 || summary.value("skipped").toInt() != 0) {
+        std::cerr << "FAIL: the delete of top-level \"" << top << "\" was not made (" << left << " left in Engine, "
+                  << summary.value("skipped").toInt() << " skipped)\n";
+    }
+    assert(staged.find("Delete the playlist \"" + top + "\"") != std::string::npos);
+    assert(left == 0);
+    assert(summary.value("skipped").toInt() == 0);
+    assert(summary.value("written").toInt() == summary.value("total").toInt());
+    assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title = 'T73 Folder 2';") == 1);
+    if (withCreate) {
+        assert(made == 1);
+    }
+    const auto after = seabass::infrastructure::local::readRekordboxBaseline(stick.root, &error);
+    assert(after && error.empty());
+    assert(!after->findPlaylist(topId) && "the record holds what was applied");
+    std::cout << (withCreate ? "deletebesiderenamedcreate" : "deletebesiderenamed") << ": a top-level \"A/B\" is deleted where it is beside a renamed folder A OK\n";
+}
+
 // #128: a new playlist inside a folder under an open conflict. The stick
 // as the players left it (export 128, the record at 128), then: "T73
 // Folder" deleted in Engine DJ, and in rekordbox renamed to "T73 Folder
@@ -5023,7 +5135,7 @@ int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: testshark_t73_test <tests/fixtures/testshark_t73> fixture|proposal|save|insync|replay|analysis|create|cuesync|folder|reused|reusedrenamed|renamedparent|conflictedparent|deleteunderunticked|deletechained|foldermovedout|folderholdsown|reusedpulled|reusedpath|kindrefused|remembered\n";
+        std::cerr << "usage: testshark_t73_test <tests/fixtures/testshark_t73> fixture|proposal|save|insync|replay|analysis|create|cuesync|folder|reused|reusedrenamed|renamedparent|conflictedparent|deleteunderunticked|deletechained|deletebesiderenamed|deletebesiderenamedcreate|foldermovedout|folderholdsown|reusedpulled|reusedpath|kindrefused|remembered\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -5075,6 +5187,10 @@ int main(int argc, char **argv)
         testDeleteUnderUntickedRename();
     } else if (which == "deletechained") {
         testDeleteUnderChainedRenames();
+    } else if (which == "deletebesiderenamed") {
+        testDeleteBesideRenamedFolder(false);
+    } else if (which == "deletebesiderenamedcreate") {
+        testDeleteBesideRenamedFolder(true);
     } else if (which == "foldermovedout") {
         testFolderDeleteWithUntickedMoveOut();
     } else if (which == "folderholdsown") {

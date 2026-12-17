@@ -52,7 +52,6 @@ const std::map<std::string, int> &allowlist()
 {
     static const std::map<std::string, int> all = {
         {"src/cli/main.cpp", 1},
-        {"src/domain/engine_update_planning.cpp", 1},
         {"src/domain/rekordbox_baseline.cpp", 1},
         {"src/domain/rekordbox_xml.cpp", 1},
         {"src/gui/edit/changes/playlist_edit_changes.cpp", 2},

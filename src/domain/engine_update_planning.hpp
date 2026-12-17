@@ -249,6 +249,10 @@ struct PlaylistDelete
     // the renames it staged before the delete applied to it
     // (pathAfterRenames), never by `path`, which assumes them all.
     std::string pathNow;
+    // The ids of the playlist and of the folders above it in the record:
+    // only a rename of one of these moves it. A top-level "A/B" is not
+    // inside folder A, so A's rename leaves it where it is (#324).
+    std::vector<std::uint32_t> movedBy;
     bool folder = false;
     int engineMembers = 0;
 };
@@ -538,8 +542,19 @@ public:
 // builds, unlike std::hash.
 std::string engineUpdateStateHash(std::string_view canonicalState);
 
-// `path` where Engine has it after `renames` (from, to), applied in their
-// order: a rename of the path itself or of a folder above it moves it.
-std::string pathAfterRenames(std::string path, const std::vector<std::pair<std::string, std::string>> &renames);
+// One rename of a save, in its order: the id it renames, from, to.
+struct RenameStep
+{
+    std::uint32_t pdbId = 0;
+    std::string fromPath;
+    std::string toPath;
+};
+
+// `path` where Engine has it after `renames`, applied in their order: only
+// the renames of an id in `movedBy` (the playlist's own and its folders',
+// PlaylistDelete::movedBy) move it. A title may hold a "/", so a rename
+// whose from-path merely starts the path is no reason (#324).
+std::string pathAfterRenames(std::string path, const std::vector<RenameStep> &renames,
+                             const std::vector<std::uint32_t> &movedBy);
 
 }  // namespace seabass::domain
