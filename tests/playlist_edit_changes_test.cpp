@@ -1383,6 +1383,78 @@ int main(int argc, char **argv)
                    && "no twin made in Engine");
         }
         std::cout << "case 13m (Align writes a paired folder through its child; never makes the child in Engine) OK\n";
+
+        // n. A paired folder deleted on the Pioneer side in Browse (its
+        //    child first, then the folder, in one save): its pairing goes
+        //    in the same save, so no later folder on a reused id finds it.
+        //    The others stay.
+        {
+            makeFolder("Dropped", "", {});
+            assert(save(addTo("Dropped", A01)).appliedIds.size() == 1);
+            const std::string paired = pairsText();
+            const std::string droppedTail = "\t" + std::to_string(engineIdOf("Dropped")) + "\tDropped\n";
+            assert(paired.find(droppedTail) != std::string::npos && "precondition: paired");
+            const QStringList pioneerOnly{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult deleted = runSaveLoop(
+                {std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "Dropped/Dropped tracks", pioneerOnly),
+                 std::make_shared<DeleteFolderChange>(pioneerQ, libraryQ, std::vector<std::string>{"Dropped"},
+                                                      pioneerOnly)},
+                ctx);
+            if (!deleted.error.isEmpty()) {
+                std::cerr << "case 13n: \"" << deleted.error.toStdString() << "\"\n";
+            }
+            assert(deleted.error.isEmpty() && deleted.appliedIds.size() == 2);
+            const std::string now = pairsText();
+            if (now.find(droppedTail) != std::string::npos) {
+                std::cerr << "case 13n pairs:\n" << now;
+            }
+            assert(now.find(droppedTail) == std::string::npos && "the deleted folder's pairing is gone");
+            for (std::string::size_type line = 0; line < paired.size();) {
+                const auto end = paired.find('\n', line);
+                const std::string row = paired.substr(line, end - line + 1);
+                if (row.find(droppedTail) == std::string::npos) {
+                    assert(now.find(row) != std::string::npos && "the other pairings stay");
+                }
+                line = end + 1;
+            }
+        }
+        std::cout << "case 13n (a paired folder deleted on the Pioneer side takes its pairing along) OK\n";
+
+        // o. A paired folder moved in Browse: moved in Engine too, the
+        //    pairing follows to the new Engine path; moved on the Pioneer
+        //    side only, it no longer stands for that Engine playlist and
+        //    goes. Both in the same save as the move.
+        {
+            makeFolder("Mover", "", {});
+            makeFolder("Dest", "", {});
+            assert(save(addTo("Mover", A01)).appliedIds.size() == 1);
+            const std::string moverId = std::to_string(engineIdOf("Mover"));
+            assert(pairsText().find("\t" + moverId + "\tMover\n") != std::string::npos && "precondition: paired");
+            result = save(std::make_shared<MovePlaylistChange>(pioneerQ, libraryQ, std::vector<std::string>{"Mover"},
+                                                               std::vector<std::string>{"Dest"}, "", all));
+            assert(result.appliedIds.size() == 1);
+            std::string now = pairsText();
+            if (now.find("\t" + moverId + "\tDest/Mover\n") == std::string::npos) {
+                std::cerr << "case 13o pairs:\n" << now;
+            }
+            assert(now.find("\t" + moverId + "\tDest/Mover\n") != std::string::npos
+                   && now.find("\t" + moverId + "\tMover\n") == std::string::npos
+                   && "moved everywhere: the pairing follows to the new Engine path");
+
+            const QStringList pioneerOnly{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
+            result = save(std::make_shared<MovePlaylistChange>(pioneerQ, libraryQ,
+                                                               std::vector<std::string>{"Dest", "Mover"},
+                                                               std::vector<std::string>{}, "", pioneerOnly));
+            assert(result.appliedIds.size() == 1);
+            now = pairsText();
+            if (now.find("\t" + moverId + "\t") != std::string::npos) {
+                std::cerr << "case 13o pairs:\n" << now;
+            }
+            assert(now.find("\t" + moverId + "\t") == std::string::npos
+                   && "moved on the Pioneer side only: the pairing goes");
+        }
+        std::cout << "case 13o (a paired folder moved: the pairing follows Engine, or goes) OK\n";
     }
 
     // 13b. A path Engine spells twice (the folder Twice holding Child, and a

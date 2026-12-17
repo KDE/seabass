@@ -380,6 +380,17 @@ void stageTracksChildren(SaveContext &ctx, const std::string &stickRoot, domain:
     });
 }
 
+// The undo copy of the pairing file, for a change that may write it
+// (#361): Undo puts it back, or removes it when there was none.
+BackupTarget tracksChildrenBackup(const QString &pioneerRoot, const char *label)
+{
+    BackupTarget pairs{pathToUtf8(infrastructure::paths::stickPlaylistTracksChildren(
+                           pathFromUtf8(stickRootOfPioneer(pioneerRoot)))),
+                       label};
+    pairs.removeOnRestoreIfAbsent = true;
+    return pairs;
+}
+
 // One library's tree, as the child lookup reads it.
 struct TreeNode
 {
@@ -2849,6 +2860,11 @@ bool writableName(const std::string &name)
 struct MovePlan
 {
     bool write = false;
+    // The node moved is a folder (rekordbox, OneLibrary).
+    bool isFolder = false;
+    // The ids of the node moved and of every node inside it (rekordbox,
+    // OneLibrary): the folders whose pairings move along.
+    std::set<std::int64_t> subtree;
     std::int64_t id = 0;
     std::int64_t parentId = 0;
     std::optional<std::int64_t> beforeId;
@@ -2952,7 +2968,13 @@ QStringList MovePlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> MovePlaylistChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, TreeMoveLabel);
+    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, TreeMoveLabel);
+    // #361: a Pioneer folder's pairing with its "<name> tracks" playlist
+    // follows the folder, or goes with it.
+    if (m_libraries.contains(QStringLiteral("rekordbox")) || m_libraries.contains(QStringLiteral("onelibrary"))) {
+        targets.push_back(tracksChildrenBackup(m_pioneerRoot, TreeMoveLabel));
+    }
+    return targets;
 }
 
 ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
@@ -2993,6 +3015,17 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
             return plan;
         }
         plan.id = static_cast<std::int64_t>(nodes.front().id);
+        plan.isFolder = nodes.front().isFolder;
+        plan.subtree.insert(plan.id);
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (const auto &node : tree) {
+                if (plan.subtree.count(static_cast<std::int64_t>(node.parentId)) > 0
+                    && plan.subtree.insert(static_cast<std::int64_t>(node.id)).second) {
+                    grew = true;
+                }
+            }
+        }
         if (!m_parent.empty()) {
             const auto parents = playlistNodesByTitles(tree, m_parent);
             if (parents.empty()) {
@@ -3207,6 +3240,16 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                                                          "done.")
                                               .arg(QString::fromStdString(name), QString::fromStdString(joined)));
         }
+        // #361: a moved Pioneer folder's pairing with its "<name> tracks"
+        // playlist (its own, and those of the folders inside it) follows
+        // to the new Engine path when Engine moves too; where only the
+        // Pioneer side moves, the pairing no longer stands for that Engine
+        // playlist and goes. Read before the first write, so a list
+        // Seabass cannot read changes nothing.
+        std::optional<TracksChildren> children;
+        if ((pdbPlan.write && pdbPlan.isFolder) || (oneLibraryPlan.write && oneLibraryPlan.isFolder)) {
+            children = tracksChildrenOf(ctx, stickRootOfPioneer(m_pioneerRoot));
+        }
         if (pdbPlan.write) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, TreeMoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
@@ -3242,6 +3285,40 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 ++done;
             } else {
                 leftAlone.push_back("Engine DJ has it in that place already");
+            }
+        }
+        if (children) {
+            std::string oldPath;
+            for (const auto &t : m_playlist) {
+                oldPath += (oldPath.empty() ? "" : "/") + t;
+            }
+            std::string newPath;
+            for (const auto &t : m_parent) {
+                newPath += t + "/";
+            }
+            newPath += title;
+            // By the Pioneer side's ids: the pairings of the folders moved
+            // there. The Engine path is the pair's spelling for a person
+            // and for the fit check, so it follows Engine's move.
+            const auto moved = [&](const domain::PlaylistTracksChild &p) {
+                const MovePlan &plan = p.format == "rekordbox" ? pdbPlan : oneLibraryPlan;
+                return (p.format == "rekordbox" || p.format == "onelibrary") && plan.write
+                       && plan.subtree.count(p.folderId) > 0;
+            };
+            const auto pairsBefore = children->pairs;
+            std::erase_if(children->pairs,
+                          [&](const domain::PlaylistTracksChild &p) { return !enginePlan.write && moved(p); });
+            if (enginePlan.write) {
+                for (auto &p : children->pairs) {
+                    if (moved(p) && p.enginePath.compare(0, oldPath.size(), oldPath) == 0) {
+                        p.enginePath = newPath + p.enginePath.substr(oldPath.size());
+                    }
+                }
+            }
+            if (children->pairs != pairsBefore) {
+                ctx.log().record("playlist-tree-move: \"" + name + "\" pairing with its Engine playlist "
+                                 + (enginePlan.write ? "follows it" : "dropped: Engine DJ's stays where it was"));
+                stageTracksChildren(ctx, stickRootOfPioneer(m_pioneerRoot), std::move(children->pairs));
             }
         }
     } catch (const std::exception &e) {
@@ -3598,7 +3675,13 @@ QStringList DeleteFolderChange::formatsTouched() const
 
 std::vector<BackupTarget> DeleteFolderChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderDeleteLabel);
+    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderDeleteLabel);
+    // #361: a Pioneer folder's pairing with its "<name> tracks" playlist
+    // follows the folder, or goes with it.
+    if (m_libraries.contains(QStringLiteral("rekordbox")) || m_libraries.contains(QStringLiteral("onelibrary"))) {
+        targets.push_back(tracksChildrenBackup(m_pioneerRoot, FolderDeleteLabel));
+    }
+    return targets;
 }
 
 bool DeleteFolderChange::playlistsGone() const
@@ -3727,6 +3810,14 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
                                           + QStringLiteral(" Keep the folder (its menu, Keep this folder); once "
                                                            "that is put right, delete it again."));
         }
+        // #361: a deleted folder's pairing with its "<name> tracks"
+        // playlist goes in the same save. Left behind, it would name
+        // whatever folder export.pdb gives the id next. Read before the
+        // first write, so a list Seabass cannot read changes nothing.
+        std::optional<TracksChildren> children;
+        if (pdbId || oneLibraryId) {
+            children = tracksChildrenOf(ctx, stickRootOfPioneer(m_pioneerRoot));
+        }
         if (pdbId) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, FolderDeleteLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
@@ -3760,6 +3851,17 @@ ChangeOutcome DeleteFolderChange::apply(SaveContext &ctx)
             }
             session.noteItemApplied();
             ++done;
+        }
+        if (children) {
+            const auto pairsBefore = children->pairs.size();
+            std::erase_if(children->pairs, [&](const domain::PlaylistTracksChild &p) {
+                return (pdbId && p.format == "rekordbox" && p.folderId == *pdbId)
+                       || (oneLibraryId && p.format == "onelibrary" && p.folderId == *oneLibraryId);
+            });
+            if (children->pairs.size() != pairsBefore) {
+                ctx.log().record("folder-delete: \"" + spoken + "\" no longer paired with an Engine playlist");
+                stageTracksChildren(ctx, stickRootOfPioneer(m_pioneerRoot), std::move(children->pairs));
+            }
         }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
