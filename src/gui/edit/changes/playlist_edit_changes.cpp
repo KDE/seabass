@@ -2017,12 +2017,50 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
 {
     const std::string pioneer = m_pioneerRoot.toStdString();
     size_t removed = 0;
+    // #361: where Engine's playlist is a folder on the Pioneer side, its
+    // own tracks are in the folder's paired "<name> tracks" playlist: the
+    // track comes out of that one too, in the same save. Only a pairing
+    // Seabass can show is still its own (pairedChildIn()); any other is
+    // left for Sync to ask about.
+    const bool engineToo = m_libraries.contains(QStringLiteral("engine"));
+    const std::string stickRoot = stickRootOfPioneer(m_pioneerRoot);
+    const auto pairedChild = [&](const std::string &format, std::int64_t folderId, const std::vector<TreeNode> &tree,
+                                 const std::function<std::vector<std::string>(std::int64_t)> &filesOf)
+        -> std::optional<std::int64_t> {
+        if (!engineToo) {
+            return std::nullopt;
+        }
+        FormatWriteSession &engine =
+            sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 1, RemoveLabel);
+        const auto engineId = engineListIdOf(engine.writeRoot(), m_playlist);
+        if (!engineId) {
+            return std::nullopt;
+        }
+        const TracksChildren children = tracksChildrenOf(ctx, stickRoot);
+        std::int64_t childId = 0;
+        const auto onlyEngine = [&](std::int64_t id) {
+            return onlyEngineTracks(ctx, m_enginePath, *engineId, filesOf(id), RemoveLabel);
+        };
+        if (pairedChildIn(children.pairs, format, folderId, *engineId, m_playlist, tree, onlyEngine, childId)
+            != PairedChild::Valid) {
+            return std::nullopt;
+        }
+        return childId;
+    };
     try {
         if (m_libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RemoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
-            const auto playlist = pdbPlaylistId(rows, m_playlist);
+            auto playlist = pdbPlaylistId(rows, m_playlist);
             const auto ids = rows.trackIdsForFile(pioneer, m_filePath);
+            if (playlist && !ids.empty() && folderAt(rows.playlistTree(), m_playlist)) {
+                const std::uint32_t folderId = *playlist;
+                const auto child =
+                    pairedChild("rekordbox", folderId, treeNodesOf(rows.playlistTree()), [&](std::int64_t childId) {
+                        return pdbPlaylistFiles(rows, stickRoot, static_cast<std::uint32_t>(childId));
+                    });
+                playlist = child ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(*child)) : std::nullopt;
+            }
             if (playlist && !ids.empty()) {
                 const size_t n = rows.removePlaylistEntries(*playlist, std::set<uint32_t>(ids.begin(), ids.end()));
                 if (n > 0) {
@@ -2034,9 +2072,33 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
         }
         if (m_libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), RemoveLabel);
-            requireOneOneLibraryPlaylist(sharedOneLibraryWriter(ctx, pioneer), m_playlist);
+            auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+            requireOneOneLibraryPlaylist(writer, m_playlist);
+            std::string path = m_playlist;
+            if (writer.playlistCountAtPath(m_playlist) == 1 && folderAt(writer.playlistTree(), m_playlist)) {
+                const auto tree = writer.playlistTree();
+                std::int64_t folderId = 0;
+                for (const auto &[node, spelled] : spelledPaths(tree)) {
+                    folderId = spelled == m_playlist ? node.id : folderId;
+                }
+                const auto child = pairedChild("onelibrary", folderId, treeNodesOf(tree), [&](std::int64_t childId) {
+                    return oneLibraryPlaylistFiles(writer, stickRoot, childId);
+                });
+                std::string childName;
+                for (const auto &node : tree) {
+                    childName = child && node.id == *child ? node.name : childName;
+                }
+                if (!childName.empty()) {
+                    path = m_playlist + "/" + childName;
+                    if (writer.playlistCountAtPath(path) != 1) {
+                        throw std::runtime_error("OneLibrary has more than one \"" + path
+                                                 + "\", so Seabass cannot tell which one holds the tracks of \""
+                                                 + m_playlist + "\". Rename one of them in rekordbox, then save again.");
+                    }
+                }
+            }
             try {
-                removed += sharedOneLibraryWriter(ctx, pioneer).removeFromPlaylist(m_playlist, m_filePath) ? 1 : 0;
+                removed += writer.removeFromPlaylist(path, m_filePath) ? 1 : 0;
             } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                 // OneLibrary does not list the file: nothing to take out.
             }

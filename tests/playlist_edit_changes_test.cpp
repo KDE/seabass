@@ -1307,6 +1307,29 @@ int main(int argc, char **argv)
             fs::remove_all(inTheWay);
         }
         std::cout << "case 13k (the pairing file cannot be written: the save goes back whole) OK\n";
+
+        // l. A track taken out of the Engine playlist comes out of its
+        //    "<name> tracks" playlist on the Pioneer side too, in the same
+        //    save; the other tracks stay.
+        {
+            makeFolder("Out", "", {});
+            assert(save(addTo("Out", A04)).appliedIds.size() == 1);
+            assert(save(addTo("Out", A05)).appliedIds.size() == 1);
+            assert((pdbChildrenOf("Out") == PdbChildren{{"Out tracks", {A04.pdbId, A05.pdbId}}, {"(folder's own)", {}}}));
+            result = save(std::make_shared<RemoveFromPlaylistChange>(pioneerQ, libraryQ, "Out", file(A04),
+                                                                     QStringLiteral("Tone a04"), all));
+            assert(result.appliedIds.size() == 1);
+            pdb = pdbChildrenOf("Out");
+            if (pdb != PdbChildren{{"Out tracks", {A05.pdbId}}, {"(folder's own)", {}}}) {
+                printPdb(pdb);
+            }
+            assert((pdb == PdbChildren{{"Out tracks", {A05.pdbId}}, {"(folder's own)", {}}})
+                   && "export.pdb: out of the child too");
+            assert((oneLibraryChildrenOf("Out") == OneLibraryChildren{{"Out tracks", 1}, {"(folder's own)", 0}})
+                   && "OneLibrary: the same");
+            assert(engineMembers(library, "Out") == std::vector<std::int64_t>{engineId[A05.relative]});
+        }
+        std::cout << "case 13l (taken out of the Engine playlist, out of its paired child too) OK\n";
     }
 
     // 13b. A path Engine spells twice (the folder Twice holding Child, and a
