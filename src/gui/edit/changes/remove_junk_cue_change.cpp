@@ -181,6 +181,14 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
     JunkCueWriterContext &w = ctx.shared<JunkCueWriterContext>(
         "junk:" + m_track.format, [&]() { return std::make_unique<JunkCueWriterContext>(format, m_path, ctx); });
     auto remainingCues = cuesWithoutJunk(m_track, m_alsoRemove);
+    // A damaged analysis file would make the writer throw and fail the
+    // whole save: leave this track alone, before anything is backed up or
+    // written for it (cueFilesDamaged()).
+    if (cueFilesDamaged(ctx, m_track.format, m_path, m_track.sourceId)) {
+        noteDamagedCueFiles(ctx, m_track.title.empty() ? m_track.filename : m_track.title, m_track.format,
+                            m_track.sourceId, "junk-cue");
+        return ChangeOutcome::leaveAlone();
+    }
 
     if (format == "rekordbox") {
         const auto *pathIndex = sharedAnlzPathIndex(ctx, m_path);

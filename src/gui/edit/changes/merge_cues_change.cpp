@@ -162,6 +162,15 @@ ChangeOutcome MergeCuesChange::apply(SaveContext &ctx)
     LocalCueWriterContext &writer = ctx.shared<LocalCueWriterContext>(
         key, [&]() { return std::make_unique<LocalCueWriterContext>(m_format, m_path, ctx, oneLibraryPaths); });
 
+    // A damaged analysis file would make the writer throw and fail the
+    // whole save: leave this track alone, before anything is backed up,
+    // recorded or written for it (cueFilesDamaged()).
+    if (cueFilesDamaged(ctx, m_format.toStdString(), m_path, track.sourceId)) {
+        noteDamagedCueFiles(ctx, track.title.empty() ? track.filename : track.title, m_format.toStdString(),
+                            track.sourceId, "local-restore");
+        return ChangeOutcome::leaveAlone();
+    }
+
     if (m_format == "rekordbox") {
         // rekordbox stores cues per track (ANLZ files): back up this
         // track's own file, same as Sync's rekordbox path.

@@ -93,6 +93,7 @@
 #include "gui/edit/changes/sync_plan_change.hpp"
 #include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/changes/put_back_cues_change.hpp"
+#include "gui/edit/changes/remove_junk_cue_change.hpp"
 #include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -2285,6 +2286,261 @@ void cleanupRecords()
     });
 }
 
+// ---- a damaged analysis file leaves one track alone, not the save (#291) ---
+
+// The fixture's row of File with a 0-byte .DAT (a pulled stick leaves one),
+// and a second row with cues whose files are whole.
+struct DamagedStick
+{
+    Stick stick;
+    PathRow row;
+    std::optional<Track> other;
+    fs::path ext;
+    fs::path dat;
+    std::string extBefore;
+};
+
+const char *const OtherFile = "beats-D-lame-44100.mp3";
+
+std::optional<DamagedStick> damagedStick(const std::string &name)
+{
+    DamagedStick d{freshStick(name), {}, {}, {}, {}, {}};
+    d.row = pathRow(d.stick, "rekordbox");
+    d.other = rekordboxRowOf(d.stick, OtherFile);
+    if (!d.row.stored || !d.row.asRead || d.row.stored->cues.empty() || !d.other || d.other->cues.empty()) {
+        check(false, name + ": the fixture's two rows with cues");
+        return std::nullopt;
+    }
+    d.row.asRead->format = "rekordbox";
+    d.other->format = "rekordbox";
+    d.ext = pathFromUtf8(rb::extAnlzPath(d.stick.pioneer(), d.row.stored->analysisFile));
+    d.dat = pathFromUtf8(rb::datAnlzPath(d.stick.pioneer(), d.row.stored->analysisFile));
+    d.extBefore = readAll(d.ext);
+    {
+        std::ofstream empty(d.dat, std::ios::binary | std::ios::trunc);
+    }
+    check(fs::exists(d.dat) && fs::file_size(d.dat) == 0, name + ": the .DAT is 0 bytes");
+    return d;
+}
+
+// The save went through, `damaged` was left alone with the note, its files
+// and cues as they were, and `healthy` (when given) was written.
+void leftAloneWithNote(const std::string &name, const DamagedStick &d, const SaveLoopResult &result,
+                       const QString &damaged, const QString &healthy = {})
+{
+    check(result.error.isEmpty(), name + ": the save itself goes through: " + result.error.toStdString());
+    if (!damaged.isEmpty()) {
+        check(result.leftAloneIds.contains(damaged),
+              name + ": the damaged track is left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+    }
+    if (!healthy.isEmpty()) {
+        check(result.appliedIds.contains(healthy) && !result.leftAloneIds.contains(healthy),
+              name + ": the healthy track is written: " + result.appliedIds.join(QLatin1Char(' ')).toStdString());
+    }
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    check(notes.contains(QStringLiteral("analysis file for cue points")), name + ": the summary says why: " + notes.toStdString());
+    const Track &stored = *d.row.stored;
+    check(notes.contains(QString::fromStdString(stored.title.empty() ? stored.filename : stored.title)),
+          name + ": the summary names the track: " + notes.toStdString());
+    check(!notes.contains(QStringLiteral("bad magic")) && !notes.contains(QStringLiteral("ANLZ")),
+          name + ": no raw error in the summary: " + notes.toStdString());
+    check(readAll(d.ext) == d.extBefore, name + ": the .EXT is byte for byte as it was");
+    check(fs::file_size(d.dat) == 0, name + ": the .DAT is still 0 bytes");
+    const std::optional<Track> after = rekordboxRow(d.stick);
+    check(after && exactly(after->cues, stored.cues),
+          name + ": the row's cues are exactly as they were: " + (after ? describe(after->cues) : std::string("unread")));
+}
+
+std::shared_ptr<AddCueChange> addCueOnto(const Stick &stick, const Track &row)
+{
+    return std::make_shared<AddCueChange>(QStringLiteral("rekordbox"), stick.pioneerQ(), QString::fromStdString(row.sourceId),
+                                          5000.0, QStringLiteral("hot"), 8, QStringLiteral("#ffcc00"), QString(), false,
+                                          0.0, QStringLiteral("t"));
+}
+
+bool hasHotAt(const std::optional<Track> &row, int pad, double ms)
+{
+    return row && std::any_of(row->cues.begin(), row->cues.end(), [&](const CuePoint &c) {
+               return c.kind == CuePoint::Kind::Hot && static_cast<int>(c.hotCueNumber) == pad && near(c.positionMs, ms);
+           });
+}
+
+bool hasMemoryAt(const std::optional<Track> &row, double ms)
+{
+    return row && std::any_of(row->cues.begin(), row->cues.end(), [&](const CuePoint &c) {
+               return c.kind == CuePoint::Kind::Memory && near(c.positionMs, ms);
+           });
+}
+
+void damagedAddCue()
+{
+    const std::optional<DamagedStick> d = damagedStick("damaged_add_cue");
+    if (!d) {
+        return;
+    }
+    const auto damaged = addCueOnto(d->stick, *d->row.asRead);
+    const auto healthy = addCueOnto(d->stick, *d->other);
+    const SaveLoopResult result = save(d->stick, {damaged, healthy});
+    leftAloneWithNote("damaged add cue", *d, result, damaged->id(), healthy->id());
+    check(hasHotAt(rekordboxRowOf(d->stick, OtherFile), 8, 5000.0), "damaged add cue: the healthy track has the new cue");
+}
+
+void damagedCopyCues()
+{
+    const std::optional<DamagedStick> d = damagedStick("damaged_copy_cues");
+    if (!d) {
+        return;
+    }
+    // One group, two copies: the damaged one is left alone, the other
+    // gets the cues.
+    DuplicatesCopyOp op = copyOnto(d->row, firstMoved(d->row.asRead->cues, 3.0), 0.0);
+    op.source.cues.push_back(memory(7000.0));
+    op.targets = {*d->row.asRead, *d->other};
+    op.targetShiftMs = {0.0, 0.0};
+    const auto change =
+        std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), d->row.catalog, QStringLiteral("group"), op);
+    const SaveLoopResult result = save(d->stick, {change});
+    leftAloneWithNote("damaged copy cues", *d, result, {}, change->id());
+    check(hasMemoryAt(rekordboxRowOf(d->stick, OtherFile), 7000.0), "damaged copy cues: the healthy copy has the cues");
+
+    // Every copy of the group damaged: the group is left alone.
+    const std::optional<DamagedStick> all = damagedStick("damaged_copy_cues_all");
+    if (!all) {
+        return;
+    }
+    const auto alone = std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), all->row.catalog,
+                                                        QStringLiteral("group"),
+                                                        copyOnto(all->row, firstMoved(all->row.asRead->cues, 3.0), 0.0));
+    leftAloneWithNote("damaged copy cues, the only copy", *all, save(all->stick, {alone}), alone->id());
+}
+
+std::shared_ptr<MergeCuesChange> mergeOnto(const PathRow &row, const Track &track)
+{
+    domain::RestoreCandidate candidate;
+    candidate.stickTrack = track;
+    candidate.localTrack = track;
+    candidate.mergedCues = track.cues;
+    candidate.mergedCues.push_back(memory(7000.0));
+    return std::make_shared<MergeCuesChange>(QStringLiteral("rekordbox"), row.catalog, candidate);
+}
+
+void damagedMergeCues()
+{
+    const std::optional<DamagedStick> d = damagedStick("damaged_merge_cues");
+    if (!d) {
+        return;
+    }
+    const auto damaged = mergeOnto(d->row, *d->row.asRead);
+    const auto healthy = mergeOnto(d->row, *d->other);
+    const SaveLoopResult result = save(d->stick, {damaged, healthy});
+    leftAloneWithNote("damaged merge cues", *d, result, damaged->id(), healthy->id());
+    check(hasMemoryAt(rekordboxRowOf(d->stick, OtherFile), 7000.0), "damaged merge cues: the healthy track has the merged cue");
+}
+
+void damagedJunkCue()
+{
+    const std::optional<DamagedStick> d = damagedStick("damaged_junk_cue");
+    if (!d) {
+        return;
+    }
+    // The first cue of each, named as the one to take away.
+    const auto damaged =
+        std::make_shared<RemoveJunkCueChange>(d->row.catalog, *d->row.asRead, std::vector<CuePoint>{d->row.asRead->cues.front()});
+    const auto healthy =
+        std::make_shared<RemoveJunkCueChange>(d->row.catalog, *d->other, std::vector<CuePoint>{d->other->cues.front()});
+    const SaveLoopResult result = save(d->stick, {damaged, healthy});
+    leftAloneWithNote("damaged junk cue", *d, result, damaged->id(), healthy->id());
+    const std::optional<Track> otherAfter = rekordboxRowOf(d->stick, OtherFile);
+    check(otherAfter && otherAfter->cues.size() + 1 == d->other->cues.size(),
+          "damaged junk cue: the healthy track lost the cue: " + (otherAfter ? describe(otherAfter->cues) : std::string("unread")));
+}
+
+std::size_t rowsOfFile(const Stick &stick, const std::string &file)
+{
+    infrastructure::rekordbox::KaitaiRekordboxReader reader(stick.pioneer());
+    std::size_t n = 0;
+    for (const Track &row : reader.readTracks()) {
+        n += pathFromUtf8(row.filePath).filename() == pathFromUtf8(file) ? 1 : 0;
+    }
+    return n;
+}
+
+std::shared_ptr<CleanupGroupChange> cleanupOf(const Stick &stick, const PathRow &row, const Track &survivor)
+{
+    const std::optional<Track> doomed = deviceLibraryCopyOf(stick, survivor);
+    if (!doomed) {
+        check(false, "the copy to remove");
+    }
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = survivor;
+    plan.toRemove = {doomed.value_or(Track{})};
+    plan.group.tracks = {plan.survivor, plan.toRemove.front()};
+    plan.removedShiftMs = {0.0};
+    plan.mergedCuesForSurvivor = survivor.cues;
+    plan.mergedCuesForSurvivor.push_back(memory(7000.0));
+    return std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), row.catalog, plan, 2);
+}
+
+void damagedCleanup()
+{
+    const std::optional<DamagedStick> d = damagedStick("damaged_cleanup");
+    if (!d) {
+        return;
+    }
+    const auto damaged = cleanupOf(d->stick, d->row, *d->row.asRead);
+    const auto healthy = cleanupOf(d->stick, d->row, *d->other);
+    check(rowsOfFile(d->stick, File) == 2 && rowsOfFile(d->stick, OtherFile) == 2, "damaged cleanup: two copies of each");
+    const SaveLoopResult result = save(d->stick, {damaged, healthy});
+    leftAloneWithNote("damaged cleanup", *d, result, damaged->id(), healthy->id());
+    check(rowsOfFile(d->stick, File) == 2, "damaged cleanup: no copy of the damaged track is removed");
+    check(rowsOfFile(d->stick, OtherFile) == 1, "damaged cleanup: the healthy group's copy is removed");
+    check(hasMemoryAt(rekordboxRowOf(d->stick, OtherFile), 7000.0), "damaged cleanup: the healthy survivor has the merged cue");
+}
+
+// A .EXT that is not there is not a damaged file: the writer throws on the
+// file it cannot open and the save fails with that error, for every one of
+// these changes. No note calls anything damaged, nothing is left alone.
+void missingStillFails()
+{
+    using Make = std::function<std::shared_ptr<PendingChange>(const Stick &, const PathRow &)>;
+    const std::vector<std::pair<std::string, Make>> kinds = {
+        {"add cue", [](const Stick &stick, const PathRow &row) { return addCueOnto(stick, *row.asRead); }},
+        {"copy cues",
+         [](const Stick &, const PathRow &row) {
+             return std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), row.catalog, QStringLiteral("group"),
+                                                     copyOnto(row, firstMoved(row.asRead->cues, 3.0), 0.0));
+         }},
+        {"merge cues", [](const Stick &, const PathRow &row) { return mergeOnto(row, *row.asRead); }},
+        {"junk cue",
+         [](const Stick &, const PathRow &row) {
+             return std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead,
+                                                          std::vector<CuePoint>{row.asRead->cues.front()});
+         }},
+        {"cleanup", [](const Stick &stick, const PathRow &row) { return cleanupOf(stick, row, *row.asRead); }},
+    };
+    for (const auto &[kind, make] : kinds) {
+        const std::string name = "missing " + kind;
+        const Stick stick = freshStick("missing_still_fails");
+        PathRow row = pathRow(stick, "rekordbox");
+        if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+            check(false, name + ": the fixture's row with cues");
+            continue;
+        }
+        row.asRead->format = "rekordbox";
+        // Made first: Add Cue reads the track when it is made.
+        const auto change = make(stick, row);
+        const fs::path ext = pathFromUtf8(rb::extAnlzPath(stick.pioneer(), row.stored->analysisFile));
+        fs::remove(ext);
+        check(!fs::exists(ext), name + ": the .EXT is gone");
+        const SaveLoopResult result = save(stick, {change});
+        check(!result.error.isEmpty(), name + ": the save gives an error");
+        check(result.leftAloneIds.isEmpty() && result.skippedIds.isEmpty(),
+              name + ": the track is not left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        check(!notes.contains(QStringLiteral("damaged")), name + ": no note says damaged: " + notes.toStdString());
+    }
+}
+
 // ---- a cue that moves keeps its name, colour and the rest (#239) ----------
 
 using testing::DjName;
@@ -3599,6 +3855,18 @@ int main(int argc, char **argv)
         copyCuesSkip();
     } else if (which == "merge-cues-records") {
         mergeCuesRecords();
+    } else if (which == "damaged-add-cue") {
+        damagedAddCue();
+    } else if (which == "damaged-copy-cues") {
+        damagedCopyCues();
+    } else if (which == "damaged-merge-cues") {
+        damagedMergeCues();
+    } else if (which == "damaged-junk-cue") {
+        damagedJunkCue();
+    } else if (which == "damaged-cleanup") {
+        damagedCleanup();
+    } else if (which == "missing-still-fails") {
+        missingStillFails();
     } else if (which == "repair-records") {
         repairRecords();
     } else if (which == "restore-metadata-records") {

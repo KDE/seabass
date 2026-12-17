@@ -4,6 +4,7 @@
 
 #include "gui/edit/changes/copy_cues_change.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -208,8 +209,30 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     // copy that gets no cue (below) is not written, and not recorded. A
     // record that cannot be written leaves the whole group alone.
     auto *engine = dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(format.writer.get());
+    // A copy whose analysis file is damaged would make the writer throw
+    // and fail the whole save: it is left alone, before anything is
+    // recorded, backed up or written for it, and the other copies get
+    // their cues (cueFilesDamaged()).
+    std::vector<bool> damaged(m_op.targets.size(), false);
+    size_t toWrite = 0;
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
         if (m_targetCues[i].empty() && !m_op.source.cues.empty()) {
+            continue;
+        }
+        const auto &target = m_op.targets[i];
+        if (cueFilesDamaged(ctx, m_format.toStdString(), m_path, target.sourceId)) {
+            damaged[i] = true;
+            noteDamagedCueFiles(ctx, target.title.empty() ? target.filename : target.title, m_format.toStdString(),
+                                target.sourceId, "duplicate-cue-consolidation");
+            continue;
+        }
+        ++toWrite;
+    }
+    if (toWrite == 0 && std::find(damaged.begin(), damaged.end(), true) != damaged.end()) {
+        return ChangeOutcome::leaveAlone();
+    }
+    for (size_t i = 0; i < m_op.targets.size(); ++i) {
+        if ((m_targetCues[i].empty() && !m_op.source.cues.empty()) || damaged[i]) {
             continue;
         }
         domain::Track row = m_op.targets[i];
@@ -225,6 +248,9 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     }
 
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
+        if (damaged[i]) {
+            continue;  // left alone above
+        }
         const auto &target = m_op.targets[i];
         const std::vector<domain::CuePoint> &cues = m_targetCues[i];
         const double shift = i < m_op.targetShiftMs.size() ? m_op.targetShiftMs[i] : 0.0;

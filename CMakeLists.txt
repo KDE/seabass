@@ -5734,6 +5734,7 @@ if(TARGET seabass_edit)
     foreach(_case first-wins dj-look backed-up-lines kept-lines player-edit unmoved file align-rekordbox align-engine continue-only align-onelibrary
         read-back align-refused align-damaged align-unreadable shard put-back-rekordbox put-back-engine
         put-back-moved-since sync-records sync-skip copy-cues-records copy-cues-skip merge-cues-records
+        damaged-add-cue damaged-copy-cues damaged-merge-cues damaged-junk-cue damaged-cleanup missing-still-fails
         repair-records restore-metadata-records restore-metadata-onelibrary-records restore-metadata-skip
         cleanup-records cli-sync codec-name put-back-name keyless-refused cli-sync-write-fails memory-inserted cli-sync-engine-half settle-rekordbox settle-onelibrary settle-unreadable file-with write-whole aside-hooks
         cli-sync-start-cue-rekordbox cli-sync-start-cue-onelibrary
