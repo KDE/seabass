@@ -792,6 +792,13 @@ ApplicationWindow {
                     targetRekordboxPath: targetRekordboxPath,
                     targetEnginePath: targetEnginePath,
                 })
+            // Not every track of an import fits: the Free Up Space page of
+            // this stick, over this page.
+            onFreeUpSpaceRequested: stackView.push(pendingDeletionsPageComponent, {
+                stickLabel: scanPage.stickLabel,
+                rekordboxPath: scanPage.rekordboxPath,
+                enginePath: scanPage.enginePath,
+            })
             onRecordingsPageRequested: path => stackView.push(recordingsPageComponent, {
                 stickLabel: scanPage.stickLabel,
                 rekordboxPath: scanPage.rekordboxPath,

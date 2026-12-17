@@ -576,7 +576,8 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
                                     return known->second.track.listedIn.contains(library);
                                 });
             }
-            prepared.notImported.push_back({source, whyNot(entry, rootText), everywhere});
+            const bool noRoom = entry.verdict == domain::ImportVerdict::DoesNotFit;
+            prepared.notImported.push_back({source, whyNot(entry, rootText), everywhere, false, noRoom, entry.costBytes});
             if (entry.verdict == domain::ImportVerdict::PossibleDuplicate) {
                 prepared.possibleDuplicates.push_back(source);
             }
@@ -584,6 +585,30 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             prepared.notImported.push_back(left->second);
         } else {
             prepared.bytesToCopy += entry.offered.file.fileSizeBytes;
+        }
+    }
+    // Not every file fits: counted, and unless the person said to import
+    // what fits, asked before anything is copied, analysed or staged.
+    if (const size_t left = plan.count(domain::ImportVerdict::DoesNotFit); left > 0) {
+        ImportNoRoom noRoom;
+        noRoom.fit = static_cast<int>(plan.count(domain::ImportVerdict::Import));
+        noRoom.left = static_cast<int>(left);
+        for (const domain::ImportPlanEntry &entry : plan.entries) {
+            if (entry.verdict == domain::ImportVerdict::DoesNotFit) {
+                noRoom.needBytes += entry.costBytes;
+            }
+        }
+        noRoom.roomLeftBytes = plan.roomLeftBytes;
+        noRoom.reserveBytes = stick.reserveBytes;
+        noRoom.anythingFits = noRoom.fit > 0 || !prepared.staged.addedToPlaylist.empty();
+        prepared.noRoom = noRoom;
+        if (!request.importWhatFits) {
+            prepared.ask = true;
+            prepared.staged = {};
+            prepared.notImported.clear();
+            prepared.possibleDuplicates.clear();
+            prepared.bytesToCopy = 0;
+            return prepared;
         }
     }
     if (request.onPlanned) {

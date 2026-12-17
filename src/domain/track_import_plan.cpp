@@ -571,6 +571,7 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
         return clusters > UINT64_MAX / cluster ? UINT64_MAX : clusters * cluster;
     };
     std::uint64_t room = stick.freeBytes > stick.reserveBytes ? stick.freeBytes - stick.reserveBytes : 0;
+    plan.roomBytes = room;
     const auto add = [](std::uint64_t a, std::uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; };
     const auto times = [](std::uint64_t a, std::uint64_t b) { return b != 0 && a > UINT64_MAX / b ? UINT64_MAX : a * b; };
     // What is written beside the audio file of the `nth` track imported
@@ -714,6 +715,7 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
             const std::uint64_t forFolders = newFolders * stick.clusterBytes;
             cost = add(add(forFile, forFolders), sideCost(file.durationSeconds, imported));
             if (cost > room) {
+                entry.costBytes = cost;
                 return ImportVerdict::DoesNotFit;
             }
             return ImportVerdict::Import;
@@ -744,6 +746,7 @@ ImportPlan planTrackImport(const std::vector<ImportFile> &offered, const ImportS
         }
         plan.entries.push_back(std::move(entry));
     }
+    plan.roomLeftBytes = room;
     return plan;
 }
 

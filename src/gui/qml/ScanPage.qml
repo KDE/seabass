@@ -32,6 +32,10 @@ Page {
     // "Show on the Recordings page" on a recording of Own Recordings: Clean
     // Up Recordings of this stick, at the recording at `path`.
     signal recordingsPageRequested(string path)
+    // "Free Up Space" when not every track of an import fits (#359): the
+    // Free Up Space page of this stick, pushed over this page, so edits
+    // that wait for Save stay where they are.
+    signal freeUpSpaceRequested()
     // "Export to another stick..." in a playlist's menu, with the stick
     // picked: Export Playlist to Another Stick (#347) of `playlist` (its
     // full path) onto that stick.
@@ -743,6 +747,10 @@ Page {
                                              ? qsTr("Not analysed again") : qsTr("Not imported"));
             }
         }
+        function onNoRoomAsked() {
+            importNoRoomDialog.noRoom = root.trackImportController.noRoom;
+            importNoRoomDialog.open();
+        }
         function onResultReady() {
             importResultDialog.outcome = root.trackImportController.lastResult;
             importResultDialog.open();
@@ -1057,6 +1065,39 @@ Page {
                 flat: true
                 text: importResultDialog.showNotImported ? qsTr("Hide them") : qsTr("Show them")
                 onClicked: importResultDialog.showNotImported = !importResultDialog.showNotImported
+            }
+        }
+        // Imported what fits: the rest said up front, with sizes, and
+        // where room is made.
+        RowLayout {
+            readonly property var noRoom: importResultDialog.outcome.noRoom ?? ({})
+            visible: (noRoom.left ?? 0) > 0
+            Layout.fillWidth: true
+            spacing: Theme.rowSpacing
+            SelectableText {
+                objectName: "importNoRoomText"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.WordWrap
+                text: {
+                    const noRoom = parent.noRoom;
+                    const left = noRoom.left ?? 0;
+                    const need = Theme.humanBytes(noRoom.needBytes ?? 0);
+                    const free = Theme.humanBytes(noRoom.roomLeftBytes ?? 0);
+                    return (left === 1
+                            ? qsTr("1 track did not fit on the stick. It needs %1, and the stick has %2 left.")
+                            : qsTr("%n tracks did not fit on the stick. They need %1, and the stick has %2 left.",
+                                   "", left))
+                        .arg(need).arg(free);
+                }
+            }
+            Button {
+                objectName: "importFreeUpSpaceButton"
+                visible: root.rekordboxPath.length > 0 || root.enginePath.length > 0
+                text: qsTr("Free Up Space")
+                onClicked: {
+                    importResultDialog.close();
+                    root.freeUpSpaceRequested();
+                }
             }
         }
         ScrollView {
@@ -1423,6 +1464,81 @@ Page {
                 text: qsTr("OK")
                 highlighted: true
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+    }
+
+    // Asked before an import when not every track fits on the stick
+    // (#359): nothing is staged or copied until the answer. Import nothing
+    // is the default, and what Escape and Free Up Space do. Free space is
+    // counted after the room Seabass keeps for saving the libraries.
+    SeabassDialog {
+        id: importNoRoomDialog
+        objectName: "importNoRoomDialog"
+        property var noRoom: ({})
+        // Import what fits pressed: answered as that once closed; closed
+        // any other way, nothing is imported.
+        property bool whatFits: false
+        readonly property int fit: noRoom.fit ?? 0
+        readonly property int left: noRoom.left ?? 0
+        readonly property bool anythingFits: noRoom.anythingFits === true
+        readonly property string need: Theme.humanBytes(noRoom.needBytes ?? 0)
+        readonly property string free: Theme.humanBytes(noRoom.roomLeftBytes ?? 0)
+        readonly property string stickName: root.stickLabel.length > 0 ? root.stickLabel : qsTr("the stick")
+        readonly property bool canFreeUp: root.rekordboxPath.length > 0 || root.enginePath.length > 0
+        severity: SeabassDialog.Warning
+        title: qsTr("Import tracks")
+        headline: fit > 0 ? qsTr("Not everything fits on %1.").arg(stickName)
+            : left === 1 ? qsTr("The track does not fit on %1.").arg(stickName)
+            : qsTr("None of the tracks fit on %1.").arg(stickName)
+        detailText: (fit > 0
+                ? qsTr("%1 of %2 tracks fit.").arg(fit).arg(fit + left) + " "
+                    + (left === 1
+                        ? qsTr("The other one needs %1, and the stick has %2 left after the ones that fit.")
+                        : qsTr("The other %n need %1, and the stick has %2 left after the ones that fit.", "", left))
+                        .arg(need).arg(free)
+                : (left === 1 ? qsTr("It needs %1, and the stick has %2 free.")
+                              : qsTr("The %n tracks need %1, and the stick has %2 free.", "", left))
+                    .arg(need).arg(free))
+            + " " + qsTr("Seabass also keeps %1 free on it for saving the libraries.")
+                .arg(Theme.humanBytes(noRoom.reserveBytes ?? 0))
+            + "\n\n" + (anythingFits
+                ? qsTr("Import what fits imports the tracks that fit and leaves the others out. Import nothing "
+                       + "leaves everything as it was.")
+                : qsTr("Import nothing leaves everything as it was."))
+            + (canFreeUp ? " " + qsTr("Free Up Space shows what can go from the stick to make room.") : "")
+        onAboutToShow: whatFits = false
+        onAccepted: whatFits = anythingFits
+        onClosed: {
+            if (whatFits) {
+                whatFits = false;
+                root.trackImportController.importWhatFits();
+            } else {
+                root.trackImportController.importNothing();
+            }
+        }
+        footer: DialogButtonBox {
+            Button {
+                objectName: "importNoRoomFreeUpButton"
+                visible: importNoRoomDialog.canFreeUp
+                text: qsTr("Free Up Space")
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    importNoRoomDialog.close();
+                    root.freeUpSpaceRequested();
+                }
+            }
+            Button {
+                objectName: "importNoRoomWhatFitsButton"
+                visible: importNoRoomDialog.anythingFits
+                text: qsTr("Import what fits")
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+            Button {
+                objectName: "importNoRoomNothingButton"
+                text: qsTr("Import nothing")
+                highlighted: true
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
         }
     }

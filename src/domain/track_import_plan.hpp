@@ -163,6 +163,10 @@ struct ImportPlanEntry
     std::string existingPath;
     // AlreadyOnStick: a library has a row for existingPath.
     bool inLibrary = false;
+    // DoesNotFit: what the file would have taken, the number the verdict
+    // compared with the room left (whole clusters, new folders, what is
+    // written beside it). 0 for every other verdict.
+    std::uint64_t costBytes = 0;
 };
 
 struct ImportPlan
@@ -171,6 +175,11 @@ struct ImportPlan
     std::vector<ImportPlanEntry> entries;
     // The Import entries together.
     std::uint64_t bytesToCopy = 0;
+    // The room for tracks before and after the Import entries: the
+    // stick's free bytes less its reserve, then less what each Import
+    // entry costs.
+    std::uint64_t roomBytes = 0;
+    std::uint64_t roomLeftBytes = 0;
 
     size_t count(ImportVerdict verdict) const;
 };

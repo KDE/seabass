@@ -139,7 +139,9 @@ class TrackImportController : public QObject
     // analysed and withGrid (of the staged tracks: how many Seabass
     // analysed, and how many of those got a beat grid), followedGrids
     // (the names of those whose grid follows a moving tempo), megabytes,
-    // playlist, playlistIsNew, note, notImported: [{name, why, onStick}],
+    // playlist, playlistIsNew, note, notImported: [{name, why, onStick,
+    // noRoom, needBytes}], noRoom (as the property below, when some files
+    // did not fit and the person said to import what fits),
     // possibleDuplicates, damagedTracks: [{name, why}], damagedNote,
     // unanalysedTracks: [{name, why, againMayHelp, againCannotHelp}] (the
     // staged tracks that go on without a beat grid from the analysis,
@@ -150,6 +152,15 @@ class TrackImportController : public QObject
     // (importPossibleDuplicates), `unanalysedTracks` analysed again
     // (analyseUnanalysedAgain).
     Q_PROPERTY(QVariantMap lastResult READ lastResult NOTIFY resultReady)
+    // Asked before an import onto a stick that has no room for every file
+    // (noRoomAsked()): {fit, left (tracks to copy that fit and that do
+    // not), needBytes (what the ones left out need), roomLeftBytes (the
+    // room once the ones that fit are on the stick, the reserve for
+    // saving the libraries not counted as room), reserveBytes,
+    // anythingFits (importWhatFits() would stage something)}. Empty when
+    // nothing is asked. Nothing of that offer is staged or copied until
+    // the answer.
+    Q_PROPERTY(QVariantMap noRoom READ noRoom NOTIFY noRoomChanged)
     // While Analyse again runs: the playlist it analyses; "" otherwise,
     // and while an import is prepared. For the whole library (All tracks)
     // it is "" while it runs too; reanalysingAllTracks tells that apart.
@@ -314,6 +325,12 @@ public:
     // The page has closed the last offer's result (resultReady()): the
     // queue goes on.
     Q_INVOKABLE void resultClosed();
+    QVariantMap noRoom() const { return m_noRoom; }
+    // The answers to noRoom: the offer prepared again, importing what
+    // fits (false, with errorMessage, when it cannot start), or nothing
+    // of it imported, the session as it was. Either lets the queue go on.
+    Q_INVOKABLE bool importWhatFits();
+    Q_INVOKABLE void importNothing();
     // Takes the offer `id` out of the queue; false for one it does not hold
     // (started already, or taken out).
     Q_INVOKABLE bool dropQueued(int id);
@@ -504,6 +521,9 @@ signals:
     void pendingChanged();
     void stagedImportChanged();
     void resultReady();
+    // An offer stopped to ask: not every file fits (noRoom).
+    void noRoomAsked();
+    void noRoomChanged();
     // Analyse again has staged what it could (lastReanalysis).
     void reanalysisReady();
     void cueReviewChanged();
@@ -704,6 +724,11 @@ private:
     QString m_queueStopText;
     // See queueWaitsForResult.
     bool m_resultOpen = false;
+    // The offer asked about (noRoom), to prepare again if the answer is
+    // to import what fits; and set by stagePrepared() when it asked.
+    std::optional<ImportRequest> m_noRoomRequest;
+    QVariantMap m_noRoom;
+    bool m_noRoomAskedNow = false;
     std::optional<std::uint64_t> m_roomForTracksForTesting;
     // stagePrepared(quiet): errors are not said.
     bool m_keepUnsaid = false;

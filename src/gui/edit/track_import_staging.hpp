@@ -88,6 +88,10 @@ struct LeftOut
     // Its analysis file is damaged or cannot be read, and `why` does not
     // say that an export from rekordbox can bring it back.
     bool exportAgain = false;
+    // Left out because the stick has no room for it (the plan's
+    // DoesNotFit), with what it would have taken, as the plan counted it.
+    bool noRoom = false;
+    std::uint64_t needBytes = 0;
 };
 
 // What the stick's libraries say about an audio file that is on it.

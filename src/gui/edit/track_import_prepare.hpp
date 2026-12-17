@@ -72,9 +72,31 @@ struct ImportRequest
     // taken from another stick (ImportTrackChange::setStickSource) is
     // not among them. Not told when no file is to be copied.
     std::function<void(std::vector<infrastructure::track_import::CopyAheadFile>)> onPlanned;
+    // When not every file fits on the stick: false stops at the plan and
+    // asks (PreparedImport::noRoom, nothing staged, copied or analysed);
+    // true imports what fits, as the person answered.
+    bool importWhatFits = false;
     // For tests: the stick's room for tracks, its free bytes less the
     // reserve, in place of what the filesystem says.
     std::optional<std::uint64_t> roomForTracksForTesting;
+};
+
+// Files that do not fit on the stick, counted as the plan counted them.
+struct ImportNoRoom
+{
+    // Tracks to copy that fit, and those that do not.
+    int fit = 0;
+    int left = 0;
+    // What the ones left out would take together, and the room for
+    // tracks once the ones that fit are on the stick (its free bytes
+    // less the reserve kept for saving the libraries, less their cost).
+    std::uint64_t needBytes = 0;
+    std::uint64_t roomLeftBytes = 0;
+    // The reserve, which the free bytes above do not count.
+    std::uint64_t reserveBytes = 0;
+    // Whether importing what fits would stage anything: tracks that fit,
+    // or tracks of the stick going into the playlist.
+    bool anythingFits = false;
 };
 
 struct PreparedImport
@@ -91,6 +113,11 @@ struct PreparedImport
     // may ask for them all the same (ImportRequest::importAnyway).
     std::vector<std::string> possibleDuplicates;
     std::uint64_t bytesToCopy = 0;
+    // Some files do not fit: how many, and the sizes. With `ask`, the
+    // request did not say to import what fits: the preparing stopped at
+    // the plan, and `staged` holds nothing.
+    std::optional<ImportNoRoom> noRoom;
+    bool ask = false;
     // Of the staged tracks, how many have an analysis and how many a
     // beat grid in it.
     int analysed = 0;

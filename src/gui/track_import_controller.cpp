@@ -303,6 +303,41 @@ void TrackImportController::resultClosed()
     }
 }
 
+bool TrackImportController::importWhatFits()
+{
+    setErrorSource(QStringLiteral("import"));
+    setErrorMessage({});
+    if (!m_noRoomRequest || !allowedToStage()) {
+        return false;
+    }
+    ImportRequest again = *std::exchange(m_noRoomRequest, std::nullopt);
+    again.importWhatFits = true;
+    m_noRoom.clear();
+    emit noRoomChanged();
+    // Prepared again as it was asked (a batch that waits is joined as it
+    // would have been), the files that do not fit left out. The queue
+    // waits for its result.
+    const bool started = start(std::move(again), true);
+    if (m_resultOpen) {
+        m_resultOpen = false;
+        emit queueChanged();
+        pumpSoon();
+    }
+    return started;
+}
+
+void TrackImportController::importNothing()
+{
+    // Nothing of the offer was staged or copied: there is nothing to take
+    // back, and a batch that waited still waits as it was.
+    m_noRoomRequest.reset();
+    if (!m_noRoom.isEmpty()) {
+        m_noRoom.clear();
+        emit noRoomChanged();
+    }
+    resultClosed();
+}
+
 void TrackImportController::stopQueue(const QString &why)
 {
     if (m_queue.empty()) {
@@ -1146,7 +1181,10 @@ void TrackImportController::onPrepared()
     // goes again, first, once that save is done, and nothing needs saying.
     const bool requeue = head && saveMetRead;
     const bool staged = stagePrepared(requeue);
-    const bool failed = !staged && !cancelled;
+    // Stopped to ask (noRoom): no failure, and the queue waits for the
+    // answer as for a result.
+    const bool asked = std::exchange(m_noRoomAskedNow, false);
+    const bool failed = !staged && !cancelled && !asked;
     if (m_keep) {
         finishAhead(staged);
     }
@@ -1158,11 +1196,12 @@ void TrackImportController::onPrepared()
     // duplicates, files not imported, nothing staged) holds the queue
     // until its result is closed (resultClosed()): the next offer's result
     // would take its place, and its choice with it.
-    m_resultOpen = staged
-                   && (m_lastResult.value(QStringLiteral("possibleDuplicates")).toInt() > 0
-                       || !m_lastResult.value(QStringLiteral("notImported")).toList().isEmpty()
-                       || (m_lastResult.value(QStringLiteral("staged")).toInt() == 0
-                           && m_lastResult.value(QStringLiteral("addedToPlaylist")).toInt() == 0));
+    m_resultOpen = asked
+                   || (staged
+                       && (m_lastResult.value(QStringLiteral("possibleDuplicates")).toInt() > 0
+                           || !m_lastResult.value(QStringLiteral("notImported")).toList().isEmpty()
+                           || (m_lastResult.value(QStringLiteral("staged")).toInt() == 0
+                               && m_lastResult.value(QStringLiteral("addedToPlaylist")).toInt() == 0)));
     if (head && failed && (cleared || (requeue && !m_experimentalEnabled))) {
         // The queue was dropped while the head ran (switched off, another
         // stick, pulled): the head goes with it, said once, by name with
@@ -1190,6 +1229,9 @@ void TrackImportController::onPrepared()
         stopQueue(tr("The import before them did not go through, so the queue stopped: %1").arg(m_errorMessage));
     } else if (m_resultOpen != wasOpen) {
         emit queueChanged();
+    }
+    if (asked) {
+        emit noRoomAsked();
     }
     pumpSoon();
 }
@@ -1283,6 +1325,21 @@ bool TrackImportController::stagePrepared(bool quiet)
                                        "then import again."));
         return false;
     }
+    // Not every file fits, and the person has not answered yet: asked,
+    // with nothing staged, and the batch that waits left as it is.
+    if (prepared.ask && prepared.noRoom) {
+        const ImportNoRoom &noRoom = *prepared.noRoom;
+        m_noRoomRequest = m_preparing;
+        m_noRoom = QVariantMap{{QStringLiteral("fit"), noRoom.fit},
+                               {QStringLiteral("left"), noRoom.left},
+                               {QStringLiteral("needBytes"), static_cast<qulonglong>(noRoom.needBytes)},
+                               {QStringLiteral("roomLeftBytes"), static_cast<qulonglong>(noRoom.roomLeftBytes)},
+                               {QStringLiteral("reserveBytes"), static_cast<qulonglong>(noRoom.reserveBytes)},
+                               {QStringLiteral("anythingFits"), noRoom.anythingFits}};
+        m_noRoomAskedNow = true;
+        emit noRoomChanged();
+        return false;
+    }
     if (joining && !prepared.staged.changes.empty()) {
         // The joined batch holds everything the waiting one does: that
         // one goes now, and its place is taken at once below (in order:
@@ -1304,7 +1361,18 @@ bool TrackImportController::stagePrepared(bool quiet)
     for (const LeftOut &left : prepared.notImported) {
         notImported << QVariantMap{{QStringLiteral("name"), QFileInfo(QString::fromStdString(left.sourceFile)).fileName()},
                                    {QStringLiteral("why"), QString::fromStdString(left.why)},
-                                   {QStringLiteral("onStick"), left.onStick}};
+                                   {QStringLiteral("onStick"), left.onStick},
+                                   {QStringLiteral("noRoom"), left.noRoom},
+                                   {QStringLiteral("needBytes"), static_cast<qulonglong>(left.needBytes)}};
+    }
+    // Imported what fits: what was left out for want of room, said up front.
+    QVariantMap noRoomResult;
+    if (prepared.noRoom) {
+        noRoomResult = QVariantMap{{QStringLiteral("fit"), prepared.noRoom->fit},
+                                   {QStringLiteral("left"), prepared.noRoom->left},
+                                   {QStringLiteral("needBytes"), static_cast<qulonglong>(prepared.noRoom->needBytes)},
+                                   {QStringLiteral("roomLeftBytes"), static_cast<qulonglong>(prepared.noRoom->roomLeftBytes)},
+                                   {QStringLiteral("reserveBytes"), static_cast<qulonglong>(prepared.noRoom->reserveBytes)}};
     }
     const QString playlist = m_request.playlist ? QString::fromStdString(m_request.playlist->path) : QString();
     // Made by the save in at least one library: for Own Recordings' playlist
@@ -1415,6 +1483,7 @@ bool TrackImportController::stagePrepared(bool quiet)
         {QStringLiteral("playlistIsNew"), isNew},
         {QStringLiteral("note"), QString::fromStdString(prepared.staged.note)},
         {QStringLiteral("notImported"), notImported},
+        {QStringLiteral("noRoom"), noRoomResult},
         {QStringLiteral("damagedTracks"), damaged},
         {QStringLiteral("damagedNote"), QString::fromStdString(damagedAudioNote(static_cast<int>(damaged.size())))},
         {QStringLiteral("unanalysedTracks"), unanalysed},
@@ -1477,6 +1546,8 @@ bool TrackImportController::analyseUnanalysedAgain()
         dropAhead();
     }
     ImportRequest again = m_request;
+    // The batch as it is staged: nothing new to ask about room for.
+    again.importWhatFits = true;
     again.analysedBefore = std::move(kept);
     again.notAnalysedBefore = std::move(keptReasons);
     // The batch staged waits until the new one is ready, as for its
