@@ -695,6 +695,7 @@ add_library(seabass_core STATIC
     src/infrastructure/local/app_data_directory.cpp
     src/infrastructure/local/rekordbox_baseline_file.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
+    src/infrastructure/local/playlist_tracks_children_file.cpp
     src/infrastructure/local/gzip_text.cpp
     src/infrastructure/local/analysis_ledger_file.cpp
     src/infrastructure/local/analysis_ledger_status.cpp
@@ -914,6 +915,7 @@ add_library(seabass_core_testing STATIC
     src/infrastructure/local/browsed_backup_file.cpp
     src/infrastructure/local/rekordbox_baseline_file.cpp
     src/infrastructure/local/beat_grid_ledger_file.cpp
+    src/infrastructure/local/playlist_tracks_children_file.cpp
     src/infrastructure/local/gzip_text.cpp
     src/infrastructure/local/analysis_ledger_file.cpp
     src/infrastructure/local/analysis_ledger_status.cpp
@@ -6446,6 +6448,14 @@ add_executable(beat_grid_ledger_file_test tests/beat_grid_ledger_file_test.cpp)
 target_link_libraries(beat_grid_ledger_file_test PRIVATE seabass_core_testing)
 target_include_directories(beat_grid_ledger_file_test PRIVATE src)
 add_test(NAME beat_grid_ledger_file_test COMMAND beat_grid_ledger_file_test)
+
+# The pairing of "<name> tracks" playlists with Engine playlists on the
+# stick (#361): round trip, a missing file, and every malformed one an
+# error, never an empty set.
+add_executable(playlist_tracks_children_file_test tests/playlist_tracks_children_file_test.cpp)
+target_link_libraries(playlist_tracks_children_file_test PRIVATE seabass_core_testing)
+target_include_directories(playlist_tracks_children_file_test PRIVATE src)
+add_test(NAME playlist_tracks_children_file_test COMMAND playlist_tracks_children_file_test)
 
 # The analysis ledger on the stick: round trip, a missing file, every
 # damaged one refused with an error naming it, the writer's refusals.

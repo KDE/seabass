@@ -1,0 +1,202 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The pairing of "<name> tracks" playlists on the Pioneer side with the
+// Engine playlists whose own tracks they hold (#361), on the stick
+// (<stick>/Seabass/playlist-tracks-children.tsv), over scratch
+// directories standing in for sticks:
+//
+// - a round trip gives the pairings that were written, an Engine path
+//   holding a tab, a newline and a backslash among them; the file is the
+//   documented text with its version header;
+// - a missing file is no pairings and no error, and reading creates
+//   nothing;
+// - every way the file can be wrong (another magic word or version, a
+//   line with four fields, an unknown format, an id of 0 or with a
+//   leading zero, a folder listed twice, a bad escape, no final newline,
+//   an empty file) is nullopt with an error naming the file: never an
+//   empty set, which would have Save make the child again;
+// - the writer refuses a malformed pairing, leaving the old file as it
+//   was, calls beforeWrite before the stick changes, and refuses a stick
+//   root that is not a directory.
+
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "domain/playlist_tracks_child.hpp"
+#include "infrastructure/local/playlist_tracks_children_file.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+namespace fs = std::filesystem;
+using namespace seabass;
+using namespace seabass::infrastructure::local;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAILED: " << what << "\n";
+        ++failures;
+    }
+}
+
+fs::path freshStick(const std::string &name)
+{
+    const fs::path dir = testing::scratchRoot() / "playlist_tracks_children_file" / name;
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    return dir;
+}
+
+std::string fileText(const fs::path &stick)
+{
+    std::ifstream in(infrastructure::paths::stickPlaylistTracksChildren(stick), std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+void putFile(const fs::path &stick, const std::string &text)
+{
+    const fs::path file = infrastructure::paths::stickPlaylistTracksChildren(stick);
+    fs::create_directories(file.parent_path());
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out << text;
+}
+
+const std::string Header = "seabass-playlist-tracks-children\t1\n";
+
+}  // namespace
+
+int main()
+{
+    const domain::PlaylistTracksChildren pairs{
+        {"rekordbox", 12, 40, 7, "Warm Up"},
+        {"onelibrary", 3, 9, 7, "Warm Up"},
+        {"rekordbox", 13, 41, 8, "Odd\tname\nwith \\ in it"},
+    };
+
+    // 1. Round trip, and the file's text.
+    {
+        const fs::path stick = freshStick("round_trip");
+        std::vector<std::string> before;
+        std::string error;
+        const bool wrote = writePlaylistTracksChildren(
+            stick, pairs, [&](const std::string &path) { before.push_back(path); }, &error);
+        check(wrote && error.empty(), "case 1: the write succeeds (" + error + ")");
+        check(before.size() == 1
+                  && before.front() == pathToUtf8(infrastructure::paths::stickPlaylistTracksChildren(stick)),
+              "case 1: beforeWrite is called once with the file's path");
+        const auto read = readPlaylistTracksChildren(stick, &error);
+        check(read && error.empty() && *read == pairs, "case 1: the pairings come back as written");
+        check(fileText(stick)
+                  == Header + "rekordbox\t12\t40\t7\tWarm Up\nonelibrary\t3\t9\t7\tWarm Up\n"
+                              "rekordbox\t13\t41\t8\tOdd\\tname\\nwith \\\\ in it\n",
+              "case 1: the file is the documented text");
+        check(domain::pairedChildOf(*read, "rekordbox", 12) && domain::pairedChildOf(*read, "rekordbox", 12)->childId == 40,
+              "case 1: a pairing is found by format and folder");
+        check(!domain::pairedChildOf(*read, "onelibrary", 12), "case 1: not by another format's folder id");
+        check(domain::playlistTracksChildName("Warm Up") == "Warm Up tracks", "case 1: the child's name");
+        std::cout << "case 1 (round trip, the documented text) " << (failures ? "FAILED" : "OK") << "\n";
+    }
+
+    // 2. A missing file: no pairings, no error, and nothing is created.
+    {
+        const fs::path stick = freshStick("missing");
+        std::string error = "stale";
+        const auto read = readPlaylistTracksChildren(stick, &error);
+        check(read && read->empty() && error.empty(), "case 2: a missing file is no pairings, no error");
+        check(!fs::exists(infrastructure::paths::stickPlaylistTracksChildren(stick))
+                  && !fs::exists(stick / "Seabass"),
+              "case 2: reading creates neither the file nor its directory");
+        std::cout << "case 2 (a missing file is no pairings; reading writes nothing) OK\n";
+    }
+
+    // 3. Every malformed file is an error, never an empty set.
+    {
+        const std::vector<std::pair<std::string, std::string>> bad{
+            {"empty file", ""},
+            {"another magic word", "seabass-beat-grids\t1\n"},
+            {"another version", "seabass-playlist-tracks-children\t2\n"},
+            {"no version", "seabass-playlist-tracks-children\n"},
+            {"four fields", Header + "rekordbox\t12\t40\t7\n"},
+            {"six fields", Header + "rekordbox\t12\t40\t7\tA\tB\n"},
+            {"unknown format", Header + "engine\t12\t40\t7\tA\n"},
+            {"an id of 0", Header + "rekordbox\t0\t40\t7\tA\n"},
+            {"a leading zero", Header + "rekordbox\t012\t40\t7\tA\n"},
+            {"a negative id", Header + "rekordbox\t12\t-40\t7\tA\n"},
+            {"not a number", Header + "rekordbox\t12\tx\t7\tA\n"},
+            {"a folder twice", Header + "rekordbox\t12\t40\t7\tA\nrekordbox\t12\t41\t8\tB\n"},
+            {"a bad escape", Header + "rekordbox\t12\t40\t7\tA\\x\n"},
+            {"no final newline", Header + "rekordbox\t12\t40\t7\tA"},
+        };
+        for (const auto &[what, text] : bad) {
+            const fs::path stick = freshStick("bad");
+            putFile(stick, text);
+            std::string error;
+            const auto read = readPlaylistTracksChildren(stick, &error);
+            check(!read, "case 3: " + what + " is refused");
+            check(error.find("playlist-tracks-children.tsv") != std::string::npos,
+                  "case 3: " + what + ": the error names the file (" + error + ")");
+            check(fileText(stick) == text, "case 3: " + what + ": the file is left as it was");
+        }
+        // A file that cannot be opened at all: a directory where it goes.
+        const fs::path stick = freshStick("directory");
+        fs::create_directories(infrastructure::paths::stickPlaylistTracksChildren(stick));
+        std::string error;
+        check(!readPlaylistTracksChildren(stick, &error) && !error.empty(), "case 3: an unreadable file is an error");
+        std::cout << "case 3 (every malformed or unreadable file is an error, never an empty set) "
+                  << (failures ? "FAILED" : "OK") << "\n";
+    }
+
+    // 4. The writer refuses a malformed pairing and keeps the old file;
+    //    it refuses a stick root that is not a directory.
+    {
+        const fs::path stick = freshStick("refusals");
+        std::string error;
+        check(writePlaylistTracksChildren(stick, {pairs.front()}, [](const std::string &) {}, &error),
+              "case 4: a first file is written");
+        const std::string kept = fileText(stick);
+        const std::vector<std::pair<std::string, domain::PlaylistTracksChildren>> bad{
+            {"unknown format", {{"engine", 1, 2, 3, "A"}}},
+            {"an id of 0", {{"rekordbox", 1, 0, 3, "A"}}},
+            {"a folder twice", {{"rekordbox", 1, 2, 3, "A"}, {"rekordbox", 1, 4, 5, "B"}}},
+        };
+        for (const auto &[what, refused] : bad) {
+            bool called = false;
+            error.clear();
+            check(!writePlaylistTracksChildren(stick, refused, [&](const std::string &) { called = true; }, &error),
+                  "case 4: " + what + " is refused");
+            check(!error.empty() && !called, "case 4: " + what + ": said, and nothing backed up or written");
+            check(fileText(stick) == kept, "case 4: " + what + ": the old file stays");
+        }
+        const fs::path notADirectory = stick / "a-file";
+        std::ofstream(notADirectory) << "x";
+        error.clear();
+        check(!writePlaylistTracksChildren(notADirectory, pairs, [](const std::string &) {}, &error) && !error.empty(),
+              "case 4: a stick root that is a file is refused");
+        // An empty list is written as the header alone: the file stays,
+        // read back as no pairings.
+        error.clear();
+        check(writePlaylistTracksChildren(stick, {}, [](const std::string &) {}, &error) && fileText(stick) == Header,
+              "case 4: no pairings is the header alone");
+        std::cout << "case 4 (the writer refuses malformed pairings and keeps the old file) "
+                  << (failures ? "FAILED" : "OK") << "\n";
+    }
+
+    if (failures != 0) {
+        std::cerr << failures << " checks failed\n";
+        return 1;
+    }
+    return 0;
+}

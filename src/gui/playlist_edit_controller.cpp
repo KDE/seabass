@@ -1530,12 +1530,16 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
             }
             // Asked when its turn comes: a create queued before it is
             // staged by then. A folder of that name is no playlist: that
-            // library is left out, and the page asks first.
+            // library is left out, and the page asks first. Unless Engine
+            // has that playlist (one holding playlists as well, #361):
+            // there the track goes to the folder's "<name> tracks"
+            // playlist, which Save makes first in the folder.
             const bool made = isNewPlaylistStaged(playlist);
+            const bool engineHolds = where.having.contains(QLatin1String("engine"));
             QStringList libraries;
             QStringList folders;
             for (const QString &library : made ? where.onStick : where.having) {
-                (!made && where.folders.contains(library) ? folders : libraries) << library;
+                (!made && !engineHolds && where.folders.contains(library) ? folders : libraries) << library;
             }
             if (libraries.isEmpty()) {
                 setErrorMessage(folders.isEmpty()

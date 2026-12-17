@@ -400,6 +400,11 @@ fs::path stickBeatGridLedger(const fs::path &stickRoot)
     return stickDir(stickRoot) / "beat-grids.tsv";
 }
 
+fs::path stickPlaylistTracksChildren(const fs::path &stickRoot)
+{
+    return stickDir(stickRoot) / "playlist-tracks-children.tsv";
+}
+
 fs::path stickAnalysisLedger(const fs::path &stickRoot)
 {
     return stickDir(stickRoot) / "analysis.tsv.gz";

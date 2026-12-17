@@ -177,6 +177,12 @@ fs::path stickRekordboxBaseline(const fs::path &stickRoot);
 // one the DJ set on the player. Not in the caches directory either: it
 // cannot be rebuilt from the stick.
 fs::path stickBeatGridLedger(const fs::path &stickRoot);
+// <stick>/Seabass/playlist-tracks-children.tsv: which "<name> tracks"
+// playlist on the Pioneer side holds the own tracks of an Engine playlist
+// that also holds playlists (#361, local/playlist_tracks_children_file.hpp).
+// Not in the caches directory: it cannot be rebuilt from the stick, and
+// it is a backup target of the save.
+fs::path stickPlaylistTracksChildren(const fs::path &stickRoot);
 // <stick>/Seabass/analysis.tsv.gz: per track, what Seabass's own
 // analyser wrote for it and with which revision of the analyser, so a
 // later Seabass can tell an analysis it could improve from a grid changed

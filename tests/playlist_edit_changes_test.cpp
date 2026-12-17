@@ -34,6 +34,7 @@
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -548,7 +549,8 @@ int main(int argc, char **argv)
         assert(placedAdd(A03, 2)->unit() == QStringLiteral("playlist entries") && placedAdd(A03, 2)->verb() == "added");
         {
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
-            assert(placedAdd(A03, 2)->filesToBackup(ctx).size() == 3 && "every library it writes is backed up");
+            assert(placedAdd(A03, 2)->filesToBackup(ctx).size() == 4
+                   && "every library it writes is backed up, and the pairing file of #361");
         }
 
         takeOut(A03);
@@ -887,63 +889,252 @@ int main(int argc, char **argv)
     std::cout << "case 12 (a playlist deleted with its tracks: only the ones no other playlist holds go) OK\n";
 
     // 13. An add asked for by a path that is a folder in rekordbox and in
-    //     OneLibrary (a playlist only Engine has under that name, as Browse
-    //     lists it): no entry is written against the folder; those two are
-    //     left alone and the log says why, and Engine's playlist takes it.
+    //     OneLibrary, and in Engine a playlist holding a playlist ("Inner")
+    //     and tracks of its own (#361): no entry is written against the
+    //     folder; the track goes to the folder's "Holder tracks" playlist,
+    //     made first in the folder in both, and Engine's playlist takes it.
+    //     The pairing goes to <stick>/Seabass/playlist-tracks-children.tsv,
+    //     never to the Engine or Pioneer files.
+    //     a. The first add makes the child and the pairing; Undo of that
+    //        save takes both away again (the file was absent before).
+    //     b. A second add (and the first again) goes to the same child:
+    //        no second one is made, the pairing file stays as it was.
+    //     c. The child renamed on the Pioneer side keeps its pairing: the
+    //        next add goes to it under its new name, none is made again.
+    //     d. The child deleted on the Pioneer side is not made again: the
+    //        track goes to Engine only, and the save's summary says so.
+    //     e. A pairing file Seabass cannot read stops the add, saying so,
+    //        with nothing written; it is never taken for "no pairings".
+    //     f. A folder already holding a "<name> tracks" playlist Seabass
+    //        did not make: that one is left alone, and the summary says so.
     {
         {
             infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
-            rows.createPlaylist(0, "Holder", true);
+            const uint32_t holder = rows.createPlaylist(0, "Holder", true);
+            rows.createPlaylist(holder, "Inner", false);
             assert(rows.commit());
             infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
             w.createPlaylist("", "Holder", true);
+            w.createPlaylist("Holder", "Inner", false);
             auto db = djinterop::engine::load_database(pathToUtf8(library));
-            db.create_root_playlist("Holder");
+            db.create_root_playlist("Holder").create_sub_playlist("Inner");
         }
         assert(playlistWhereabouts(pioneerQ, libraryQ, "Holder").having == all && "the lookup counts the folders");
-        const auto entriesOfHolder = [&]() {
-            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
-            uint32_t holder = 0;
-            for (const auto &n : rows.playlistTree()) {
-                holder = n.name == "Holder" ? n.id : holder;
+        const auto holderIds = infrastructure::engine::enginePlaylistIdsAtPath(pathToUtf8(library), "Holder");
+        assert(holderIds.size() == 1);
+        const std::int64_t engineHolder = holderIds.front();
+        const std::string pdbPath = pathToUtf8(pioneer / "rekordbox" / "export.pdb");
+        // A folder's children in export.pdb, in their order: (name, entries).
+        const auto pdbChildrenOf = [&](const std::string &folder) {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            const auto tree = rows.playlistTree();
+            uint32_t id = 0;
+            for (const auto &n : tree) {
+                id = n.parentId == 0 && n.name == folder ? n.id : id;
             }
-            assert(holder != 0);
-            return rows.playlistTrackIds(holder).size();
+            assert(id != 0);
+            std::vector<infrastructure::rekordbox::PdbRowWriter::PlaylistTreeNode> children;
+            for (const auto &n : tree) {
+                if (n.parentId == id) {
+                    children.push_back(n);
+                }
+            }
+            std::sort(children.begin(), children.end(),
+                      [](const auto &a, const auto &b) { return a.sortOrder < b.sortOrder; });
+            std::vector<std::pair<std::string, std::vector<uint32_t>>> named;
+            for (const auto &n : children) {
+                named.emplace_back(n.name, n.isFolder ? std::vector<uint32_t>{} : rows.playlistTrackIds(n.id));
+            }
+            named.emplace_back("(folder's own)", rows.playlistTrackIds(id));
+            return named;
         };
-        // The folder's own rows, by its path (the lookup takes any node).
-        const auto oneLibraryRowsOfHolder = [&]() {
-            return infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).playlistContent("Holder").size();
+        // The same in OneLibrary: (name, how many rows).
+        const auto oneLibraryChildrenOf = [&](const std::string &folder) {
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            auto tree = w.playlistTree();
+            std::int64_t id = 0;
+            for (const auto &n : tree) {
+                id = n.parentId == 0 && n.name == folder ? n.id : id;
+            }
+            assert(id != 0);
+            std::sort(tree.begin(), tree.end(), [](const auto &a, const auto &b) { return a.sequenceNo < b.sequenceNo; });
+            std::vector<std::pair<std::string, size_t>> named;
+            for (const auto &n : tree) {
+                if (n.parentId == id) {
+                    named.emplace_back(n.name, w.playlistContentById(n.id).size());
+                }
+            }
+            named.emplace_back("(folder's own)", w.playlistContentById(id).size());
+            return named;
         };
-        const std::string logFile = infrastructure::backup::operationLogForStickRoot(
-            infrastructure::backup::stickRootForCatalogPath(pathToUtf8(library)));
-        const auto logText = [&]() {
-            std::ifstream in(pathFromUtf8(logFile));
-            std::stringstream all;
-            all << in.rdbuf();
-            return all.str();
+        using PdbChildren = std::vector<std::pair<std::string, std::vector<uint32_t>>>;
+        using OneLibraryChildren = std::vector<std::pair<std::string, size_t>>;
+        const fs::path pairsFile = stick / "Seabass" / "playlist-tracks-children.tsv";
+        const auto pairsText = [&]() {
+            std::ifstream in(pairsFile, std::ios::binary);
+            std::stringstream text;
+            text << in.rdbuf();
+            return text.str();
         };
-        const size_t logBefore = logText().size();
-        const auto result = save(
-            std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Holder", file(A01), QStringLiteral("Tone A01"), all));
-        assert(result.appliedIds.size() == 1 && "Engine took it");
-        const size_t pdbEntries = entriesOfHolder();
-        const size_t oneLibraryRows = oneLibraryRowsOfHolder();
-        std::cerr << "case 13: export.pdb entries against the folder " << pdbEntries << ", OneLibrary rows "
-                  << oneLibraryRows << "\n";
-        assert(pdbEntries == 0 && "no export.pdb entry points at the folder");
-        assert(oneLibraryRows == 0 && "no OneLibrary row points at the folder");
-        assert(engineMembers(library, "Holder") == std::vector<std::int64_t>{engineId[A01.relative]}
-               && "Engine's playlist of that name takes it");
-        const std::string log = logText().substr(logBefore);
-        assert(log.find("rekordbox's \"Holder\" is a folder") != std::string::npos);
-        assert(log.find("OneLibrary's \"Holder\" is a folder") != std::string::npos);
-        assert(result.notes.join(QLatin1Char(' '))
-                   == QStringLiteral("\"Tone A01\" was not added to \"Holder\" in rekordbox and OneLibrary: there it "
-                                     "is a folder, not a playlist.")
-               && "the save's summary says so");
+        const auto engineHolderMembers = [&]() { return engineMembers(library, "Holder"); };
+        const auto addTo = [&](const std::string &playlist, const File &f) {
+            return std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, playlist, file(f),
+                                                         QStringLiteral("Tone %1").arg(QString::fromUtf8(f.relative)),
+                                                         all);
+        };
+        const auto printPdb = [](const PdbChildren &children) {
+            for (const auto &[name, entries] : children) {
+                std::cerr << "  pdb \"" << name << "\": " << entries.size() << " entries\n";
+            }
+        };
+
+        // a. The first add: the child, first in the folder, and the pairing.
+        assert(!fs::exists(pairsFile));
+        auto result = save(addTo("Holder", A01));
+        assert(result.appliedIds.size() == 1);
+        PdbChildren pdb = pdbChildrenOf("Holder");
+        if (pdb != PdbChildren{{"Holder tracks", {A01.pdbId}}, {"Inner", {}}, {"(folder's own)", {}}}) {
+            printPdb(pdb);
+        }
+        assert((pdb == PdbChildren{{"Holder tracks", {A01.pdbId}}, {"Inner", {}}, {"(folder's own)", {}}})
+               && "export.pdb: the child first in the folder holds the track, the folder itself none");
+        assert((oneLibraryChildrenOf("Holder") == OneLibraryChildren{{"Holder tracks", 1}, {"Inner", 0}, {"(folder's own)", 0}})
+               && "OneLibrary: the same");
+        assert(engineHolderMembers() == std::vector<std::int64_t>{engineId[A01.relative]} && "Engine's playlist takes it");
+        assert(result.notes.isEmpty() && "nothing was left alone");
+        const std::string afterFirst = pairsText();
+        assert(afterFirst.rfind("seabass-playlist-tracks-children\t1\n", 0) == 0 && "the file has its version header");
+        assert(afterFirst.find("rekordbox\t") != std::string::npos && afterFirst.find("onelibrary\t") != std::string::npos);
+        assert(afterFirst.find("\t" + std::to_string(engineHolder) + "\tHolder\n") != std::string::npos
+               && "paired with Engine's Holder by its id");
+        {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult undone = runSaveLoop({std::make_shared<RestoreBackupsChange>(result.backups)}, ctx);
+            assert(undone.error.isEmpty() && undone.appliedIds.size() == 1);
+        }
+        assert(!fs::exists(pairsFile) && "Undo removes the pairing file it did not find");
+        assert((pdbChildrenOf("Holder") == PdbChildren{{"Inner", {}}, {"(folder's own)", {}}}) && "and the child");
+        assert((oneLibraryChildrenOf("Holder") == OneLibraryChildren{{"Inner", 0}, {"(folder's own)", 0}}));
+        assert(engineHolderMembers().empty());
+        result = save(addTo("Holder", A01));
+        assert(result.appliedIds.size() == 1 && pairsText() == afterFirst && "made again alike");
+        std::cout << "case 13a (an add to an Engine playlist that is a folder on the Pioneer side: \"Holder tracks\" "
+                     "first in the folder takes it, paired on the stick; Undo takes both away) OK\n";
+
+        // b. Again: the same child, no second one.
+        result = save(addTo("Holder", A02));
+        assert(result.appliedIds.size() == 1);
+        assert((pdbChildrenOf("Holder")
+                == PdbChildren{{"Holder tracks", {A01.pdbId, A02.pdbId}}, {"Inner", {}}, {"(folder's own)", {}}}));
+        assert((oneLibraryChildrenOf("Holder") == OneLibraryChildren{{"Holder tracks", 2}, {"Inner", 0}, {"(folder's own)", 0}}));
+        result = save(addTo("Holder", A01));
+        assert(result.skippedIds.size() == 1 && "a track it holds already is a skip");
+        assert((oneLibraryChildrenOf("Holder") == OneLibraryChildren{{"Holder tracks", 2}, {"Inner", 0}, {"(folder's own)", 0}}));
+        assert(pairsText() == afterFirst && "the pairings stay as they were");
+        std::cout << "case 13b (a second add goes to the same child; none is made twice) OK\n";
+
+        // c. Renamed on the Pioneer side: the pairing holds.
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            for (const auto &n : rows.playlistTree()) {
+                if (n.name == "Holder tracks") {
+                    assert(rows.renamePlaylist(n.id, "Own Tracks"));
+                }
+            }
+            assert(rows.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            assert(w.renamePlaylist("Holder/Holder tracks", "Own Tracks"));
+        }
+        result = save(addTo("Holder", A03));
+        assert(result.appliedIds.size() == 1 && result.notes.isEmpty());
+        pdb = pdbChildrenOf("Holder");
+        if (pdb != PdbChildren{{"Own Tracks", {A01.pdbId, A02.pdbId, A03.pdbId}}, {"Inner", {}}, {"(folder's own)", {}}}) {
+            printPdb(pdb);
+        }
+        assert((pdb == PdbChildren{{"Own Tracks", {A01.pdbId, A02.pdbId, A03.pdbId}}, {"Inner", {}}, {"(folder's own)", {}}})
+               && "the renamed child takes it, none is made again");
+        assert((oneLibraryChildrenOf("Holder") == OneLibraryChildren{{"Own Tracks", 3}, {"Inner", 0}, {"(folder's own)", 0}}));
+        assert(pairsText() == afterFirst && "the pairing goes by ids, so a rename changes nothing in it");
+        std::cout << "case 13c (the child renamed on the Pioneer side keeps its pairing) OK\n";
+
+        // d. Deleted on the Pioneer side: not made again.
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            for (const auto &n : rows.playlistTree()) {
+                if (n.name == "Own Tracks") {
+                    assert(rows.deletePlaylist(n.id) == 1);
+                }
+            }
+            assert(rows.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            assert(w.deletePlaylist("Holder/Own Tracks") == 1);
+        }
+        result = save(addTo("Holder", A04));
+        assert(result.appliedIds.size() == 1 && "Engine takes it");
+        assert((pdbChildrenOf("Holder") == PdbChildren{{"Inner", {}}, {"(folder's own)", {}}})
+               && "export.pdb: no child made again, nothing against the folder");
+        assert((oneLibraryChildrenOf("Holder") == OneLibraryChildren{{"Inner", 0}, {"(folder's own)", 0}}));
+        assert(engineHolderMembers().size() == 4 && engineHolderMembers().back() == engineId[A04.relative]);
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        if (!notes.contains(QStringLiteral("In rekordbox the playlist that held the tracks of \"Holder\" is gone"))
+            || !notes.contains(QStringLiteral("In OneLibrary the playlist that held the tracks of \"Holder\" is gone"))) {
+            std::cerr << "case 13d notes: " << notes.toStdString() << "\n";
+        }
+        assert(notes.contains(QStringLiteral("In rekordbox the playlist that held the tracks of \"Holder\" is gone")));
+        assert(notes.contains(QStringLiteral("In OneLibrary the playlist that held the tracks of \"Holder\" is gone")));
+        assert(notes.contains(QStringLiteral("added in Engine only")) && "says what happened to the track");
+        assert(!notes.contains(QStringLiteral("there it is a folder")) && "said once, not twice");
+        assert(pairsText() == afterFirst && "the pairing stays: the delete is Sync's to ask about");
+        std::cout << "case 13d (the child deleted on the Pioneer side is not made again; the summary says so) OK\n";
+
+        // e. A pairing file Seabass cannot read.
+        {
+            std::ofstream(pairsFile, std::ios::binary | std::ios::trunc) << "seabass-playlist-tracks-children\t9\n";
+            const auto bytesOf = [](const fs::path &f) {
+                std::ifstream in(f, std::ios::binary);
+                std::stringstream bytes;
+                bytes << in.rdbuf();
+                return bytes.str();
+            };
+            const std::string mdb = bytesOf(library / "Database2" / "m.db");
+            const std::string pdbBytes = bytesOf(pathFromUtf8(pdbPath));
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult refused = runSaveLoop({addTo("Holder", A05)}, ctx);
+            if (!refused.error.contains(QStringLiteral("Seabass cannot read its list"))) {
+                std::cerr << "case 13e error: \"" << refused.error.toStdString() << "\"\n";
+            }
+            assert(refused.error.contains(QStringLiteral("Seabass cannot read its list")));
+            assert(refused.error.contains(QStringLiteral("Manage Backups")) && "says what to do next");
+            assert(refused.appliedIds.isEmpty());
+            assert(bytesOf(library / "Database2" / "m.db") == mdb && bytesOf(pathFromUtf8(pdbPath)) == pdbBytes
+                   && "nothing written");
+            assert(pairsText() == "seabass-playlist-tracks-children\t9\n" && "the file is left as it was");
+            std::ofstream(pairsFile, std::ios::binary | std::ios::trunc) << afterFirst;
+        }
+        std::cout << "case 13e (an unreadable pairing file stops the add, nothing written) OK\n";
+
+        // f. A "<name> tracks" playlist Seabass did not make.
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            const uint32_t other = rows.createPlaylist(0, "Other", true);
+            rows.createPlaylist(other, "Other tracks", false);
+            assert(rows.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", "Other", true);
+            w.createPlaylist("Other", "Other tracks", false);
+            auto db = djinterop::engine::load_database(pathToUtf8(library));
+            db.create_root_playlist("Other");
+        }
+        result = save(addTo("Other", A01));
+        assert(result.appliedIds.size() == 1 && "Engine takes it");
+        assert((pdbChildrenOf("Other") == PdbChildren{{"Other tracks", {}}, {"(folder's own)", {}}})
+               && "the person's own playlist is left alone");
+        assert((oneLibraryChildrenOf("Other") == OneLibraryChildren{{"Other tracks", 0}, {"(folder's own)", 0}}));
+        assert(result.notes.join(QLatin1Char(' ')).contains(
+            QStringLiteral("already holds a playlist \"Other tracks\" that Seabass did not make")));
+        assert(pairsText() == afterFirst && "and not paired");
+        std::cout << "case 13f (a folder holding a \"<name> tracks\" Seabass did not make: left alone, said) OK\n";
     }
-    std::cout << "case 13 (an add by a path that is a folder in rekordbox and OneLibrary: nothing written against "
-                 "the folder there, said in the log) OK\n";
 
     // 13b. A path Engine spells twice (the folder Twice holding Child, and a
     //      root titled "Twice/Child"): an add by that path is refused, saying
