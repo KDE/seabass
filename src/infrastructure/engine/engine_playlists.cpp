@@ -50,7 +50,7 @@ void collectAtPath(const djinterop::playlist &pl, const std::string &prefix, con
         found.push_back(pl);
     }
     // Only a node whose spelling starts the path can have it below.
-    if (path.size() > spelled.size() && path.compare(0, spelled.size(), spelled) == 0 && path[spelled.size()] == '/') {
+    if (path.size() > spelled.size() && path.compare(0, spelled.size(), spelled) == 0 && path[spelled.size()] == '/') {  // path-ok: prunes the walk that joins titles; the path is never cut
         for (const auto &child : pl.children()) {
             collectAtPath(child, spelled, path, found);
         }

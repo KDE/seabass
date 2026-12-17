@@ -1451,7 +1451,7 @@ std::vector<domain::Track> LibdjinteropEngineReader::readTracksOnce()
             // The last path component, as libdjinterop's own filename()
             // gives it: the part after the last slash of the relative path.
             const std::string relative = snap.relative_path.value_or("");
-            const auto slash = relative.find_last_of('/');
+            const auto slash = relative.find_last_of('/');  // path-ok: the file name of the track's relative path
             return slash == std::string::npos ? relative : relative.substr(slash + 1);
         });
         track.filePath = safeGet<std::string>(*m_progress, id, "relative_path", [&] {

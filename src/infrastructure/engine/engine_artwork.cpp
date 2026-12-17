@@ -359,7 +359,7 @@ std::optional<std::pair<std::size_t, std::size_t>> mountedLabelIn(std::string_vi
         return std::nullopt;
     }
     path.remove_prefix(media.size());
-    const auto slash = path.find('/');
+    const auto slash = path.find('/');  // path-ok: the stick label in an image file reference
     if (slash == std::string_view::npos || slash == 0) {
         return std::nullopt;
     }
@@ -401,7 +401,7 @@ namespace
 // component.
 bool isMountableLabel(const std::string &label)
 {
-    return !label.empty() && label.find('/') == std::string::npos && label.find('\\') == std::string::npos;
+    return !label.empty() && label.find('/') == std::string::npos && label.find('\\') == std::string::npos;  // path-ok: a stick label is one file path component
 }
 
 // Opens `databaseFile` without ever creating it.
