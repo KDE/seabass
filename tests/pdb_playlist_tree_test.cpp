@@ -225,6 +225,16 @@ int main(int argc, char **argv)
     {
         const auto ids = seabass::infrastructure::rekordbox::rekordboxPlaylistIdsByPath(seabass::pathToUtf8(dir));
         assert(ids.count("F1/F1A") && ids.at("F1/F1A") == 4 && ids.count("Q1") && ids.count(LongName));
+        // The memberships the reader gives a track (#324): the joined name
+        // for display, the titles from the top level down.
+        const auto in = seabass::infrastructure::rekordbox::rekordboxPlaylistMemberships(seabass::pathToUtf8(dir));
+        const auto f1a = in.find(13);
+        assert(f1a != in.end() && f1a->second.size() == 1);
+        const auto &m = f1a->second.front();
+        if (m.titles != std::vector<std::string>{"F1", "F1A"}) {
+            std::cerr << "FAIL: track 13 in " << m.name << " with " << m.titles.size() << " titles\n";
+        }
+        assert(m.name == "F1/F1A" && m.playlistId == 4 && (m.titles == std::vector<std::string>{"F1", "F1A"}));
     }
     std::cout << "case 3 (a folder with a playlist, read back by the app's own reader) OK\n";
 
@@ -299,6 +309,15 @@ int main(int argc, char **argv)
         assert(w.commit());
         const auto ids = seabass::infrastructure::rekordbox::rekordboxPlaylistIdsByPath(seabass::pathToUtf8(dir));
         assert(ids.count("a/b") && ids.at("a/b") == 6);
+    }
+    {
+        // Its tracks are in one playlist of one title, never in "b"
+        // inside a folder "a" (#324).
+        PdbRowWriter w(path);
+        assert(w.appendPlaylistEntries(6, {9}) == 1);
+        assert(w.commit());
+        const auto in = seabass::infrastructure::rekordbox::rekordboxPlaylistMemberships(seabass::pathToUtf8(dir));
+        assert(in.count(9) && in.at(9).size() == 1 && (in.at(9).front().titles == std::vector<std::string>{"a/b"}));
     }
     std::cout << "case 8 (a '/' refused by default, taken whole when asked for) OK\n";
 

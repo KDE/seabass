@@ -165,6 +165,10 @@ int main()
         assert(techno->position == 3 && house->position == 1);
         assert(techno->playlistId == 11 && house->playlistId == 13 && "the playlist row's own id");
         assert(techno->playlistId != house->playlistId && "same leaf name, different ids");
+        // The titles from the top level down (#324): the name is only
+        // them joined, for display.
+        assert((techno->titles == std::vector<std::string>{"Techno", "Peak Time"}));
+        assert((house->titles == std::vector<std::string>{"House", "Peak Time"}));
 
         std::cout << "case 1 (fully-populated track parses every joined field) OK\n";
     }

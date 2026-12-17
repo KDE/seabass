@@ -203,13 +203,21 @@ int main()
         std::set<std::uint32_t> seen;
         for (const auto &membership : lists) {
             std::int64_t expected = 0;
+            using Titles = std::vector<std::string>;
             if (membership.name == "Folder A/Same") {
                 expected = playlistRowId(mdb, folderA, "Same");
+                assert((membership.titles == Titles{"Folder A", "Same"}));
             } else if (membership.name == "Folder B/Same") {
                 expected = playlistRowId(mdb, folderB, "Same");
+                assert((membership.titles == Titles{"Folder B", "Same"}));
             } else {
                 assert(membership.name == "Folder A/A/B" && "a title holding a slash stays one node");
                 expected = playlistRowId(mdb, folderA, "A/B");
+                // The titles say which "/" is a title's own (#324).
+                if (membership.titles != Titles{"Folder A", "A/B"}) {
+                    std::cerr << "FAIL: " << membership.name << " read with " << membership.titles.size() << " titles\n";
+                }
+                assert((membership.titles == Titles{"Folder A", "A/B"}));
             }
             assert(expected != 0 && membership.playlistId == expected);
             seen.insert(membership.playlistId);
