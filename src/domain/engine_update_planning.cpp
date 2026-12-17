@@ -3613,7 +3613,22 @@ namespace
 // declines of the child's members and order the folder's. A record that
 // has no such child (made after the fold, or never with it) is left as
 // it is.
-void foldRecordedChild(RekordboxBaseline &baseline, std::uint32_t folderId, std::uint32_t childId)
+// The last part of a "Folder/List" path.
+std::string pathLeaf(const std::string &path)
+{
+    const auto slash = path.rfind('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+// A node's own name: the reader's title when it gave one, else the last
+// part of its path.
+std::string nodeLeaf(const PlaylistInfo &node)
+{
+    return node.name.empty() ? pathLeaf(node.path) : node.name;
+}
+
+void foldRecordedChild(RekordboxBaseline &baseline, const PlaylistTracksChild &pair, std::uint32_t folderId,
+                       std::uint32_t childId)
 {
     auto &lists = baseline.playlists;
     const auto child = std::find_if(lists.begin(), lists.end(), [&](const BaselinePlaylist &p) {
@@ -3622,8 +3637,9 @@ void foldRecordedChild(RekordboxBaseline &baseline, std::uint32_t folderId, std:
     const auto folder = std::find_if(lists.begin(), lists.end(), [&](const BaselinePlaylist &p) {
         return p.id == folderId && p.folder;
     });
-    if (child == lists.end() || folder == lists.end()) {
-        return;
+    if (child == lists.end() || folder == lists.end()
+        || !tracksChildFits(pair, folder->path, pathLeaf(folder->path), pathLeaf(child->path))) {
+        return;  // not recorded, or the record's ids are another folder's
     }
     folder->members = child->members;
     folder->folder = false;
@@ -3657,7 +3673,7 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
             continue;
         }
         if (baseline) {
-            foldRecordedChild(*baseline, folderId, childId);
+            foldRecordedChild(*baseline, pair, folderId, childId);
         }
         const auto folder = std::find_if(playlists.begin(), playlists.end(),
                                          [&](const PlaylistInfo &p) { return p.id == folderId; });
@@ -3667,7 +3683,22 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
         const auto child = std::find_if(playlists.begin(), playlists.end(), [&](const PlaylistInfo &p) {
             return p.id == childId && p.parentId == folderId && !p.folder;
         });
+        if (child != playlists.end() && !tracksChildFits(pair, folder->path, nodeLeaf(*folder), nodeLeaf(*child))) {
+            continue;  // stale: the ids are another folder's now (reused, or numbered anew)
+        }
         if (child == playlists.end()) {
+            // Gone only while the folder is still Engine's playlist: at its
+            // path, or recorded there (renamed in rekordbox since). Else
+            // the folder id is another folder's now, and the pair stale.
+            bool ours = folder->path == pair.enginePath;
+            if (baseline && !ours) {
+                for (const auto &recorded : baseline->playlists) {
+                    ours = ours || (recorded.id == folderId && recorded.path == pair.enginePath);
+                }
+            }
+            if (!ours) {
+                continue;
+            }
             gone.push_back(pair);
             // An empty playlist where the record has one, not a folder:
             // a folder there would read as Engine's playlist made a

@@ -60,6 +60,18 @@ inline std::string playlistTracksChildName(const std::string &folderName)
     return folderName + " tracks";
 }
 
+// Whether a pair's ids still name the folder and child Seabass made: the
+// folder is still at Engine's playlist path, or the child still has the
+// name Seabass gave it under the folder. Ids alone are not enough:
+// export.pdb reuses the ids of deleted playlists, and a re-export may
+// number them anew, so "child id directly inside folder id" can be some
+// other folder's playlist. A pair that does not fit is stale.
+inline bool tracksChildFits(const PlaylistTracksChild &pair, const std::string &folderPath,
+                            const std::string &folderLeaf, const std::string &childLeaf)
+{
+    return folderPath == pair.enginePath || childLeaf == playlistTracksChildName(folderLeaf);
+}
+
 // #361, for a check that compares playlists by path (Library Health's
 // playlists that differ): every membership of `tracks` (rows of `format`)
 // in a child paired in `pairs` moved to its folder's path, so the child
@@ -87,7 +99,7 @@ inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::str
                 if (pair.format != format || pair.childId != static_cast<std::int64_t>(membership.playlistId)) {
                     continue;
                 }
-                if (folder != pair.enginePath && leaf(membership.name) != playlistTracksChildName(leaf(folder))) {
+                if (!tracksChildFits(pair, folder, leaf(folder), leaf(membership.name))) {
                     continue;
                 }
                 membership.name = folder;

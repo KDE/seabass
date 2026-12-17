@@ -518,7 +518,10 @@ struct EngineUpdateInput
 // tracksChildrenGone. Their folder reads as an empty playlist where the
 // baseline records it as one, so nothing turns it into a folder in
 // Engine. A pair whose folder id is gone or names a playlist is stale
-// and left out: whatever is at that id is planned as it is.
+// and left out: whatever is at that id is planned as it is. So is a
+// pair whose ids now name another folder's playlists (export.pdb reuses
+// the ids of deleted playlists, a re-export may number them anew):
+// tracksChildFits() tells them, for the record as for the stick.
 std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbox,
                                                     std::vector<PlaylistInfo> &playlists,
                                                     RekordboxBaseline *baseline,

@@ -4444,6 +4444,76 @@ int main()
                 assert(p.playlistsToCreate.empty());
             }
         }
+        const auto sameIn = [](const Track &a, const Track &b) {
+            if (a.playlists.size() != b.playlists.size()) {
+                return false;
+            }
+            for (std::size_t i = 0; i < a.playlists.size(); ++i) {
+                if (a.playlists[i].name != b.playlists[i].name
+                    || a.playlists[i].playlistId != b.playlists[i].playlistId) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        // X and its child deleted in rekordbox, and a new folder "Y" with
+        // its playlist "Set 1" got their ids (10, 11): the pair is stale.
+        // "Set 1" stays a playlist of its own, nothing lands on Engine's
+        // X or a "Y" playlist, and nothing is asked as gone. The same
+        // with Y empty (no child at 11), and for the record.
+        for (const bool withChild : {true, false}) {
+            World w = pioneer;
+            w.rekordbox = {rb("1", "Music/A.mp3", {}), rb("2", "Music/B.mp3", {}),
+                           rb("4", "Music/D.mp3", {{"Y/Set 1", 0, 11}})};
+            w.rekordboxPlaylists = {{"Y", true, 10, 0, "Y"}, {"Y/Set 1", false, 11, 10, "Set 1"}};
+            if (!withChild) {
+                w.rekordbox[2].playlists.clear();
+                w.rekordboxPlaylists.pop_back();
+            }
+            auto base = baselineOf(w);
+            const auto recordedBefore = base.playlists.size();
+            auto tracks = w.rekordbox;
+            auto lists = w.rekordboxPlaylists;
+            const auto gone = foldTracksChildren(tracks, lists, &base, pairs);
+            if (!gone.empty() || lists.size() != w.rekordboxPlaylists.size() || !lists[0].folder) {
+                std::cerr << "FAIL: reused ids folded or counted gone (" << gone.size() << " gone, " << lists.size()
+                          << " nodes)\n";
+            }
+            assert(gone.empty() && lists.size() == w.rekordboxPlaylists.size() && lists[0].folder);
+            assert(sameIn(tracks[2], w.rekordbox[2]));
+            assert(base.playlists.size() == recordedBefore);
+            const auto p = folded(w, base, pairs);
+            for (const auto &m : p.membership) {
+                assert(m.playlistPath != "Y" && m.playlistPath != "X");
+            }
+            for (const auto &c : p.conflicts) {
+                assert(c.header.reason != EngineUpdateReason::TracksChildGone);
+            }
+        }
+        // rekordbox numbered the playlists anew: 10 and 11 are now the
+        // folder "A" and its playlist "B", X is elsewhere. "A/B" is not
+        // folded into Engine's "A".
+        {
+            World w = pioneer;
+            w.rekordbox.push_back(rb("4", "Music/D.mp3", {{"A/B", 0, 11}}));
+            w.rekordboxPlaylists = {{"A", true, 10, 0, "A"}, {"A/B", false, 11, 10, "B"},
+                                    {"X", true, 20, 0, "X"}, {"X/X tracks", false, 21, 20, "X tracks"},
+                                    {"X/Sub", false, 12, 20, "Sub"}};
+            for (auto &t : w.rekordbox) {
+                for (auto &m : t.playlists) {
+                    m.playlistId = m.playlistId == 11 && m.name == "X/X tracks" ? 21 : m.playlistId;
+                }
+            }
+            auto tracks = w.rekordbox;
+            auto lists = w.rekordboxPlaylists;
+            const auto gone = foldTracksChildren(tracks, lists, nullptr, pairs);
+            assert(gone.empty() && lists.size() == w.rekordboxPlaylists.size());
+            assert(sameIn(tracks[3], w.rekordbox[3]));
+            const auto p = folded(w, std::nullopt, pairs);
+            for (const auto &m : p.membership) {
+                assert(m.playlistPath != "A");
+            }
+        }
         std::cout << "a tracks child folds back into Engine's playlist; one gone is asked, never removed (#361) OK\n";
     }
 
