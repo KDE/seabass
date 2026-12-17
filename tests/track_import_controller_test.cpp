@@ -6318,7 +6318,7 @@ int main(int argc, char **argv)
                     cannotBeRead();
                 }
                 // Every second one as Library Health's repair asks for it.
-                assert(number % 2 == 0 ? controller.repairAnalyses(pioneer, engine, {QString::fromStdString(row.filePath)}, false)
+                assert(number % 2 == 0 ? controller.repairAnalyses(pioneer, engine, {QString::fromStdString(row.filePath)})
                                        : controller.analyseAgain(pioneer, engine, playlist));
                 assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
                 bool asked = true;
@@ -6467,6 +6467,47 @@ int main(int argc, char **argv)
                     || olderCues != (damage.cues == Damage::All ? 3 : damage.cues == Damage::Pads ? 2 : 0)) {
                     wrong << QString::fromLatin1(damage.what);
                 }
+            }
+            // Several at once, as Library Health has them (#363): the damaged
+            // one first, the unreadable one after the question, one that is in
+            // no library named, and no other track touched.
+            {
+                const auto rows = infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(stick.pioneer)).readAll();
+                const auto datOf = [&](const std::string &name) {
+                    return stick.root / pathFromUtf8(rowOf(rows, name).analysisFile.substr(1));
+                };
+                const auto fileOf = [&](const std::string &name) { return QString::fromStdString(rowOf(rows, name).filePath); };
+                const std::string unreadName = "o harm " + std::to_string(number) + ".wav";
+                const fs::path damagedDat = datOf("o harm 1.wav");
+                const fs::path unreadDat = datOf(unreadName);
+                const fs::path otherDat = datOf("o harm 2.wav");
+                const std::string other = *bytesAt(otherDat);
+                const QStringList files{fileOf("o harm 1.wav"), fileOf(unreadName), fileOf("o harm 1.wav") + "x"};
+                const auto done = [&] { return !controller.busy(); };
+                LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+                infrastructure::readStopsAtForTesting() = [&](const std::string &path) -> std::optional<std::size_t> {
+                    return path == pathToUtf8(unreadDat) ? std::optional<std::size_t>(3) : std::nullopt;
+                };
+                assert(controller.repairAnalyses(pioneer, engine, files));
+                controller.cancel();
+                assert(waitFor(&controller, &TrackImportController::busyChanged, done));
+                assert(session->pendingCount() == 0);
+                assert(controller.repairAnalyses(pioneer, engine, files));
+                assert(waitFor(&controller, &TrackImportController::busyChanged, done));
+                const QString left = leftOf(controller).join(QStringLiteral(" | "));
+                std::cerr << "  several: pending " << session->pendingCount() << ", left " << left.toStdString() << std::endl;
+                assert(session->pendingCount() == 1 && controller.lastReanalysis().value("leftAlone").toInt() == 2);
+                assert(left.contains(QStringLiteral("is no longer in any library on the stick")));
+                assert(controller.lastReanalysis().value("unreadableTracks").toInt() == 1);
+                assert(controller.replaceUnreadableAnalyses());
+                assert(waitFor(&controller, &TrackImportController::busyChanged, done));
+                assert(session->pendingCount() == 2);
+                saveOf(session);
+                infrastructure::readStopsAtForTesting() = {};
+                assert(infrastructure::rekordbox::foundAnlz(*bytesAt(damagedDat)).sound);
+                assert(infrastructure::rekordbox::foundAnlz(*bytesAt(unreadDat)).sound);
+                assert(fs::exists(fs::path(unreadDat) += ".unreadable") && !fs::exists(fs::path(damagedDat) += ".unreadable"));
+                assert(*bytesAt(otherDat) == other);
             }
             std::cerr << "  32f, wrong: " << wrong.join(QStringLiteral(" | ")).toStdString() << std::endl;
             assert(wrong.isEmpty());

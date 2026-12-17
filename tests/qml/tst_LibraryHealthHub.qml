@@ -364,6 +364,22 @@ TestCase {
     // a press on "Review sample rates" landed on a list of missing files;
     // a section repeated between two cards would put that back for them.
     // Main maps each of these to a page (healthCheckPage()).
+    // Nothing runs before it is asked to, so the way in has to be there on
+    // a page just opened, and the card claims neither a pass nor a finding.
+    function test_theBrokenAnalysisFilesCheckCanBeOpened() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        tryCompare(page.consistencyController, "busy", false);
+        const card = findByObjectName(page, "analysisFilesCard");
+        const button = findChild(card, "checkAction");
+        verify(button.visible && button.enabled);
+        verify(!findChild(card, "checkPassedMark").visible);
+        detailSpy.clear();
+        detailSpy.target = page;
+        button.clicked();
+        compare(detailSpy.count, 1);
+        compare(detailSpy.signalArguments[0][0], "analysisfiles");
+    }
+
     function test_eachCardAsksForItsOwnChecksPage() {
         var page = createTemporaryObject(pageComponent, testCase);
         tryCompare(page.consistencyController, "busy", false);

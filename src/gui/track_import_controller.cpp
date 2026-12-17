@@ -1525,13 +1525,13 @@ bool TrackImportController::replaceUnreadableAnalyses()
 }
 
 bool TrackImportController::repairAnalyses(const QString &rekordboxPath, const QString &enginePath,
-                                           const QStringList &files, bool replaceUnreadable)
+                                           const QStringList &files)
 {
     std::set<std::string> only;
     for (const QString &file : files) {
         only.insert(file.toStdString());
     }
-    return !only.empty() && startReanalysis(rekordboxPath, enginePath, {}, {}, only, replaceUnreadable);
+    return !only.empty() && startReanalysis(rekordboxPath, enginePath, {}, {}, only);
 }
 
 QString TrackImportController::trackReanalysisKey(const QString &filePath)
@@ -1688,12 +1688,13 @@ void TrackImportController::onReanalysed()
             damaged << damagedLine(change->audioFile(), *change->analysis()->damagedAudio);
         }
     }
+    m_unreadable = std::set<std::string>(prepared.unreadable.begin(), prepared.unreadable.end());
     QVariantList leftAloneTracks;
     for (const LeftOut &left : prepared.leftAlone) {
         leftAloneTracks << QVariantMap{{QStringLiteral("name"), pathToQString(pathFromUtf8(left.sourceFile).filename())},
-                                       {QStringLiteral("why"), QString::fromStdString(left.why)}};
+                                       {QStringLiteral("why"), QString::fromStdString(left.why)},
+                                       {QStringLiteral("unreadable"), m_unreadable.contains(left.sourceFile)}};
     }
-    m_unreadable = std::set<std::string>(prepared.unreadable.begin(), prepared.unreadable.end());
     m_lastReanalysis = QVariantMap{
         {QStringLiteral("unreadableTracks"), static_cast<int>(m_unreadable.size())},
         {QStringLiteral("playlist"), playlist},

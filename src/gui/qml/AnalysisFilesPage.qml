@@ -42,44 +42,59 @@ Page {
     property QtObject repairerForTesting: null
     readonly property QtObject repairer: root.repairerForTesting !== null ? root.repairerForTesting : ownRepairer
     readonly property bool repairing: root.repairer?.busy ?? false
-    // What the last repair came to, until the next check.
+    // A save or an undo wrote to the stick since the check.
+    readonly property bool outdated: root.controller?.outdated ?? false
+    onOutdatedChanged: {
+        if (root.outdated) {
+            root.outcome = null;
+        }
+    }
+    // What the last repair came to, until the next check: {analysed,
+    // unreadable, left}. Repair first does the tracks whose files can be
+    // read, then asks about the others.
     property var outcome: null
-    // A save changed the files: the list is of before it.
-    property bool listIsOld: false
 
-    // The tracks whose audio is there to analyse, and of them those with a
-    // file that cannot be read, which is asked about first.
+    // The tracks whose audio is there to analyse.
     readonly property var repairable: (root.controller?.broken ?? []).filter(track => track.audioThere)
-    readonly property int unreadableCount: root.repairable.filter(
-        track => track.files.some(file => file.state === "unreadable")).length
 
     function check() {
         root.outcome = null;
-        root.listIsOld = false;
         root.controller.scan(root.rekordboxPath);
     }
-    function repair(replaceUnreadable) {
+    function repair() {
         root.outcome = null;
-        root.repairer.repairAnalyses(root.rekordboxPath, root.enginePath, root.repairable.map(track => track.filePath),
-                                     replaceUnreadable);
+        root.repairer.repairAnalyses(root.rekordboxPath, root.enginePath, root.repairable.map(track => track.filePath));
     }
     function outcomeText(outcome) {
-        const left = outcome.leftAloneTracks ?? [];
-        return (outcome.analysed === 0 ? "No track could be repaired."
+        const ready = outcome.analysed === 0 ? "No track could be repaired."
             : outcome.analysed === 1 ? "New analysis files for 1 track are ready. Save writes them."
-                                     : "New analysis files for " + outcome.analysed + " tracks are ready. Save writes them.")
-            + left.map(track => "\n" + track.name + ": " + track.why).join("");
+                                     : "New analysis files for " + outcome.analysed + " tracks are ready. Save writes them.";
+        if (outcome.left.length === 0) {
+            return ready;
+        }
+        return ready + " Left as they are:" + outcome.left.map(track => "\n" + track.name + ": " + track.why).join("")
+            + (outcome.unreadable > 0 ? "" : "\nExporting these tracks from rekordbox again can bring their files back.");
     }
     Connections {
         target: root.repairer
-        function onReanalysisReady() { root.outcome = root.repairer.lastReanalysis; }
+        function onReanalysisReady() {
+            const now = root.repairer.lastReanalysis;
+            // After the question: added to what the first part came to.
+            const before = root.outcome;
+            const kept = before === null ? [] : before.left.filter(track => !track.unreadable);
+            root.outcome = {analysed: now.analysed + (before === null ? 0 : before.analysed),
+                            unreadable: now.unreadableTracks ?? 0, left: kept.concat(now.leftAloneTracks ?? [])};
+            if (root.outcome.unreadable > 0) {
+                replaceDialog.open();
+            }
+        }
     }
 
     ReplaceUnreadableDialog {
         id: replaceDialog
         objectName: "analysisFilesReplaceDialog"
-        tracks: root.unreadableCount
-        onAccepted: root.repair(true)
+        tracks: root.outcome?.unreadable ?? 0
+        onAccepted: root.repairer.replaceUnreadableAnalyses()
     }
 
     EditSessionHost {
@@ -95,12 +110,11 @@ Page {
         enginePath: root.enginePath
     }
     Connections {
-        target: editHost.session
-        ignoreUnknownSignals: true
-        function onSaveFinished(summary) {
-            if (summary.written > 0) {
+        target: editHost
+        // Dropped instead of saved: nothing is ready any more.
+        function onDirtyChanged() {
+            if (!editHost.dirty) {
                 root.outcome = null;
-                root.listIsOld = true;
             }
         }
     }
@@ -147,7 +161,8 @@ Page {
             color: Theme.textMuted
             text: "A track's beat grid, waveforms and rekordbox cue points are in its analysis files. A pulled stick or "
                 + "worn flash can leave one damaged, and a player then shows no grid or waveform for the track. "
-                + "This check reads every one of them and changes nothing. Repair makes new ones from the audio."
+                + "This check reads every one of them and changes nothing. Repair makes new ones from the audio, and new "
+                + "grids and waveforms for the same tracks in the Engine library."
         }
         RowLayout {
             spacing: Theme.rowSpacing
@@ -159,22 +174,27 @@ Page {
             }
             Button {
                 objectName: "analysisFilesRepairButton"
-                visible: root.checked && !root.busy && root.repairable.length > 0 && !root.listIsOld
+                visible: root.repairing || (root.checked && !root.busy && root.repairable.length > 0 && !root.outdated)
                 text: root.repairing ? "Cancel Repair"
                     : root.repairable.length === 1 ? "Repair 1 Track..." : "Repair " + root.repairable.length + " Tracks..."
-                enabled: root.experimentalFeaturesEnabled && !editHost.writing
+                enabled: root.repairing || (root.experimentalFeaturesEnabled && !editHost.writing)
                 onClicked: {
                     if (root.repairing) {
                         root.repairer.cancel();
-                    } else if (root.unreadableCount > 0) {
-                        replaceDialog.open();
                     } else {
-                        root.repair(false);
+                        root.repair();
                     }
                 }
             }
+            Button {
+                objectName: "analysisFilesRepairUnreadableButton"
+                visible: !root.repairing && (root.outcome?.unreadable ?? 0) > 0
+                text: "Repair Unreadable..."
+                enabled: root.experimentalFeaturesEnabled && !editHost.writing
+                onClicked: replaceDialog.open()
+            }
             ExperimentalBadge {
-                visible: root.checked && !root.busy && root.repairable.length > 0 && !root.listIsOld
+                visible: root.checked && !root.busy && root.repairable.length > 0 && !root.outdated
             }
             ProgressBar {
                 objectName: "analysisFilesProgress"
@@ -207,8 +227,8 @@ Page {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             text: {
-                if (root.listIsOld) {
-                    return "Saved. The list is from before that: check again to see what is left.";
+                if (root.outdated) {
+                    return "The stick was written to since this check. Check again to see what is broken now.";
                 }
                 if (root.outcome !== null) {
                     return root.outcomeText(root.outcome);

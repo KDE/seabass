@@ -30,6 +30,8 @@ Rectangle {
     // Distinct from ok=false, which is a real finding.
     property bool failed: false
     property bool running: false
+    // Nobody asked for this check yet: neither a finding nor a pass.
+    property bool notRun: false
 
     // How much of what this check found Seabass can put right itself,
     // drawn big and coloured beside the title: read before the sentence
@@ -49,7 +51,7 @@ Rectangle {
     signal actionRequested()
 
     readonly property color statusColor: card.failed ? Theme.danger
-        : card.running ? Theme.textMuted
+        : card.running || card.notRun ? Theme.textMuted
         : card.ok ? Theme.good : Theme.warnIcon
 
     // The inset on every side but the left, which is Theme.cardTextInset
@@ -63,7 +65,7 @@ Rectangle {
     radius: Theme.cornerRadius
     color: Theme.surface
     border.width: 1
-    border.color: card.failed || !card.ok ? Qt.rgba(card.statusColor.r, card.statusColor.g, card.statusColor.b, 0.45)
+    border.color: card.failed || (!card.ok && !card.notRun) ? Qt.rgba(card.statusColor.r, card.statusColor.g, card.statusColor.b, 0.45)
                                           : Theme.borderSubtle
 
     // A quiet stripe rather than a filled card: several of these sit
@@ -73,7 +75,7 @@ Rectangle {
         radius: 2
         color: card.statusColor
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: 6 }
-        visible: !card.ok || card.failed
+        visible: (!card.ok && !card.notRun) || card.failed
     }
 
     // Two columns: the text on the left, on one left line, and on the
@@ -152,7 +154,7 @@ Rectangle {
             // rather than as a page where the checks may not have run.
             SeabassIcon {
                 objectName: "checkPassedMark"
-                visible: card.ok && !card.failed && !card.running
+                visible: card.ok && !card.notRun && !card.failed && !card.running
                 iconName: "checkmark"
                 size: Theme.iconSizeSmall
                 color: Theme.good

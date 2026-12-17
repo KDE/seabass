@@ -401,7 +401,10 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     if (!request.onlyFiles.empty()) {
         std::set<std::string> only;
         for (const std::string &file : request.onlyFiles) {
-            only.insert(application::normalizedPathKey(file));
+            const std::string key = application::normalizedPathKey(file);
+            if (only.insert(key).second && !files.contains(key)) {
+                prepared.leftAlone.push_back({file, "is no longer in any library on the stick"});
+            }
         }
         std::erase_if(order, [&](const std::string &key) { return !only.contains(key); });
         std::erase_if(files, [&](const auto &file) { return !only.contains(file.first); });

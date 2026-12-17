@@ -4870,7 +4870,7 @@ if(TARGET seabass_edit)
     target_include_directories(analysis_files_controller_test PRIVATE src tests)
     target_compile_definitions(analysis_files_controller_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(analysis_files_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
-        Qt6::Core Qt6::Concurrent Qt6::Qml)
+        Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME analysis_files_controller_test COMMAND analysis_files_controller_test)
 
     # The track import's controller with the real session: a folder

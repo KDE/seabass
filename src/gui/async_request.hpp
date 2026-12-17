@@ -152,6 +152,7 @@ inline std::string readerName(const QObject *owner)
     const std::string_view type = owner->metaObject()->className();
     for (const auto &[controller, page] : {std::pair<std::string_view, const char *>
              {"LibraryConsistencyController", "Library Health"},
+             {"AnalysisFilesController", "Broken Analysis Files"},
              {"SyncController", "Sync"},
              {"CueAlignmentController", "Align Cue Points"},
              {"BeatGridsController", "Beat Grids & Waveforms"},

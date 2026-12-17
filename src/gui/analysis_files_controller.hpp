@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QQmlEngine>
 #include <QString>
 #include <QStringList>
@@ -21,6 +22,7 @@
 namespace seabass::gui
 {
 
+class LibraryEditSession;
 class QtProgressReporter;
 
 struct AnalysisFilesScan
@@ -52,6 +54,9 @@ class AnalysisFilesController : public QObject
     // There is a result, of a whole scan or of one that was stopped.
     Q_PROPERTY(bool checked READ checked NOTIFY scanChanged)
     Q_PROPERTY(bool stopped READ stopped NOTIFY scanChanged)
+    // A save or an undo wrote to this stick since: what is listed may be
+    // mended by now, or not be all.
+    Q_PROPERTY(bool outdated READ outdated NOTIFY scanChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(int scanCurrent READ scanCurrent NOTIFY scanProgressChanged)
     Q_PROPERTY(int scanTotal READ scanTotal NOTIFY scanProgressChanged)
@@ -70,6 +75,7 @@ public:
     bool busy() const { return m_scan.busy(); }
     bool checked() const { return m_result != nullptr; }
     bool stopped() const { return m_result && m_result->found.cancelled; }
+    bool outdated() const { return m_result && m_outdated; }
     QString errorMessage() const { return m_errorMessage; }
     int scanCurrent() const { return m_scanCurrent; }
     int scanTotal() const { return m_scanTotal; }
@@ -79,7 +85,8 @@ public:
     QStringList unreadLibraries() const { return m_result ? m_result->unreadLibraries : QStringList(); }
     QVariantList broken() const { return m_broken; }
 
-    // rekordboxPath is the stick's PIONEER folder.
+    // rekordboxPath is the stick's PIONEER folder. A save meanwhile ends it,
+    // as it would read files half replaced.
     Q_INVOKABLE void scan(const QString &rekordboxPath);
     Q_INVOKABLE void stop();
 
@@ -91,6 +98,9 @@ signals:
 
 private:
     void setErrorMessage(const QString &message);
+    void attachSession(const QString &rekordboxPath);
+    void onSessionState();
+    void forgetResult();
     void setScanProgress(int current, int total);
 
     QString m_errorMessage;
@@ -98,6 +108,8 @@ private:
     int m_scanTotal = 0;
     std::shared_ptr<const AnalysisFilesScan> m_result;
     QVariantList m_broken;
+    bool m_outdated = false;
+    QPointer<LibraryEditSession> m_session;
     application::CancellationToken m_stop;
     AsyncRequest<std::shared_ptr<const AnalysisFilesScan>> m_scan{this, [this] { emit busyChanged(); }};
 };

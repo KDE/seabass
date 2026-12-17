@@ -8,15 +8,21 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QSignalSpy>
 #include <QVariantMap>
 
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 #include "gui/analysis_files_controller.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/pending_change.hpp"
+#include "nothing_else_running.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -52,6 +58,17 @@ void waitUntilDone(const AnalysisFilesController &controller, const std::functio
     }
 }
 
+// A save of one change that writes nothing.
+class Nothing : public PendingChange
+{
+public:
+    QString id() const override { return QStringLiteral("probe:1"); }
+    QString description() const override { return QStringLiteral("probe"); }
+    QString unit() const override { return QStringLiteral("probes"); }
+    QStringList formatsTouched() const override { return {}; }
+    ChangeOutcome apply(SaveContext &) override { return ChangeOutcome::success(); }
+};
+
 // The states of every file listed, sorted: the fixture's titles are not said.
 QString said(const AnalysisFilesController &controller)
 {
@@ -69,10 +86,12 @@ QString said(const AnalysisFilesController &controller)
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     QCoreApplication app(argc, argv);
     const fs::path stick = testing::scratchRoot() / "analysis_files_controller_test";
     fs::remove_all(stick);
     fs::create_directories(stick);
+    testing::sandboxSeabassHome(stick / "home");
     fs::copy(fs::path(SEABASS_SOURCE_DIR) / "tests/fixtures/testshark_t73/stick/PIONEER", stick / "PIONEER",
              fs::copy_options::recursive);
     for (const auto &entry : fs::recursive_directory_iterator(stick)) {
@@ -116,6 +135,41 @@ int main(int argc, char **argv)
     waitUntilDone(controller);
     check(said(controller), all, "and the next check runs whole again");
 
+    // A save on the stick: what is listed is old then, and a check that runs
+    // is stopped and says why.
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(pioneer));
+    const auto save = [&]() {
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        if (!session || !session->stage(std::make_unique<Nothing>())) {
+            return false;
+        }
+        session->setLibraryPaths(pioneer, QString());
+        session->save();
+        for (int i = 0; finished.isEmpty() && i < 600; ++i) {
+            finished.wait(50);
+        }
+        const QString error = session->lastSummary().value(QStringLiteral("error")).toString();
+        if (!error.isEmpty()) {
+            std::cerr << "the save: " << error.toStdString() << std::endl;
+        }
+        return !finished.isEmpty() && error.isEmpty();
+    };
+    check(controller.outdated() ? "old" : "", "", "not old yet");
+    if (!save()) {
+        std::cerr << "FAILED: the save did not run" << std::endl;
+        return 1;
+    }
+    check(controller.outdated() ? "old" : "", "old", "old after a save");
+    controller.scan(pioneer);
+    save();
+    check(QString(controller.busy() ? "busy " : "") + (controller.checked() ? "checked " : "")
+              + controller.errorMessage().left(14),
+          "A save started", "a check is stopped by a save");
+    controller.scan(pioneer);
+    waitUntilDone(controller);
+    check(said(controller) + (controller.outdated() ? " old" : ""), all, "and can be made again after it");
+
     // One library cannot be read: the other's tracks are checked, and said.
     std::ofstream(stick / "PIONEER" / "rekordbox" / "export.pdb", std::ios::trunc) << "not a library";
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick));
@@ -124,13 +178,12 @@ int main(int argc, char **argv)
     check(controller.unreadLibraries().join(','), "DeviceLibrary", "a library that cannot be read is named");
     check(controller.checkedCount() > 0 ? "some" : "none", "some", "and the other one's tracks are checked");
 
-    // None can: an error, and the list of before stays.
-    const QString before = said(controller);
+    // None can: an error, and no list that nobody checked.
     std::ofstream(stick / "PIONEER" / "rekordbox" / "exportLibrary.db", std::ios::trunc) << "not a library";
     LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick));
     controller.scan(pioneer);
     waitUntilDone(controller);
-    check(said(controller), before + "; error", "no library at all is an error");
+    check(said(controller) + (controller.checked() ? " checked" : ""), "; error", "no library at all is an error");
 
     std::cout << (failures ? "analysis_files_controller_test: FAILED\n" : "analysis_files_controller_test: OK\n");
     return failures ? 1 : 0;

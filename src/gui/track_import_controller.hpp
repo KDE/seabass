@@ -460,11 +460,9 @@ public:
     // or it cannot start, with errorMessage as analyseAgain().
     Q_INVOKABLE bool replaceUnreadableAnalyses();
     // Analyses these audio files again, wherever they are listed, as Library
-    // Health's check found their analysis files broken (#363).
-    // `replaceUnreadable`: the person agreed that files that cannot be read
-    // are set aside (replaceUnreadableAnalyses()).
-    Q_INVOKABLE bool repairAnalyses(const QString &rekordboxPath, const QString &enginePath, const QStringList &files,
-                                    bool replaceUnreadable);
+    // Health's check found their analysis files broken (#363). One with a
+    // file that cannot be read is left out until replaceUnreadableAnalyses().
+    Q_INVOKABLE bool repairAnalyses(const QString &rekordboxPath, const QString &enginePath, const QStringList &files);
     // Takes back the new analyses staged from `playlist` ("" for the whole
     // library's).
     Q_INVOKABLE void dropReanalysis(const QString &playlist);

@@ -649,6 +649,9 @@ Page {
             return "Not checked. This reads every track's beat grid and waveform files, which can take a while on "
                 + "a big stick, so it starts only when you ask for it.";
         }
+        if (analysisFiles.outdated) {
+            return "The stick was written to since the last check. Check again to see what is broken now.";
+        }
         const found = analysisFiles.brokenCount === 0
             ? "No broken analysis files found."
             : analysisFiles.brokenCount === 1 ? "One track has a broken analysis file."
@@ -927,10 +930,12 @@ Page {
                 objectName: "analysisFilesCard"
                 title: "Broken analysis files"
                 summary: root.analysisFilesSummary
-                running: analysisFiles.busy || !analysisFiles.checked
+                visible: root.rekordboxPath.length > 0
+                running: analysisFiles.busy
+                notRun: !analysisFiles.checked || analysisFiles.outdated
                 ok: analysisFiles.brokenCount === 0 && analysisFiles.unreadLibraries.length === 0
                 failed: analysisFiles.errorMessage.length > 0
-                actionLabel: analysisFiles.checked && analysisFiles.brokenCount > 0 ? "Review broken files"
+                actionLabel: !analysisFiles.outdated && analysisFiles.brokenCount > 0 ? "Review broken files"
                                                                                     : "Check analysis files"
                 onActionRequested: root.detailRequested("analysisfiles")
             }

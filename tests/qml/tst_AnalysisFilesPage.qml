@@ -22,6 +22,7 @@ TestCase {
             property bool busy: false
             property bool checked: false
             property bool stopped: false
+            property bool outdated: false
             property string errorMessage: ""
             property int scanCurrent: 0
             property int scanTotal: 0
@@ -49,10 +50,20 @@ TestCase {
             property var lastReanalysis: ({})
             property var asked: []
             signal reanalysisReady()
-            function repairAnalyses(rekordboxPath, enginePath, files, replaceUnreadable) {
-                asked = asked.concat([[rekordboxPath, enginePath, files.join(), replaceUnreadable]]);
+            function repairAnalyses(rekordboxPath, enginePath, files) {
+                asked = asked.concat([[rekordboxPath, enginePath, files.join()]]);
                 busy = true;
                 return true;
+            }
+            function replaceUnreadableAnalyses() {
+                asked = asked.concat(["replace"]);
+                busy = true;
+                return true;
+            }
+            function answer(analysed, unreadable, left) {
+                lastReanalysis = {analysed: analysed, unreadableTracks: unreadable, leftAloneTracks: left};
+                busy = false;
+                reanalysisReady();
             }
             function cancel() {
                 asked = asked.concat(["cancel"]);
@@ -137,29 +148,46 @@ TestCase {
         compare(note.text, "");
         compare(button.text, "Repair 1 Track...");
         button.clicked();
-        compare(repairer.asked[0], ["/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "/a.mp3", false]);
+        compare(repairer.asked[0], ["/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "/a.mp3"]);
         compare(button.text, "Cancel Repair");
+        page.experimentalFeaturesEnabled = false;
+        verify(button.enabled, "a run can be cancelled whatever was switched off since");
         button.clicked();
         compare(repairer.asked[1], "cancel");
+        page.experimentalFeaturesEnabled = true;
 
+        // The others first; then the question, about the unreadable ones.
         controller.broken = [damaged, gone, unreadable];
         button.clicked();
+        compare(repairer.asked[2][2], "/a.mp3,/c.mp3");
+        verify(!question.visible);
+        const cannot = {name: "c.mp3", why: "cannot be read", unreadable: true};
+        const late = {name: "d.mp3", why: "could not be decoded", unreadable: false};
+        repairer.answer(1, 1, [cannot, late]);
         tryVerify(() => question.opened);
-        compare(repairer.asked.length, 2, "nothing before the answer");
         compare(question.tracks, 1);
         question.reject();
         tryVerify(() => !question.visible);
-        compare(repairer.asked.length, 2);
-        button.clicked();
+        compare(repairer.asked.length, 3, "nothing more without a yes");
+        verify(note.text.startsWith("New analysis files for 1 track are ready. Save writes them. Left as they are:\nc.mp3: "));
+        const again = findChild(page, "analysisFilesRepairUnreadableButton");
+        verify(again.visible);
+        again.clicked();
         tryVerify(() => question.opened);
         question.accept();
-        compare(repairer.asked[2][2], "/a.mp3,/c.mp3");
-        compare(repairer.asked[2][3], true);
-        repairer.lastReanalysis = {analysed: 1, leftAloneTracks: [{name: "c.mp3", why: "could not be decoded"}]};
-        repairer.busy = false;
-        repairer.reanalysisReady();
-        compare(note.text, "New analysis files for 1 track are ready. Save writes them.\nc.mp3: could not be decoded");
+        compare(repairer.asked[3], "replace");
+        repairer.answer(1, 0, []);
+        compare(note.text, "New analysis files for 2 tracks are ready. Save writes them. Left as they are:\n"
+                + "d.mp3: could not be decoded\nExporting these tracks from rekordbox again can bring their files back.");
+        verify(!again.visible);
+
+        // Written to since: the list is old, and nothing is offered on it.
+        controller.outdated = true;
+        verify(!button.visible);
+        verify(note.text.startsWith("The stick was written to since this check."));
         page.check();
+        controller.busy = false;
+        controller.outdated = false;
         compare(note.text, "");
     }
 }

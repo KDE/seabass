@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "domain/track.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/qt_progress_reporter.hpp"
@@ -106,8 +108,52 @@ void AnalysisFilesController::setScanProgress(int current, int total)
     emit scanProgressChanged();
 }
 
+void AnalysisFilesController::forgetResult()
+{
+    m_result.reset();
+    m_broken.clear();
+    m_outdated = false;
+    emit scanChanged();
+}
+
+void AnalysisFilesController::attachSession(const QString &rekordboxPath)
+{
+    auto *registry = EditSessionRegistry::instance();
+    LibraryEditSession *session = registry->sessionFor(registry->libraryIdForPath(rekordboxPath));
+    if (session == m_session) {
+        return;
+    }
+    if (m_session) {
+        disconnect(m_session, nullptr, this, nullptr);
+    }
+    m_session = session;
+    if (m_session) {
+        connect(m_session, &LibraryEditSession::stateChanged, this, &AnalysisFilesController::onSessionState);
+    }
+}
+
+void AnalysisFilesController::onSessionState()
+{
+    if (!m_session || !m_session->writing()) {
+        return;
+    }
+    if (m_scan.busy()) {
+        m_scan.cancel();
+        forgetResult();
+        setErrorMessage(tr("A save started, so the check was stopped. Check again when the save has finished."));
+    } else if (m_result && !m_outdated) {
+        m_outdated = true;
+        emit scanChanged();
+    }
+}
+
 void AnalysisFilesController::scan(const QString &rekordboxPath)
 {
+    attachSession(rekordboxPath);
+    if (m_session && m_session->writing()) {
+        setErrorMessage(tr("A save is writing to the stick. Check again when it has finished."));
+        return;
+    }
     setErrorMessage({});
     setScanProgress(0, 0);
     m_stop = application::CancellationToken();
@@ -127,6 +173,7 @@ void AnalysisFilesController::scan(const QString &rekordboxPath)
     AsyncRequest<std::shared_ptr<const AnalysisFilesScan>>::Ending ending;
     ending.result = [this](std::shared_ptr<const AnalysisFilesScan> &&result) {
         m_result = std::move(result);
+        m_outdated = false;
         m_broken.clear();
         for (const auto &track : m_result->found.broken) {
             QVariantList files;
@@ -148,7 +195,10 @@ void AnalysisFilesController::scan(const QString &rekordboxPath)
         emit scanChanged();
     };
     ending.error = [this](const QString &message) {
-        setErrorMessage(tr("The analysis files could not be checked: %1").arg(message));
+        forgetResult();
+        setErrorMessage(tr("The analysis files could not be checked. Make sure that the stick is plugged in, then press "
+                           "Check All Tracks. (%1)")
+                            .arg(message));
     };
     ending.cancelled = [] {};
     const QString stickRoot = QString::fromStdString(
