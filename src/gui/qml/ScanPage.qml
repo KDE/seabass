@@ -937,43 +937,6 @@ Page {
         }
         onAccepted: root.importFiles(importPlaylistDialog.files, importPlaylistNameField.text.trim(), true, -1)
     }
-    // Which stick a playlist is exported to: every other stick plugged
-    // in, the first picked.
-    SeabassDialog {
-        id: exportTargetDialog
-        objectName: "exportTargetDialog"
-        property string playlist: ""
-        property var targets: []
-        property int picked: 0
-        severity: SeabassDialog.Question
-        title: qsTr("Export to another stick")
-        headline: qsTr("The playlist goes into every library on the stick you pick, in this order.")
-        detailText: qsTr("Tracks the stick has are used as they are, the others are copied. Nothing is written "
-            + "until you Save on the next page, and nothing on this stick changes.")
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        onAboutToShow: exportTargetDialog.picked = 0
-        Repeater {
-            objectName: "exportTargetRepeater"
-            model: exportTargetDialog.targets
-            delegate: RadioButton {
-                Accessible.onToggleAction: click()
-                Accessible.onPressAction: click()
-                required property var modelData
-                required property int index
-                objectName: "exportTarget_" + index
-                text: modelData.label
-                checked: exportTargetDialog.picked === index
-                onClicked: exportTargetDialog.picked = index
-            }
-        }
-        onAccepted: {
-            const target = exportTargetDialog.targets[exportTargetDialog.picked];
-            if (target) {
-                root.exportPlaylistRequested(exportTargetDialog.playlist, target.label, target.rekordboxPath,
-                                             target.enginePath);
-            }
-        }
-    }
     // What an import came to: what waits for Save, and every file left
     // out with its reason.
     SeabassDialog {
@@ -2133,23 +2096,88 @@ Page {
                 importFolderDialog.open();
             }
         }
+        // Where the exports are offered: not for a new or staged playlist,
+        // nor with track import off.
+        readonly property bool exportOffered: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
+        // With no second stick: greyed out, saying what it needs.
         MenuItem {
             id: exportPlaylistItem
             objectName: "exportPlaylistItem"
-            visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
-            // Shown greyed out without a second stick, so the feature can be found.
-            enabled: visible && playlistMenu.exportTargets.length > 0
+            visible: playlistMenu.exportOffered && playlistMenu.exportTargets.length === 0
+            enabled: false
             height: visible ? implicitHeight : 0
             text: qsTr("Export to another stick...")
-            ToolTip.visible: hovered && !enabled
+            ToolTip.visible: hovered
             ToolTip.delay: 400
             ToolTip.text: qsTr("Plug in a second stick to use this feature")
-            onTriggered: {
-                exportTargetDialog.playlist = playlistMenu.playlist;
-                exportTargetDialog.targets = playlistMenu.exportTargets;
-                exportTargetDialog.open();
+        }
+        // One entry per other stick, "Export to <stick>", straight to it.
+        // Made in a hidden Item, as the Add To entries are (a Menu is no
+        // Item: an entry made under it alone has no place in the scene),
+        // taken out with takeItem and kept hidden, never destroyed.
+        Item {
+            id: exportEntryHome
+            visible: false
+        }
+        Component {
+            id: exportEntryComponent
+            MenuItem {
+                property var target: ({})
+                objectName: "exportTo_" + target.label
+                enabled: !root.copyingToStick
+                text: qsTr("Export to %1").arg(target.label)
+                onTriggered: root.exportPlaylistRequested(playlistMenu.playlist, target.label,
+                                                          target.rekordboxPath, target.enginePath)
             }
         }
+        property var exportEntries: new Map()
+        property var exportParked: new Map()
+        function indexOfEntry(item) {
+            for (let i = 0; i < playlistMenu.count; ++i) {
+                if (playlistMenu.itemAt(i) === item) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+        function syncExportEntries() {
+            const targets = playlistMenu.exportOffered ? playlistMenu.exportTargets : [];
+            const wanted = new Set(targets.map(t => t.label));
+            for (const [label, item] of Array.from(playlistMenu.exportEntries)) {
+                if (wanted.has(label)) {
+                    continue;
+                }
+                playlistMenu.takeItem(playlistMenu.indexOfEntry(item));
+                item.visible = false;
+                playlistMenu.exportParked.set(label, item);
+                playlistMenu.exportEntries.delete(label);
+            }
+            const first = playlistMenu.indexOfEntry(exportPlaylistItem) + 1;
+            for (let i = 0; i < targets.length; ++i) {
+                const target = targets[i];
+                let item = playlistMenu.exportEntries.get(target.label);
+                if (item === undefined) {
+                    item = playlistMenu.exportParked.get(target.label);
+                    if (item !== undefined) {
+                        playlistMenu.exportParked.delete(target.label);
+                        item.visible = true;
+                        item.target = target;
+                    } else {
+                        item = exportEntryComponent.createObject(exportEntryHome, {target: target});
+                    }
+                    playlistMenu.exportEntries.set(target.label, item);
+                    playlistMenu.insertItem(first + i, item);
+                    continue;
+                }
+                item.target = target;
+                const at = playlistMenu.indexOfEntry(item);
+                if (at !== first + i) {
+                    playlistMenu.moveItem(at, first + i);
+                }
+            }
+        }
+        onExportTargetsChanged: playlistMenu.syncExportEntries()
+        onExportOfferedChanged: playlistMenu.syncExportEntries()
         MenuItem {
             id: takeBackImportItem
             objectName: "takeBackImportItem"
@@ -2197,6 +2225,7 @@ Page {
         MenuSeparator {
             objectName: "playlistImportSeparator"
             visible: importTracksItem.visible || importFolderItem.visible || exportPlaylistItem.visible
+                || (playlistMenu.exportOffered && playlistMenu.exportTargets.length > 0)
                 || takeBackImportItem.visible
                 || analyseAgainItem.visible || takeBackReanalysisItem.visible || restoreAnalysisItem.visible
             height: visible ? implicitHeight : 0

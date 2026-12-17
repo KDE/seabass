@@ -96,24 +96,30 @@ TestCase {
         page.openPlaylistMenu("Peak", page);
         const menu = findChild(page, "playlistMenu");
         tryCompare(menu, "opened", true);
-        const item = findChild(page, "exportPlaylistItem");
+        compare(findChild(page, "exportPlaylistItem").visible, false, "the greyed entry is for no stick only");
+        const item = findChild(page, "exportTo_OTHERSTICK");
+        verify(item !== null);
         compare(item.visible, true);
-        compare(item.text, "Export to another stick...");
+        compare(item.text, "Export to OTHERSTICK");
+        // Straight to that stick: no picker.
         item.triggered();
-        const dialog = findChild(page, "exportTargetDialog");
-        tryCompare(dialog, "opened", true);
-        const repeater = findChild(page, "exportTargetRepeater");
-        verify(repeater !== null);
-        tryCompare(repeater, "count", 1);
-        const choice = repeater.itemAt(0);
-        compare(choice.objectName, "exportTarget_0");
-        compare(choice.text, "OTHERSTICK");
-        compare(choice.checked, true);
-        dialog.accept();
+        compare(findChild(page, "exportTargetDialog"), null);
         compare(requested.count, 1);
         compare(JSON.stringify(requested.signalArguments[0]),
                 JSON.stringify({"0": "Peak", "1": "OTHERSTICK", "2": "/nonexistent/OTHERSTICK/PIONEER",
                                 "3": "/nonexistent/OTHERSTICK/Engine Library"}));
+    }
+
+    // Two other sticks: an entry each, in order.
+    function test_eachOtherStickHasItsOwnEntry() {
+        const second = Object.assign({}, testCase.otherStick, {label: "THIRDSTICK"});
+        const page = makeScanPage([testCase.thisStick, testCase.otherStick, second]);
+        page.openPlaylistMenu("Peak", page);
+        const menu = findChild(page, "playlistMenu");
+        tryCompare(menu, "opened", true);
+        compare(findChild(page, "exportTo_OTHERSTICK").text, "Export to OTHERSTICK");
+        compare(findChild(page, "exportTo_THIRDSTICK").text, "Export to THIRDSTICK");
+        menu.close();
     }
 
     // No other stick: the entry is there, greyed out, and says what it needs.
@@ -128,23 +134,9 @@ TestCase {
         compare(item.visible, true);
         compare(item.enabled, false);
         compare(item.ToolTip.text, "Plug in a second stick to use this feature");
-        // A click on it does nothing: no dialog, no request.
+        // A click on it does nothing: no request.
         mouseClick(item);
-        compare(findChild(page, "exportTargetDialog").opened, false);
         compare(requested.count, 0);
-        menu.close();
-    }
-
-    // With another stick the entry is enabled and carries no tip.
-    function test_withAnotherStickTheEntryIsEnabledWithoutATip() {
-        const page = makeScanPage([testCase.thisStick, testCase.otherStick]);
-        page.openPlaylistMenu("Peak", page);
-        const menu = findChild(page, "playlistMenu");
-        tryCompare(menu, "opened", true);
-        const item = findChild(page, "exportPlaylistItem");
-        compare(item.visible, true);
-        compare(item.enabled, true);
-        compare(item.ToolTip.visible, false);
         menu.close();
     }
 
