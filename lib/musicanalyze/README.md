@@ -191,11 +191,16 @@ Three rules:
   safe, each on its own audio.
 - An analyzer or meter belongs to one thread at a time: the one that
   feeds it and finishes it. It may be handed to another thread between
-  two calls, as a thread pool does, when one call has ended before the
-  next begins. Its `cancel()` is the one call that may come from any
-  thread at any time.
+  two calls, as a thread pool does, when something orders the two
+  threads between the calls: a mutex, a queue, a join or a future. One
+  call merely ending before the next begins is not enough; a plain bool
+  or a relaxed atomic flag is a data race. Its `cancel()` is the one call
+  that may come from any thread at any time while the analyzer lives,
+  but not while it is moved or destroyed.
 - Results are plain values: once `finish()` or a free function has
-  returned, its result may be copied, moved and read on any thread.
+  returned, its result may be copied, moved and read on any thread that
+  is ordered after that return the same way: a join, a future or a
+  mutex.
 
 Never share one analyzer between threads: give every track its own,
 made on the worker that analyzes it. Nothing of the library then needs a

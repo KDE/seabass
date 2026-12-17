@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <latch>
 #include <stop_token>
 #include <thread>
 #include <vector>
@@ -45,17 +46,32 @@ int main()
     // The analyzer must not be destroyed while cancel() may still run: it
     // lives here, past the join.
 
-    // The same for analyze(), with the stop of a jthread: five minutes of
-    // audio, stopped a little after the analysis began.
+    // The same for analyze(), with the stop of a jthread: a collection of
+    // five-minute tracks, as a Cancel button stops it. The worker says
+    // when it has begun; the stop lands in whichever track is under way,
+    // so it does not matter how fast this machine is.
     const std::vector<float> longer = demo::track(128.0, 300.0);
     musicanalyze::Analysis fromFunction;
-    std::jthread analyzing([&](std::stop_token stop) { fromFunction = musicanalyze::analyze(longer, demo::SampleRateHz, {}, stop); });
+    int finished = 0;
+    std::latch started(1);
+    std::jthread analyzing([&](std::stop_token stop) {
+        started.count_down();
+        for (int track = 0; track < 100; ++track) {
+            // A stop asked for before analyze() begins gives Cancelled at once.
+            fromFunction = musicanalyze::analyze(longer, demo::SampleRateHz, {}, stop);
+            if (fromFunction.grid.error == musicanalyze::AnalysisError::Cancelled) {
+                break;
+            }
+            ++finished;
+        }
+    });
+    started.wait();
     std::this_thread::sleep_for(50ms);
     analyzing.request_stop();
-    analyzing.join();
+    analyzing.join();  // fromFunction and finished are read only after it
 
     std::printf("Analyzer::cancel(): %s\n", musicanalyze::errorString(fromAnalyzer.grid.error));
-    std::printf("analyze() with a stop: %s\n", musicanalyze::errorString(fromFunction.grid.error));
+    std::printf("analyze() with a stop: %s, after %d whole tracks\n", musicanalyze::errorString(fromFunction.grid.error), finished);
     const bool both = fromAnalyzer.grid.error == musicanalyze::AnalysisError::Cancelled
         && fromFunction.grid.error == musicanalyze::AnalysisError::Cancelled;
     return both ? 0 : 1;

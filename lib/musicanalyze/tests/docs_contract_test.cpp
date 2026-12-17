@@ -9,6 +9,7 @@
 // \return that says what an error looks like, and a \since. A doc-only
 // change is invisible to the compiler, so it gets a test of its own.
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -159,6 +160,9 @@ int main()
         check(text.find("Results are plain values") != std::string::npos, name + " does not give the rule that results are plain values");
         check(text.find("Never share one analyzer") != std::string::npos, name + " does not say never to share one analyzer between threads");
         check(text.find("examples/analyze_many_threaded.cpp") != std::string::npos, name + " does not point to examples/analyze_many_threaded.cpp");
+        check(text.find("a mutex, a queue, a join or a future") != std::string::npos,
+              name + " does not say what orders two threads when an analyzer is handed over");
+        check(text.find("while the analyzer lives") != std::string::npos, name + " does not limit cancel() to while the analyzer lives");
         // Every example named is there, so a link cannot point nowhere.
         const std::string tag = "examples/";
         for (auto at = text.find(tag); at != std::string::npos; at = text.find(tag, at + 1)) {
@@ -174,6 +178,31 @@ int main()
                 check(!readFile(root + "/" + file).empty(), name + " names " + file + ", which is not there");
             }
         }
+    }
+
+    // Every example file is built and run as a test: it is in the list
+    // CMakeLists.txt builds, so no example can rot unbuilt.
+    {
+        const std::string cmake = readFile(root + "/CMakeLists.txt");
+        const auto listAt = cmake.find("set(_musicanalyze_examples");
+        check(listAt != std::string::npos, "CMakeLists.txt has no _musicanalyze_examples list");
+        const std::string list = listAt == std::string::npos ? std::string() : cmake.substr(listAt, cmake.find(')', listAt) - listAt);
+        std::istringstream words(list);
+        std::vector<std::string> listed;
+        for (std::string word; words >> word;) {
+            listed.push_back(word);
+        }
+        int examples = 0;
+        for (const auto &entry : std::filesystem::directory_iterator(root + "/examples")) {
+            if (entry.path().extension() != ".cpp") {
+                continue;
+            }
+            ++examples;
+            const std::string stem = entry.path().stem().string();
+            check(std::find(listed.begin(), listed.end(), stem) != listed.end(),
+                  "examples/" + stem + ".cpp is not in _musicanalyze_examples in CMakeLists.txt, so it is never built or run");
+        }
+        check(examples > 0, "no examples/*.cpp found");
     }
 
     // Every streaming class says it is not thread safe, and shows in a

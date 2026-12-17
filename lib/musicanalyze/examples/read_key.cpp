@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <span>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -41,6 +42,8 @@ int main()
     }
     // keyName() spells it as DJ libraries do; the margin tells a clear key
     // from a close call.
-    std::printf("key: %s (margin %.3f)\n", musicanalyze::keyName(*found.key).c_str(), found.margin);
-    return 0;
+    const std::string name = musicanalyze::keyName(*found.key);
+    std::printf("key: %s (margin %.3f)\n", name.c_str(), found.margin);
+    // The demo audio holds an A minor chord, so that is the key to find.
+    return name == "Am" ? 0 : 1;
 }

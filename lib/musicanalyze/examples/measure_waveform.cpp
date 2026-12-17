@@ -37,10 +37,15 @@ int main()
     }
     // 150 entries a second, each with a level for the low, mid and high
     // band and the loudest sample; the first kick is in the first few.
+    const std::size_t expected = musicanalyze::waveformEntryCount(audio.size(), demo::SampleRateHz);
     std::printf("%zu entries for %llu samples\n", waveform.entries.size(), static_cast<unsigned long long>(waveform.sampleCount));
-    for (std::size_t i = 0; i < 6; ++i) {
+    if (waveform.entries.size() != expected) {
+        std::fprintf(stderr, "expected %zu entries\n", expected);
+        return 1;
+    }
+    for (std::size_t i = 0; i < std::min<std::size_t>(6, waveform.entries.size()); ++i) {
         const musicanalyze::WaveformEntry &e = waveform.entries[i];
         std::printf("entry %zu: low %.2f mid %.2f high %.2f overall %.2f\n", i, e.low, e.mid, e.high, e.overall);
     }
-    return waveform.entries.size() == musicanalyze::waveformEntryCount(audio.size(), demo::SampleRateHz) ? 0 : 1;
+    return 0;
 }

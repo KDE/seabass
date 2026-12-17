@@ -262,14 +262,19 @@ BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateH
 /// One instance per track, made on the thread that feeds and finishes it
 /// (examples/analyze_many_threaded.cpp shows a collection on several):
 /// \code
+/// // decoder: your own; read() fills a vector with mono float samples
+/// // at sampleRateHz and says false at the end.
 /// musicanalyze::BeatGridAnalysis result;
 /// std::jthread worker([&] {
 ///     musicanalyze::BeatGridAnalyzer analyzer(sampleRateHz);
+///     std::vector<float> piece;
 ///     while (decoder.read(piece)) {
 ///         analyzer.feed(piece);
 ///     }
-///     result = analyzer.finish();  // a plain value: read it anywhere after join()
+///     result = analyzer.finish();
 /// });
+/// worker.join();  // orders the threads: result is read only after it
+/// use(result);     // a plain value, readable on this thread now
 /// \endcode
 /// Never share one instance between threads; cancel() is the one call
 /// that may come from another.
