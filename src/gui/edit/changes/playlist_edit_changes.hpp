@@ -745,8 +745,6 @@ public:
                          QStringList libraries);
 
     static QString idFor(const std::string &playlist);
-    // `playlist` with its last segment replaced by `newName`.
-    static std::string renamedPath(const std::string &playlist, const std::string &newName);
 
     QString id() const override;
     QString owner() const override;

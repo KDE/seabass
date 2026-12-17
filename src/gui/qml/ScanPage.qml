@@ -2296,6 +2296,7 @@ Page {
             text: qsTr("Rename playlist...")
             onTriggered: {
                 renamePlaylistDialog.playlist = playlistMenu.playlist;
+                renamePlaylistDialog.titles = root.playlistTitles(playlistMenu.playlist);
                 renamePlaylistDialog.open();
             }
         }
@@ -2414,6 +2415,9 @@ Page {
         // because OK is still disabled when the name is empty, and that
         // helper passes over a disabled button.
         property string playlist: ""
+        // Its titles from the top level, which say where its folders end
+        // (a title may hold a "/").
+        property var titles: []
         severity: SeabassDialog.Question
         title: qsTr("Rename playlist")
         headline: qsTr("It is renamed in every library on this stick.")
@@ -2447,7 +2451,8 @@ Page {
             }
         }
         onAccepted: root.playlistEditController.renamePlaylist(root.rekordboxPath, root.enginePath,
-                                                               renamePlaylistDialog.playlist, renamePlaylistNameField.text)
+                                                               renamePlaylistDialog.playlist, renamePlaylistNameField.text,
+                                                               renamePlaylistDialog.titles)
     }
 
     // The name the stick has for a playlist listed under a staged new one,
@@ -2842,6 +2847,14 @@ Page {
         const rows = playlistSidebarList.treeRows;
         const at = path.length > 0 ? rows.findIndex(r => r.path === path) : -1;
         return at >= 0 && rows[at].folder ? playlistSidebarList.titlesAt(rows, at) : [];
+    }
+
+    // The titles from the top level of the playlist row at `path` in the
+    // sidebar's tree, or none when the list has no such playlist.
+    function playlistTitles(path) {
+        const rows = playlistSidebarList.treeRows;
+        const at = path.length > 0 ? rows.findIndex(r => r.path === path && !r.folder) : -1;
+        return at >= 0 ? playlistSidebarList.titlesAt(rows, at) : [];
     }
 
     function openNewFolderDialog() {

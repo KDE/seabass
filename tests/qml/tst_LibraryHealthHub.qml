@@ -1127,7 +1127,8 @@ TestCase {
         verify(stickFixture.plantFolder(stick, "Holder", "rekordbox"), "rekordbox's Holder");
         verify(stickFixture.plantFolder(stick, "Holder", "onelibrary"), "OneLibrary's Holder");
         verify(stickFixture.plantFolder(stick, "Holder", "engine"), "Engine's Holder, holding a playlist");
-        const files = stickFixture.plantPlaylist(stick, "Holder/Holder tracks", ["rekordbox", "onelibrary"], 2);
+        const files = stickFixture.plantPlaylist(stick, "Holder/Holder tracks", ["rekordbox", "onelibrary"], 2,
+                                                   ["Holder", "Holder tracks"]);
         compare(files.length, 2, "the child in rekordbox and OneLibrary");
         compare(stickFixture.shareWithEngine(stick, files).length, 2, "Engine lists the two tracks");
         const scan = () => {
@@ -1173,7 +1174,7 @@ TestCase {
         verify(stick.length > 0, "the fixture must copy");
         verify(stickFixture.plantFolder(stick, "Folder", "rekordbox"), "rekordbox's Folder");
         verify(stickFixture.plantFolder(stick, "Folder", "onelibrary"), "OneLibrary's Folder");
-        compare(stickFixture.plantPlaylist(stick, "Folder/X", ["rekordbox"], 3).length, 3, "Folder/X in rekordbox");
+        compare(stickFixture.plantPlaylist(stick, "Folder/X", ["rekordbox"], 3, ["Folder", "X"]).length, 3, "Folder/X in rekordbox");
         verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Folder/X") < 0, "precondition");
         const page = createTemporaryObject(stickPageComponent, testCase,
                                            {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
@@ -1212,7 +1213,7 @@ TestCase {
         verify(stick.length > 0, "the fixture must copy");
         verify(stickFixture.plantFolder(stick, "Folder", "rekordbox"), "rekordbox's Folder");
         verify(stickFixture.plantFolder(stick, "Folder", "onelibrary"), "OneLibrary's Folder");
-        const files = stickFixture.plantPlaylist(stick, "Folder/X", ["rekordbox", "onelibrary"], 3);
+        const files = stickFixture.plantPlaylist(stick, "Folder/X", ["rekordbox", "onelibrary"], 3, ["Folder", "X"]);
         compare(files.length, 3, "Folder/X in rekordbox and OneLibrary");
         const ids = stickFixture.shareWithEngine(stick, files);
         compare(ids.length, 3, "Engine lists the three tracks");

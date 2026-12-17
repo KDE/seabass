@@ -251,8 +251,13 @@ public:
     // A playlist staged to be created is renamed in place: its create and
     // every edit staged into it are staged again under the new name, in
     // their order. Nothing of it is on the stick to rename.
-    Q_INVOKABLE bool renamePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                                    const QString &newName);
+    //
+    // `titles` names the playlist from the top level, as the list shows it:
+    // the new path is its folders' titles and the new name. A path with a
+    // "/" and no titles that spell it is refused, since a title may hold
+    // a "/" (#324).
+    Q_INVOKABLE bool
+    renamePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist, const QString &newName, const QStringList &titles = {});
     // Takes a rename back, the playlist named by either name.
     Q_INVOKABLE void keepPlaylistName(const QString &playlist);
     Q_INVOKABLE bool isRenameStaged(const QString &playlist) const;

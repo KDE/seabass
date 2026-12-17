@@ -2266,8 +2266,11 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
     return true;
 }
 
-bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                                            const QString &newName)
+bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
+                                            const QString &enginePath,
+                                            const QString &playlist,
+                                            const QString &newName,
+                                            const QStringList &titles)
 {
     setErrorMessage({});
     QString why;
@@ -2279,7 +2282,21 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath, const 
     if (playlist.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
     }
-    const QString renamed = QString::fromStdString(RenamePlaylistChange::renamedPath(playlist.toStdString(), name.toStdString()));
+    // The new path is the old one's folders and the new name. Where the
+    // folders end, the titles say (a title may hold a "/"); without them
+    // a "/" in the old path is not known to part two titles, so nothing
+    // is guessed (#324).
+    QString renamed;
+    if (!titles.isEmpty() && titles.join(QLatin1Char('/')) == playlist) {
+        renamed = (titles.mid(0, titles.size() - 1) + QStringList{name}).join(QLatin1Char('/'));
+    } else if (playlist.contains(QLatin1Char('/'))) {
+        setErrorMessage(QStringLiteral("\"%1\" is not renamed: without its titles Seabass cannot tell a playlist "
+                                       "inside a folder from one whose name holds a \"/\".")
+                            .arg(playlist));
+        return false;
+    } else {
+        renamed = name;
+    }
     if (renamed == playlist) {
         return true;  // the name it has: nothing to stage
     }
@@ -2352,6 +2369,19 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath, const 
         }
     }
     const QString from = stickPathOf(playlist);
+    // The stick's path as titles, kept with the staged rename so that a
+    // restart makes it again (renamed in this session, the folders are
+    // the same and only the last title is the stick's).
+    QStringList fromTitles;
+    if (titles.size() > 1 && renamed.contains(QLatin1Char('/'))) {
+        const QStringList folders = titles.mid(0, titles.size() - 1);
+        const QString prefix = folders.join(QLatin1Char('/')) + QLatin1Char('/');
+        if (from.startsWith(prefix) && from.size() > prefix.size()) {
+            fromTitles = folders + QStringList{from.mid(prefix.size())};
+        }
+    } else if (titles.size() == 1) {
+        fromTitles = QStringList{from};
+    }
     lookUp(rekordboxPath, enginePath, from.toStdString(), renamed.toStdString(),
            [=, this](const PlaylistWhereabouts &where, const PlaylistWhereabouts &there) {
                if (const QString refusal = taken(); !refusal.isEmpty()) {
@@ -2435,7 +2465,7 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath, const 
                m_renames.push_back({id, from, renamed});
                // Under the path the stick has: a second rename replaces the
                // first in place, and is made again from the stick's name.
-               record(id, {QStringLiteral("rename"), from, QString(), QString(), -1, name});
+               record(id, {QStringLiteral("rename"), from, QString(), fromTitles.join(PlaylistFileSeparator), -1, name});
                ++m_pendingRevision;
                emit pendingChanged();
                if (!folderWords.isEmpty()) {
@@ -3233,7 +3263,7 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
         return moveInPlaylist(rb, en, r.playlist, r.file, r.title, r.toIndex);
     }
     if (r.kind == QLatin1String("rename")) {
-        return renamePlaylist(rb, en, r.playlist, r.newName);
+        return renamePlaylist(rb, en, r.playlist, r.newName, r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
     }
     if (r.kind == QLatin1String("move-playlist")) {
         return movePlaylist(rb, en, r.playlist.split(PlaylistFileSeparator, Qt::SkipEmptyParts),

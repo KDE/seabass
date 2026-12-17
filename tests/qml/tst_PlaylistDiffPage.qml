@@ -275,7 +275,8 @@ TestCase {
         verify(stickFixture.plantFolder(stick, "Holder", "rekordbox"), "rekordbox's Holder");
         verify(stickFixture.plantFolder(stick, "Holder", "onelibrary"), "OneLibrary's Holder");
         verify(stickFixture.plantFolder(stick, "Holder", "engine"), "Engine's Holder, holding a playlist");
-        compare(stickFixture.plantPlaylist(stick, "Holder/Holder tracks", ["rekordbox", "onelibrary"], 2).length, 2,
+        compare(stickFixture.plantPlaylist(stick, "Holder/Holder tracks", ["rekordbox", "onelibrary"], 2,
+                                                 ["Holder", "Holder tracks"]).length, 2,
                 "the child in rekordbox and OneLibrary");
         const open = () => {
             const page = createTemporaryObject(pageComponent, testCase,

@@ -634,6 +634,30 @@ TestCase {
         compare(JSON.stringify(order(again)), JSON.stringify(wanted), "the stick holds it at its place");
     }
 
+    // A top-level playlist whose title holds a "/" renamed: its new name is
+    // the name typed, not the name typed in a folder the "/" seems to
+    // spell. Without its titles nothing tells the two apart, so the rename
+    // is refused rather than guessed (#324).
+    function test_aRenameOfATitleWithASlashKeepsItAtTheTop() {
+        const t = scannedCopy(stick => verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 001", "Slash/001")));
+        const engine = t.stick + "/Engine Library";
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        const scan = createTemporaryObject(scanControllerComponent, testCase);
+        scan.scan("onelibrary", t.pioneer);
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, "onelibrary scanned");
+        verify(scan.playlistNames.indexOf("Slash/001") >= 0, JSON.stringify(scan.playlistNames));
+
+        verify(!edited(browse, browse.renamePlaylist(t.pioneer, engine, "Slash/001", "Plain")), "no titles");
+        verify(browse.errorMessage.indexOf("titles") >= 0, browse.errorMessage);
+        compare(t.session.pendingCount, 0);
+        compare(JSON.stringify(browse.pendingRenames), "{}");
+
+        verify(edited(browse, browse.renamePlaylist(t.pioneer, engine, "Slash/001", "Plain", ["Slash/001"])),
+               browse.errorMessage);
+        compare(JSON.stringify(browse.pendingRenames), JSON.stringify({"Slash/001": "Plain"}));
+        compare(t.session.pendingCount, 1);
+    }
+
     // Browse's rename with the real controllers on a stick copy. Staged,
     // the list names the playlist anew and shows its tracks under the new
     // name; a track then added to it is looked up by the old name (the
@@ -1250,7 +1274,8 @@ TestCase {
         for (const library of ["rekordbox", "onelibrary"]) {
             verify(stickFixture.plantFolder(stick, "Crate X", library), library);
         }
-        const inside = stickFixture.plantPlaylist(stick, "Crate X/Inside", ["rekordbox", "onelibrary"], 1);
+        const inside = stickFixture.plantPlaylist(stick, "Crate X/Inside", ["rekordbox", "onelibrary"], 1,
+                                                 ["Crate X", "Inside"]);
         compare(inside.length, 1);
         compare(stickFixture.fillEnginePlaylist(stick, "Crate X", 2), 2);
         verify(stickFixture.plantFolder(stick, "Only Crate", "rekordbox"));
@@ -1376,7 +1401,7 @@ TestCase {
         for (const library of ["rekordbox", "onelibrary", "engine"]) {
             verify(stickFixture.plantFolder(stick, "Crate", library), library);
         }
-        compare(stickFixture.plantPlaylist(stick, "Crate/Inside", ["rekordbox", "onelibrary"], 0).length, 0);
+        compare(stickFixture.plantPlaylist(stick, "Crate/Inside", ["rekordbox", "onelibrary"], 0, ["Crate", "Inside"]).length, 0);
         for (const library of ["rekordbox", "onelibrary", "engine"]) {
             verify(stickFixture.playlistsIn(stick, library).indexOf("Crate/Inside") >= 0, "precondition: " + library);
         }

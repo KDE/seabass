@@ -132,8 +132,9 @@ std::string joinedTitles(const std::vector<std::string> &titles)
 // `path` with its leaf renamed to `newName`, from the tree's own parent
 // links: a name that itself holds a "/" makes the last '/' of the spelled
 // path not the segment separator, so cutting the string there would land
-// inside the name (#317). The string alone when no node of the tree spells
-// `path`.
+// inside the name (#317). Empty when no node of the tree spells `path`:
+// check() then says the library has no such playlist, and no new path is
+// guessed from the string (#324).
 template<typename Node>
 std::string renamedPathOf(const std::vector<Node> &tree, const std::string &path, const std::string &newName)
 {
@@ -147,7 +148,7 @@ std::string renamedPathOf(const std::vector<Node> &tree, const std::string &path
         const bool hasParent = spelled.size() > node.name.size();
         return hasParent ? spelled.substr(0, spelled.size() - node.name.size()) + newName : newName;
     }
-    return RenamePlaylistChange::renamedPath(path, newName);
+    return {};
 }
 
 // export.pdb's playlists (and folders) spelling a full path, by walking
@@ -1337,7 +1338,7 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
     // Without them a path holding a "/" may be a playlist inside a folder
     // or one top-level playlist whose name holds the "/": Seabass cannot
     // tell, so it creates neither (#324). Without a "/" it is top-level.
-    if (!byTitles && playlist.find('/') != std::string::npos) {
+    if (!byTitles && playlist.find('/') != std::string::npos) { // path-ok: refuses, never cuts
         throw std::runtime_error("\"" + playlist
                                  + "\" is not created: without its titles Seabass cannot tell a playlist inside a "
                                    "folder from one whose name holds a \"/\"");
@@ -2683,12 +2684,6 @@ QString RenamePlaylistChange::idFor(const std::string &playlist)
     return QStringLiteral("addcue:rename-playlist:") + QString::fromStdString(playlist);
 }
 
-std::string RenamePlaylistChange::renamedPath(const std::string &playlist, const std::string &newName)
-{
-    const size_t slash = playlist.rfind('/');
-    return slash == std::string::npos ? newName : playlist.substr(0, slash + 1) + newName;
-}
-
 QString RenamePlaylistChange::id() const
 {
     return idFor(m_playlist);
@@ -2845,8 +2840,8 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             const auto engineIds = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
             const int atOld = static_cast<int>(engineIds.size());
             if (atOld == 0) {
-                // Nothing is there: check() says so, the path only names it.
-                enginePlan.renamed = renamedPath(m_playlist, m_newName);
+                // Nothing is there: check() says so, and no new path is
+                // guessed from the string (#324).
             } else if (atOld == 1) {
                 enginePlan.renamedTitles = infrastructure::engine::enginePlaylistTitlesOfId(root, engineIds.front());
                 enginePlan.renamedTitles.back() = m_newName;
@@ -2857,7 +2852,6 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             } else {
                 // Several spell it: check() refuses, and the leaf is not
                 // known, so no spelling of the new path is guessed.
-                enginePlan.renamed = renamedPath(m_playlist, m_newName);
             }
             enginePlan.write = check("Engine DJ", enginePlan.renamed, atOld,
                                      infrastructure::engine::enginePlaylistCountAtPath(root, enginePlan.renamed), false,

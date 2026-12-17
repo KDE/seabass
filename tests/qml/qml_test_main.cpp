@@ -1046,6 +1046,30 @@ public:
         }
     }
 
+    // Gives OneLibrary's playlists named `from` the name `to`, as written,
+    // a "/" in it too (rekordbox allows one in a title): a stick with a
+    // playlist whose path is not its folders (#324).
+    Q_INVOKABLE bool nameOneLibraryPlaylist(const QString &stickRoot, const QString &from, const QString &to)
+    {
+        try {
+            namespace ol = seabass::infrastructure::onelibrary;
+            const std::string db = ol::OneLibraryCueWriter::dbPathFor((stickRoot + "/PIONEER").toStdString());
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(ol::oneLibraryKeyPragma(db));
+            ol::SqlCipherStatement set(conn, "UPDATE playlist SET name = ? WHERE name = ?");
+            set.bindText(1, to.toStdString());
+            set.bindText(2, from.toStdString());
+            set.step();
+            ol::SqlCipherStatement read(conn, "SELECT count(*) FROM playlist WHERE name = ?");
+            read.bindText(1, to.toStdString());
+            return read.step() && read.columnInt64(0) == 1;
+        } catch (const std::exception &e) {
+            qWarning() << "nameOneLibraryPlaylist:" << e.what();
+            return false;
+        }
+    }
+
     // A OneLibrary row's stored path, or empty.
     Q_INVOKABLE QString oneLibraryPath(const QString &stickRoot, const QString &contentId)
     {
@@ -2009,8 +2033,11 @@ public:
     // OneLibrary both list, made and filled by Browse's own changes through
     // the save loop, outside any edit session, so the page under test
     // starts with a clean one. Returns the files, or nothing on failure.
-    Q_INVOKABLE QStringList plantPlaylist(const QString &stickRoot, const QString &name, const QStringList &libraries,
-                                          int count)
+    // A playlist inside folders is named by its titles too, top level
+    // first (each folder a library lacks made first): its "/"-joined name
+    // alone does not say where its folders end (#324).
+    Q_INVOKABLE QStringList
+    plantPlaylist(const QString &stickRoot, const QString &name, const QStringList &libraries, int count, const QStringList &titles = {})
     {
         namespace gui = seabass::gui;
         namespace ol = seabass::infrastructure::onelibrary;
@@ -2042,7 +2069,15 @@ public:
             return {};
         }
         std::vector<std::shared_ptr<gui::PendingChange>> changes;
-        changes.push_back(std::make_shared<gui::CreatePlaylistChange>(pioneer, engine, name.toStdString(), libraries));
+        auto create = std::make_shared<gui::CreatePlaylistChange>(pioneer, engine, name.toStdString(), libraries);
+        if (!titles.isEmpty()) {
+            std::vector<std::string> spelled;
+            for (const QString &title : titles) {
+                spelled.push_back(title.toStdString());
+            }
+            create->makeFoldersFrom(std::move(spelled));
+        }
+        changes.push_back(std::move(create));
         for (const QString &file : files) {
             changes.push_back(std::make_shared<gui::AddToPlaylistChange>(pioneer, engine, name.toStdString(),
                                                                          file.toStdString(), file, libraries));

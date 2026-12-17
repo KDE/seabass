@@ -306,8 +306,8 @@ TestCase {
             }
             function isMoveStaged(playlist, filePath) { return staged["m:" + playlist + "|" + filePath] === true; }
             property var pendingRenames: ({})
-            function renamePlaylist(rekordboxPath, enginePath, playlist, newName) {
-                calls.push(["rename", rekordboxPath, enginePath, playlist, newName]);
+            function renamePlaylist(rekordboxPath, enginePath, playlist, newName, titles) {
+                calls.push(["rename", rekordboxPath, enginePath, playlist, newName, titles]);
                 return true;
             }
             function keepPlaylistName(playlist) {
@@ -396,7 +396,8 @@ TestCase {
         field.text = "Summit";
         dialog.accept();
         compare(JSON.stringify(page.playlistEditController.calls[0]), JSON.stringify(["rename",
-                "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Crate/Peak", "Summit"]));
+                "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Crate/Peak", "Summit",
+                []]), "no row of the list spells it, so no titles");
         cleanupExperimental();
     }
 
@@ -422,6 +423,29 @@ TestCase {
             dialog.close();
             tryCompare(dialog, "visible", false);
         }
+        cleanupExperimental();
+    }
+
+    // The rename asks with the playlist's titles from the list (#324): a
+    // folder whose title holds a "/" is one title, not two.
+    function test_aRenameGoesWithThePlaylistsTitles() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        browseFixture.holdCues(0);
+        browseFixture.setPlaylistNodes([{path: "A / B", ownName: "A / B", depth: 0, folder: true},
+                                        {path: "A / B/Kid", ownName: "Kid", depth: 1, folder: false}]);
+        const page = makePage();
+        page.playlistEditController = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        tryCompare(findChild(page, "scanController"), "busy", false);
+        verify(findChild(page, "playlistList").treeRows.some(r => r.path === "A / B/Kid"), "the list has it");
+        page.openPlaylistMenu("A / B/Kid", page);
+        tryCompare(findChild(page, "playlistMenu"), "opened", true);
+        findChild(page, "renamePlaylistItem").triggered();
+        const dialog = findChild(page, "renamePlaylistDialog");
+        tryCompare(dialog, "opened", true);
+        findChild(page, "renamePlaylistNameField").text = "Grown";
+        dialog.accept();
+        const call = page.playlistEditController.calls[0];
+        compare(JSON.stringify(call.slice(3)), JSON.stringify(["A / B/Kid", "Grown", ["A / B", "Kid"]]));
         cleanupExperimental();
     }
 
