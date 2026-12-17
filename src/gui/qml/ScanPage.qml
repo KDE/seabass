@@ -3194,20 +3194,37 @@ Page {
     // the pane already shows of it (it was opened on it and shut).
     // False when nothing is loaded, or the track is of another library.
     function showPlayingTrackDetails() {
-        const player = root.playbackController;
-        const id = player.currentSourceId;
-        if (!player.hasTrack || id.length === 0 || player.currentLibraryPath !== root.currentPath()) {
+        const row = root.playingTrackRow();
+        if (row === null) {
             return false;
         }
-        const index = scanController.tracks.indexOfSourceId(id);
-        if (index >= 0 && root.openDetails(scanController.tracks.trackAt(index))) {
-            return true;
-        }
-        if (trackDetailPanel.trackSourceId === id) {
+        if (row.sourceId === undefined) {
+            // The pane's own: it was opened on the track and shut.
             root.trackPanelOpen = true;
             return true;
         }
-        return false;
+        return root.openDetails(row);
+    }
+    // Whether showPlayingTrackDetails() would show it, asked without
+    // opening anything (the window pops back to this page only then).
+    function canShowPlayingTrackDetails() {
+        return root.playingTrackRow() !== null;
+    }
+    // The loaded track's row of this list, {} when only the pane still
+    // has it, null when this page cannot show it: nothing loaded, a
+    // recording, or a track of another library.
+    function playingTrackRow() {
+        const player = root.playbackController;
+        const id = player.currentSourceId;
+        if (!player.hasTrack || id.length === 0 || player.currentLibraryPath !== root.currentPath()) {
+            return null;
+        }
+        const index = scanController.tracks.indexOfSourceId(id);
+        if (index >= 0) {
+            const row = scanController.tracks.trackAt(index);
+            return row.unreadable === true || row.recording === true ? null : row;
+        }
+        return trackDetailPanel.trackSourceId === id ? ({}) : null;
     }
     // A playlist staged to be renamed is listed under its new name, its
     // tracks the scanned playlist's.

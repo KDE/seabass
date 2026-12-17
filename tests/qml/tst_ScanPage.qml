@@ -2308,11 +2308,18 @@ TestCase {
         const row = {sourceId: "17", title: "Played From The List", artist: "Someone", filePath: "/nonexistent/a.mp3",
                      artworkPath: "", cues: [], durationSeconds: 300, playlistNames: [], streamingSource: "",
                      rating: -1, bpm: 124, key: "8A", bitrate: 0, playCount: 0, comment: "", album: ""};
+        compare(page.canShowPlayingTrackDetails(), false, "nothing is playing");
         page.playRow(row);
         page.trackPanelOpen = false;
+        compare(page.canShowPlayingTrackDetails(), true, "asked without opening anything");
+        compare(page.trackPanelOpen, false);
         compare(page.showPlayingTrackDetails(), true);
         compare(page.trackPanelOpen, true, "the pane opens");
         compare(pane.trackSourceId, "17", "on the playing track");
+        // A recording is no track of a library: no details to show.
+        realPlayback.loadFile("rekordbox", page.currentPath(), "/nonexistent/rec.wav", "Rec", "Own Recordings");
+        page.trackPanelOpen = false;
+        compare(page.canShowPlayingTrackDetails(), false, "a recording has none");
         realPlayback.stop();
         compare(page.showPlayingTrackDetails(), false, "nothing playing, nothing to show");
     }
