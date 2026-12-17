@@ -1237,6 +1237,53 @@ TestCase {
     // writes export.pdb): the summary says the playlists are gone, the
     // folder is not, and that Undo Last Save brings them back; kept over a
     // restart, it says that save deleted them.
+    // A rename kept by a build from before #324 has no titles: replayed,
+    // one whose name holds a "/" is refused, saying how to go on, never
+    // guessed into a folder; one without a "/" is renamed as before.
+    function test_aRenameKeptWithoutTitlesIsNotGuessed() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        compare(stickFixture.plantPlaylist(stick, "Top/Inner", ["onelibrary"], 0, ["Top/Inner"]).length, 0);
+        compare(stickFixture.plantPlaylist(stick, "Solo", ["onelibrary"], 0).length, 0);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.renamePlaylist(pioneer, engine, "Top/Inner", "Outer", ["Top/Inner"]), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        verify(edits.renamePlaylist(pioneer, engine, "Solo", "Duo", ["Solo"]), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        compare(session.pendingCount, 2);
+
+        const file = edits.leftOverEditsFile(pioneer, engine);
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        const record = JSON.parse(stickFixture.readText(file));
+        compare(record.edits.length, 2, JSON.stringify(record));
+        for (const e of record.edits) {
+            compare(e.kind, "rename", JSON.stringify(e));
+            e.title = "";
+        }
+        verify(stickFixture.writeText(file, JSON.stringify(record)));
+
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        const kept = signalSpy.createObject(testCase, {target: edits, signalName: "leftOverEditsKept"});
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        kept.destroy();
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([1, 2]), JSON.stringify(refusals));
+        const replayed = refusals.join(" ");
+        verify(replayed.indexOf("\"Top/Inner\" is not renamed: without its titles") >= 0, replayed);
+        verify(replayed.indexOf("Scan the stick again and rename it once more.") > 0, replayed);
+        compare(session.pendingCount, 1);
+        edits.discardLeftOverEdits(pioneer, engine);
+        EditSessionRegistry.discardAll();
+    }
+
     function test_aFolderRefusedAfterItsPlaylistsWentSaysHowToUndo() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");
