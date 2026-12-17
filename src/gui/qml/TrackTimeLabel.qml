@@ -34,6 +34,39 @@ AbstractButton {
         ? "-" + Theme.trackTime((root.shownLength - root.shownPlayed) * 1000)
         : Theme.trackTime(root.shownPlayed * 1000)) + " / " + Theme.trackTime(root.durationMs)
 
+    // The time left should only fall while the track plays. When it keeps
+    // going up between ticks (jumps back by more than a second, but not
+    // so far that it is a seek), the label says so, `confusedJumps` times
+    // within `confusedWindowMs`: the owner makes a small joke of it.
+    property bool playing: false
+    property int confusedJumps: 3
+    property int confusedWindowMs: 30000
+    signal timingsConfused()
+    property real lastPositionMs: -1
+    property var jumpTimes: []
+    onPositionMsChanged: {
+        const before = root.lastPositionMs;
+        root.lastPositionMs = root.positionMs;
+        const back = before - root.positionMs;
+        if (before < 0 || !root.showsLeft || !root.playing || back <= 1000 || back > 8000) {
+            return;
+        }
+        const now = Date.now();
+        const recent = root.jumpTimes.filter(when => now - when <= root.confusedWindowMs);
+        recent.push(now);
+        if (recent.length >= root.confusedJumps) {
+            root.jumpTimes = [];
+            root.timingsConfused();
+        } else {
+            root.jumpTimes = recent;
+        }
+    }
+    // Another track: its ticks are not this one's.
+    onDurationMsChanged: {
+        root.jumpTimes = [];
+        root.lastPositionMs = -1;
+    }
+
     focusPolicy: Qt.TabFocus
     hoverEnabled: true
     padding: 0

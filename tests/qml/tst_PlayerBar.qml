@@ -418,6 +418,60 @@ TestCase {
     }
     Component { id: spyComponent; SignalSpy {} }
 
+    // The time left going up and down while playing (it should only fall)
+    // earns a small joke, now and then: after a few jumps back within a
+    // short while, never in the time played, never while paused, and at
+    // most once in noteGapMs.
+    function jumpBack(controller, times) {
+        for (let i = 0; i < times; ++i) {
+            controller.position += 1000;
+            wait(5);
+            controller.position -= 3000;
+            wait(5);
+        }
+    }
+    function test_aTimeLeftThatJumpsAroundIsGentlyJokedAbout() {
+        const controller = createTemporaryObject(liveController, testCase, {playing: true, position: 100000});
+        const bar = createTemporaryObject(barComponent, testCase, {controller: controller, noteGapMs: 600});
+        waitForRendering(bar);
+        const note = findChild(bar, "timingNote");
+        verify(note !== null, "the note is there");
+        const confused = "You know, I'm confused by the timings here as well...";
+        const time = findChild(bar, "playerTime");
+
+        // The time played: the same jumps say nothing.
+        jumpBack(controller, 4);
+        wait(100);
+        compare(note.showing, false, "time played: nothing said");
+
+        mouseClick(time);
+        verify(time.showsLeft, "the time left is shown");
+        // Playing on as it should: nothing.
+        for (let i = 0; i < 10; ++i) {
+            controller.position += 1000;
+            wait(2);
+        }
+        compare(note.showing, false, "smooth: nothing said");
+        // Paused: nothing.
+        controller.playing = false;
+        jumpBack(controller, 4);
+        compare(note.showing, false, "paused: nothing said");
+        controller.playing = true;
+
+        jumpBack(controller, 1);
+        compare(note.showing, false, "one jump is a seek, not confusion");
+        jumpBack(controller, 3);
+        tryCompare(note, "showing", true, 1000);
+        compare(note.text, confused);
+
+        // Again at once: not twice within the gap.
+        note.dismiss();
+        jumpBack(controller, 4);
+        compare(note.showing, false, "rate limited");
+        wait(700);
+        jumpBack(controller, 4);
+        tryCompare(note, "showing", true, 1000);
+    }
     // The window lays the page and the bar out in a column, as Main.qml
     // does: a page's floating Save button (anchored in the page's corner)
     // ends above the bar while a track plays, never under it, and the page

@@ -495,6 +495,8 @@ Frame {
                         positionMs: face.positionMs
                         durationMs: face.durationMs
                         settings: root.settings
+                        playing: root.controller.playing === true && !face.isLeaving
+                        onTimingsConfused: root.noteTimings()
                     }
                 }
 
@@ -578,6 +580,29 @@ Frame {
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 120 } }
         onClicked: root.controller.stop()
+    }
+
+    // A small joke when the time left will not hold still (see
+    // TrackTimeLabel.timingsConfused), said over the bar's top edge, at
+    // most once in noteGapMs.
+    property int noteGapMs: 5 * 60 * 1000
+    property real lastNoteAt: -1
+    function noteTimings() {
+        const now = Date.now();
+        if (root.lastNoteAt >= 0 && now - root.lastNoteAt < root.noteGapMs) {
+            return;
+        }
+        root.lastNoteAt = now;
+        timingNote.show(qsTr("You know, I'm confused by the timings here as well..."));
+    }
+    ConfirmationToast {
+        id: timingNote
+        objectName: "timingNote"
+        parent: root
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.top
+        anchors.bottomMargin: Theme.rowSpacing
+        z: 2
     }
 
     WaveformZoomPopup {
