@@ -1078,6 +1078,11 @@ TestCase {
         compare(question.footerDefaultButton, nothing, "Import nothing is the default");
         compare(whatFits.visible, true);
         compare(freeUp.visible, true);
+        // Footer buttons in sentence case, as everywhere in Seabass.
+        compare(nothing.text, "Import nothing");
+        compare(whatFits.text, "Import what fits");
+        compare(freeUp.text, "Free up space");
+        verify(question.detailText.indexOf("Free up space shows") > 0, question.detailText);
         compare(fake.calls.length, 0, "nothing before the answer");
 
         keyClick(Qt.Key_Escape);
@@ -1121,6 +1126,31 @@ TestCase {
         compare(JSON.stringify(fake.calls), JSON.stringify([["importNothing"]]));
     }
 
+    // No new track fits, but some are on the stick already: Import what
+    // fits adds those to the playlist, and the text says just that.
+    function test_onlyTracksOnTheStickFit() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const question = findChild(page, "importNoRoomDialog");
+        fake.noRoom = {fit: 0, onStick: 2, left: 1, needBytes: 3 * mib, roomLeftBytes: 500 * 1024,
+                       reserveBytes: 40 * mib, anythingFits: true};
+        fake.calls = [];
+        fake.noRoomAsked();
+        tryCompare(question, "opened", true);
+        compare(question.headline, "Not everything fits on TESTSTICK.");
+        verify(question.detailText.indexOf("1 track does not fit. It needs 3.0 MiB, and the stick has 500.0 KiB "
+                                           + "free. 2 tracks are on the stick already.") === 0, question.detailText);
+        verify(question.detailText.indexOf("Import what fits adds the tracks on the stick already to the playlist "
+                                           + "and imports nothing else.") > 0, question.detailText);
+        verify(question.detailText.indexOf("imports the tracks that fit") < 0, question.detailText);
+        verify(question.detailText.indexOf("does not fit on") < 0, question.detailText);
+        const whatFits = findChild(page, "importNoRoomWhatFitsButton");
+        compare(whatFits.visible, true);
+        whatFits.clicked();
+        tryCompare(question, "visible", false);
+        compare(JSON.stringify(fake.calls), JSON.stringify([["importWhatFits"]]));
+    }
+
     // Imported what fits: the result says, with sizes, what did not fit.
     function test_theResultSaysWhatDidNotFit() {
         const page = makePage(true);
@@ -1141,6 +1171,7 @@ TestCase {
         compare(said.text, "2 tracks did not fit on the stick. They need 200.0 MiB, and the stick has 10.0 MiB left.");
         const freeUp = findChild(page, "importFreeUpSpaceButton");
         compare(freeUp.visible, true);
+        compare(freeUp.text, "Free up space");
         freeUp.clicked();
         tryCompare(dialog, "visible", false);
         compare(freeUpSpy.count, 1);

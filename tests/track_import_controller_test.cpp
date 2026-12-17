@@ -7849,8 +7849,144 @@ int main(int argc, char **argv)
         assert(result.value("staged").toInt() == 3 && result.value("noRoom").toMap().isEmpty());
         controller.resultClosed();
         session->discard();
-        controller.setRoomForTracksForTesting(std::nullopt);
         std::cout << "case 40e (everything fits: no question) OK\n";
+
+        // 40f. Import what fits answers for that drop only: a second drop
+        //      into the batch that waits is asked again, counted on its
+        //      own, and the tracks let go before are not said again.
+        //      Room for both small tracks, not for a big one.
+        controller.setRoomForTracksForTesting(2 * 1024 * 1024);
+        assert(!offerFull() && asked.count() == 1);
+        {
+            const int beforeFirst = results.count();
+            bool fits = false;
+            assert(QMetaObject::invokeMethod(&controller, "importWhatFits", Q_RETURN_ARG(bool, fits)));
+            assert(fits);
+            assert(waitFor(&controller, &TrackImportController::busyChanged,
+                           [&] { return !controller.busy() && results.count() > beforeFirst; }));
+        }
+        assert(controller.stagedCount() == 1 && session->pendingCount() > 0);
+        controller.resultClosed();
+        writeWav(computer / "NoRoomToo" / "d small.wav", 11025, 163);
+        writeWav(computer / "NoRoomToo" / "e big.wav", 20 * 44100, 164);
+        {
+            asked.clear();
+            const int beforeSecond = results.count();
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "NoRoomToo")},
+                                          QStringLiteral("No Room"), true));
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            QCoreApplication::processEvents();
+            std::cerr << "  40f second drop: asked " << asked.count() << ", results " << results.count() - beforeSecond
+                      << "\n";
+            assert(asked.count() == 1 && "the second drop is asked too");
+            assert(results.count() == beforeSecond && "no result before the answer");
+        }
+        question = noRoom();
+        std::cerr << "  40f asked: fit " << question.value("fit").toInt() << ", left " << question.value("left").toInt()
+                  << ", on stick " << question.value("onStick").toInt() << "\n";
+        assert(question.value("fit").toInt() == 1 && question.value("left").toInt() == 1 && "the new drop only");
+        assert(question.value("needBytes").toULongLong() < 2 * fs::file_size(computer / "NoRoomToo" / "e big.wav"));
+        assert(controller.stagedCount() == 1 && "the waiting batch as it was until the answer");
+        {
+            const int beforeAnswer = results.count();
+            bool fits = false;
+            assert(QMetaObject::invokeMethod(&controller, "importWhatFits", Q_RETURN_ARG(bool, fits)));
+            assert(fits);
+            assert(waitFor(&controller, &TrackImportController::busyChanged,
+                           [&] { return !controller.busy() && results.count() > beforeAnswer; }));
+        }
+        result = controller.lastResult();
+        {
+            const QVariantList notImported = result.value("notImported").toList();
+            for (const QVariant &line : notImported) {
+                std::cerr << "  40f not imported: " << line.toMap().value("name").toString().toStdString() << "\n";
+            }
+            assert(notImported.size() == 1);
+            assert(notImported.front().toMap().value("name").toString() == QLatin1String("e big.wav"));
+            const QVariantMap said = result.value("noRoom").toMap();
+            assert(said.value("fit").toInt() == 1 && said.value("left").toInt() == 1);
+        }
+        assert(controller.stagedCount() == 2);
+        controller.resultClosed();
+        session->discard();
+        assert(session->pendingCount() == 0);
+        std::cout << "case 40f (a second drop after Import what fits: asked again, counted on its own) OK\n";
+
+        // 40g. Taking in possible duplicates after Import what fits: the
+        //      duplicate does not fit either, so it is asked, not left out
+        //      without a word. "dup song.wav" goes on the stick first; the
+        //      offer has its name and length, not its bytes.
+        const auto waitUntil = [](const std::function<bool()> &done) {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (!done() && std::chrono::steady_clock::now() < until) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return done();
+        };
+        controller.setRoomForTracksForTesting(std::nullopt);
+        writeWav(computer / "DupFirst" / "dup song.wav", 20 * 44100, 165);
+        {
+            const int beforeSaved = results.count();
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "DupFirst")},
+                                          QStringLiteral("No Room"), true));
+            assert(waitFor(&controller, &TrackImportController::busyChanged,
+                           [&] { return !controller.busy() && results.count() > beforeSaved; }));
+            controller.resultClosed();
+            finished.clear();
+            session->save();
+            assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !finished.isEmpty(); }));
+            std::cerr << "  40g save: " << session->lastSummary().value("error").toString().toStdString() << "\n";
+            assert(session->lastSummary().value("error").toString().isEmpty() && session->pendingCount() == 0);
+            assert(onStickNamed("dup song.wav"));
+        }
+        writeWav(computer / "DupAgain" / "dup song.wav", 20 * 44100, 166);
+        writeWav(computer / "DupAgain" / "f small.wav", 11025, 167);
+        writeWav(computer / "DupAgain" / "g big.wav", 20 * 44100, 168);
+        controller.setRoomForTracksForTesting(1024 * 1024);
+        {
+            asked.clear();
+            assert(controller.importFiles(pioneer, engine, QVariantList{pathToQString(computer / "DupAgain")},
+                                          QStringLiteral("No Room"), true));
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            assert(asked.count() == 1);
+            question = noRoom();
+            assert(question.value("fit").toInt() == 1 && question.value("left").toInt() == 1);
+            const int beforeAnswer = results.count();
+            bool fits = false;
+            assert(QMetaObject::invokeMethod(&controller, "importWhatFits", Q_RETURN_ARG(bool, fits)));
+            assert(fits);
+            assert(waitFor(&controller, &TrackImportController::busyChanged,
+                           [&] { return !controller.busy() && results.count() > beforeAnswer; }));
+        }
+        result = controller.lastResult();
+        std::cerr << "  40g first answer: staged " << result.value("staged").toInt() << ", possible duplicates "
+                  << result.value("possibleDuplicates").toInt() << "\n";
+        assert(result.value("possibleDuplicates").toInt() == 1 && controller.stagedCount() == 1);
+        {
+            asked.clear();
+            const int beforeTaken = results.count();
+            assert(controller.importPossibleDuplicates());
+            assert(waitUntil([&] {
+                return !controller.busy() && (asked.count() > 0 || results.count() > beforeTaken);
+            }));
+            QCoreApplication::processEvents();
+            std::cerr << "  40g taken in: asked " << asked.count() << ", results " << results.count() - beforeTaken
+                      << "\n";
+            assert(asked.count() == 1 && "the duplicate that does not fit is asked");
+            assert(results.count() == beforeTaken);
+        }
+        question = noRoom();
+        std::cerr << "  40g asked: fit " << question.value("fit").toInt() << ", left " << question.value("left").toInt()
+                  << "\n";
+        assert(question.value("left").toInt() == 1 && "g big.wav, let go before, is not counted again");
+        assert(QMetaObject::invokeMethod(&controller, "importNothing"));
+        assert(noRoom().isEmpty());
+        controller.resultClosed();
+        session->discard();
+        assert(session->pendingCount() == 0);
+        controller.setRoomForTracksForTesting(std::nullopt);
+        std::cout << "case 40g (possible duplicates taken in after Import what fits: asked again) OK\n";
     }
 
     std::cout << "track_import_controller_test: all cases passed\n";
