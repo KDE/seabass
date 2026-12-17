@@ -10,18 +10,6 @@
 namespace seabass::domain
 {
 
-namespace
-{
-
-// The playlist itself, or one inside it when it is a folder.
-bool within(const std::string &name, const std::string &playlist)
-{
-    return name == playlist
-           || (name.size() > playlist.size() && name.compare(0, playlist.size(), playlist) == 0 && name[playlist.size()] == '/');
-}
-
-}  // namespace
-
 PlaylistTracksDeletion planPlaylistTracksDeletion(const std::vector<PlaylistCatalog> &catalogs,
                                                   const std::function<std::string(const std::string &)> &key,
                                                   const std::string &playlist,
@@ -47,7 +35,10 @@ PlaylistTracksDeletion planPlaylistTracksDeletion(const std::vector<PlaylistCata
             bool here = false;
             bool elsewhere = false;
             for (const auto &membership : track.playlists) {
-                (!alone && within(membership.name, playlist) ? here : elsewhere) = true;
+                // Only the playlist itself: a library the delete reaches holds
+                // nothing below it, so a name spelled below it is another
+                // playlist, its own name holding a "/".
+                (!alone && membership.name == playlist ? here : elsewhere) = true;
             }
             if (track.filePath.empty()) {
                 withoutFile += here ? 1 : 0;

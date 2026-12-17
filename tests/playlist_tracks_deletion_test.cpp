@@ -4,9 +4,10 @@
 
 // domain::planPlaylistTracksDeletion: a track is the playlist's when any
 // library lists it there, it goes only when no library lists it in any
-// other playlist, every library's rows come with it, a folder's path takes
-// the playlists inside it, a name that merely starts the same is another
-// playlist, and a library the delete leaves alone keeps what it lists.
+// other playlist, every library's rows come with it, a playlist spelled
+// below the path (a name holding a "/") or merely starting the same is
+// another playlist, and a library the delete leaves alone keeps what it
+// lists.
 
 #include <cassert>
 #include <iostream>
@@ -89,22 +90,27 @@ int main()
         std::cout << "case 1 (the playlist's tracks across libraries that disagree, another playlist's use keeps one) OK\n";
     }
 
-    // 2. A folder takes the playlists inside it, however deep; a track of
-    //    one of them that a playlist outside the folder also holds stays.
-    //    Only Engine lists anything there.
+    // 2. Only the playlist itself is the playlist's: a library the delete
+    //    reaches holds nothing below it (one holding others is left alone,
+    //    case 4), so a membership spelled below it is another playlist
+    //    whose own name holds a "/". rekordbox has a playlist "A" and,
+    //    next to it at the top level, a playlist named "A/B".
+    //    a: in A only: goes. b: in "A/B" only: not A's, untouched.
+    //    c: in A and in "A/B": stays. d: in "Aside", a name that only
+    //    starts the same: untouched.
     {
         std::vector<PlaylistCatalog> catalogs = {
-            {"rekordbox", {row("rekordbox", "1", "/S/a.mp3", "A"), row("rekordbox", "2", "/S/b.mp3", "B")}},
-            {"engine",
-             {row("engine", "21", "/S/a.mp3", "A", {"Sets/2025/March"}), row("engine", "22", "/S/b.mp3", "B", {"Sets/Old", "Setsuko"}),
-              row("engine", "23", "/S/c.mp3", "C", {"Sets/Old", "Sets/2025/March"})}},
+            {"rekordbox",
+             {row("rekordbox", "1", "/S/a.mp3", "A", {"A"}), row("rekordbox", "2", "/S/b.mp3", "B", {"A/B"}),
+              row("rekordbox", "3", "/S/c.mp3", "C", {"A", "A/B"}), row("rekordbox", "4", "/S/d.mp3", "D", {"Aside"})}},
+            {"engine", {row("engine", "21", "/S/a.mp3", "A"), row("engine", "22", "/S/b.mp3", "B")}},
         };
-        const auto plan = planPlaylistTracksDeletion(catalogs, lower, "Sets");
-        assert((plan.librariesListing == std::vector<std::string>{"engine"}));
-        assert((titles(plan.going) == std::vector<std::string>{"A", "C"}) && "two playlists of the folder are still only the folder");
-        assert((titles(plan.staying) == std::vector<std::string>{"B"}) && "Setsuko is not in Sets");
-        assert(plan.going[0].rows.size() == 2 && "the rekordbox row, unlisted, comes too");
-        std::cout << "case 2 (a folder's playlists, and a name that only starts the same) OK\n";
+        const auto plan = planPlaylistTracksDeletion(catalogs, lower, "A");
+        assert((plan.librariesListing == std::vector<std::string>{"rekordbox"}));
+        assert((titles(plan.going) == std::vector<std::string>{"A"}) && "a track only in the playlist named \"A/B\" is not A's");
+        assert((titles(plan.staying) == std::vector<std::string>{"C"}) && "\"A/B\" is another playlist, and it keeps its track");
+        assert(plan.going[0].rows.size() == 2 && "the Engine row, unlisted, comes too");
+        std::cout << "case 2 (a playlist named \"A/B\" next to \"A\", and a name that only starts the same) OK\n";
     }
 
     // 3. Nothing lists a track there, or no playlist is named: nothing.
@@ -120,9 +126,9 @@ int main()
     // 4. A library the delete leaves alone (its "Sets" a folder, or an
     //    Engine playlist holding others): it keeps what it lists there and
     //    inside, so no track is the playlist's on its word, and one it lists
-    //    stays. a: in Engine's Sets and rekordbox's folder: stays. b: in
-    //    Engine's Sets only: goes. c: in rekordbox's folder only: not the
-    //    playlist's at all.
+    //    stays. rekordbox's "Sets" a folder: a: in Engine's Sets and the
+    //    folder's playlist: stays. b: in Engine's Sets only: goes. c: in the
+    //    folder's playlist only: not the playlist's at all.
     {
         std::vector<PlaylistCatalog> catalogs = {
             {"rekordbox",
@@ -135,7 +141,21 @@ int main()
         assert((titles(plan.going) == std::vector<std::string>{"B"}));
         assert((titles(plan.staying) == std::vector<std::string>{"A"}) && "the folder still lists it");
         assert(plan.going[0].rows.size() == 2 && "every library's row comes with the file");
+    }
+    //    Engine's "Sets" holding "Sets/Child" and tracks of its own, left
+    //    alone; rekordbox's "Sets" a playlist. a: in both Sets: stays.
+    //    b: in Engine's Sets and its child only: not the playlist's.
+    //    c: in rekordbox's Sets only: goes.
+    {
+        std::vector<PlaylistCatalog> catalogs = {
+            {"rekordbox",
+             {row("rekordbox", "1", "/S/a.mp3", "A", {"Sets"}), row("rekordbox", "2", "/S/b.mp3", "B"),
+              row("rekordbox", "3", "/S/c.mp3", "C", {"Sets"})}},
+            {"engine",
+             {row("engine", "21", "/S/a.mp3", "A", {"Sets"}), row("engine", "22", "/S/b.mp3", "B", {"Sets", "Sets/Child"})}},
+        };
         const auto engineAlone = planPlaylistTracksDeletion(catalogs, lower, "Sets", {"engine"});
+        assert((engineAlone.librariesListing == std::vector<std::string>{"rekordbox"}));
         assert((titles(engineAlone.going) == std::vector<std::string>{"C"}) && (titles(engineAlone.staying) == std::vector<std::string>{"A"}));
         std::cout << "case 4 (a library left alone keeps what it lists there) OK\n";
     }

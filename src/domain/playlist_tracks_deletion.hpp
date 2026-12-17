@@ -19,11 +19,13 @@ namespace seabass::domain
 // at once: the question is about the stick's files, never about one
 // library.
 //
-// A track is the playlist's when any library lists its file there (or in
-// a playlist inside it, when the path is a folder's): the libraries need
-// not agree on what the playlist holds. It goes only when no library
-// lists the file in any other playlist; one that another playlist uses,
-// in whichever library, stays on the stick.
+// A track is the playlist's when any library lists its file there: the
+// libraries need not agree on what the playlist holds. Only the playlist
+// itself counts, never one spelled below its path: in a library the delete
+// reaches nothing lies below it (one holding others is left alone), so such
+// a spelling is another playlist whose own name holds a "/". It goes only
+// when no library lists the file in any other playlist; one that another
+// playlist uses, in whichever library, stays on the stick.
 struct PlaylistTracksDeletion
 {
     // The libraries listing a track in the playlist, in the catalogs'
