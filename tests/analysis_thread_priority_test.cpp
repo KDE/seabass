@@ -50,14 +50,24 @@ void check(bool ok, const std::string &what)
 }
 
 // The calling thread's priority, as the system reports it. Bigger is
-// lower on Linux (nice); on macOS the QoS class; on Windows the priority.
+// lower on Linux (nice); on macOS the relative priority within the default
+// QoS class (another class, such as utility, reads as 1000, never lowered);
+// on Windows the priority.
 int thisThreadPriority()
 {
 #if defined(__linux__)
     errno = 0;
     return ::getpriority(PRIO_PROCESS, static_cast<id_t>(::syscall(SYS_gettid)));
 #elif defined(__APPLE__)
-    return static_cast<int>(::qos_class_self());
+    qos_class_t cls = QOS_CLASS_UNSPECIFIED;
+    int relative = 0;
+    if (::pthread_get_qos_class_np(::pthread_self(), &cls, &relative) != 0) {
+        return 1000;
+    }
+    if (cls == QOS_CLASS_DEFAULT || cls == QOS_CLASS_UNSPECIFIED) {
+        return relative;
+    }
+    return cls == QOS_CLASS_USER_INITIATED || cls == QOS_CLASS_USER_INTERACTIVE ? 0 : 1000;
 #elif defined(_WIN32)
     return ::GetThreadPriority(::GetCurrentThread());
 #else
@@ -70,8 +80,9 @@ bool isLowered(int priority, int normal)
 #if defined(__linux__)
     return priority > normal;
 #elif defined(__APPLE__)
-    (void)normal;
-    return priority == static_cast<int>(QOS_CLASS_UTILITY);
+    // Lowered within the default class, not moved to the utility class
+    // (efficiency cores on Apple Silicon).
+    return priority < normal && priority == seabass::infrastructure::system::BackgroundRelativePriority;
 #elif defined(_WIN32)
     (void)normal;
     return priority == THREAD_PRIORITY_BELOW_NORMAL;
