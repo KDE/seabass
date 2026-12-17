@@ -1179,6 +1179,15 @@ LibraryConsistencyController::~LibraryConsistencyController()
     awaitQuietly(m_deleteLookupWatcher);
 }
 
+void LibraryConsistencyController::forgetPlaylistTitlesForTesting(const QString &playlist, const QString &reference)
+{
+    for (auto &f : m_playlistFindings) {
+        if (f.difference.name == playlist.toStdString()) {
+            f.titlesByReference.erase(reference.toStdString());
+        }
+    }
+}
+
 QStringList LibraryConsistencyController::playlistTitlesForTesting(const QString &playlist,
                                                                    const QString &reference) const
 {
@@ -2754,17 +2763,27 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
     }
     setErrorMessage({});
     setStatusMessage({});
+    // A create the save would refuse (no titles to tell a folder from a
+    // "/" in a name, #324) is refused here, before the save's backups.
+    const auto titles = finding->titlesByReference.find(ref);
+    const std::vector<std::string> noTitles;
+    const std::vector<std::string> &spelled = titles == finding->titlesByReference.end() ? noTitles : titles->second;
+    for (const auto &a : alignments->second) {
+        if (const std::string refusal = a.create ? createRefusalFor(name, spelled) : std::string(); !refusal.empty()) {
+            setErrorMessage(QString::fromStdString(refusal));
+            return;
+        }
+    }
     if (!ensureSessionForStaging()) {
         return;
     }
     const QString id = AlignPlaylistChange::idFor(name);
     // Staged first (it replaces a match staged before): refused, the
     // choice made before, staged or being read, stays as it was.
-    const auto titles = finding->titlesByReference.find(ref);
     auto staged = domain::twinsForStaging(finding->twinsAtScan, finding->enginePlannedById, ref);
     if (!m_session->stage(std::make_unique<AlignPlaylistChange>(
             m_rekordboxPath, m_enginePath, name, ref, alignments->second, 1, std::move(staged.twins),
-            titles == finding->titlesByReference.end() ? std::vector<std::string>{} : titles->second, staged.engineId))) {
+            spelled, staged.engineId))) {
         emit playlistsChanged();
         return;
     }

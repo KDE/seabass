@@ -649,6 +649,7 @@ TestCase {
 
         verify(!edited(browse, browse.renamePlaylist(t.pioneer, engine, "Slash/001", "Plain")), "no titles");
         verify(browse.errorMessage.indexOf("titles") >= 0, browse.errorMessage);
+        verify(browse.errorMessage.indexOf("Scan the stick again and rename it once more") >= 0, browse.errorMessage);
         compare(t.session.pendingCount, 0);
         compare(JSON.stringify(browse.pendingRenames), "{}");
 
@@ -702,6 +703,29 @@ TestCase {
         browse.dropNewPlaylist("Slash");
         compare(t.session.pendingCount, 1, "the add beside the playlist stays");
         verify(browse.isAdditionStaged("Slash/001", file));
+    }
+
+    // An add that makes "Slash/Inside" where it is missing (Engine has it
+    // inside its folder "Slash") would create it in rekordbox and
+    // OneLibrary without titles, which Save refuses after its backups: a
+    // playlist inside a folder or one named "Slash/Inside" cannot be told
+    // apart. It is refused when staged, saying what to do (#324).
+    function test_anAddMakingASlashPlaylistWhereMissingIsRefusedWhenStaged() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantFolder(stick, "Slash", "engine"), "Engine's Slash holds Slash/Inside");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        const file = playlistFilesOf(stick, "engine", "Playlist 001")[0];
+        verify(file !== undefined && file.length > 0);
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        verify(!edited(browse, browse.addToPlaylistMakingItWhereMissing(pioneer, engine, "Slash/Inside", file, "Added")),
+               "nothing staged");
+        compare(session.pendingCount, 0, JSON.stringify(session.pendingDescriptions));
+        verify(browse.errorMessage.indexOf("cannot tell a playlist inside a folder") >= 0, browse.errorMessage);
+        verify(browse.errorMessage.indexOf("first, then add the track again") >= 0, browse.errorMessage);
     }
 
     // A rename of an Engine playlist holding others, taken back, takes

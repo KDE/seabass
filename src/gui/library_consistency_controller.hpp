@@ -588,6 +588,9 @@ public:
     // (PlaylistFinding::titlesByReference), which Follow hands Engine to
     // build a missing folder by (#327). Empty when there are none.
     Q_INVOKABLE QStringList playlistTitlesForTesting(const QString &playlist, const QString &reference) const;
+    // Drops them, as a scan that could not read them leaves the finding:
+    // the case whose create is refused at staging (#324).
+    Q_INVOKABLE void forgetPlaylistTitlesForTesting(const QString &playlist, const QString &reference);
 
     LibraryConsistencyIssueListModel *issuesModel() { return &m_model; }
     JunkCueIssueListModel *junkCuesModel() { return &m_junkCueModel; }

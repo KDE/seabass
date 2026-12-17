@@ -2329,6 +2329,9 @@ int main(int argc, char **argv)
         const SaveLoopResult r = runSaveLoop({std::make_shared<CreatePlaylistChange>(pioneerQ, libraryQ, spelled, pioneerOnes)}, ctx);
         assert(r.appliedIds.isEmpty() && "refused, not guessed");
         assert(r.error.contains(QStringLiteral("\"F1/Newer\" is not created")) && r.error.contains(QStringLiteral("titles")));
+        assert(r.error.contains(QStringLiteral("Scan the stick again and stage it once more.")) && "says what to do");
+        assert(createRefusalFor(spelled, {}) == r.error.toStdString() && "the same refusal a page asks when staging");
+        assert(createRefusalFor(spelled, {"F1", "Newer"}).empty() && createRefusalFor("Newer", {}).empty());
         assert(playlistWhereabouts(pioneerQ, libraryQ, spelled).having.isEmpty() && "made in no library");
     }
     std::cout << "case 22d (a create of a path with a \"/\" and no titles: refused, never guessed) OK\n";

@@ -275,6 +275,14 @@ struct FolderDeleteGuard
 
 class SaveContext;
 
+// Why createPlaylistIn refuses to create `playlist` with these titles,
+// empty when it does not: a path holding a "/" without titles that spell
+// it may be a playlist inside a folder or one top-level playlist whose
+// name holds the "/", and Seabass cannot tell (#324). A page staging a
+// create asks it first, so the refusal comes before Save, not after its
+// backups. The text ends with the next step: scan again, stage again.
+std::string createRefusalFor(const std::string &playlist, const std::vector<std::string> &titles);
+
 // Creates an empty playlist at `playlist` ("Folder/List") in each library
 // named ("rekordbox", "onelibrary", "engine") that has none at that path
 // by now, during a save, each through its own writer (#62's reference

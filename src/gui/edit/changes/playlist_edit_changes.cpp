@@ -1326,6 +1326,17 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
 }
 }  // namespace
 
+std::string createRefusalFor(const std::string &playlist, const std::vector<std::string> &titles)
+{
+    const bool byTitles = !titles.empty() && joinedTitles(titles) == playlist;
+    if (byTitles || playlist.find('/') == std::string::npos) { // path-ok: refuses, never cuts
+        return {};
+    }
+    return "\"" + playlist
+           + "\" is not created: without its titles Seabass cannot tell a playlist inside a folder from one whose "
+             "name holds a \"/\". Scan the stick again and stage it once more.";
+}
+
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                              const std::string &playlist, const QStringList &libraries, int itemCountHint,
                              const char *label, const std::vector<std::string> &titles, bool makeFolders)
@@ -1338,10 +1349,8 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
     // Without them a path holding a "/" may be a playlist inside a folder
     // or one top-level playlist whose name holds the "/": Seabass cannot
     // tell, so it creates neither (#324). Without a "/" it is top-level.
-    if (!byTitles && playlist.find('/') != std::string::npos) { // path-ok: refuses, never cuts
-        throw std::runtime_error("\"" + playlist
-                                 + "\" is not created: without its titles Seabass cannot tell a playlist inside a "
-                                   "folder from one whose name holds a \"/\"");
+    if (const std::string refusal = createRefusalFor(playlist, titles); !refusal.empty()) {
+        throw std::runtime_error(refusal);
     }
     const std::string parent = byTitles ? joinedTitles(std::vector<std::string>(titles.begin(), titles.end() - 1)) : std::string();
     const std::string name = byTitles ? titles.back() : playlist;

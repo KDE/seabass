@@ -1455,6 +1455,16 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
                     }
                 }
             }
+            // The create goes without titles: Save could not tell a
+            // playlist inside a folder from a "/" in a name and would
+            // refuse it after its backups (#324), so it is refused here.
+            if (!add.createIn.isEmpty() && !createRefusalFor(playlist.toStdString(), {}).empty()) {
+                setErrorMessage(QStringLiteral("\"%1\" is not made in %2: Seabass cannot tell a playlist inside a "
+                                               "folder from one whose name holds a \"/\". Make it there with "
+                                               "rekordbox or Engine DJ first, then add the track again.")
+                                    .arg(playlist, spokenNames(add.createIn)));
+                return;
+            }
             // Every library on the stick has the playlist by the add's
             // turn; those without a row for the file are asked about.
             QStringList missing;
@@ -2303,7 +2313,8 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
         renamed = (titles.mid(0, titles.size() - 1) + QStringList{name}).join(QLatin1Char('/'));
     } else if (playlist.contains(QLatin1Char('/'))) {
         setErrorMessage(QStringLiteral("\"%1\" is not renamed: without its titles Seabass cannot tell a playlist "
-                                       "inside a folder from one whose name holds a \"/\".")
+                                       "inside a folder from one whose name holds a \"/\". Scan the stick again "
+                                       "and rename it once more.")
                             .arg(playlist));
         return false;
     } else {

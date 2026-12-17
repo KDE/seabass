@@ -1203,8 +1203,8 @@ TestCase {
     // Engine rows (shareWithEngine), so the full scan finds X missing in
     // Engine only, with rekordbox's own node titles; following rekordbox
     // builds the folder in Engine from them and X inside it with the
-    // three tracks, and leaves export.pdb as it was. A wiring that lost the titles is
-    // refused at save ("Engine has no folder ..."). OneLibrary as the
+    // three tracks, and leaves export.pdb as it was. A follow without the titles is
+    // refused when staged (test_aFollowWithoutTitlesIsRefusedWhenStaged). OneLibrary as the
     // reference with a "/" inside a title is not here: OneLibrary's
     // writer refuses to create such a name (align_playlist_change_test
     // case 5d covers that title on the change itself).
@@ -1250,6 +1250,33 @@ TestCase {
         compare(stickFixture.sha256(pdb), pdbBefore, "export.pdb untouched");
         const after = controller.playlistDifferences.find((d) => d.name === "Folder/X");
         verify(after === undefined, "nothing left to compare: " + JSON.stringify(after));
+    }
+
+    // #324: the same follow without the reference's titles (a scan that
+    // could not read them) cannot tell a playlist inside "Folder" from one
+    // named "Folder/X", so the save would refuse the create. It is refused
+    // when staged, before the save takes its backups, with the next step.
+    function test_aFollowWithoutTitlesIsRefusedWhenStaged() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(stickFixture.plantFolder(stick, "Folder", "rekordbox"), "rekordbox's Folder");
+        verify(stickFixture.plantFolder(stick, "Folder", "onelibrary"), "OneLibrary's Folder");
+        const files = stickFixture.plantPlaylist(stick, "Folder/X", ["rekordbox", "onelibrary"], 3, ["Folder", "X"]);
+        compare(files.length, 3, "Folder/X in rekordbox and OneLibrary");
+        compare(stickFixture.shareWithEngine(stick, files).length, 3, "Engine lists the three tracks");
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        compare(controller.playlistsError, "");
+        const row = controller.playlistDifferences.find((d) => d.name === "Folder/X");
+        verify(row !== undefined && row.missingSomewhere, "listed, missing in Engine: " + JSON.stringify(row));
+        controller.forgetPlaylistTitlesForTesting("Folder/X", "rekordbox");
+        controller.alignPlaylist("Folder/X", "rekordbox");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+        verify(session === null || session.pendingCount === 0, "nothing staged");
+        verify(controller.errorMessage.indexOf("without its titles") >= 0, "says why: " + controller.errorMessage);
+        verify(controller.errorMessage.indexOf("Scan the stick again") >= 0, "and what to do: " + controller.errorMessage);
     }
 
     // A playlist only some libraries have, on a real scan of a fixture
