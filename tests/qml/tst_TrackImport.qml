@@ -1121,6 +1121,11 @@ TestCase {
                question.detailText);
         verify(question.detailText.indexOf("Import what fits") < 0, question.detailText);
         compare(findChild(page, "importNoRoomWhatFitsButton").visible, false);
+        // The step `opened` queues gives the default the focus; a key sent
+        // before it goes nowhere (seen on the Mac, where it is slower).
+        tryCompare(question, "focusSettled", true);
+        tryCompare(findChild(page, "importNoRoomNothingButton"), "activeFocus", true, 5000,
+                   "the default has the focus");
         keyClick(Qt.Key_Return);
         tryCompare(question, "visible", false);
         compare(JSON.stringify(fake.calls), JSON.stringify([["importNothing"]]));
