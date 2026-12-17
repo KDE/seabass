@@ -1979,7 +1979,11 @@ if(SEABASS_GUI AND Qt6_FOUND)
         # Tumbleweed runner (2026-11-25), and stopped at 600 s there on a
         # run 1.7 times slower overall, two tests from its end.
         set(_seabass_qml_file_timeout 600)
-        set(_seabass_qml_slow_files tst_CoverArtPage=1200)
+        # tst_OwnRecordings: 237 to 242 s alone in a Linux build without
+        # optimization on miro (2026-12-17), and past 600 s beside seven
+        # other tests under ctest -j8. Five times the figure alone; Windows
+        # sets its own bound below, and the last entry for a file wins.
+        set(_seabass_qml_slow_files tst_CoverArtPage=1200 tst_OwnRecordings=1200)
         set(_seabass_qml_serial_files)
         if(WIN32)
             # Seven files scan a fixture library and are slow in an MSVC
@@ -5015,13 +5019,15 @@ if(TARGET seabass_edit)
         # only its cases' playlists: run whole it takes some 400 s, past
         # the per-test limit on slower CI machines. Each group stands on
         # its own; case 12 takes the stick's lock away and runs last in
-        # its group. About 100 to 140 s each on a Linux Debug build; on
-        # the Windows test laptop (MSVC Debug), alone, 1532, 1004, 1868 and
-        # 1178 s in this order, so 3600 s there (#208).
+        # its group. On the Windows test laptop (MSVC Debug), alone, 1532,
+        # 1004, 1868 and 1178 s in this order, so 3600 s there (#208). On
+        # miro (Linux, no optimization, 2026-12-17) under ctest -j8 they took
+        # 525, 345, past 600 and 351 s; the third takes 421 to 428 s alone.
+        # 600 s left too little room, so 1200 s.
         if(WIN32)
             set(_seabass_kept_rules_timeout 3600)
         else()
-            set(_seabass_kept_rules_timeout 600)
+            set(_seabass_kept_rules_timeout 1200)
         endif()
         foreach(_kept_group "1" "2,3,4,5,6,7,8,9,10,11" "13,14,19,20,25" "15,16,17,18,21,22,23,24,12")
             string(REPLACE "," "_" _kept_name "${_kept_group}")
