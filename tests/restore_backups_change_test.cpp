@@ -472,6 +472,34 @@ int main()
     }
     std::cout << "case 10 (a file written and then moved goes back to its place and its bytes) OK\n";
 
+    // 11. An undone set-aside that cannot be undone back, since something has
+    //     the other name by now: the old one stays under its own name, said,
+    //     and the copy of the new one is not written over it.
+    for (const bool wholeSave : {false, true}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_aside_name_taken");
+        const SavedStick saved(scratch.path);
+        const fs::path dat = saved.pioneer / "USBANLZ" / "P001" / "ANLZ0000.DAT";
+        const fs::path aside = fs::path(dat) += ".unreadable";
+        write(dat, "the new one");
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+        ctx.beginChange({});
+        ctx.protectForThisChange(seabass::pathToUtf8(dat));
+        write(dat, "old one");
+        ctx.noteMovedForRollback(seabass::pathToUtf8(aside), seabass::pathToUtf8(dat), 7);
+        write(aside, "in the way");
+        if (wholeSave) {
+            ctx.endChange();
+        }
+        const auto failure = wholeSave ? ctx.rollBackSave() : ctx.rollBackChange();
+        if (!failure || read(dat) != "old one" || read(aside) != "in the way") {
+            std::cerr << "FAILED: a set-aside that stays undone, whole save " << wholeSave << ": \"" << read(dat) << "\" "
+                      << (failure ? failure->toStdString() : "no error") << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 11 (a file whose move cannot be undone is not written over) OK\n";
+
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
 }
