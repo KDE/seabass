@@ -1493,6 +1493,36 @@ TestCase {
         compare(session.pendingCount, 0);
     }
 
+    // #361: a folder in rekordbox over an Engine playlist that holds only
+    // playlists is a folder on both sides: the add leaves rekordbox out,
+    // naming the folder. Once Engine's playlist holds tracks of its own,
+    // rekordbox takes the add too (into the folder's "<name> tracks").
+    function test_anAddToAFolderOverAnEnginePlaylistGoesByItsTracks() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        const files = stickFixture.plantPlaylist(stick, "Source", ["rekordbox", "onelibrary"], 2);
+        compare(files.length, 2);
+        verify(stickFixture.plantFolder(stick, "Shelf", "rekordbox"));
+        verify(stickFixture.plantFolder(stick, "Shelf", "engine"));
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        const spy = createTemporaryObject(addSpyComponent, testCase, {target: browse});
+        verify(browse.addToPlaylist(pioneer, engine, "Shelf", files[0], "Source One"));
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "");
+        compare(spy.count, 1, "asked");
+        compare(JSON.stringify(spy.signalArguments[0][6]), JSON.stringify(["rekordbox"]),
+                "Engine's playlist holds no tracks: rekordbox's folder is left out");
+
+        verify(stickFixture.fillEnginePlaylist(stick, "Shelf", 1) > 0, "Engine's Shelf lists tracks");
+        verify(browse.addToPlaylist(pioneer, engine, "Shelf", files[1], "Source Two"));
+        tryCompare(browse, "busy", false, 60000);
+        compare(browse.errorMessage, "");
+        compare(spy.count, 2, "asked: Engine lacks the file");
+        compare(JSON.stringify(spy.signalArguments[1][6]), "[]", "the folder takes it, by its tracks child");
+    }
+
     // A track added at a place into a new playlist still counts in it, and
     // shows at its place, after the playlist is renamed before Save.
     function test_aPlacedAddCountsAfterItsNewPlaylistIsRenamed() {
