@@ -10,11 +10,18 @@ import SeabassGui
 // Library Health's page for broken analysis files (#363): the tracks whose
 // .DAT, .EXT or .2EX is damaged, cannot be read, or is missing. The check
 // reads every one of them, so it is started and stopped here, by hand, and
-// what it found when stopped stays listed. Writes nothing.
+// what it found when stopped stays listed.
+//
+// Repair makes new ones from the audio with Analyse again, which keeps the
+// cue points that can still be read and names the tracks where some may be
+// missing. They are staged, and written by this page's Save.
 Page {
     id: root
     property string stickLabel: ""
     required property string rekordboxPath
+    property string enginePath: ""
+    // Analyse again is Experimental; Main.qml binds the app's setting.
+    property bool experimentalFeaturesEnabled: false
 
     // The hub's, which keeps the list while this page is closed; null once
     // the hub is gone.
@@ -27,6 +34,76 @@ Page {
     readonly property bool checked: root.controller?.checked ?? false
     readonly property int brokenCount: root.controller?.brokenCount ?? 0
     readonly property var unreadLibraries: root.controller?.unreadLibraries ?? []
+
+    TrackImportController {
+        id: ownRepairer
+        experimentalEnabled: root.experimentalFeaturesEnabled
+    }
+    property QtObject repairerForTesting: null
+    readonly property QtObject repairer: root.repairerForTesting !== null ? root.repairerForTesting : ownRepairer
+    readonly property bool repairing: root.repairer.busy
+    // What the last repair came to, until the next check.
+    property var outcome: null
+    // A save changed the files: the list is of before it.
+    property bool listIsOld: false
+
+    // The tracks whose audio is there to analyse, and of them those with a
+    // file that cannot be read, which is asked about first.
+    readonly property var repairable: (root.controller?.broken ?? []).filter(track => track.audioThere)
+    readonly property int unreadableCount: root.repairable.filter(
+        track => track.files.some(file => file.state === "unreadable")).length
+
+    function check() {
+        root.outcome = null;
+        root.listIsOld = false;
+        root.controller.scan(root.rekordboxPath);
+    }
+    function repair(replaceUnreadable) {
+        root.outcome = null;
+        root.repairer.repairAnalyses(root.rekordboxPath, root.enginePath, root.repairable.map(track => track.filePath),
+                                     replaceUnreadable);
+    }
+    function outcomeText(outcome) {
+        const left = outcome.leftAloneTracks ?? [];
+        return (outcome.analysed === 0 ? "No track could be repaired."
+            : outcome.analysed === 1 ? "New analysis files for 1 track are ready. Save writes them."
+                                     : "New analysis files for " + outcome.analysed + " tracks are ready. Save writes them.")
+            + left.map(track => "\n" + track.name + ": " + track.why).join("");
+    }
+    Connections {
+        target: root.repairer
+        function onReanalysisReady() { root.outcome = root.repairer.lastReanalysis; }
+    }
+
+    ReplaceUnreadableDialog {
+        id: replaceDialog
+        objectName: "analysisFilesReplaceDialog"
+        tracks: root.unreadableCount
+        onAccepted: root.repair(true)
+    }
+
+    EditSessionHost {
+        id: editHost
+        objectName: "analysisFilesEditHost"
+        onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
+        feature: "addcue"
+        anchors.fill: parent
+        libraryId: typeof EditSessionRegistry !== "undefined"
+            ? EditSessionRegistry.libraryIdForPath(root.rekordboxPath.length > 0 ? root.rekordboxPath : root.enginePath) : ""
+        stickLabel: root.stickLabel
+        rekordboxPath: root.rekordboxPath
+        enginePath: root.enginePath
+    }
+    Connections {
+        target: editHost.session
+        ignoreUnknownSignals: true
+        function onSaveFinished(summary) {
+            if (summary.written > 0) {
+                root.outcome = null;
+                root.listIsOld = true;
+            }
+        }
+    }
 
     function stateText(file) {
         if (file.state === "missing") {
@@ -50,8 +127,9 @@ Page {
                 stickLabel: root.stickLabel
                 middleLabel: "Library Health"
                 title: "Broken analysis files"
-                onHomeRequested: root.StackView.view.pop(null)
-                onBackRequested: root.StackView.view.pop()
+                backEnabled: !editHost.writing
+                onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
+                onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
             }
             Item { Layout.fillWidth: true }
         }
@@ -69,23 +147,42 @@ Page {
             color: Theme.textMuted
             text: "A track's beat grid, waveforms and rekordbox cue points are in its analysis files. A pulled stick or "
                 + "worn flash can leave one damaged, and a player then shows no grid or waveform for the track. "
-                + "This check reads every one of them and changes nothing."
+                + "This check reads every one of them and changes nothing. Repair makes new ones from the audio."
         }
         RowLayout {
             spacing: Theme.rowSpacing
             Button {
                 objectName: "analysisFilesScanButton"
                 text: root.busy ? "Stop" : root.checked ? "Check Again" : "Check All Tracks"
-                enabled: root.rekordboxPath.length > 0
-                onClicked: root.busy ? root.controller.stop() : root.controller.scan(root.rekordboxPath)
+                enabled: root.rekordboxPath.length > 0 && !root.repairing && !editHost.writing
+                onClicked: root.busy ? root.controller.stop() : root.check()
+            }
+            Button {
+                objectName: "analysisFilesRepairButton"
+                visible: root.checked && !root.busy && root.repairable.length > 0 && !root.listIsOld
+                text: root.repairing ? "Cancel Repair"
+                    : root.repairable.length === 1 ? "Repair 1 Track..." : "Repair " + root.repairable.length + " Tracks..."
+                enabled: root.experimentalFeaturesEnabled && !editHost.writing
+                onClicked: {
+                    if (root.repairing) {
+                        root.repairer.cancel();
+                    } else if (root.unreadableCount > 0) {
+                        replaceDialog.open();
+                    } else {
+                        root.repair(false);
+                    }
+                }
+            }
+            ExperimentalBadge {
+                visible: root.checked && !root.busy && root.repairable.length > 0 && !root.listIsOld
             }
             ProgressBar {
                 objectName: "analysisFilesProgress"
-                visible: root.busy
+                visible: root.busy || root.repairing
                 Layout.preferredWidth: 240
-                indeterminate: (root.controller?.scanTotal ?? 0) === 0
-                to: Math.max(1, root.controller?.scanTotal ?? 1)
-                value: root.controller?.scanCurrent ?? 0
+                indeterminate: root.busy && (root.controller?.scanTotal ?? 0) === 0
+                to: root.busy ? Math.max(1, root.controller?.scanTotal ?? 1) : 1
+                value: root.busy ? root.controller?.scanCurrent ?? 0 : root.repairer.progressFraction
             }
             Label {
                 visible: root.busy && (root.controller?.scanTotal ?? 0) > 0
@@ -99,7 +196,26 @@ Page {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: Theme.danger
-            text: root.controller?.errorMessage ?? ""
+            text: {
+                const check = root.controller?.errorMessage ?? "";
+                return check.length > 0 ? check : root.repairer.errorMessage;
+            }
+        }
+        Label {
+            objectName: "analysisFilesRepairNote"
+            visible: text.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: {
+                if (root.listIsOld) {
+                    return "Saved. The list is from before that: check again to see what is left.";
+                }
+                if (root.outcome !== null) {
+                    return root.outcomeText(root.outcome);
+                }
+                return !root.experimentalFeaturesEnabled && root.checked && root.repairable.length > 0
+                    ? "Repair is an experimental feature. Switch on experimental features in Preferences to use it." : "";
+            }
         }
         Label {
             objectName: "analysisFilesSummary"

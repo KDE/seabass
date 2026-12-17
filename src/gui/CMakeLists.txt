@@ -128,6 +128,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/SortableTableHeader.qml
     qml/common/ThemePalette.qml
     qml/common/ExperimentalBadge.qml
+    qml/common/ReplaceUnreadableDialog.qml
     qml/common/TransferProgressFrame.qml
     qml/common/TypedConfirmDialog.qml
     qml/common/FixedDriveCheck.qml

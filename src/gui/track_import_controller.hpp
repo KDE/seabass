@@ -459,6 +459,12 @@ public:
     // changes are kept under the last run's key. False when there are none
     // or it cannot start, with errorMessage as analyseAgain().
     Q_INVOKABLE bool replaceUnreadableAnalyses();
+    // Analyses these audio files again, wherever they are listed, as Library
+    // Health's check found their analysis files broken (#363).
+    // `replaceUnreadable`: the person agreed that files that cannot be read
+    // are set aside (replaceUnreadableAnalyses()).
+    Q_INVOKABLE bool repairAnalyses(const QString &rekordboxPath, const QString &enginePath, const QStringList &files,
+                                    bool replaceUnreadable);
     // Takes back the new analyses staged from `playlist` ("" for the whole
     // library's).
     Q_INVOKABLE void dropReanalysis(const QString &playlist);
@@ -517,7 +523,7 @@ private:
     // it is not empty.
     bool startReanalysis(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                          const QString &filePath,
-                         const std::set<std::string> &replaceUnreadableOf = {});
+                         const std::set<std::string> &onlyFiles = {}, bool replaceUnreadable = false);
     // `replacesStaged`: the request is the staged batch's own offer, to
     // be prepared again as it is (importPossibleDuplicates()).
     // `joinsFirst`: joining the batch that waits, the request's files go

@@ -1521,7 +1521,17 @@ bool TrackImportController::replaceUnreadableAnalyses()
     }
     const ReanalysisRequest last = m_reanalysing;
     return startReanalysis(last.rekordboxPath, last.enginePath, QString::fromStdString(last.playlist),
-                           QString::fromStdString(last.filePath), m_unreadable);
+                           QString::fromStdString(last.filePath), m_unreadable, true);
+}
+
+bool TrackImportController::repairAnalyses(const QString &rekordboxPath, const QString &enginePath,
+                                           const QStringList &files, bool replaceUnreadable)
+{
+    std::set<std::string> only;
+    for (const QString &file : files) {
+        only.insert(file.toStdString());
+    }
+    return !only.empty() && startReanalysis(rekordboxPath, enginePath, {}, {}, only, replaceUnreadable);
 }
 
 QString TrackImportController::trackReanalysisKey(const QString &filePath)
@@ -1539,7 +1549,7 @@ QString TrackImportController::reanalysingTrack() const
 
 bool TrackImportController::startReanalysis(const QString &rekordboxPath, const QString &enginePath,
                                             const QString &playlist, const QString &filePath,
-                                            const std::set<std::string> &replaceUnreadableOf)
+                                            const std::set<std::string> &onlyFiles, bool replaceUnreadable)
 {
     setErrorSource(QStringLiteral("reanalysis"));
     setErrorMessage({});
@@ -1560,8 +1570,8 @@ bool TrackImportController::startReanalysis(const QString &rekordboxPath, const 
     request.enginePath = enginePath;
     request.playlist = playlist.toStdString();
     request.filePath = filePath.toStdString();
-    request.onlyFiles = replaceUnreadableOf;
-    request.replaceUnreadable = !replaceUnreadableOf.empty();
+    request.onlyFiles = onlyFiles;
+    request.replaceUnreadable = replaceUnreadable;
     request.analysisJobs = importAnalysisJobs();
     request.analyser = analyser();
     request.cueFollowThresholdMs = storedCueFollowThresholdMs(openSeabassSettings());

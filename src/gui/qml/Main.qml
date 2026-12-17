@@ -837,7 +837,9 @@ ApplicationWindow {
 
     Component {
         id: analysisFilesPageComponent
-        AnalysisFilesPage {}
+        AnalysisFilesPage {
+            experimentalFeaturesEnabled: appSettingsCtrl.experimentalFeaturesEnabled
+        }
     }
 
     Component {
@@ -1008,6 +1010,7 @@ ApplicationWindow {
                     stackView.push(analysisFilesPageComponent, {
                         stickLabel: healthHub.stickLabel,
                         rekordboxPath: healthHub.rekordboxPath,
+                        enginePath: healthHub.enginePath,
                         sharedController: healthHub.analysisFilesController,
                     });
                     return;

@@ -6317,7 +6317,9 @@ int main(int argc, char **argv)
                 if (damage.unread) {
                     cannotBeRead();
                 }
-                assert(controller.analyseAgain(pioneer, engine, playlist));
+                // Every second one as Library Health's repair asks for it.
+                assert(number % 2 == 0 ? controller.repairAnalyses(pioneer, engine, {QString::fromStdString(row.filePath)}, false)
+                                       : controller.analyseAgain(pioneer, engine, playlist));
                 assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
                 bool asked = true;
                 if (damage.unread) {
