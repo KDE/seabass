@@ -242,6 +242,49 @@ std::string ReanalyseTrackChange::ledgerKey() const
     return relative.empty() ? std::string() : application::normalizedPathKey(relative);
 }
 
+namespace
+{
+
+// The analysis file at `path`; `unread` is set when it is there, or may be,
+// and cannot be read whole.
+infrastructure::rekordbox::FoundAnlz foundAnlzAt(const std::string &path, std::string &unread, bool *regular = nullptr)
+{
+    infrastructure::rekordbox::FoundAnlz found;
+    const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
+    std::error_code ec;
+    const fs::file_type type = fs::status(file, ec).type();
+    if (regular) {
+        *regular = type == fs::file_type::regular;
+    }
+    if (type == fs::file_type::not_found) {
+        return found;
+    }
+    if (type != fs::file_type::regular) {
+        unread = path + (ec ? ": " + ec.message() : std::string(" is not a file"));
+        return found;
+    }
+    // All of it first: a file that gives only a part is not a damaged one.
+    std::string why;
+    std::optional<std::string> bytes = infrastructure::readWholeFile(pathFromUtf8(path), &why);
+    if (!bytes) {
+        unread = path + ": " + why;
+        return found;
+    }
+    try {
+        // Read this way a sound file is not written over once it changed.
+        AnlzFile sound = AnlzFile::readRaw(path);
+        if (infrastructure::rekordbox::cueListsAreWhole(sound) && infrastructure::rekordbox::gridIsWhole(sound)) {
+            found.sound = std::move(sound);
+            return found;
+        }
+    } catch (const std::exception &) {
+        // Damaged: the bytes tell what is left.
+    }
+    return infrastructure::rekordbox::foundAnlz(std::move(*bytes));
+}
+
+}  // namespace
+
 std::vector<BackupTarget> ReanalyseTrackChange::filesToBackup(SaveContext &) const
 {
     std::vector<BackupTarget> targets;
@@ -252,7 +295,16 @@ std::vector<BackupTarget> ReanalyseTrackChange::filesToBackup(SaveContext &) con
         // is made, and Undo takes it away again, as it does a missing .DAT
         // and the .EXT made with it (#362).
         for (const std::string &anlz : anlzFilesOf(file.datPath)) {
-            targets.push_back({anlz, Label, true});
+            // One that cannot be read cannot be copied: apply() sets it
+            // aside instead, when the person agreed to that.
+            std::string unread;
+            bool regular = false;
+            if (m_replacesUnreadable) {
+                foundAnlzAt(anlz, unread, &regular);
+            }
+            if (unread.empty() || !regular) {
+                targets.push_back({anlz, Label, true});
+            }
         }
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
@@ -995,44 +1047,6 @@ std::vector<RekordboxWrite> ReanalyseTrackChange::rekordboxWrites() const
     return {*m_written};
 }
 
-namespace
-{
-
-// The analysis file at `path`; `unread` is set when it is there, or may be,
-// and cannot be read whole.
-infrastructure::rekordbox::FoundAnlz foundAnlzAt(const std::string &path, std::string &unread)
-{
-    infrastructure::rekordbox::FoundAnlz found;
-    const fs::path file = infrastructure::longPathSafe(pathFromUtf8(path));
-    std::error_code ec;
-    const fs::file_type type = fs::status(file, ec).type();
-    if (type == fs::file_type::not_found) {
-        return found;
-    }
-    if (type != fs::file_type::regular) {
-        unread = path + (ec ? ": " + ec.message() : std::string(" is not a file"));
-        return found;
-    }
-    try {
-        // Read this way a sound file is not written over once it changed.
-        AnlzFile sound = AnlzFile::readRaw(path);
-        if (infrastructure::rekordbox::cueListsAreWhole(sound) && infrastructure::rekordbox::gridIsWhole(sound)) {
-            found.sound = std::move(sound);
-            return found;
-        }
-    } catch (const std::exception &) {
-        // Damaged, or not to be read: the bytes tell.
-    }
-    std::string why;
-    if (std::optional<std::string> bytes = infrastructure::readWholeFile(pathFromUtf8(path), &why)) {
-        return infrastructure::rekordbox::foundAnlz(std::move(*bytes));
-    }
-    unread = path + ": " + why;
-    return found;
-}
-
-}  // namespace
-
 ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
 {
     m_written.reset();
@@ -1081,6 +1095,8 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         std::vector<std::string> paths;  // .DAT, .EXT, .2EX
         infrastructure::rekordbox::MergedTrackAnlzFiles merged;
         bool twoExIsNew = false;
+        // Of `paths`, those that could not be read, to be set aside.
+        std::array<bool, 3> unreadable{};
         // The files as they are now, for keeping rekordbox's analysis: a
         // damaged one is not among them (#362).
         infrastructure::local::KeptAnlzFileSet before;
@@ -1110,8 +1126,17 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         // cannot be told, is neither: it is left as it is.
         std::array<infrastructure::rekordbox::FoundAnlz, 3> found;
         std::string unread;
+        std::array<bool, 3> unreadable{};
         for (std::size_t i = 0; i < found.size() && unread.empty(); ++i) {
-            found[i] = foundAnlzAt(paths[i], unread);
+            bool regular = false;
+            found[i] = foundAnlzAt(paths[i], unread, &regular);
+            if (!unread.empty() && regular && m_replacesUnreadable) {
+                // Agreed to: as one with nothing left in it.
+                leftAlone(unread + "; it is set aside and made new, as agreed");
+                found[i] = infrastructure::rekordbox::foundAnlz({});
+                unreadable[i] = true;
+                unread.clear();
+            }
         }
         if (!unread.empty()) {
             left.push_back(file.library.toStdString() + ": the analysis files at " + file.datPath
@@ -1127,6 +1152,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         MergedFiles set;
         set.datPath = file.datPath;
         set.paths = paths;
+        set.unreadable = unreadable;
         try {
             set.mended = infrastructure::rekordbox::mendTrackAnlzFiles(found[0], found[1], found[2], built.files->dat,
                                                                        built.files->ext, built.files->twoEx);
@@ -2097,6 +2123,16 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         // The writes, each library told to the catalog cache as it lands.
         for (const MergedFiles &m : toWrite) {
             const auto &files = m.merged.files;
+            for (std::size_t i = 0; i < m.paths.size(); ++i) {
+                if (m.unreadable[i]) {
+                    const std::string aside = ctx.setAside(m.paths[i], Label);
+                    done.push_back("could not be read, set aside as " + aside);
+                } else if (m_replacesUnreadable && fs::exists(infrastructure::longPathSafe(pathFromUtf8(m.paths[i])))) {
+                    // Unreadable when the save began, and readable now.
+                    ctx.backupOnce(m.paths[i], Label);
+                }
+            }
+            reached("files-set-aside");
             if (m.mended.datMade) {
                 std::error_code ec;
                 fs::create_directories(infrastructure::longPathSafe(pathFromUtf8(m.paths[0]).parent_path()), ec);

@@ -1514,6 +1514,16 @@ bool TrackImportController::analyseTrackAgain(const QString &rekordboxPath, cons
     return startReanalysis(rekordboxPath, enginePath, {}, filePath);
 }
 
+bool TrackImportController::replaceUnreadableAnalyses()
+{
+    if (m_unreadable.empty()) {
+        return false;
+    }
+    const ReanalysisRequest last = m_reanalysing;
+    return startReanalysis(last.rekordboxPath, last.enginePath, QString::fromStdString(last.playlist),
+                           QString::fromStdString(last.filePath), m_unreadable);
+}
+
 QString TrackImportController::trackReanalysisKey(const QString &filePath)
 {
     return QChar(0x1f) + filePath;
@@ -1528,7 +1538,8 @@ QString TrackImportController::reanalysingTrack() const
 }
 
 bool TrackImportController::startReanalysis(const QString &rekordboxPath, const QString &enginePath,
-                                            const QString &playlist, const QString &filePath)
+                                            const QString &playlist, const QString &filePath,
+                                            const std::set<std::string> &replaceUnreadableOf)
 {
     setErrorSource(QStringLiteral("reanalysis"));
     setErrorMessage({});
@@ -1549,6 +1560,8 @@ bool TrackImportController::startReanalysis(const QString &rekordboxPath, const 
     request.enginePath = enginePath;
     request.playlist = playlist.toStdString();
     request.filePath = filePath.toStdString();
+    request.onlyFiles = replaceUnreadableOf;
+    request.replaceUnreadable = !replaceUnreadableOf.empty();
     request.analysisJobs = importAnalysisJobs();
     request.analyser = analyser();
     request.cueFollowThresholdMs = storedCueFollowThresholdMs(openSeabassSettings());
@@ -1670,7 +1683,9 @@ void TrackImportController::onReanalysed()
         leftAloneTracks << QVariantMap{{QStringLiteral("name"), pathToQString(pathFromUtf8(left.sourceFile).filename())},
                                        {QStringLiteral("why"), QString::fromStdString(left.why)}};
     }
+    m_unreadable = std::set<std::string>(prepared.unreadable.begin(), prepared.unreadable.end());
     m_lastReanalysis = QVariantMap{
+        {QStringLiteral("unreadableTracks"), static_cast<int>(m_unreadable.size())},
         {QStringLiteral("playlist"), playlist},
         {QStringLiteral("track"),
          track.isEmpty() ? QString() : pathToQString(pathFromUtf8(track.toStdString()).filename())},

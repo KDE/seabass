@@ -453,6 +453,12 @@ public:
     // What one track's Analyse again is kept under, in place of a
     // playlist: no playlist's name starts with a control character.
     static QString trackReanalysisKey(const QString &filePath);
+    // Analyses the tracks the last run left out only because an analysis
+    // file of theirs cannot be read (lastReanalysis.unreadableTracks), and
+    // makes those files new: to be called once the person has agreed. The
+    // changes are kept under the last run's key. False when there are none
+    // or it cannot start, with errorMessage as analyseAgain().
+    Q_INVOKABLE bool replaceUnreadableAnalyses();
     // Takes back the new analyses staged from `playlist` ("" for the whole
     // library's).
     Q_INVOKABLE void dropReanalysis(const QString &playlist);
@@ -510,7 +516,8 @@ private:
     // Analyse again for `playlist`, or for the one track `filePath` when
     // it is not empty.
     bool startReanalysis(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                         const QString &filePath);
+                         const QString &filePath,
+                         const std::set<std::string> &replaceUnreadableOf = {});
     // `replacesStaged`: the request is the staged batch's own offer, to
     // be prepared again as it is (importPossibleDuplicates()).
     // `joinsFirst`: joining the batch that waits, the request's files go
@@ -671,6 +678,7 @@ private:
     // The last run's changes, for the cue review, in playlist order.
     std::vector<std::shared_ptr<ReanalyseTrackChange>> m_reviewed;
     QVariantMap m_lastReanalysis;
+    std::set<std::string> m_unreadable;
     // Off until the page says the switch is on: nothing is staged by a
     // controller that has not been told.
     bool m_experimentalEnabled = false;

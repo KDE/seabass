@@ -244,6 +244,12 @@ public:
                                               const std::vector<double> &oldBeats, const std::vector<double> &newBeats,
                                               double toleranceMs, double writeShiftMs);
 
+    // The person agreed that an analysis file of this track that cannot be
+    // read is set aside and made new (#362). Without it such a file leaves
+    // its library as it is. Set before the change is staged.
+    void setReplacesUnreadable(bool replaces) { m_replacesUnreadable = replaces; }
+    bool replacesUnreadable() const { return m_replacesUnreadable; }
+
     // Test seam: called at each step of apply() named here, with the step
     // ("engine-grid:<id>" before an Engine row's grid write,
     // "rekordbox-cues:<id>" and "engine-cues:<id>" after a row's cue
@@ -354,6 +360,7 @@ private:
     QString m_pioneerRoot;
     QString m_enginePath;
     std::vector<AnalysisFileOf> m_analysisFiles;
+    bool m_replacesUnreadable = false;
     std::shared_ptr<const ImportAnalysis> m_analysis;
     std::string m_analysedKey;
     QString m_title;

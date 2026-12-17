@@ -1181,6 +1181,39 @@ void SaveContext::noteMoved(const std::string &from, const std::string &to, cons
     log().record(label + ": moving " + from + " to " + to + "; undoing this save moves it back");
 }
 
+std::string SaveContext::setAside(const std::string &file, const std::string &label)
+{
+    const fs::path from = infrastructure::longPathSafe(pathFromUtf8(file));
+    std::string aside;
+    std::error_code ec;
+    for (int i = 1;; ++i) {
+        aside = file + ".unreadable" + (i > 1 ? "-" + std::to_string(i) : std::string());
+        const fs::file_type type = fs::symlink_status(infrastructure::longPathSafe(pathFromUtf8(aside)), ec).type();
+        if (type == fs::file_type::not_found) {
+            break;
+        }
+        if (type == fs::file_type::none || i == 100) {
+            throw std::runtime_error("could not find a free name to set " + file + " aside under");
+        }
+    }
+    noteMoved(file, aside, label);
+    ec.clear();
+    if (!infrastructure::retryWhileOpen(file, [&] {
+            fs::rename(from, infrastructure::longPathSafe(pathFromUtf8(aside)), ec);
+            return !ec;
+        })) {
+        throw std::runtime_error("could not set " + file + " aside" + infrastructure::lastReplaceNote() + ": "
+                                 + ec.message());
+    }
+    // Now nothing has its name: what comes there is removed again, by Undo
+    // as by a rollback.
+    const std::string id = m_recordByLabel.at(label);
+    archiveStore().recordAbsent(id, {file});
+    m_backedUp[application::normalizedPathKey(file)] = id;
+    protectForThisChange(file);
+    return aside;
+}
+
 void SaveContext::noteMovedForRollback(const std::string &from, const std::string &to, std::uintmax_t sizeBytes)
 {
     if (m_inChange) {
@@ -2101,7 +2134,22 @@ std::optional<QString> SaveContext::rollBackChange(bool skipped)
     if (!m_movesThisChange.empty()) {
         const size_t undone = m_movesThisChange.size();
         m_movesThisSave.resize(m_movesThisSave.size() >= undone ? m_movesThisSave.size() - undone : 0);
+        const std::vector<Move> moved = m_movesThisChange;
         const std::optional<QString> moveError = putBackMoves(m_movesThisChange, putBackCount);
+        // One set aside (setAside()) left its name free, and the save's own
+        // list has that name as one nothing had. With the file back under it
+        // that is no longer so: rollBackSave() would remove the file itself.
+        for (const Move &move : moved) {
+            const std::string key = application::normalizedPathKey(move.from);
+            const bool stillAway = std::any_of(m_movesThisChange.begin(), m_movesThisChange.end(), [&](const Move &left) {
+                return application::normalizedPathKey(left.from) == key;
+            });
+            if (!stillAway && std::erase_if(m_saveCheckpoints, [&](const Checkpoint &checkpoint) {
+                    return application::normalizedPathKey(checkpoint.original) == key;
+                }) > 0) {
+                m_saveProtected.erase(key);
+            }
+        }
         m_movesThisSave.insert(m_movesThisSave.end(), m_movesThisChange.begin(), m_movesThisChange.end());
         if (moveError && !firstError) {
             firstError = moveError;

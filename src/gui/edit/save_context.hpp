@@ -318,6 +318,13 @@ public:
     // cannot be written, which fails the change before it has moved
     // anything.
     void noteMoved(const std::string &from, const std::string &to, const std::string &label);
+    // Renames `file`, whose bytes cannot be read and so cannot be backed
+    // up, to a free name beside it, so that a new one can take its place
+    // (#362). Undo, and a change or save that fails, removes the new one
+    // and gives this one its name back; nothing of it is written over.
+    // Returns the new name. Throws when it cannot be noted or renamed,
+    // with the file where it was.
+    std::string setAside(const std::string &file, const std::string &label);
     // A file this change moved from `from` to `to` whose note is held
     // elsewhere already (the pre-restore record of an Undo's own restore):
     // moved back when the change or the save fails, like noteMoved()'s,

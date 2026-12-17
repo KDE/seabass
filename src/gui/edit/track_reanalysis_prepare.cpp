@@ -247,6 +247,8 @@ struct AnalysisFilesNow
     // One is there, or may be, and cannot be read whole: not the same as
     // damaged, and nothing to write over unasked.
     bool unread = false;
+    // And each such one is a file, which can be set aside.
+    bool unreadAreFiles = true;
     // An .EXT is not there beside a sound .DAT: it stays missing (#149).
     bool extMissing = false;
 };
@@ -264,6 +266,7 @@ AnalysisFilesNow analysisFilesNow(const PlaylistFile &file, const fs::path &root
             }
             auto bytes = type == fs::file_type::regular ? infrastructure::readWholeFile(path) : std::nullopt;
             now.unread = now.unread || !bytes;
+            now.unreadAreFiles = now.unreadAreFiles && (bytes || type == fs::file_type::regular);
             return bytes;
         };
         const auto datBytes = read(dat);
@@ -394,6 +397,14 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     if (oneTrack && order.empty()) {
         prepared.refusal = "This track is in no library on the stick, so there is nothing of it to analyse again.";
         return prepared;
+    }
+    if (!request.onlyFiles.empty()) {
+        std::set<std::string> only;
+        for (const std::string &file : request.onlyFiles) {
+            only.insert(application::normalizedPathKey(file));
+        }
+        std::erase_if(order, [&](const std::string &key) { return !only.contains(key); });
+        std::erase_if(files, [&](const auto &file) { return !only.contains(file.first); });
     }
     prepared.tracks = static_cast<int>(order.size());
     // OneLibrary's cue table, read once and only for a row whose .EXT is
@@ -563,15 +574,24 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             const bool datGone = missingDatWithCues(*analysing[i], root);
             const bool gridUnread = oldGrids[i].unreadable && analysing[i]->hasCues;
             bool leave = datGone;
-            if (!leave && (analysing[i]->cuesUnread || gridUnread || (oldGrids[i].datDamaged && analysing[i]->hasCues))) {
+            bool onlyUnread = false;
+            if (!leave) {
+                // Asked of every track: the save would leave one alone for
+                // a file that cannot be read whether it has cues or not.
+                cancel.throwIfCancelled();
                 const AnalysisFilesNow now = analysisFilesNow(*analysing[i], root);
-                leave = now.unread || (gridUnread && oldGrids[i].fromEngine)
+                leave = (gridUnread && oldGrids[i].fromEngine)
                     || (analysing[i]->cuesUnreadDamaged && analysing[i]->cuesUnreadDamagedEngineOnly)
                     || (analysing[i]->cuesUnreadMissing && now.extMissing);
+                onlyUnread = !leave && now.unread && now.unreadAreFiles;
+                leave = leave || (now.unread && !(now.unreadAreFiles && request.replaceUnreadable));
             }
             if (leave) {
                 std::string why;
-                if (gridUnread || (oldGrids[i].datDamaged && !analysing[i]->cuesUnread)) {
+                if (onlyUnread) {
+                    why = "its analysis file cannot be read.";
+                    prepared.unreadable.push_back(analysing[i]->filePath);
+                } else if (gridUnread || (oldGrids[i].datDamaged && !analysing[i]->cuesUnread)) {
                     why = "the beat grid its cue points were set on could not be read.";
                 } else if (analysing[i]->cuesUnread) {
                     why = unreadCuesWhy(*analysing[i]);
@@ -664,6 +684,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             file.filePath, stickPath, pathToQString(root), pioneerRoot, enginePath, file.analysisFiles, made[i],
             made[i]->key, title, QString::fromStdString(file.artist),
             static_cast<int>(made.size()));
+        change->setReplacesUnreadable(request.replaceUnreadable);
         change->setLibraryRows(file.artworkPaths, file.sourceIds);
         // What the cues on the old grid would do on the new one, for the
         // review: both grids as the save will see them.

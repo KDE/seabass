@@ -1364,6 +1364,35 @@ int main()
         std::cout << "case: a restore that loses the stick mid-sidecar-removal fails and stays on offer OK\n";
     }
 
+    // A file set aside for a new one under its name (#362): the record
+    // holds the name as moved from and as absent. The restore removes the
+    // new file and gives the old one its name back, unread. Restoring the
+    // copy that restore kept would write over the old one: refused.
+    {
+        const fs::path stick = root / "aside";
+        const fs::path file = stick / "PIONEER" / "ANLZ0000.DAT";
+        const fs::path aside = stick / "PIONEER" / "ANLZ0000.DAT.unreadable";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        writeFile(file, "old one");
+        const auto record = store.backup({}, "aside");
+        store.recordMoved(record.id, pathToUtf8(file), pathToUtf8(aside), 7);
+        fs::rename(file, aside);
+        store.recordAbsent(record.id, {pathToUtf8(file)});
+        writeFile(file, "the new one");
+        const bool put = store.restore(record.id);
+        if (!put || readFile(file) != "old one" || fs::exists(aside)) {
+            std::cerr << "FAILED: a file set aside goes back: " << store.lastRestoreError() << std::endl;
+            return 1;
+        }
+        const auto kept = store.lastPreRestoreId();
+        if (!kept || store.restore(*kept) || readFile(file) != "old one" || fs::exists(aside)
+            || store.lastRestoreError().find("could not be read when it was set aside") == std::string::npos) {
+            std::cerr << "FAILED: its way back is refused: " << store.lastRestoreError() << std::endl;
+            return 1;
+        }
+        std::cout << "case: a file set aside for a new one goes back OK\n";
+    }
+
     // A record can hold a file as moved (#103): a note, not a copy, and
     // the restore moves it back. A move noted and never made is nothing
     // to do; a file at both ends, or at neither, refuses the restore; and

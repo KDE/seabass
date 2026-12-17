@@ -1330,6 +1330,32 @@ Page {
                 }
             }
         }
+        // Of those, the ones that only an analysis file that cannot be read
+        // keeps out: offered, and asked about first (#362).
+        readonly property int unreadableTracks: outcome.unreadableTracks ?? 0
+        RowLayout {
+            visible: reanalysisResultDialog.unreadableTracks > 0
+            Layout.fillWidth: true
+            spacing: Theme.rowSpacing
+            SelectableText {
+                objectName: "reanalysisUnreadableHeading"
+                Layout.fillWidth: true
+                wrapMode: TextEdit.WordWrap
+                text: reanalysisResultDialog.unreadableTracks === 1
+                    ? qsTr("1 of them has an analysis file that cannot be read. Seabass can make a new one.")
+                    : qsTr("%n of them have an analysis file that cannot be read. Seabass can make new ones.", "",
+                           reanalysisResultDialog.unreadableTracks)
+            }
+            Button {
+                objectName: "reanalysisReplaceUnreadableButton"
+                text: qsTr("Repair...")
+                onClicked: {
+                    replaceUnreadableDialog.tracks = reanalysisResultDialog.unreadableTracks;
+                    reanalysisResultDialog.close();
+                    replaceUnreadableDialog.open();
+                }
+            }
+        }
         // The tracks analysed from the readable part of damaged audio:
         // their count in one note beside a toggle, each named with where
         // on request, as the list above.
@@ -1399,6 +1425,38 @@ Page {
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }
+    }
+
+    // Asked before an analysis file that cannot be read is replaced: what
+    // is in it may be lost (#362).
+    SeabassDialog {
+        id: replaceUnreadableDialog
+        objectName: "replaceUnreadableDialog"
+        property int tracks: 0
+        severity: SeabassDialog.Warning
+        title: qsTr("Repair analysis files")
+        headline: tracks === 1 ? qsTr("Make a new analysis file for 1 track?")
+            : qsTr("Make new analysis files for %n tracks?", "", tracks)
+        detailText: qsTr("The old file cannot be read, so cue points that are only in it may be lost. Seabass takes "
+                         + "what it finds elsewhere on the stick, and names the tracks where some may be missing.")
+            + "\n\n" + qsTr("The old file stays on the stick under another name, and Undo puts it back. Nothing is "
+                            + "written until you save.")
+            + "\n\n" + qsTr("A file that cannot be read can mean that the stick is wearing out or that its file "
+                            + "system is damaged. Make a backup, and do not rely on this stick for a gig.")
+        footer: DialogButtonBox {
+            Button {
+                objectName: "replaceUnreadableCancelButton"
+                text: qsTr("Cancel")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
+            }
+            Button {
+                objectName: "replaceUnreadableConfirmButton"
+                text: qsTr("Make new")
+                highlighted: true
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+        onAccepted: root.trackImportController.replaceUnreadableAnalyses()
     }
 
     RestoreOriginalAnalysisDialog {

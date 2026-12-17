@@ -83,6 +83,7 @@
 #include "gui/edit/track_reanalysis_prepare.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/seabass_settings.hpp"
@@ -6194,6 +6195,8 @@ int main(int argc, char **argv)
                 std::function<void(const Three &, const domain::Track &)> harm;
                 enum Cues { All, Pads, None } cues = All;
                 bool named = false;
+                // Its files give no bytes: asked first, then set aside.
+                bool unread = false;
             };
             const auto emptyTable = [&](const domain::Track &row) {
                 oneLibrary("DELETE FROM cue WHERE content_id IN (SELECT content_id FROM content WHERE "
@@ -6245,8 +6248,24 @@ int main(int argc, char **argv)
                      }
                  },
                  Damage::None, true},
+                {"files that cannot be read",
+                 [&](const Three &f, const domain::Track &) {
+                     for (const fs::path &file : f) {
+                         put(file, "not one");
+                     }
+                 },
+                 Damage::All, false, true},
+                {"files that cannot be read, OneLibrary's table empty",
+                 [&](const Three &f, const domain::Track &row) {
+                     emptyTable(row);
+                     for (const fs::path &file : f) {
+                         put(file, "not one");
+                     }
+                 },
+                 Damage::None, true, true},
             };
             QStringList wrong;
+            std::pair<QString, Three> earlier;
             int number = 0;
             for (const Damage &damage : damages) {
                 const std::string name = "o harm " + std::to_string(++number) + ".wav";
@@ -6287,9 +6306,30 @@ int main(int argc, char **argv)
                     harmed[i] = bytesAt(files[i]);
                 }
                 LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+                const auto cannotBeRead = [&]() {
+                    infrastructure::readStopsAtForTesting() =
+                        [](const std::string &path) -> std::optional<std::size_t> {
+                        const bool old = path.find("ANLZ0000") != std::string::npos
+                                         && fs::file_size(pathFromUtf8(path)) == 7;
+                        return old ? std::optional<std::size_t>(3) : std::nullopt;
+                    };
+                };
+                if (damage.unread) {
+                    cannotBeRead();
+                }
                 assert(controller.analyseAgain(pioneer, engine, playlist));
                 assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
-                const bool analysed = leftOf(controller).isEmpty() && session->pendingCount() == 1;
+                bool asked = true;
+                if (damage.unread) {
+                    // Nothing is staged before the answer.
+                    asked = session->pendingCount() == 0 && controller.lastReanalysis().value("unreadableTracks").toInt() == 1
+                            && leftOf(controller).join(QString()).contains(QStringLiteral("cannot be read"))
+                            && controller.replaceUnreadableAnalyses();
+                    assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+                } else {
+                    asked = !controller.replaceUnreadableAnalyses();
+                }
+                const bool analysed = asked && leftOf(controller).isEmpty() && session->pendingCount() == 1;
                 if (!analysed) {
                     std::cerr << "  " << damage.what << ": left: "
                               << leftOf(controller).join(QStringLiteral(" | ")).toStdString() << std::endl;
@@ -6297,6 +6337,14 @@ int main(int argc, char **argv)
                     continue;
                 }
                 saveOf(session);
+                const auto asideOf = [](const fs::path &file) { return fs::path(file) += ".unreadable"; };
+                bool asideRight = true;
+                for (std::size_t i = 0; i < files.size(); ++i) {
+                    asideRight = asideRight
+                                 && (damage.unread ? bytesAt(asideOf(files[i])) == harmed[i] : !fs::exists(asideOf(files[i])));
+                }
+                // The new files are read in full.
+                infrastructure::readStopsAtForTesting() = {};
                 const QString summary = session->lastSummary().value("warning").toString()
                                         + session->lastSummary().value("message").toString()
                                         + session->lastSummary().value("notes").toStringList().join(QLatin1Char(' '));
@@ -6352,13 +6400,68 @@ int main(int argc, char **argv)
                 assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !undone.isEmpty(); }));
                 bool back = true;
                 for (std::size_t i = 0; i < files.size(); ++i) {
-                    back = back && bytesAt(files[i]) == harmed[i];
+                    back = back && bytesAt(files[i]) == harmed[i] && !fs::exists(asideOf(files[i]));
+                }
+                // A save that fails when they have just been set aside gives
+                // each its name back, and takes nothing else with it.
+                bool backAfterFailure = true;
+                if (damage.unread) {
+                    cannotBeRead();
+                    LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
+                    const auto done = [&] { return !controller.busy(); };
+                    assert(controller.analyseAgain(pioneer, engine, playlist));
+                    assert(waitFor(&controller, &TrackImportController::busyChanged, done));
+                    assert(controller.replaceUnreadableAnalyses());
+                    assert(waitFor(&controller, &TrackImportController::busyChanged, done));
+                    // The second time with the first such track before it, so
+                    // that one change has landed when the save fails.
+                    const bool two = !earlier.first.isEmpty();
+                    if (two) {
+                        assert(controller.analyseAgain(pioneer, engine, earlier.first));
+                        assert(waitFor(&controller, &TrackImportController::busyChanged, done));
+                        assert(controller.replaceUnreadableAnalyses());
+                        assert(waitFor(&controller, &TrackImportController::busyChanged, done));
+                    }
+                    assert(session->pendingCount() == (two ? 2 : 1));
+                    int setAside = 0;
+                    bool wereAside = false;
+                    ReanalyseTrackChange::setStepHookForTesting([&](const std::string &step) {
+                        if (step == "files-set-aside" && ++setAside == (two ? 2 : 1)) {
+                            wereAside = fs::exists(asideOf(files[0])) && (!two || fs::exists(asideOf(earlier.second[0])));
+                            throw std::runtime_error("the stick gives up here");
+                        }
+                    });
+                    QSignalSpy failed(session, &LibraryEditSession::saveFinished);
+                    session->save();
+                    assert(waitFor(session, &LibraryEditSession::saveFinished, [&] { return !failed.isEmpty(); }));
+                    ReanalyseTrackChange::setStepHookForTesting({});
+                    infrastructure::readStopsAtForTesting() = {};
+                    backAfterFailure = wereAside && !session->lastSummary().value("error").toString().isEmpty();
+                    for (std::size_t i = 0; i < files.size(); ++i) {
+                        backAfterFailure =
+                            backAfterFailure && bytesAt(files[i]) == harmed[i] && !fs::exists(asideOf(files[i]));
+                    }
+                    for (const fs::path &file : earlier.second) {
+                        backAfterFailure = backAfterFailure && (!two || (bytesAt(file) == "not one" && !fs::exists(asideOf(file))));
+                    }
+                    std::cerr << "  a save that fails with them aside: back " << backAfterFailure << ", were aside " << wereAside
+                              << ", error \"" << session->lastSummary().value("error").toString().toStdString() << "\"";
+                    for (std::size_t i = 0; i < files.size(); ++i) {
+                        std::cerr << (bytesAt(files[i]) == harmed[i] ? " same" : fs::exists(files[i]) ? " other" : " gone")
+                                  << (fs::exists(asideOf(files[i])) ? "+aside" : "");
+                    }
+                    std::cerr << std::endl;
+                    controller.dropReanalysis(playlist);
+                    controller.dropReanalysis(earlier.first);
+                    assert(session->pendingCount() == 0);
+                    earlier = {playlist, files};
                 }
                 std::cerr << "  " << damage.what << ": sound " << sound << ", new grid " << onNewGrid << ", cues " << cues
-                          << ", older lists " << older << ", named " << named << ", said " << said << ", back " << back
+                          << ", older lists " << older << ", named " << named << ", said " << said << ", back " << back << ", aside " << asideRight
                           << (wanted == cues ? "" : " WRONG CUES") << "\n    " << summary.toStdString() << std::endl;
                 const int olderCues = static_cast<int>(std::count(older.begin(), older.end(), '1'));
-                if (!sound || !onNewGrid || cues != wanted || named != damage.named || !said || !back
+                if (!sound || !onNewGrid || cues != wanted || named != damage.named || !said || !back || !asideRight
+                    || !backAfterFailure
                     || olderCues != (damage.cues == Damage::All ? 3 : damage.cues == Damage::Pads ? 2 : 0)) {
                     wrong << QString::fromLatin1(damage.what);
                 }

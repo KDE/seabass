@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,11 @@ struct ReanalysisRequest
     // (absolute, UTF-8). Every row of that file in every library is the
     // track, whatever playlists hold it; `playlist` is then not read.
     std::string filePath;
+    // Of the playlist's tracks only these, by audio file; empty for all.
+    std::set<std::string> onlyFiles;
+    // The person agreed that analysis files that cannot be read are set
+    // aside and made new (ReanalyseTrackChange::setReplacesUnreadable()).
+    bool replaceUnreadable = false;
     ImportAnalyser analyser;
     int analysisJobs = 2;
     // A track whose cue moves are all under this many ms has them follow
@@ -51,6 +57,9 @@ struct PreparedReanalysis
     // with the reason, by file.
     int tracks = 0;
     std::vector<LeftOut> leftAlone;
+    // Those of `leftAlone` that only an analysis file that cannot be read
+    // keeps out, by audio file: analysed with `replaceUnreadable`.
+    std::vector<std::string> unreadable;
 };
 
 // Reads the stick's libraries, finds every file the playlist holds in any

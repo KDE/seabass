@@ -5,6 +5,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 
 #include "infrastructure/backup/stick_space.hpp"
+#include "application/path_key.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/file_clock.hpp"
@@ -1571,7 +1572,24 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         if (atFrom && !atTo) {
             continue;  // never moved, or already back
         }
-        if (atFrom == atTo) {
+        const auto listed = [&](const fs::path &path, const std::string &recorded) {
+            return application::normalizedPathKey(pathToUtf8(resolveRecordedPath(recorded)))
+                   == application::normalizedPathKey(pathToUtf8(path));
+        };
+        // Moved aside for a new file under its name (SaveContext::setAside()):
+        // the record holds that name as absent too, so the new one is
+        // removed below, before this one goes back.
+        const bool replaced = atFrom && atTo
+            && std::any_of(manifest.absent.begin(), manifest.absent.end(),
+                           [&](const std::string &recorded) { return listed(from, recorded); });
+        // The way back of such a restore would write the new file over the
+        // one that could not be read, before moving it.
+        if (atTo && std::any_of(manifest.entries.begin(), manifest.entries.end(),
+                                [&](const auto &entry) { return listed(to, entry.second); })) {
+            m_lastRestoreError = pathToUtf8(to) + " could not be read when it was set aside, and this would write over it";
+            return false;
+        }
+        if (atFrom == atTo && !replaced) {
             m_lastRestoreError = atFrom ? pathToUtf8(from) + " and " + pathToUtf8(to) + " are both there, so which "
                                               "is the file the save moved cannot be told"
                                         : pathToUtf8(to) + ", which the backed-up save moved there, is gone";

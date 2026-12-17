@@ -148,6 +148,10 @@ TestCase {
                 calls.push(["analyseTrackAgain", rekordboxPath, enginePath, file]);
                 return true;
             }
+            function replaceUnreadableAnalyses() {
+                calls.push(["replaceUnreadableAnalyses"]);
+                return true;
+            }
             function dropReanalysis(playlist) {
                 calls.push(["dropReanalysis", playlist]);
                 delete reanalysed[playlist];
@@ -2029,6 +2033,40 @@ TestCase {
         // Beside the left-alone list, not in the text above it.
         compare(dialog.detailText, "Nothing is written until you save.");
         checkDamagedList(page, dialog, "reanalysis", () => fake.reanalysisReady());
+    }
+
+    // Analysis files that cannot be read: offered, asked about first, and
+    // nothing done on Cancel.
+    function test_unreadableAnalysisFilesAreAskedAbout() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const result = findChild(page, "reanalysisResultDialog");
+        const question = findChild(page, "replaceUnreadableDialog");
+        const repair = findChild(page, "reanalysisReplaceUnreadableButton");
+        fake.lastReanalysis = {playlist: "Peak", analysed: 2, leftAlone: 1,
+                               leftAloneTracks: [{name: "a.wav", why: "its cue points could not be read."}]};
+        fake.reanalysisReady();
+        tryCompare(result, "opened", true);
+        compare(repair.visible, false);
+        result.close();
+        tryCompare(result, "visible", false);
+
+        fake.calls = [];
+        for (const answer of ["replaceUnreadableCancelButton", "replaceUnreadableConfirmButton"]) {
+            fake.lastReanalysis = {playlist: "Peak", analysed: 2, leftAlone: 1, unreadableTracks: 1,
+                                   leftAloneTracks: [{name: "a.wav", why: "its analysis file cannot be read."}]};
+            fake.reanalysisReady();
+            tryCompare(result, "opened", true);
+            compare(repair.visible, true);
+            repair.clicked();
+            tryCompare(question, "opened", true);
+            compare(question.headline, "Make a new analysis file for 1 track?");
+            verify(question.detailText.indexOf("may be lost") >= 0, question.detailText);
+            compare(fake.calls.length, 0, "nothing before the answer");
+            findChild(page, answer).clicked();
+            tryCompare(question, "visible", false);
+        }
+        compare(JSON.stringify(fake.calls), JSON.stringify([["replaceUnreadableAnalyses"]]));
     }
 
     // The cues on the old grid: the result counts them and offers the
