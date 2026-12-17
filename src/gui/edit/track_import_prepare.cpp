@@ -577,6 +577,10 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
                                 });
             }
             const bool noRoom = entry.verdict == domain::ImportVerdict::DoesNotFit;
+            if (noRoom && request.leftOutForRoom.count(source) > 0) {
+                // Let go for want of room before, and said then.
+                continue;
+            }
             prepared.notImported.push_back({source, whyNot(entry, rootText), everywhere, false, noRoom, entry.costBytes});
             if (entry.verdict == domain::ImportVerdict::PossibleDuplicate) {
                 prepared.possibleDuplicates.push_back(source);
@@ -589,18 +593,26 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
     }
     // Not every file fits: counted, and unless the person said to import
     // what fits, asked before anything is copied, analysed or staged.
-    if (const size_t left = plan.count(domain::ImportVerdict::DoesNotFit); left > 0) {
-        ImportNoRoom noRoom;
-        noRoom.fit = static_cast<int>(plan.count(domain::ImportVerdict::Import));
-        noRoom.left = static_cast<int>(left);
-        for (const domain::ImportPlanEntry &entry : plan.entries) {
-            if (entry.verdict == domain::ImportVerdict::DoesNotFit) {
-                noRoom.needBytes += entry.costBytes;
-            }
+    // Counted of what was just offered: the batch that waits was asked
+    // about when it was offered, and so were the files let go then.
+    ImportNoRoom noRoom;
+    for (const domain::ImportPlanEntry &entry : plan.entries) {
+        const std::string &source = entry.offered.file.filePath;
+        if (entry.verdict == domain::ImportVerdict::DoesNotFit && request.leftOutForRoom.count(source) == 0) {
+            ++noRoom.left;
+            noRoom.needBytes += entry.costBytes;
+            noRoom.leftFiles.push_back(source);
+        } else if (entry.verdict == domain::ImportVerdict::Import && request.waiting.count(source) == 0) {
+            ++noRoom.fit;
         }
+    }
+    if (noRoom.left > 0) {
+        noRoom.onStick = static_cast<int>(
+            std::count_if(prepared.staged.addedToPlaylist.begin(), prepared.staged.addedToPlaylist.end(),
+                          [&](const std::string &source) { return request.waiting.count(source) == 0; }));
         noRoom.roomLeftBytes = plan.roomLeftBytes;
         noRoom.reserveBytes = stick.reserveBytes;
-        noRoom.anythingFits = noRoom.fit > 0 || !prepared.staged.addedToPlaylist.empty();
+        noRoom.anythingFits = noRoom.fit > 0 || noRoom.onStick > 0;
         prepared.noRoom = noRoom;
         if (!request.importWhatFits) {
             prepared.ask = true;

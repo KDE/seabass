@@ -307,7 +307,13 @@ bool TrackImportController::importWhatFits()
 {
     setErrorSource(QStringLiteral("import"));
     setErrorMessage({});
-    if (!m_noRoomRequest || !allowedToStage()) {
+    if (!m_noRoomRequest) {
+        return false;
+    }
+    if (!allowedToStage()) {
+        // Said why; nothing of the offer is imported, and the queue goes
+        // on as after Import nothing.
+        importNothing();
         return false;
     }
     ImportRequest again = *std::exchange(m_noRoomRequest, std::nullopt);
@@ -1050,6 +1056,7 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
                 for (const std::string &offered : request.offered) {
                     // Offered again by the person: no longer left out.
                     joined.leftOutByPerson.erase(offered);
+                    joined.leftOutForRoom.erase(offered);
                 }
                 if (joinsFirst) {
                     // One run at one place: a batch moved to where these
@@ -1097,6 +1104,16 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
                                 : tr("Save or discard the edits that are waiting first: an import is checked "
                                                  "against the stick as it is now."));
             return false;
+        }
+    }
+    // What waits already, so that the question about room counts only
+    // what is new.
+    request.waiting.clear();
+    if (joins) {
+        for (const QString &id : m_staged) {
+            if (const auto source = m_sourceOf.find(id); source != m_sourceOf.end()) {
+                request.waiting.insert(source->second);
+            }
         }
     }
     request.coverReader = readCoverPictures;
@@ -1335,6 +1352,7 @@ bool TrackImportController::stagePrepared(bool quiet)
                                {QStringLiteral("needBytes"), static_cast<qulonglong>(noRoom.needBytes)},
                                {QStringLiteral("roomLeftBytes"), static_cast<qulonglong>(noRoom.roomLeftBytes)},
                                {QStringLiteral("reserveBytes"), static_cast<qulonglong>(noRoom.reserveBytes)},
+                               {QStringLiteral("onStick"), noRoom.onStick},
                                {QStringLiteral("anythingFits"), noRoom.anythingFits}};
         m_noRoomAskedNow = true;
         emit noRoomChanged();
@@ -1355,6 +1373,13 @@ bool TrackImportController::stagePrepared(bool quiet)
         }
     }
     m_request = m_preparing;
+    // "Import what fits" answered this offer only: an offer joined to the
+    // batch later, or its possible duplicates taken in, is asked again
+    // about what is new. What was let go now is not asked about again.
+    m_request.importWhatFits = false;
+    if (prepared.noRoom) {
+        m_request.leftOutForRoom.insert(prepared.noRoom->leftFiles.begin(), prepared.noRoom->leftFiles.end());
+    }
 
     m_possibleDuplicates = prepared.possibleDuplicates;
     QVariantList notImported;

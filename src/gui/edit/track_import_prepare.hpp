@@ -42,6 +42,14 @@ struct ImportRequest
     // again (more files joined to it, its possible duplicates asked for),
     // a folder's among them.
     std::set<std::string> leftOutByPerson;
+    // Source files that did not fit on the stick and that the person let
+    // go ("Import what fits"): when the batch is prepared again, not
+    // asked about, counted or listed as not imported a second time.
+    std::set<std::string> leftOutForRoom;
+    // Source files of the batch that waits, when this offer joins it:
+    // the question about room counts only what was just offered
+    // (ImportNoRoom).
+    std::set<std::string> waiting;
     // The day of the import, "YYYY-MM-DD".
     std::string date;
     // Reads a file's cover (ImportTrackChange::setCover). Unset: no
@@ -74,7 +82,8 @@ struct ImportRequest
     std::function<void(std::vector<infrastructure::track_import::CopyAheadFile>)> onPlanned;
     // When not every file fits on the stick: false stops at the plan and
     // asks (PreparedImport::noRoom, nothing staged, copied or analysed);
-    // true imports what fits, as the person answered.
+    // true imports what fits, as the person answered. For this one
+    // preparing only: the controller does not keep it for the next.
     bool importWhatFits = false;
     // For tests: the stick's room for tracks, its free bytes less the
     // reserve, in place of what the filesystem says.
@@ -84,9 +93,16 @@ struct ImportRequest
 // Files that do not fit on the stick, counted as the plan counted them.
 struct ImportNoRoom
 {
-    // Tracks to copy that fit, and those that do not.
+    // Tracks to copy that fit, and those that do not, of what was just
+    // offered: neither the batch that waits (ImportRequest::waiting) nor
+    // what the person let go before (ImportRequest::leftOutForRoom).
     int fit = 0;
     int left = 0;
+    // Tracks of the stick that go into the playlist, of what was just
+    // offered: importing what fits adds them.
+    int onStick = 0;
+    // The source files of the `left` ones.
+    std::vector<std::string> leftFiles;
     // What the ones left out would take together, and the room for
     // tracks once the ones that fit are on the stick (its free bytes
     // less the reserve kept for saving the libraries, less their cost).
@@ -94,8 +110,9 @@ struct ImportNoRoom
     std::uint64_t roomLeftBytes = 0;
     // The reserve, which the free bytes above do not count.
     std::uint64_t reserveBytes = 0;
-    // Whether importing what fits would stage anything: tracks that fit,
-    // or tracks of the stick going into the playlist.
+    // Whether importing what fits would do anything the batch that
+    // waits does not: tracks that fit, or tracks of the stick going into
+    // the playlist.
     bool anythingFits = false;
 };
 

@@ -32,7 +32,7 @@ Page {
     // "Show on the Recordings page" on a recording of Own Recordings: Clean
     // Up Recordings of this stick, at the recording at `path`.
     signal recordingsPageRequested(string path)
-    // "Free Up Space" when not every track of an import fits (#359): the
+    // "Free up space" when not every track of an import fits (#359): the
     // Free Up Space page of this stick, pushed over this page, so edits
     // that wait for Save stay where they are.
     signal freeUpSpaceRequested()
@@ -1093,7 +1093,7 @@ Page {
             Button {
                 objectName: "importFreeUpSpaceButton"
                 visible: root.rekordboxPath.length > 0 || root.enginePath.length > 0
-                text: qsTr("Free Up Space")
+                text: qsTr("Free up space")
                 onClicked: {
                     importResultDialog.close();
                     root.freeUpSpaceRequested();
@@ -1470,7 +1470,7 @@ Page {
 
     // Asked before an import when not every track fits on the stick
     // (#359): nothing is staged or copied until the answer. Import nothing
-    // is the default, and what Escape and Free Up Space do. Free space is
+    // is the default, and what Escape and Free up space do. Free space is
     // counted after the room Seabass keeps for saving the libraries.
     SeabassDialog {
         id: importNoRoomDialog
@@ -1481,6 +1481,9 @@ Page {
         property bool whatFits: false
         readonly property int fit: noRoom.fit ?? 0
         readonly property int left: noRoom.left ?? 0
+        // Tracks of the stick that importing what fits adds to the
+        // playlist: with none that fit, all it does.
+        readonly property int onStick: noRoom.onStick ?? 0
         readonly property bool anythingFits: noRoom.anythingFits === true
         readonly property string need: Theme.humanBytes(noRoom.needBytes ?? 0)
         readonly property string free: Theme.humanBytes(noRoom.roomLeftBytes ?? 0)
@@ -1488,7 +1491,7 @@ Page {
         readonly property bool canFreeUp: root.rekordboxPath.length > 0 || root.enginePath.length > 0
         severity: SeabassDialog.Warning
         title: qsTr("Import tracks")
-        headline: fit > 0 ? qsTr("Not everything fits on %1.").arg(stickName)
+        headline: fit > 0 || onStick > 0 ? qsTr("Not everything fits on %1.").arg(stickName)
             : left === 1 ? qsTr("The track does not fit on %1.").arg(stickName)
             : qsTr("None of the tracks fit on %1.").arg(stickName)
         detailText: (fit > 0
@@ -1497,16 +1500,27 @@ Page {
                         ? qsTr("The other one needs %1, and the stick has %2 left after the ones that fit.")
                         : qsTr("The other %n need %1, and the stick has %2 left after the ones that fit.", "", left))
                         .arg(need).arg(free)
+                : onStick > 0
+                ? (left === 1 ? qsTr("1 track does not fit. It needs %1, and the stick has %2 free.")
+                              : qsTr("%n tracks do not fit. They need %1, and the stick has %2 free.", "", left))
+                    .arg(need).arg(free)
                 : (left === 1 ? qsTr("It needs %1, and the stick has %2 free.")
                               : qsTr("The %n tracks need %1, and the stick has %2 free.", "", left))
                     .arg(need).arg(free))
+            + (onStick === 1 ? " " + qsTr("1 track is on the stick already.")
+               : onStick > 1 ? " " + qsTr("%n tracks are on the stick already.", "", onStick) : "")
             + " " + qsTr("Seabass also keeps %1 free on it for saving the libraries.")
                 .arg(Theme.humanBytes(noRoom.reserveBytes ?? 0))
-            + "\n\n" + (anythingFits
-                ? qsTr("Import what fits imports the tracks that fit and leaves the others out. Import nothing "
-                       + "leaves everything as it was.")
-                : qsTr("Import nothing leaves everything as it was."))
-            + (canFreeUp ? " " + qsTr("Free Up Space shows what can go from the stick to make room.") : "")
+            + "\n\n" + (!anythingFits ? ""
+                : fit > 0 && onStick > 0
+                ? qsTr("Import what fits imports the tracks that fit, adds the ones on the stick already to the "
+                       + "playlist, and leaves the others out.") + " "
+                : fit > 0
+                ? qsTr("Import what fits imports the tracks that fit and leaves the others out.") + " "
+                : qsTr("Import what fits adds the tracks on the stick already to the playlist and imports "
+                       + "nothing else.") + " ")
+            + qsTr("Import nothing leaves everything as it was.")
+            + (canFreeUp ? " " + qsTr("Free up space shows what can go from the stick to make room.") : "")
         onAboutToShow: whatFits = false
         onAccepted: whatFits = anythingFits
         onClosed: {
@@ -1521,7 +1535,7 @@ Page {
             Button {
                 objectName: "importNoRoomFreeUpButton"
                 visible: importNoRoomDialog.canFreeUp
-                text: qsTr("Free Up Space")
+                text: qsTr("Free up space")
                 DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
                 onClicked: {
                     importNoRoomDialog.close();

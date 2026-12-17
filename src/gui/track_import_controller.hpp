@@ -154,10 +154,12 @@ class TrackImportController : public QObject
     Q_PROPERTY(QVariantMap lastResult READ lastResult NOTIFY resultReady)
     // Asked before an import onto a stick that has no room for every file
     // (noRoomAsked()): {fit, left (tracks to copy that fit and that do
-    // not), needBytes (what the ones left out need), roomLeftBytes (the
-    // room once the ones that fit are on the stick, the reserve for
-    // saving the libraries not counted as room), reserveBytes,
-    // anythingFits (importWhatFits() would stage something)}. Empty when
+    // not, of what was just offered, not of a batch it joins), onStick
+    // (tracks of the stick it adds to the playlist), needBytes (what the
+    // ones left out need), roomLeftBytes (the room once the ones that fit
+    // are on the stick, the reserve for saving the libraries not counted
+    // as room), reserveBytes, anythingFits (importWhatFits() would stage
+    // something)}. Empty when
     // nothing is asked. Nothing of that offer is staged or copied until
     // the answer.
     Q_PROPERTY(QVariantMap noRoom READ noRoom NOTIFY noRoomChanged)
