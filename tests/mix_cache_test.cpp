@@ -217,6 +217,23 @@ int main()
         }
     }
 
+    // A cancelled measurement says nothing of the file: not stored, and
+    // the measures stored before it stay.
+    {
+        MixCache cache(seabass::pathToUtf8(root));
+        cache.store(other, sample());
+        check(cache.save(), "stored the measures before the cancel");
+        musicanalyze::experimental::MixMeasures cancelled;
+        cancelled.error = musicanalyze::AnalysisError::Cancelled;
+        cache.store(other, cancelled);
+        const auto kept = cache.lookup(other);
+        check(kept && kept->isValid(), "a cancelled measurement does not replace the stored one in memory");
+        cache.save();
+        const auto back = MixCache(seabass::pathToUtf8(root)).lookup(other);
+        check(back && back->isValid() && back->beatIntervalMs == sample().beatIntervalMs,
+              "a cancelled measurement does not replace the stored one in the file");
+    }
+
     // No lag (fewer than 16 kicks): none read back.
     {
         MixCache cache(seabass::pathToUtf8(root));

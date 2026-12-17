@@ -125,7 +125,8 @@ constexpr std::string_view storedWord(musicanalyze::AnalysisError error)
         return "grid does not fit";
     case musicanalyze::AnalysisError::AlreadyFinished:
         return "finished";
-    // Not in StoredErrors: a line that had it would not be trusted.
+    // Never written: store() keeps no cancelled measurement. Not in
+    // StoredErrors either, so a line that had it would not be trusted.
     case musicanalyze::AnalysisError::Cancelled:
         return "cancelled";
     }
@@ -470,6 +471,10 @@ void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::ex
 
 void MixCache::store(const std::string &absoluteFilePath, const musicanalyze::experimental::MixMeasures &measures, const Stamp &stamp)
 {
+    // A cancelled measurement says nothing of the file: what was stored stays.
+    if (measures.error == musicanalyze::AnalysisError::Cancelled) {
+        return;
+    }
     const Place place = placeOf(absoluteFilePath);
     if (place.key.empty()) {
         return;
