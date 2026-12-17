@@ -634,6 +634,54 @@ std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbR
     return found;
 }
 
+std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const QString &pioneerRoot,
+                                                       const std::string &format,
+                                                       const std::vector<PioneerPlaylistNode> &tree,
+                                                       const std::string &folderPath)
+{
+    std::optional<std::int64_t> folderId;
+    int spelling = 0;
+    for (const auto &[node, spelled] : spelledPaths(tree)) {
+        if (spelled == folderPath) {
+            ++spelling;
+            folderId = node.isFolder ? std::optional<std::int64_t>(node.id) : std::nullopt;
+        }
+    }
+    if (spelling != 1 || !folderId) {
+        return std::nullopt;
+    }
+    const TracksChildren children = tracksChildrenOf(ctx, stickRootOfPioneer(pioneerRoot));
+    const domain::PlaylistTracksChild *pair = domain::pairedChildOf(children.pairs, format, *folderId);
+    if (!pair) {
+        return std::nullopt;
+    }
+    // By its place and its name only: what the scan folded (the same
+    // test, domain::foldTracksChildMemberships()) is what is written.
+    std::int64_t childId = 0;
+    if (pairedChildIn(children.pairs, format, *folderId, pair->engineId, pair->enginePath, treeNodesOf(tree),
+                      [](std::int64_t) { return false; }, childId)
+        != PairedChild::Valid) {
+        return std::nullopt;
+    }
+    for (const auto &node : tree) {
+        if (node.id == childId) {
+            return PioneerTracksChild{childId, folderPath + "/" + node.name};
+        }
+    }
+    return std::nullopt;
+}
+
+bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
+                              const std::vector<PioneerPlaylistNode> &tree, const std::string &path)
+{
+    const auto slash = path.rfind('/');
+    if (slash == std::string::npos) {
+        return false;
+    }
+    const auto child = pioneerTracksChildAt(ctx, pioneerRoot, format, tree, path.substr(0, slash));
+    return child && child->path == path;
+}
+
 std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles)
 {
     std::uint32_t parentId = 0;

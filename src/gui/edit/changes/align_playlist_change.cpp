@@ -242,6 +242,14 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             spellings[format] = std::max(spellings[format], now);
         };
         bool rekordboxLacksIt = false;
+        // #361: a "<name> tracks" playlist Seabass paired on the Pioneer
+        // side holds the own tracks of the Engine playlist "<name>"; made
+        // in Engine as a playlist of its own it would be a twin of those
+        // tracks. The scan compares it as "<name>", so only a scan from
+        // before the pairing asks for it.
+        const bool engineCreates = std::any_of(m_alignments.begin(), m_alignments.end(),
+                                               [](const auto &a) { return a.format == "engine" && a.create; });
+        bool pioneerTracksChild = false;
         if (!pioneer.empty() && present(pathFromUtf8(pioneer) / "rekordbox" / "export.pdb")) {
             // Parsed into memory, never opened for writing: reading
             // export.pdb leaves the stick as it was.
@@ -254,12 +262,19 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             // Folders count: a folder and a playlist at one path are two.
             const int n = static_cast<int>(pdbPlaylistCountAt(rows, m_playlist));
             count("rekordbox", n);
+            const auto tree = pioneerTreeOf(rows.playlistTree());
             for (const auto &a : m_alignments) {
+                // A folder paired with its "<name> tracks" playlist is
+                // written there (#361).
                 if (n <= 1 && a.format == "rekordbox" && !a.create && (!a.remove.empty() || !a.add.empty())
-                    && !pdbPlaylistAt(rows, m_playlist)) {
+                    && !pdbPlaylistAt(rows, m_playlist)
+                    && !pioneerTracksChildAt(ctx, m_pioneerRoot, "rekordbox", tree, m_playlist)) {
                     rekordboxLacksIt = true;
                 }
             }
+            pioneerTracksChild = pioneerTracksChild
+                                 || (engineCreates
+                                     && isPioneerTracksChildPath(ctx, m_pioneerRoot, "rekordbox", tree, m_playlist));
         }
         if (!pioneer.empty()
             && present(pathFromUtf8(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer)))) {
@@ -269,9 +284,19 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             // that writes nothing leaves it on the stick.
             if (auto *writer = existingOneLibraryWriter(ctx, pioneer)) {
                 count("onelibrary", writer->playlistCountAtPath(m_playlist));
+                pioneerTracksChild = pioneerTracksChild
+                                     || (engineCreates
+                                         && isPioneerTracksChildPath(ctx, m_pioneerRoot, "onelibrary",
+                                                                     pioneerTreeOf(writer->playlistTree()), m_playlist));
             } else {
                 const auto paths = infrastructure::onelibrary::oneLibraryPlaylistPaths(pioneer);
                 count("onelibrary", static_cast<int>(std::count(paths.begin(), paths.end(), m_playlist)));
+                pioneerTracksChild =
+                    pioneerTracksChild
+                    || (engineCreates
+                        && isPioneerTracksChildPath(ctx, m_pioneerRoot, "onelibrary",
+                                                    pioneerTreeOf(infrastructure::onelibrary::oneLibraryPlaylistTree(pioneer)),
+                                                    m_playlist));
             }
         }
         const std::string enginePath = m_enginePath.toStdString();
@@ -301,6 +326,14 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         }
         if (const QString why = twinsRefusal(spellings, m_playlist); !why.isEmpty()) {
             return ChangeOutcome::failure(why);
+        }
+        if (pioneerTracksChild) {
+            const auto slash = m_playlist.rfind('/');
+            return ChangeOutcome::failure(
+                QStringLiteral("\"%1\" holds the tracks of Engine's playlist \"%2\" on the Pioneer side, so Seabass "
+                               "does not make it in Engine as a playlist of its own: nothing was changed. Scan the "
+                               "stick again: the check then compares it with \"%2\".")
+                    .arg(QString::fromStdString(m_playlist), QString::fromStdString(m_playlist.substr(0, slash))));
         }
         if (rekordboxLacksIt) {
             return ChangeOutcome::failure(QStringLiteral("rekordbox has no playlist \"%1\" any more, so nothing was changed.")
@@ -371,7 +404,15 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pathFromUtf8(root) / "rekordbox" / "export.pdb"));
                 // The one playlist at the path; two spelling it refuse
                 // the save (caught below), since editing would guess.
-                const auto playlist = pdbPlaylistAt(rows, m_playlist);
+                auto playlist = pdbPlaylistAt(rows, m_playlist);
+                if (!playlist) {
+                    // A folder: its paired "<name> tracks" playlist holds
+                    // the tracks of Engine's playlist (#361).
+                    if (const auto child = pioneerTracksChildAt(ctx, m_pioneerRoot, "rekordbox",
+                                                                pioneerTreeOf(rows.playlistTree()), m_playlist)) {
+                        playlist = static_cast<std::uint32_t>(child->id);
+                    }
+                }
                 if (!playlist) {
                     return ChangeOutcome::failure(QStringLiteral("rekordbox has no playlist \"%1\" any more")
                                                       .arg(QString::fromStdString(m_playlist)));
@@ -409,17 +450,31 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), Label);
                 // Twins at the path were refused before the first write.
                 auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+                // A folder paired with its "<name> tracks" playlist is
+                // written there (#361).
+                std::string path = m_playlist;
+                if (!a.add.empty() || !a.remove.empty()) {
+                    if (const auto child = pioneerTracksChildAt(ctx, m_pioneerRoot, "onelibrary",
+                                                                pioneerTreeOf(writer.playlistTree()), m_playlist)) {
+                        path = child->path;
+                        if (writer.playlistCountAtPath(path) != 1) {
+                            throw std::runtime_error("OneLibrary has more than one \"" + path
+                                                     + "\", so Seabass cannot tell which one holds the tracks of \""
+                                                     + m_playlist + "\". Rename one of them in rekordbox, then save again.");
+                        }
+                    }
+                }
                 // A row gone since the scan (the leftover repair in the
                 // same save removes it) has nothing to add or take out.
                 for (const auto &track : a.add) {
                     try {
-                        added += writer.addToPlaylist(m_playlist, track.filePath) ? 1 : 0;
+                        added += writer.addToPlaylist(path, track.filePath) ? 1 : 0;
                     } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                     }
                 }
                 for (const auto &track : a.remove) {
                     try {
-                        removed += writer.removeFromPlaylist(m_playlist, track.filePath) ? 1 : 0;
+                        removed += writer.removeFromPlaylist(path, track.filePath) ? 1 : 0;
                     } catch (const infrastructure::onelibrary::OneLibraryRowMissing &) {
                     }
                 }

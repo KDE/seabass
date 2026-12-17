@@ -197,6 +197,49 @@ int main()
                   << (failures ? "FAILED" : "OK") << "\n";
     }
 
+    // 5. Library Health compares playlists by path (#361): a membership of
+    //    a paired child moves to its folder, so the child is compared as
+    //    the Engine playlist it stands for, never as one Engine lacks.
+    //    Ids are reused on the Pioneer side: a playlist with the child's
+    //    id that is neither in a folder named like the Engine playlist nor
+    //    named "<name> tracks" stays itself, and so do another format's
+    //    rows and memberships without an id.
+    {
+        const int before = failures;
+        const seabass::domain::PlaylistTracksChildren pairs = {{"rekordbox", 10, 11, 7, "Holder"},
+                                                               {"onelibrary", 20, 21, 7, "Holder"}};
+        const auto row = [](const std::string &format, std::vector<seabass::domain::PlaylistMembership> in) {
+            seabass::domain::Track t;
+            t.format = format;
+            t.playlists = std::move(in);
+            return t;
+        };
+        std::vector<seabass::domain::Track> pdb = {
+            row("rekordbox", {{"Holder/Holder tracks", 0, 11}, {"Holder/Inner", 0, 12}}),
+            // Renamed in rekordbox: the folder still spells Engine's path.
+            row("rekordbox", {{"Holder/Renamed", 1, 11}}),
+            // The id taken by another playlist elsewhere, after a delete.
+            row("rekordbox", {{"Other/Something", 0, 11}}),
+            // No id known: the name alone proves nothing.
+            row("rekordbox", {{"Holder/Holder tracks", 0, 0}}),
+        };
+        const int moved = seabass::domain::foldTracksChildMemberships(pdb, "rekordbox", pairs);
+        check(moved == 2, "case 5: two memberships folded, got " + std::to_string(moved));
+        check(pdb[0].playlists[0].name == "Holder" && pdb[0].playlists[0].playlistId == 10,
+              "case 5: the child is read as its folder, by the folder's id");
+        check(pdb[0].playlists[1].name == "Holder/Inner", "case 5: another playlist in the folder stays");
+        check(pdb[1].playlists[0].name == "Holder" && pdb[1].playlists[0].position == 1,
+              "case 5: a renamed child folds too, its position kept");
+        check(pdb[2].playlists[0].name == "Other/Something", "case 5: a reused id elsewhere stays");
+        check(pdb[3].playlists[0].name == "Holder/Holder tracks", "case 5: no id, no fold");
+        std::vector<seabass::domain::Track> one = {row("onelibrary", {{"Holder/Holder tracks", 0, 11}})};
+        check(seabass::domain::foldTracksChildMemberships(one, "onelibrary", pairs) == 0
+                  && one[0].playlists[0].name == "Holder/Holder tracks",
+              "case 5: rekordbox's pair says nothing about OneLibrary's ids");
+        std::cout << "case 5 (a paired child is compared as its Engine playlist) "
+                  << (failures != before ? "FAILED" : "OK") << "\n";
+    }
+
     if (failures != 0) {
         std::cerr << failures << " checks failed\n";
         return 1;

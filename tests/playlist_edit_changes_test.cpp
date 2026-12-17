@@ -31,6 +31,8 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "domain/playlist_sync.hpp"
+#include "gui/edit/changes/align_playlist_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/delete_tracks_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -1330,6 +1332,57 @@ int main(int argc, char **argv)
             assert(engineMembers(library, "Out") == std::vector<std::int64_t>{engineId[A05.relative]});
         }
         std::cout << "case 13l (taken out of the Engine playlist, out of its paired child too) OK\n";
+
+        // m. Library Health's Align (#361): Engine's "Out" is the reference
+        //    and holds a04 again. The folder "Out" on the Pioneer side is
+        //    written through its paired "Out tracks", never refused as a
+        //    folder. An Engine create of the child's own path (a scan from
+        //    before the pairing) is refused, saying so, and nothing is made.
+        {
+            assert(infrastructure::engine::addToEnginePlaylistById(pathToUtf8(library), engineIdOf("Out"),
+                                                                   engineId[A04.relative]));
+            domain::Track pdbRow;
+            pdbRow.format = "rekordbox";
+            pdbRow.sourceId = std::to_string(A04.pdbId);
+            pdbRow.filePath = file(A04);
+            domain::Track oneLibraryRow = pdbRow;
+            oneLibraryRow.format = "onelibrary";
+            domain::PlaylistAlignment toPdb;
+            toPdb.format = "rekordbox";
+            toPdb.add = {pdbRow};
+            domain::PlaylistAlignment toOneLibrary;
+            toOneLibrary.format = "onelibrary";
+            toOneLibrary.add = {oneLibraryRow};
+            result = save(std::make_shared<AlignPlaylistChange>(pioneerQ, libraryQ, "Out", "engine",
+                                                                std::vector{toPdb, toOneLibrary}, 1));
+            assert(result.appliedIds.size() == 1);
+            pdb = pdbChildrenOf("Out");
+            if (pdb != PdbChildren{{"Out tracks", {A05.pdbId, A04.pdbId}}, {"(folder's own)", {}}}) {
+                printPdb(pdb);
+            }
+            assert((pdb == PdbChildren{{"Out tracks", {A05.pdbId, A04.pdbId}}, {"(folder's own)", {}}})
+                   && "export.pdb: into the child, the folder itself none");
+            assert((oneLibraryChildrenOf("Out") == OneLibraryChildren{{"Out tracks", 2}, {"(folder's own)", 0}})
+                   && "OneLibrary: the same");
+
+            domain::PlaylistAlignment makeInEngine;
+            makeInEngine.format = "engine";
+            makeInEngine.create = true;
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult refused = runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                                           pioneerQ, libraryQ, "Out/Out tracks", "rekordbox",
+                                                           std::vector{makeInEngine}, 1)},
+                                                       ctx);
+            if (!refused.error.contains(QStringLiteral("holds the tracks of Engine's playlist \"Out\""))) {
+                std::cerr << "case 13m refusal: \"" << refused.error.toStdString() << "\"\n";
+            }
+            assert(refused.appliedIds.isEmpty());
+            assert(refused.error.contains(QStringLiteral("holds the tracks of Engine's playlist \"Out\"")));
+            assert(refused.error.contains(QStringLiteral("Scan the stick again")) && "says what to do next");
+            assert(infrastructure::engine::enginePlaylistIdsAtPath(pathToUtf8(library), "Out/Out tracks").empty()
+                   && "no twin made in Engine");
+        }
+        std::cout << "case 13m (Align writes a paired folder through its child; never makes the child in Engine) OK\n";
     }
 
     // 13b. A path Engine spells twice (the folder Twice holding Child, and a

@@ -586,6 +586,48 @@ std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbR
 // How many of export.pdb's playlists and folders spell `path`: more than
 // one means an edit would have to guess which.
 std::size_t pdbPlaylistCountAt(const infrastructure::rekordbox::PdbRowWriter &rows, const std::string &path);
+
+// #361, for Library Health's Align: one node of a Pioneer playlist tree
+// (export.pdb's or OneLibrary's), as pioneerTreeOf() copies it.
+struct PioneerPlaylistNode
+{
+    std::int64_t id = 0;
+    std::int64_t parentId = 0;
+    bool isFolder = false;
+    std::string name;
+};
+
+template<typename Node>
+std::vector<PioneerPlaylistNode> pioneerTreeOf(const std::vector<Node> &tree)
+{
+    std::vector<PioneerPlaylistNode> nodes;
+    nodes.reserve(tree.size());
+    for (const auto &node : tree) {
+        nodes.push_back({static_cast<std::int64_t>(node.id), static_cast<std::int64_t>(node.parentId), node.isFolder,
+                         node.name});
+    }
+    return nodes;
+}
+
+// The "<name> tracks" playlist Seabass paired with the one folder of
+// `format` ("rekordbox" or "onelibrary") at `folderPath`: it holds the
+// own tracks of the Engine playlist that folder stands for. Its id and
+// its path; nothing when the path is no folder or the folder is paired
+// with no child Seabass can show is still its own. Throws, saying what
+// happened, why and what next, when the list of pairs cannot be read.
+struct PioneerTracksChild
+{
+    std::int64_t id = 0;
+    std::string path;
+};
+std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const QString &pioneerRoot,
+                                                       const std::string &format,
+                                                       const std::vector<PioneerPlaylistNode> &tree,
+                                                       const std::string &folderPath);
+// Whether the playlist of `format` at `path` is such a child: what Engine
+// holds as the folder's playlist, never a playlist of its own there.
+bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
+                              const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
 // The folder a playlist of `titles` (from the top level down) goes into,
 // each folder above it that export.pdb lacks made, last in its level: its
 // id, 0 for the top level. Each folder is found by its parent and its own
