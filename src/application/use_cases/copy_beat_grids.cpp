@@ -85,6 +85,15 @@ int keepBeatGridItemsMatching(BeatGridCopyPlan &plan, const std::string &needle)
     return static_cast<int>(before - plan.items.size());
 }
 
+bool playlistNamed(const domain::PlaylistMembership &membership, const std::string &name)
+{
+    const std::string wanted = foldedText(name);
+    // The own title from the reader's titles, never from cutting the path
+    // at its last slash: a title may hold one (#324).
+    const std::string &title = membership.titles.empty() ? membership.name : membership.titles.back();
+    return foldedText(membership.name) == wanted || foldedText(title) == wanted;
+}
+
 int keepBeatGridItemsWithIds(BeatGridCopyPlan &plan, const std::set<std::string> &rekordboxTrackIds)
 {
     const auto before = plan.items.size();

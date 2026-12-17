@@ -40,6 +40,7 @@
 using namespace seabass;
 using namespace seabass::application;
 using Outcome = BeatGridWriteResult::Outcome;
+using domain::PlaylistMembership;
 
 namespace
 {
@@ -545,6 +546,20 @@ int main()
         kept = plan;
         check(keepBeatGridItemsWithIds(kept, {}) == 3 && kept.items.empty(), "no ids keep nothing");
         std::cout << "case 6 (selection by ids) done\n";
+    }
+
+    // 6b. --playlist names a playlist by its whole path or its own title
+    // (#324): a top-level "A/B" is not named "B", its title holds the slash.
+    {
+        const PlaylistMembership topLevel{"A/B", 0, 1, {"A/B"}};
+        const PlaylistMembership nested{"A/B", 0, 2, {"A", "B"}};
+        check(!playlistNamed(topLevel, "B"), "a top-level \"A/B\" is not the playlist \"B\"");
+        check(playlistNamed(topLevel, "a/b"), "its whole name names it, case ignored");
+        check(playlistNamed(nested, "B") && playlistNamed(nested, "A/B"), "B in folder A: by title and by path");
+        check(!playlistNamed(nested, "A"), "the folder's title is not the playlist's");
+        const PlaylistMembership untitled{"Set", 0};
+        check(playlistNamed(untitled, "set") && !playlistNamed(untitled, "et"), "no titles: the whole name");
+        std::cout << "case 6b (playlist named) done\n";
     }
 
     // 7. The whole analysis: every outcome of each part in its bucket.

@@ -90,6 +90,11 @@ int keepBeatGridItemsMatching(BeatGridCopyPlan &plan, const std::string &needle)
 // a user picked.
 int keepBeatGridItemsWithIds(BeatGridCopyPlan &plan, const std::set<std::string> &rekordboxTrackIds);
 
+// Whether `name`, as a user typed it after --playlist, names the playlist
+// of `membership`: its whole path ("Techno/Peak Time") or its own title
+// ("Peak Time"), case ignored (foldedText on both sides).
+bool playlistNamed(const domain::PlaylistMembership &membership, const std::string &name);
+
 struct BeatGridCopyOptions
 {
     UnanalysedRowGrid unanalysed = UnanalysedRowGrid::Skip;

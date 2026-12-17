@@ -2862,13 +2862,10 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
     if (!analysisArgs.playlists.empty()) {
         std::set<std::string> ids;
         for (const std::string &name : analysisArgs.playlists) {
-            const std::string wanted = app::foldedText(name);
             bool found = false;
             for (const Track &track : rekordboxTracks) {
                 for (const auto &membership : track.playlists) {
-                    const auto slash = membership.name.rfind('/');
-                    const std::string leaf = slash == std::string::npos ? membership.name : membership.name.substr(slash + 1);
-                    if (app::foldedText(membership.name) == wanted || app::foldedText(leaf) == wanted) {
+                    if (app::playlistNamed(membership, name)) {
                         ids.insert(track.sourceId);
                         found = true;
                     }
