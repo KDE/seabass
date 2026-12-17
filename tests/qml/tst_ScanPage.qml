@@ -449,6 +449,56 @@ TestCase {
         cleanupExperimental();
     }
 
+    // Twins (#324): folder "Slash" staged renamed to "Dash" puts its
+    // playlist "001" at "Dash/001", beside a top-level playlist whose
+    // title is "Dash/001". Each row's rename goes with that row's own
+    // titles, not the first row's of that path.
+    function test_aRenameOfATwinGoesWithItsOwnRowsTitles() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        browseFixture.holdCues(0);
+        browseFixture.setPlaylistNodes([{path: "Slash", ownName: "Slash", depth: 0, folder: true},
+                                        {path: "Slash/001", ownName: "001", depth: 1, folder: false},
+                                        {path: "Dash/001", ownName: "Dash/001", depth: 0, folder: false}]);
+        const page = makePage();
+        const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        page.playlistEditController = fake;
+        tryCompare(findChild(page, "scanController"), "busy", false);
+        fake.pendingRenames = {"Slash": "Dash"};
+        fake.pendingRevision++;
+        const list = findChild(page, "playlistList");
+        compare(list.treeRows.filter(r => r.path === "Dash/001").length, 2, "the list has both twins");
+        const twins = [];
+        for (let i = 0; i < list.count; ++i) {
+            const row = list.itemAtIndex(i);
+            if (row !== null && row.modelData === "Dash/001") {
+                twins.push(row);
+            }
+        }
+        compare(twins.length, 2, "both twins are rows");
+        const dialog = findChild(page, "renamePlaylistDialog");
+        const asked = [];
+        for (const row of twins) {
+            row.contextRequested();
+            tryCompare(findChild(page, "playlistMenu"), "opened", true);
+            findChild(page, "renamePlaylistItem").triggered();
+            tryCompare(dialog, "opened", true);
+            asked.push(JSON.stringify(dialog.titles));
+            dialog.close();
+            tryCompare(dialog, "visible", false);
+        }
+        compare(asked.sort().join(" "), JSON.stringify(["Dash", "001"]) + " " + JSON.stringify(["Dash/001"]),
+                "each twin's own titles");
+        // Asked by path alone, two rows answer: no titles, so no guess.
+        page.openPlaylistMenu("Dash/001", page);
+        tryCompare(findChild(page, "playlistMenu"), "opened", true);
+        findChild(page, "renamePlaylistItem").triggered();
+        tryCompare(dialog, "opened", true);
+        compare(JSON.stringify(dialog.titles), "[]", "no row named, no titles");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        cleanupExperimental();
+    }
+
     Component {
         id: entranceComponent
         EntranceAct {}

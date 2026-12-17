@@ -2058,6 +2058,9 @@ Page {
         id: playlistMenu
         objectName: "playlistMenu"
         property string playlist: ""
+        // The row the menu is for, by its place in the list's treeRows (-1:
+        // none known): two rows may show one path.
+        property int treeIndex: -1
         readonly property bool staged: root.playlistEditController.pendingRevision >= 0
             && playlist.length > 0 && root.playlistEditController.isPlaylistStaged(playlist)
         // Staged to go with its tracks ("Delete playlist and its tracks").
@@ -2296,7 +2299,7 @@ Page {
             text: qsTr("Rename playlist...")
             onTriggered: {
                 renamePlaylistDialog.playlist = playlistMenu.playlist;
-                renamePlaylistDialog.titles = root.playlistTitles(playlistMenu.playlist);
+                renamePlaylistDialog.titles = root.playlistTitles(playlistMenu.playlist, playlistMenu.treeIndex);
                 renamePlaylistDialog.open();
             }
         }
@@ -2850,11 +2853,21 @@ Page {
     }
 
     // The titles from the top level of the playlist row at `path` in the
-    // sidebar's tree, or none when the list has no such playlist.
-    function playlistTitles(path) {
+    // sidebar's tree: the row at treeIndex when that is the one, else the
+    // one row at that path; none when the list has no such playlist, or
+    // two rows show the path and no row was named (#324).
+    function playlistTitles(path, treeIndex) {
         const rows = playlistSidebarList.treeRows;
-        const at = path.length > 0 ? rows.findIndex(r => r.path === path && !r.folder) : -1;
-        return at >= 0 ? playlistSidebarList.titlesAt(rows, at) : [];
+        if (path.length === 0) {
+            return [];
+        }
+        if (treeIndex !== undefined && treeIndex >= 0 && treeIndex < rows.length
+            && rows[treeIndex].path === path && !rows[treeIndex].folder) {
+            return playlistSidebarList.titlesAt(rows, treeIndex);
+        }
+        const at = rows.findIndex(r => r.path === path && !r.folder);
+        const twin = at >= 0 && rows.findIndex((r, i) => i > at && r.path === path && !r.folder) >= 0;
+        return at >= 0 && !twin ? playlistSidebarList.titlesAt(rows, at) : [];
     }
 
     function openNewFolderDialog() {
@@ -3339,6 +3352,7 @@ Page {
 
     function openPlaylistMenu(name, row) {
         playlistMenu.playlist = name;
+        playlistMenu.treeIndex = row && row.treeIndex !== undefined ? row.treeIndex : -1;
         playlistMenu.popup(row);
     }
 

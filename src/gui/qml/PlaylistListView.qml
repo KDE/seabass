@@ -554,21 +554,24 @@ ListView {
     function isFolderOpen(row) {
         return root.filtering || !root.closedFolders.has(row.key);
     }
-    // The paths of the tree rows to list. Unfiltered: every row but those
-    // inside a closed folder. Filtered: every row whose path holds the
-    // query, searched through closed folders too, and the folders above
-    // them; a folder without a match is left out.
-    readonly property var treePaths: {
+    // The tree rows to list, by their place in treeRows: two rows may show
+    // one path (a staged rename puts a playlist where another's title
+    // spells the same), so a row is never found by its path. Unfiltered:
+    // every row but those inside a closed folder. Filtered: every row
+    // whose path holds the query, searched through closed folders too,
+    // and the folders above them; a folder without a match is left out.
+    readonly property var treeShown: {
         const rows = root.treeRows;
         const out = [];
         if (!root.filtering) {
             let hiddenBelow = -1;
-            for (const row of rows) {
+            for (let i = 0; i < rows.length; ++i) {
+                const row = rows[i];
                 if (hiddenBelow >= 0 && row.depth > hiddenBelow) {
                     continue;
                 }
                 hiddenBelow = -1;
-                out.push(row.path);
+                out.push(i);
                 if (row.folder && root.closedFolders.has(row.key)) {
                     hiddenBelow = row.depth;
                 }
@@ -590,7 +593,7 @@ ListView {
         }
         for (let i = 0; i < rows.length; ++i) {
             if (keep[i]) {
-                out.push(rows[i].path);
+                out.push(i);
             }
         }
         return out;
@@ -982,7 +985,16 @@ ListView {
                                                                    && root.fixedPlaylists.indexOf(name) < 0) : [];
         return root.fixedRows.map(row => row.name)
             .concat(root.filtering ? staged.filter(name => name.toLowerCase().includes(query)) : staged)
-            .concat(root.treePaths.filter(name => root.fixedPlaylists.indexOf(name) < 0));
+            .concat(root.treeListed.map(i => root.treeRows[i].path));
+    }
+    // The tree rows listed, by their place in treeRows: those shown but a
+    // playlist a fixed row stands for. They are the last rows of the list.
+    readonly property var treeListed: root.treeShown.filter(i => root.fixedPlaylists.indexOf(root.treeRows[i].path) < 0)
+    // The place in treeRows of the list's row at index, -1 for a fixed row
+    // or a staged new playlist.
+    function treeIndexAt(index) {
+        const at = index - (root.model.length - root.treeListed.length);
+        return at >= 0 && at < root.treeListed.length ? root.treeListed[at] : -1;
     }
     // A fixed row shown is that row: the filter never hides one.
     // Unfiltered, the row selectedIndex names, as always (it counts "All
@@ -1024,7 +1036,8 @@ ListView {
         name: modelData
         // The tree row the path is, none for a fixed row or a staged new
         // playlist, which are no part of the stick's tree.
-        readonly property var treeRow: isFixed || isNew ? undefined : root.treeRowByPath.get(modelData)
+        readonly property int treeIndex: isFixed || isNew ? -1 : root.treeIndexAt(index)
+        readonly property var treeRow: treeIndex >= 0 ? root.treeRows[treeIndex] : undefined
         // A folder that holds no tracks of its own: a row to open and
         // close, no playlist.
         readonly property bool folderOnly: treeRow !== undefined && treeRow.folder && !treeRow.playlist
@@ -1159,7 +1172,6 @@ ListView {
         onFilesDropped: urls => root.filesDropped(isAll ? "" : playlist, urls)
         onContextRequested: {
             if (folderOnly) {
-                const treeRow = root.treeRowByPath.get(modelData);
                 if (treeRow) {
                     root.folderContextRequested(modelData, label, root.playlistsUnder(treeRow), this);
                 }
