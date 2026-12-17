@@ -233,6 +233,12 @@ int main()
         check(pdb[1].playlists[0].name == "Holder" && pdb[1].playlists[0].position == 1,
               "case 5: the position is kept");
         check(pdb[2].playlists[0].name == "Holder/Holder tracks", "case 5: no id, no fold");
+        // The titles move with the name (#324): still naming the child,
+        // they would contradict it.
+        std::vector<seabass::domain::Track> titled = {row("rekordbox", {{"Holder/Holder tracks", 0, 11, {"Holder", "Holder tracks"}}})};
+        check(seabass::domain::foldTracksChildMemberships(titled, "rekordbox", pairs, holder) == 1
+                  && titled[0].playlists[0].titles == std::vector<std::string>{"Holder"},
+              "case 5: a folded membership takes the folder's titles");
 
         // Renamed in rekordbox: the folder still spells Engine's path.
         std::vector<seabass::domain::Track> renamed = {row("rekordbox", {{"Holder/Renamed", 0, 11}})};

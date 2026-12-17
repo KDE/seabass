@@ -4782,6 +4782,30 @@ int main()
                 assert(m.playlistPath != "A");
             }
         }
+        // A folded membership names the folder by its titles too, never
+        // still the child's (#324): the titles are what is compared and
+        // written from, the joined name only shown.
+        {
+            World w = pioneer;
+            w.rekordboxPlaylists[0].titles = {"X"};
+            w.rekordboxPlaylists[1].titles = {"X", "X tracks"};
+            w.rekordboxPlaylists[2].titles = {"X", "Sub"};
+            for (auto &t : w.rekordbox) {
+                for (auto &m : t.playlists) {
+                    m.titles = m.playlistId == 11 ? std::vector<std::string>{"X", "X tracks"} : std::vector<std::string>{"X", "Sub"};
+                }
+            }
+            auto tracks = w.rekordbox;
+            auto lists = w.rekordboxPlaylists;
+            foldTracksChildren(tracks, lists, nullptr, pairs);
+            const auto &moved = tracks[0].playlists[0];
+            if (moved.name != "X" || moved.titles != std::vector<std::string>{"X"}) {
+                std::cerr << "FAIL: folded membership " << moved.name << " keeps " << moved.titles.size() << " titles, last \""
+                          << (moved.titles.empty() ? "" : moved.titles.back()) << "\"\n";
+            }
+            assert(moved.name == "X" && moved.titles == std::vector<std::string>{"X"});
+            assert(tracks[2].playlists[0].titles == (std::vector<std::string>{"X", "Sub"}));
+        }
         std::cout << "a tracks child folds back into Engine's playlist; one gone is asked, never removed (#361) OK\n";
     }
 

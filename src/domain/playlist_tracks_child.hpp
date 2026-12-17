@@ -114,6 +114,7 @@ inline int foldTracksChildMemberships(std::vector<Track> &tracks, const std::str
                     && membership.name == child->path) {
                     membership.name = folder->path;
                     membership.playlistId = static_cast<std::uint32_t>(pair.folderId);
+                    membership.titles = folder->titles;
                     ++moved;
                 }
             }

@@ -3987,11 +3987,13 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
         }
         const std::string childPath = child->path;
         const std::string folderPath = folder->path;
+        const std::vector<std::string> folderTitles = folder->titles;
         for (auto &track : rekordbox) {
             for (auto &membership : track.playlists) {
                 if (membership.playlistId == childId || (membership.playlistId == 0 && membership.name == childPath)) {
                     membership.name = folderPath;
                     membership.playlistId = folderId;
+                    membership.titles = folderTitles;
                 }
             }
         }
