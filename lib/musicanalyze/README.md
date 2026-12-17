@@ -154,18 +154,68 @@ public key annotation sets, with the audio each one points to:
 songs and halves (by rule, not by list), what is read of each song, the
 training and the export. See `tools/README.md`.
 
-## Example program
+## Examples
 
-`examples/analyze_wav.cpp` reads a WAV file (16-bit or 32-bit float PCM,
-plain or WAVE_FORMAT_EXTENSIBLE),
-calls `analyze()` and prints the tempo, the key and the first beats.
-Decoding other formats is the caller's, so it is the part to swap for a
-decoder of your own. Off by default:
+`examples/` holds one small program for each way the library is used.
+Each makes its own audio (`examples/demo_audio.hpp`, where a decoder of
+your own goes) and runs as a test, so what it shows keeps working.
+Built by default where the library is the project being built
+(`MUSICANALYZE_EXAMPLES`):
+
+- `examples/analyze_one.cpp`: one track fed in pieces, the error
+  checked, the tempo, first beat and key read.
+- `examples/analyze_many_threaded.cpp`: a collection on several
+  `std::jthread` workers, one analyzer per track, and each worker's
+  transform cache freed with `releaseThreadCache()` when it is done.
+- `examples/analyze_streaming.cpp`: decoding on one thread, analyzing on
+  another as the samples arrive.
+- `examples/cancel_from_another_thread.cpp`: `cancel()` from another
+  thread, and the stop a `std::jthread` gives `analyze()`.
+- `examples/measure_waveform.cpp` and `examples/read_key.cpp`: the
+  waveform and the key on a worker thread.
+- `examples/analyze_wav.cpp` reads a WAV file (16-bit or 32-bit float PCM,
+  plain or WAVE_FORMAT_EXTENSIBLE) and prints the tempo, the key and the
+  first beats:
 
 ```sh
-cmake -S . -B build -DMUSICANALYZE_EXAMPLES=ON && cmake --build build
+cmake -S . -B build && cmake --build build
 build/musicanalyze_example track.wav
 build/musicanalyze_example --demo     # a made-up track at 128 BPM
+```
+
+## Using it from threads
+
+Three rules:
+
+- Every function is reentrant: calls from several threads at once are
+  safe, each on its own audio.
+- An analyzer or meter belongs to one thread at a time: the one that
+  feeds it and finishes it. It may be handed to another thread between
+  two calls, as a thread pool does, when one call has ended before the
+  next begins. Its `cancel()` is the one call that may come from any
+  thread at any time.
+- Results are plain values: once `finish()` or a free function has
+  returned, its result may be copied, moved and read on any thread.
+
+Never share one analyzer between threads: give every track its own,
+made on the worker that analyzes it. Nothing of the library then needs a
+lock; only the caller's own list of results does.
+`examples/analyze_many_threaded.cpp` shows it:
+
+```cpp
+std::vector<std::jthread> workers;
+for (unsigned w = 0; w < count; ++w) {
+    workers.emplace_back([&] {
+        for (std::size_t i = next++; i < tracks.size(); i = next++) {
+            musicanalyze::Analyzer analyzer(sampleRateHz);  // made here, used here
+            analyzer.feed(decode(tracks[i]));
+            Result result{i, analyzer.finish()};
+            const std::lock_guard lock(resultsMutex);       // the caller's list, not the library
+            results.push_back(std::move(result));
+        }
+        musicanalyze::releaseThreadCache();                 // this worker is done
+    });
+}
 ```
 
 ## Units, threads and ownership

@@ -15,6 +15,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifndef MUSICANALYZE_SOURCE_DIR
@@ -146,7 +147,37 @@ int main()
     check(mainpage.find("releaseThreadCache()") != std::string::npos, "mainpage.dox does not say how to free the transform cache");
     check(mainpage.find("std::bad_alloc") != std::string::npos, "mainpage.dox does not say allocation failure is std::bad_alloc");
 
-    // Every streaming class says it is not thread safe.
+    // The page on threads: the three rules, the one thing not to do, and
+    // the example that shows them, on the main page and in the README.
+    const std::string readme = readFile(root + "/README.md");
+    check(!readme.empty(), "README.md is missing or unreadable");
+    for (const auto &[name, text] : {std::pair<std::string, const std::string &>{"mainpage.dox", mainpage}, {"README.md", readme}}) {
+        check(text.find("Using it from threads") != std::string::npos, name + " has no section \"Using it from threads\"");
+        check(text.find("Every function is reentrant") != std::string::npos, name + " does not give the rule that every function is reentrant");
+        check(text.find("belongs to one thread at a time") != std::string::npos,
+              name + " does not give the rule that an analyzer or meter belongs to one thread at a time");
+        check(text.find("Results are plain values") != std::string::npos, name + " does not give the rule that results are plain values");
+        check(text.find("Never share one analyzer") != std::string::npos, name + " does not say never to share one analyzer between threads");
+        check(text.find("examples/analyze_many_threaded.cpp") != std::string::npos, name + " does not point to examples/analyze_many_threaded.cpp");
+        // Every example named is there, so a link cannot point nowhere.
+        const std::string tag = "examples/";
+        for (auto at = text.find(tag); at != std::string::npos; at = text.find(tag, at + 1)) {
+            auto end = at + tag.size();
+            while (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '_' || text[end] == '.')) {
+                ++end;
+            }
+            std::string file = text.substr(at, end - at);
+            while (!file.empty() && file.back() == '.') {
+                file.pop_back();
+            }
+            if (file.size() > tag.size()) {
+                check(!readFile(root + "/" + file).empty(), name + " names " + file + ", which is not there");
+            }
+        }
+    }
+
+    // Every streaming class says it is not thread safe, and shows in a
+    // snippet how it is used from a thread of its own.
     const std::vector<ClassContract> classes = {
         {"grid.hpp", "class BeatGridAnalyzer"},
         {"key.hpp", "class KeyAnalyzer"},
@@ -160,6 +191,8 @@ int main()
         check(!block.empty(), std::string(c.header) + ": no doc block above " + c.decl);
         check(block.find("not thread safe") != std::string::npos,
               std::string(c.header) + ": " + c.decl + " does not say it is not thread safe");
+        check(block.find("\\code") != std::string::npos && block.find("std::jthread") != std::string::npos,
+              std::string(c.header) + ": " + c.decl + " has no snippet of its use on a thread");
     }
 
     // Every public function: a \brief, a \param for each parameter, a

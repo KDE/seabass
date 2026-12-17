@@ -141,6 +141,21 @@ Waveform measureWaveform(std::span<const float> samples, int sampleRateHz, std::
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are
 /// independent.
+///
+/// One instance per track, made on the thread that feeds and finishes it
+/// (examples/analyze_many_threaded.cpp shows a collection on several):
+/// \code
+/// musicanalyze::Waveform result;
+/// std::jthread worker([&] {
+///     musicanalyze::WaveformMeter meter(sampleRateHz);
+///     while (decoder.read(piece)) {
+///         meter.feed(piece);
+///     }
+///     result = meter.finish();  // a plain value: read it anywhere after join()
+/// });
+/// \endcode
+/// Never share one instance between threads; cancel() is the one call
+/// that may come from another.
 /// \since 0.1
 class WaveformMeter
 {

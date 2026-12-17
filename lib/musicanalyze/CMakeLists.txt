@@ -88,16 +88,43 @@ endif()
 
 get_directory_property(_musicanalyze_has_parent PARENT_DIRECTORY)
 
-# A small program that analyzes a WAV file (or a made-up track with
-# --demo) and prints tempo, key and beats. Off unless asked for.
-option(MUSICANALYZE_EXAMPLES "Build musicanalyze's example program" OFF)
+# The examples: how the library is used, one program each, from one track
+# fed in pieces to a collection on several threads. Each runs as a test
+# where the tests are built, so what they show keeps working. Built where
+# this is the project being built; a project that carries the library may
+# ask for them.
+if(_musicanalyze_has_parent)
+    option(MUSICANALYZE_EXAMPLES "Build musicanalyze's example programs" OFF)
+else()
+    option(MUSICANALYZE_EXAMPLES "Build musicanalyze's example programs" ON)
+endif()
 if(MUSICANALYZE_EXAMPLES)
-    add_executable(musicanalyze_example examples/analyze_wav.cpp)
-    target_link_libraries(musicanalyze_example PRIVATE musicanalyze)
-    set_target_properties(musicanalyze_example PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(musicanalyze_example PRIVATE -Wall -Wextra)
-    endif()
+    find_package(Threads REQUIRED)
+    # analyze_wav.cpp reads a WAV file; the others make their own audio.
+    set(_musicanalyze_examples
+        analyze_wav
+        analyze_one
+        analyze_many_threaded
+        analyze_streaming
+        cancel_from_another_thread
+        measure_waveform
+        read_key
+    )
+    foreach(_musicanalyze_example IN LISTS _musicanalyze_examples)
+        # analyze_wav keeps the name it had when it was the only one.
+        if(_musicanalyze_example STREQUAL "analyze_wav")
+            set(_musicanalyze_target musicanalyze_example)
+        else()
+            set(_musicanalyze_target musicanalyze_example_${_musicanalyze_example})
+        endif()
+        add_executable(${_musicanalyze_target} examples/${_musicanalyze_example}.cpp)
+        target_link_libraries(${_musicanalyze_target} PRIVATE musicanalyze Threads::Threads)
+        set_target_properties(${_musicanalyze_target} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+        if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(${_musicanalyze_target} PRIVATE -Wall -Wextra)
+        endif()
+        list(APPEND _musicanalyze_example_targets ${_musicanalyze_target})
+    endforeach()
 endif()
 
 # The library's own test: built where this is the project being built,
@@ -148,14 +175,34 @@ if(MUSICANALYZE_TESTS)
         target_compile_options(musicanalyze_cancel_test PRIVATE "$<${_musicanalyze_unoptimized}:-O2>")
     endif()
     add_test(NAME musicanalyze_cancel_test COMMAND musicanalyze_cancel_test)
+    # An analyzer handed from thread to thread between calls, as a pool does.
+    add_executable(musicanalyze_handover_test tests/handover_test.cpp)
+    target_link_libraries(musicanalyze_handover_test PRIVATE musicanalyze Threads::Threads)
+    set_target_properties(musicanalyze_handover_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(musicanalyze_handover_test PRIVATE -Wall -Wextra -ffp-contract=off "$<${_musicanalyze_unoptimized}:-O2>")
+    elseif(MSVC)
+        target_compile_options(musicanalyze_handover_test PRIVATE /fp:precise)
+    endif()
+    add_test(NAME musicanalyze_handover_test COMMAND musicanalyze_handover_test)
     # The documentation's contracts (thread safety, \brief/\param/\return/\since
     # on every public function), read from the headers at run time.
     add_executable(musicanalyze_docs_test tests/docs_contract_test.cpp)
     target_compile_definitions(musicanalyze_docs_test PRIVATE MUSICANALYZE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     set_target_properties(musicanalyze_docs_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     add_test(NAME musicanalyze_docs_test COMMAND musicanalyze_docs_test)
+    # Every example runs: what the documentation points to keeps working.
+    if(MUSICANALYZE_EXAMPLES)
+        foreach(_musicanalyze_target IN LISTS _musicanalyze_example_targets)
+            if(_musicanalyze_target STREQUAL "musicanalyze_example")
+                add_test(NAME musicanalyze_example COMMAND musicanalyze_example --demo)
+            else()
+                add_test(NAME ${_musicanalyze_target} COMMAND ${_musicanalyze_target})
+            endif()
+        endforeach()
+    endif()
     # One and two minutes on an idle laptop: more than five on a busy CI runner.
-    set_tests_properties(musicanalyze_test musicanalyze_mix_test musicanalyze_cancel_test PROPERTIES TIMEOUT 1200)
+    set_tests_properties(musicanalyze_test musicanalyze_mix_test musicanalyze_cancel_test musicanalyze_handover_test PROPERTIES TIMEOUT 1200)
 endif()
 
 # Installed only where it is the project being built: carried inside

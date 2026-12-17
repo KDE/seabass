@@ -81,6 +81,21 @@ Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOpt
 /// and a feed() after finish() is ignored. A second finish() gives every
 /// part, the grid, the key and the waveform, the error
 /// AnalysisError::AlreadyFinished.
+///
+/// One instance per track, made on the thread that feeds and finishes it
+/// (examples/analyze_many_threaded.cpp shows a collection on several):
+/// \code
+/// musicanalyze::Analysis result;
+/// std::jthread worker([&] {
+///     musicanalyze::Analyzer analyzer(sampleRateHz);
+///     while (decoder.read(piece)) {
+///         analyzer.feed(piece);
+///     }
+///     result = analyzer.finish();  // a plain value: read it anywhere after join()
+/// });
+/// \endcode
+/// Never share one instance between threads; cancel() is the one call
+/// that may come from another.
 /// \since 0.2 (named Analyser until 0.3)
 class Analyzer
 {

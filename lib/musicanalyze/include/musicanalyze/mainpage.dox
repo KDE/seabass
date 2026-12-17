@@ -30,6 +30,31 @@ never does. Nothing under `experimental` (the header directory and the
 namespace musicanalyze::experimental) is covered: any version may change
 it.
 
+\section usingthreads Using it from threads
+
+Three rules:
+
+- Every function is reentrant: calls from several threads at once are
+  safe, each on its own audio.
+- An analyzer or meter belongs to one thread at a time: the one that
+  feeds it and finishes it. It may be handed to another thread between
+  two calls, as a thread pool does, when one call has ended before the
+  next begins. Its cancel() is the one call that may come from any thread
+  at any time.
+- Results are plain values: once finish() or a free function has
+  returned, its result may be copied, moved and read on any thread.
+
+Never share one analyzer between threads: give every track its own,
+made on the worker that analyzes it. Nothing of the library then needs a
+lock; only the caller's own list of results does.
+
+examples/analyze_many_threaded.cpp analyzes a collection on several
+workers and frees each worker's transform cache when it is done;
+examples/analyze_streaming.cpp decodes on one thread and analyzes on
+another as the samples arrive; examples/cancel_from_another_thread.cpp
+stops an analyzer with cancel() and analyze() with a std::jthread's stop.
+Every example runs as a test, so what they show keeps working.
+
 \section threads Threads, reentrancy and exceptions
 
 All functions are reentrant: they may be called from several threads

@@ -42,6 +42,20 @@ bit (the grid, key, waveform and mix measures of 7,442 tracks compared).
   tracks of 3, 4 and 10 minutes). Freeing the cache once a track costs
   some 12 million instructions, under a thousandth of an analysis.
 
+### Using it from threads
+
+- The documentation states the three rules (every function reentrant, an
+  analyzer or meter belongs to one thread at a time, results are plain
+  values) in the main page, the README and every streaming class.
+- `examples/` holds one program for each way the library is used: one
+  track, a collection on several threads, decoding and analyzing on two,
+  cancelling from another thread, the waveform and the key. They are
+  built by default where the library is the project being built
+  (`MUSICANALYZE_EXAMPLES`) and run as tests, so they keep working.
+- A test hands every analyzer and meter to a new thread for each
+  `feed()` and for `finish()`, and finds the result the same, to the
+  last bit, as the free function's on one thread.
+
 ## 0.10.0
 
 No break of the interface. KeyRevision went up to 3: every key may
