@@ -401,6 +401,15 @@ TestCase {
         verify(!card.ok && !card.notRun);
         compare(card.actionLabel, "Review broken files");
         verify(card.summary.startsWith("Seabass could not read the cue points of 1 track"));
+
+        // A check stopped early may not have come to that track: it is
+        // still broken, and the card does not say that none is.
+        files.scan(stick + "/PIONEER");
+        files.stop();
+        tryVerify(() => !files.busy && files.checked, 60000);
+        verify(files.stopped);
+        verify(card.summary.startsWith("One track has a broken analysis file. The check was stopped after "), card.summary);
+        compare(card.actionLabel, "Review broken files");
     }
 
     // Every card that offers a review asks for its OWN check's page. They

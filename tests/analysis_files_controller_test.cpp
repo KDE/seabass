@@ -255,13 +255,18 @@ int main(int argc, char **argv)
         const QVariantList tracks{QVariantMap{{"filePath", listed.value("filePath")}}, QVariantMap{{"filePath", "/other.mp3"}}};
         controller.noteMet(pioneer, tracks);
         check(met(), "1", "a track the check listed is not said twice");
+        // The same file, as another library may write its path.
+        const QString otherForm = listed.value("filePath").toString().replace("/", "/./");
+        controller.noteMet(pioneer, {QVariantMap{{"filePath", otherForm}}, QVariantMap{{"filePath", "/other.mp3"}}});
+        check(met(), "1", "nor when its path is written another way");
         // Stopped within the first track, which may be the listed one.
         hold.set(true);
         controller.scan(pioneer);
         controller.stop();
         hold.set(false);
         waitUntilDone(controller);
-        check(controller.met().isEmpty() ? "none" : "some", "some", "a check that was stopped says nothing of them");
+        check(controller.met().isEmpty() ? "" : controller.met().last().toMap().value("filePath").toString(), "/other.mp3",
+              "a check that was stopped says nothing of them");
         controller.scan(pioneer);
         waitUntilDone(controller);
         check(met(), "0", "one that read them all does");

@@ -140,6 +140,15 @@ TestCase {
         compare(repairer.asked[0][2], "/m.mp3");
         repairer.answer(1, 0, []);
 
+        // A check stopped before it came to them does not say none is broken.
+        controller.trackCount = 1200;
+        controller.checkedCount = 5;
+        controller.stopped = true;
+        controller.checked = true;
+        compare(findChild(page, "analysisFilesSummary").text, "Stopped after 5 of 1200 tracks.");
+        verify(said.visible);
+        controller.stopped = false;
+
         // Beside an old list: only these, as the old ones may be mended.
         controller.broken = [{title: "Old", artist: "", filePath: "/o.mp3", audioThere: true,
                               files: [{name: "ANLZ0000.DAT", state: "damaged"}]}];

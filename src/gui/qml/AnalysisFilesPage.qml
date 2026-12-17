@@ -253,11 +253,11 @@ Page {
                 const read = root.controller?.stopped
                     ? "Stopped after " + checkedCount + " of " + trackCount + " tracks. "
                     : trackCount === 1 ? "One track checked. " : trackCount + " tracks checked. ";
-                const found = root.brokenCount === 0 ? "No broken analysis files found."
+                const found = root.brokenCount === 0 ? (root.met.length === 0 ? "No broken analysis files found." : "")
                     : root.brokenCount === 1 ? "One has a broken analysis file."
                                              : root.brokenCount + " have broken analysis files.";
-                return read + found + (root.unreadLibraries.length > 0
-                    ? " " + root.unreadLibraries.join(" and ") + " could not be read, so its tracks were not checked." : "");
+                return (read + found + (root.unreadLibraries.length > 0
+                    ? " " + root.unreadLibraries.join(" and ") + " could not be read, so its tracks were not checked." : "")).trim();
             }
         }
         Label {

@@ -665,10 +665,10 @@ Page {
         if (analysisFiles.outdated) {
             return "The stick was written to since the last check. Check again to see what is broken now.";
         }
-        const found = analysisFiles.brokenCount === 0
-            ? "No broken analysis files found."
-            : analysisFiles.brokenCount === 1 ? "One track has a broken analysis file."
-                                              : analysisFiles.brokenCount + " tracks have broken analysis files.";
+        // With those met: a stopped check may not have come to them.
+        const broken = analysisFiles.brokenCount + met;
+        const found = broken === 0 ? "No broken analysis files found."
+            : broken === 1 ? "One track has a broken analysis file." : broken + " tracks have broken analysis files.";
         return found + (analysisFiles.stopped
             ? " The check was stopped after " + analysisFiles.checkedCount + " of " + analysisFiles.trackCount + " tracks."
             : "") + (analysisFiles.unreadLibraries.length > 0

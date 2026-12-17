@@ -6,17 +6,18 @@
 
 #include <QLoggingCategory>
 #include <QMetaObject>
-#include <QSet>
 #include <QVariantMap>
 
 #include <exception>
 #include <filesystem>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
 
+#include "application/path_key.hpp"
 #include "application/prefetch_registry.hpp"
 #include "domain/track.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -125,16 +126,19 @@ void AnalysisFilesController::forgetResult()
 
 QVariantList AnalysisFilesController::met() const
 {
-    const auto pathOf = [](const QVariant &track) { return track.toMap().value(QStringLiteral("filePath")).toString(); };
-    QSet<QString> listed;
+    // By path key: each side has the path as one of the libraries writes it.
+    const auto keyOf = [](const QVariant &track) {
+        return application::normalizedPathKey(track.toMap().value(QStringLiteral("filePath")).toString().toStdString());
+    };
+    std::set<std::string> listed;
     if (!m_outdated) {
         for (const QVariant &track : m_broken) {
-            listed << pathOf(track);
+            listed.insert(keyOf(track));
         }
     }
     QVariantList more;
     for (const QVariant &track : m_met) {
-        if (!listed.contains(pathOf(track))) {
+        if (listed.count(keyOf(track)) == 0) {
             more << track;
         }
     }
