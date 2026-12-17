@@ -87,6 +87,25 @@ QString mirrorCuesToSharingRowsOrExplain(infrastructure::onelibrary::OneLibraryC
 // Empty for an id that is not one or a row naming none.
 std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &pioneerRoot, const std::string &sourceId);
 
+// Whether the analysis files a cue write to the row `sourceId` of `format`
+// would write are damaged: there and readable, but no valid analysis file
+// (rekordbox::cueFilesState() says Damaged; a pulled stick leaves such a
+// file). The track is then left alone with noteDamagedCueFiles(), before
+// anything is backed up, recorded or written for it, and the rest of the
+// save goes on (#275, #291). A file that is missing, does not open or
+// reads short is not damaged: the writer throws on it and the save fails,
+// as it must. `root` is the PIONEER root for rekordbox (the files through
+// deviceLibraryCueFiles()) and what the change hands
+// sharedOneLibraryWriter() for OneLibrary (its cueFilesForContent()).
+// Engine keeps no analysis files: false.
+bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString &root, const std::string &sourceId);
+
+// The summary note and log line for a track cueFilesDamaged() left alone
+// on `format`. `title` names it (its file name when it has no title);
+// `logTag` starts the log line ("add-cue", "sync", ...).
+void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
+                         const std::string &sourceId, const std::string &logTag);
+
 // The rule every change writing one track's cues follows on a stick where
 // OneLibrary lists one audio file under several rows, which can name
 // different analysis files (an export does both):

@@ -142,6 +142,34 @@ std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &
     return analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
 }
 
+bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString &root, const std::string &sourceId)
+{
+    std::vector<std::string> files;
+    if (format == "rekordbox") {
+        files = deviceLibraryCueFiles(ctx, root, sourceId);
+    } else if (format == "onelibrary") {
+        files = sharedOneLibraryWriter(ctx, root.toStdString()).cueFilesForContent(std::stoll(sourceId));
+    } else {
+        return false;
+    }
+    return infrastructure::rekordbox::cueFilesState(files) == infrastructure::rekordbox::CueFileState::Damaged;
+}
+
+void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
+                         const std::string &sourceId, const std::string &logTag)
+{
+    // The note names the library left alone, as the pages name them: the
+    // same save may have written the track's cues on another library, so
+    // "nothing of the track was changed" can be untrue.
+    const QString library = format == "onelibrary" ? QStringLiteral("OneLibrary") : QStringLiteral("Rekordbox");
+    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone on %2: its analysis file for cue points is damaged "
+                                      "or empty, so its cue points were not written there. The rest of the save "
+                                      "went through. Analyse again repairs the file; then make the change again.")
+                           .arg(QString::fromStdString(title), library));
+    ctx.log().record(logTag + ": left track id=" + sourceId + " on " + format
+                     + " alone: its analysis file for cues is damaged or empty");
+}
+
 std::vector<std::int64_t> mirrorIntoRowsSharingFiles(SaveContext &ctx,
                                                      infrastructure::onelibrary::OneLibraryCueWriter &mirror,
                                                      const std::string &pioneerRoot, const std::string &filePath,

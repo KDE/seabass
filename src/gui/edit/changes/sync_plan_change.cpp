@@ -236,16 +236,7 @@ ChangeOutcome leftAloneAsUnknown(SaveContext &ctx, const domain::Track &tgt, con
 // fails the save.
 ChangeOutcome leaveAloneDamagedCueFiles(SaveContext &ctx, const domain::Track &tgt)
 {
-    const QString title = QString::fromStdString(tgt.title.empty() ? tgt.filename : tgt.title);
-    // The note names the library left alone (as the page names libraries,
-    // formatLabel()): the same save may have written the track's cues on
-    // another library, so "nothing of the track was changed" can be
-    // untrue.
-    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone on %2: its analysis file for cue points is damaged "
-                                      "or empty, so Sync did not write to %2.")
-                           .arg(title, formatLabel(tgt.format)));
-    ctx.log().record("sync: left track id=" + tgt.sourceId + " on " + tgt.format
-                     + " alone: its analysis file for cues is damaged or empty");
+    noteDamagedCueFiles(ctx, tgt.title.empty() ? tgt.filename : tgt.title, tgt.format, tgt.sourceId, "sync");
     return ChangeOutcome::leaveAlone();
 }
 
