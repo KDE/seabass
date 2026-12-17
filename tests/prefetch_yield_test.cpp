@@ -766,6 +766,38 @@ int main(int argc, char **argv)
         std::cout << "case 24 (a lock handed to the save is handed back after the stick returned) OK\n";
     }
 
+    // Case 25: the stick comes back, and another task took its write lock
+    // meanwhile: the save writes nothing and says the stick is held
+    // (stickBusy), as the first lock attempt does, so a caller that waits
+    // for the lock to come free (an import's Save owed) knows it.
+    if (wanted("25")) {
+        const std::string lockDir = seabass::infrastructure::backup::backupDirForCatalogPath(catalog);
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        pulledWhileWaiting(finished);
+        const std::size_t dropped = seabass::infrastructure::backup::StickWriteLock::dropHeldLocksForTesting();
+        assert(dropped == 1 && "the save's lock, and only it, is let go of");
+        auto other = seabass::infrastructure::backup::acquireStickLocks({lockDir});
+        plugBack(QStringLiteral("hardware"));
+        if (finished.count() == 0) {
+            finished.wait(60000);
+        }
+        assert(finished.count() == 1);
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        std::cout << "case 25: the save said \"" << summary.value("error").toString().toStdString()
+                  << "\", stickBusy " << summary.value("stickBusy").toBool() << "\n";
+        assert(summary.value("error").toString().contains(QStringLiteral("another Seabass task is writing it now")));
+        assert(summary.value("written").toInt() == 0 && stand.events.count("replace") == 0);
+        if (!summary.value("stickBusy").toBool()) {
+            std::cerr << "case 25: the lock found held after the return was not said as stickBusy\n";
+        }
+        assert(summary.value("stickBusy").toBool());
+        other.clear();
+        stand.release();
+        cache.waitUntilPrefetchIdle();
+        session->discard();
+        std::cout << "case 25 (the lock held by another task after the return is said as stickBusy) OK\n";
+    }
+
     // Case 13 (review 5): the save carried on and is writing when the
     // stick is pulled a second time; Discard Changes on that notice does
     // not stop a save that has already written.

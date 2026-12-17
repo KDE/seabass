@@ -1177,6 +1177,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 try {
                     locks = infrastructure::backup::acquireStickLocks({lockDir});
                 } catch (const infrastructure::backup::StickBusyError &) {
+                    // Said as the first attempt says it: a caller waiting
+                    // for the lock to come free (a Save owed) knows it.
+                    result.stickBusy = true;
                     result.error = StickName
                                    + " was removed and is back, but another Seabass task is writing it now; "
                                    + nothingChanged + ".";
