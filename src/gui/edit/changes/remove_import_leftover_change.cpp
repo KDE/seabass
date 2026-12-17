@@ -10,6 +10,7 @@
 #include "application/path_key.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/track_import/verified_file_copy.hpp"
@@ -101,12 +102,16 @@ ChangeOutcome RemoveImportLeftoverChange::apply(SaveContext &ctx)
     // Backed up before the first change ran (filesToBackup()); asked again
     // for a save that applies changes without that pass.
     ctx.backupOnce(where, BackupLabel);
-    std::error_code ec;
-    if (!std::filesystem::remove(infrastructure::longPathSafe(file), ec) || ec) {
+    // removeEntry(), not std::filesystem::remove(): an exFAT driver on
+    // macOS hands back a non-ASCII name decomposed and unlinks only the
+    // composed spelling, and a remove that finds nothing is "gone", which
+    // removeEntry() answers true.
+    std::string failure;
+    if (!infrastructure::removeEntry(file, failure)) {
         return ChangeOutcome::failure(
-            QStringLiteral("Seabass could not remove \"%1\": %2. Check that the stick is "
-                           "not write protected, then try again.")
-                .arg(subject(), QString::fromStdString(ec ? ec.message() : std::string("it was not there"))));
+            QStringLiteral("Seabass could not remove \"%1\": %2. The file is still on the stick, as it was. Check "
+                           "that the stick is connected and not write protected, then save again.")
+                .arg(subject(), QString::fromStdString(failure)));
     }
     ctx.log().record("import leftover: removed \"" + where + "\"");
     return ChangeOutcome::success();
