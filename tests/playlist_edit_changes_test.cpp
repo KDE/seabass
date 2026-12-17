@@ -1134,6 +1134,179 @@ int main(int argc, char **argv)
             QStringLiteral("already holds a playlist \"Other tracks\" that Seabass did not make")));
         assert(pairsText() == afterFirst && "and not paired");
         std::cout << "case 13f (a folder holding a \"<name> tracks\" Seabass did not make: left alone, said) OK\n";
+
+        // g to k (#361, review): ids are reused on the Pioneer side, so a
+        // pairing proves nothing by its ids alone; and the pairing file is
+        // written after the Pioneer files are committed, never before.
+        struct PioneerIds
+        {
+            std::int64_t pdbFolder = 0, pdbChild = 0, oneLibraryFolder = 0, oneLibraryChild = 0;
+        };
+        // A Pioneer folder `folder` holding the playlist `child` (none for
+        // ""), which holds `holding`; and Engine's playlist `folder`
+        // holding a playlist "In" (as a "both" does).
+        const auto makeFolder = [&](const std::string &folder, const std::string &child,
+                                    const std::vector<File> &holding) {
+            PioneerIds ids;
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+                ids.pdbFolder = rows.createPlaylist(0, folder, true);
+                if (!child.empty()) {
+                    ids.pdbChild = rows.createPlaylist(static_cast<uint32_t>(ids.pdbFolder), child, false);
+                    for (const auto &f : holding) {
+                        rows.appendPlaylistEntries(static_cast<uint32_t>(ids.pdbChild), {f.pdbId});
+                    }
+                }
+                assert(rows.commit());
+            }
+            infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+            w.createPlaylist("", folder, true);
+            if (!child.empty()) {
+                w.createPlaylist(folder, child, false);
+                for (const auto &f : holding) {
+                    assert(w.addToPlaylist(folder + "/" + child, file(f)));
+                }
+            }
+            for (const auto &n : w.playlistTree()) {
+                if (n.parentId == 0 && n.name == folder) {
+                    ids.oneLibraryFolder = n.id;
+                }
+            }
+            for (const auto &n : w.playlistTree()) {
+                if (n.parentId == ids.oneLibraryFolder && n.name == child) {
+                    ids.oneLibraryChild = n.id;
+                }
+            }
+            auto db = djinterop::engine::load_database(pathToUtf8(library));
+            db.create_root_playlist(folder).create_sub_playlist("In");
+            return ids;
+        };
+        const auto engineIdOf = [&](const std::string &path) {
+            const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(pathToUtf8(library), path);
+            assert(ids.size() == 1);
+            return ids.front();
+        };
+        // The pairing file as it is plus both pairings of `ids`.
+        const auto pairAlso = [&](const PioneerIds &ids, std::int64_t engine, const std::string &path) {
+            const std::string tail = "\t" + std::to_string(engine) + "\t" + path + "\n";
+            std::ofstream(pairsFile, std::ios::binary | std::ios::app)
+                << "rekordbox\t" << ids.pdbFolder << "\t" << ids.pdbChild << tail << "onelibrary\t"
+                << ids.oneLibraryFolder << "\t" << ids.oneLibraryChild << tail;
+        };
+
+        // g. Folder and child deleted on the Pioneer side, and a new folder
+        //    "Reuse" holding the person's "Set 1" made on the same ids: the
+        //    pairing names another Engine playlist, and "Set 1" is neither
+        //    named as Seabass names its child nor holds only tracks of
+        //    Engine's "Reuse". It is stale: it goes, "Set 1" is left as it
+        //    is, and "Reuse tracks" is made.
+        {
+            const PioneerIds ids = makeFolder("Reuse", "Set 1", {A02});
+            const std::string before = pairsText();
+            pairAlso(ids, 999999, "Deleted Long Ago");
+            result = save(addTo("Reuse", A03));
+            assert(result.appliedIds.size() == 1);
+            pdb = pdbChildrenOf("Reuse");
+            if (pdb != PdbChildren{{"Reuse tracks", {A03.pdbId}}, {"Set 1", {A02.pdbId}}, {"(folder's own)", {}}}) {
+                printPdb(pdb);
+            }
+            assert((pdb == PdbChildren{{"Reuse tracks", {A03.pdbId}}, {"Set 1", {A02.pdbId}}, {"(folder's own)", {}}})
+                   && "the person's playlist on a reused id is never written into");
+            assert((oneLibraryChildrenOf("Reuse")
+                    == OneLibraryChildren{{"Reuse tracks", 1}, {"Set 1", 1}, {"(folder's own)", 0}}));
+            const std::string now = pairsText();
+            assert(now.find("Deleted Long Ago") == std::string::npos && "the stale pairing is gone");
+            assert(now.rfind(before, 0) == 0 && "the others stay");
+            assert(now.find("\t" + std::to_string(engineIdOf("Reuse")) + "\tReuse\n") != std::string::npos);
+        }
+        std::cout << "case 13g (a pairing whose ids were reused for another folder and playlist is stale: never "
+                     "written into) OK\n";
+
+        // h. Paired with this same Engine playlist, but the child's id now
+        //    names a playlist that is not Seabass's (a re-export renumbered
+        //    them): it is gone, not written into, and not made again.
+        {
+            const PioneerIds ids = makeFolder("Again", "Set 2", {A02});
+            pairAlso(ids, engineIdOf("Again"), "Again");
+            const std::string before = pairsText();
+            result = save(addTo("Again", A03));
+            assert(result.appliedIds.size() == 1 && "Engine takes it");
+            assert((pdbChildrenOf("Again") == PdbChildren{{"Set 2", {A02.pdbId}}, {"(folder's own)", {}}})
+                   && "never written into, none made");
+            assert((oneLibraryChildrenOf("Again") == OneLibraryChildren{{"Set 2", 1}, {"(folder's own)", 0}}));
+            assert(result.notes.join(QLatin1Char(' '))
+                       .contains(QStringLiteral("the playlist that held the tracks of \"Again\" is gone")));
+            assert(pairsText() == before && "the pairing stays for Sync to ask about");
+        }
+        std::cout << "case 13h (a paired id that now names another playlist is gone, never written into) OK\n";
+
+        // i. The Engine playlist made again (a new id) at the same path:
+        //    the child still carries Seabass's name, so it is taken over.
+        {
+            const PioneerIds ids = makeFolder("Remade", "Remade tracks", {});
+            pairAlso(ids, 999998, "Remade");
+            result = save(addTo("Remade", A03));
+            assert(result.appliedIds.size() == 1 && result.notes.isEmpty());
+            assert((pdbChildrenOf("Remade") == PdbChildren{{"Remade tracks", {A03.pdbId}}, {"(folder's own)", {}}}));
+            assert((oneLibraryChildrenOf("Remade") == OneLibraryChildren{{"Remade tracks", 1}, {"(folder's own)", 0}}));
+            const std::string now = pairsText();
+            assert(now.find("\t999998\t") == std::string::npos);
+            assert(now.find("\t" + std::to_string(ids.pdbChild) + "\t" + std::to_string(engineIdOf("Remade"))
+                            + "\tRemade\n")
+                   != std::string::npos
+                   && "the pairing now names Engine's new playlist");
+        }
+        std::cout << "case 13i (a child still named by Seabass is taken over by the Engine playlist made again) OK\n";
+
+        // j. The pairing file is written once the Pioneer files are, at the
+        //    end of the save; a second change failing in the same save
+        //    leaves it as it was, with the child gone again.
+        {
+            makeFolder("Late", "", {});
+            const std::string before = pairsText();
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            std::optional<std::string> atFirstFinish;
+            ctx.onFinishFirst([&](bool) { atFirstFinish = pairsText(); });
+            const SaveLoopResult late = runSaveLoop({addTo("Late", A01)}, ctx);
+            assert(late.error.isEmpty() && late.appliedIds.size() == 1);
+            assert(atFirstFinish && *atFirstFinish == before
+                   && "nothing is written before the Pioneer files are committed");
+            assert(pairsText().find("\tLate\n") != std::string::npos && "written at the end");
+
+            makeFolder("Late Too", "", {});
+            // "AC/DC" names two Engine playlists (case 6): that add fails.
+            const std::string beforeBoth = pairsText();
+            SaveContext both(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult failed = runSaveLoop({addTo("Late Too", A01), addTo("AC/DC", A02)}, both);
+            assert(!failed.error.isEmpty() && failed.appliedIds.isEmpty());
+            assert(pairsText() == beforeBoth && "the failed save leaves the pairings as they were");
+            assert((pdbChildrenOf("Late Too") == PdbChildren{{"(folder's own)", {}}}) && "and no child");
+        }
+        std::cout << "case 13j (the pairing file is written after the Pioneer files; a failed save leaves it) OK\n";
+
+        // k. The pairing file cannot be written (a folder in the way of its
+        //    temporary file): the save goes back whole, saying why.
+        {
+            makeFolder("Blocked", "", {});
+            const std::string before = pairsText();
+            const fs::path inTheWay = pairsFile.string() + ".tmp-seabass-write";
+            fs::create_directories(inTheWay);
+            std::ofstream(inTheWay / "keep") << "x";
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult blocked = runSaveLoop({addTo("Blocked", A01)}, ctx);
+            if (!blocked.error.contains(QStringLiteral("Seabass cannot record which playlist"))) {
+                std::cerr << "case 13k error: \"" << blocked.error.toStdString() << "\"\n";
+            }
+            assert(blocked.error.contains(QStringLiteral("Seabass cannot record which playlist")));
+            assert(blocked.error.contains(QStringLiteral("then save again")) && "says what to do next");
+            assert(blocked.appliedIds.isEmpty());
+            assert((pdbChildrenOf("Blocked") == PdbChildren{{"(folder's own)", {}}}) && "export.pdb went back");
+            assert((oneLibraryChildrenOf("Blocked") == OneLibraryChildren{{"(folder's own)", 0}}));
+            assert(engineMembers(library, "Blocked").empty() && "Engine went back");
+            assert(pairsText() == before);
+            fs::remove_all(inTheWay);
+        }
+        std::cout << "case 13k (the pairing file cannot be written: the save goes back whole) OK\n";
     }
 
     // 13b. A path Engine spells twice (the folder Twice holding Child, and a
