@@ -28,13 +28,13 @@ namespace
 
 std::string parentPath(const std::string &path)
 {
-    const auto slash = path.rfind('/');
+    const auto slash = path.rfind('/');  // path-ok: fallback only, where no reader gave titles that spell the path
     return slash == std::string::npos ? std::string() : path.substr(0, slash);
 }
 
 std::string leafName(const std::string &path)
 {
-    const auto slash = path.rfind('/');
+    const auto slash = path.rfind('/');  // path-ok: fallback only, where no reader gave titles that spell the path
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
@@ -363,7 +363,8 @@ private:
         bool engineLacks = false;
     };
     std::map<std::uint32_t, PlaylistStatus> status;
-    std::vector<std::pair<std::string, std::string>> renamesInOrder;
+    // This plan's renames so far, in order, each under the id it renames.
+    std::vector<std::pair<std::uint32_t, std::pair<std::string, std::string>>> renamesInOrder;
     std::set<std::string> claimedEnginePaths;
     // rekordbox playlist ids the record knows as another item that this
     // one certainly is not (reusedForAnother): the record's item of the
@@ -416,9 +417,32 @@ private:
             + ", recorded at " + std::to_string(base ? base->pdbSequence : 0) + ")";
     }
 
-    std::string pathAfterRenames(std::string path) const
+    // Where Engine has the recorded `b` after this plan's renames so far:
+    // only the renames of `b` and of the folders above it in the record,
+    // found by id, move it. A top-level "A/B" is not inside folder A, so
+    // A's rename leaves it where it is (#324).
+    std::string pathAfterRenames(const BaselinePlaylist &b) const
     {
-        return domain::pathAfterRenames(std::move(path), renamesInOrder);
+        std::vector<std::pair<std::string, std::string>> moving;
+        for (const auto &[id, rename] : renamesInOrder) {
+            if (recordedAtOrAbove(id, b)) {
+                moving.push_back(rename);
+            }
+        }
+        return domain::pathAfterRenames(b.path, moving);
+    }
+
+    // Whether the record has `id` as `b` or as a folder above it.
+    bool recordedAtOrAbove(std::uint32_t id, const BaselinePlaylist &b) const
+    {
+        const BaselinePlaylist *at = &b;
+        for (std::size_t steps = 0; at && steps <= base->playlists.size(); ++steps) {
+            if (at->id == id) {
+                return true;
+            }
+            at = at->parentId != 0 ? base->findPlaylist(at->parentId) : nullptr;
+        }
+        return false;
     }
 
     // The titles that spell a path, top level first: rekordbox's, and
@@ -455,7 +479,7 @@ private:
     std::vector<std::string> engineTitlesAt(const std::string &path) const
     {
         for (const auto &rename : out.playlistsToRename) {
-            if (path == rename.toPath || isInside(path, rename.toPath)) {
+            if (path == rename.toPath || isInside(path, rename.toPath)) {  // path-ok: errs towards no titles, so the writer goes by the path and refuses a twin
                 return {};
             }
         }
@@ -777,7 +801,7 @@ private:
             if (playlist.path == b.path) {
                 engineFolder = playlist.folder;
             }
-            if (insideCounts && b.folder && isInside(playlist.path, b.path)) {
+            if (insideCounts && b.folder && engineBelow(playlist, b.path)) {
                 return false;  // something of Engine's inside the old folder
             }
         }
@@ -805,7 +829,46 @@ private:
 
     static bool isInside(const std::string &path, const std::string &folder)
     {
-        return path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && path[folder.size()] == '/';
+        return path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0 && path[folder.size()] == '/';  // path-ok: callers go by titles where known (below); this is the fallback without them
+    }
+
+    // Whether the playlist spelled by `titles` at `path` sits below
+    // `folder`: by its titles where they spell the path, since a title may
+    // hold a "/" and a top-level "A/B" is not inside folder A (#324). Else
+    // by the path.
+    static bool below(const std::vector<std::string> &titles, const std::string &path, const std::string &folder)
+    {
+        if (titles.empty() || joined(titles, titles.size()) != path) {
+            return isInside(path, folder);
+        }
+        for (std::size_t k = 1; k < titles.size(); ++k) {
+            if (joined(titles, k) == folder) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool engineBelow(const EnginePlaylistInfo &playlist, const std::string &folder)
+    {
+        return below(playlist.titles, playlist.path, folder);
+    }
+
+    // Engine's `playlist` and each folder above it, nearest first, up to
+    // but not including `folder`, which it sits below (engineBelow).
+    static std::vector<std::string> pathsBelow(const EnginePlaylistInfo &playlist, const std::string &folder)
+    {
+        std::vector<std::string> paths;
+        if (!playlist.titles.empty() && joined(playlist.titles, playlist.titles.size()) == playlist.path) {
+            for (std::size_t k = playlist.titles.size(); k > 0 && joined(playlist.titles, k) != folder; --k) {
+                paths.push_back(joined(playlist.titles, k));
+            }
+            return paths;
+        }
+        for (std::string at = playlist.path; at.size() > folder.size(); at = parentPath(at)) {
+            paths.push_back(at);
+        }
+        return paths;
     }
 
     // Whether everything Engine holds inside the recorded folder `b` is a
@@ -816,7 +879,7 @@ private:
     {
         bool any = false;
         for (const auto &playlist : in.enginePlaylists) {
-            if (!isInside(playlist.path, b.path)) {
+            if (!engineBelow(playlist, b.path)) {
                 continue;
             }
             const BaselinePlaylist *recordedThere = base ? base->findPlaylistByPath(playlist.path) : nullptr;
@@ -826,7 +889,7 @@ private:
             if (rekordboxIds.count(recordedThere->id)) {
                 const BaselinePlaylist *moved = now.findPlaylist(recordedThere->id);
                 if (!moved || moved->folder != recordedThere->folder || moved->path == b.path
-                    || isInside(moved->path, b.path)) {
+                    || below(titlesOf(*moved), moved->path, b.path)) {
                     return false;  // still inside, or not that item any more
                 }
             }
@@ -1250,7 +1313,7 @@ private:
     {
         const std::string engineName = catalogDisplayName("engine");
         const std::string key = playlistItemKey(r.id);
-        const std::string from = pathAfterRenames(b.path);
+        const std::string from = pathAfterRenames(b);
         std::vector<std::string> em;
         if (const auto it = eMembers.find(b.path); it != eMembers.end()) {
             em = firstOccurrences(it->second);
@@ -1758,7 +1821,7 @@ private:
                 && std::find(parentSt->second.deps.begin(), parentSt->second.deps.end(), playlistItemKey(r.parentId))
                        == parentSt->second.deps.end()) {
                 const std::string parent = parentOf(r.path);
-                const std::string from = pathAfterRenames(b->path);
+                const std::string from = pathAfterRenames(*b);
                 const std::string what = r.folder ? "folder" : "playlist";
                 claimedEnginePaths.insert(b->path);
                 EngineUpdateConflict conflict;
@@ -1822,7 +1885,7 @@ private:
                 if (ownChange) {
                     PlaylistRename rename;
                     rename.pdbId = r.id;
-                    rename.fromPath = pathAfterRenames(b->path);
+                    rename.fromPath = pathAfterRenames(*b);
                     rename.toPath = r.path;
                     rename.toTitles = titlesOf(r);
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
@@ -1830,7 +1893,7 @@ private:
                                                            : "rekordbox renamed this playlist from " + quoted(b->path)
                                                        + " to " + quoted(r.path) + since(),
                                                state, parentDeps);
-                    renamesInOrder.emplace_back(rename.fromPath, rename.toPath);
+                    renamesInOrder.push_back({r.id, {rename.fromPath, rename.toPath}});
                     out.playlistsToRename.push_back(std::move(rename));
                     st.deps.push_back(key);
                 }
@@ -1887,7 +1950,7 @@ private:
                     }
                     PlaylistRename rename;
                     rename.pdbId = r.id;
-                    rename.fromPath = pathAfterRenames(*guess);
+                    rename.fromPath = *guess;  // no record, so no rename of this plan before it
                     rename.toPath = r.path;
                     rename.toTitles = titlesOf(r);
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::NoBaselineRenameGuess,
@@ -1983,10 +2046,6 @@ private:
             std::stable_sort(gone.begin(), gone.end(), [](const BaselinePlaylist *a, const BaselinePlaylist *b) {
                 return depth(a->path) > depth(b->path);
             });
-            const auto below = [](const std::string &path, const std::string &folder) {
-                return path.size() > folder.size() && path.compare(0, folder.size(), folder) == 0
-                    && path[folder.size()] == '/';
-            };
             // Engine's delete of a path takes everything below it (#137).
             // What this plan takes out from below a deleted item first, by
             // Engine's path now: the deletes of the items below it (deepest
@@ -2028,11 +2087,11 @@ private:
                 std::vector<std::string> deleteDeps;
                 std::vector<std::string> leftInside;
                 for (const auto &playlist : in.enginePlaylists) {
-                    if (!below(playlist.path, b->path)) {
+                    if (!engineBelow(playlist, b->path)) {
                         continue;
                     }
                     bool takenOut = false;
-                    for (std::string at = playlist.path; at != b->path; at = parentPath(at)) {
+                    for (const std::string &at : pathsBelow(playlist, b->path)) {
                         if (const auto taken = takenOutAt.find(at); taken != takenOutAt.end()) {
                             takenOut = true;
                             for (const auto &dep : taken->second) {
@@ -2068,7 +2127,7 @@ private:
                 }
                 PlaylistDelete del;
                 del.pdbId = b->id;
-                del.path = pathAfterRenames(b->path);
+                del.path = pathAfterRenames(*b);
                 del.pathNow = b->path;
                 del.folder = b->folder;
                 const auto members = eMembers.find(b->path);

@@ -1322,6 +1322,55 @@ int main()
         std::cout << "a delete under a renamed folder names Engine's path before the save (#112) OK\n";
     }
 
+    // #324: rekordbox deleted the empty folder A; the top-level playlist
+    // "A/B" beside it is not inside it, so the delete takes nothing along
+    // and is no refusal.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}}, {"A/B", false, 2, 0, "A/B", 1, {"A/B"}}};
+        w.enginePlaylists = {{"A", true, 1, {"A"}}, {"A/B", false, 1, {"A/B"}}};
+        const auto base = baselineOf(w);
+        w.rekordboxPlaylists = {{"A/B", false, 2, 0, "A/B", 1, {"A/B"}}};
+        const auto p = plan(w, base);
+        for (const auto &conflict : p.conflicts) {
+            std::cerr << "FAIL: deleting folder A is refused: " << conflict.header.reasonText << "\n";
+        }
+        assert(p.conflicts.empty());
+        assert(p.playlistsToDelete.size() == 1 && p.playlistsToDelete[0].pdbId == 1
+               && p.playlistsToDelete[0].pathNow == "A");
+        std::cout << "deleting folder A leaves a top-level \"A/B\" alone (#324) OK\n";
+    }
+    // #324: a top-level playlist titled "A/B" is not inside folder A. When
+    // rekordbox renames A to X and that playlist to "A/B2" in one sync,
+    // Engine still has the playlist at "A/B": A's rename does not move it.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3")};
+        w.engine = {en("e1", "Music/A.mp3")};
+        w.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}},
+                                {"A/C", false, 3, 1, "C", 0, {"A", "C"}},
+                                {"A/B", false, 2, 0, "A/B", 1, {"A/B"}}};
+        w.enginePlaylists = {{"A", true, 1, {"A"}}, {"A/C", false, 1, {"A", "C"}}, {"A/B", false, 1, {"A/B"}}};
+        const auto base = baselineOf(w);
+        w.rekordboxPlaylists = {{"X", true, 1, 0, "X", 0, {"X"}},
+                                {"X/C", false, 3, 1, "C", 0, {"X", "C"}},
+                                {"A/B2", false, 2, 0, "A/B2", 1, {"A/B2"}}};
+        const auto p = plan(w, base);
+        assert(p.playlistsToRename.size() == 2);
+        for (const auto &rename : p.playlistsToRename) {
+            if (rename.pdbId == 2 && rename.fromPath != "A/B") {
+                std::cerr << "FAIL: the rename of top-level \"A/B\" starts at \"" << rename.fromPath << "\"\n";
+            }
+            assert(rename.pdbId != 2 || (rename.fromPath == "A/B" && rename.toPath == "A/B2"));
+            assert(rename.pdbId != 1 || (rename.fromPath == "A" && rename.toPath == "X"));
+        }
+        std::cout << "folder A's rename leaves a top-level \"A/B\" where it is (#324) OK\n";
+    }
+
+
     // #137: rekordbox moved F/Y out to H/Y and deleted folder F. Engine's
     // delete of F takes everything below it, so it depends on Y's move:
     // unticking the move takes the folder's delete with it, and a record
