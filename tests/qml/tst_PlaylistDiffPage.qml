@@ -264,6 +264,56 @@ TestCase {
         compare(comboB.count, 30);
     }
 
+    // #361: a "<name> tracks" playlist paired with Engine's "<name>" is
+    // compared as that playlist, as Library Health does: B's picker for
+    // DeviceLibrary or OneLibrary lists Holder, never the child. An
+    // unreadable pairing file is said on the page, and those catalogs
+    // are left out rather than shown unfolded.
+    function test_aPairedTracksChildIsComparedAsItsEnginePlaylist() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        verify(stickFixture.plantFolder(stick, "Holder", "rekordbox"), "rekordbox's Holder");
+        verify(stickFixture.plantFolder(stick, "Holder", "onelibrary"), "OneLibrary's Holder");
+        verify(stickFixture.plantFolder(stick, "Holder", "engine"), "Engine's Holder, holding a playlist");
+        compare(stickFixture.plantPlaylist(stick, "Holder/Holder tracks", ["rekordbox", "onelibrary"], 2).length, 2,
+                "the child in rekordbox and OneLibrary");
+        const open = () => {
+            const page = createTemporaryObject(pageComponent, testCase,
+                                               {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+            verify(page !== null, "the page must instantiate");
+            tryCompare(page.controller, "busy", false, 60000);
+            return page;
+        };
+        const listed = (page, format) => {
+            findChild(page, "sourceToggleB").sourceRequested(format);
+            compare(page.controller.formatB, format);
+            compare(findChild(page, "playlistBCombo").count, page.controller.playlistNamesB.length,
+                    "B's picker lists the catalog's playlists");
+            return page.controller.playlistNamesB;
+        };
+
+        let page = open();
+        compare(page.controller.errorMessage, "");
+        verify(listed(page, "rekordbox").indexOf("Holder/Holder tracks") >= 0, "unpaired: a playlist of its own");
+
+        verify(stickFixture.pairTracksChild(stick, "Holder"), "paired");
+        page = open();
+        compare(page.controller.errorMessage, "");
+        for (const format of ["rekordbox", "onelibrary"]) {
+            const names = listed(page, format);
+            verify(names.indexOf("Holder/Holder tracks") < 0, format + ", paired: never under its own name");
+            verify(names.indexOf("Holder") >= 0, format + ": compared as Engine's Holder");
+            compare(page.controller.playlistTrackCountsB["Holder"], 2, format + ": the child's tracks are Holder's");
+        }
+
+        verify(stickFixture.writeText(stick + "/Seabass/playlist-tracks-children.tsv", "not this format\n"));
+        page = open();
+        verify(page.controller.errorMessage.indexOf("cannot read its list of the playlists that hold an Engine "
+                                                    + "playlist's own tracks") >= 0,
+               "an unreadable pairing file is said: " + page.controller.errorMessage);
+        compare(page.controller.formats, ["engine"], "the Pioneer catalogs left out, not shown unfolded");
+    }
+
     // A chip for another catalog's playlist names that catalog and sets
     // B's catalog with B. Engine's Playlist 010 and DeviceLibrary's
     // Playlist 000 share 46 files (see playlist_diff_controller_test).

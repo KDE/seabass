@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "domain/playlist_tracks_deletion.hpp"
+#include "domain/track.hpp"
 #include "gui/edit/pending_change.hpp"
 
 namespace seabass::infrastructure::rekordbox
@@ -174,6 +175,18 @@ struct PlaylistPathsRead
     std::string error;
 };
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);
+
+// #361: a "<name> tracks" playlist Seabass made on the Pioneer side holds
+// the own tracks of the Engine playlist "<name>". Moves the memberships of
+// such a paired child in `tracks` (catalog `format`, "rekordbox" or
+// "onelibrary", read from the stick at `pioneerPath`) to its folder, so
+// whatever compares playlists sees Engine's playlist, never one of its
+// own. Nothing for "engine" or a stick with no pairing. Throws, saying
+// what, why and what next, when the pairing file or the library's
+// playlists cannot be read: compared without the fold, the child would
+// pass for a playlist of its own. Returns how many memberships moved.
+int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::string &format,
+                             const std::string &pioneerPath);
 
 // What a folder these titles name holds, in every library on the stick,
 // read now: what a delete of it would take along. Slow on a stick (each

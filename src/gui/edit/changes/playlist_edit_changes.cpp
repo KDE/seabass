@@ -1203,6 +1203,41 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
     return read;
 }
 
+int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::string &format,
+                             const std::string &pioneerPath)
+{
+    if (format == "engine" || pioneerPath.empty()) {
+        return 0;
+    }
+    std::string error;
+    const auto pairs = infrastructure::local::readPlaylistTracksChildren(
+        pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(pioneerPath)), &error);
+    if (!pairs) {
+        throw std::runtime_error(
+            "Seabass cannot read its list of the playlists that hold an Engine playlist's own tracks "
+            "on the Pioneer side (" + error + "), so it did not compare the playlists: it would take "
+            "them for playlists of their own. Restore the file from a backup in Manage Backups, or "
+            "remove it to have Seabass start that list again.");
+    }
+    if (pairs->empty()) {
+        return 0;
+    }
+    // The library's tree, by id: which node a pairing names, and its
+    // titles (never cut from a path).
+    const auto read = playlistPathsIn(format, pioneerPath);
+    if (!read.error.empty()) {
+        throw std::runtime_error("Seabass cannot read the playlists of " + format + " (" + read.error
+                                 + "), so it did not compare the playlists. Plug the stick in again and scan it "
+                                   "once more.");
+    }
+    std::vector<domain::TracksChildNode> tree;
+    tree.reserve(read.nodes.size());
+    for (const auto &node : read.nodes) {
+        tree.push_back({node.id, node.path, node.titles});
+    }
+    return domain::foldTracksChildMemberships(tracks, format, *pairs, tree);
+}
+
 namespace
 {
 // createPlaylistIn's makeFolders: every library finds the playlist, and

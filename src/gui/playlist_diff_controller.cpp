@@ -14,6 +14,7 @@
 
 #include "application/path_key.hpp"
 #include "domain/track_matching.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "gui/stick_path.hpp"
@@ -274,6 +275,12 @@ void PlaylistDiffController::scan(const QString &rekordboxPath, const QString &e
                     catalog.tracks = LibraryCatalogCache::instance().tracksFor(
                         format, path, LibraryCatalogCache::Detail::Tracks,
                         application::NullProgressReporter::instance(), cancel);
+                    // #361: a paired "<name> tracks" playlist on the
+                    // Pioneer side is Engine's "<name>", as Library Health
+                    // compares it. A catalog whose pairing cannot be read
+                    // is left out (said why), never shown with the child
+                    // as a playlist of its own.
+                    foldPairedTracksChildren(catalog.tracks, format, path);
                     result.catalogs.emplace(QString::fromStdString(format), std::move(catalog));
                 } catch (const application::OperationCancelled &) {
                     result.cancelled = true;

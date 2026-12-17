@@ -29,7 +29,6 @@
 #include "gui/unsupported_schema.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
-#include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/sync_planning.hpp"
@@ -629,36 +628,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                 // Pioneer side holds the own tracks of the Engine playlist
                 // "<name>": compared as that playlist, never as one of its
                 // own that a repair would make in Engine.
-                if (!rekordboxPath.isEmpty()) {
-                    std::string error;
-                    const auto pairs = infrastructure::local::readPlaylistTracksChildren(
-                        pathFromUtf8(infrastructure::paths::normalStickRootForCatalogPath(rekordboxPath.toStdString())),
-                        &error);
-                    if (!pairs) {
-                        throw std::runtime_error(
-                            "Seabass cannot read its list of the playlists that hold an Engine playlist's own tracks "
-                            "on the Pioneer side (" + error + "), so it did not compare the playlists: it would take "
-                            "them for playlists of their own. Restore the file from a backup in Manage Backups, or "
-                            "remove it to have Seabass start that list again.");
-                    }
-                    for (auto &catalog : catalogs) {
-                        if (catalog.format == "engine" || pairs->empty()) {
-                            continue;
-                        }
-                        // The library's tree, by id: which node a pairing
-                        // names, and its titles (never cut from a path).
-                        const auto read = playlistPathsIn(catalog.format, rekordboxPath.toStdString());
-                        if (!read.error.empty()) {
-                            throw std::runtime_error("Seabass cannot read the playlists of " + catalog.format + " ("
-                                                     + read.error + "), so it did not compare the playlists. Plug "
-                                                     "the stick in again and scan it once more.");
-                        }
-                        std::vector<domain::TracksChildNode> tree;
-                        for (const auto &node : read.nodes) {
-                            tree.push_back({node.id, node.path, node.titles});
-                        }
-                        domain::foldTracksChildMemberships(catalog.tracks, catalog.format, *pairs, tree);
-                    }
+                for (auto &catalog : catalogs) {
+                    foldPairedTracksChildren(catalog.tracks, catalog.format, rekordboxPath.toStdString());
                 }
                 const auto key = [](const std::string &file) { return application::normalizedPathKey(file); };
                 // The rekordbox playlist's files, for the rule that

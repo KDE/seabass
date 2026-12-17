@@ -19,15 +19,26 @@
 
 #include <cassert>
 #include <filesystem>
+#include <fstream>
+#include <memory>
 #include <iostream>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "domain/playlist_tracks_child.hpp"
+#include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
 #include "gui/playlist_diff_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_row_writer.hpp"
 #include "fixture_copy.hpp"
 #include "scratch_path.hpp"
 
@@ -310,6 +321,102 @@ void testAcrossCatalogs(const fs::path &pioneer, const fs::path &engineLibrary)
     assert(controller.sharedCount() == 100 && controller.onlyBCount() == 10);
 }
 
+// #361: a "<name> tracks" playlist Seabass made in rekordbox, paired with
+// Engine's "<name>", is compared as that playlist, as Library Health does:
+// never listed under its own name. An unreadable pairing file leaves that
+// catalog out, said why, rather than showing the child as a playlist.
+void testPairedTracksChildIsItsEnginePlaylist(const fs::path &fixture, const fs::path &scratch)
+{
+    namespace gui = seabass::gui;
+    const fs::path stick = scratch / "paired-stick";
+    const fs::path pioneer = stick / "PIONEER";
+    fs::remove_all(stick);
+    fs::create_directories(stick);
+    std::error_code copyError;
+    seabass::testing::copyPioneerFixture(fixture / "rekordbox", pioneer, copyError);
+    assert(!copyError);
+    const QString pioneerQ = seabass::gui::pathToQString(pioneer);
+
+    // rekordbox's folder Holder, holding "Holder tracks" with two tracks.
+    std::uint32_t folderId = 0;
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter rows(seabass::pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+        folderId = static_cast<std::uint32_t>(rows.createPlaylist(0, "Holder", true));
+        assert(rows.commit());
+    }
+    std::vector<std::string> files;
+    for (const auto &track : seabass::infrastructure::rekordbox::KaitaiRekordboxReader(seabass::pathToUtf8(pioneer)).readAll()) {
+        if (files.size() < 2 && !track.filePath.empty()
+            && std::find(files.begin(), files.end(), track.filePath) == files.end()) {
+            files.push_back(track.filePath);
+        }
+    }
+    assert(files.size() == 2);
+    const QStringList rekordboxOnly{QStringLiteral("rekordbox")};
+    std::vector<std::shared_ptr<gui::PendingChange>> changes;
+    changes.push_back(std::make_shared<gui::CreatePlaylistChange>(pioneerQ, QString(), "Holder/Holder tracks", rekordboxOnly));
+    for (const auto &file : files) {
+        changes.push_back(std::make_shared<gui::AddToPlaylistChange>(pioneerQ, QString(), "Holder/Holder tracks", file,
+                                                                     QString::fromStdString(file), rekordboxOnly));
+    }
+    {
+        seabass::application::CancellationToken token;
+        gui::SaveContext ctx(token, seabass::application::NullProgressReporter::instance(), nullptr, {}, QString());
+        const gui::SaveLoopResult saved = gui::runSaveLoop(changes, ctx);
+        assert(saved.error.isEmpty() && saved.skippedIds.isEmpty());
+    }
+    const auto scanned = [&]() {
+        auto controller = std::make_unique<PlaylistDiffController>();
+        controller->scan(pioneerQ, QString());
+        waitUntilIdle(*controller);
+        return controller;
+    };
+
+    auto controller = scanned();
+    assert(controller->errorMessage().isEmpty());
+    controller->setFormatA(QStringLiteral("rekordbox"));
+    assert(controller->playlistNamesA().contains(QStringLiteral("Holder/Holder tracks")) && "unpaired: its own playlist");
+
+    std::int64_t childId = 0;
+    {
+        seabass::infrastructure::rekordbox::PdbRowWriter rows(seabass::pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+        for (const auto &node : rows.playlistTree()) {
+            if (node.parentId == folderId && node.name == "Holder tracks") {
+                childId = static_cast<std::int64_t>(node.id);
+            }
+        }
+    }
+    assert(childId != 0);
+    std::string error;
+    assert(seabass::infrastructure::local::writePlaylistTracksChildren(
+        stick, {{"rekordbox", static_cast<std::int64_t>(folderId), childId, 1, "Holder"}}, [](const std::string &) {},
+        &error));
+
+    controller = scanned();
+    assert(controller->errorMessage().isEmpty());
+    controller->setFormatA(QStringLiteral("rekordbox"));
+    const QStringList names = controller->playlistNamesA();
+    if (names.contains(QStringLiteral("Holder/Holder tracks")) || !names.contains(QStringLiteral("Holder"))) {
+        std::cerr << "paired names: " << names.join(QStringLiteral(", ")).toStdString() << "\n";
+    }
+    assert(!names.contains(QStringLiteral("Holder/Holder tracks")) && "paired: never under its own name");
+    assert(names.contains(QStringLiteral("Holder")) && "compared as Engine's Holder");
+    assert(controller->playlistTrackCountsA().value(QStringLiteral("Holder")).toInt() == 2);
+
+    std::ofstream(stick / "Seabass" / "playlist-tracks-children.tsv", std::ios::binary | std::ios::trunc)
+        << "not this format\n";
+    controller = scanned();
+    const QString said = controller->errorMessage();
+    if (!said.contains(QStringLiteral("cannot read its list of the playlists that hold an Engine playlist's own tracks"))) {
+        std::cerr << "unreadable pairing: " << said.toStdString() << "\n";
+    }
+    assert(said.contains(QStringLiteral("DeviceLibrary: Seabass cannot read its list of the playlists that hold an "
+                                        "Engine playlist's own tracks")));
+    assert(said.contains(QStringLiteral("Restore the file from a backup in Manage Backups")));
+    assert(!controller->formats().contains(QStringLiteral("rekordbox")) && "left out, not shown unfolded");
+    std::cout << "paired tracks child compared as its Engine playlist: ok\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -452,6 +559,7 @@ int main(int argc, char **argv)
     testLongPlaylistsDiffOffTheGuiThread();
     testRescanDropsTheOldCatalog(scratch);
     testPercentInANameIsText();
+    testPairedTracksChildIsItsEnginePlaylist(fixture, scratch);
 
     std::cout << "playlist_diff_controller_test: ok\n";
     return 0;
