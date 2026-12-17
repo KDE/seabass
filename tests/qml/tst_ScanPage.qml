@@ -6606,6 +6606,33 @@ TestCase {
         compare(findChild(trackRow(t, 0), "rowCell_title").clip, true);
     }
 
+    // Compact caps the title row at 65% of its cell, and the cap follows a
+    // width change (taken after the layout settled, in a Qt.callLater).
+    function test_compactCapsTheTitleRowAtSixtyFivePercent() {
+        const t = makeZoomPage(8);
+        zoomTo(t, 0);
+        const check = function (label) {
+            let longTitles = 0;
+            for (let i = 0; i < 4; ++i) {
+                const row = trackRow(t, i);
+                const cell = findChild(row, "rowCell_title");
+                const title = findChild(row, "rowTitle");
+                verify(cell !== null && title !== null);
+                const cap = Math.round(cell.width * 0.65);
+                tryCompare(cell, "titleCap", cap, 3000, label + ": row " + i + " takes its cap");
+                verify(title.parent.width <= cap, label + ": row " + i + " title row " + title.parent.width
+                       + " is within " + cap);
+                longTitles += title.implicitWidth > cap ? 1 : 0;
+            }
+            return longTitles;
+        };
+        check("wide");
+        t.page.width = 700;
+        verify(waitForPolish(t.page));
+        waitForRendering(t.page);
+        check("narrow");
+    }
+
     function test_extraLargeDrawsEachRowOnceFromCold() {
         const t = makeZoomPage(60);
         t.page.height = 900;

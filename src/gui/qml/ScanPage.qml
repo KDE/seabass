@@ -2988,6 +2988,10 @@ Page {
     // An entry whose playlist is gone from the targets is taken out of
     // the menu and kept, hidden, for as long as the page lives: a few
     // items at most, and nothing a list still holds is ever destroyed.
+    // Where a new entry is made: an Item in the scene, hidden. The
+    // Menu is no Item, and an entry made under it alone is a visual
+    // object with no place in the scene (Qt warns). insertItem moves
+    // it into the menu's own content; it is never destroyed.
     Item {
         id: addToEntryHome
         visible: false
@@ -3030,10 +3034,6 @@ Page {
             }
         }
 
-        // Where a new entry is made: an Item in the scene, hidden. The
-        // Menu is no Item, and an entry made under it alone is a visual
-        // object with no place in the scene (Qt warns). insertItem moves
-        // it into the menu's own content; it is never destroyed.
         function syncEntries() {
             const targets = trackMenu.addTargets;
             const wanted = new Set(targets);
