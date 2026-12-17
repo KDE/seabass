@@ -116,13 +116,35 @@ TestCase {
                                 "3": "/nonexistent/OTHERSTICK/Engine Library"}));
     }
 
-    // No other stick: no entry.
-    function test_withoutAnotherStickThereIsNoEntry() {
+    // No other stick: the entry is there, greyed out, and says what it needs.
+    function test_withoutAnotherStickTheEntryIsDisabledWithATip() {
         const page = makeScanPage([testCase.thisStick]);
+        const requested = createTemporaryObject(signalSpyComponent, testCase,
+                                                {target: page, signalName: "exportPlaylistRequested"});
         page.openPlaylistMenu("Peak", page);
         const menu = findChild(page, "playlistMenu");
         tryCompare(menu, "opened", true);
-        compare(findChild(page, "exportPlaylistItem").visible, false);
+        const item = findChild(page, "exportPlaylistItem");
+        compare(item.visible, true);
+        compare(item.enabled, false);
+        compare(item.ToolTip.text, "Plug in a second stick to use this feature");
+        // A click on it does nothing: no dialog, no request.
+        mouseClick(item);
+        compare(findChild(page, "exportTargetDialog").opened, false);
+        compare(requested.count, 0);
+        menu.close();
+    }
+
+    // With another stick the entry is enabled and carries no tip.
+    function test_withAnotherStickTheEntryIsEnabledWithoutATip() {
+        const page = makeScanPage([testCase.thisStick, testCase.otherStick]);
+        page.openPlaylistMenu("Peak", page);
+        const menu = findChild(page, "playlistMenu");
+        tryCompare(menu, "opened", true);
+        const item = findChild(page, "exportPlaylistItem");
+        compare(item.visible, true);
+        compare(item.enabled, true);
+        compare(item.ToolTip.visible, false);
         menu.close();
     }
 

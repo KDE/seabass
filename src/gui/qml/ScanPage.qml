@@ -2137,10 +2137,13 @@ Page {
             id: exportPlaylistItem
             objectName: "exportPlaylistItem"
             visible: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
-                && playlistMenu.exportTargets.length > 0
-            enabled: visible
+            // Shown greyed out without a second stick, so the feature can be found.
+            enabled: visible && playlistMenu.exportTargets.length > 0
             height: visible ? implicitHeight : 0
             text: qsTr("Export to another stick...")
+            ToolTip.visible: hovered && !enabled
+            ToolTip.delay: 400
+            ToolTip.text: qsTr("Plug in a second stick to use this feature")
             onTriggered: {
                 exportTargetDialog.playlist = playlistMenu.playlist;
                 exportTargetDialog.targets = playlistMenu.exportTargets;
