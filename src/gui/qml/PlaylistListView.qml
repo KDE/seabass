@@ -450,15 +450,17 @@ ListView {
     // flag (read again on pendingRevision).
     property var treeEdits: []
     property var madeAsFolder: name => false
-    readonly property var treeRows: {
+    // The rows as they stand on the stick (renames shown), before the
+    // staged moves and new folders: each row keeps its key in treeRows.
+    readonly property var stickRows: {
         const rows = root.scanController.playlistTreeRows ?? [];
         const listed = rows.length > 0 ? rows : (root.scanController.playlistNames ?? []).map(n => ({
             path: n, key: n, name: n, depth: 0, folder: false, playlist: true, parent: ""
         }));
-        const base = root.pendingRevision < 0 ? listed : listed.map(row => !row.folder && root.madeAsFolder(row.path)
+        return root.pendingRevision < 0 ? listed : listed.map(row => !row.folder && root.madeAsFolder(row.path)
             ? Object.assign({}, row, {folder: true, playlist: false}) : row);
-        return root.applyTreeEdits(base, root.treeEdits);
     }
+    readonly property var treeRows: root.applyTreeEdits(root.stickRows, root.treeEdits)
     function applyTreeEdits(rows, edits) {
         if (!edits || edits.length === 0) {
             return rows;

@@ -499,6 +499,41 @@ TestCase {
         cleanupExperimental();
     }
 
+    // A playlist with a move staged keeps its path on the stick until
+    // Save: its rename goes with the titles of that place, which spell
+    // the path, not with those of the folder it is shown in (#324).
+    function test_aRenameOfAMovedPlaylistGoesWithItsTitlesOnTheStick() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        browseFixture.holdCues(0);
+        browseFixture.setPlaylistNodes([{path: "Crate", ownName: "Crate", depth: 0, folder: true},
+                                        {path: "Crate/Peak", ownName: "Peak", depth: 1, folder: false},
+                                        {path: "Box", ownName: "Box", depth: 0, folder: true}]);
+        const page = makePage();
+        const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        page.playlistEditController = fake;
+        tryCompare(findChild(page, "scanController"), "busy", false);
+        fake.movePlaylist("", "", ["Crate", "Peak"], ["Box"], "");
+        const list = findChild(page, "playlistList");
+        tryVerify(() => list.treeRows.some(r => r.path === "Crate/Peak" && r.parent === "Box"), 2000, "shown in Box");
+        let moved = null;
+        for (let i = 0; i < list.count; ++i) {
+            const row = list.itemAtIndex(i);
+            if (row !== null && row.modelData === "Crate/Peak") {
+                moved = row;
+            }
+        }
+        verify(moved !== null, "the moved playlist is a row");
+        moved.contextRequested();
+        tryCompare(findChild(page, "playlistMenu"), "opened", true);
+        findChild(page, "renamePlaylistItem").triggered();
+        const dialog = findChild(page, "renamePlaylistDialog");
+        tryCompare(dialog, "opened", true);
+        compare(JSON.stringify(dialog.titles), JSON.stringify(["Crate", "Peak"]), "the titles on the stick");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        cleanupExperimental();
+    }
+
     Component {
         id: entranceComponent
         EntranceAct {}

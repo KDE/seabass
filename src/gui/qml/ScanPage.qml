@@ -2855,19 +2855,30 @@ Page {
     // The titles from the top level of the playlist row at `path` in the
     // sidebar's tree: the row at treeIndex when that is the one, else the
     // one row at that path; none when the list has no such playlist, or
-    // two rows show the path and no row was named (#324).
+    // two rows show the path and no row was named (#324). A row with a
+    // move staged is where it stands on the stick until Save, as its
+    // path is: titled from there, not from the folder it is shown in.
     function playlistTitles(path, treeIndex) {
         const rows = playlistSidebarList.treeRows;
         if (path.length === 0) {
             return [];
         }
+        let at = -1;
         if (treeIndex !== undefined && treeIndex >= 0 && treeIndex < rows.length
             && rows[treeIndex].path === path && !rows[treeIndex].folder) {
-            return playlistSidebarList.titlesAt(rows, treeIndex);
+            at = treeIndex;
+        } else {
+            at = rows.findIndex(r => r.path === path && !r.folder);
+            if (at >= 0 && rows.findIndex((r, i) => i > at && r.path === path && !r.folder) >= 0) {
+                return [];
+            }
         }
-        const at = rows.findIndex(r => r.path === path && !r.folder);
-        const twin = at >= 0 && rows.findIndex((r, i) => i > at && r.path === path && !r.folder) >= 0;
-        return at >= 0 && !twin ? playlistSidebarList.titlesAt(rows, at) : [];
+        if (at < 0) {
+            return [];
+        }
+        const stick = playlistSidebarList.stickRows;
+        const there = stick.findIndex(r => r.key === rows[at].key);
+        return there >= 0 ? playlistSidebarList.titlesAt(stick, there) : playlistSidebarList.titlesAt(rows, at);
     }
 
     function openNewFolderDialog() {
