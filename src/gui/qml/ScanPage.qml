@@ -414,6 +414,27 @@ Page {
         }
         root.playAllNote = root.nothingToPlayText();
     }
+    // A cover on the summary page: that track plays, as a click on a row's
+    // cover plays it. The page stays and the list is left as it is. The
+    // row of the list has the cues; a track the list does not show
+    // (a folder's rows are not listed yet) plays from what the page knows.
+    function playTrackOnPage(sourceId) {
+        const found = root.pageTracks.find(track => track.sourceId === sourceId);
+        if (!found || found.streamingSource) {
+            return;
+        }
+        const index = scanController.tracks.indexOfSourceId(sourceId);
+        const listed = index >= 0 ? scanController.tracks.trackAt(index) : null;
+        if (listed && (listed.unreadable === true || listed.recording === true)) {
+            return;
+        }
+        const row = listed || found;
+        if (listed) {
+            root.offerQueue();
+        }
+        root.playbackController.load(root.format, root.currentPath(), row.sourceId, row.filePath, row.title,
+            row.artist, row.artworkPath, row.cues || [], row.fallbackArtworkPath || "");
+    }
     function nothingToPlayText() {
         return root.folderShown
             ? qsTr("Nothing to play. No playlist under this folder holds a track that is on the stick yet. "
@@ -5376,6 +5397,7 @@ Page {
                     } else {
                         root.summaryPlaylist = "";
                     }
+                onPlayTrackRequested: sourceId => root.playTrackOnPage(sourceId)
                 }
             }
 

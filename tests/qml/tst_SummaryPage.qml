@@ -487,6 +487,57 @@ TestCase {
         tryCompare(row, "currentIndex", 8);
     }
 
+    // A click on a cover plays exactly that track, the middle one or one
+    // at the side (which also comes to the middle).
+    function test_aClickOnACoverAsksForThatTrack() {
+        const page = makeSummaryPage();
+        const row = part(page, "summaryCoverRow");
+        const asked = createTemporaryObject(spyComponent, testCase, {target: page, signalName: "playTrackRequested"});
+        let next = null;
+        for (let i = 0; i < row.slots; ++i) {
+            const slot = part(row, "summaryCover" + i);
+            if (slot.place === 8) {
+                next = slot;
+            }
+        }
+        mouseClick(row, next.x + next.width * 0.7, row.height / 2);
+        tryCompare(row, "currentIndex", 8);
+        compare(asked.count, 1);
+        compare(asked.signalArguments[0][0], page.tracks[8].sourceId);
+        tryCompare(row, "moving", false);
+        mouseClick(row, row.width / 2, row.height / 2);
+        compare(asked.count, 2, "the one in the middle too");
+        compare(asked.signalArguments[1][0], page.tracks[8].sourceId);
+    }
+
+    // On Browse's page the track starts in the player.
+    function test_browseAClickOnACoverPlaysThatTrack() {
+        const files = stickFixture.scratchDirectory();
+        verify(files.length > 0);
+        for (let i = 0; i < 6; ++i) {
+            verify(stickFixture.touchNew(files + "/held-" + (1000 + i) + ".mp3"));
+        }
+        const page = makeBrowse(files);
+        pick(page, "Sets");
+        const summary = part(page, "summaryPage");
+        tryCompare(summary, "visible", true);
+        settle(summary);
+        verify(!realPlayback.hasTrack);
+        const row = part(summary, "summaryCoverRow");
+        let side = null;
+        for (let i = 0; i < row.slots; ++i) {
+            const slot = part(row, "summaryCover" + i);
+            if (slot.place === row.currentIndex + 1 && slot.visible) {
+                side = slot;
+            }
+        }
+        verify(side !== null, "a cover at the side");
+        const wanted = summary.tracks[side.place];
+        mouseClick(row, side.x + side.width * 0.7, row.height / 2);
+        tryCompare(realPlayback, "currentSourceId", wanted.sourceId);
+        compare(realPlayback.title, wanted.title);
+    }
+
     function test_sidesAreSmallerDimmerAndTurnedAway() {
         const page = makeSummaryPage();
         const row = part(page, "summaryCoverRow");

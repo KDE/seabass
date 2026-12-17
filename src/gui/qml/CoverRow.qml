@@ -45,6 +45,10 @@ Item {
     // The covers are named `slotName` + their slot's number.
     property string slotName: "coverRowSlot"
 
+    // A cover was clicked (an interactive row): the place it stands for,
+    // whether it slid to the middle or was there already.
+    signal coverTapped(int place)
+
     readonly property int count: row.covers ? row.covers.length : 0
     readonly property int slots: row.count <= 1 ? row.count : 2 * row.sideCount + 2
     // The place in the middle, or the nearest to it while the row slides.
@@ -191,7 +195,10 @@ Item {
             covers: slot.place >= 0 ? row.covers[slot.place] : []
             TapHandler {
                 enabled: row.interactive && slot.place >= 0
-                onTapped: row.slideTo(slot.shown)
+                onTapped: {
+                    row.slideTo(slot.shown);
+                    row.coverTapped(slot.place);
+                }
             }
         }
     }

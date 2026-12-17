@@ -42,6 +42,8 @@ Item {
 
     signal playAllRequested()
     signal showTracksRequested()
+    // A cover in the row was clicked: that track, by its id, is to play.
+    signal playTrackRequested(string sourceId)
 
     readonly property int count: page.summary.count || 0
     readonly property int playlistCount: page.summary.playlistCount || 0
@@ -280,6 +282,11 @@ Item {
                 sideDim: 0.075
                 covers: page.coverList
                 onCountChanged: page.setOutIfOthers()
+                onCoverTapped: place => {
+                    if (place >= 0 && place < page.tracks.length) {
+                        page.playTrackRequested(page.tracks[place].sourceId);
+                    }
+                }
                 onCurrentIndexChanged: {
                     if (!page.settingOut && coverRow.currentIndex !== page.shownIndex) {
                         nameChange.restart();
