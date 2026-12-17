@@ -464,9 +464,29 @@ Page {
                 + (count === 1 ? "it" : "them") + ", Undo puts "
                 + (count === 1 ? "it" : "them") + " back.";
         }
-        return what + " To keep a track, import it again: Seabass takes the finished copy in without"
-            + " copying it a second time. Otherwise remove "
-            + (count === 1 ? "it" : "them") + ". Seabass keeps a backup on the stick so Undo can put "
+        // A whole copy is taken in by a new import of the track; a part
+        // of one never is.
+        let whole = 0;
+        for (let i = 0; i < list.length; ++i) {
+            if (list[i].whole) {
+                ++whole;
+            }
+        }
+        const parts = count - whole;
+        let advice = "";
+        if (parts === 0) {
+            advice = " To keep a track, import it again: Seabass takes the finished copy in without"
+                + " copying it a second time. Otherwise remove " + (count === 1 ? "it" : "them") + ".";
+        } else if (whole === 0) {
+            advice = " " + (parts === 1 ? "It is" : "They are") + " only part of a track, which no import"
+                + " uses, so removing " + (parts === 1 ? "it" : "them") + " loses nothing.";
+        } else {
+            advice = " " + (whole === 1 ? "One is a finished copy" : whole + " are finished copies")
+                + ": to keep such a track, import it again, and Seabass takes the copy in without copying it"
+                + " a second time. " + (parts === 1 ? "One is" : parts + " are")
+                + " only part of a track, which no import uses. Remove what you do not keep.";
+        }
+        return what + advice + " Seabass keeps a backup on the stick so Undo can put "
             + (count === 1 ? "it" : "them") + " back; the space comes back once you prune the backups of"
             + " earlier saves under Free Up Space.";
     }

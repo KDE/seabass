@@ -182,4 +182,36 @@ TestCase {
         compare(controller.importLeftoverStagedCount, 2);
         compare(controller.errorMessage, "");
     }
+
+    // A part of a copy is never taken by a new import, so the card tells
+    // whole copies from parts, and names a copy ahead's temporary file
+    // ("x.mp3.seabass-import-ok.seabass-import-tmp") by its track.
+    function test_partsAreToldFromWholeCopies() {
+        const planted = plantedStick();
+        verify(stickFixture.writeText(planted.folder + "/c.mp3.seabass-import-ok.seabass-import-tmp", "part"));
+        testCase.pageStick = planted.stick;
+        const page = createTemporaryObject(hubComponent, testCase);
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy && controller.importLeftoversChecked, 300000, "the check finishes");
+        compare(controller.importLeftovers.map((l) => String(l.name)).sort(), ["a.mp3", "b.flac", "c.mp3"]);
+        const card = findChild(page, "importLeftoversCard");
+        verify(card.summary.indexOf("One is a finished copy") >= 0, card.summary);
+        verify(card.summary.indexOf("2 are only part of a track") >= 0, card.summary);
+        verify(noDashes(card.summary), card.summary);
+    }
+
+    // Only parts: nothing to import again.
+    function test_onlyPartsSayNothingOfImportingAgain() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        const folder = stick + "/Contents/Leftover";
+        verify(stickFixture.makeDirectory(folder));
+        verify(stickFixture.writeText(folder + "/b.flac.seabass-import-tmp", "part"));
+        testCase.pageStick = stick;
+        const page = createTemporaryObject(hubComponent, testCase);
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy && controller.importLeftoversChecked, 300000, "the check finishes");
+        const card = findChild(page, "importLeftoversCard");
+        verify(card.summary.indexOf("import it again") < 0, card.summary);
+        verify(card.summary.indexOf("only part of a track") >= 0, card.summary);
+    }
 }

@@ -3338,12 +3338,14 @@ QVariantList LibraryConsistencyController::importLeftovers() const
     QVariantList list;
     for (const auto &leftover : m_importLeftovers) {
         const std::string key = application::normalizedPathKey(pathToUtf8(leftover.path));
-        // The name the file will have once taken in: the suffix off.
+        // The track's own name: the suffixes off, both of a copy ahead's
+        // temporary file ("x.mp3.seabass-import-ok.seabass-import-tmp").
         std::string name = pathToUtf8(leftover.path.filename());
-        const std::string suffix = leftover.whole ? infrastructure::track_import::ImportVerifiedSuffix
-                                                  : infrastructure::track_import::ImportTempSuffix;
-        if (name.size() > suffix.size()) {
-            name.resize(name.size() - suffix.size());
+        for (const std::string suffix : {infrastructure::track_import::ImportTempSuffix,
+                                         infrastructure::track_import::ImportVerifiedSuffix}) {
+            if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) {
+                name.resize(name.size() - suffix.size());
+            }
         }
         QVariantMap entry;
         entry["path"] = pathToQString(leftover.path);
