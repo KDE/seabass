@@ -564,7 +564,7 @@ void forgetKeptRecordsUnder(const fs::path &stickRoot)
     RecordCache &records = recordCache();
     std::lock_guard lock(records.mutex);
     ++records.epoch;
-    std::erase_if(records.byFile, [&](const auto &entry) { return entry.first.rfind(root + "/", 0) == 0; });
+    std::erase_if(records.byFile, [&](const auto &entry) { return entry.first.rfind(root + "/", 0) == 0; });  // path-ok: record files below the stick root
 }
 
 void setKeptRecordReadHookForTesting(std::function<void(const fs::path &record)> hook)
@@ -579,7 +579,7 @@ int keptRecordsCachedForTesting(const fs::path &stickRoot)
     RecordCache &records = recordCache();
     std::lock_guard lock(records.mutex);
     return static_cast<int>(std::count_if(records.byFile.begin(), records.byFile.end(),
-                                          [&](const auto &entry) { return entry.first.rfind(root + "/", 0) == 0; }));
+                                          [&](const auto &entry) { return entry.first.rfind(root + "/", 0) == 0; }));  // path-ok: record files below the stick root
 }
 
 void forgetKeptAnalysisNames(const std::string &stickId)

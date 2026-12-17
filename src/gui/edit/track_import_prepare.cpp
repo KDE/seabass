@@ -87,7 +87,7 @@ std::uint64_t sizeOf(const fs::path &file)
 std::string onStick(const std::string &file, const std::string &root)
 {
     return file.size() > root.size() && file.compare(0, root.size(), root) == 0
-               ? file.substr(root.size() + (file[root.size()] == '/' ? 1 : 0))
+               ? file.substr(root.size() + (file[root.size()] == '/' ? 1 : 0))  // path-ok: a file path below the stick root
                : file;
 }
 
@@ -420,7 +420,7 @@ PreparedImport prepareTrackImportOn(const ImportRequest &request, const applicat
             collator.setCaseSensitivity(Qt::CaseInsensitive);
             std::vector<std::pair<QStringList, std::string>> keyed;
             for (const auto &file : walked) {
-                keyed.emplace_back(QString::fromStdString(file.filePath).split(QLatin1Char('/')), file.filePath);
+                keyed.emplace_back(QString::fromStdString(file.filePath).split(QLatin1Char('/')), file.filePath);  // path-ok: a file path, sorted folder by folder
             }
             std::stable_sort(keyed.begin(), keyed.end(), [&](const auto &a, const auto &b) {
                 const qsizetype shared = std::min(a.first.size(), b.first.size());

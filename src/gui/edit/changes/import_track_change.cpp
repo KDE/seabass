@@ -420,7 +420,7 @@ std::string ImportRehearsal::usePlaylist(const std::string &path, bool create, c
             }
         } else {
             m_rows->playlist = pdbPlaylistAt(m_rows->writer, path);
-            if (!m_rows->playlist && create && path.find('/') == std::string::npos) {
+            if (!m_rows->playlist && create && path.find('/') == std::string::npos) {  // path-ok: a name with a slash is not made, never cut
                 m_rows->playlist = m_rows->writer.createPlaylist(0, path, false);
             }
         }

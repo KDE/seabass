@@ -109,7 +109,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             }
         }
         const bool makes = playlist->create || (playlist->createWhereMissing && !lacking.isEmpty());
-        if (makes && !byTitles && playlist->path.find('/') != std::string::npos) {
+        if (makes && !byTitles && playlist->path.find('/') != std::string::npos) {  // path-ok: a name with a slash is refused, never cut
             staged.refusal = "A new playlist is made at the top level, and its name cannot hold a \"/\": \"" + playlist->path + "\".";
             return staged;
         }

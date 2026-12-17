@@ -184,7 +184,7 @@ QStringList shownPaths(const domain::DuplicateCleanupPlan &plan)
 {
     std::vector<QStringList> parts;
     auto add = [&parts](const domain::Track &t) {
-        parts.push_back(QDir::fromNativeSeparators(QString::fromStdString(t.filePath)).split(QLatin1Char('/'), Qt::SkipEmptyParts));
+        parts.push_back(QDir::fromNativeSeparators(QString::fromStdString(t.filePath)).split(QLatin1Char('/'), Qt::SkipEmptyParts));  // path-ok: the parts of a track's file path
     };
     add(plan.survivor);
     for (const auto &t : plan.toRemove) {
