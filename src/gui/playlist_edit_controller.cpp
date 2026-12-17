@@ -1124,13 +1124,16 @@ bool PlaylistEditController::dropNewFolder(const QString &path)
         return false;
     }
     // What this page made in it or moved into it, and what is below
-    // those: a name that only spells a path inside it is a playlist
-    // beside it whose title holds "/", and its edits stay (#324).
-    const QStringList holds = newFolderHolds(path);
+    // the moved: a name that only spells a path inside it is a playlist
+    // beside it whose title holds "/", and its edits stay (#324). A
+    // folder made here holds only what is listed with it, nothing from
+    // the stick.
+    QStringList moved;
+    const QStringList holds = newFolderHolds(path, &moved);
     const auto inside = [&](const QString &name) {
-        return std::any_of(holds.begin(), holds.end(), [&](const QString &made) {
-            return name == made || (made != path && within(name, made));
-        });
+        return holds.contains(name) || std::any_of(moved.begin(), moved.end(), [&](const QString &node) {
+                   return within(name, node);
+               });
     };
     // What relies on it, of this page: taken back with it. Of another
     // page: that page's to take back, so this one refuses. Another page's
@@ -2686,7 +2689,7 @@ std::vector<QString> PlaylistEditController::editsOfPlaylist(const QString &play
     });
 }
 
-QStringList PlaylistEditController::newFolderHolds(const QString &path) const
+QStringList PlaylistEditController::newFolderHolds(const QString &path, QStringList *moved) const
 {
     QStringList holds{path};
     const auto folder = m_requests.find(CreateFolderChange::idFor(path.toStdString()));
@@ -2711,6 +2714,9 @@ QStringList PlaylistEditController::newFolderHolds(const QString &path) const
         }
         if (titles.size() > folderTitles.size() && titles.mid(0, folderTitles.size()) == folderTitles) {
             holds << titles.join(QLatin1Char('/'));
+            if (moved && request.kind == QLatin1String("move-playlist")) {
+                *moved << holds.last();
+            }
         }
     }
     return holds;

@@ -501,8 +501,9 @@ private:
     // The new folder this page staged at `path`, and what this page made
     // in it or moved into it, as paths. Found by titles: nothing on the
     // stick is inside a folder Save has yet to make, and a title holding
-    // "/" may only spell a path inside it (#324).
-    QStringList newFolderHolds(const QString &path) const;
+    // "/" may only spell a path inside it (#324). `moved`, if given, gets
+    // those moved into it, whose own contents are on the stick.
+    QStringList newFolderHolds(const QString &path, QStringList *moved = nullptr) const;
     // A staged new playlist renamed in place (see renamePlaylist).
     void renameNewPlaylist(const QString &playlist, const QString &renamed);
     // An add as asked for, with the libraries its lookup found.

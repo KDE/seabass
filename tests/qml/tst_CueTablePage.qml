@@ -677,6 +677,24 @@ TestCase {
         compare(JSON.stringify(browse.pendingRenames), JSON.stringify({"Slash/001": "Plain"}));
     }
 
+    // The same one level down: a folder made in the new folder holds
+    // nothing from the stick, so "NewF/Sub/x" titled so at the top level
+    // is beside both, and its rename stays (#324).
+    function test_aNewFolderTakenBackLeavesATitleBesideItsNewSubfolder() {
+        const t = scannedCopy(stick => verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 001", "NewF/Sub/x")));
+        const engine = t.stick + "/Engine Library";
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        verify(edited(browse, browse.renamePlaylist(t.pioneer, engine, "NewF/Sub/x", "Plain", ["NewF/Sub/x"])),
+               browse.errorMessage);
+        verify(edited(browse, browse.createFolder(t.pioneer, engine, "NewF")), browse.errorMessage);
+        verify(edited(browse, browse.createFolder(t.pioneer, engine, "Sub", ["NewF"])), browse.errorMessage);
+        compare(t.session.pendingCount, 3);
+
+        verify(browse.dropNewFolder("NewF"), browse.errorMessage);
+        compare(t.session.pendingCount, 1, "the rename beside the folders stays");
+        compare(JSON.stringify(browse.pendingRenames), JSON.stringify({"NewF/Sub/x": "Plain"}));
+    }
+
     // The same for a new playlist: "Slash" taken back takes its own adds
     // only, never an add to the playlist titled "Slash/001" (#324).
     function test_aNewPlaylistTakenBackLeavesATitleWithASlashBesideIt() {
