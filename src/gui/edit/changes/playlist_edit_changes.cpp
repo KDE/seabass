@@ -1695,18 +1695,61 @@ QStringList AddToPlaylistChange::formatsTouched() const
     return touched(m_libraries);
 }
 
-std::vector<BackupTarget> AddToPlaylistChange::filesToBackup(SaveContext &) const
+namespace
+{
+// #361: the Pioneer libraries' playlist trees as the save began, read
+// once for every add of the save (each read opens and closes the
+// catalog).
+struct PioneerTreesAtStart
+{
+    std::map<std::string, PlaylistPathsRead> byLibrary;
+};
+}
+
+std::vector<BackupTarget> AddToPlaylistChange::filesToBackup(SaveContext &ctx) const
 {
     auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, AddLabel);
     // #361: the pairing of a folder's "<name> tracks" playlist, which
-    // this add may write first: Undo removes it again.
-    if (m_libraries.contains(QStringLiteral("engine"))
-        && (m_libraries.contains(QStringLiteral("rekordbox")) || m_libraries.contains(QStringLiteral("onelibrary")))) {
-        BackupTarget pairs{pathToUtf8(infrastructure::paths::stickPlaylistTracksChildren(
-                               pathFromUtf8(stickRootOfPioneer(m_pioneerRoot)))),
-                           AddLabel};
-        pairs.removeOnRestoreIfAbsent = true;
-        targets.push_back(std::move(pairs));
+    // this add may write first: Undo removes it again. Only an add to a
+    // path that is a folder in a Pioneer library can write it; a plain
+    // playlist there never does, so its undo copy (and the hashing of it)
+    // is left out. Where the path is not there yet (made by this same
+    // save) or the library cannot be read, it is copied all the same.
+    if (!m_libraries.contains(QStringLiteral("engine"))) {
+        return targets;
+    }
+    PioneerTreesAtStart &trees = ctx.sharedForWholeSave<PioneerTreesAtStart>(
+        "playlist-tracks-child:pioneer-trees", [] { return std::make_unique<PioneerTreesAtStart>(); });
+    bool mayWrite = false;
+    for (const char *library : {"rekordbox", "onelibrary"}) {
+        if (!m_libraries.contains(QString::fromLatin1(library))) {
+            continue;
+        }
+        auto tree = trees.byLibrary.find(library);
+        if (tree == trees.byLibrary.end()) {
+            PlaylistPathsRead read;
+            try {
+                read = playlistPathsIn(library, m_pioneerRoot.toStdString());
+            } catch (const std::exception &e) {
+                read.error = e.what();
+            }
+            tree = trees.byLibrary.emplace(library, std::move(read)).first;
+        }
+        if (!tree->second.error.empty()) {
+            mayWrite = true;
+            continue;
+        }
+        bool found = false;
+        for (const PlaylistPathsRead::Node &node : tree->second.nodes) {
+            if (m_titles.empty() ? node.path == m_playlist : node.titles == m_titles) {
+                found = true;
+                mayWrite = mayWrite || node.folder;
+            }
+        }
+        mayWrite = mayWrite || !found;
+    }
+    if (mayWrite) {
+        targets.push_back(tracksChildrenBackup(m_pioneerRoot, AddLabel));
     }
     return targets;
 }

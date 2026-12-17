@@ -551,8 +551,8 @@ int main(int argc, char **argv)
         assert(placedAdd(A03, 2)->unit() == QStringLiteral("playlist entries") && placedAdd(A03, 2)->verb() == "added");
         {
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
-            assert(placedAdd(A03, 2)->filesToBackup(ctx).size() == 4
-                   && "every library it writes is backed up, and the pairing file of #361");
+            assert(placedAdd(A03, 2)->filesToBackup(ctx).size() == 3
+                   && "every library it writes is backed up; Q1 is no folder anywhere, so no pairing file (#361)");
         }
 
         takeOut(A03);
