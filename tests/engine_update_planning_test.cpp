@@ -1568,6 +1568,27 @@ int main()
         std::cout << "a top-level \"A/B\" written by 1.0.5 as B inside A still syncs (#324) OK\n";
     }
 
+    // The same, one level down: rekordbox's top-level folder "A/B" with C
+    // inside it, written by 1.0.5 as A > B > C. A track added to C syncs
+    // (#324).
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B/C", 0}}), rb("2", "Music/B.mp3", {})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B/C", 0}}), en("e2", "Music/B.mp3", {})};
+        w.importKey = {{"e1", 14204}, {"e2", 14204}};
+        w.rekordboxPlaylists = {{"A/B", true, 3, 0, "A/B", 0, {"A/B"}}, {"A/B/C", false, 4, 3, "C", 0, {"A/B", "C"}}};
+        w.enginePlaylists = {{"A", true, 0, {"A"}}, {"A/B", true, 0, {"A", "B"}}, {"A/B/C", false, 1, {"A", "B", "C"}}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B/C", 0}}), rb("2", "Music/B.mp3", {{"A/B/C", 1}})};
+        const auto p = plan(w, base);
+        for (const auto &c : p.conflicts) {
+            std::cerr << "FAIL: " << c.header.key << ": " << c.header.reasonText << "\n";
+        }
+        assert(p.conflicts.empty() && p.membership.size() == 1);
+        assert(p.playlistsToCreate.empty() && p.playlistsToRename.empty() && p.playlistsToDelete.empty());
+        std::cout << "C inside a top-level folder \"A/B\" written by 1.0.5 as A > B > C still syncs (#324) OK\n";
+    }
+
 
     // #137: rekordbox moved F/Y out to H/Y and deleted folder F. Engine's
     // delete of F takes everything below it, so it depends on Y's move:
