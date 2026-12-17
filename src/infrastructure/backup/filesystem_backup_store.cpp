@@ -1487,6 +1487,7 @@ bool FilesystemBackupStore::restore(const std::string &id)
     m_lastPreRestoreId.reset();
     m_lastRestoreMoves.clear();
     m_lastRestoreLeftMoves = false;
+    m_lastRestoreKept.clear();
     // An answer, never an exception: the callers decide on the bool and
     // say lastRestoreError(). restoreUnguarded() catches what it can put
     // right itself (a move note that cannot be written, below); this is
@@ -1582,6 +1583,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             // it is not removed as the file the save made.
             if (madeNew) {
                 keep.insert(application::normalizedPathKey(pathToUtf8(from)));
+                m_lastRestoreKept.push_back(pathToUtf8(from));
                 if (m_archiveRepairLog) {
                     m_archiveRepairLog(pathToUtf8(from) + " is kept: the file it took the place of is no longer at "
                                        + pathToUtf8(to));

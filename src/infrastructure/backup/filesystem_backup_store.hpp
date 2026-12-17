@@ -175,6 +175,9 @@ public:
     // True when the last restore() failed and could not move every file
     // it had moved back where it was; lastRestoreError() names them.
     bool lastRestoreLeftFilesMoved() const { return m_lastRestoreLeftMoves; }
+    // Files the record says the save made new, left by the last restore():
+    // the one each took the place of is no longer where it was set aside.
+    const std::vector<std::string> &lastRestoreKept() const { return m_lastRestoreKept; }
     // Set by the last restore() or addToArchive() when the record's
     // archive ended in a torn append (a crash or a pulled stick part-way
     // through an earlier addToArchive()) and was read from the last end
@@ -261,6 +264,7 @@ private:
     std::optional<std::string> m_lastPreRestoreId;
     std::vector<Moved> m_lastRestoreMoves;
     bool m_lastRestoreLeftMoves = false;
+    std::vector<std::string> m_lastRestoreKept;
     // restore() without its catch-all; see restore().
     bool restoreUnguarded(const std::string &id);
 

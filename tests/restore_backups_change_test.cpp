@@ -500,6 +500,30 @@ int main()
     }
     std::cout << "case 11 (a file whose move cannot be undone is not written over) OK\n";
 
+    // 12. The old file was deleted since: the new one stays, the rest goes
+    //     back, and the person is told.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_aside_deleted");
+        SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        const fs::path dat = saved.pioneer / "USBANLZ" / "P001" / "ANLZ0000.DAT";
+        const std::string id = store.backup({}, "analyse-again").id;
+        store.recordMoved(id, seabass::pathToUtf8(dat), seabass::pathToUtf8(dat) + ".unreadable", 7);
+        store.recordAbsent(id, {seabass::pathToUtf8(dat)});
+        write(dat, "the new one");
+        saved.backups.push_back({seabass::gui::pathToQString(backupDir), QString::fromStdString(id)});
+        const SaveLoopResult result = runUndo(saved);
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        if (!result.error.isEmpty() || read(dat) != "the new one" || read(saved.pdb) != "pdb-before"
+            || !notes.contains(QStringLiteral("One analysis file stays as the last save made it"))) {
+            std::cerr << "FAILED: an undo with the old file gone: \"" << read(dat) << "\" " << result.error.toStdString()
+                      << " notes: " << notes.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 12 (an undo whose set-aside file is gone keeps the new one and says so) OK\n";
+
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
 }

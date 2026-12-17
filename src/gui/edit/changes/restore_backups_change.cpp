@@ -102,6 +102,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     }
 
     int restored = 0;
+    std::size_t kept = 0;
     for (auto it = m_backups.rbegin(); it != m_backups.rend(); ++it) {
         infrastructure::backup::FilesystemBackupStore store(it->backupDir.toStdString());
         // A record whose last addition was torn (a crash or a pull during
@@ -136,8 +137,15 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                                                            : QStringLiteral(" Nothing it had restored was kept.")));
         }
         restored++;
+        kept += store.lastRestoreKept().size();
     }
     ctx.log().record("undo: restored " + std::to_string(restored) + " backup(s) of the last save");
+    if (kept > 0) {
+        ctx.addSummaryNote((kept == 1 ? QStringLiteral("One analysis file stays")
+                                      : QStringLiteral("%1 analysis files stay").arg(kept))
+                           + QStringLiteral(" as the last save made it: the file it replaced is no longer on the stick "
+                                            "under the name it was set aside with."));
+    }
 
     // A save stopped mid-write (a pull, a crash) can leave writeFileDurablyAtomic()'s
     // temporary beside an analysis file it covered: created, not yet renamed over

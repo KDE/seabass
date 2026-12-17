@@ -461,6 +461,7 @@ int main()
     writeSyntheticAnlz(sourceRoot / "USBANLZ" / "P001" / "00000003" / "ANLZ0000.DAT");
     writeSyntheticAnlz(sourceRoot / "USBANLZ" / "P001" / "00000003" / "ANLZ0000.DAT.unreadable");
     writeSyntheticAnlz(sourceRoot / "USBANLZ" / "P001" / "00000003" / "ANLZ0000.EXT.unreadable-2");
+    writeSyntheticAnlz(sourceRoot / "USBANLZ" / "P001" / "x.unreadable" / "ANLZ0000.DAT");
 
     assert(readCueCommentUtf8(track100Anlz) == "Real DJ Note");  // fixture self-check
 
@@ -520,6 +521,7 @@ int main()
     std::cout << "case 6b (a track's real cue comment is obfuscated, not left verbatim or blanked) OK\n";
 
     std::error_code ec;
+    assert(fs::exists(destRoot / "USBANLZ" / "P001" / "x.unreadable" / "ANLZ0000.DAT", ec));
     // One set aside as unreadable (#362) holds its track's real path, if
     // it reads after all: it stays out of the export.
     for (const char *name : {"ANLZ0000.DAT.unreadable", "ANLZ0000.EXT.unreadable-2"}) {
