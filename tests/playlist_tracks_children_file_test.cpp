@@ -185,6 +185,9 @@ int main()
         error.clear();
         check(!writePlaylistTracksChildren(notADirectory, pairs, [](const std::string &) {}, &error) && !error.empty(),
               "case 4: a stick root that is a file is refused");
+        check(error.find("is not a folder") != std::string::npos
+                  && error.find("plug the stick in again") != std::string::npos,
+              "case 4: the refusal says what is wrong and what to do next (" + error + ")");
         // An empty list is written as the header alone: the file stays,
         // read back as no pairings.
         error.clear();

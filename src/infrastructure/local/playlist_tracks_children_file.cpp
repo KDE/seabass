@@ -207,7 +207,8 @@ bool writePlaylistTracksChildren(const fs::path &stickRoot, const domain::Playli
     }
     std::error_code ec;
     if (!fs::is_directory(stickRoot, ec)) {
-        *error = pathToUtf8(stickRoot) + " is not a directory";
+        *error = pathToUtf8(stickRoot) + " is not a folder: the stick may have been unplugged or unmounted, so "
+                                         "plug the stick in again and save once more";
         return false;
     }
     const fs::path file = paths::stickPlaylistTracksChildren(stickRoot);
