@@ -160,7 +160,9 @@ std::string said(const RescuedCues &rescued)
         text += (cue.kind == seabass::domain::CuePoint::Kind::Hot ? std::to_string(cue.hotCueNumber) : "M")
               + (cue.isLoop ? "L" : "") + "@" + std::to_string(static_cast<int>(cue.positionMs)) + cue.comment + " ";
     }
-    return text + (rescued.mayBeMissing ? "missing" : "");
+    return text + (rescued.mayBeMissing ? "missing " : "") + (rescued.fromEngine ? "from Engine " : "")
+         + (rescued.leftInPlace ? "left in " + std::to_string(*rescued.leftInPlace) + " " : "")
+         + (rescued.leftInEngine ? "left in Engine " : "");
 }
 
 // Where the cues of a list that was not whole come from.
@@ -193,16 +195,20 @@ void rescues()
     const std::vector<CuePoint> engine{hot(5, 5500), hot(6, 6000), hot(6, 6100, {}, true), hot(7, 7100, {}, true), memory(1)};
     check(said(rescueCues(set, {table}, engine)) == "1@1000 5@5000 M@7000 ",
           "what is lost from rekordbox's other place, and nothing the set itself speaks for");
-    check(said(rescueCues(set, {{}, table}, {})) == "1@1000 missing",
+    check(said(rescueCues(set, {{}, table}, {})) == "1@1000 left in 1 ",
           "the first place speaks, also with none: not taken from the next, and said");
     check(said(rescueCues(set, {{}}, {})) == "1@1000 ", "a track without cues is not said to have lost any");
-    check(said(rescueCues(set, {}, {})) == "1@1000 missing", "nothing to ask: said");
-    check(said(rescueCues(set, {}, engine)) == "1@1000 5@5500 6@6000 7L@7100 missing",
+    check(said(rescueCues(set, {}, {})) == "1@1000 missing ", "nothing to ask: said");
+    check(said(rescueCues(set, {}, engine)) == "1@1000 5@5500 6@6000 7L@7100 missing from Engine ",
           "Engine's pads, a hot cue before a loop, never its main cue, and said");
-    check(said(rescueCues(set, {{}}, engine)) == "1@1000 missing",
+    check(said(rescueCues(set, {{}}, engine)) == "1@1000 left in Engine ",
           "pads only Engine still has may have been deleted in rekordbox: not taken, and said");
-    check(said(rescueCues(set, {{}}, {memory(1)})) == "1@1000 ", "Engine's main cue says nothing of that");
-    check(said(rescueCues(set, {table}, {hot(8, 8000)})) == "1@1000 5@5000 M@7000 ", "nor a pad beside a table that has some");
+    check(said(rescueCues(set, {{}}, std::vector{memory(1)})) == "1@1000 ", "Engine's main cue says nothing of that");
+    check(said(rescueCues(set, {table}, std::vector{hot(8, 8000)})) == "1@1000 5@5000 M@7000 ", "nor a pad beside a table that has some");
+    set.memoryLost = false;
+    check(said(rescueCues(set, {}, engine)) == "1@1000 5@5500 6@6000 7L@7100 from Engine ",
+          "pads are all Engine has to say: nothing unknown is left");
+    check(said(rescueCues(set, {}, std::vector<CuePoint>{})) == "1@1000 ", "also when it says there are none");
 }
 
 }  // namespace

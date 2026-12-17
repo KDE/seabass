@@ -6332,7 +6332,20 @@ int main(int argc, char **argv)
                         }
                     }
                 }
-                const bool named = summary.contains(QStringLiteral("Cue points may be missing from"));
+                // Each kind of news in its own words, with the track's name.
+                const QString track = QStringLiteral("\"%1\"").arg(QString::fromStdString(row.title));
+                const bool missing = summary.contains(QStringLiteral("Cue points may be missing from %1: ").arg(track));
+                const bool fromEngine =
+                    summary.contains(QStringLiteral("The hot cues of %1 were brought back from Engine, as ").arg(track));
+                const bool notBroughtBack =
+                    summary.contains(QStringLiteral("Some cue points of %1 were not brought back: ").arg(track))
+                    && summary.contains(QStringLiteral("though Engine still does. If you did not delete them in "
+                                                       "rekordbox, export from rekordbox again."));
+                const bool named = missing == (damage.cues == Damage::Pads) && fromEngine == (damage.cues == Damage::Pads)
+                                       && notBroughtBack == (damage.cues == Damage::None)
+                                       && summary.contains(QStringLiteral("ot brought back")) == notBroughtBack
+                    ? damage.named
+                    : !damage.named;
                 const bool said = summary.contains(QStringLiteral("made a new one"));
                 QSignalSpy undone(session, &LibraryEditSession::saveFinished);
                 session->undoLastSave();

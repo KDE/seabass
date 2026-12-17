@@ -345,6 +345,11 @@ struct ReanalysisNotes
     // any more, by name (#362).
     std::map<QString, std::string> mended;
     std::map<QString, std::string> cuesMayBeMissing;
+    // Those whose pads came from Engine alone, and those with cue points
+    // left where they are (the key of the inner map), as rekordbox's own
+    // list does not have them.
+    std::map<QString, std::string> padsFromEngine;
+    std::map<QString, std::map<QString, std::string>> cuesNotBroughtBack;
 };
 
 ReanalysisNotes &saveNotesOf(SaveContext &ctx)
@@ -382,16 +387,39 @@ ReanalysisNotes &saveNotesOf(SaveContext &ctx)
                                                            "made new ones.")
                                                 .arg(n));
             }
-            if (const int n = landed(notes->cuesMayBeMissing); n > 0) {
+            // The tracks of `of` that landed, by name; empty for none.
+            const auto named = [&](const std::map<QString, std::string> &of) {
                 constexpr int Named = 10;
                 QStringList names;
-                for (const auto &[id, name] : notes->cuesMayBeMissing) {
-                    if (names.size() < Named && after.appliedIds.contains(id) && !after.skippedIds.contains(id)) {
+                int n = 0;
+                for (const auto &[id, name] : of) {
+                    if (!after.appliedIds.contains(id) || after.skippedIds.contains(id)) {
+                        continue;
+                    }
+                    if (++n <= Named) {
                         names << QStringLiteral("\"%1\"").arg(QString::fromStdString(name));
                     }
                 }
-                const QString which = names.join(QStringLiteral(", "))
+                return names.join(QStringLiteral(", "))
                     + (n > Named ? QStringLiteral(" and %1 more").arg(n - Named) : QString());
+            };
+            for (const auto &[where, of] : notes->cuesNotBroughtBack) {
+                if (const QString which = named(of); !which.isEmpty()) {
+                    ctx.addSummaryNote(
+                        QStringLiteral("Some cue points of %1 were not brought back: a cue list was damaged, and "
+                                       "rekordbox's own list does not have them, though %2 still does. If you did not "
+                                       "delete them in rekordbox, export from rekordbox again.")
+                            .arg(which, where));
+                }
+            }
+            if (const QString which = named(notes->padsFromEngine); !which.isEmpty()) {
+                ctx.addSummaryNote(
+                    QStringLiteral("The hot cues of %1 were brought back from Engine, as a cue list was damaged and "
+                                   "rekordbox has no other list of them on the stick. Check them: one you deleted in "
+                                   "rekordbox may be back.")
+                        .arg(which));
+            }
+            if (const QString which = named(notes->cuesMayBeMissing); !which.isEmpty()) {
                 ctx.addSummaryNote(
                     QStringLiteral("Cue points may be missing from %1: the analysis file was damaged, and nothing else "
                                    "on the stick has them all. %2")
@@ -1395,11 +1423,15 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         // of the set's own, else from the track's other analysis files,
         // OneLibrary's cue table, or Engine.
         std::string mendedCuesMayBeMissing;
+        std::string mendedFromEngine;
+        std::vector<std::pair<std::string, QString>> mendedNotTaken;
         for (MergedFiles &m : toWrite) {
             if (!m.mended.listsToFill) {
                 continue;
             }
             std::vector<std::vector<domain::CuePoint>> rekordboxHas;
+            // How many of them are analysis files; the rest are OneLibrary's.
+            std::size_t analysisFiles = 0;
             for (const MergedFiles &other : toWrite) {
                 // A sound set has no cues read yet; its rows have.
                 if (&other != &m && other.mended.listsToFill && !other.mended.cuesLost()) {
@@ -1418,6 +1450,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                     }
                 }
             }
+            analysisFiles = rekordboxHas.size();
             if (m.mended.cuesLost() && !oneLibraryRows.empty()) {
                 try {
                     const auto &tables = ctx.sharedForWholeSave<infrastructure::onelibrary::OneLibraryCueTables>(
@@ -1441,9 +1474,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                               + e.what() + ")");
                 }
             }
-            std::vector<domain::CuePoint> engineHas;
+            std::optional<std::vector<domain::CuePoint>> engineHas;
             for (const EngineRow &row : engineRows) {
-                if (engineHas.empty() && !row.track.cuesDamaged) {
+                if ((!engineHas || engineHas->empty()) && !row.track.cuesDamaged) {
                     engineHas = row.track.cues;
                 }
             }
@@ -1451,6 +1484,15 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 infrastructure::rekordbox::rescueCues(m.mended, rekordboxHas, engineHas);
             if (rescued.mayBeMissing) {
                 mendedCuesMayBeMissing += (mendedCuesMayBeMissing.empty() ? "" : ", ") + m.datPath;
+            }
+            if (rescued.fromEngine) {
+                mendedFromEngine += (mendedFromEngine.empty() ? "" : ", ") + m.datPath;
+            }
+            if (rescued.leftInPlace || rescued.leftInEngine) {
+                const QString where = rescued.leftInEngine          ? QStringLiteral("Engine")
+                    : *rescued.leftInPlace < analysisFiles ? QStringLiteral("another analysis file of the track")
+                                                           : QStringLiteral("Device Library Plus");
+                mendedNotTaken.emplace_back(m.datPath, where);
             }
             m.cues = std::move(rescued.cues);
         }
@@ -1941,7 +1983,8 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 notKept = true;
             }
             if (notKept) {
-                done.push_back("rekordbox's analysis not kept, as one of its files was damaged or missing");
+                done.push_back("rekordbox's analysis not kept, as one of its files was damaged or missing; "
+                               "exporting the track from rekordbox again brings its analysis back");
             }
             if (decision == KeepOriginal::CannotTell) {
                 if (kept) {
@@ -2097,9 +2140,18 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         }
         if (!mendedCuesMayBeMissing.empty()) {
             leftAlone("cue points may be missing from " + mendedCuesMayBeMissing
-                      + ": a cue list in it was damaged, and neither its other lists nor rekordbox's other library hold "
-                        "those cues");
+                      + ": a cue list in it was damaged, and nothing else on the stick can tell what was in it");
             saveNotesOf(ctx).cuesMayBeMissing[id()] = subject().toStdString();
+        }
+        if (!mendedFromEngine.empty()) {
+            leftAlone("a cue list in " + mendedFromEngine + " was damaged, rekordbox has no other list of it on the "
+                      "stick, and its hot cues were taken from Engine");
+            saveNotesOf(ctx).padsFromEngine[id()] = subject().toStdString();
+        }
+        for (const auto &[file, where] : mendedNotTaken) {
+            leftAlone("a cue list in " + file + " was damaged; rekordbox's own list does not have the cue points that "
+                      + where.toStdString() + " still has, so they were not brought back");
+            saveNotesOf(ctx).cuesNotBroughtBack[where][id()] = subject().toStdString();
         }
         if (!toWrite.empty()) {
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);

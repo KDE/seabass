@@ -269,7 +269,7 @@ void inOrder(std::vector<CuePoint> &cues)
 }
 
 RescuedCues rescue(const MendedTrackAnlz &set, const std::vector<std::vector<CuePoint>> &rekordbox,
-                       const std::vector<CuePoint> &engine)
+                       const std::optional<std::vector<CuePoint>> &engine)
 {
     RescuedCues rescued;
     rescued.cues = set.cues;
@@ -279,7 +279,7 @@ RescuedCues rescue(const MendedTrackAnlz &set, const std::vector<std::vector<Cue
             && std::abs(a.positionMs - b.positionMs) < domain::CueFallbackToleranceMs;
     };
     std::vector<std::vector<CuePoint>> all = rekordbox;
-    all.push_back(engine);
+    all.push_back(engine.value_or(std::vector<CuePoint>{}));
     for (CuePoint &cue : rescued.cues) {
         for (const auto &source : all) {
             const auto named = std::find_if(source.begin(), source.end(), [&](const CuePoint &other) {
@@ -314,28 +314,35 @@ RescuedCues rescue(const MendedTrackAnlz &set, const std::vector<std::vector<Cue
             });
         };
         std::for_each(rekordbox.front().begin(), rekordbox.front().end(), take);
-        rescued.mayBeMissing = !hasLost(rekordbox.front(), false)
-            && (hasLost(engine, true)
-                || std::any_of(rekordbox.begin() + 1, rekordbox.end(),
-                               [&](const auto &source) { return hasLost(source, false); }));
+        if (!hasLost(rekordbox.front(), false)) {
+            const auto other = std::find_if(rekordbox.begin() + 1, rekordbox.end(),
+                                            [&](const auto &source) { return hasLost(source, false); });
+            if (other != rekordbox.end()) {
+                rescued.leftInPlace = static_cast<std::size_t>(other - rekordbox.begin());
+            } else {
+                rescued.leftInEngine = engine && hasLost(*engine, true);
+            }
+        }
         return rescued;
     }
     // Engine keeps its loops on pads of their own: a hot cue goes first.
+    const std::size_t own = rescued.cues.size();
     for (const bool loops : {false, true}) {
-        for (const CuePoint &cue : engine) {
+        for (const CuePoint &cue : all.back()) {
             if (cue.kind == CuePoint::Kind::Hot && cue.isLoop == loops) {
                 take(cue);
             }
         }
     }
-    rescued.mayBeMissing = true;
+    rescued.fromEngine = rescued.cues.size() > own;
+    rescued.mayBeMissing = !engine || set.memoryLost;
     return rescued;
 }
 
 }  // namespace
 
 RescuedCues rescueCues(const MendedTrackAnlz &set, const std::vector<std::vector<CuePoint>> &rekordbox,
-                       const std::vector<CuePoint> &engine)
+                       const std::optional<std::vector<CuePoint>> &engine)
 {
     RescuedCues rescued = rescue(set, rekordbox, engine);
     inOrder(rescued.cues);

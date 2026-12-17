@@ -92,19 +92,28 @@ MendedTrackAnlz mendTrackAnlzFiles(const FoundAnlz &dat, const FoundAnlz &ext, c
 struct RescuedCues
 {
     std::vector<domain::CuePoint> cues;
-    // None of rekordbox's own places could be asked, or the first says
-    // there are none while another place, or Engine, has some.
+    // Lost, and nothing that could be asked can say whether there were any:
+    // no other place of rekordbox's, and no Engine, or memory cues, which
+    // Engine does not keep.
     bool mayBeMissing = false;
+    // Pads taken from Engine, as no place of rekordbox's could be asked.
+    bool fromEngine = false;
+    // The first of rekordbox's places says there are none of those that
+    // were lost, and they were not taken from where there are: the index
+    // of that other place, or Engine. The DJ may have deleted them.
+    std::optional<std::size_t> leftInPlace;
+    bool leftInEngine = false;
 };
 
 // The cues of a mended set: its own, and what it lost from the first of
 // `rekordbox` (the track's other analysis files, OneLibrary's cue table:
-// each whole), also where that one has none; with no such place the hot cues of `engine`. Engine's memory cue is its main
+// each whole), also where that one has none; with no such place (and an
+// `engine`: nullopt where it has no row, or one that is damaged) the hot cues of `engine`. Engine's memory cue is its main
 // cue, which Engine sets by itself, so it is never taken for the DJ's. An
 // own cue that only the legacy lists still hold has no name or exact
 // colour there, and gets them from the same cue elsewhere.
 RescuedCues rescueCues(const MendedTrackAnlz &set, const std::vector<std::vector<domain::CuePoint>> &rekordbox,
-                       const std::vector<domain::CuePoint> &engine);
+                       const std::optional<std::vector<domain::CuePoint>> &engine);
 
 // Whether an analysis file may be made where a row says it is and it is
 // not: a .DAT below /PIONEER/USBANLZ and nowhere else.
