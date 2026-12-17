@@ -65,10 +65,13 @@ elseif(MSVC)
 endif()
 
 # The grid analyzer filters a whole track ten times over, the mix meter
-# seven times: built optimized even in a Debug build (GCC and Clang), so a
-# test suite that analyzes audio is not several times slower for it.
+# seven times: built optimized even in a Debug build, and in a build with
+# no build type at all (which has no -O either), so a test suite that
+# analyzes audio is not several times slower for it. GCC and Clang only;
+# optimizing changes no result, as nothing above allows fast-math.
+set(_musicanalyze_unoptimized "$<OR:$<CONFIG:Debug>,$<CONFIG:>>")
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    set_source_files_properties(src/grid.cpp src/key.cpp src/mix.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+    set_source_files_properties(src/grid.cpp src/key.cpp src/mix.cpp PROPERTIES COMPILE_OPTIONS "$<${_musicanalyze_unoptimized}:-O2>")
 endif()
 
 # The library compiles without a warning under -Wall -Wextra; keep it so.
@@ -109,8 +112,10 @@ if(MUSICANALYZE_TESTS)
     # The test makes its audio with the same arithmetic on every machine,
     # as the library analyzes it (see above): a hit placed a sample apart
     # is another grid than the one in tests/results.txt.
+    # Optimized where the library's analyzers are (see above): the test
+    # makes and filters many tracks' worth of audio itself.
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(musicanalyze_test PRIVATE -ffp-contract=off)
+        target_compile_options(musicanalyze_test PRIVATE -ffp-contract=off "$<${_musicanalyze_unoptimized}:-O2>")
     elseif(MSVC)
         target_compile_options(musicanalyze_test PRIVATE /fp:precise)
     endif()
@@ -118,6 +123,11 @@ if(MUSICANALYZE_TESTS)
     add_executable(musicanalyze_mix_test tests/mix_test.cpp)
     target_link_libraries(musicanalyze_mix_test PRIVATE musicanalyze)
     set_target_properties(musicanalyze_mix_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(musicanalyze_mix_test PRIVATE -ffp-contract=off "$<${_musicanalyze_unoptimized}:-O2>")
+    elseif(MSVC)
+        target_compile_options(musicanalyze_mix_test PRIVATE /fp:precise)
+    endif()
     add_test(NAME musicanalyze_mix_test COMMAND musicanalyze_mix_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/mix_results.txt")
     # The documentation's contracts (thread safety, \brief/\param/\return/\since
     # on every public function), read from the headers at run time.
