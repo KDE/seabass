@@ -323,7 +323,8 @@ public:
     // (#362). Undo, and a change or save that fails, removes the new one
     // and gives this one its name back; nothing of it is written over.
     // Returns the new name. Throws when it cannot be noted or renamed,
-    // with the file where it was.
+    // with the file where it was, and for a file this save wrote itself:
+    // what goes bad that soon is the stick, not the file.
     std::string setAside(const std::string &file, const std::string &label);
     // A file this change moved from `from` to `to` whose note is held
     // elsewhere already (the pre-restore record of an Undo's own restore):
@@ -829,7 +830,21 @@ private:
         std::string from;
         std::string to;
         std::uintmax_t sizeBytes = 0;
+        // The change, and the save, had a checkpoint of either name before
+        // this move: it is undone before that checkpoint goes back.
+        bool afterChangeCheckpoint = false;
+        bool afterSaveCheckpoint = false;
+        bool setAside = false;  // by setAside()
     };
+    Move moveOf(const std::string &from, const std::string &to, std::uintmax_t sizeBytes) const;
+    // Undoes `moves` and puts `checkpoints` back, newest first where the two
+    // name the same file: a move after its file's checkpoint first, then the
+    // checkpoints, then the other moves. Over a file whose move could not be
+    // undone no checkpoint is written: it may be the only one of its bytes.
+    // Leaves in `moves` what did not go back.
+    std::optional<QString> putBackWithMoves(const std::vector<Checkpoint> &checkpoints, std::vector<Move> &moves,
+                                            bool Move::*afterCheckpoint, std::set<std::string> &notPutBack,
+                                            int &putBackCount);
     // Moves each file in `moves` back, newest first, and leaves in the list
     // the ones that did not go back; counts in `putBack` the ones that did
     // and returns the first error. A file still at `from` and not at `to`

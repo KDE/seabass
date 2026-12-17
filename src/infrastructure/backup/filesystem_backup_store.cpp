@@ -1557,6 +1557,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         std::uintmax_t sizeBytes = 0;
     };
     std::vector<PendingMove> moves;
+    std::set<std::string> keep;  // path keys `absent` lists and that stay
     for (std::size_t i = manifest.moved.size(); i > 0; --i) {
         const MovedNote &note = manifest.moved[i - 1];
         const fs::path from = resolveRecordedPath(note.from);
@@ -1569,24 +1570,35 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             m_lastRestoreError = "could not tell whether " + pathToUtf8(fromEc ? from : to) + " is there";
             return false;
         }
-        if (atFrom && !atTo) {
-            continue;  // never moved, or already back
-        }
         const auto listed = [&](const fs::path &path, const std::string &recorded) {
             return application::normalizedPathKey(pathToUtf8(resolveRecordedPath(recorded)))
                    == application::normalizedPathKey(pathToUtf8(path));
         };
+        const bool madeNew = std::any_of(manifest.absent.begin(), manifest.absent.end(),
+                                         [&](const std::string &recorded) { return listed(from, recorded); });
+        if (atFrom && !atTo) {
+            // Never moved, or already back. Set aside and deleted since, or
+            // back already: what has the name now is all there is of it, so
+            // it is not removed as the file the save made.
+            if (madeNew) {
+                keep.insert(application::normalizedPathKey(pathToUtf8(from)));
+                if (m_archiveRepairLog) {
+                    m_archiveRepairLog(pathToUtf8(from) + " is kept: the file it took the place of is no longer at "
+                                       + pathToUtf8(to));
+                }
+            }
+            continue;
+        }
         // Moved aside for a new file under its name (SaveContext::setAside()):
         // the record holds that name as absent too, so the new one is
         // removed below, before this one goes back.
-        const bool replaced = atFrom && atTo
-            && std::any_of(manifest.absent.begin(), manifest.absent.end(),
-                           [&](const std::string &recorded) { return listed(from, recorded); });
+        const bool replaced = atFrom && atTo && madeNew;
         // The way back of such a restore would write the new file over the
         // one that could not be read, before moving it.
         if (atTo && std::any_of(manifest.entries.begin(), manifest.entries.end(),
                                 [&](const auto &entry) { return listed(to, entry.second); })) {
-            m_lastRestoreError = pathToUtf8(to) + " could not be read when it was set aside, and this would write over it";
+            m_lastRestoreError = pathToUtf8(to) + " is as it was before Seabass made a new one: it could not be read, "
+                                 "and this would write over it. To have a new one again, run Analyse again for its track";
             return false;
         }
         if (atFrom == atTo && !replaced) {
@@ -1632,6 +1644,9 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // there now is kept the same way.
     for (const std::string &recorded : manifest.absent) {
         const fs::path target = resolveRecordedPath(recorded);
+        if (keep.contains(application::normalizedPathKey(pathToUtf8(target)))) {
+            continue;
+        }
         std::error_code existsEc;
         if (fs::exists(longPathSafe(target), existsEc) || existsEc) {
             currentPaths.push_back(pathToUtf8(target));
@@ -1695,6 +1710,9 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
     // restore refused for a damaged entry removes nothing.
     for (std::size_t i = 0; restored && i < manifest.absent.size(); ++i) {
         const fs::path target = resolveRecordedPath(manifest.absent[i]);
+        if (keep.contains(application::normalizedPathKey(pathToUtf8(target)))) {
+            continue;
+        }
         if (beforeRemovalHook()) {
             beforeRemovalHook()(pathToUtf8(target));
         }

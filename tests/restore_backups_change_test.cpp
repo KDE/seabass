@@ -16,6 +16,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -344,6 +345,132 @@ int main()
         assert(fs::exists(stuck) && "the stuck leftover is still there");
         std::cout << "case 7 (a leftover that cannot be removed warns, and keeps the restore) OK\n";
     }
+
+    // 8. A save set a file that could not be read aside for a new one (#362),
+    //    and its Undo fails after giving the old one its name back: in the
+    //    same change (the next record of the undo is refused), or in a later
+    //    one (the whole save goes back). Both files are as they were before
+    //    the undo; the old one, the only one of its kind, is not written over.
+    for (const bool laterChange : {false, true}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_restore_backups_aside");
+        SavedStick saved(scratch.path);
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        FilesystemBackupStore store(seabass::pathToUtf8(backupDir));
+        const fs::path dat = saved.pioneer / "USBANLZ" / "P001" / "ANLZ0000.DAT";
+        const fs::path aside = fs::path(dat) += ".unreadable";
+        const auto add = [&](const std::string &id) {
+            saved.backups.push_back({seabass::gui::pathToQString(backupDir), QString::fromStdString(id)});
+        };
+        if (!laterChange) {
+            // Restored after the one below: both ends there, so refused.
+            const fs::path one = scratch.path / "Contents" / "one.mp3";
+            const fs::path two = scratch.path / "Contents" / "two.mp3";
+            write(one, "audio");
+            write(two, "audio");
+            const std::string refused = store.backup({}, "moved-files").id;
+            store.recordMoved(refused, seabass::pathToUtf8(one), seabass::pathToUtf8(two), 5);
+            add(refused);
+        }
+        const std::string id = store.backup({}, "analyse-again").id;
+        store.recordMoved(id, seabass::pathToUtf8(dat), seabass::pathToUtf8(aside), 7);
+        write(aside, "old one");
+        store.recordAbsent(id, {seabass::pathToUtf8(dat)});
+        write(dat, "the new one");
+        add(id);
+
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+        ctx.beginChange({});
+        RestoreBackupsChange undo(saved.backups);
+        const ChangeOutcome outcome = undo.apply(ctx);
+        std::optional<QString> failure;
+        if (laterChange) {
+            assert(outcome.ok && read(dat) == "old one" && !fs::exists(aside));
+            ctx.endChange();
+            failure = ctx.rollBackSave();
+        } else {
+            assert(!outcome.ok);
+            failure = ctx.rollBackChange();
+            const auto saveFailure = ctx.rollBackSave();
+            failure = failure ? failure : saveFailure;
+        }
+        if (failure || read(dat) != "the new one" || read(aside) != "old one") {
+            std::cerr << "FAILED: a rolled-back undo of a file set aside, later change " << laterChange << ": \"" << read(dat)
+                      << "\" and aside \"" << read(aside) << "\" " << (failure ? failure->toStdString() : "") << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 8 (an undo that fails after a file set aside went back leaves both as they were) OK\n";
+
+    // 9. A file this save made itself is not set aside: the rollback removes
+    //    it, and what an earlier change of the save noted stays noted.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_set_aside_twice");
+        const SavedStick saved(scratch.path);
+        const fs::path dat = saved.pioneer / "USBANLZ" / "P001" / "ANLZ0000.DAT";
+        const fs::path aside = fs::path(dat) += ".unreadable";
+        write(aside, "from an earlier save");
+        write(saved.anlz, "old one");
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+        ctx.beginChange({});
+        ctx.protectForThisChange(seabass::pathToUtf8(dat));
+        write(dat, "made by change 1");
+        const std::string first = ctx.setAside(seabass::pathToUtf8(saved.anlz), "test");
+        write(saved.anlz, "made by change 1");
+        ctx.endChange();
+        ctx.beginChange({});
+        int refused = 0;
+        for (const fs::path &file : {dat, saved.anlz}) {
+            try {
+                ctx.setAside(seabass::pathToUtf8(file), "test");
+            } catch (const std::exception &e) {
+                refused += std::string(e.what()).find("Back up the stick") != std::string::npos ? 1 : 0;
+            }
+        }
+        const auto changeFailure = ctx.rollBackChange();
+        const auto saveFailure = ctx.rollBackSave();
+        if (refused != 2 || changeFailure || saveFailure || fs::exists(dat) || read(saved.anlz) != "old one"
+            || fs::exists(pathFromUtf8(first)) || read(aside) != "from an earlier save") {
+            std::cerr << "FAILED: set aside twice in one save: refused " << refused << ", made file there " << fs::exists(dat)
+                      << ", other \"" << read(saved.anlz) << "\"" << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 9 (a file the save made itself is not set aside, and goes when the save does) OK\n";
+
+    // 10. A file moved (#103) after an earlier change of the save wrote it:
+    //     back under its name first, then its bytes of before the save.
+    for (const bool moveFails : {false, true}) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_written_then_moved");
+        const SavedStick saved(scratch.path);
+        const fs::path from = scratch.path / "Contents" / "from.mp3";
+        const fs::path to = scratch.path / "Contents" / "to.mp3";
+        write(from, "before");
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+        ctx.beginChange({});
+        ctx.protectForThisChange(seabass::pathToUtf8(from));
+        write(from, "new tag");
+        ctx.endChange();
+        ctx.beginChange({});
+        ctx.noteMoved(seabass::pathToUtf8(from), seabass::pathToUtf8(to), "test");
+        fs::rename(from, to);
+        std::optional<QString> failure;
+        if (moveFails) {
+            failure = ctx.rollBackChange();
+            assert(read(from) == "new tag" && !fs::exists(to));
+        } else {
+            ctx.endChange();
+        }
+        const auto saveFailure = ctx.rollBackSave();
+        if (failure || saveFailure || read(from) != "before" || fs::exists(to)) {
+            std::cerr << "FAILED: written, then moved, move fails " << moveFails << ": \"" << read(from) << "\" "
+                      << (saveFailure ? saveFailure->toStdString() : "") << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 10 (a file written and then moved goes back to its place and its bytes) OK\n";
 
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;

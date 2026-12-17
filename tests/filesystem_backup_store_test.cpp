@@ -1386,11 +1386,35 @@ int main()
         }
         const auto kept = store.lastPreRestoreId();
         if (!kept || store.restore(*kept) || readFile(file) != "old one" || fs::exists(aside)
-            || store.lastRestoreError().find("could not be read when it was set aside") == std::string::npos) {
+            || store.lastRestoreError().find("run Analyse again for its track") == std::string::npos) {
             std::cerr << "FAILED: its way back is refused: " << store.lastRestoreError() << std::endl;
             return 1;
         }
         std::cout << "case: a file set aside for a new one goes back OK\n";
+    }
+
+    // The one set aside was deleted since: the new file is all there is of
+    // it, so the restore leaves it, does the rest, and says so in the log.
+    {
+        const fs::path stick = root / "aside-gone";
+        const fs::path file = stick / "PIONEER" / "ANLZ0000.DAT";
+        const fs::path aside = stick / "PIONEER" / "ANLZ0000.DAT.unreadable";
+        const fs::path other = stick / "PIONEER" / "ANLZ0000.EXT";
+        FilesystemBackupStore store(pathToUtf8(stick / "Seabass" / "backups"));
+        std::string logged;
+        store.setArchiveRepairLog([&](const std::string &note) { logged += note; });
+        writeFile(other, "before");
+        const auto record = store.backup({pathToUtf8(other)}, "aside");
+        writeFile(other, "after");
+        store.recordMoved(record.id, pathToUtf8(file), pathToUtf8(aside), 7);
+        store.recordAbsent(record.id, {pathToUtf8(file)});
+        writeFile(file, "the new one");
+        if (!store.restore(record.id) || !fs::exists(file) || readFile(file) != "the new one" || readFile(other) != "before"
+            || logged.find("is kept") == std::string::npos) {
+            std::cerr << "FAILED: a file set aside and gone: " << store.lastRestoreError() << logged << std::endl;
+            return 1;
+        }
+        std::cout << "case: a file set aside and deleted since keeps its new one OK\n";
     }
 
     // A record can hold a file as moved (#103): a note, not a copy, and
