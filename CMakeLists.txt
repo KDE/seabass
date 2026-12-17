@@ -4916,8 +4916,9 @@ if(TARGET seabass_edit)
         target_link_libraries(analysis_thread_priority_test PRIVATE seabass_gui_edit_session_testing seabass_edit
             seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
         add_test(NAME analysis_thread_priority_test COMMAND analysis_thread_priority_test)
+        # 77: started at nice 19, nothing could be lowered (Skipped, not Passed).
         set_tests_properties(analysis_thread_priority_test PROPERTIES
-            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" SKIP_RETURN_CODE 77)
 
         # #347: the export's controller with the real session; an answer
         # given while it is prepared supersedes the run in hand.

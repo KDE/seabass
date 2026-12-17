@@ -14,7 +14,9 @@
 #include <QTemporaryDir>
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -46,6 +48,10 @@ namespace
 {
 
 int failures = 0;
+
+// What the test returns when it could not measure: ctest's SKIP_RETURN_CODE
+// for it (CMakeLists.txt).
+constexpr int SkipReturnCode = 77;
 
 void check(bool ok, const std::string &what)
 {
@@ -194,9 +200,18 @@ void testMeasuredOnOneCore()
     const double share = static_cast<double>(counted[0]) / static_cast<double>(counted[0] + counted[1] + 1);
     std::cout << "case 3: on one core for 1 s the normal thread did " << static_cast<int>(share * 100.0 + 0.5)
               << "% of the counting, the lowered one the rest\n";
-    // Nice +10 weighs 110 against 1024: some 90 %. Well under that only if
-    // the lowering did nothing (50 %).
-    check(share > 0.75, "case 3: the normal thread goes first on a shared core");
+    // Each nice step weighs about 1.25 times less: ten steps (110 against
+    // 1024) give the normal thread some 90 %, nine (from nice 10 to the
+    // 19 cap, as under "nice ctest") some 88 %, one some 56 %. The bound is
+    // halfway from 50 % (the lowering did nothing) to that.
+    const int startedAt = thisThreadPriority();
+    const int steps = std::min(19, startedAt + infrastructure::system::BackgroundNiceSteps) - startedAt;
+    const double ratio = std::pow(1.25, steps);
+    const double expected = ratio / (1.0 + ratio);
+    const double bound = 0.5 + (expected - 0.5) / 2.0;
+    check(share > bound, "case 3: the normal thread goes first on a shared core (needs over "
+                             + std::to_string(static_cast<int>(bound * 100.0 + 0.5)) + "%, lowered by "
+                             + std::to_string(steps) + " steps)");
 }
 
 // The threads that close files later are started once and kept. Were the
@@ -243,16 +258,18 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     // As the application's main() does (case 4 checks it holds).
     infrastructure::startDeferredCloses();
-    // Started already well below normal (nice above 9, as under "nice -n
-    // 19 ctest"), the lowering has fewer than its ten steps left, or none,
-    // so cases 1 to 3 cannot tell it worked: they are skipped, and say so.
+    // The lowering is relative: the process's nice plus ten, at most 19.
+    // Started at 19 (the lowest), nothing can go lower, so cases 1 to 3
+    // cannot run: the test then reports itself skipped (SkipReturnCode,
+    // which ctest shows as Skipped), never passed. Anywhere below 19,
+    // as under "nice ctest" at 10, they run and need the workers strictly
+    // lower than the process.
     bool roomToLower = true;
 #if defined(__linux__)
-    if (const int startedAt = thisThreadPriority(); startedAt + infrastructure::system::BackgroundNiceSteps > 19) {
+    if (const int startedAt = thisThreadPriority(); startedAt >= 19) {
         roomToLower = false;
-        std::cout << "cases 1 to 3 skipped: this runs at nice " << startedAt << ", so the lowering has "
-                  << 19 - startedAt << " of its " << infrastructure::system::BackgroundNiceSteps
-                  << " steps left before 19, too few to measure. Run it at nice 9 or less.\n";
+        std::cout << "SKIPPED cases 1 to 3: this runs at nice " << startedAt
+                  << ", the lowest, so no thread can be lowered further. Run it at nice 18 or less.\n";
     }
 #endif
     if (roomToLower) {
@@ -269,6 +286,9 @@ int main(int argc, char **argv)
     if (failures != 0) {
         std::cerr << failures << " FAILED\n";
         return EXIT_FAILURE;
+    }
+    if (!roomToLower) {
+        return SkipReturnCode;
     }
     std::cout << "ALL PASSED\n";
     return EXIT_SUCCESS;
