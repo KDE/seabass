@@ -1215,7 +1215,7 @@ int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::stri
     if (!pairs) {
         throw std::runtime_error(
             "Seabass cannot read its list of the playlists that hold an Engine playlist's own tracks "
-            "on the Pioneer side (" + error + "), so it did not compare the playlists: it would take "
+            "on the Pioneer side (" + error + "), so it left the playlists of this library out: it would take "
             "them for playlists of their own. Restore the file from a backup in Manage Backups, or "
             "remove it to have Seabass start that list again.");
     }
@@ -1223,11 +1223,13 @@ int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::stri
         return 0;
     }
     // The library's tree, by id: which node a pairing names, and its
-    // titles (never cut from a path).
+    // titles (never cut from a path). For OneLibrary this copies
+    // exportLibrary.db, the cost that keeps it off save start; here it
+    // runs only when pairings exist and the user started the scan.
     const auto read = playlistPathsIn(format, pioneerPath);
     if (!read.error.empty()) {
         throw std::runtime_error("Seabass cannot read the playlists of " + format + " (" + read.error
-                                 + "), so it did not compare the playlists. Plug the stick in again and scan it "
+                                 + "), so it left the playlists of this library out. Plug the stick in again and scan it "
                                    "once more.");
     }
     std::vector<domain::TracksChildNode> tree;
