@@ -29,6 +29,7 @@
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/system/thread_priority.hpp"
 
 #ifdef SEABASS_HAVE_TAGLIB
 #include "infrastructure/audio/taglib_metadata_probe.hpp"
@@ -286,13 +287,19 @@ std::vector<std::shared_ptr<const ImportAnalysis>> analyseFiles(const std::vecto
         }
     };
     report(0);
+    // Each worker below normal priority (lowerThisThreadPriority()): the
+    // copy ahead of the same files, the window and the rest of the
+    // computer go first, and the analysis takes every core they leave.
+    // One worker too runs on a thread of its own, since the lowering
+    // cannot be undone on the caller's.
     const int workers = static_cast<int>(std::min<std::size_t>(std::max(1, jobs), std::max<std::size_t>(count, 1)));
-    if (workers <= 1) {
-        work();
-    } else {
+    if (count > 0) {
         std::vector<std::unique_ptr<QThread>> threads;
         for (int w = 0; w < workers; ++w) {
-            threads.emplace_back(QThread::create(work));
+            threads.emplace_back(QThread::create([&work]() {
+                infrastructure::system::lowerThisThreadPriority();
+                work();
+            }));
             threads.back()->start();
         }
         for (const auto &thread : threads) {

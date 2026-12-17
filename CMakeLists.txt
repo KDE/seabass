@@ -4905,6 +4905,20 @@ if(TARGET seabass_edit)
                 ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen" TIMEOUT ${_seabass_import_test_timeout})
         endforeach()
 
+        # The analysis of an import runs below normal priority, on every
+        # worker; on Linux it is measured on one shared core.
+        add_executable(analysis_thread_priority_test
+            src/gui/edit/track_import_prepare.cpp
+            src/gui/stick_catalogs.cpp
+            tests/analysis_thread_priority_test.cpp
+        )
+        target_include_directories(analysis_thread_priority_test PRIVATE src tests)
+        target_link_libraries(analysis_thread_priority_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml)
+        add_test(NAME analysis_thread_priority_test COMMAND analysis_thread_priority_test)
+        set_tests_properties(analysis_thread_priority_test PROPERTIES
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # #347: the export's controller with the real session; an answer
         # given while it is prepared supersedes the run in hand.
         add_executable(playlist_export_controller_test

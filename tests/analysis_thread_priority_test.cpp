@@ -1,0 +1,203 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The analysis of an import runs below normal priority, so the copy ahead
+// of its files and the window go first (lowerThisThreadPriority()):
+//   1. the call lowers the calling thread, and no other;
+//   2. analyseFiles() runs every analyser on a lowered thread, with one
+//      worker and with three, and leaves its caller's thread as it was;
+//   3. Linux: measured. Two threads that only count, on one core for a
+//      second, the one lowered: the normal one does most of the work.
+
+#include <QCoreApplication>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if defined(__linux__)
+#include <pthread.h>
+#include <sched.h>
+#endif
+
+#include "application/ports/cancellation_token.hpp"
+#include "gui/edit/changes/import_track_change.hpp"
+#include "gui/edit/track_import_prepare.hpp"
+#include "infrastructure/system/thread_priority.hpp"
+
+using namespace seabass;
+
+namespace
+{
+
+int failures = 0;
+
+void check(bool ok, const std::string &what)
+{
+    if (!ok) {
+        std::cerr << "FAIL: " << what << '\n';
+        ++failures;
+    }
+}
+
+// The calling thread's priority, as the system reports it. Bigger is
+// lower on Linux (nice); on macOS the QoS class; on Windows the priority.
+int thisThreadPriority()
+{
+#if defined(__linux__)
+    errno = 0;
+    return ::getpriority(PRIO_PROCESS, static_cast<id_t>(::syscall(SYS_gettid)));
+#elif defined(__APPLE__)
+    return static_cast<int>(::qos_class_self());
+#elif defined(_WIN32)
+    return ::GetThreadPriority(::GetCurrentThread());
+#else
+    return 0;
+#endif
+}
+
+bool isLowered(int priority, int normal)
+{
+#if defined(__linux__)
+    return priority > normal;
+#elif defined(__APPLE__)
+    (void)normal;
+    return priority == static_cast<int>(QOS_CLASS_UTILITY);
+#elif defined(_WIN32)
+    (void)normal;
+    return priority == THREAD_PRIORITY_BELOW_NORMAL;
+#else
+    (void)priority;
+    (void)normal;
+    return true;
+#endif
+}
+
+void testTheCallLowersOnlyTheCallingThread()
+{
+    const int normal = thisThreadPriority();
+    int inThread = normal;
+    bool took = false;
+    std::thread([&]() {
+        took = infrastructure::system::lowerThisThreadPriority();
+        inThread = thisThreadPriority();
+    }).join();
+    check(took, "case 1: the system takes the lower priority");
+    check(isLowered(inThread, normal), "case 1: the thread is lowered (" + std::to_string(inThread) + ")");
+    check(thisThreadPriority() == normal, "case 1: the caller's thread is as it was");
+}
+
+void testEveryAnalyserRunsLowered(int jobs)
+{
+    const int normal = thisThreadPriority();
+    const auto caller = std::this_thread::get_id();
+    std::mutex seen;
+    std::vector<int> priorities;
+    bool onCaller = false;
+    const gui::ImportAnalyser analyser = [&](const std::string &, const application::CancellationToken &,
+                                             std::string *) -> std::shared_ptr<const gui::ImportAnalysis> {
+        const std::lock_guard<std::mutex> lock(seen);
+        priorities.push_back(thisThreadPriority());
+        onCaller = onCaller || std::this_thread::get_id() == caller;
+        return nullptr;
+    };
+    const std::vector<std::string> files{"/nonexistent/a.mp3", "/nonexistent/b.mp3", "/nonexistent/c.mp3",
+                                         "/nonexistent/d.mp3", "/nonexistent/e.mp3"};
+    application::CancellationToken cancel;
+    gui::analyseFiles(files, analyser, jobs, cancel, {});
+    const std::string with = " (" + std::to_string(jobs) + " jobs)";
+    check(priorities.size() == files.size(), "case 2: every file is analysed" + with);
+    for (const int priority : priorities) {
+        check(isLowered(priority, normal),
+              "case 2: an analyser ran at " + std::to_string(priority) + ", not lowered" + with);
+    }
+    check(!onCaller, "case 2: no analyser runs on the caller's thread" + with);
+    check(thisThreadPriority() == normal, "case 2: the caller's thread is as it was" + with);
+}
+
+#if defined(__linux__)
+// Two threads on one core, each counting for a second; the second lowered
+// as the analysis is. Prints the share the normal one got.
+void testMeasuredOnOneCore()
+{
+    cpu_set_t allowed;
+    CPU_ZERO(&allowed);
+    if (::sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+        std::cout << "case 3: the cores this may run on cannot be read; not measured\n";
+        return;
+    }
+    int core = -1;
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (CPU_ISSET(cpu, &allowed)) {
+            core = cpu;
+            break;
+        }
+    }
+    check(core >= 0, "case 3: a core to run on");
+    std::atomic<bool> go{false};
+    std::atomic<bool> stop{false};
+    std::atomic<int> ready{0};
+    std::uint64_t counted[2] = {0, 0};
+    const auto counter = [&](int which) {
+        cpu_set_t one;
+        CPU_ZERO(&one);
+        CPU_SET(core, &one);
+        ::pthread_setaffinity_np(::pthread_self(), sizeof(one), &one);
+        if (which == 1) {
+            infrastructure::system::lowerThisThreadPriority();
+        }
+        ready.fetch_add(1);
+        while (!go.load()) {
+        }
+        std::uint64_t n = 0;
+        while (!stop.load(std::memory_order_relaxed)) {
+            ++n;
+        }
+        counted[which] = n;
+    };
+    std::thread normal(counter, 0);
+    std::thread lowered(counter, 1);
+    while (ready.load() < 2) {
+        std::this_thread::yield();
+    }
+    go.store(true);
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    stop.store(true);
+    normal.join();
+    lowered.join();
+    const double share = static_cast<double>(counted[0]) / static_cast<double>(counted[0] + counted[1] + 1);
+    std::cout << "case 3: on one core for 1 s the normal thread did " << static_cast<int>(share * 100.0 + 0.5)
+              << "% of the counting, the lowered one the rest\n";
+    // Nice +10 weighs 110 against 1024: some 90 %. Well under that only if
+    // the lowering did nothing (50 %).
+    check(share > 0.75, "case 3: the normal thread goes first on a shared core");
+}
+#endif
+
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    testTheCallLowersOnlyTheCallingThread();
+    testEveryAnalyserRunsLowered(1);
+    testEveryAnalyserRunsLowered(3);
+#if defined(__linux__)
+    testMeasuredOnOneCore();
+#endif
+    if (failures != 0) {
+        std::cerr << failures << " FAILED\n";
+        return EXIT_FAILURE;
+    }
+    std::cout << "ALL PASSED\n";
+    return EXIT_SUCCESS;
+}
