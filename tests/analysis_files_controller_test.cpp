@@ -11,15 +11,11 @@
 #include <QSignalSpy>
 #include <QVariantMap>
 
-#include <chrono>
-#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
-#include <mutex>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,7 +27,7 @@
 #include "gui/library_catalog_cache.hpp"
 #include "gui/qt_path.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
-#include "infrastructure/whole_file.hpp"
+#include "analysis_read_hold.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
@@ -64,38 +60,6 @@ void waitUntilDone(const AnalysisFilesController &controller, const std::functio
         }
     }
 }
-
-// Holds a check at the first analysis file it reads, so that what the test
-// does meanwhile always comes before the check's end. Set up once: the
-// worker of a check that was ended may still be at the hook.
-class Hold
-{
-public:
-    Hold()
-    {
-        infrastructure::readStopsAtForTesting() = [this](const std::string &path) -> std::optional<std::size_t> {
-            if (path.find("USBANLZ") != std::string::npos) {
-                std::unique_lock<std::mutex> lock(m_mutex);
-                // The limit is for a test that fails, not for one that passes.
-                m_changed.wait_for(lock, std::chrono::seconds(30), [this] { return !m_held; });
-            }
-            return std::nullopt;
-        };
-    }
-    void set(bool held)
-    {
-        {
-            const std::lock_guard<std::mutex> lock(m_mutex);
-            m_held = held;
-        }
-        m_changed.notify_all();
-    }
-
-private:
-    std::mutex m_mutex;
-    std::condition_variable m_changed;
-    bool m_held = false;
-};
 
 // A save of one change that writes nothing.
 class Nothing : public PendingChange
@@ -144,7 +108,7 @@ int main(int argc, char **argv)
         }
     }
 
-    static Hold hold;
+    tests::AnalysisReadHold &hold = tests::AnalysisReadHold::instance();
     AnalysisFilesController controller;
     check(controller.checked() ? "checked" : "", "", "nothing is checked by itself");
     controller.scan(pioneer);

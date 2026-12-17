@@ -404,8 +404,10 @@ TestCase {
 
         // A check stopped early may not have come to that track: it is
         // still broken, and the card does not say that none is.
+        stickFixture.holdAnalysisReads(true);
         files.scan(stick + "/PIONEER");
         files.stop();
+        stickFixture.holdAnalysisReads(false);
         tryVerify(() => !files.busy && files.checked, 60000);
         verify(files.stopped);
         verify(card.summary.startsWith("One track has a broken analysis file. The check was stopped after "), card.summary);

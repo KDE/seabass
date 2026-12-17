@@ -66,6 +66,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "../fixture_copy.hpp"
 #include "../onelibrary_rows_fixture.hpp"
+#include "../analysis_read_hold.hpp"
 #include "../nothing_else_running.hpp"
 #include "../scratch_path.hpp"
 #include "gui/seabass_settings.hpp"
@@ -1256,6 +1257,9 @@ public:
         }
         return ids;
     }
+
+    // A check of analysis files waits at the first one it reads.
+    Q_INVOKABLE void holdAnalysisReads(bool held) { seabass::tests::AnalysisReadHold::instance().set(held); }
 
     // The track's .EXT in a stick copy, damaged: its cues cannot be read.
     Q_INVOKABLE bool damageAnalysisFile(const QString &pioneerRoot, const QString &trackId)
@@ -5667,6 +5671,7 @@ int main(int argc, char **argv)
 {
     if (!runsLiveTests(argc, argv)) {
         seabass::tests::assumeNothingElseRunning();
+        seabass::tests::AnalysisReadHold::instance();
     }
     if (argc >= 3 && std::strcmp(argv[1], "--storm-quit") == 0) {
         return runStormQuitLeg(1, argv, argv[2]);
