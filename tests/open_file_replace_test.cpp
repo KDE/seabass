@@ -130,17 +130,37 @@ private:
 class HeldAndChanged
 {
 public:
-    HeldAndChanged(const fs::path &held, const fs::path &changes, std::chrono::milliseconds time = 800ms)
+    // `fromFirstAsk`: the times run from when Seabass first asks about the
+    // file, not from when this was made. For a rollback that follows: a
+    // save slowed by a loaded machine may look later than any time from
+    // the start, and a change made before Seabass looks at all is not one
+    // it can tell from its own.
+    HeldAndChanged(const fs::path &held, const fs::path &changes, std::chrono::milliseconds time = 800ms,
+                   bool fromFirstAsk = false)
+        : m_asked(!fromFirstAsk)
     {
 #if defined(_WIN32)
         m_handle = CreateFileW(held.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         check(m_handle != INVALID_HANDLE_VALUE, "the other program has " + pathToUtf8(held.filename()));
 #else
         const auto isHeld = [this, name = pathToUtf8(held)](const std::string &path) { return m_open && path == name; };
-        infrastructure::fileIsOpenForTesting() = isHeld;
-        infrastructure::fileIsUnreadableForTesting() = isHeld;
+        infrastructure::fileIsOpenForTesting() = [this, isHeld](const std::string &path) {
+            m_asked = m_asked || isHeld(path);
+            return isHeld(path);
+        };
+        infrastructure::fileIsUnreadableForTesting() = [this, isHeld](const std::string &path) {
+            m_asked = m_asked || isHeld(path);
+            return isHeld(path);
+        };
 #endif
         m_thread = std::thread([this, held, changes, time] {
+            while (!m_asked && !m_stop) {
+                std::this_thread::sleep_for(5ms);
+            }
+            if (!m_asked) {
+                close();
+                return;
+            }
             std::this_thread::sleep_for(300ms);
             if (changes == held) {
                 writeHeld(held);
@@ -179,6 +199,7 @@ private:
 #endif
     std::atomic<bool> m_open{true};
     std::atomic<bool> m_stop{false};
+    std::atomic<bool> m_asked;
     std::thread m_thread;
 };
 
@@ -732,7 +753,7 @@ int main()
             change(stick.db, [&](SaveContext &) { return writes(stick.db, "db after"); }),
             change(stick.pdb, [&](SaveContext &) {
                 (void)writes(stick.pdb, "pdb after");
-                other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
+                other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true);
                 return ChangeOutcome::failure("refused on purpose");
             }),
         });
@@ -1008,7 +1029,10 @@ int main()
     }
     // m.db with a log beside it: never one program's database beside the
     // other's log.
-    for (const bool inRollback : {false, true}) {
+    // The rollback case also as a save that looks late, as on a loaded
+    // machine: the other program must still be seen to have changed m.db.
+    for (const auto [inRollback, lateBy] :
+         std::initializer_list<std::pair<bool, std::chrono::milliseconds>>{{false, 0ms}, {true, 0ms}, {true, 500ms}}) {
         const Stick stick("theirs_with_a_log");
         const fs::path wal = pathFromUtf8(pathToUtf8(stick.db) + "-wal");
         const fs::path shm = pathFromUtf8(pathToUtf8(stick.db) + "-shm");
@@ -1019,14 +1043,15 @@ int main()
             write(shm, "shm");
             if (inRollback) {
                 (void)writes(stick.db, "db after");
-                other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
+                other = std::make_unique<HeldAndChanged>(stick.db, stick.db, 800ms, true);
+                std::this_thread::sleep_for(lateBy);
                 return ChangeOutcome::failure("refused on purpose");
             }
             other = std::make_unique<HeldAndChanged>(stick.db, stick.db);
             return writes(stick.db, "db after");
         })});
         other.reset();
-        leftToThem(stick, result, "m.db", inRollback ? "a log, in the rollback" : "a log, in the write");
+        leftToThem(stick, result, "m.db", inRollback ? (lateBy > 0ms ? "a log, in a rollback begun late" : "a log, in the rollback") : "a log, in the write");
         check(read(stick.db) == "theirs", "m.db stays theirs");
         if (inRollback) {
             check(!fs::exists(wal), "the log put back before that is not left beside it");
