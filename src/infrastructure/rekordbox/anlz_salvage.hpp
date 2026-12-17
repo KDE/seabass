@@ -23,8 +23,8 @@ struct SalvagedAnlz
 {
     // A valid file, to be merged with the new analysis as a healthy one is
     // (mergeTrackAnlzFiles()): the header and the path of the new file,
-    // every section of the damaged one that is whole, its old grid and
-    // waveforms among them, and an empty list for each cue list that is
+    // every section of the damaged one that is whole and of a kind Seabass
+    // knows, its old grid and waveforms among them, and an empty list for each cue list that is
     // not. Without its old grid the merge drops the phrases, which count
     // that grid's beats.
     AnlzFile file;
@@ -44,6 +44,10 @@ SalvagedAnlz salvageAnlz(const std::string &damaged, const AnlzFile &built);
 // Whether every cue list in `file` parses whole: a file can be a sound
 // chain of sections and still hold a broken one.
 bool cueListsAreWhole(const AnlzFile &file);
+
+// Whether `file`'s beat grid, if it has one, has room for the beats it
+// counts.
+bool gridIsWhole(const AnlzFile &file);
 
 // One of a track's analysis files as it was found: sound, damaged (its
 // bytes, all of them), or not there (neither).
@@ -88,14 +92,14 @@ MendedTrackAnlz mendTrackAnlzFiles(const FoundAnlz &dat, const FoundAnlz &ext, c
 struct RescuedCues
 {
     std::vector<domain::CuePoint> cues;
-    // What was lost was found in none of rekordbox's own places: there may
-    // have been more. Engine's count as found, but not as all.
+    // None of rekordbox's own places could be asked, or the first says
+    // there are none while another place, or Engine, has some.
     bool mayBeMissing = false;
 };
 
 // The cues of a mended set: its own, and what it lost from the first of
 // `rekordbox` (the track's other analysis files, OneLibrary's cue table:
-// each whole), else the hot cues of `engine`. Engine's memory cue is its main
+// each whole), also where that one has none; with no such place the hot cues of `engine`. Engine's memory cue is its main
 // cue, which Engine sets by itself, so it is never taken for the DJ's. An
 // own cue that only the legacy lists still hold has no name or exact
 // colour there, and gets them from the same cue elsewhere.

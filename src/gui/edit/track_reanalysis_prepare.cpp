@@ -268,6 +268,7 @@ AnalysisFilesNow analysisFilesNow(const PlaylistFile &file, const fs::path &root
         };
         const auto datBytes = read(dat);
         const auto extBytes = read(fs::path(dat).replace_extension("EXT"));
+        read(fs::path(dat).replace_extension("2EX"));
         now.extMissing = now.extMissing
             || (!extBytes && datBytes && infrastructure::rekordbox::foundAnlz(*datBytes).sound.has_value());
     }

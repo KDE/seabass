@@ -97,6 +97,57 @@ bool cueListIsWhole(const AnlzRawSection &section)
     }
 }
 
+constexpr std::uint32_t nameOf(const char (&text)[5])
+{
+    std::uint32_t name = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        name = name << 8 | static_cast<unsigned char>(text[i]);
+    }
+    return name;
+}
+
+// Whether a section out of a damaged file can go into a new one: of a kind
+// Seabass knows, with a body of just the size its own header counts (so in
+// every one of the 6599 files rekordbox wrote that this was tried on). A
+// name and a length that fit can come about by chance behind a bad length,
+// and a player may refuse the file for one such section.
+bool sectionIsWhole(const AnlzRawSection &section)
+{
+    if (isCueListSection(section.fourcc)) {
+        return cueListIsWhole(section);
+    }
+    const std::string &bytes = section.rawBytes;
+    const std::size_t header = readU32BE(bytes, 4);
+    const auto holds = [&](std::size_t usualHeader, auto &&count) {
+        return header == usualHeader && bytes.size() >= header && bytes.size() - header == count();
+    };
+    const auto product = [&](std::size_t at) {
+        return static_cast<std::uint64_t>(readU32BE(bytes, at)) * readU32BE(bytes, at + 4);
+    };
+    switch (section.fourcc) {
+    case nameOf("PQTZ"):
+        return holds(24, [&] { return std::uint64_t{readU32BE(bytes, 20)} * 8; });
+    case nameOf("PQT2"):
+        return holds(56, [&] { return std::uint64_t{readU32BE(bytes, 40)} * 2; });
+    case nameOf("PWAV"):
+    case nameOf("PWV2"):
+        return holds(20, [&] { return std::uint64_t{readU32BE(bytes, 12)}; });
+    case nameOf("PWV3"):
+    case nameOf("PWV4"):
+    case nameOf("PWV5"):
+    case nameOf("PWV7"):
+        return holds(24, [&] { return product(12); });
+    case nameOf("PWV6"):
+        return holds(20, [&] { return product(12); });
+    case nameOf("PWVC"):
+        return holds(14, [] { return std::uint64_t{6}; });
+    case nameOf("PSSI"):
+        return holds(32, [&] { return std::uint64_t{readU32BE(bytes, 12)} * readU16BE(bytes, 16); });
+    default:
+        return false;
+    }
+}
+
 using domain::CuePoint;
 
 // A mended pair, for the cue reader.
@@ -145,7 +196,7 @@ FoundAnlz foundAnlz(std::string bytes)
 {
     try {
         AnlzFile file = AnlzFile::fromBytes(bytes, "an analysis file");
-        if (cueListsAreWhole(file)) {
+        if (cueListsAreWhole(file) && gridIsWhole(file)) {
             return {std::move(file), std::nullopt};
         }
     } catch (const std::exception &) {
@@ -194,8 +245,11 @@ MendedTrackAnlz mendTrackAnlzFiles(const FoundAnlz &dat, const FoundAnlz &ext, c
     if (set.listsToFill) {
         PairInMemory pair(set.files.dat->toBytes(),
                           set.files.ext ? std::optional(set.files.ext->toBytes()) : std::nullopt);
-        set.cues = readAnalysisFileCues(pair, "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT")
-                       .value_or(std::vector<CuePoint>{});
+        auto cues = readAnalysisFileCues(pair, "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT");
+        if (!cues) {
+            throw std::runtime_error("the cue lists of the mended analysis files do not read back");
+        }
+        set.cues = std::move(*cues);
     }
     return set;
 }
@@ -251,14 +305,20 @@ RescuedCues rescue(const MendedTrackAnlz &set, const std::vector<std::vector<Cue
         }
     };
     if (!rekordbox.empty()) {
-        // One that has cues to give before one that has none.
-        const auto gives = std::find_if(rekordbox.begin(), rekordbox.end(), [&](const auto &source) {
-            return std::any_of(source.begin(), source.end(), [&](const CuePoint &cue) { return isLost(set, cue); });
-        });
-        if (gives != rekordbox.end()) {
-            std::for_each(gives->begin(), gives->end(), take);
-            return rescued;
-        }
+        // The first speaks for rekordbox, also when it says that there are
+        // none: what only another place still has, the DJ may have deleted.
+        // Not taken, then, but said.
+        const auto hasLost = [&](const std::vector<CuePoint> &source, bool pads) {
+            return std::any_of(source.begin(), source.end(), [&](const CuePoint &cue) {
+                return isLost(set, cue) && (!pads || cue.kind == CuePoint::Kind::Hot);
+            });
+        };
+        std::for_each(rekordbox.front().begin(), rekordbox.front().end(), take);
+        rescued.mayBeMissing = !hasLost(rekordbox.front(), false)
+            && (hasLost(engine, true)
+                || std::any_of(rekordbox.begin() + 1, rekordbox.end(),
+                               [&](const auto &source) { return hasLost(source, false); }));
+        return rescued;
     }
     // Engine keeps its loops on pads of their own: a hot cue goes first.
     for (const bool loops : {false, true}) {
@@ -268,7 +328,7 @@ RescuedCues rescue(const MendedTrackAnlz &set, const std::vector<std::vector<Cue
             }
         }
     }
-    rescued.mayBeMissing = rekordbox.empty() || rescued.cues.size() > set.cues.size();
+    rescued.mayBeMissing = true;
     return rescued;
 }
 
@@ -280,6 +340,19 @@ RescuedCues rescueCues(const MendedTrackAnlz &set, const std::vector<std::vector
     RescuedCues rescued = rescue(set, rekordbox, engine);
     inOrder(rescued.cues);
     return rescued;
+}
+
+bool gridIsWhole(const AnlzFile &file)
+{
+    return std::all_of(file.sections.begin(), file.sections.end(), [](const AnlzRawSection &section) {
+        if (section.fourcc != nameOf("PQTZ")) {
+            return true;
+        }
+        const std::string &bytes = section.rawBytes;
+        const std::size_t header = readU32BE(bytes, 4);
+        return header >= 24 && header <= bytes.size()
+            && std::uint64_t{readU32BE(bytes, 20)} * 8 <= bytes.size() - header;
+    });
 }
 
 bool cueListsAreWhole(const AnlzFile &file)
@@ -301,9 +374,9 @@ SalvagedAnlz salvageAnlz(const std::string &damaged, const AnlzFile &built)
     std::vector<AnlzRawSection> found;
     while (at < damaged.size()) {
         if (auto section = sectionAt(damaged, at)) {
-            // A cue list that does not parse may have a wrong length: what
-            // lies inside it is looked at too.
-            if (!isCueListSection(section->fourcc) || cueListIsWhole(*section)) {
+            // One that does not parse may have a wrong length: what lies
+            // inside it is looked at too.
+            if (sectionIsWhole(*section)) {
                 at += section->rawBytes.size();
                 found.push_back(std::move(*section));
                 continue;
@@ -335,7 +408,7 @@ SalvagedAnlz salvageAnlz(const std::string &damaged, const AnlzFile &built)
             section.rawBytes = same->rawBytes;
         }
     }
-    // The old grid and waveforms, the phrases, and sections nobody knows.
+    // The old grid and waveforms, and the phrases.
     for (AnlzRawSection &section : found) {
         const bool there = std::any_of(salvaged.file.sections.begin(), salvaged.file.sections.end(),
                                        [&](const AnlzRawSection &one) { return one.fourcc == section.fourcc; });

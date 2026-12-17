@@ -988,7 +988,7 @@ infrastructure::rekordbox::FoundAnlz foundAnlzAt(const std::string &path, std::s
     try {
         // Read this way a sound file is not written over once it changed.
         AnlzFile sound = AnlzFile::readRaw(path);
-        if (infrastructure::rekordbox::cueListsAreWhole(sound)) {
+        if (infrastructure::rekordbox::cueListsAreWhole(sound) && infrastructure::rekordbox::gridIsWhole(sound)) {
             found.sound = std::move(sound);
             return found;
         }
@@ -1058,9 +1058,9 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
         infrastructure::local::KeptAnlzFileSet before;
         // What was damaged or not there, and the cues left in it.
         infrastructure::rekordbox::MendedTrackAnlz mended;
-        // Whether `before` is rekordbox's analysis: a set without its .DAT
-        // or .EXT would, put back, take the cue lists away.
-        bool canBeKept() const { return !mended.datMade && !mended.extMade; }
+        // Whether `before` is rekordbox's analysis: its grid is in the .DAT.
+        // Beside a sound one a damaged .EXT is kept as it was mended.
+        bool canBeKept() const { return !mended.datMade; }
         // The cues its emptied lists are filled with.
         std::optional<std::vector<domain::CuePoint>> cues;
     };
@@ -1118,6 +1118,20 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             if (file->sound) {
                 *bytes = file->sound->toBytes();
             }
+        }
+        if (found[0].sound && found[1].damaged) {
+            // What was whole in it, and the new waveforms for those that
+            // were not: they show the same audio, and a restore takes the
+            // file as it is kept, all but its cue lists. Not the new grid.
+            AnlzFile ext = *set.mended.files.ext;
+            for (const auto &section : set.merged.files.ext->sections) {
+                const bool there = std::any_of(ext.sections.begin(), ext.sections.end(),
+                                               [&](const auto &one) { return one.fourcc == section.fourcc; });
+                if (!there && section.rawBytes.starts_with("PWV")) {
+                    ext.sections.push_back(section);
+                }
+            }
+            set.before.ext = ext.toBytes();
         }
         merges.push_back(std::move(set));
     }
@@ -1436,7 +1450,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
             infrastructure::rekordbox::RescuedCues rescued =
                 infrastructure::rekordbox::rescueCues(m.mended, rekordboxHas, engineHas);
             if (rescued.mayBeMissing) {
-                mendedCuesMayBeMissing = m.datPath;
+                mendedCuesMayBeMissing += (mendedCuesMayBeMissing.empty() ? "" : ", ") + m.datPath;
             }
             m.cues = std::move(rescued.cues);
         }

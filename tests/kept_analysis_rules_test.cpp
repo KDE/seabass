@@ -92,7 +92,8 @@
 //     points were to go back and cannot is refused whole, and the review
 //     shows it when it can know.
 // 26. A damaged analysis file (#362) is made new and never kept as
-//     rekordbox's original: without an earlier original nothing is kept, one
+//     rekordbox's original: a damaged .EXT leaves the sound .DAT's grid to
+//     be kept, with a damaged .DAT and no earlier original nothing is, one
 //     kept earlier stays byte for byte and can be restored, and a set whose
 //     .2EX alone is damaged is kept without it.
 //
@@ -2362,14 +2363,30 @@ int main(int argc, char **argv)
             writeBytes(anlzOf(name, extension), bytes.substr(0, bytes.size() / 2));
             invalidate();
         };
-        const std::string theirs = exportOver("h one.wav", 27);
-        harm("h one.wav", "EXT");
-        analyseAgainStaged(QStringLiteral("HarmNone"), "26: a damaged .EXT");
-        savedClean("26: a damaged .EXT");
+        std::string theirs = exportOver("h one.wav", 27);
+        harm("h one.wav", "DAT");
+        analyseAgainStaged(QStringLiteral("HarmNone"), "26: a damaged .DAT, none kept");
+        savedClean("26: a damaged .DAT, none kept");
         allSound("h one.wav");
         require(!fs::exists(keptFile(keyOf("h one.wav"))), "26: what is left of a damaged file is not kept");
         require(gridOf("h one.wav") != theirs && logText().find("rekordbox's analysis not kept") != std::string::npos,
                 "26: the new grid is in, and the log says that nothing was kept");
+
+        // Beside a sound .DAT, which has rekordbox's grid, a damaged .EXT
+        // costs the track nothing of its original but what was broken.
+        theirs = exportOver("h one.wav", 33);
+        harm("h one.wav", "EXT");
+        analyseAgainStaged(QStringLiteral("HarmNone"), "26: a damaged .EXT");
+        savedClean("26: a damaged .EXT");
+        allSound("h one.wav");
+        require(gridOf("h one.wav") != theirs, "26: the new grid is in beside a damaged .EXT");
+        require(fs::exists(keptFile(keyOf("h one.wav"))), "26: the sound .DAT is kept beside a damaged .EXT");
+        require(keptOf(keyOf("h one.wav")).entry.originalGrid == theirs, "26: with rekordbox's grid");
+        require(restore(QStringLiteral("HarmNone")).value("staged").toInt() == 1, "26: which can be restored");
+        savedClean("26: the restore beside a damaged .EXT");
+        allSound("h one.wav");
+        require(gridOf("h one.wav") == theirs, "26: rekordbox's grid is back beside a damaged .EXT");
+        require(bytesOf(anlzOf("h one.wav", "EXT")).find("PWV3") != std::string::npos, "26: with a waveform");
 
         exportOver("h two.wav", 29);
         analyseAgainStaged(QStringLiteral("HarmKept"), "26: the original is kept");

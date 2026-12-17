@@ -6159,7 +6159,8 @@ int main(int argc, char **argv)
             //      three. Each is a sound file with the new grid afterwards,
             //      every cue is where it was, in the newer lists and the
             //      older ones, from what is left of them, else from
-            //      OneLibrary's cue table, else Engine's pads; the summary
+            //      OneLibrary's cue table, and only where neither can be
+            //      asked from Engine's pads; the summary
             //      names the track only where some may be gone. Undo puts
             //      the damaged bytes back, and takes away what was not there.
             using infrastructure::rekordbox::AnlzFile;
@@ -6202,6 +6203,12 @@ int main(int argc, char **argv)
                 oneLibrary("DELETE FROM content WHERE analysisDataFilePath = '" + row.analysisFile + "';");
             };
             const std::vector<Damage> damages{
+                {"a grid that counts more beats than it has",
+                 [&](const Three &f, const domain::Track &) {
+                     std::string bytes = *bytesAt(f[0]);
+                     bytes.replace(bytes.find("PQTZ") + 20, 4, std::string("\x00\xff\xff\xff", 4));
+                     put(f[0], bytes);
+                 }},
                 {"an empty .DAT", [&](const Three &f, const domain::Track &) { put(f[0], ""); }},
                 {"an empty .EXT", [&](const Three &f, const domain::Track &) { put(f[1], ""); }},
                 {"an empty .2EX", [&](const Three &f, const domain::Track &) { put(f[2], ""); }},
@@ -6237,7 +6244,7 @@ int main(int argc, char **argv)
                          put(file, "not one");
                      }
                  },
-                 Damage::Pads, true},
+                 Damage::None, true},
             };
             QStringList wrong;
             int number = 0;
@@ -6308,7 +6315,11 @@ int main(int argc, char **argv)
                     cues += (one.kind == domain::CuePoint::Kind::Hot ? "H" + std::to_string(one.hotCueNumber) : "M") + "@"
                             + std::to_string(std::lround(one.positionMs)) + " ";
                 }
-                const std::string wanted = damage.cues == Damage::All ? "H1@4000 H5@9000 M@14000 " : "H1@4000 H5@9000 ";
+                // With OneLibrary's table read whole and empty, the pads
+                // Engine still has may be ones deleted in rekordbox.
+                const std::string wanted = damage.cues == Damage::All ? "H1@4000 H5@9000 M@14000 "
+                    : damage.cues == Damage::Pads                     ? "H1@4000 H5@9000 "
+                                                                      : "";
                 // The older lists, as an older player reads them.
                 std::string older;
                 for (const std::size_t i : {0, 1}) {
@@ -6335,7 +6346,7 @@ int main(int argc, char **argv)
                           << (wanted == cues ? "" : " WRONG CUES") << "\n    " << summary.toStdString() << std::endl;
                 const int olderCues = static_cast<int>(std::count(older.begin(), older.end(), '1'));
                 if (!sound || !onNewGrid || cues != wanted || named != damage.named || !said || !back
-                    || olderCues != (damage.cues == Damage::All ? 3 : 2)) {
+                    || olderCues != (damage.cues == Damage::All ? 3 : damage.cues == Damage::Pads ? 2 : 0)) {
                     wrong << QString::fromLatin1(damage.what);
                 }
             }

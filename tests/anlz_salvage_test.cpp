@@ -193,12 +193,16 @@ void rescues()
     const std::vector<CuePoint> engine{hot(5, 5500), hot(6, 6000), hot(6, 6100, {}, true), hot(7, 7100, {}, true), memory(1)};
     check(said(rescueCues(set, {table}, engine)) == "1@1000 5@5000 M@7000 ",
           "what is lost from rekordbox's other place, and nothing the set itself speaks for");
-    check(said(rescueCues(set, {{}, table}, engine)) == "1@1000 5@5000 M@7000 ", "from the first that has any");
+    check(said(rescueCues(set, {{}, table}, {})) == "1@1000 missing",
+          "the first place speaks, also with none: not taken from the next, and said");
     check(said(rescueCues(set, {{}}, {})) == "1@1000 ", "a track without cues is not said to have lost any");
     check(said(rescueCues(set, {}, {})) == "1@1000 missing", "nothing to ask: said");
     check(said(rescueCues(set, {}, engine)) == "1@1000 5@5500 6@6000 7L@7100 missing",
           "Engine's pads, a hot cue before a loop, never its main cue, and said");
-    check(said(rescueCues(set, {{}}, engine)) == "1@1000 5@5500 6@6000 7L@7100 missing", "also where rekordbox has none");
+    check(said(rescueCues(set, {{}}, engine)) == "1@1000 missing",
+          "pads only Engine still has may have been deleted in rekordbox: not taken, and said");
+    check(said(rescueCues(set, {{}}, {memory(1)})) == "1@1000 ", "Engine's main cue says nothing of that");
+    check(said(rescueCues(set, {table}, {hot(8, 8000)})) == "1@1000 5@5000 M@7000 ", "nor a pad beside a table that has some");
 }
 
 }  // namespace
@@ -223,6 +227,39 @@ int main()
     damage(".EXT", ext, builtExt);
 
     rescues();
+
+    // Sections nobody can check stay behind: one of no known kind, and one
+    // whose body is not of the size its header counts.
+    {
+        const auto be = [](std::uint32_t v) {
+            return std::string{static_cast<char>(v >> 24), static_cast<char>(v >> 16), static_cast<char>(v >> 8),
+                               static_cast<char>(v)};
+        };
+        const std::string unknown = "PZZZ" + be(12) + be(32) + std::string(20, 'x');
+        const std::string wrongSize = "PWV4" + be(24) + be(44) + be(6) + be(1200) + be(0) + std::string(20, 'x');
+        const std::string phrases = "PSSI" + be(32) + be(56) + be(24) + std::string("\x00\x02", 2) + std::string(38, 'x');
+        const AnlzFile whole = AnlzFile::fromBytes(ext, "ext");
+        const std::string cut = whole.headerBytes + unknown + wrongSize + phrases + ext.substr(whole.headerBytes.size())
+                                + "PWV";
+        const SalvagedAnlz salvaged = salvageAnlz(cut, builtExt);
+        const std::string bytes = salvaged.file.toBytes();
+        check(bytes.find("PZZZ") == std::string::npos, "a section of no known kind is not carried over");
+        check(bytes.find(wrongSize) == std::string::npos, "nor one with a body of another size than it counts");
+        check(bytes.find(phrases) == std::string::npos, "nor such phrases");
+        check(!salvaged.cuesMayBeMissing && cueListsOf(salvaged.file) == cueListsOf(whole),
+              "the cue lists behind them are");
+        const auto grid = std::find_if(whole.sections.begin(), whole.sections.end(),
+                                       [](const auto &section) { return section.rawBytes.starts_with("PWV3"); });
+        check(grid == whole.sections.end() || bytes.find(grid->rawBytes) != std::string::npos, "and a whole waveform");
+    }
+    // A grid that counts more beats than it has room for is damage.
+    {
+        std::string bad = dat;
+        const std::size_t at = bad.find("PQTZ");
+        bad.replace(at + 20, 4, std::string("\x00\xff\xff\xff", 4));
+        check(foundAnlz(dat).sound.has_value() && foundAnlz(bad).damaged.has_value(), "a bad beat count is damage");
+        check(salvageAnlz(bad, builtDat).file.toBytes().find("PQTZ") == std::string::npos, "and that grid stays behind");
+    }
 
     // A set: which cues nothing in it speaks for any more.
     const auto mend = [&](const std::optional<std::string> &d, const std::optional<std::string> &e) {
