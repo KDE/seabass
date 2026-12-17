@@ -1291,7 +1291,7 @@ int main(int argc, char **argv)
         {
             makeFolder("Blocked", "", {});
             const std::string before = pairsText();
-            const fs::path inTheWay = pairsFile.string() + ".tmp-seabass-write";
+            const fs::path inTheWay = pathFromUtf8(pathToUtf8(pairsFile) + ".tmp-seabass-write");
             fs::create_directories(inTheWay);
             std::ofstream(inTheWay / "keep") << "x";
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
