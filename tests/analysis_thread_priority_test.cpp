@@ -241,11 +241,27 @@ void testDeferredClosesRunAtNormalPriority()
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
-    testTheCallLowersOnlyTheCallingThread();
-    testEveryAnalyserRunsLowered(1);
-    testEveryAnalyserRunsLowered(3);
+    // Started already well below normal (nice above 9, as under "nice -n
+    // 19 ctest"), the lowering has fewer than its ten steps left, or none,
+    // so cases 1 to 3 cannot tell it worked: they are skipped, and say so.
+    bool roomToLower = true;
 #if defined(__linux__)
-    testMeasuredOnOneCore();
+    if (const int startedAt = thisThreadPriority(); startedAt + infrastructure::system::BackgroundNiceSteps > 19) {
+        roomToLower = false;
+        std::cout << "cases 1 to 3 skipped: this runs at nice " << startedAt << ", so the lowering has "
+                  << 19 - startedAt << " of its " << infrastructure::system::BackgroundNiceSteps
+                  << " steps left before 19, too few to measure. Run it at nice 9 or less.\n";
+    }
+#endif
+    if (roomToLower) {
+        testTheCallLowersOnlyTheCallingThread();
+        testEveryAnalyserRunsLowered(1);
+        testEveryAnalyserRunsLowered(3);
+#if defined(__linux__)
+        testMeasuredOnOneCore();
+#endif
+    }
+#if defined(__linux__)
     testDeferredClosesRunAtNormalPriority();
 #endif
     if (failures != 0) {
