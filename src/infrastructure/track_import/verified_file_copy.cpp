@@ -5,6 +5,7 @@
 #include "infrastructure/track_import/verified_file_copy.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <initializer_list>
 #include <mutex>
@@ -322,33 +323,78 @@ std::string waitingKey(const fs::path &waiting)
     return application::normalizedPathKey(pathToUtf8(waiting.lexically_normal()));
 }
 
-std::vector<fs::path> sweep(const fs::path &stickRoot, const fs::path &folder)
+// A folder of its own, told both ways: symlink_status() and the
+// junction-aware folderKind() (MinGW's library sees no links on Windows).
+bool realFolder(const fs::path &path)
 {
-    std::vector<fs::path> removed;
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(longPathSafe(path), ec)) || ec) {
+        return false;
+    }
+    return isRealFolder(path, ec) && !ec;
+}
+
+// `folder` itself when it is `stickRoot` or inside it and the root and
+// every folder from it down to `folder` is a real folder, never a link,
+// so nothing outside the stick is reached; otherwise nothing.
+std::optional<fs::path> realChainTo(const fs::path &stickRoot, const fs::path &folder)
+{
     const fs::path root = stickRoot.lexically_normal();
     const fs::path relative = folder.lexically_normal().lexically_relative(root);
     if (relative.empty() || relative.is_absolute() || *relative.begin() == "..") {
-        return removed;
+        return std::nullopt;
     }
-    // The root and every folder below it on the way: a folder, never a
-    // link, so nothing outside the stick is reached.
     fs::path at = root;
-    std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(longPathSafe(at), ec)) || ec) {
-        return removed;
+    if (!realFolder(at)) {
+        return std::nullopt;
     }
     for (const fs::path &segment : relative) {
         if (segment.empty() || segment == ".") {
             continue;
         }
         if (segment == "..") {
-            return removed;
+            return std::nullopt;
         }
         at /= segment;
-        if (!fs::is_directory(fs::symlink_status(longPathSafe(at), ec)) || ec) {
-            return removed;
+        if (!realFolder(at)) {
+            return std::nullopt;
         }
     }
+    return at;
+}
+
+// A regular file of its own: not a link (told both ways), not a folder.
+bool realFile(const fs::path &path, std::uint64_t *bytes)
+{
+    std::error_code ec;
+    const fs::file_status status = fs::symlink_status(longPathSafe(path), ec);
+    if (ec || !fs::is_regular_file(status) || isLink(path, ec) || ec) {
+        return false;
+    }
+    if (bytes) {
+        const std::uintmax_t size = fs::file_size(longPathSafe(path), ec);
+        if (ec) {
+            return false;
+        }
+        *bytes = static_cast<std::uint64_t>(size);
+    }
+    return true;
+}
+
+bool leftoverName(const std::string &name)
+{
+    return endsWithTempSuffix(name) || endsWith(name, ImportVerifiedSuffix);
+}
+
+std::vector<fs::path> sweep(const fs::path &stickRoot, const fs::path &folder)
+{
+    std::vector<fs::path> removed;
+    const std::optional<fs::path> chain = realChainTo(stickRoot, folder);
+    if (!chain || *chain == stickRoot.lexically_normal()) {
+        return removed;
+    }
+    const fs::path at = *chain;
+    std::error_code ec;
     std::vector<fs::path> leftovers;
     {
         DirectoryReader reader(at, ec);
@@ -524,6 +570,83 @@ FileCopyResult copyFileVerified(const fs::path &source, const fs::path &destinat
         FileCopyResult result;
         result.error = "copy failed";  // fits a string's own buffer: cannot throw
         return result;
+    }
+}
+
+std::vector<ImportLeftover> findImportLeftovers(const fs::path &stickRoot, const application::CancellationToken &cancel)
+{
+    std::vector<ImportLeftover> found;
+    const fs::path contents = stickRoot.lexically_normal() / ImportContentsFolder;
+    if (!realChainTo(stickRoot, contents)) {
+        return found;
+    }
+    std::vector<fs::path> folders{contents};
+    while (!folders.empty()) {
+        cancel.throwIfCancelled();
+        const fs::path folder = folders.back();
+        folders.pop_back();
+        std::error_code ec;
+        DirectoryReader reader(folder, ec);
+        if (ec) {
+            continue;
+        }
+        fs::path child;
+        while (reader.next(child, ec)) {
+            cancel.throwIfCancelled();
+            std::error_code kindEc;
+            const FolderKind kind = folderKind(child, kindEc);
+            if (kindEc || kind == FolderKind::Link) {
+                continue;
+            }
+            if (kind == FolderKind::RealFolder) {
+                if (realFolder(child)) {
+                    folders.push_back(child);
+                }
+                continue;
+            }
+            const std::string name = pathToUtf8(child.filename());
+            if (!leftoverName(name)) {
+                continue;
+            }
+            std::uint64_t bytes = 0;
+            if (!realFile(child, &bytes) || importWaitingFileHeld(child)) {
+                continue;
+            }
+            found.push_back({child, endsWith(name, ImportVerifiedSuffix), bytes});
+        }
+    }
+    return found;
+}
+
+std::string importLeftoverRefusal(const fs::path &stickRoot, const fs::path &path)
+{
+    try {
+        const fs::path contents = stickRoot.lexically_normal() / ImportContentsFolder;
+        const fs::path file = path.lexically_normal();
+        const fs::path relative = file.lexically_relative(contents);
+        if (relative.empty() || relative.is_absolute() || *relative.begin() == ".." || *relative.begin() == ".") {
+            return "This file is not in the stick's Contents folder, where Seabass copies tracks, so Seabass leaves it "
+                   "alone.";
+        }
+        if (!leftoverName(pathToUtf8(file.filename()))) {
+            return "This file's name is not one Seabass gives to a copy in progress, so Seabass leaves it alone.";
+        }
+        if (!realChainTo(stickRoot, file.parent_path())) {
+            return "A folder on the way to this file is a link or is gone, so Seabass leaves the file alone.";
+        }
+        std::error_code ec;
+        if (!fs::exists(fs::symlink_status(longPathSafe(file), ec)) && !isLink(file, ec)) {
+            return "This file is no longer there.";
+        }
+        if (!realFile(file, nullptr)) {
+            return "This is a link or a folder, not a file Seabass copied, so Seabass leaves it alone.";
+        }
+        if (importWaitingFileHeld(file)) {
+            return "An import is copying into this file right now. Seabass leaves it until that import is done.";
+        }
+        return {};
+    } catch (...) {
+        return "Seabass could not check this file, so it leaves it alone. Run the check again to see it anew.";
     }
 }
 

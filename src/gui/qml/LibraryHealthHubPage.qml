@@ -432,6 +432,42 @@ Page {
     }
     // #103. Rows whose file is gone, beside the files no catalog names:
     // see MovedFilesPage. Only once the last leg has every catalog.
+    // Files an interrupted import left in the stick's Contents folder: a
+    // copy that never became a track. Removing one is a save, with a
+    // backup and Undo; importing the same track again takes a whole copy
+    // in without copying it a second time.
+    readonly property bool importLeftoversShown: healthController.importLeftoversChecked
+        || healthController.importLeftoversError.length > 0
+    readonly property int importLeftoverCount: healthController.importLeftoverCount
+    readonly property int importLeftoverStagedCount: healthController.importLeftoverStagedCount
+    readonly property string importLeftoversSummary: {
+        if (healthController.importLeftoversError.length > 0) {
+            return healthController.importLeftoversError;
+        }
+        const count = root.importLeftoverCount;
+        if (count === 0) {
+            return "No files left over from an interrupted import.";
+        }
+        const list = healthController.importLeftovers;
+        const shown = [];
+        for (let i = 0; i < list.length && i < 3; ++i) {
+            shown.push("\u201c" + list[i].name + "\u201d");
+        }
+        const more = count > shown.length ? " and " + (count - shown.length) + " more" : "";
+        const what = (count === 1 ? "One file" : count + " files") + " ("
+            + shown.join(", ") + more + ") " + (count === 1 ? "was" : "were")
+            + " copied by an import that did not finish, so no library lists "
+            + (count === 1 ? "it" : "them") + " and the player does not see "
+            + (count === 1 ? "it" : "them") + ".";
+        if (root.importLeftoverStagedCount > 0) {
+            return what + " Removal is staged: press Save to remove "
+                + (count === 1 ? "it" : "them") + ", Undo puts "
+                + (count === 1 ? "it" : "them") + " back.";
+        }
+        return what + " To keep a track, import it again: Seabass takes the finished copy in without"
+            + " copying it a second time. Otherwise remove "
+            + (count === 1 ? "it" : "them") + " to free the space.";
+    }
     readonly property bool movedFilesShown: healthController.movedFilesChecked
         || healthController.movedFilesError.length > 0
     readonly property int movedFileCount: healthController.movedFileCount
@@ -905,6 +941,25 @@ Page {
                 failed: healthController.movedFilesError.length > 0
                 actionLabel: root.movedFileCount > 0 ? "Review moved files" : ""
                 onActionRequested: root.detailRequested("movedfiles")
+            }
+
+            HealthCheckCard {
+                objectName: "importLeftoversCard"
+                visible: root.importLeftoversShown
+                fixableCount: root.importLeftoverCount
+                foundCount: root.importLeftoverCount
+                actionEnabled: !healthController.stickReadOnly
+                actionDisabledReason: root.blockedByReadOnly
+                title: "Files left by an interrupted import"
+                summary: root.importLeftoversSummary
+                running: root.scanning
+                ok: root.importLeftoverCount === 0 && healthController.importLeftoversError.length === 0
+                failed: healthController.importLeftoversError.length > 0
+                actionLabel: root.importLeftoverCount === 0 ? ""
+                    : root.importLeftoverStagedCount > 0 ? "Keep these files" : "Remove these files"
+                onActionRequested: root.importLeftoverStagedCount > 0
+                    ? healthController.unstageImportLeftovers()
+                    : healthController.removeImportLeftovers()
             }
 
             HealthCheckCard {

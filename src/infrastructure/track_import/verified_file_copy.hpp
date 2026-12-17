@@ -147,4 +147,37 @@ void releaseImportWaitingFile(const std::filesystem::path &waiting);
 std::vector<std::filesystem::path> sweepImportLeftovers(const std::filesystem::path &stickRoot,
                                                         const std::filesystem::path &folder);
 
+// A file an interrupted import left on the stick, as Library Health
+// finds it: a waiting file (ImportVerifiedSuffix, copied whole by its
+// name but not yet taken into a library) or a temporary one
+// (ImportTempSuffix, a copy stopped part way).
+struct ImportLeftover {
+    std::filesystem::path path;
+    bool whole = false;  // a waiting file, not a temporary one
+    std::uint64_t bytes = 0;
+};
+
+// The folder every import copies into, below the stick root.
+inline constexpr const char *ImportContentsFolder = "Contents";
+
+// Every leftover under `<stickRoot>/Contents`, at any depth: each regular
+// file whose name is longer than and ends with ImportVerifiedSuffix or
+// ImportTempSuffix and that no live CopyAhead of this process holds.
+// Only real folders are walked, never a link, and a link is never
+// reported; a folder that cannot be read is passed over. Reads only.
+// Throws application::OperationCancelled when `cancel` is set.
+std::vector<ImportLeftover> findImportLeftovers(const std::filesystem::path &stickRoot,
+                                                const application::CancellationToken &cancel);
+
+// Empty when `path` is, right now, a leftover findImportLeftovers() would
+// report: provably a file Seabass made. Otherwise why it is not, in words
+// for the user. Asked again just before a leftover is removed. Never throws.
+//
+// What proves it Seabass's: the two suffixes are names only Seabass gives
+// (a copy is renamed away from them before any library row names it, so
+// no row names a leftover); it sits under the stick's Contents folder,
+// where imports copy, reached through real folders only; it is a regular
+// file, not a link; and no import of this run is copying into it.
+std::string importLeftoverRefusal(const std::filesystem::path &stickRoot, const std::filesystem::path &path);
+
 }  // namespace seabass::infrastructure::track_import

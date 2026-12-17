@@ -1531,6 +1531,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/changes/playlist_edit_changes.cpp
         src/gui/edit/changes/delete_tracks_change.cpp
         src/gui/edit/changes/moved_file_changes.cpp
+        src/gui/edit/changes/remove_import_leftover_change.hpp
+        src/gui/edit/changes/remove_import_leftover_change.cpp
         src/gui/edit/changes/track_field_edit_change.hpp
         src/gui/edit/changes/track_field_edit_change.cpp
         src/gui/edit/changes/level_cue_table_change.cpp
@@ -5508,6 +5510,16 @@ if(TARGET seabass_edit)
         target_link_libraries(failed_change_rollback_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_test(NAME failed_change_rollback_test COMMAND failed_change_rollback_test)
+
+    # Library Health's Remove of a file an interrupted import left, and
+    # its Undo, through the save loop.
+    add_executable(remove_import_leftover_change_test tests/remove_import_leftover_change_test.cpp)
+    target_include_directories(remove_import_leftover_change_test PRIVATE src tests)
+    target_link_libraries(remove_import_leftover_change_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
+    if(NOT WIN32)
+        target_link_libraries(remove_import_leftover_change_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME remove_import_leftover_change_test COMMAND remove_import_leftover_change_test)
 
     # #103: a moved file put back (and the move undone, and rolled back
     # with a failed save), and the catalogs pointed at it instead, on a

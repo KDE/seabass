@@ -26,6 +26,7 @@
 #include "domain/clustered_cue.hpp"
 #include "domain/moved_files.hpp"
 #include "gui/edit/changes/moved_file_changes.hpp"
+#include "gui/edit/changes/remove_import_leftover_change.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "infrastructure/cleanup/audio_file_walk.hpp"
 #include "infrastructure/local/metadata_cache.hpp"
@@ -1064,6 +1065,24 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             } catch (const std::exception &e) {
                 result.movedFilesError = userFacingReadError(QString::fromUtf8(e.what())).toStdString();
             }
+            // What interrupted imports left under Contents: read only, a
+            // walk of the folder imports copy into. Every leftover is
+            // checked again when its removal is saved.
+            try {
+                const std::string stickRoot =
+                    infrastructure::paths::stickRootForCatalogPath(pathToUtf8(pathFromQString(path)));
+                if (!stickRoot.empty()) {
+                    progress.start("Looking for files an interrupted import left", 1);
+                    result.importLeftovers =
+                        infrastructure::track_import::findImportLeftovers(pathFromUtf8(stickRoot), cancel);
+                    result.importLeftoverStickRoot = stickRoot;
+                    result.importLeftoversChecked = true;
+                }
+            } catch (const application::OperationCancelled &) {
+                throw;
+            } catch (const std::exception &e) {
+                result.importLeftoversError = userFacingReadError(QString::fromUtf8(e.what())).toStdString();
+            }
         }
     } catch (const application::OperationCancelled &) {
         result.cancelled = true;
@@ -1339,6 +1358,18 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
         m_stagedMovedFiles.clear();
     }
     emit movedFilesChanged();
+    m_importLeftovers.clear();
+    m_importLeftoversChecked = false;
+    m_importLeftoversError.clear();
+    if (!m_session || !m_session->writing()) {
+        for (const auto &key : m_stagedImportLeftovers) {
+            if (m_session) {
+                m_session->unstage(removeImportLeftoverChangeId(key));
+            }
+        }
+        m_stagedImportLeftovers.clear();
+    }
+    emit importLeftoversChanged();
     // Unlike the fixes above, the cue table repair is unstaged here: its
     // rows are gone until the scan lists them again, and a staged repair
     // must never outlive the row it was staged from. Not while a save
@@ -1563,6 +1594,13 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
             m_movedFilesError = QString::fromStdString(result.movedFilesError);
             emit movedFilesChanged();
         }
+        if (result.importLeftoversChecked || !result.importLeftoversError.empty()) {
+            m_importLeftovers = std::move(result.importLeftovers);
+            m_importLeftoverStickRoot = std::move(result.importLeftoverStickRoot);
+            m_importLeftoversChecked = result.importLeftoversChecked;
+            m_importLeftoversError = QString::fromStdString(result.importLeftoversError);
+            emit importLeftoversChanged();
+        }
         // Same rule as the two above: a leg that read nothing must not
         // wipe what a leg that did read left behind. hasColumn is part
         // of the test because an Engine 1.x library legitimately reports
@@ -1726,6 +1764,15 @@ void LibraryConsistencyController::attachSession()
                     emit cueTablesChanged();
                     return;
                 }
+                if (changeId.startsWith(QStringLiteral("import-leftover:"))) {
+                    std::erase_if(m_stagedImportLeftovers, [&changeId](const std::string &key) {
+                        return removeImportLeftoverChangeId(key) == changeId;
+                    });
+                    m_rescanAfterSave = true;
+                    clearStagedStatusIfNothingStaged();
+                    emit importLeftoversChanged();
+                    return;
+                }
                 if (changeId.startsWith(QStringLiteral("moved-file:"))) {
                     m_stagedMovedFiles.erase(changeId.mid(QStringLiteral("moved-file:").size()).toStdString());
                     m_rescanAfterSave = true;
@@ -1830,6 +1877,11 @@ void LibraryConsistencyController::attachSession()
                     }) > 0) {
                     emit movedFilesChanged();
                 }
+                if (std::erase_if(m_stagedImportLeftovers, [this](const std::string &key) {
+                        return !m_session->hasChange(removeImportLeftoverChangeId(key));
+                    }) > 0) {
+                    emit importLeftoversChanged();
+                }
                 if (m_rescanAfterSave) {
                     m_rescanAfterSave = false;
                     rescanAfterWrite();
@@ -1851,6 +1903,8 @@ void LibraryConsistencyController::attachSession()
                 emit cueTablesChanged();
                 m_stagedMovedFiles.clear();
                 emit movedFilesChanged();
+                m_stagedImportLeftovers.clear();
+                emit importLeftoversChanged();
                 m_importMarkStaged = false;
                 emit importStateChanged();
                 emit sampleRatesChanged();
@@ -3259,9 +3313,91 @@ void LibraryConsistencyController::clearStagedStatusIfNothingStaged()
     if (m_statusIsAboutStaging && m_stagedIssues.empty() && m_stagedJunk.empty() && m_stagedArtwork.empty()
         && !m_sampleRateFillStaged && m_stagedPlaylists.empty() && !m_danglingFixStaged && !m_unresolvedFixStaged
         && !m_importMarkStaged
-        && m_stagedNoPlaylistFiles.empty() && m_stagedCueTables.empty() && m_stagedMovedFiles.empty()) {
+        && m_stagedNoPlaylistFiles.empty() && m_stagedCueTables.empty() && m_stagedMovedFiles.empty()
+        && m_stagedImportLeftovers.empty()) {
         setStatusMessage({});
     }
+}
+
+// ---- Import leftovers -----------------------------------------------------
+int LibraryConsistencyController::importLeftoverStagedCount() const
+{
+    if (!m_session) {
+        return 0;
+    }
+    return static_cast<int>(std::count_if(m_stagedImportLeftovers.begin(), m_stagedImportLeftovers.end(),
+                                          [this](const std::string &key) {
+                                              return m_session->hasChange(removeImportLeftoverChangeId(key));
+                                          }));
+}
+
+QVariantList LibraryConsistencyController::importLeftovers() const
+{
+    QVariantList list;
+    for (const auto &leftover : m_importLeftovers) {
+        const std::string key = application::normalizedPathKey(pathToUtf8(leftover.path));
+        // The name the file will have once taken in: the suffix off.
+        std::string name = pathToUtf8(leftover.path.filename());
+        const std::string suffix = leftover.whole ? infrastructure::track_import::ImportVerifiedSuffix
+                                                  : infrastructure::track_import::ImportTempSuffix;
+        if (name.size() > suffix.size()) {
+            name.resize(name.size() - suffix.size());
+        }
+        QVariantMap entry;
+        entry["path"] = pathToQString(leftover.path);
+        entry["name"] = QString::fromStdString(name);
+        entry["folder"] = pathToQString(leftover.path.parent_path());
+        entry["whole"] = leftover.whole;
+        entry["bytes"] = static_cast<qulonglong>(leftover.bytes);
+        entry["staged"] = m_stagedImportLeftovers.count(key) != 0 && m_session
+                          && m_session->hasChange(removeImportLeftoverChangeId(key));
+        list.push_back(entry);
+    }
+    return list;
+}
+
+void LibraryConsistencyController::removeImportLeftovers()
+{
+    if (busy() || m_importLeftovers.empty()) {
+        return;
+    }
+    setErrorMessage({});
+    if (!ensureSessionForStaging()) {
+        return;
+    }
+    for (const auto &leftover : m_importLeftovers) {
+        const std::string path = pathToUtf8(leftover.path);
+        const std::string key = application::normalizedPathKey(path);
+        if (m_stagedImportLeftovers.count(key) != 0 && m_session->hasChange(removeImportLeftoverChangeId(key))) {
+            continue;
+        }
+        if (!m_session->stage(std::make_unique<RemoveImportLeftoverChange>(
+                qtPathFromUtf8(m_importLeftoverStickRoot), pathToQString(leftover.path)))) {
+            break;  // the session reported the lock refusal; the page shows it
+        }
+        m_stagedImportLeftovers.insert(key);
+    }
+    emit importLeftoversChanged();
+    if (importLeftoverStagedCount() > 0) {
+        setStagedStatusMessage(QStringLiteral("Staged removing %1 file(s) an interrupted import left. Press Save to "
+                                              "remove them; Undo puts them back.")
+                                   .arg(importLeftoverStagedCount()));
+    }
+}
+
+void LibraryConsistencyController::unstageImportLeftovers()
+{
+    if (m_stagedImportLeftovers.empty()) {
+        return;
+    }
+    for (const auto &key : m_stagedImportLeftovers) {
+        if (m_session) {
+            m_session->unstage(removeImportLeftoverChangeId(key));
+        }
+    }
+    m_stagedImportLeftovers.clear();
+    emit importLeftoversChanged();
+    clearStagedStatusIfNothingStaged();
 }
 
 // ---- Moved files (#103) --------------------------------------------------

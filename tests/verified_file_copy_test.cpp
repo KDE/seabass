@@ -28,6 +28,17 @@ namespace fs = std::filesystem;
 namespace
 {
 
+// Every path under `folder`, links included and not followed.
+std::vector<std::string> filesUnderAll(const fs::path &folder)
+{
+    std::vector<std::string> found;
+    for (const auto &entry : fs::recursive_directory_iterator(folder)) {
+        found.push_back(entry.path().generic_string());  // narrow-ok: ASCII test names
+    }
+    std::sort(found.begin(), found.end());
+    return found;
+}
+
 void write(const fs::path &path, const std::string &bytes)
 {
     fs::create_directories(path.parent_path());
@@ -371,6 +382,91 @@ int main()
                      "nothing, and the pool drains) OK\n";
     }
 #endif
+
+    // 11. Library Health's look for what interrupted imports left
+    //     (findImportLeftovers): every file under Contents, at any depth,
+    //     whose name ends in exactly one of the two suffixes, a whole
+    //     waiting file told from a temporary one; read only. Not a file
+    //     that only has the suffix inside its name, nor the suffix alone,
+    //     nor a folder, nor anything a live copy holds, nor what is
+    //     reached through a link, nor anything outside Contents.
+    //     importLeftoverRefusal() says the same of one path at the time
+    //     of a remove, and why not otherwise.
+    {
+        const fs::path health = root / "health";
+        const fs::path contents = health / "Contents";
+        fs::path waiting = contents / "A" / "B" / "one.mp3";
+        waiting += ImportVerifiedSuffix;
+        fs::path temp = contents / "A" / "two.flac";
+        temp += ImportTempSuffix;
+        fs::path held = contents / "A" / "held.mp3";
+        held += ImportVerifiedSuffix;
+        fs::path outsideContents = health / "PIONEER" / "x.mp3";
+        outsideContents += ImportVerifiedSuffix;
+        write(waiting, pattern(700));
+        write(temp, pattern(300));
+        write(held, pattern(10));
+        write(outsideContents, pattern(10));
+        write(contents / "A" / "kept.mp3", pattern(10));
+        write(contents / "A" / "kept.seabass-import-ok.mp3", pattern(10));
+        write(contents / "A" / ImportVerifiedSuffix, pattern(10));
+        fs::path folder = contents / "A" / "folder";
+        folder += ImportVerifiedSuffix;
+        fs::create_directories(folder);
+        assert(holdImportWaitingFile(held));
+#if !defined(_WIN32)
+        const fs::path elsewhere = root / "elsewhere";
+        fs::path linkedTarget = elsewhere / "far.mp3";
+        linkedTarget += ImportVerifiedSuffix;
+        write(linkedTarget, pattern(10));
+        fs::create_directory_symlink(elsewhere, contents / "Linked");
+        fs::path fileLink = contents / "A" / "link.mp3";
+        fileLink += ImportVerifiedSuffix;
+        fs::create_symlink(linkedTarget, fileLink);
+#endif
+        const auto before = filesUnderAll(health);
+        auto found = findImportLeftovers(health, {});
+        std::sort(found.begin(), found.end(), [](const auto &l, const auto &r) { return l.path < r.path; });
+        assert(found.size() == 2);
+        assert(found[0].path == waiting && found[0].whole && found[0].bytes == 700);
+        assert(found[1].path == temp && !found[1].whole && found[1].bytes == 300);
+        assert(filesUnderAll(health) == before);
+
+        assert(importLeftoverRefusal(health, waiting).empty());
+        assert(importLeftoverRefusal(health, temp).empty());
+        const auto refused = [&](const fs::path &path) {
+            const std::string why = importLeftoverRefusal(health, path);
+            assert(!why.empty() && why.find("--") == std::string::npos);
+            return why;
+        };
+        refused(held);
+        refused(outsideContents);
+        refused(contents / "A" / "kept.mp3");
+        refused(contents / "A" / "kept.seabass-import-ok.mp3");
+        refused(contents / "A" / ImportVerifiedSuffix);
+        refused(folder);
+        refused(contents / "A" / "gone.mp3.seabass-import-ok");
+#if !defined(_WIN32)
+        refused(fileLink);
+        refused(contents / "Linked" / "far.mp3.seabass-import-ok");
+#endif
+        releaseImportWaitingFile(held);
+        found = findImportLeftovers(health, {});
+        assert(found.size() == 3);
+        // A cancel stops the look.
+        seabass::application::CancellationToken cancelled;
+        cancelled.cancel();
+        bool stopped = false;
+        try {
+            (void)findImportLeftovers(health, cancelled);
+        } catch (const seabass::application::OperationCancelled &) {
+            stopped = true;
+        }
+        assert(stopped);
+        // No Contents: nothing, and no error.
+        assert(findImportLeftovers(root / "nothing", {}).empty());
+        std::cout << "case 11 (Library Health finds the leftovers under Contents, and only those) OK\n";
+    }
 
     fs::remove_all(root);
     std::cout << "ALL VERIFIED FILE COPY CASES PASSED\n";

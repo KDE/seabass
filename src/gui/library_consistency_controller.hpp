@@ -37,6 +37,7 @@
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_sample_rates.hpp"
 #include "infrastructure/media/filesystem_health.hpp"
+#include "infrastructure/track_import/verified_file_copy.hpp"
 #include "gui/qt_progress_reporter.hpp"
 
 namespace seabass::gui
@@ -310,6 +311,12 @@ struct LibraryConsistencyScanResult
     std::vector<MovedFileEntry> movedFiles;
     bool movedFilesChecked = false;
     std::string movedFilesError;
+    // The last leg too: what interrupted imports left under the stick's
+    // Contents folder (track_import::findImportLeftovers). Read only.
+    std::vector<infrastructure::track_import::ImportLeftover> importLeftovers;
+    std::string importLeftoverStickRoot;
+    bool importLeftoversChecked = false;
+    std::string importLeftoversError;
     QString errorMessage;
     bool cancelled = false;  // stopped via cancelScan(); nothing else is set
 };
@@ -522,6 +529,14 @@ private:
     Q_PROPERTY(int unstagedMovedFileOneClickCount READ unstagedMovedFileOneClickCount NOTIFY movedFilesChanged)
     Q_PROPERTY(int movedFileStagedCount READ movedFileStagedCount NOTIFY movedFilesChanged)
     Q_PROPERTY(QVariantList movedFiles READ movedFiles NOTIFY movedFilesChanged)
+    // Files an interrupted import left on the stick (a copy made ahead
+    // and never taken into a library, or one stopped part way). Each
+    // entry: path, name, folder, whole, bytes, staged.
+    Q_PROPERTY(bool importLeftoversChecked READ importLeftoversChecked NOTIFY importLeftoversChanged)
+    Q_PROPERTY(QString importLeftoversError READ importLeftoversError NOTIFY importLeftoversChanged)
+    Q_PROPERTY(int importLeftoverCount READ importLeftoverCount NOTIFY importLeftoversChanged)
+    Q_PROPERTY(int importLeftoverStagedCount READ importLeftoverStagedCount NOTIFY importLeftoversChanged)
+    Q_PROPERTY(QVariantList importLeftovers READ importLeftovers NOTIFY importLeftoversChanged)
     // Whether an Engine player will offer to import the rekordbox library
     // over the Engine side on the next insert, and whether the fix for
     // that is staged. See infrastructure/engine/engine_import_state.hpp:
@@ -670,6 +685,11 @@ public:
     int unstagedMovedFileOneClickCount() const;
     int movedFileStagedCount() const;
     QVariantList movedFiles() const;
+    bool importLeftoversChecked() const { return m_importLeftoversChecked; }
+    QString importLeftoversError() const { return m_importLeftoversError; }
+    int importLeftoverCount() const { return static_cast<int>(m_importLeftovers.size()); }
+    int importLeftoverStagedCount() const;
+    QVariantList importLeftovers() const;
     QString playlistsError() const { return m_playlistsError; }
     int playlistDifferenceCount() const { return static_cast<int>(m_playlistFindings.size()); }
     QVariantList playlistDifferences() const;
@@ -779,6 +799,11 @@ public:
     Q_INVOKABLE void relinkMovedFile(const QString &expectedPath);
     Q_INVOKABLE void unstageMovedFile(const QString &expectedPath);
     Q_INVOKABLE void unstageMovedFiles();
+    // Stages removing every listed import leftover not staged yet, one
+    // change per file (RemoveImportLeftoverChange): backed up, so Undo
+    // puts them back.
+    Q_INVOKABLE void removeImportLeftovers();
+    Q_INVOKABLE void unstageImportLeftovers();
     Q_INVOKABLE void removeDanglingPlaylistEntries();
     Q_INVOKABLE void unstageDanglingPlaylistEntries();
     Q_INVOKABLE void repairUnresolvedPlaylistEntries();
@@ -823,6 +848,7 @@ signals:
     void playlistsChanged();
     void cueTablesChanged();
     void movedFilesChanged();
+    void importLeftoversChanged();
     void importStateChanged();
     void stickHealthChanged();
     // The repair is over and this is how it went. A property the page
@@ -986,6 +1012,12 @@ private:
     bool movedFileStaged(const MovedFileEntry &entry) const;
     // Stages one repair for `entry`; false when staging refused.
     bool stageMovedFile(const MovedFileEntry &entry, bool relink);
+    std::vector<infrastructure::track_import::ImportLeftover> m_importLeftovers;
+    std::string m_importLeftoverStickRoot;
+    bool m_importLeftoversChecked = false;
+    QString m_importLeftoversError;
+    // normalizedPathKey(path) of the leftovers whose removal is staged.
+    std::set<std::string> m_stagedImportLeftovers;
     infrastructure::engine::RekordboxImportState m_importState;
     QFutureWatcher<infrastructure::engine::RekordboxImportState> m_importStateWatcher;
     bool m_importMarkStaged = false;

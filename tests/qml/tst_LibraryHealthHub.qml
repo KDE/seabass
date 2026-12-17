@@ -393,8 +393,9 @@ TestCase {
         // And from the page itself rather than from the table above: every
         // card in the column, pressed in turn, including any added after
         // this was written. No two may ask for the same page. The
-        // filesystem card opens its own dialog instead, and track analysis
-        // only reports, so neither asks for anything.
+        // filesystem card opens its own dialog instead, track analysis
+        // only reports, and the import leftovers card stages its removal
+        // in place, so none of the three asks for anything.
         detailSpy.clear();
         var column = findByObjectName(page, "healthColumn");
         verify(column !== null);
@@ -421,8 +422,10 @@ TestCase {
         if (advice !== null) {
             advice.close();
         }
-        compare(cards, expected.length + 2, "every card on the page was pressed");
-        compare(detailSpy.count, expected.length, "and all but the two without a page asked for one");
+        // The interrupted import's files are removed from the card itself
+        // (with nothing found here, the press does nothing at all).
+        compare(cards, expected.length + 3, "every card on the page was pressed");
+        compare(detailSpy.count, expected.length, "and all but the three without a page asked for one");
     }
 
     function test_aCleanCheckStillGetsACard() {
