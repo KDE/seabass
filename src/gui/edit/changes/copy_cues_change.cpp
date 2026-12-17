@@ -210,29 +210,29 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     // record that cannot be written leaves the whole group alone.
     auto *engine = dynamic_cast<infrastructure::engine::LibdjinteropEngineCueWriter *>(format.writer.get());
     // A copy whose analysis file is damaged would make the writer throw
-    // and fail the whole save: it is left alone, before anything is
-    // recorded, backed up or written for it, and the other copies get
-    // their cues (cueFilesDamaged()).
-    std::vector<bool> damaged(m_op.targets.size(), false);
-    size_t toWrite = 0;
+    // and fail the whole save (cueFilesDamaged()). The whole group is then
+    // left alone, before anything is recorded or written for it, as Clean
+    // Up leaves its group: written in part, the group would count as
+    // copied in the summary while a copy kept its old cues. Once the file
+    // is repaired, the next scan offers the group again.
+    bool anyDamaged = false;
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
         if (m_targetCues[i].empty() && !m_op.source.cues.empty()) {
-            continue;
+            continue;  // not written below either
         }
         const auto &target = m_op.targets[i];
         if (cueFilesDamaged(ctx, m_format.toStdString(), m_path, target.sourceId)) {
-            damaged[i] = true;
+            anyDamaged = true;
             noteDamagedCueFiles(ctx, target.title.empty() ? target.filename : target.title, m_format.toStdString(),
-                                target.sourceId, "duplicate-cue-consolidation");
-            continue;
+                                target.sourceId, "copy-cues",
+                                QStringLiteral("The other copies in its group kept their cue points too."));
         }
-        ++toWrite;
     }
-    if (toWrite == 0 && std::find(damaged.begin(), damaged.end(), true) != damaged.end()) {
+    if (anyDamaged) {
         return ChangeOutcome::leaveAlone();
     }
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
-        if ((m_targetCues[i].empty() && !m_op.source.cues.empty()) || damaged[i]) {
+        if (m_targetCues[i].empty() && !m_op.source.cues.empty()) {
             continue;
         }
         domain::Track row = m_op.targets[i];
@@ -248,9 +248,6 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     }
 
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
-        if (damaged[i]) {
-            continue;  // left alone above
-        }
         const auto &target = m_op.targets[i];
         const std::vector<domain::CuePoint> &cues = m_targetCues[i];
         const double shift = i < m_op.targetShiftMs.size() ? m_op.targetShiftMs[i] : 0.0;

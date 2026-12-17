@@ -2298,13 +2298,16 @@ struct DamagedStick
     fs::path ext;
     fs::path dat;
     std::string extBefore;
+    std::string datBefore;
 };
 
 const char *const OtherFile = "beats-D-lame-44100.mp3";
 
-std::optional<DamagedStick> damagedStick(const std::string &name)
+// The fixture's row of File with its .DAT (or, with `ext`, its .EXT) cut
+// to 0 bytes, as a pulled stick can leave it, and a second row with cues.
+std::optional<DamagedStick> damagedStick(const std::string &name, bool ext = false)
 {
-    DamagedStick d{freshStick(name), {}, {}, {}, {}, {}};
+    DamagedStick d{freshStick(name), {}, {}, {}, {}, {}, {}};
     d.row = pathRow(d.stick, "rekordbox");
     d.other = rekordboxRowOf(d.stick, OtherFile);
     if (!d.row.stored || !d.row.asRead || d.row.stored->cues.empty() || !d.other || d.other->cues.empty()) {
@@ -2315,11 +2318,14 @@ std::optional<DamagedStick> damagedStick(const std::string &name)
     d.other->format = "rekordbox";
     d.ext = pathFromUtf8(rb::extAnlzPath(d.stick.pioneer(), d.row.stored->analysisFile));
     d.dat = pathFromUtf8(rb::datAnlzPath(d.stick.pioneer(), d.row.stored->analysisFile));
-    d.extBefore = readAll(d.ext);
+    const fs::path &cut = ext ? d.ext : d.dat;
     {
-        std::ofstream empty(d.dat, std::ios::binary | std::ios::trunc);
+        std::ofstream empty(cut, std::ios::binary | std::ios::trunc);
     }
-    check(fs::exists(d.dat) && fs::file_size(d.dat) == 0, name + ": the .DAT is 0 bytes");
+    check(fs::exists(cut) && fs::file_size(cut) == 0, name + ": the analysis file is 0 bytes");
+    d.extBefore = readAll(d.ext);
+    d.datBefore = readAll(d.dat);
+    check(!d.extBefore.empty() || !d.datBefore.empty(), name + ": the other analysis file is whole");
     return d;
 }
 
@@ -2345,10 +2351,13 @@ void leftAloneWithNote(const std::string &name, const DamagedStick &d, const Sav
     check(!notes.contains(QStringLiteral("bad magic")) && !notes.contains(QStringLiteral("ANLZ")),
           name + ": no raw error in the summary: " + notes.toStdString());
     check(readAll(d.ext) == d.extBefore, name + ": the .EXT is byte for byte as it was");
-    check(fs::file_size(d.dat) == 0, name + ": the .DAT is still 0 bytes");
-    const std::optional<Track> after = rekordboxRow(d.stick);
-    check(after && exactly(after->cues, stored.cues),
-          name + ": the row's cues are exactly as they were: " + (after ? describe(after->cues) : std::string("unread")));
+    check(readAll(d.dat) == d.datBefore, name + ": the .DAT is byte for byte as it was");
+    // A 0-byte .EXT reads no cues; its bytes above are the proof then.
+    if (!d.extBefore.empty()) {
+        const std::optional<Track> after = rekordboxRow(d.stick);
+        check(after && exactly(after->cues, stored.cues),
+              name + ": the row's cues are exactly as they were: " + (after ? describe(after->cues) : std::string("unread")));
+    }
 }
 
 std::shared_ptr<AddCueChange> addCueOnto(const Stick &stick, const Track &row)
@@ -2391,8 +2400,10 @@ void damagedCopyCues()
     if (!d) {
         return;
     }
-    // One group, two copies: the damaged one is left alone, the other
-    // gets the cues.
+    // One group, two copies, one of them damaged: the whole group is left
+    // alone and counted so, the healthy copy keeps its cues too. Written
+    // in part, the group would count as copied while one copy did not get
+    // the cues.
     DuplicatesCopyOp op = copyOnto(d->row, firstMoved(d->row.asRead->cues, 3.0), 0.0);
     op.source.cues.push_back(memory(7000.0));
     op.targets = {*d->row.asRead, *d->other};
@@ -2400,8 +2411,15 @@ void damagedCopyCues()
     const auto change =
         std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), d->row.catalog, QStringLiteral("group"), op);
     const SaveLoopResult result = save(d->stick, {change});
-    leftAloneWithNote("damaged copy cues", *d, result, {}, change->id());
-    check(hasMemoryAt(rekordboxRowOf(d->stick, OtherFile), 7000.0), "damaged copy cues: the healthy copy has the cues");
+    leftAloneWithNote("damaged copy cues", *d, result, change->id());
+    check(result.leftAloneIds.size() == 1, "damaged copy cues: the group counts once as left alone: "
+                                               + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+    const std::optional<Track> otherAfter = rekordboxRowOf(d->stick, OtherFile);
+    check(otherAfter && exactly(otherAfter->cues, d->other->cues),
+          "damaged copy cues: the healthy copy keeps its cues: "
+              + (otherAfter ? describe(otherAfter->cues) : std::string("unread")));
+    check(result.notes.join(QLatin1Char(' ')).contains(QStringLiteral("other copies in its group kept their cue points")),
+          "damaged copy cues: the note says the group was left alone: " + result.notes.join(QLatin1Char('|')).toStdString());
 
     // Every copy of the group damaged: the group is left alone.
     const std::optional<DamagedStick> all = damagedStick("damaged_copy_cues_all");
@@ -2495,6 +2513,203 @@ void damagedCleanup()
     check(rowsOfFile(d->stick, File) == 2, "damaged cleanup: no copy of the damaged track is removed");
     check(rowsOfFile(d->stick, OtherFile) == 1, "damaged cleanup: the healthy group's copy is removed");
     check(hasMemoryAt(rekordboxRowOf(d->stick, OtherFile), 7000.0), "damaged cleanup: the healthy survivor has the merged cue");
+}
+
+// A damaged .EXT beside a whole .DAT is damaged the same: left alone.
+void damagedExt()
+{
+    const std::optional<DamagedStick> d = damagedStick("damaged_ext", /*ext=*/true);
+    if (!d) {
+        return;
+    }
+    const auto damaged = mergeOnto(d->row, *d->row.asRead);
+    const auto healthy = mergeOnto(d->row, *d->other);
+    const SaveLoopResult result = save(d->stick, {damaged, healthy});
+    leftAloneWithNote("damaged ext", *d, result, damaged->id(), healthy->id());
+    check(hasMemoryAt(rekordboxRowOf(d->stick, OtherFile), 7000.0), "damaged ext: the healthy track has the merged cue");
+}
+
+// Copy Cues onto the OneLibrary row's own analysis, with its .DAT cut to
+// 0 bytes and/or its .EXT taken away. `leftAlone` says what must come of
+// it: left alone with a note and nothing written, or written.
+struct OneLibraryDamage
+{
+    bool emptyDat = false;
+    bool extGone = false;
+};
+
+// The cue table rows of OneLibrary row `contentId` (kind, inUsec), read
+// straight from exportLibrary.db: the reader takes cues from the analysis
+// files, which a missing .EXT leaves without any.
+std::vector<std::pair<std::int64_t, std::int64_t>> oneLibraryCueTableOf(const Stick &stick, const std::string &contentId)
+{
+    namespace ol = infrastructure::onelibrary;
+    std::vector<std::pair<std::int64_t, std::int64_t>> out;
+    const std::string db = ol::OneLibraryCueWriter::dbPathFor(stick.pioneer());
+    ol::SqlCipherLibrary lib;
+    ol::SqlCipherDb conn(lib, db, /*readOnly=*/true);
+    conn.exec(ol::oneLibraryKeyPragma(db));
+    ol::SqlCipherStatement query(conn, "SELECT kind, inUsec FROM cue WHERE content_id = ? ORDER BY kind, inUsec");
+    query.bindInt64(1, std::stoll(contentId));
+    while (query.step()) {
+        out.emplace_back(query.columnInt64(0), query.columnInt64(1));
+    }
+    return out;
+}
+
+void copyOntoOneLibrary(const std::string &name, OneLibraryDamage damage, bool leftAlone)
+{
+    const Stick stick = freshStick(name);
+    const PathRow row = pathRow(stick, "onelibrary");
+    if (!row.stored || !row.asRead || row.stored->cues.empty()) {
+        return check(false, name + ": the fixture's OneLibrary row with cues");
+    }
+    const fs::path ext = pathFromUtf8(rb::extAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    const fs::path dat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), row.stored->analysisFile));
+    check(fs::exists(ext) && fs::exists(dat), name + ": the row's own analysis has both files");
+    if (damage.emptyDat) {
+        std::ofstream empty(dat, std::ios::binary | std::ios::trunc);
+    }
+    if (damage.extGone) {
+        fs::remove(ext);
+    }
+    const std::string extBefore = fs::exists(ext) ? readAll(ext) : "gone";
+    const std::string datBefore = readAll(dat);
+    const auto tableBefore = oneLibraryCueTableOf(stick, row.stored->sourceId);
+    std::vector<CuePoint> cues = row.asRead->cues;
+    cues.push_back(memory(7000.0));
+    const auto change = std::make_shared<CopyCuesChange>(QStringLiteral("onelibrary"), row.catalog, QStringLiteral("group"),
+                                                         copyOnto(row, cues, 0.0));
+    const SaveLoopResult result = save(stick, {change});
+    check(result.error.isEmpty(), name + ": the save goes through: " + result.error.toStdString());
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    const auto table = oneLibraryCueTableOf(stick, row.stored->sourceId);
+    if (leftAlone) {
+        check(result.leftAloneIds.contains(change->id()),
+              name + ": the track is left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+        check(notes.contains(QStringLiteral("left alone on OneLibrary"))
+                  && notes.contains(QStringLiteral("analysis file for cue points")),
+              name + ": the summary says where and why: " + notes.toStdString());
+        check((fs::exists(ext) ? readAll(ext) : "gone") == extBefore && readAll(dat) == datBefore,
+              name + ": the analysis files are byte for byte as they were");
+        check(table == tableBefore, name + ": the cue table is as it was: " + std::to_string(table.size()) + " rows");
+    } else {
+        check(result.leftAloneIds.isEmpty() && result.appliedIds.contains(change->id()),
+              name + ": the track is written: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+        check(!notes.contains(QStringLiteral("damaged")), name + ": no note says damaged: " + notes.toStdString());
+        check(std::any_of(table.begin(), table.end(),
+                          [](const auto &cue) { return cue.first == 0 && std::llabs(cue.second - 7000000) <= 1000; }),
+              name + ": the cue table has the new memory cue: " + std::to_string(table.size()) + " rows");
+    }
+}
+
+void damagedOneLibrary()
+{
+    // A 0-byte .DAT of the row's own analysis: left alone, the note names
+    // OneLibrary.
+    copyOntoOneLibrary("damaged_onelibrary", {.emptyDat = true}, /*leftAlone=*/true);
+    // A missing .EXT fails nothing on OneLibrary: the writer passes the
+    // analysis file by and writes the cue table alone, as before #291.
+    copyOntoOneLibrary("damaged_onelibrary_ext_gone", {.extGone = true}, /*leftAlone=*/false);
+    // A 0-byte .DAT beside a missing .EXT: left alone, as Sync does
+    // (syncEmptyDatMissingExtOneLibrary()). Analyse again repairs both.
+    copyOntoOneLibrary("damaged_onelibrary_ext_gone_dat_empty", {.emptyDat = true, .extGone = true}, /*leftAlone=*/true);
+}
+
+// Clean Up whose kept copy's rekordbox files are whole but whose OneLibrary
+// row, which gets the merged cues, has a 0-byte .DAT: the whole group is
+// left alone, no copy removed, nothing of rekordbox written.
+void damagedCleanupSecondary()
+{
+    const std::string name = "damaged cleanup secondary";
+    const Stick stick = freshStick("damaged_cleanup_secondary");
+    const PathRow rbRow = pathRow(stick, "rekordbox");
+    const PathRow olRow = pathRow(stick, "onelibrary");
+    if (!rbRow.asRead || !olRow.asRead || !olRow.stored || rbRow.asRead->cues.empty()) {
+        return check(false, name + ": the fixture's rows");
+    }
+    std::optional<Track> doomed = deviceLibraryCopyOf(stick, *rbRow.asRead);
+    if (!doomed) {
+        return check(false, name + ": the copy to remove");
+    }
+    auto ref = [](const std::string &format, const std::string &id, const std::vector<CuePoint> &cues) {
+        domain::CatalogRowRef r;
+        r.format = format;
+        r.sourceId = id;
+        r.cues = cues;
+        return r;
+    };
+    domain::DuplicateCleanupPlan plan;
+    plan.survivor = *rbRow.asRead;
+    plan.survivor.format = "rekordbox";
+    plan.survivor.catalogRows = {ref("rekordbox", rbRow.asRead->sourceId, rbRow.asRead->cues),
+                                 ref("onelibrary", olRow.asRead->sourceId, olRow.asRead->cues)};
+    doomed->format = "rekordbox";
+    // Only OneLibrary gains a cue from the copy, so only that catalog needs
+    // the merged cues. The group is left alone before any row is touched,
+    // so the copy's OneLibrary row id is never looked up.
+    doomed->catalogRows = {ref("rekordbox", doomed->sourceId, {}), ref("onelibrary", "999999", {memory(7000.0)})};
+    plan.toRemove = {*doomed};
+    plan.group.tracks = {plan.survivor, *doomed};
+    plan.removedShiftMs = {0.0};
+    plan.mergedCuesForSurvivor = rbRow.asRead->cues;
+    plan.mergedCuesForSurvivor.push_back(memory(7000.0));
+    check(!domain::catalogNeedsMergedCues(plan, "rekordbox") && domain::catalogNeedsMergedCues(plan, "onelibrary"),
+          name + ": only OneLibrary gets the merged cues");
+    const auto change = std::make_shared<CleanupGroupChange>(QStringLiteral("rekordbox"), rbRow.catalog, plan, 2);
+
+    const fs::path rbExt = pathFromUtf8(rb::extAnlzPath(stick.pioneer(), rbRow.asRead->analysisFile));
+    const fs::path rbDat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), rbRow.asRead->analysisFile));
+    const fs::path olDat = pathFromUtf8(rb::datAnlzPath(stick.pioneer(), olRow.stored->analysisFile));
+    check(olDat != rbDat, name + ": OneLibrary's row has analysis files of its own");
+    {
+        std::ofstream empty(olDat, std::ios::binary | std::ios::trunc);
+    }
+    const std::string rbExtBefore = readAll(rbExt);
+    const std::string rbDatBefore = readAll(rbDat);
+    const auto olTableBefore = oneLibraryCueTableOf(stick, olRow.stored->sourceId);
+    check(rowsOfFile(stick, File) == 2, name + ": two copies");
+
+    const SaveLoopResult result = save(stick, {change});
+    check(result.error.isEmpty(), name + ": the save goes through: " + result.error.toStdString());
+    check(result.leftAloneIds.contains(change->id()),
+          name + ": the group is left alone: " + result.leftAloneIds.join(QLatin1Char(' ')).toStdString());
+    const QString notes = result.notes.join(QLatin1Char(' '));
+    check(notes.contains(QStringLiteral("left alone on OneLibrary"))
+              && notes.contains(QStringLiteral("none of its copies was removed")),
+          name + ": the summary says where and that nothing was removed: " + notes.toStdString());
+    check(rowsOfFile(stick, File) == 2, name + ": no copy is removed");
+    check(readAll(rbExt) == rbExtBefore && readAll(rbDat) == rbDatBefore,
+          name + ": rekordbox's analysis files are byte for byte as they were");
+    check(fs::file_size(olDat) == 0, name + ": OneLibrary's .DAT is still 0 bytes");
+    check(oneLibraryCueTableOf(stick, olRow.stored->sourceId) == olTableBefore, name + ": OneLibrary's cue table is as it was");
+}
+
+// Undo Last Save after a save that left a damaged track alone: the
+// healthy track's change is undone, the damaged track's files (backed up
+// with the save, as every change's are) come back as they were, 0 bytes
+// and all, and nothing else of it changes.
+void undoAfterLeftAlone()
+{
+    const std::optional<DamagedStick> d = damagedStick("undo_after_left_alone");
+    if (!d) {
+        return;
+    }
+    const auto damaged = addCueOnto(d->stick, *d->row.asRead);
+    const auto healthy = addCueOnto(d->stick, *d->other);
+    const SaveLoopResult result = save(d->stick, {damaged, healthy});
+    leftAloneWithNote("undo after left alone", *d, result, damaged->id(), healthy->id());
+    check(hasHotAt(rekordboxRowOf(d->stick, OtherFile), 8, 5000.0), "undo after left alone: the healthy track has the cue");
+    const SaveLoopResult undone = undoLastSave(d->stick);
+    check(undone.error.isEmpty(), "undo after left alone: Undo goes through: " + undone.error.toStdString());
+    const std::optional<Track> otherAfter = rekordboxRowOf(d->stick, OtherFile);
+    check(otherAfter && exactly(otherAfter->cues, d->other->cues),
+          "undo after left alone: the healthy track's cue is gone again: "
+              + (otherAfter ? describe(otherAfter->cues) : std::string("unread")));
+    check(readAll(d->ext) == d->extBefore && readAll(d->dat) == d->datBefore,
+          "undo after left alone: the damaged track's files are byte for byte as they were");
+    const std::optional<Track> after = rekordboxRow(d->stick);
+    check(after && exactly(after->cues, d->row.stored->cues), "undo after left alone: the damaged track's cues are as they were");
 }
 
 // A .EXT that is not there is not a damaged file: the writer throws on the
@@ -3863,6 +4078,14 @@ int main(int argc, char **argv)
         damagedMergeCues();
     } else if (which == "damaged-junk-cue") {
         damagedJunkCue();
+    } else if (which == "damaged-ext") {
+        damagedExt();
+    } else if (which == "damaged-onelibrary") {
+        damagedOneLibrary();
+    } else if (which == "damaged-cleanup-secondary") {
+        damagedCleanupSecondary();
+    } else if (which == "undo-after-left-alone") {
+        undoAfterLeftAlone();
     } else if (which == "damaged-cleanup") {
         damagedCleanup();
     } else if (which == "missing-still-fails") {
