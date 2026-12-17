@@ -3383,7 +3383,7 @@ std::string PdbRowWriter::newTrackRefusal(const NewTrack &track)
         row.analyzeDate = track.date;
         row.comment = track.comment;
         row.title = track.title;
-        row.filename = path.substr(path.rfind('/') + 1);
+        row.filename = path.substr(path.rfind('/') + 1);  // path-ok: the track's file name, from its file path
         row.filePath = path;
         const size_t bytes = paddedRowSize(encodePdbTrackRow(row).size() + TrackRowRoom);
         if (bytes + 2 + 4 > 4096 - PageHeaderSize) {
@@ -3779,7 +3779,7 @@ uint32_t PdbRowWriter::addTrackUnindexed(const NewTrack &track)
         row.analyzeDate = track.analyzePath.empty() ? std::string() : track.date;
         row.comment = track.comment;
         row.title = track.title;
-        const size_t slash = path.rfind('/');
+        const size_t slash = path.rfind('/');  // path-ok: the track's file name, from its file path
         row.filename = path.substr(slash + 1);
         row.filePath = path;
         addRow(TracksTableType, [&](uint32_t rowIndex) {
@@ -4000,7 +4000,7 @@ uint32_t PdbRowWriter::addTrack(const NewTrack &track)
         row.analyzeDate = track.analyzePath.empty() ? std::string() : track.date;
         row.comment = track.comment;
         row.title = track.title;
-        const size_t slash = path.rfind('/');
+        const size_t slash = path.rfind('/');  // path-ok: the track's file name, from its file path
         row.filename = path.substr(slash + 1);
         row.filePath = path;
         const RowAt where = addRow(TracksTableType, [&](uint32_t rowIndex) {
@@ -4348,7 +4348,7 @@ uint32_t PdbRowWriter::createPlaylist(uint32_t parentId, const std::string &name
     if (m_format != Format::Export) {
         throw std::logic_error("playlists live in export.pdb");
     }
-    if (name.empty() || (!titleMayHoldSlash && name.find('/') != std::string::npos)) {
+    if (name.empty() || (!titleMayHoldSlash && name.find('/') != std::string::npos)) {  // path-ok: refuses a title with a slash, never cuts one
         throw std::invalid_argument("a playlist name must be non-empty and hold no '/'");
     }
     const auto tree = treeRowsOf(m_buffer);
@@ -4383,7 +4383,7 @@ bool PdbRowWriter::renamePlaylist(uint32_t id, const std::string &name)
     if (m_format != Format::Export) {
         throw std::logic_error("playlists live in export.pdb");
     }
-    if (name.empty() || name.find('/') != std::string::npos) {
+    if (name.empty() || name.find('/') != std::string::npos) {  // path-ok: refuses a title with a slash, never cuts one
         throw std::invalid_argument("a playlist name must be non-empty and hold no '/'");
     }
     const auto tree = treeRowsOf(m_buffer);

@@ -293,7 +293,7 @@ void obfuscatePathSection(std::string &sectionBytes)
     while (!realPath.empty() && (realPath.back() == ' ' || realPath.back() == '\0')) {
         realPath.pop_back();
     }
-    const size_t slash = realPath.find_last_of('/');
+    const size_t slash = realPath.find_last_of('/');  // path-ok: the file name of a track's file path
     const std::string realFilename = slash == std::string::npos ? realPath : realPath.substr(slash + 1);
     const std::string replacement = "/Contents/" + anonymizationFilenamePlaceholder(realFilename);
 

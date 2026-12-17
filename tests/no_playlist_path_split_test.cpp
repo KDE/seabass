@@ -70,10 +70,6 @@ const std::map<std::string, int> &allowlist()
         {"src/infrastructure/engine/engine_artwork.cpp", 2},
         {"src/infrastructure/engine/engine_playlists.cpp", 2},
         {"src/infrastructure/engine/libdjinterop_engine_reader.cpp", 1},
-        {"src/infrastructure/onelibrary/onelibrary_cue_writer.cpp", 7},
-        {"src/infrastructure/rekordbox/pdb_row_writer.cpp", 5},
-        {"src/infrastructure/rekordbox/rekordbox_library_anonymizer.cpp", 1},
-        {"src/infrastructure/rekordbox/rekordbox_xml_writer.cpp", 1},
     };
     return all;
 }

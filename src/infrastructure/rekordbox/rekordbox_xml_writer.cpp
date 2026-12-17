@@ -377,7 +377,7 @@ std::string toRekordboxLocation(const std::string &absolutePath)
     encoded.reserve(path.size() + 16);
     for (unsigned char c : path) {
         const bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-                                 c == '-' || c == '.' || c == '_' || c == '~' || c == '/';
+                                 c == '-' || c == '.' || c == '_' || c == '~' || c == '/';  // path-ok: a slash kept as is in a file URL
         if (unreserved) {
             encoded.push_back(static_cast<char>(c));
             continue;

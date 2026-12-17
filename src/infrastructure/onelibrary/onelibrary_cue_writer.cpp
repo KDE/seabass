@@ -134,13 +134,13 @@ constexpr const char *AnalysisPathLike = "CAST(analysisDataFilePath AS TEXT) LIK
 // The last part of a key (normalizedPathKey), and the one before it.
 std::string lastPartOf(const std::string &key)
 {
-    const size_t slash = key.rfind('/');
+    const size_t slash = key.rfind('/');  // path-ok: a file path key, not a playlist
     return slash == std::string::npos ? key : key.substr(slash + 1);
 }
 
 std::string parentPartOf(const std::string &key)
 {
-    const size_t slash = key.rfind('/');
+    const size_t slash = key.rfind('/');  // path-ok: a file path key, not a playlist
     return slash == std::string::npos ? std::string() : lastPartOf(key.substr(0, slash));
 }
 
@@ -756,7 +756,7 @@ std::vector<int64_t> OneLibraryCueWriter::contentIdsSharingFiles(const std::stri
         bool everyRow = false;
         for (const std::string &key : writtenKeys) {
             const bool below = key.compare(0, rootKey.size(), rootKey) == 0
-                && key.find('/', rootKey.size()) != std::string::npos;
+                && key.find('/', rootKey.size()) != std::string::npos;  // path-ok: a file path key below the analysis root
             const std::optional<std::string> pattern = below ? likeAnyPathWithPart(parentPartOf(key)) : std::nullopt;
             everyRow = everyRow || !pattern;
             if (pattern) {
@@ -2313,7 +2313,7 @@ std::string OneLibraryCueWriter::newTrackRefusal(const NewTrack &track)
     }
     std::string fileName = track.filePath;
     std::replace(fileName.begin(), fileName.end(), '\\', '/');
-    fileName = fileName.substr(fileName.rfind('/') + 1);
+    fileName = fileName.substr(fileName.rfind('/') + 1);  // path-ok: the track's file name, from its file path
     if (contentFileType(fileName) == 0) {
         return "onelibrary: no file type known for " + fileName;
     }
@@ -2356,7 +2356,7 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
             throw std::invalid_argument("onelibrary: " + track.filePath + " is not there; a row for it would name nothing");
         }
     }
-    const size_t slash = contentPath.rfind('/');
+    const size_t slash = contentPath.rfind('/');  // path-ok: the track's file name, from its content path
     const std::string fileName = slash == std::string::npos ? contentPath : contentPath.substr(slash + 1);
     const int fileType = contentFileType(fileName);
     if (fileType == 0) {
@@ -2560,7 +2560,7 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
 int64_t OneLibraryCueWriter::createPlaylist(const std::string &parentPath, const std::string &name, bool isFolder,
                                             std::optional<size_t> position)
 {
-    if (name.empty() || name.find('/') != std::string::npos) {
+    if (name.empty() || name.find('/') != std::string::npos) {  // path-ok: refuses a title with a slash, never cuts one
         throw std::invalid_argument("onelibrary: a playlist name must be non-empty and hold no '/'");
     }
     checkNotStale();
@@ -2638,7 +2638,7 @@ int64_t OneLibraryCueWriter::createPlaylistUnder(int64_t parentId, const std::st
 
 bool OneLibraryCueWriter::renamePlaylist(const std::string &path, const std::string &name)
 {
-    if (name.empty() || name.find('/') != std::string::npos) {
+    if (name.empty() || name.find('/') != std::string::npos) {  // path-ok: refuses a title with a slash, never cuts one
         throw std::invalid_argument("onelibrary: a playlist name must be non-empty and hold no '/'");
     }
     checkNotStale();
