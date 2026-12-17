@@ -91,20 +91,28 @@ std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &
 // would write are damaged: there and readable, but no valid analysis file
 // (rekordbox::cueFilesState() says Damaged; a pulled stick leaves such a
 // file). The track is then left alone with noteDamagedCueFiles(), before
-// anything is backed up, recorded or written for it, and the rest of the
-// save goes on (#275, #291). A file that is missing, does not open or
-// reads short is not damaged: the writer throws on it and the save fails,
-// as it must. `root` is the PIONEER root for rekordbox (the files through
-// deviceLibraryCueFiles()) and what the change hands
-// sharedOneLibraryWriter() for OneLibrary (its cueFilesForContent()).
-// Engine keeps no analysis files: false.
+// anything is recorded or written for it, and the rest of the save goes
+// on (#275, #291). Its files were backed up all the same: the save backs
+// up every change's filesToBackup() before the first change applies.
+// A file that is missing, does not open or reads short is not damaged:
+// the writer throws on it and the save fails, as it must. `root` is the
+// PIONEER root for rekordbox (the files through deviceLibraryCueFiles())
+// and what the change hands sharedOneLibraryWriter() for OneLibrary (its
+// cueFilesForContent(), which lists only files that are there: a missing
+// .EXT fails nothing there, the writer writes the cue table alone).
+// Engine keeps no analysis files: false. Throws, with a message for the
+// summary, on a OneLibrary row id that is no number.
 bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString &root, const std::string &sourceId);
 
 // The summary note and log line for a track cueFilesDamaged() left alone
 // on `format`. `title` names it (its file name when it has no title);
-// `logTag` starts the log line ("add-cue", "sync", ...).
+// `logTag` starts the log line ("add-cue", "sync", ...). `alsoLeft`, when
+// given, is a sentence on what else the change left alone with it.
 void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
-                         const std::string &sourceId, const std::string &logTag);
+                         const std::string &sourceId, const std::string &logTag, const QString &alsoLeft = {});
+
+// "Rekordbox", "OneLibrary" or "Engine", as the pages name a library.
+QString formatLabel(const std::string &format);
 
 // The rule every change writing one track's cues follows on a stick where
 // OneLibrary lists one audio file under several rows, which can name

@@ -490,9 +490,11 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
 
     // A damaged analysis file of the kept copy, in any catalog that gets
     // the merged cues, would make the writer throw and fail the whole
-    // save: the group is left alone, before anything of it is backed up,
-    // recorded, written or removed, so no copy goes while the cues it
-    // gives the kept one cannot land (cueFilesDamaged()).
+    // save: the group is left alone, before anything of it is recorded,
+    // written or removed, so no copy goes while the cues it gives the kept
+    // one cannot land (cueFilesDamaged()). Its files were backed up
+    // already, with every change's filesToBackup(), before the first
+    // change applied.
     for (const auto &[catalogFormat, catalogPath] : catalogsToWrite) {
         if (!domain::catalogNeedsMergedCues(plan, catalogFormat)) {
             continue;
@@ -501,7 +503,8 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
             catalogFormat == primaryFormat ? survivorId : domain::writeTargetsFor(plan, catalogFormat).survivorSourceId;
         if (!rowId.empty() && cueFilesDamaged(ctx, catalogFormat, catalogPath, rowId)) {
             noteDamagedCueFiles(ctx, plan.survivor.title.empty() ? plan.survivor.filename : plan.survivor.title,
-                                catalogFormat, rowId, "cleanup");
+                                catalogFormat, rowId, "cleanup",
+                                QStringLiteral("Its group was left as it was, so none of its copies was removed."));
             return ChangeOutcome::leaveAlone();
         }
     }

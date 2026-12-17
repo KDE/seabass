@@ -201,8 +201,9 @@ ChangeOutcome AddCueChange::apply(SaveContext &ctx)
         return ChangeOutcome::leaveAlone();
     }
     // A damaged analysis file would make the writer throw and fail the
-    // whole save: leave this track alone, before anything is backed up or
-    // written for it (cueFilesDamaged()).
+    // whole save: leave this track alone, before anything is recorded or
+    // written for it (cueFilesDamaged()). Its files were backed up already,
+    // with every change's filesToBackup(), before the first change applied.
     if (cueFilesDamaged(ctx, m_format.toStdString(), m_path, id)) {
         noteDamagedCueFiles(ctx, track->title.empty() ? track->filename : track->title, m_format.toStdString(), id,
                             "add-cue");

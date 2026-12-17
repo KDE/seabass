@@ -35,13 +35,6 @@ using domain::SyncPlan;
 namespace
 {
 
-QString formatLabel(const std::string &format)
-{
-    if (format == "engine") return "Engine";
-    if (format == "onelibrary") return "OneLibrary";
-    return "Rekordbox";
-}
-
 // The writer for one target catalog in one save, created by the first
 // SyncPlanChange that needs it and shared by the rest
 // (SaveContext::shared): the catalog's database is backed up once, and a

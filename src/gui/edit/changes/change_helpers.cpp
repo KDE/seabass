@@ -142,13 +142,35 @@ std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &
     return analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
 }
 
+QString formatLabel(const std::string &format)
+{
+    if (format == "engine") return QStringLiteral("Engine");
+    if (format == "onelibrary") return QStringLiteral("OneLibrary");
+    return QStringLiteral("Rekordbox");
+}
+
 bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString &root, const std::string &sourceId)
 {
     std::vector<std::string> files;
     if (format == "rekordbox") {
+        // A row id that is no number, or a track the index does not know,
+        // lists nothing and so counts as writable here: the writer then
+        // fails the save on it with its own message.
         files = deviceLibraryCueFiles(ctx, root, sourceId);
     } else if (format == "onelibrary") {
-        files = sharedOneLibraryWriter(ctx, root.toStdString()).cueFilesForContent(std::stoll(sourceId));
+        std::int64_t contentId = 0;
+        try {
+            contentId = std::stoll(sourceId);
+        } catch (const std::exception &) {
+            throw std::runtime_error("The track's OneLibrary row id \"" + sourceId
+                                     + "\" is not a number, so its cue points could not be written. Open the stick "
+                                       "again and make the change again.");
+        }
+        // Only files that are there are listed: a missing .EXT fails
+        // nothing on OneLibrary (the writer passes it by and writes the
+        // cue table alone). A damaged .DAT beside it still counts, as it
+        // does for Sync (#275): Analyse again repairs both.
+        files = sharedOneLibraryWriter(ctx, root.toStdString()).cueFilesForContent(contentId);
     } else {
         return false;
     }
@@ -156,16 +178,20 @@ bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString 
 }
 
 void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
-                         const std::string &sourceId, const std::string &logTag)
+                         const std::string &sourceId, const std::string &logTag, const QString &alsoLeft)
 {
     // The note names the library left alone, as the pages name them: the
     // same save may have written the track's cues on another library, so
     // "nothing of the track was changed" can be untrue.
-    const QString library = format == "onelibrary" ? QStringLiteral("OneLibrary") : QStringLiteral("Rekordbox");
-    ctx.addSummaryNote(QStringLiteral("\"%1\" was left alone on %2: its analysis file for cue points is damaged "
-                                      "or empty, so its cue points were not written there. The rest of the save "
-                                      "went through. Analyse again repairs the file; then make the change again.")
-                           .arg(QString::fromStdString(title), library));
+    QString note = QStringLiteral("\"%1\" was left alone on %2: its analysis file for cue points is damaged or "
+                                  "empty, so its cue points were not written there.")
+                       .arg(QString::fromStdString(title), formatLabel(format));
+    if (!alsoLeft.isEmpty()) {
+        note += QLatin1Char(' ') + alsoLeft;
+    }
+    ctx.addSummaryNote(note
+                       + QStringLiteral(" The rest of the save went through. Analyse again repairs the file; then make "
+                                        "the change again."));
     ctx.log().record(logTag + ": left track id=" + sourceId + " on " + format
                      + " alone: its analysis file for cues is damaged or empty");
 }

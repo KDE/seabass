@@ -163,11 +163,13 @@ ChangeOutcome MergeCuesChange::apply(SaveContext &ctx)
         key, [&]() { return std::make_unique<LocalCueWriterContext>(m_format, m_path, ctx, oneLibraryPaths); });
 
     // A damaged analysis file would make the writer throw and fail the
-    // whole save: leave this track alone, before anything is backed up,
-    // recorded or written for it (cueFilesDamaged()).
+    // whole save: leave this track alone, before anything is recorded or
+    // written for it (cueFilesDamaged()). Its files were backed up already,
+    // with every change's filesToBackup(), and so may be the OneLibrary
+    // database by the shared writer above.
     if (cueFilesDamaged(ctx, m_format.toStdString(), m_path, track.sourceId)) {
         noteDamagedCueFiles(ctx, track.title.empty() ? track.filename : track.title, m_format.toStdString(),
-                            track.sourceId, "local-restore");
+                            track.sourceId, "merge-cues");
         return ChangeOutcome::leaveAlone();
     }
 

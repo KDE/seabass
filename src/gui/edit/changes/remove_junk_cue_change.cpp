@@ -182,8 +182,9 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
         "junk:" + m_track.format, [&]() { return std::make_unique<JunkCueWriterContext>(format, m_path, ctx); });
     auto remainingCues = cuesWithoutJunk(m_track, m_alsoRemove);
     // A damaged analysis file would make the writer throw and fail the
-    // whole save: leave this track alone, before anything is backed up or
-    // written for it (cueFilesDamaged()).
+    // whole save: leave this track alone, before anything is recorded or
+    // written for it (cueFilesDamaged()). Its files were backed up already,
+    // with every change's filesToBackup(), before the first change applied.
     if (cueFilesDamaged(ctx, m_track.format, m_path, m_track.sourceId)) {
         noteDamagedCueFiles(ctx, m_track.title.empty() ? m_track.filename : m_track.title, m_track.format,
                             m_track.sourceId, "junk-cue");
