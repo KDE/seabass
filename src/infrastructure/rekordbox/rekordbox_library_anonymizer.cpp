@@ -415,6 +415,12 @@ void copyTreeWithoutLinks(const fs::path &from, const fs::path &to, std::error_c
         if (kind == infrastructure::FolderKind::Link) {
             continue;  // a link: never followed
         }
+        if (pathToUtf8(entry.filename()).find(".unreadable") != std::string::npos) {
+            // An analysis file SaveContext::setAside() renamed: no library
+            // names it, it holds the track's real path, and its bytes may
+            // not come, which would fail the export.
+            continue;
+        }
         const fs::path target = to / entry.filename();
         if (it->is_directory()) {
             copyTreeWithoutLinks(entry, target, ec);

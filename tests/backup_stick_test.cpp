@@ -13,6 +13,7 @@
 #include <windows.h>
 #endif
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -610,6 +611,26 @@ int main()
         std::cout << "case 14 (a destination that cannot be written is a refusal, not an exception) OK\n";
     }
 #endif
+
+    // A file Analyse again set aside because it could not be read (#362)
+    // stays on the stick: the backup its dialog advises has the rest, and
+    // names this one.
+    {
+        Fixture f("set-aside");
+        const std::string aside = "PIONEER/USBANLZ/P001/ANLZ0000.DAT.unreadable";
+        fs::create_directories((f.stick / aside).parent_path());
+        std::ofstream(f.stick / aside, std::ios::binary) << "old one";
+        BackupStickOptions options = f.options;
+        options.readLimitForTesting = [&](const std::string &path) -> std::optional<std::uint64_t> {
+            return path == aside ? std::optional<std::uint64_t>(0) : std::nullopt;
+        };
+        const BackupStickOutcome outcome = BackupStick::execute(options);
+        assert(outcome.status != BackupOutcomeStatus::Failed && outcome.status != BackupOutcomeStatus::Cancelled);
+        const auto names = f.archiveNames();
+        assert(names.count("Contents/a.mp3") && !names.count(aside));
+        assert(std::any_of(outcome.warnings.begin(), outcome.warnings.end(),
+                           [&](const std::string &line) { return line.find(aside) != std::string::npos; }));
+    }
 
     // ---- Salvage: an emergency copy keeps what it could read ----------
     //
