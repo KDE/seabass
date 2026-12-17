@@ -1537,6 +1537,37 @@ int main()
         std::cout << "a new top-level \"A/B\" beside folder A renamed to X is created (#324) OK\n";
     }
 
+    // Seabass 1.0.0 to 1.0.5 wrote rekordbox's top-level "A/B" to Engine
+    // as B inside a folder A. Engine's titles differ from rekordbox's, but
+    // rekordbox has and had no playlist B inside A: Engine's is its own.
+    // Unchanged it is quiet, and a track added to it syncs, with or
+    // without a record (#324).
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}}), rb("2", "Music/B.mp3", {})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}}), en("e2", "Music/B.mp3", {})};
+        w.importKey = {{"e1", 14204}, {"e2", 14204}};
+        w.rekordboxPlaylists = {{"A/B", false, 3, 0, "A/B", 0, {"A/B"}}};
+        w.enginePlaylists = {{"A", true, 0, {"A"}}, {"A/B", false, 1, {"A", "B"}}};
+        const auto base = baselineOf(w);
+        const auto check = [](const char *what, const EngineUpdateProposal &p, std::size_t members) {
+            for (const auto &c : p.conflicts) {
+                std::cerr << "FAIL: " << what << ": " << c.header.key << ": " << c.header.reasonText << "\n";
+            }
+            if (p.membership.size() != members) {
+                std::cerr << "FAIL: " << what << ": " << p.membership.size() << " membership changes, not " << members
+                          << "\n";
+            }
+            assert(p.conflicts.empty() && p.membership.size() == members);
+            assert(p.playlistsToCreate.empty() && p.playlistsToRename.empty() && p.playlistsToDelete.empty());
+        };
+        check("unchanged", plan(w, base), 0);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}}), rb("2", "Music/B.mp3", {{"A/B", 1}})};
+        check("a track added to \"A/B\"", plan(w, base), 1);
+        check("a track added, no record", plan(w, std::nullopt), 1);
+        std::cout << "a top-level \"A/B\" written by 1.0.5 as B inside A still syncs (#324) OK\n";
+    }
+
 
     // #137: rekordbox moved F/Y out to H/Y and deleted folder F. Engine's
     // delete of F takes everything below it, so it depends on Y's move:

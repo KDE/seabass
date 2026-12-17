@@ -519,8 +519,38 @@ private:
 
     // Engine's one playlist at `r`'s path when it is certainly another
     // playlist: both sides' titles known, spelling the path, and not the
-    // same (#324). A top-level "A/B" is not B inside folder A.
+    // same, and rekordbox has or had a playlist with Engine's titles
+    // (#324). A top-level "A/B" is not B inside folder A. Without such a
+    // playlist, Engine's is rekordbox's own: Seabass 1.0.0 to 1.0.5 wrote
+    // a top-level "A/B" as B inside a folder A.
     const EnginePlaylistInfo *engineTwinOf(const BaselinePlaylist &r) const
+    {
+        const EnginePlaylistInfo *twin = titledOtherAt(r);
+        return twin && rekordboxHasOrHad(twin->titles) ? twin : nullptr;
+    }
+
+    // Whether rekordbox has a playlist with these titles, or the record
+    // holds one, by its own titles (never by the path they spell).
+    bool rekordboxHasOrHad(const std::vector<std::string> &titles) const
+    {
+        for (const auto &info : in.rekordboxPlaylists) {
+            if (info.titles == titles) {
+                return true;
+            }
+        }
+        if (base) {
+            for (const auto &b : base->playlists) {
+                if (recordedTitles(b) == titles) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Engine's one playlist at `r`'s path when its titles, spelling the
+    // path, are not rekordbox's own for `r`.
+    const EnginePlaylistInfo *titledOtherAt(const BaselinePlaylist &r) const
     {
         if (countAt(r.path) != 1) {
             return nullptr;
