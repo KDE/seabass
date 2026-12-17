@@ -41,7 +41,7 @@ Page {
     }
     property QtObject repairerForTesting: null
     readonly property QtObject repairer: root.repairerForTesting !== null ? root.repairerForTesting : ownRepairer
-    readonly property bool repairing: root.repairer.busy
+    readonly property bool repairing: root.repairer?.busy ?? false
     // What the last repair came to, until the next check.
     property var outcome: null
     // A save changed the files: the list is of before it.
@@ -182,7 +182,7 @@ Page {
                 Layout.preferredWidth: 240
                 indeterminate: root.busy && (root.controller?.scanTotal ?? 0) === 0
                 to: root.busy ? Math.max(1, root.controller?.scanTotal ?? 1) : 1
-                value: root.busy ? root.controller?.scanCurrent ?? 0 : root.repairer.progressFraction
+                value: root.busy ? root.controller?.scanCurrent ?? 0 : root.repairer?.progressFraction ?? 0
             }
             Label {
                 visible: root.busy && (root.controller?.scanTotal ?? 0) > 0
@@ -198,7 +198,7 @@ Page {
             color: Theme.danger
             text: {
                 const check = root.controller?.errorMessage ?? "";
-                return check.length > 0 ? check : root.repairer.errorMessage;
+                return check.length > 0 ? check : root.repairer?.errorMessage ?? "";
             }
         }
         Label {
