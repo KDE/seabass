@@ -40,6 +40,7 @@
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/track_import_prepare.hpp"
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/system/thread_priority.hpp"
 
 using namespace seabass;
@@ -243,7 +244,7 @@ void testDeferredClosesRunAtNormalPriority()
         }
         ++found;
         errno = 0;
-        const int priority = ::getpriority(PRIO_PROCESS, static_cast<id_t>(std::stoi(task.path().filename().string())));
+        const int priority = ::getpriority(PRIO_PROCESS, static_cast<id_t>(std::stoi(pathToUtf8(task.path().filename()))));
         check(priority == normal, "case 4: a thread that closes files later runs at " + std::to_string(priority)
                                       + ", not at the process's " + std::to_string(normal));
     }
