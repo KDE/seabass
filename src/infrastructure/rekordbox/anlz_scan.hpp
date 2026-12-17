@@ -10,7 +10,6 @@
 #include <string>
 #include <vector>
 
-#include "application/ports/cancellation_token.hpp"
 #include "domain/track.hpp"
 
 namespace seabass::infrastructure::rekordbox
@@ -55,10 +54,11 @@ struct AnlzScanResult
 // mounted at `stickRoot`) name, each once, and says which are broken. An
 // .EXT or .2EX that is not there beside its .DAT is none: many exports have
 // none. A track no row names an analysis file for was never analysed, and is
-// not listed. Reads only. A cancel ends it with what was found so far.
+// not listed. Reads only. `stop`, asked before each track, ends it with what
+// was found so far.
 // `progress` is called with the tracks checked and their number.
 AnlzScanResult scanAnlzFiles(const std::vector<const std::vector<domain::Track> *> &libraries,
-                             const std::filesystem::path &stickRoot, const application::CancellationToken &cancel,
+                             const std::filesystem::path &stickRoot, const std::function<bool()> &stop,
                              const std::function<void(std::size_t, std::size_t)> &progress = {});
 
 }  // namespace seabass::infrastructure::rekordbox

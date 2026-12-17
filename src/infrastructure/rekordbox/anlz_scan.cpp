@@ -52,7 +52,7 @@ std::optional<BrokenAnlzFile> brokenAnlz(const fs::path &file, bool mayBeMissing
 }  // namespace
 
 AnlzScanResult scanAnlzFiles(const std::vector<const std::vector<domain::Track> *> &libraries,
-                             const fs::path &stickRoot, const application::CancellationToken &cancel,
+                             const fs::path &stickRoot, const std::function<bool()> &stop,
                              const std::function<void(std::size_t, std::size_t)> &progress)
 {
     struct Named
@@ -81,7 +81,7 @@ AnlzScanResult scanAnlzFiles(const std::vector<const std::vector<domain::Track> 
     AnlzScanResult result;
     result.tracks = tracks.size();
     for (const Named &track : tracks) {
-        if (cancel.cancelled()) {
+        if (stop && stop()) {
             result.cancelled = true;
             break;
         }

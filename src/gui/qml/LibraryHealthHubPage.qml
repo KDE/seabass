@@ -91,6 +91,14 @@ Page {
     readonly property bool cueOriginsFailed: cueOrigins.errorMessage.length > 0
     readonly property int cueOriginsFound: root.cueOriginsFailed ? 0 : cueOrigins.awayTrackCount
 
+    // Broken analysis files (#363): reads every one of them, so it runs
+    // only when its page is asked to. Held here, so that its list is still
+    // there after a look at another page.
+    AnalysisFilesController {
+        id: analysisFiles
+    }
+    readonly property var analysisFilesController: analysisFiles
+
     readonly property bool scanning: healthController.busy
     readonly property bool scanned: internal.hasScanned && !root.scanning
 
@@ -630,6 +638,27 @@ Page {
         return parts.join(" ");
     }
 
+    readonly property string analysisFilesSummary: {
+        if (analysisFiles.busy) {
+            return "Reading the analysis files...";
+        }
+        if (analysisFiles.errorMessage.length > 0) {
+            return analysisFiles.errorMessage;
+        }
+        if (!analysisFiles.checked) {
+            return "Not checked. This reads every track's beat grid and waveform files, which can take a while on "
+                + "a big stick, so it starts only when you ask for it.";
+        }
+        const found = analysisFiles.brokenCount === 0
+            ? "No broken analysis files found."
+            : analysisFiles.brokenCount === 1 ? "One track has a broken analysis file."
+                                              : analysisFiles.brokenCount + " tracks have broken analysis files.";
+        return found + (analysisFiles.stopped
+            ? " The check was stopped after " + analysisFiles.checkedCount + " of " + analysisFiles.trackCount + " tracks."
+            : "") + (analysisFiles.unreadLibraries.length > 0
+            ? " " + analysisFiles.unreadLibraries.join(" and ") + " could not be read, so its tracks were not checked." : "");
+    }
+
     readonly property string cueOriginsSummary: {
         if (root.scanning || cueOrigins.busy) {
             return "Reading where the cue points were first...";
@@ -892,6 +921,18 @@ Page {
                 ok: healthController.analysisError.length === 0
                     && (!healthController.analysisKnown || healthController.analysisNotAnalyzedCount === 0)
                 failed: healthController.analysisError.length > 0
+            }
+
+            HealthCheckCard {
+                objectName: "analysisFilesCard"
+                title: "Broken analysis files"
+                summary: root.analysisFilesSummary
+                running: analysisFiles.busy || !analysisFiles.checked
+                ok: analysisFiles.brokenCount === 0 && analysisFiles.unreadLibraries.length === 0
+                failed: analysisFiles.errorMessage.length > 0
+                actionLabel: analysisFiles.checked && analysisFiles.brokenCount > 0 ? "Review broken files"
+                                                                                    : "Check analysis files"
+                onActionRequested: root.detailRequested("analysisfiles")
             }
 
             HealthCheckCard {

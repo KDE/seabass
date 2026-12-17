@@ -836,6 +836,11 @@ ApplicationWindow {
     }
 
     Component {
+        id: analysisFilesPageComponent
+        AnalysisFilesPage {}
+    }
+
+    Component {
         id: cueOriginsPageComponent
         CueOriginsPage {
             playbackController: playbackCtrl
@@ -995,6 +1000,15 @@ ApplicationWindow {
                         hubLabel: "Library Health",
                         rekordboxPath: healthHub.rekordboxPath,
                         enginePath: healthHub.enginePath,
+                    });
+                    return;
+                }
+                // Its scan is the hub's, started by hand there.
+                if (section === "analysisfiles") {
+                    stackView.push(analysisFilesPageComponent, {
+                        stickLabel: healthHub.stickLabel,
+                        rekordboxPath: healthHub.rekordboxPath,
+                        sharedController: healthHub.analysisFilesController,
                     });
                     return;
                 }

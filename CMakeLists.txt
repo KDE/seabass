@@ -4861,6 +4861,18 @@ if(TARGET seabass_edit)
     target_link_libraries(kept_rekordbox_analysis_file_test PRIVATE seabass_edit)
     add_test(NAME kept_rekordbox_analysis_file_test COMMAND kept_rekordbox_analysis_file_test)
 
+    # Library Health's check for broken analysis files (#363).
+    add_executable(analysis_files_controller_test
+        src/gui/analysis_files_controller.hpp
+        src/gui/analysis_files_controller.cpp
+        tests/analysis_files_controller_test.cpp
+    )
+    target_include_directories(analysis_files_controller_test PRIVATE src tests)
+    target_compile_definitions(analysis_files_controller_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(analysis_files_controller_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+        Qt6::Core Qt6::Concurrent Qt6::Qml)
+    add_test(NAME analysis_files_controller_test COMMAND analysis_files_controller_test)
+
     # The track import's controller with the real session: a folder
     # offered as a drop offers it, staged, saved, and found in all three
     # libraries. Needs TagLib to read the files it makes.

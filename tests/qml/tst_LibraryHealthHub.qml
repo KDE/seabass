@@ -376,6 +376,7 @@ TestCase {
             {card: "cueOriginsCard", section: "cueorigins"},
             {card: "importPromptCard", section: "import"},
             {card: "sampleRateCard", section: "samplerates"},
+            {card: "analysisFilesCard", section: "analysisfiles"},
             {card: "coverArtCard", section: "artwork"},
             {card: "playlistSyncCard", section: "playlists"},
             {card: "noPlaylistCard", section: "noplaylist"},

@@ -177,6 +177,7 @@ set(SEABASS_GUI_QML_FILES
     qml/JunkCuePage.qml
     qml/AlignCuePointsPage.qml
     qml/CueOriginsPage.qml
+    qml/AnalysisFilesPage.qml
     qml/CueOriginsSection.qml
     qml/AlignCueTile.qml
     qml/LibraryConsistencyPage.qml
@@ -297,6 +298,8 @@ set(SEABASS_GUI_SOURCES
     cue_alignment_controller.cpp
     cue_origins_controller.hpp
     cue_origins_controller.cpp
+    analysis_files_controller.hpp
+    analysis_files_controller.cpp
     track_edit_controller.hpp
     track_edit_controller.cpp
     track_import_controller.hpp

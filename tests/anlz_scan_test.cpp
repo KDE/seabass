@@ -113,23 +113,22 @@ int main()
     };
     const std::string all = "empty dat: .DAT damaged; cut ext: .EXT damaged; rubbish 2ex: .2EX damaged; "
                             "all gone (no audio): .DAT missing; stops: .DAT unreadable; folder: .EXT unreadable; ";
-    application::CancellationToken cancel;
-    check(said(scanAnlzFiles({&rekordbox}, root, cancel)), all + "8/8", "each kind of damage, and nothing that is none");
-    check(said(scanAnlzFiles({&rekordbox, &oneLibrary}, root, cancel)), "sound: .DAT missing; " + all + "8/8",
+    check(said(scanAnlzFiles({&rekordbox}, root, {})), all + "8/8", "each kind of damage, and nothing that is none");
+    check(said(scanAnlzFiles({&rekordbox, &oneLibrary}, root, {})), "sound: .DAT missing; " + all + "8/8",
           "a track once, with every set its rows name");
-    const std::size_t read = scanAnlzFiles({&rekordbox, &rekordbox}, root, cancel).filesRead;
-    check(std::to_string(read), std::to_string(scanAnlzFiles({&rekordbox}, root, cancel).filesRead), "each file read once");
+    const std::size_t read = scanAnlzFiles({&rekordbox, &rekordbox}, root, {}).filesRead;
+    check(std::to_string(read), std::to_string(scanAnlzFiles({&rekordbox}, root, {}).filesRead), "each file read once");
 
-    application::CancellationToken stop;
-    check(said(scanAnlzFiles({&rekordbox}, root, stop,
+    bool stop = false;
+    check(said(scanAnlzFiles({&rekordbox}, root, [&] { return stop; },
                              [&](std::size_t done, std::size_t) {
                                  if (done == 4) {
-                                     stop.cancel();
+                                     stop = true;
                                  }
                              })),
           "empty dat: .DAT damaged; cut ext: .EXT damaged; 4/8 cancelled", "a cancel keeps what was found");
 
-    check(said(scanAnlzFiles({&rekordbox}, root, cancel,
+    check(said(scanAnlzFiles({&rekordbox}, root, {},
                              [&](std::size_t done, std::size_t) {
                                  if (done == 4) {
                                      fs::rename(root / "PIONEER", root / "away");
