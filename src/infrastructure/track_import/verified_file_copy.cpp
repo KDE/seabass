@@ -449,6 +449,72 @@ std::string fileMatches(const fs::path &path, std::uint64_t bytes, const hashing
     }
 }
 
+FileCopyResult takeWaitingFile(const fs::path &source, const fs::path &waiting, const application::CancellationToken &cancel)
+{
+    FileCopyResult result;
+    try {
+        std::error_code ec;
+        if (!fs::is_regular_file(fs::symlink_status(longPathSafe(waiting), ec)) || ec
+            || !endsWith(pathToUtf8(waiting.filename()), ImportVerifiedSuffix)) {
+            return result;
+        }
+        if (!fs::is_regular_file(longPathSafe(source), ec) || ec) {
+            return result;
+        }
+        const fs::file_time_type modified = seabass::infrastructure::lastWriteTime(longPathSafe(source), ec);
+        if (ec) {
+            return result;
+        }
+        std::vector<std::byte> buffer(std::size_t{1} << 20);
+        std::optional<hashing::Sha256Digest> read;
+        std::uint64_t size = 0;
+        {
+            const PosixArchiveFile in(longPathSafe(source), PosixArchiveFile::OpenMode::ReadOnly);
+            size = in.size();
+            {
+                const PosixArchiveFile left(longPathSafe(waiting), PosixArchiveFile::OpenMode::ReadOnly);
+                if (left.size() != size) {
+                    return result;
+                }
+            }
+            read = hashOf(in, buffer, cancel);
+        }
+        if (!read) {
+            result.cancelled = true;
+            return result;
+        }
+        const std::uintmax_t sizeNow = fs::file_size(longPathSafe(source), ec);
+        if (ec || sizeNow != size) {
+            return result;
+        }
+        const fs::file_time_type modifiedNow = seabass::infrastructure::lastWriteTime(longPathSafe(source), ec);
+        if (ec || modifiedNow != modified) {
+            return result;
+        }
+        {
+            const PosixArchiveFile left(longPathSafe(waiting), PosixArchiveFile::OpenMode::ReadOnly);
+            if (left.size() != size) {
+                return result;
+            }
+            const auto found = hashOf(left, buffer, cancel);
+            if (!found) {
+                result.cancelled = true;
+                return result;
+            }
+            if (*found != *read) {
+                return result;
+            }
+        }
+        result.copied = true;
+        result.bytes = size;
+        result.sha256 = *read;
+        result.sourceModified = modified;
+        return result;
+    } catch (...) {
+        return FileCopyResult{};
+    }
+}
+
 FileCopyResult copyFileVerified(const fs::path &source, const fs::path &destination, const FileCopyOptions &options)
 {
     try {

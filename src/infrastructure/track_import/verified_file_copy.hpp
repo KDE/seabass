@@ -117,6 +117,20 @@ void releaseImportWaitingFile(const std::filesystem::path &waiting);
 [[nodiscard]] std::string fileMatches(const std::filesystem::path &path, std::uint64_t bytes,
                                       const hashing::Sha256Digest &sha256);
 
+// Resume: whether the regular file at `waiting` (a waiting file an
+// interrupted import left, which nothing holds) holds exactly the bytes
+// of `source` now, read whole, both of them: then it is taken as it is,
+// with nothing copied, and the answer is `copied` with the size, the
+// digest and the source's time, as copyFileVerified() would give them.
+// Otherwise neither copied nor cancelled, error empty: the caller copies
+// again. The name alone never proves a file whole (a stick pulled before
+// CopyAhead::flush() may leave a renamed file that is not), the bytes do.
+// A source written to while it was read is not taken. Touches nothing.
+// Never throws.
+[[nodiscard]] FileCopyResult takeWaitingFile(const std::filesystem::path &source,
+                                             const std::filesystem::path &waiting,
+                                             const application::CancellationToken &cancel);
+
 // Removes what interrupted copies left in `folder`: the regular files
 // directly in it whose name ends with ImportTempSuffix, and those whose
 // name ends with ImportVerifiedSuffix that no live CopyAhead holds

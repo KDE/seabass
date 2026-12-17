@@ -87,7 +87,8 @@ struct CopiedAhead {
 //   - Cancel, or a save that failed: removeCopied();
 //   - the stick pulled: the waiting files stay, without rows, until an
 //     import into their folder sweeps them, or a copy ahead to the same
-//     place replaces them.
+//     place takes them (Resume): as they are when they hold the source's
+//     bytes, read whole (takeWaitingFile()), replaced otherwise.
 // Whatever the ending, the destructor tries to remove every file still
 // under its waiting name (removeCopied()). That fails only when the stick
 // is gone, the case above; on a stick that is still there nothing the save

@@ -512,6 +512,48 @@ int main()
         std::cout << "case 14 (inside the stick, case folded on request) OK\n";
     }
 
+    // 15. Resume: a waiting file an interrupted import left whole, the
+    //     same bytes as the source, is taken as it is: not one byte is
+    //     copied again, and it is recorded as any copy is (bytes, digest,
+    //     the source's time). One of the same size with other bytes, and
+    //     a temporary file, are never taken: copied again.
+    {
+        const auto files = plan("Fifteen");
+        write(waitingNameFor(files[0].destination), a);
+        std::string other = b;
+        other[100] = static_cast<char>(other[100] ^ 0x5a);
+        write(waitingNameFor(files[1].destination), other);
+        fs::path temp = waitingNameFor(files[2].destination);
+        temp += ImportTempSuffix;
+        write(temp, c);
+        std::atomic<std::uint64_t> written[3] = {0, 0, 0};
+        std::atomic<int> reported{0};
+        CopyAhead::Options options = roomy();
+        options.progress = [&](std::size_t index, std::uint64_t bytes) {
+            written[index] += bytes;
+        };
+        options.onStick = [&](std::size_t) {
+            ++reported;
+        };
+        CopyAhead copy(stick, files, options);
+        assert(copy.start().empty());
+        copy.wait();
+        assert(reported == 3 && copy.onStickCount() == 3);
+        assert(written[0] == 0);
+        assert(written[1] > 0 && written[2] > 0);
+        const auto kept = copy.copied(0);
+        assert(kept && kept->bytes == a.size() && kept->sha256 == Sha256::of(a) && !kept->flushed);
+        assert(kept->sourceModified == fs::last_write_time(files[0].source));
+        assert(read(waitingNameFor(files[1].destination)) == b);
+        assert(read(waitingNameFor(files[2].destination)) == c && !fs::exists(temp));
+        // Taken, it is this import's: a cancel of it takes it away.
+        assert(copy.removeCopied().size() == 3);
+        assert(filesUnder(stick).empty());
+        fs::remove_all(stick / "Contents" / "Artist");
+        fs::remove_all(stick / "Contents" / "Other");
+        std::cout << "case 15 (a whole leftover of the same bytes is taken, not copied again) OK\n";
+    }
+
     seabass::infrastructure::drainDeferredCloses();
     fs::remove_all(root);
     std::cout << "ALL COPY AHEAD CASES PASSED\n";

@@ -175,10 +175,34 @@ struct CopyAhead::State {
                 held[index] = true;
             }
             // A file under the waiting name that nothing held is what an
-            // import that was interrupted left: replaced. Never a link.
+            // import that was interrupted left. Holding this source's
+            // bytes, read whole, it is taken as it is (Resume): nothing
+            // copied again. Otherwise replaced. Never a link.
             {
                 std::error_code ec;
                 if (fs::is_regular_file(fs::symlink_status(longPathSafe(waiting), ec)) && !ec) {
+                    const FileCopyResult kept = takeWaitingFile(file.source, waiting, cancel);
+                    if (kept.cancelled) {
+                        std::lock_guard<std::mutex> guard(lock);
+                        cancelled = true;
+                        return;
+                    }
+                    if (kept.copied) {
+                        {
+                            std::lock_guard<std::mutex> guard(lock);
+                            CopiedAhead done;
+                            done.destination = file.destination;
+                            done.waiting = waiting;
+                            done.bytes = kept.bytes;
+                            done.sha256 = kept.sha256;
+                            done.sourceModified = kept.sourceModified;
+                            copied[index] = done;
+                        }
+                        if (options.onStick) {
+                            options.onStick(index);
+                        }
+                        continue;
+                    }
                     fs::remove(longPathSafe(waiting), ec);
                 }
             }
