@@ -194,6 +194,34 @@ void testPlaylistsTreeAndOrder()
     assert((gaps.unknownMemberships == Members{"102 in Techno", "102 in Gone"}));
 }
 
+// #324: a parent is the node the reader's parentId names. Two folders
+// can share a title; looking the parent up by its spelled path put the
+// second folder's playlist under the first.
+void testParentByIdNotByPath()
+{
+    std::vector<PlaylistInfo> playlists = {
+        {"X", true, 1, 0, "X", 0, {"X"}},
+        {"X", true, 2, 0, "X", 1, {"X"}},
+        {"X/P", false, 3, 2, "P", 0, {"X", "P"}},
+        {"X/Q", false, 4, 1, "Q", 0, {"X", "Q"}},
+    };
+    BaselineGaps gaps;
+    const RekordboxBaseline b = baselineFrom({}, playlists, 1, stickRelative, lowerKey, &gaps);
+    const auto *p = b.findPlaylist(3);
+    const auto *q = b.findPlaylist(4);
+    assert(p && p->parentId == 2);
+    assert(q && q->parentId == 1);
+    assert(gaps.orphanPlaylists.empty());
+
+    // A parent id no node has is an orphan, left at the top level.
+    playlists = {{"Y/P", false, 5, 9, "P", 0, {"Y", "P"}}};
+    gaps = {};
+    const RekordboxBaseline orphan = baselineFrom({}, playlists, 1, stickRelative, lowerKey, &gaps);
+    const auto *lost = orphan.findPlaylist(5);
+    assert(lost && lost->parentId == 0);
+    assert(gaps.orphanPlaylists == Members{"Y/P"});
+}
+
 void testLookups()
 {
     const Input in = sampleInput();
@@ -646,6 +674,7 @@ int main()
 {
     testTracksCarriedWithUnknownOrigin();
     testPlaylistsTreeAndOrder();
+    testParentByIdNotByPath();
     testLookups();
     testItemKeys();
     testNextBaseline();
