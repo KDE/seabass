@@ -573,6 +573,10 @@ private:
     // in one save is said once.
     std::map<QString, QString> m_appliedMovedTo;
     std::set<QString> m_appliedMoveNodes;
+    // Where a folder was made, deleted from or moved to, as (its own name,
+    // its folder's path): by kind and path, from the requests' titles.
+    std::map<QString, std::pair<QString, QString>> m_appliedWhere;
+    void noteWhere(const QString &kind, const QString &subject, const QString &ownName, const QString &parentTitles);
     QString m_lastSavedSummary;
     std::set<QString> m_staged;  // change ids
     // What was made on this stick in this session, a folder (true) or a

@@ -894,10 +894,10 @@ TestCase {
         compare(edits.lastSavedSummary, "\"Picked\" moved to \"Track IDs\"");
         staged(edits.renamePlaylist(pioneer, engine, "Track IDs/Picked", "Chosen"));
         saved(session);
-        compare(edits.lastSavedSummary, "\"Picked\" renamed to \"Chosen\"");
+        compare(edits.lastSavedSummary, "\"Track IDs/Picked\" renamed to \"Track IDs/Chosen\"");
         staged(edits.deletePlaylist(pioneer, engine, "Track IDs/Chosen"));
         saved(session);
-        compare(edits.lastSavedSummary, "Playlist \"Chosen\" deleted from \"Track IDs\"");
+        compare(edits.lastSavedSummary, "Playlist \"Track IDs/Chosen\" deleted");
 
         const plan = plannedDelete(edits, pioneer, engine, ["Track IDs", "Sub"]);
         verify(plan !== null, edits.errorMessage);
@@ -906,6 +906,36 @@ TestCase {
         compare(edits.lastSavedSummary, "Folder \"Sub\" deleted from \"Track IDs\"");
         compare(plannedDelete(edits, pioneer, engine, ["Track IDs", "Sub"]), null, "the folder is gone");
         verify(plannedDelete(edits, pioneer, engine, ["Track IDs"]) !== null, "its parent stays");
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A playlist is said by its whole name (a "/" in a name cannot be told
+    // from a folder level in the joined path, and a split would name a
+    // folder that is not there): "House/Picked" is neither "Picked" in
+    // "House" nor an invented parent.
+    function test_aPlaylistIsSaidWholeNotAsOneInAnInventedFolder() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        const picked = stickFixture.plantPlaylist(stick, "Picked", all, 1);
+        compare(picked.length, 1);
+        const other = stickFixture.plantPlaylist(stick, "Other", all, 1);
+        compare(other.length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        verify(edits.createFolder(pioneer, engine, "House"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        verify(edits.movePlaylist(pioneer, engine, ["Picked"], ["House"], ""), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        verify(edits.deletePlaylist(pioneer, engine, "House/Picked"), edits.errorMessage);
+        compare(settledEdits(edits), "");
+        saved(session);
+        compare(edits.lastSavedSummary, "Playlist \"House/Picked\" deleted");
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
