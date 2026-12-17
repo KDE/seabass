@@ -8,6 +8,7 @@
 #pragma once
 
 #include <span>
+#include <stop_token>
 
 #include "musicanalyze/grid.hpp"
 #include "musicanalyze/key.hpp"
@@ -52,6 +53,10 @@ struct Analysis
 /// tempo is the beat where half or double would do as well (the default
 /// suits most music; drum and bass at its faster tempo wants about 88 to
 /// 175), its shape whether a moving tempo is followed.
+/// \param stop A stop to ask for from another thread (std::stop_source,
+/// std::jthread): once it is requested the call returns as soon as it
+/// can, with AnalysisError::Cancelled and no result, as cancel() does
+/// for the streaming class. The default is never requested. Since 0.11.
 /// \return Everything the library makes of the audio: grid, tempo, key,
 /// waveform, and the revisions that made them. Times in the result are
 /// milliseconds from the first sample, tempo is in beats per minute;
@@ -60,7 +65,7 @@ struct Analysis
 ///
 /// A free function with no shared state: reentrant, calls from several
 /// threads at once are safe, each on its own audio.
-Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {});
+Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {}, std::stop_token stop = {});
 
 /// The same of audio that comes in pieces, a decoder's buffers say: feed()
 /// them in order, of any length, then finish(). The result is the one
@@ -83,8 +88,10 @@ public:
     /// \brief Analyzes audio at `sampleRateHz`, the grid looked for with `options`.
     /// \param sampleRateHz The rate of the audio fed, in Hz.
     /// \param options Which tempos may come out and the grid's shape.
+    /// \param cachePolicy Whether finish() lets go of its thread's
+    /// transform cache (CachePolicy); kept by default. Since 0.11.
     /// \since 0.2
-    explicit Analyzer(int sampleRateHz, const GridOptions &options = {});
+    explicit Analyzer(int sampleRateHz, const GridOptions &options = {}, CachePolicy cachePolicy = CachePolicy::KeepForThread);
 
     /// \brief The next piece of audio, in order, of any length.
     /// \param samples Mono audio, full scale 1.0; copied, so the buffer may
@@ -96,6 +103,17 @@ public:
     /// AnalysisError::AlreadyFinished in every part when asked a second time.
     /// \since 0.2
     Analysis finish();
+    /// \brief Stops the work as soon as it can; the one call that may come
+    /// from another thread.
+    ///
+    /// It may be called from any thread at any time, also while feed() or
+    /// finish() runs on another: a feed() under way returns within a block
+    /// of audio, a finish() under way within a step of its longest loops,
+    /// and every finish() from then on gives every part, the grid, the key
+    /// and the waveform, AnalysisError::Cancelled and no result. Every feed() from then on is ignored. The analyzer is spent
+    /// after it. It must not run while the analyzer is moved or destroyed.
+    /// \since 0.11
+    void cancel() noexcept;
 
 private:
     BeatGridAnalyzer m_grid;

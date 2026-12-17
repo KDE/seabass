@@ -76,9 +76,11 @@
 
 #include <array>
 #include <cstddef>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 
 #include "musicanalyze/beat.hpp"
@@ -393,9 +395,13 @@ bool isMixSampleRateSupported(int sampleRateHz);
 /// \param beats The track's grid, every beat's time in ms from the first
 /// sample, in order; beatInBar 1 to 4 on every beat lets the picture start
 /// on the downbeat.
+/// \param stop A stop to ask for from another thread (std::stop_source,
+/// std::jthread): once it is requested the call returns as soon as it
+/// can, with AnalysisError::Cancelled and no result, as cancel() does
+/// for the streaming class. The default is never requested. Since 0.11.
 /// \return The measures; `error` says why there are none.
 /// \since 0.5
-MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::span<const Beat> beats);
+MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::span<const Beat> beats, std::stop_token stop = {});
 
 /// \brief The mix measures of audio that comes in pieces.
 ///
@@ -441,10 +447,24 @@ public:
     /// \return The measures; `error` says why there are none.
     /// \since 0.5
     MixMeasures finish(std::span<const Beat> beats);
+    /// \brief Stops the work as soon as it can; the one call that may come
+    /// from another thread.
+    ///
+    /// It may be called from any thread at any time, also while feed() or
+    /// finish() runs on another: a feed() under way returns within a block
+    /// of audio, a finish() under way within a step of its longest loops,
+    /// and every finish() from then on gives AnalysisError::Cancelled and
+    /// no result. Every feed() from then on is ignored. The meter is spent
+    /// after it. It must not run while the meter is moved or destroyed.
+    /// \since 0.11
+    void cancel() noexcept;
 
 private:
     class State;
     std::unique_ptr<State> m_state;
+    // Set by cancel(), from any thread; outside the state, which finish()
+    // lets go of while cancel() may still be called.
+    std::atomic<bool> m_cancelled{false};
 };
 
 /// A track with under this share of its lowest band's rises away from the

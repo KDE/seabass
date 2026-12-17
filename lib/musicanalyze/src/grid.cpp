@@ -4,6 +4,7 @@
 
 #include "musicanalyze/grid.hpp"
 
+#include "cancel.hpp"
 #include "transform.hpp"
 
 #include <algorithm>
@@ -27,6 +28,7 @@ namespace musicanalyze
 namespace
 {
 
+using internal::checkCancelled;
 using internal::Pair;
 using internal::prepare;
 using internal::transformRows;
@@ -143,6 +145,32 @@ double quantile(std::vector<double> values, double share)
     return values[lower] + (at - static_cast<double>(lower)) * (values[upper] - values[lower]);
 }
 
+// The largest half-length fft() keeps its room for (see there).
+// MUSICANALYZE_SMALL_CACHE keeps none of the lengths the grid asks for:
+// every transform then makes its twiddles anew (see cache.hpp).
+#ifdef MUSICANALYZE_SMALL_CACHE
+constexpr std::size_t LargestKept = 4096;
+#else
+constexpr std::size_t LargestKept = 16384;
+#endif
+
+// What fft() keeps from call to call: twiddles each way and the rows it
+// works in. Allocated at the first transform, grown to the longest one
+// kept, never shrunk but by releaseThreadCache().
+struct Room
+{
+    std::array<Twiddles, 2> twiddles;
+    std::vector<double> re;
+    std::vector<double> im;
+};
+
+// The calling thread's Room: one per thread, so no lock (see cache.hpp).
+Room &keptRoom()
+{
+    thread_local Room kept;
+    return kept;
+}
+
 void fft(std::vector<std::complex<double>> &data, bool inverse)
 {
     const std::size_t n = data.size();
@@ -154,17 +182,9 @@ void fft(std::vector<std::complex<double>> &data, bool inverse)
     // curve transform 16384 values many times a track. A longer one
     // works in room of its own and lets go of it (the long transforms of
     // a whole track are autocorrelation()'s, which does without this).
-    constexpr std::size_t LargestKept = 16384;
-    struct Room
-    {
-        std::array<Twiddles, 2> twiddles;
-        std::vector<double> re;
-        std::vector<double> im;
-    };
-    thread_local Room kept;
     Room once;
     const bool keep = n / 2 <= LargestKept;
-    Room &room = keep ? kept : once;
+    Room &room = keep ? keptRoom() : once;
     Twiddles &twiddles = room.twiddles[inverse ? 1 : 0];
     prepare(twiddles, n, inverse, keep);
     // Real parts and imaginary parts in rows of their own, in the order
@@ -908,6 +928,7 @@ public:
         // small however much is fed at once.
         constexpr std::size_t Piece = 65536;
         for (std::size_t at = 0; at < samples.size(); at += Piece) {
+            checkCancelled();
             const std::size_t take = std::min(Piece, samples.size() - at);
             m_piece.resize(take);
             for (std::size_t i = 0; i < take; ++i) {
@@ -941,6 +962,7 @@ public:
         const auto milliseconds = static_cast<std::size_t>(static_cast<double>(m_count - 1) * 1000.0 / m_rate);
         m_filters->finish(nextOfEach());
         for (BandListener &band : m_bands) {
+            checkCancelled();
             band.finish(milliseconds);
         }
 
@@ -967,6 +989,7 @@ public:
         onsets.forBeat.assign(milliseconds, 0.0);
         const double seconds = static_cast<double>(milliseconds) / 1000.0;
         for (std::size_t b = 0; b < m_bands.size(); ++b) {
+            checkCancelled();
             BandListener &band = m_bands[b];
             if (band.level > ThereAtAll * loudest && band.risen > RisesASecondOfTheLevel * band.level * seconds) {
                 const double scale = static_cast<double>(milliseconds) / band.risen;
@@ -1257,6 +1280,7 @@ double localPeak(const std::vector<double> &onsets, double period)
     double sum = 0.0;
     std::size_t count = 0;
     for (std::size_t start = 0; start + WindowMs < onsets.size(); start += HopMs) {
+        checkCancelled();
         double best = 0.0;
         for (int k = -5; k <= 5; ++k) {
             const double local = period * (1.0 + 0.01 * k);
@@ -1724,6 +1748,7 @@ std::optional<TempoCurve> tempoCurve(const std::vector<double> &onsets, double g
     std::vector<double> sizes;
     std::vector<std::complex<double>> z(Transform);
     for (std::size_t center = HalfMs; center + HalfMs < onsets.size(); center += HopMs) {
+        checkCancelled();
         double mean = 0.0;
         for (std::size_t i = center - HalfMs; i < center + HalfMs; ++i) {
             mean += onsets[i];
@@ -1779,6 +1804,7 @@ std::optional<TempoCurve> tempoCurve(const std::vector<double> &onsets, double g
     std::vector<double> next(lags);
     std::vector<std::vector<std::uint32_t>> from(scores.size(), std::vector<std::uint32_t>(lags, 0));
     for (std::size_t w = 1; w < scores.size(); ++w) {
+        checkCancelled();
         for (std::size_t j = 0; j < lags; ++j) {
             double top = -std::numeric_limits<double>::infinity();
             std::uint32_t topFrom = 0;
@@ -1913,6 +1939,7 @@ std::vector<double> followWindows(const std::vector<double> &onsets, const Tempo
     double strongest = -1.0;
     double anchor = 0.0;
     for (double t = 0.0; t + 9.0 * curve.at(t) < last;) {
+        checkCancelled();
         const double tau = curve.at(t);
         std::size_t used = 0;
         const std::vector<double> folded = fold(onsets, t, tau, WindowBeats, used);
@@ -2105,6 +2132,9 @@ std::vector<double> trackBeats(const std::vector<double> &onsets, const TempoCur
     std::vector<double> score(n, 0.0);
     std::vector<std::int32_t> before(n, -1);
     for (std::size_t t = 0; t < n; ++t) {
+        if (t % 4096 == 0) {
+            checkCancelled();
+        }
         const double period = curve.at(static_cast<double>(t * Hop)) / static_cast<double>(Hop);
         const double logPeriod = std::log(period);
         const auto farthest = std::min<std::size_t>(static_cast<std::size_t>(2.0 * period), logOf.size() - 1);
@@ -2757,6 +2787,7 @@ BeatGridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, Gri
     std::size_t windowsRead = 0;
     std::size_t windowsKept = 0;
     for (int round = 0; round < 3; ++round) {
+        checkCancelled();
         std::vector<WindowReading> readings = readWindows(onsets, period, phase);
         std::vector<double> strengths;
         strengths.reserve(readings.size());
@@ -3048,24 +3079,74 @@ public:
     bool any = false;
 };
 
-BeatGridAnalyzer::BeatGridAnalyzer(int sampleRateHz, const GridOptions &options) : m_state(std::make_unique<State>(sampleRateHz, options)) {}
+BeatGridAnalyzer::BeatGridAnalyzer(int sampleRateHz, const GridOptions &options, CachePolicy cachePolicy)
+    : m_state(std::make_unique<State>(sampleRateHz, options)), m_cachePolicy(cachePolicy)
+{
+}
 
 BeatGridAnalyzer::~BeatGridAnalyzer() = default;
-BeatGridAnalyzer::BeatGridAnalyzer(BeatGridAnalyzer &&) noexcept = default;
-BeatGridAnalyzer &BeatGridAnalyzer::operator=(BeatGridAnalyzer &&) noexcept = default;
+BeatGridAnalyzer::BeatGridAnalyzer(BeatGridAnalyzer &&other) noexcept : m_state(std::move(other.m_state)), m_cancelled(other.m_cancelled.load(std::memory_order_relaxed)), m_cachePolicy(other.m_cachePolicy){}
+BeatGridAnalyzer &BeatGridAnalyzer::operator=(BeatGridAnalyzer &&other) noexcept
+{
+    m_state = std::move(other.m_state);
+    m_cancelled.store(other.m_cancelled.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    m_cachePolicy = other.m_cachePolicy;
+    return *this;
+}
+
+void BeatGridAnalyzer::cancel() noexcept
+{
+    m_cancelled.store(true, std::memory_order_relaxed);
+}
 
 void BeatGridAnalyzer::feed(std::span<const float> samples)
 {
     if (m_state && !samples.empty()) {
         m_state->any = true;
         if (m_state->listener) {
-            m_state->listener->feed(samples);
+            // Cancelled, the listening is let go of at once: nothing will
+            // come of it.
+            if (!internal::runUnlessCancelled(m_cancelled, [&] { m_state->listener->feed(samples); })) {
+                m_state.reset();
+            }
         }
     }
 }
 
+namespace
+{
+// Lets go of the thread's transform cache as the scope ends, where the
+// policy says so: on every way out of finish().
+class ReleaseCacheAtEnd
+{
+public:
+    explicit ReleaseCacheAtEnd(CachePolicy policy) : m_release(policy == CachePolicy::ReleaseWhenFinished) {}
+    ~ReleaseCacheAtEnd()
+    {
+        if (m_release) {
+            releaseThreadCache();
+        }
+    }
+    ReleaseCacheAtEnd(const ReleaseCacheAtEnd &) = delete;
+    ReleaseCacheAtEnd &operator=(const ReleaseCacheAtEnd &) = delete;
+
+private:
+    bool m_release;
+};
+}  // namespace
+
 BeatGridAnalysis BeatGridAnalyzer::finish()
 {
+    const ReleaseCacheAtEnd release(m_cachePolicy);
+    if (m_cancelled.load(std::memory_order_relaxed)) {
+        BeatGridAnalysis cancelled;
+        if (m_state) {
+            cancelled.tempoRange = m_state->range;
+        }
+        cancelled.error = AnalysisError::Cancelled;
+        m_state.reset();
+        return cancelled;
+    }
     if (!m_state || !m_state->hasRate || !m_state->any || !m_state->listener) {
         BeatGridAnalysis failed;
         if (m_state) {
@@ -3083,15 +3164,38 @@ BeatGridAnalysis BeatGridAnalyzer::finish()
         m_state.reset();
         return failed;
     }
-    const Onsets onsets = m_state->listener->finish();
     const TempoRange range = m_state->range;
     const GridShape shape = m_state->shape;
-    // The listening is let go of before the grid is worked out.
+    BeatGridAnalysis analysis;
+    const bool done = internal::runUnlessCancelled(m_cancelled, [&] {
+        const Onsets onsets = m_state->listener->finish();
+        // The listening is let go of before the grid is worked out.
+        m_state.reset();
+        analysis = gridFromOnsets(onsets, range, shape);
+        analysis.usualBpm = usualBpm(analysis.beats);
+    });
     m_state.reset();
-    BeatGridAnalysis analysis = gridFromOnsets(onsets, range, shape);
-    analysis.usualBpm = usualBpm(analysis.beats);
+    if (!done) {
+        analysis = BeatGridAnalysis{};
+        analysis.error = AnalysisError::Cancelled;
+    }
     analysis.tempoRange = range;
     return analysis;
+}
+
+void releaseThreadCache() noexcept
+{
+    keptRoom() = Room{};
+}
+
+std::size_t threadCacheBytes() noexcept
+{
+    const Room &room = keptRoom();
+    std::size_t bytes = (room.re.capacity() + room.im.capacity()) * sizeof(double);
+    for (const Twiddles &twiddles : room.twiddles) {
+        bytes += (twiddles.re.capacity() + twiddles.im.capacity()) * sizeof(double) + twiddles.order.capacity() * sizeof(std::uint32_t);
+    }
+    return bytes;
 }
 
 bool isBeatGridSampleRateSupported(int sampleRateHz)
@@ -3099,9 +3203,11 @@ bool isBeatGridSampleRateSupported(int sampleRateHz)
     return sampleRateHz >= GridLowestSampleRateHz;
 }
 
-BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options)
+BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options, std::stop_token stop)
 {
     BeatGridAnalyzer analyzer(sampleRateHz, options);
+    // Run at once where the stop was requested already.
+    const std::stop_callback cancelOnStop(stop, [&analyzer] { analyzer.cancel(); });
     analyzer.feed(samples);
     return analyzer.finish();
 }

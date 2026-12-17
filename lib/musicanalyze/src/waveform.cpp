@@ -4,6 +4,8 @@
 
 #include "musicanalyze/waveform.hpp"
 
+#include "cancel.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -181,15 +183,37 @@ public:
 WaveformMeter::WaveformMeter(int sampleRateHz) : m_state(std::make_unique<State>(sampleRateHz)) {}
 
 WaveformMeter::~WaveformMeter() = default;
-WaveformMeter::WaveformMeter(WaveformMeter &&) noexcept = default;
-WaveformMeter &WaveformMeter::operator=(WaveformMeter &&) noexcept = default;
+WaveformMeter::WaveformMeter(WaveformMeter &&other) noexcept : m_state(std::move(other.m_state)), m_cancelled(other.m_cancelled.load(std::memory_order_relaxed)){}
+WaveformMeter &WaveformMeter::operator=(WaveformMeter &&other) noexcept
+{
+    m_state = std::move(other.m_state);
+    m_cancelled.store(other.m_cancelled.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+}
+
+void WaveformMeter::cancel() noexcept
+{
+    m_cancelled.store(true, std::memory_order_relaxed);
+}
 
 void WaveformMeter::feed(std::span<const float> samples)
 {
     if (m_state && !samples.empty()) {
         m_state->any = true;
         if (m_state->meter) {
-            m_state->meter->feed(samples);
+            // A block at a time, so a cancel is seen while a whole track
+            // handed over is measured; a cancel leaves the meter spent.
+            constexpr std::size_t Block = 65536;
+            Meter &meter = *m_state->meter;
+            const bool done = internal::runUnlessCancelled(m_cancelled, [&] {
+                for (std::size_t from = 0; from < samples.size(); from += Block) {
+                    internal::checkCancelled();
+                    meter.feed(samples.subspan(from, std::min(Block, samples.size() - from)));
+                }
+            });
+            if (!done) {
+                m_state.reset();
+            }
         }
     }
 }
@@ -197,7 +221,9 @@ void WaveformMeter::feed(std::span<const float> samples)
 Waveform WaveformMeter::finish()
 {
     Waveform waveform;
-    if (!m_state) {
+    if (m_cancelled.load(std::memory_order_relaxed)) {
+        waveform.error = AnalysisError::Cancelled;
+    } else if (!m_state) {
         waveform.error = AnalysisError::AlreadyFinished;
     } else if (m_state->rate <= 0) {
         waveform.error = AnalysisError::NoSampleRate;
@@ -217,9 +243,10 @@ bool isWaveformSampleRateSupported(int sampleRateHz)
     return sampleRateHz >= WaveformLowestSampleRateHz;
 }
 
-Waveform measureWaveform(std::span<const float> samples, int sampleRateHz)
+Waveform measureWaveform(std::span<const float> samples, int sampleRateHz, std::stop_token stop)
 {
     WaveformMeter meter(sampleRateHz);
+    const std::stop_callback cancelOnStop(stop, [&meter] { meter.cancel(); });
     meter.feed(samples);
     return meter.finish();
 }

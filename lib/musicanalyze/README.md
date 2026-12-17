@@ -217,7 +217,7 @@ strict C++20 whatever the project around it uses.
 
 Two things are numbered, in `include/musicanalyze/version.hpp`:
 
-- The library's **version** (0.10.0) is about its interface. Before 1.0
+- The library's **version** (0.11.0) is about its interface. Before 1.0
   every minor version may change it; a patch version never does. Nothing
   under `experimental` (the header directory `musicanalyze/experimental/`
   and the namespace `musicanalyze::experimental`) is covered: any

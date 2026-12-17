@@ -8,9 +8,11 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 
 #include "musicanalyze/error.hpp"
@@ -127,6 +129,10 @@ struct KeyAnalysis
 /// samples is an error.
 /// \param sampleRateHz The rate of `samples`, in Hz; under
 /// KeyLowestSampleRateHz is an error.
+/// \param stop A stop to ask for from another thread (std::stop_source,
+/// std::jthread): once it is requested the call returns as soon as it
+/// can, with AnalysisError::Cancelled and no result, as cancel() does
+/// for the streaming class. The default is never requested. Since 0.11.
 /// \return The key read; `error` says so where there are no samples, no
 /// sample rate, or one under KeyLowestSampleRateHz. Audio too short to
 /// fill one frame, or with no pitch in it, is no error: `key` is empty.
@@ -189,7 +195,7 @@ struct KeyAnalysis
 /// exactly; other rates come down to between 8 and 16.5 kHz and are read
 /// with the frequencies of that rate (measured: the seven tracks of the
 /// test music that exist at 44.1 and at 48 kHz).
-KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz);
+KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz, std::stop_token stop = {});
 
 /// \brief The key of audio that comes in pieces.
 ///
@@ -233,10 +239,24 @@ public:
     /// spent already (AnalysisError::AlreadyFinished).
     /// \since 0.2
     KeyAnalysis finish();
+    /// \brief Stops the work as soon as it can; the one call that may come
+    /// from another thread.
+    ///
+    /// It may be called from any thread at any time, also while feed() or
+    /// finish() runs on another: a feed() under way returns within a block
+    /// of audio, a finish() under way within a step of its longest loops,
+    /// and every finish() from then on gives AnalysisError::Cancelled and
+    /// no result. Every feed() from then on is ignored. The analyzer is spent
+    /// after it. It must not run while the analyzer is moved or destroyed.
+    /// \since 0.11
+    void cancel() noexcept;
 
 private:
     class State;
     std::unique_ptr<State> m_state;
+    // Set by cancel(), from any thread; outside the state, which finish()
+    // lets go of while cancel() may still be called.
+    std::atomic<bool> m_cancelled{false};
 };
 
 }  // namespace musicanalyze

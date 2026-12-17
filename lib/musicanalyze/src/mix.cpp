@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "cancel.hpp"
 #include "transform.hpp"
 
 namespace musicanalyze::experimental
@@ -596,9 +597,11 @@ private:
 // are never held at once beside the audio.
 std::vector<double> envelope(const HeldAudio &audio, double lowHz, double highHz, double smoothHz)
 {
+    internal::checkCancelled();
     std::vector<float> work;
     audio.copyTo(work);
     filterBothWays(bandPass(lowHz, std::min(highHz, BandTopOfRate * MixWorkingSampleRateHz), MixWorkingSampleRateHz), work);
+    internal::checkCancelled();
     std::vector<double> level;
     if (highHz <= AnalyticUpToHz) {
         std::vector<double> thin = decimate(work);
@@ -610,6 +613,7 @@ std::vector<double> envelope(const HeldAudio &audio, double lowHz, double highHz
         }
         level = decimate(work);
     }
+    internal::checkCancelled();
     filterBothWays(lowPass(smoothHz, EnvelopeRate), level);
     for (double &value : level) {
         value = std::max(value, 0.0);
@@ -1105,6 +1109,7 @@ MixMeasures measure(const HeldAudio &audio, std::span<const Beat> grid)
     GrooveProfile groove{};
     bool hasGroove = false;
     for (std::size_t band = 0; band < GrooveBands; ++band) {
+        internal::checkCancelled();
         const std::vector<double> r =
             rises(envelope(audio, GrooveBandsHz[band][0], GrooveBandsHz[band][1], GrooveSmoothHz));
         if (band == 0 && bodyAttacks.size() >= FewestBodies) {
@@ -1309,8 +1314,18 @@ MixMeter::MixMeter(int sampleRateHz, double longestSeconds)
 {
 }
 MixMeter::~MixMeter() = default;
-MixMeter::MixMeter(MixMeter &&) noexcept = default;
-MixMeter &MixMeter::operator=(MixMeter &&) noexcept = default;
+MixMeter::MixMeter(MixMeter &&other) noexcept : m_state(std::move(other.m_state)), m_cancelled(other.m_cancelled.load(std::memory_order_relaxed)){}
+MixMeter &MixMeter::operator=(MixMeter &&other) noexcept
+{
+    m_state = std::move(other.m_state);
+    m_cancelled.store(other.m_cancelled.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+}
+
+void MixMeter::cancel() noexcept
+{
+    m_cancelled.store(true, std::memory_order_relaxed);
+}
 
 void MixMeter::feed(std::span<const float> samples)
 {
@@ -1326,23 +1341,31 @@ void MixMeter::feed(std::span<const float> samples)
     constexpr std::size_t Piece = 65536;
     std::vector<float> &clean = s.clean;
     clean.resize(std::min(Piece, samples.size()));
-    for (std::size_t from = 0; from < samples.size(); from += Piece) {
-        if (s.tooLong || !s.taken || s.finished) {
-            return;
+    // A cancel leaves the meter spent: what it held is let go.
+    const bool done = internal::runUnlessCancelled(m_cancelled, [&] {
+        for (std::size_t from = 0; from < samples.size(); from += Piece) {
+            internal::checkCancelled();
+            if (s.tooLong || !s.taken || s.finished) {
+                return;
+            }
+            const std::size_t count = std::min(Piece, samples.size() - from);
+            for (std::size_t i = 0; i < count; ++i) {
+                const float value = samples[from + i];
+                // A finite sample far out of range is held to SampleHeldWithin,
+                // so no filter's sum of it overflows a float.
+                clean[i] = std::isfinite(value) ? std::clamp(value, -SampleHeldWithin, SampleHeldWithin) : 0.0f;
+            }
+            s.resampler.feed(std::span<const float>(clean.data(), count), s.audio);
+            if (static_cast<double>(s.resampler.received()) > s.longestSeconds * s.rate) {
+                s.tooLong = true;
+                s.audio.clear();
+                s.resampler = Resampler(MixWorkingSampleRateHz);
+            }
         }
-        const std::size_t count = std::min(Piece, samples.size() - from);
-        for (std::size_t i = 0; i < count; ++i) {
-            const float value = samples[from + i];
-            // A finite sample far out of range is held to SampleHeldWithin,
-            // so no filter's sum of it overflows a float.
-            clean[i] = std::isfinite(value) ? std::clamp(value, -SampleHeldWithin, SampleHeldWithin) : 0.0f;
-        }
-        s.resampler.feed(std::span<const float>(clean.data(), count), s.audio);
-        if (static_cast<double>(s.resampler.received()) > s.longestSeconds * s.rate) {
-            s.tooLong = true;
-            s.audio.clear();
-            s.resampler = Resampler(MixWorkingSampleRateHz);
-        }
+    });
+    if (!done) {
+        s.audio.clear();
+        s.resampler = Resampler(MixWorkingSampleRateHz);
     }
 }
 
@@ -1353,15 +1376,19 @@ MixMeasures MixMeter::finish(std::span<const Beat> beats)
     }
     State &s = *m_state;
     MixMeasures result;
-    if (s.finished) {
+    if (m_cancelled.load(std::memory_order_relaxed)) {
+        result.error = AnalysisError::Cancelled;
+    } else if (s.finished) {
         result.error = AnalysisError::AlreadyFinished;
     } else if (!s.taken) {
         result.error = AnalysisError::SampleRateUnsupported;
     } else if (s.tooLong) {
         result.error = AnalysisError::TooLong;
-    } else {
-        s.resampler.finish(s.audio);
-        result = measure(s.audio, beats);
+    } else if (!internal::runUnlessCancelled(m_cancelled, [&] {
+                   s.resampler.finish(s.audio);
+                   result = measure(s.audio, beats);
+               })) {
+        result = refused(AnalysisError::Cancelled);
     }
     s.finished = true;
     s.audio.clear();
@@ -1373,13 +1400,14 @@ bool isMixSampleRateSupported(int sampleRateHz)
     return rateTaken(sampleRateHz);
 }
 
-MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::span<const Beat> beats)
+MixMeasures measureMix(std::span<const float> samples, int sampleRateHz, std::span<const Beat> beats, std::stop_token stop)
 {
     // Refused before anything is held of it.
     if (rateTaken(sampleRateHz) && static_cast<double>(samples.size()) > MixLongestSeconds * sampleRateHz) {
         return refused(AnalysisError::TooLong);
     }
     MixMeter meter(sampleRateHz);
+    const std::stop_callback cancelOnStop(stop, [&meter] { meter.cancel(); });
     meter.feed(samples);
     return meter.finish(beats);
 }

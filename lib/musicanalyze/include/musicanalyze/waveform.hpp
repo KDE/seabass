@@ -9,8 +9,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <atomic>
 #include <memory>
 #include <span>
+#include <stop_token>
 #include <vector>
 
 #include "musicanalyze/error.hpp"
@@ -114,13 +116,17 @@ std::size_t waveformEntryCount(std::uint64_t sampleCount, int sampleRateHz);
 /// \brief Measures a waveform in one pass.
 /// \param samples Mono audio, full scale 1.0; read once and not kept.
 /// \param sampleRateHz The rate of `samples`, in Hz.
+/// \param stop A stop to ask for from another thread (std::stop_source,
+/// std::jthread): once it is requested the call returns as soon as it
+/// can, with AnalysisError::Cancelled and no result, as cancel() does
+/// for the streaming class. The default is never requested. Since 0.11.
 /// \return The waveform. No samples, no sample rate, or one under
 /// WaveformLowestSampleRateHz gives an empty waveform, and `error` says
 /// which. A sample that is no number (a decoder's slip) counts as
 /// silence: left in, the filters would carry it through the rest of the
 /// track.
 /// \since 0.1 (named waveformFromSamples() until 0.9)
-Waveform measureWaveform(std::span<const float> samples, int sampleRateHz);
+Waveform measureWaveform(std::span<const float> samples, int sampleRateHz, std::stop_token stop = {});
 
 /// \brief The waveform of audio that comes in pieces.
 ///
@@ -161,10 +167,24 @@ public:
     /// fed, or the meter was spent already.
     /// \since 0.1
     Waveform finish();
+    /// \brief Stops the work as soon as it can; the one call that may come
+    /// from another thread.
+    ///
+    /// It may be called from any thread at any time, also while feed() or
+    /// finish() runs on another: a feed() under way returns within a block
+    /// of audio, a finish() under way within a step of its longest loops,
+    /// and every finish() from then on gives AnalysisError::Cancelled and
+    /// no result. Every feed() from then on is ignored. The meter is spent
+    /// after it. It must not run while the meter is moved or destroyed.
+    /// \since 0.11
+    void cancel() noexcept;
 
 private:
     class State;
     std::unique_ptr<State> m_state;
+    // Set by cancel(), from any thread; outside the state, which finish()
+    // lets go of while cancel() may still be called.
+    std::atomic<bool> m_cancelled{false};
 };
 
 /// \brief The waveform squeezed (or stretched) into `columns` columns.

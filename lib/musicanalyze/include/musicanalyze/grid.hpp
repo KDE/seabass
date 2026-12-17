@@ -7,12 +7,15 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <vector>
 
 #include "musicanalyze/beat.hpp"
+#include "musicanalyze/cache.hpp"
 #include "musicanalyze/error.hpp"
 #include "musicanalyze/version.hpp"
 
@@ -161,6 +164,10 @@ bool isBeatGridSampleRateSupported(int sampleRateHz);
 /// GridLowestSampleRateHz is an error.
 /// \param options Which tempos may come out and the grid's shape; the
 /// default suits most music.
+/// \param stop A stop to ask for from another thread (std::stop_source,
+/// std::jthread): once it is requested the call returns as soon as it
+/// can, with AnalysisError::Cancelled and no result, as cancel() does
+/// for the streaming class. The default is never requested. Since 0.11.
 /// \return The grid analysis. No samples, no sample rate, or one under
 /// GridLowestSampleRateHz: `error` says so (NoSamples, NoSampleRate,
 /// SampleRateTooLow). Audio too short to repeat itself is no error: it
@@ -236,7 +243,7 @@ bool isBeatGridSampleRateSupported(int sampleRateHz);
 ///
 /// What it does not do yet: say which beat starts the bar (beatInBar is
 /// UnknownBeatInBar).
-BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {});
+BeatGridAnalysis analyzeBeatGrid(std::span<const float> samples, int sampleRateHz, const GridOptions &options = {}, std::stop_token stop = {});
 
 /// \brief The grid of audio that comes in pieces.
 ///
@@ -259,8 +266,10 @@ public:
     /// \param sampleRateHz The rate of the audio fed, in Hz; under
     /// GridLowestSampleRateHz, finish() reports an error.
     /// \param options Which tempos may come out and the grid's shape.
+    /// \param cachePolicy Whether finish() lets go of its thread's
+    /// transform cache (CachePolicy); kept by default. Since 0.11.
     /// \since 0.2
-    explicit BeatGridAnalyzer(int sampleRateHz, const GridOptions &options = {});
+    explicit BeatGridAnalyzer(int sampleRateHz, const GridOptions &options = {}, CachePolicy cachePolicy = CachePolicy::KeepForThread);
     /// Destroys the analyzer.
     ~BeatGridAnalyzer();
     /// Moves the analyzer; the one moved from is spent.
@@ -279,10 +288,25 @@ public:
     /// spent already (AnalysisError::AlreadyFinished).
     /// \since 0.2
     BeatGridAnalysis finish();
+    /// \brief Stops the work as soon as it can; the one call that may come
+    /// from another thread.
+    ///
+    /// It may be called from any thread at any time, also while feed() or
+    /// finish() runs on another: a feed() under way returns within a block
+    /// of audio, a finish() under way within a step of its longest loops,
+    /// and every finish() from then on gives AnalysisError::Cancelled and
+    /// no result. Every feed() from then on is ignored. The analyzer is spent
+    /// after it. It must not run while the analyzer is moved or destroyed.
+    /// \since 0.11
+    void cancel() noexcept;
 
 private:
     class State;
     std::unique_ptr<State> m_state;
+    // Set by cancel(), from any thread; outside the state, which finish()
+    // lets go of while cancel() may still be called.
+    std::atomic<bool> m_cancelled{false};
+    CachePolicy m_cachePolicy;
 };
 
 /// \brief A grid's tempo as one number.

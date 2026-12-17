@@ -34,11 +34,26 @@ it.
 
 All functions are reentrant: they may be called from several threads
 at once on different data. An analyzer or meter is not thread safe;
-use one instance from one thread at a time. The grid analysis keeps a
-transform cache per thread, about 2 MB at most (the twiddles for both
-directions and the working rows for transforms up to 32768 values). It
-lives as long as the thread does, so a thread pool keeps it. The
-library throws nothing of its own, only what the standard library
+use one instance from one thread at a time, with one exception: its
+cancel() may be called from any thread at any time. A cancelled
+analyzer or meter stops within a fraction of a second where it is
+working (in feed() or finish(), on any thread) and gives
+AnalysisError::Cancelled from finish(); it is then spent, and a new one
+is needed for the next track. The free functions (analyze(),
+analyzeBeatGrid(), analyzeKey(), measureWaveform() and
+experimental::measureMix()) take a std::stop_token for the same.
+
+The grid analysis keeps a transform cache per thread (cache.hpp): about
+0.9 MB once the thread has analyzed a grid, never more than about
+1.8 MB. It lives as long as the thread does, so a thread pool keeps it,
+which saves building it again for every track. A thread that is done
+with analyses frees it with releaseThreadCache(); an analyzer made with
+CachePolicy::ReleaseWhenFinished frees it when it finishes.
+threadCacheBytes() says what the calling thread holds. Built with
+MUSICANALYZE_SMALL_CACHE, the library keeps none, for some 5 percent
+more work an analysis.
+
+The library throws nothing of its own, only what the standard library
 throws when memory cannot be had: std::bad_alloc, or std::length_error
 for a size no container can hold. reduceWaveform() with a huge column
 count is one way to ask for that, as it reserves one entry a column.

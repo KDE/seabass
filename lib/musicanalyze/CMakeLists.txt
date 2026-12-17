@@ -32,6 +32,13 @@ add_library(musicanalyze STATIC
     src/waveform.cpp
 )
 add_library(musicanalyze::musicanalyze ALIAS musicanalyze)
+# For a device short of memory: the grid keeps no transform's tables and
+# work arrays on a thread between tracks (cache.hpp), and makes them anew
+# for every track instead. The results are the same to the last bit.
+option(MUSICANALYZE_SMALL_CACHE "Keep no transform tables between tracks" OFF)
+if(MUSICANALYZE_SMALL_CACHE)
+    target_compile_definitions(musicanalyze PRIVATE MUSICANALYZE_SMALL_CACHE)
+endif()
 target_include_directories(musicanalyze PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
@@ -129,6 +136,18 @@ if(MUSICANALYZE_TESTS)
         target_compile_options(musicanalyze_mix_test PRIVATE /fp:precise)
     endif()
     add_test(NAME musicanalyze_mix_test COMMAND musicanalyze_mix_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/mix_results.txt")
+    # cancel() from another thread, and the transform cache per thread.
+    find_package(Threads REQUIRED)
+    add_executable(musicanalyze_cancel_test tests/cancel_test.cpp)
+    target_link_libraries(musicanalyze_cancel_test PRIVATE musicanalyze Threads::Threads)
+    if(MUSICANALYZE_SMALL_CACHE)
+        target_compile_definitions(musicanalyze_cancel_test PRIVATE MUSICANALYZE_SMALL_CACHE)
+    endif()
+    set_target_properties(musicanalyze_cancel_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(musicanalyze_cancel_test PRIVATE "$<${_musicanalyze_unoptimized}:-O2>")
+    endif()
+    add_test(NAME musicanalyze_cancel_test COMMAND musicanalyze_cancel_test)
     # The documentation's contracts (thread safety, \brief/\param/\return/\since
     # on every public function), read from the headers at run time.
     add_executable(musicanalyze_docs_test tests/docs_contract_test.cpp)
@@ -136,7 +155,7 @@ if(MUSICANALYZE_TESTS)
     set_target_properties(musicanalyze_docs_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     add_test(NAME musicanalyze_docs_test COMMAND musicanalyze_docs_test)
     # One and two minutes on an idle laptop: more than five on a busy CI runner.
-    set_tests_properties(musicanalyze_test musicanalyze_mix_test PROPERTIES TIMEOUT 1200)
+    set_tests_properties(musicanalyze_test musicanalyze_mix_test musicanalyze_cancel_test PROPERTIES TIMEOUT 1200)
 endif()
 
 # Installed only where it is the project being built: carried inside

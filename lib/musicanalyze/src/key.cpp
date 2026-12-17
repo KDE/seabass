@@ -4,6 +4,7 @@
 
 #include "musicanalyze/key.hpp"
 
+#include "cancel.hpp"
 #include "key_weights.hpp"
 #include "transform.hpp"
 
@@ -1246,6 +1247,7 @@ std::array<double, 24> networkOf(const BandReader &bands)
     std::array<double, 24> total{};
     std::vector<double> input, first, second;
     for (std::size_t start = 0; start < count; start += Stretch) {
+        internal::checkCancelled();
         const auto t0 = static_cast<std::ptrdiff_t>(start);
         const auto t1 = static_cast<std::ptrdiff_t>(std::min(count, start + Stretch));
         const auto rows = [&](std::ptrdiff_t reach) { return static_cast<std::size_t>(t1 - t0 + 2 * reach); };
@@ -1585,6 +1587,7 @@ public:
         // A piece at a time, so that what is held for a whole track
         // given at once is no more than for one given in pieces.
         for (std::size_t from = 0; from < samples.size(); from += Piece) {
+            internal::checkCancelled();
             m_thinned.clear();
             m_harmonic.clear();
             m_thinner.thin(samples.subspan(from, std::min(Piece, samples.size() - from)), m_thinned);
@@ -1599,10 +1602,13 @@ public:
     {
         m_harmonic.clear();
         m_separator.finish(m_harmonic);
+        internal::checkCancelled();
         m_reader.feed(m_harmonic);
         m_chords.feed(m_harmonic);
         KeyDecision decision;
+        internal::checkCancelled();
         const std::optional<std::array<double, Fifteenths>> fifteenths = m_reader.finish();
+        internal::checkCancelled();
         if (!fifteenths) {
             return decision;
         }
@@ -1626,8 +1632,10 @@ public:
         for (std::size_t i = 0; i < 60; ++i) {
             features.pitchClasses[i % 12] += picture[i];
         }
+        internal::checkCancelled();
         readChords(m_chords, shift, m_separator.struckEnergy(), features);
         decision.profile = features.profile;
+        internal::checkCancelled();
         decision.network = networkOf(m_bands);
         decision.scores = keyScores(features, decision.network);
         return decision;
@@ -1705,15 +1713,28 @@ public:
 KeyAnalyzer::KeyAnalyzer(int sampleRateHz) : m_state(std::make_unique<State>(sampleRateHz)) {}
 
 KeyAnalyzer::~KeyAnalyzer() = default;
-KeyAnalyzer::KeyAnalyzer(KeyAnalyzer &&) noexcept = default;
-KeyAnalyzer &KeyAnalyzer::operator=(KeyAnalyzer &&) noexcept = default;
+KeyAnalyzer::KeyAnalyzer(KeyAnalyzer &&other) noexcept : m_state(std::move(other.m_state)), m_cancelled(other.m_cancelled.load(std::memory_order_relaxed)){}
+KeyAnalyzer &KeyAnalyzer::operator=(KeyAnalyzer &&other) noexcept
+{
+    m_state = std::move(other.m_state);
+    m_cancelled.store(other.m_cancelled.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+}
+
+void KeyAnalyzer::cancel() noexcept
+{
+    m_cancelled.store(true, std::memory_order_relaxed);
+}
 
 void KeyAnalyzer::feed(std::span<const float> samples)
 {
     if (m_state && !samples.empty()) {
         m_state->any = true;
         if (m_state->reader) {
-            m_state->reader->feed(samples);
+            // Cancelled, the reading is let go of at once.
+            if (!internal::runUnlessCancelled(m_cancelled, [&] { m_state->reader->feed(samples); })) {
+                m_state.reset();
+            }
         }
     }
 }
@@ -1721,7 +1742,9 @@ void KeyAnalyzer::feed(std::span<const float> samples)
 KeyAnalysis KeyAnalyzer::finish()
 {
     KeyAnalysis analysis;
-    if (!m_state) {
+    if (m_cancelled.load(std::memory_order_relaxed)) {
+        analysis.error = AnalysisError::Cancelled;
+    } else if (!m_state) {
         analysis.error = AnalysisError::AlreadyFinished;
     } else if (!m_state->hasRate) {
         analysis.error = AnalysisError::NoSampleRate;
@@ -1729,16 +1752,19 @@ KeyAnalysis KeyAnalyzer::finish()
         analysis.error = AnalysisError::NoSamples;
     } else if (!m_state->reader) {
         analysis.error = AnalysisError::SampleRateTooLow;
-    } else {
-        analysis = keyOf(m_state->reader->finish());
+    } else if (!internal::runUnlessCancelled(m_cancelled, [&] { analysis = keyOf(m_state->reader->finish()); })) {
+        analysis = KeyAnalysis{};
+        analysis.error = AnalysisError::Cancelled;
     }
     m_state.reset();
     return analysis;
 }
 
-KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz)
+KeyAnalysis analyzeKey(std::span<const float> samples, int sampleRateHz, std::stop_token stop)
 {
     KeyAnalyzer analyzer(sampleRateHz);
+    // Run at once where the stop was requested already.
+    const std::stop_callback cancelOnStop(stop, [&analyzer] { analyzer.cancel(); });
     analyzer.feed(samples);
     return analyzer.finish();
 }

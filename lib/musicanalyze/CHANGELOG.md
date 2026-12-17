@@ -10,6 +10,38 @@ One section per version: what changed in the interface, and which
 revisions went up. The headers say how things are now; this file says how
 they came to be.
 
+## 0.11.0
+
+No break of the source interface: every new parameter has a default. The
+new `AnalysisError::Cancelled` comes last; a switch that names every error
+and has no default must place it where `-Werror=switch` is on. No
+revision went up: every result is the same as under 0.10.0, to the last
+bit (the grid, key, waveform and mix measures of 7,442 tracks compared).
+
+### Cancelling
+
+- `cancel()` on `Analyzer`, `BeatGridAnalyzer`, `KeyAnalyzer`,
+  `WaveformMeter` and `experimental::MixMeter`, callable from any thread.
+  The work in `feed()` or `finish()` stops within a fraction of a second
+  (some milliseconds mostly; at worst 0.4 s, measured in the mix
+  measures' finish of a long track), and `finish()` gives the new
+  `AnalysisError::Cancelled`. A cancelled object is spent.
+- `analyze()`, `analyzeBeatGrid()`, `analyzeKey()`, `measureWaveform()` and
+  `experimental::measureMix()` take a `std::stop_token` as their last
+  parameter, for the same.
+
+### The transform cache
+
+- `cache.hpp`: `releaseThreadCache()` frees the calling thread's transform
+  cache (about 0.9 MB after a grid), `threadCacheBytes()` says what it
+  holds, and `CachePolicy` on `Analyzer` and `BeatGridAnalyzer` says
+  whether `finish()` keeps it for the thread's next track (the default)
+  or frees it.
+- The build option `MUSICANALYZE_SMALL_CACHE` keeps none: some 5 percent
+  more work an analysis (4.1 to 6.0 percent more instructions on three
+  tracks of 3, 4 and 10 minutes). Freeing the cache once a track costs
+  some 12 million instructions, under a thousandth of an analysis.
+
 ## 0.10.0
 
 No break of the interface. KeyRevision went up to 3: every key may

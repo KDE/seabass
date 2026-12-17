@@ -142,6 +142,8 @@ int main()
     check(mainpage.find("reentrant") != std::string::npos, "mainpage.dox does not say the functions are reentrant");
     check(mainpage.find("not thread safe") != std::string::npos, "mainpage.dox does not say an analyzer or meter is not thread safe");
     check(mainpage.find("per thread") != std::string::npos, "mainpage.dox does not mention the per-thread transform cache");
+    check(mainpage.find("cancel()") != std::string::npos, "mainpage.dox does not say how to cancel an analysis");
+    check(mainpage.find("releaseThreadCache()") != std::string::npos, "mainpage.dox does not say how to free the transform cache");
     check(mainpage.find("std::bad_alloc") != std::string::npos, "mainpage.dox does not say allocation failure is std::bad_alloc");
 
     // Every streaming class says it is not thread safe.
@@ -165,22 +167,26 @@ int main()
     const std::vector<FunctionContract> functions = {
         {"grid.hpp", "TempoRange normalized() const", {}},
         {"grid.hpp", "bool isBeatGridSampleRateSupported(", {"sampleRateHz"}},
-        {"grid.hpp", "BeatGridAnalysis analyzeBeatGrid(", {"samples", "sampleRateHz", "options"}},
+        {"grid.hpp", "BeatGridAnalysis analyzeBeatGrid(", {"samples", "sampleRateHz", "options", "stop"}},
+        {"grid.hpp", "void cancel() noexcept", {}},
         {"grid.hpp", "void feed(std::span<const float> samples)", {"samples"}},
         {"grid.hpp", "BeatGridAnalysis finish()", {}},
         {"grid.hpp", "double usualBpm(", {"beats"}},
         {"key.hpp", "std::string keyName(", {"key"}},
-        {"key.hpp", "KeyAnalysis analyzeKey(", {"samples", "sampleRateHz"}},
+        {"key.hpp", "KeyAnalysis analyzeKey(", {"samples", "sampleRateHz", "stop"}},
+        {"key.hpp", "void cancel() noexcept", {}},
         {"key.hpp", "KeyAnalysis finish()", {}},
         {"key.hpp", "bool isKeySampleRateSupported(", {"sampleRateHz"}},
         {"waveform.hpp", "std::size_t waveformEntryCount(", {"sampleCount", "sampleRateHz"}},
-        {"waveform.hpp", "Waveform measureWaveform(", {"samples", "sampleRateHz"}},
+        {"waveform.hpp", "Waveform measureWaveform(", {"samples", "sampleRateHz", "stop"}},
+        {"waveform.hpp", "void cancel() noexcept", {}},
         {"waveform.hpp", "Waveform finish()", {}},
         {"waveform.hpp", "std::vector<WaveformEntry> reduceWaveform(", {"entries", "columns"}},
         {"waveform.hpp", "bool isWaveformSampleRateSupported(", {"sampleRateHz"}},
         {"experimental/mix.hpp", "bool isGridHalfBeatOut(", {"measures"}},
         {"experimental/mix.hpp", "bool isMixSampleRateSupported(", {"sampleRateHz"}},
-        {"experimental/mix.hpp", "MixMeasures measureMix(", {"samples", "sampleRateHz", "beats"}},
+        {"experimental/mix.hpp", "MixMeasures measureMix(", {"samples", "sampleRateHz", "beats", "stop"}},
+        {"experimental/mix.hpp", "void cancel() noexcept", {}},
         {"experimental/mix.hpp", "MixMeasures finish(std::span<const Beat> beats)", {"beats"}},
         {"experimental/mix.hpp", "int kickLastStep(", {"measures"}},
         {"experimental/mix.hpp", "GrooveFit grooveFit(const GrooveProfile", {"a", "b", "lastKickStep"}},
@@ -190,7 +196,10 @@ int main()
         {"experimental/mix.hpp", "int mixRevision()", {}},
         {"experimental/mix.hpp", "constexpr bool hasRefusal(", {"refusals", "refusal"}},
         {"experimental/mix.hpp", "constexpr bool hasAnyRefusal(", {"refusals"}},
-        {"analysis.hpp", "Analysis analyze(", {"samples", "sampleRateHz", "options"}},
+        {"analysis.hpp", "Analysis analyze(", {"samples", "sampleRateHz", "options", "stop"}},
+        {"analysis.hpp", "void cancel() noexcept", {}},
+        {"cache.hpp", "void releaseThreadCache() noexcept", {}},
+        {"cache.hpp", "std::size_t threadCacheBytes() noexcept", {}},
         {"analysis.hpp", "Analysis finish()", {}},
         {"error.hpp", "const char *errorString(", {"error"}},
         {"grid.hpp", "bool isValid() const", {}},

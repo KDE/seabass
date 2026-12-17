@@ -32,6 +32,8 @@ const char *errorString(AnalysisError error)
         return "grid does not fit";
     case AnalysisError::AlreadyFinished:
         return "already finished";
+    case AnalysisError::Cancelled:
+        return "cancelled";
     }
     return "unknown error";
 }

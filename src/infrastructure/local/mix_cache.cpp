@@ -125,6 +125,9 @@ constexpr std::string_view storedWord(musicanalyze::AnalysisError error)
         return "grid does not fit";
     case musicanalyze::AnalysisError::AlreadyFinished:
         return "finished";
+    // Not in StoredErrors: a line that had it would not be trusted.
+    case musicanalyze::AnalysisError::Cancelled:
+        return "cancelled";
     }
     return {};
 }

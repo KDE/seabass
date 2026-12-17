@@ -12,7 +12,7 @@
 /// The major version.
 #define MUSICANALYZE_VERSION_MAJOR 0
 /// The minor version.
-#define MUSICANALYZE_VERSION_MINOR 10
+#define MUSICANALYZE_VERSION_MINOR 11
 /// The patch version.
 #define MUSICANALYZE_VERSION_PATCH 0
 /// A version as one number, to compare with MUSICANALYZE_VERSION:

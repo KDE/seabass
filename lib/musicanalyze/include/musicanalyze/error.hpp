@@ -46,6 +46,9 @@ enum class AnalysisError {
     /// finish() was asked of an analyzer or meter that is spent: finished
     /// once already, or moved from.
     AlreadyFinished,
+    /// cancel() was called, or a stop requested: the work was stopped and
+    /// there is no result. \since 0.11
+    Cancelled,
 };
 
 /// \brief A short English text for an error, for a log.

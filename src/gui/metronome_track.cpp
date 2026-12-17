@@ -53,6 +53,7 @@ QString noGridText(musicanalyze::AnalysisError error)
     case musicanalyze::AnalysisError::NoBeatFound:
     case musicanalyze::AnalysisError::GridDoesNotFit:
     case musicanalyze::AnalysisError::AlreadyFinished:
+    case musicanalyze::AnalysisError::Cancelled:
         return QString::fromUtf8(musicanalyze::errorString(error));
     }
     return QString::fromUtf8(musicanalyze::errorString(error));
