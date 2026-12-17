@@ -370,7 +370,8 @@ private:
     // one certainly is not (reusedForAnother): the record's item of the
     // id is planned as deleted under its own key, rekordbox's as created.
     std::set<std::uint32_t> idsReused;
-    // rekordbox ids refused because their kind changed (kindChanged), and
+    // rekordbox ids refused because their kind changed (kindChanged) or
+    // Engine has another playlist spelling their path (twinRefused), and
     // everything inside them: nothing of them is planned to be written.
     std::set<std::uint32_t> refusedIds;
     // Of those, the ones an answer can make (replacedWithItsFolder), and
@@ -453,13 +454,120 @@ private:
     // are the first one's (#324). Else the path's.
     std::vector<std::string> titlesOf(const BaselinePlaylist &playlist) const
     {
+        const auto own = ownTitles(playlist);
+        return own.empty() ? titlesOf(playlist.path) : own;
+    }
+
+    // rekordbox's own titles of `playlist`, found by its id, where the
+    // reader gave them and they spell its path; else empty.
+    std::vector<std::string> ownTitles(const BaselinePlaylist &playlist) const
+    {
         for (const auto &info : in.rekordboxPlaylists) {
             if (info.id == playlist.id && info.path == playlist.path && !info.titles.empty()
                 && joined(info.titles, info.titles.size()) == info.path) {
                 return info.titles;
             }
         }
-        return titlesOf(playlist.path);
+        return {};
+    }
+
+    // The record's titles of its item `b`, top level first, from the
+    // folders above it by id: each title is its path less its folder's and
+    // the "/" after it, so a top-level "A/B" is one title (#324). Empty
+    // where the record's paths do not nest that way.
+    std::vector<std::string> recordedTitles(const BaselinePlaylist &b) const
+    {
+        std::vector<const BaselinePlaylist *> chain;
+        const BaselinePlaylist *at = &b;
+        for (std::size_t steps = 0; at && steps <= (base ? base->playlists.size() : 0); ++steps) {
+            chain.push_back(at);
+            at = at->parentId != 0 && base ? base->findPlaylist(at->parentId) : nullptr;
+        }
+        if (chain.empty() || at || chain.back()->parentId != 0) {
+            return {};
+        }
+        std::vector<std::string> titles;
+        std::string above;
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            const std::string &path = (*it)->path;
+            if (titles.empty()) {
+                titles.push_back(path);
+            } else if (path.size() > above.size() + 1 && path.compare(0, above.size(), above) == 0
+                       && path[above.size()] == '/') {  // path-ok: cuts the record's own path at its folder's, found by id
+                titles.push_back(path.substr(above.size() + 1));
+            } else {
+                return {};
+            }
+            above = path;
+        }
+        return titles;
+    }
+
+    // The leaf title of the record's `b` and of rekordbox's `r`, each its
+    // own (by id), not whichever playlist spells the same path (#324).
+    std::string recordedLeaf(const BaselinePlaylist &b) const
+    {
+        const auto titles = recordedTitles(b);
+        return titles.empty() ? leafOf(b.path) : titles.back();
+    }
+
+    std::string ownLeaf(const BaselinePlaylist &r) const
+    {
+        const auto titles = ownTitles(r);
+        return titles.empty() ? leafOf(r.path) : titles.back();
+    }
+
+    // Engine's one playlist at `r`'s path when it is certainly another
+    // playlist: both sides' titles known, spelling the path, and not the
+    // same (#324). A top-level "A/B" is not B inside folder A.
+    const EnginePlaylistInfo *engineTwinOf(const BaselinePlaylist &r) const
+    {
+        if (countAt(r.path) != 1) {
+            return nullptr;
+        }
+        const auto own = ownTitles(r);
+        if (own.empty()) {
+            return nullptr;
+        }
+        for (const auto &playlist : in.enginePlaylists) {
+            if (playlist.path == r.path && !playlist.titles.empty()
+                && joined(playlist.titles, playlist.titles.size()) == r.path && playlist.titles != own) {
+                return &playlist;
+            }
+        }
+        return nullptr;
+    }
+
+    // The record's item that Engine's `playlist` is: by its titles where
+    // Engine gave them, so of two recorded items spelling one path the
+    // right one (#324); by the path where either side lacks titles.
+    const BaselinePlaylist *recordedAs(const EnginePlaylistInfo &playlist) const
+    {
+        if (!base) {
+            return nullptr;
+        }
+        if (playlist.titles.empty() || joined(playlist.titles, playlist.titles.size()) != playlist.path) {
+            return base->findPlaylistByPath(playlist.path);
+        }
+        bool unknown = false;
+        for (const auto &b : base->playlists) {
+            if (b.path != playlist.path) {
+                continue;
+            }
+            const auto titles = recordedTitles(b);
+            if (titles == playlist.titles) {
+                return &b;
+            }
+            unknown = unknown || titles.empty();
+        }
+        return unknown ? base->findPlaylistByPath(playlist.path) : nullptr;
+    }
+
+    // How a place reads: "at the top level", or inside its folder.
+    static std::string placeOf(const std::vector<std::string> &titles)
+    {
+        return titles.size() < 2 ? std::string("at the top level")
+                                 : "inside " + quoted(joined(titles, titles.size() - 1));
     }
 
     // Engine's own titles of its playlist at `path`, from its read; empty
@@ -875,15 +983,15 @@ private:
             if (!engineBelow(playlist, b.path)) {
                 continue;
             }
-            const BaselinePlaylist *recordedThere = base ? base->findPlaylistByPath(playlist.path) : nullptr;
+            const BaselinePlaylist *recordedThere = recordedAs(playlist);
             if (!recordedThere || rekordboxPaths.count(playlist.path)) {
                 return false;
             }
             if (rekordboxIds.count(recordedThere->id)) {
                 const BaselinePlaylist *moved = now.findPlaylist(recordedThere->id);
                 if (!moved || moved->folder != recordedThere->folder || moved->path == b.path
-                    || below(titlesOf(*moved), moved->path, b.path)) {
-                    return false;  // still inside, or not that item any more
+                    || below(titlesOf(*moved), moved->path, b.path) || engineTwinOf(*moved)) {
+                    return false;  // still inside, not that item any more, or its move refused (twinRefused)
                 }
             }
             any = true;
@@ -959,6 +1067,30 @@ private:
                                      engineName + " has " + std::to_string(countAt(enginePath)) + " playlists at "
                                          + quoted(enginePath) + ": rename one in " + engineName + " DJ first",
                                      state);
+        // A refusal: no buttons, the reason says what to do.
+        out.conflicts.push_back(std::move(conflict));
+    }
+
+    // #324: Engine's one playlist at `r`'s path is another one, by the
+    // titles, and no rename of this plan moves it away first. Engine's
+    // changes find a playlist by its path, so writing `r` would take or
+    // skip that one: a refusal that says what to do. The record keeps
+    // what it had.
+    void twinRefused(const BaselinePlaylist &r, const EnginePlaylistInfo &twin, const std::string &state,
+                     const std::vector<std::string> &parentDeps)
+    {
+        const std::string engineName = catalogDisplayName("engine");
+        const auto own = ownTitles(r);
+        claimedEnginePaths.insert(r.path);
+        EngineUpdateConflict conflict;
+        conflict.header = makeHeader(
+            playlistItemKey(r.id), false, true, EngineUpdateReason::EnginePathAmbiguous,
+            "rekordbox has this " + std::string(r.folder ? "folder" : "playlist") + " " + placeOf(own) + " as "
+                + quoted(own.back()) + ", and " + engineName + " has one " + placeOf(twin.titles) + " as "
+                + quoted(twin.titles.back()) + ". Both are spelled " + quoted(r.path) + ", which is how "
+                + engineName + "'s changes find a playlist, so Seabass does not write this one: rename one of them "
+                  "in rekordbox or " + engineName + " DJ, then sync again",
+            state, parentDeps);
         // A refusal: no buttons, the reason says what to do.
         out.conflicts.push_back(std::move(conflict));
     }
@@ -1672,6 +1804,22 @@ private:
             }
         }
         std::set<std::string> sharedDone;
+        // A playlist whose path Engine's playlist spells with other titles
+        // (engineTwinOf), and everything inside it, is planned after the
+        // rest, so every rename that may move Engine's one away is planned
+        // by then (#324).
+        const auto shadowed = [&](const BaselinePlaylist &p) {
+            const BaselinePlaylist *at = &p;
+            for (std::size_t steps = 0; at && steps <= now.playlists.size(); ++steps) {
+                if (!shared.count(at->path) && engineTwinOf(*at)) {
+                    return true;
+                }
+                at = at->parentId != 0 ? now.findPlaylist(at->parentId) : nullptr;
+            }
+            return false;
+        };
+        std::stable_partition(order.begin(), order.end(),
+                              [&](std::size_t i) { return !shadowed(now.playlists[i]); });
 
         for (const std::size_t i : order) {
             const BaselinePlaylist &r = now.playlists[i];
@@ -1754,7 +1902,33 @@ private:
                 status[r.id] = st;
                 continue;
             }
-            if (countAt(r.path) == 1) {
+            // Engine's one playlist at the path is another one, by the
+            // titles (#324). A new playlist is created once the renames that
+            // move Engine's one away have been made, so it depends on them
+            // (and the writer stages them first); anything else is refused.
+            bool twinMovesAway = false;
+            if (const EnginePlaylistInfo *twin = engineTwinOf(r)) {
+                const BaselinePlaylist *was = recordedAs(*twin);
+                if (!b && was && pathAfterRenames(*was) != r.path) {
+                    const auto moving = movedBy(*was);
+                    for (const auto &step : renamesInOrder) {
+                        const std::string by = playlistItemKey(step.pdbId);
+                        if (std::find(moving.begin(), moving.end(), step.pdbId) != moving.end()
+                            && std::find(parentDeps.begin(), parentDeps.end(), by) == parentDeps.end()) {
+                            parentDeps.push_back(by);
+                            st.deps.push_back(by);
+                        }
+                    }
+                    twinMovesAway = true;
+                } else {
+                    twinRefused(r, *twin, state, parentDeps);
+                    refusedIds.insert(r.id);
+                    st.deps.push_back(key);
+                    status[r.id] = st;
+                    continue;
+                }
+            }
+            if (countAt(r.path) == 1 && !twinMovesAway) {
                 // Engine's playlist at the path is this one; the record's
                 // item of the id, when certainly another, is the deletes'
                 // below (#126).
@@ -1865,7 +2039,7 @@ private:
             // exactly as recorded; otherwise the rename below, its reason
             // saying why nothing is asked.
             const bool unsureWhich = b && b->path != r.path && countAt(b->path) == 1 && !b->folder && !r.folder
-                && (leafOf(b->path) != leafOf(r.path) || b->parentId != r.parentId) && membersUnsure(*b, r);
+                && (recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId) && membersUnsure(*b, r);
             if (unsureWhich && engineCopyOf(*b).exactlyRecorded) {
                 unsureReuse(*b, r, state, parentDeps);
                 st.deps.push_back(key);
@@ -1876,7 +2050,9 @@ private:
                 claimedEnginePaths.insert(b->path);
                 st.planMembers = true;
                 st.engineNow = b->path;
-                const bool ownChange = leafOf(b->path) != leafOf(r.path) || b->parentId != r.parentId;
+                // Each one's own leaf, by id: a twin spelling either path
+                // is another playlist (#324).
+                const bool ownChange = recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId;
                 if (ownChange) {
                     PlaylistRename rename;
                     rename.pdbId = r.id;
@@ -1900,7 +2076,7 @@ private:
             PlaylistCreate create;
             create.pdbId = r.id;
             create.path = r.path;
-            create.titles = titlesOf(r.path);
+            create.titles = titlesOf(r);
             create.folder = r.folder;
 
             if (b) {

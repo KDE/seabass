@@ -1428,6 +1428,114 @@ int main()
                != std::string::npos);
         std::cout << "folder A given to Q waits on C's delete only, not on a top-level \"A/B\" (#324) OK\n";
     }
+    // #324: rekordbox moves C out of folder A to the top level as "A/C2"
+    // and gives A's id to a new playlist Q. "A/C2" spells a path below "A"
+    // but is not inside A, so A waits on C's move only, which is offered
+    // here: the refusal says so, not that Engine's A changed.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/C", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/C", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}}, {"A/C", false, 3, 1, "C", 0, {"A", "C"}}};
+        w.enginePlaylists = {{"A", true, 1, {"A"}}, {"A/C", false, 1, {"A", "C"}}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/C2", 0}})};
+        w.rekordboxPlaylists = {{"Q", false, 1, 0, "Q", 0, {"Q"}}, {"A/C2", false, 3, 0, "A/C2", 1, {"A/C2"}}};
+        const auto p = plan(w, base);
+        const EngineUpdateConflict *refused = nullptr;
+        for (const auto &c : p.conflicts) {
+            if (c.header.key == "playlist:1") {
+                refused = &c;
+            } else {
+                std::cerr << "FAIL: " << c.header.key << ": " << c.header.reasonText << "\n";
+            }
+        }
+        assert(refused && p.conflicts.size() == 1);
+        if (refused->header.reasonText.find("still holds what rekordbox moved out of it or deleted from it")
+            == std::string::npos) {
+            std::cerr << "FAIL: folder A given to Q is refused for the wrong reason: " << refused->header.reasonText
+                      << "\n";
+        }
+        assert(refused->header.reasonText.find("still holds what rekordbox moved out of it or deleted from it")
+               != std::string::npos);
+        assert(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].pdbId == 3
+               && p.playlistsToRename[0].fromPath == "A/C" && p.playlistsToRename[0].toPath == "A/C2"
+               && p.playlistsToRename[0].toTitles == std::vector<std::string>{"A/C2"});
+        std::cout << "folder A given to Q waits on C's move to a top-level \"A/C2\" (#324) OK\n";
+    }
+    // #324: as above, but C's new top-level title is "A/C", the very path
+    // it had inside A. Engine cannot tell the two places apart by the path
+    // its rename goes by, so the move is refused with what to do, and A,
+    // which still holds C, waits with it rather than take C along.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/C", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/C", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}}, {"A/C", false, 3, 1, "C", 0, {"A", "C"}}};
+        w.enginePlaylists = {{"A", true, 1, {"A"}}, {"A/C", false, 1, {"A", "C"}}};
+        const auto base = baselineOf(w);
+        w.rekordboxPlaylists = {{"A/C", false, 3, 0, "A/C", 1, {"A/C"}}};
+        const auto p = plan(w, base);
+        std::set<std::string> refused;
+        for (const auto &c : p.conflicts) {
+            refused.insert(c.header.key);
+            std::cerr << "  " << c.header.key << ": " << c.header.reasonText << "\n";
+        }
+        for (const auto &r : p.playlistsToRename) {
+            std::cerr << "FAIL: a rename of id " << r.pdbId << " from \"" << r.fromPath << "\" to \"" << r.toPath
+                      << "\"\n";
+        }
+        for (const auto &d : p.playlistsToDelete) {
+            std::cerr << "FAIL: a delete of \"" << d.path << "\", which still holds C\n";
+        }
+        assert(refused == std::set<std::string>({"playlist:1", "playlist:3"}));
+        assert(p.playlistsToRename.empty() && p.playlistsToDelete.empty() && p.playlistsToCreate.empty());
+        assert(p.membership.empty());
+        std::cout << "C moved out of A to a top-level \"A/C\" is refused, and A waits with it (#324) OK\n";
+    }
+    // #324: folder A holds B, which holds a track. rekordbox renames A to
+    // X and makes a new, empty top-level playlist titled "A/B". Engine's
+    // "A/B" is B inside A, which moves with A: the new one is created, B
+    // needs no rename of its own, and nothing is in conflict.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}}, {"A/B", false, 3, 1, "B", 0, {"A", "B"}}};
+        w.enginePlaylists = {{"A", true, 1, {"A"}}, {"A/B", false, 1, {"A", "B"}}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"X/B", 0}})};
+        w.rekordboxPlaylists = {{"X", true, 1, 0, "X", 0, {"X"}},
+                                {"X/B", false, 3, 1, "B", 0, {"X", "B"}},
+                                {"A/B", false, 9, 0, "A/B", 1, {"A/B"}}};
+        const auto p = plan(w, base);
+        for (const auto &r : p.playlistsToRename) {
+            if (r.pdbId != 1) {
+                std::cerr << "FAIL: a rename of id " << r.pdbId << " from \"" << r.fromPath << "\" to \"" << r.toPath
+                          << "\"\n";
+            }
+        }
+        for (const auto &c : p.conflicts) {
+            std::cerr << "FAIL: " << c.header.key << ": " << c.header.reasonText << "\n";
+        }
+        if (p.playlistsToCreate.empty()) {
+            std::cerr << "FAIL: the new top-level \"A/B\" is not created\n";
+        }
+        assert(p.playlistsToRename.size() == 1 && p.playlistsToRename[0].pdbId == 1
+               && p.playlistsToRename[0].fromPath == "A" && p.playlistsToRename[0].toPath == "X");
+        assert(p.playlistsToCreate.size() == 1 && p.playlistsToCreate[0].pdbId == 9
+               && p.playlistsToCreate[0].path == "A/B" && !p.playlistsToCreate[0].folder
+               && p.playlistsToCreate[0].titles == std::vector<std::string>{"A/B"});
+        // Created once A's rename has moved Engine's "A/B" away: the page
+        // stages that rename first, and unticking it takes the create along.
+        const auto &needs = p.playlistsToCreate[0].header.dependsOn;
+        assert(std::find(needs.begin(), needs.end(), "playlist:1") != needs.end());
+        assert(p.conflicts.empty() && p.membership.empty() && p.playlistsToDelete.empty());
+        std::cout << "a new top-level \"A/B\" beside folder A renamed to X is created (#324) OK\n";
+    }
 
 
     // #137: rekordbox moved F/Y out to H/Y and deleted folder F. Engine's
