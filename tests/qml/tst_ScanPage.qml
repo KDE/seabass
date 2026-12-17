@@ -1608,10 +1608,10 @@ TestCase {
         saveScreenshot(page, "browse_saved_toast");
         toast.dismiss();
 
-        page.playlistEditController.lastSavedSummary = "\"Peak\" saved: 2 tracks added";
+        page.playlistEditController.lastSavedSummary = "2 tracks added to \"Peak\"";
         page.showSaved({written: 2, total: 2, skipped: 0, unit: "playlist entries", verb: "added", error: "",
                         cancelled: false});
-        compare(label.text, "\"Peak\" saved: 2 tracks added");
+        compare(label.text, "2 tracks added to \"Peak\"");
         toast.dismiss();
 
         page.showSaved({written: 1, total: 2, skipped: 1, unit: "playlist entries", verb: "added", error: "",

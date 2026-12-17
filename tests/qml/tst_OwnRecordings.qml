@@ -2360,7 +2360,7 @@ TestCase {
         compare(t.session.pendingCount, 2, JSON.stringify(t.session.pendingDescriptions));
         const summary = saveStick(t.stick);
         compare(summary.error, "", JSON.stringify(summary));
-        tryCompare(edits, "lastSavedSummary", "\"X|Y\" saved: created, 1 track added", 10000);
+        tryCompare(edits, "lastSavedSummary", "Playlist \"X|Y\" created, 1 track added", 10000);
         edits.discardLeftOverEdits(t.pioneer, t.engine);
     }
 

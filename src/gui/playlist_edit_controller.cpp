@@ -2824,6 +2824,9 @@ QString PlaylistEditController::describeApplied() const
         const auto it = m_appliedKinds.find(QLatin1String(kind));
         return it == m_appliedKinds.end() ? 0 : it->second;
     };
+    if (one) {
+        return describeAppliedOne(*m_appliedPlaylists.begin());
+    }
     // In the order a playlist's life runs, whatever order the save had.
     QStringList parts;
     if (const int n = count("create-playlist")) {
@@ -2888,6 +2891,97 @@ QString PlaylistEditController::describeApplied() const
     const QString head = one ? QStringLiteral("\"%1\" saved").arg(*m_appliedPlaylists.begin())
                              : QStringLiteral("%1 playlists saved").arg(m_appliedPlaylists.size());
     return head + QStringLiteral(": ") + parts.join(QStringLiteral(", "));
+}
+
+QString PlaylistEditController::describeAppliedOne(const QString &subject) const
+{
+    const auto count = [&](const char *kind) {
+        const auto it = m_appliedKinds.find(QLatin1String(kind));
+        return it == m_appliedKinds.end() ? 0 : it->second;
+    };
+    const auto quoted = [](const QString &name) { return QStringLiteral("\"%1\"").arg(name); };
+    // A folder's path is its names joined by "/".
+    const QString leaf = quoted(subject.section(QLatin1Char('/'), -1));  // path-ok: the wording of a line shown after a save, display only
+    const QString parentName = subject.section(QLatin1Char('/'), 0, -2);  // path-ok: the wording of a line shown after a save, display only
+    const QString in = parentName.isEmpty() ? QString() : QStringLiteral(" in ") + quoted(parentName);
+    const QString from = parentName.isEmpty() ? QString() : QStringLiteral(" from ") + quoted(parentName);
+    const auto tracks = [](int n, const char *verb) {
+        return QStringLiteral("%1 %2 %3").arg(n).arg(n == 1 ? QStringLiteral("track") : QStringLiteral("tracks"),
+                                                    QLatin1String(verb));
+    };
+    // What happened to the folder or playlist itself, in the order a
+    // playlist's life runs, whatever order the save had.
+    QStringList life;
+    if (count("create-playlist") > 0) {
+        life << QStringLiteral("Playlist ") + leaf + QStringLiteral(" created") + in;
+    }
+    if (count("rename-playlist") > 0) {
+        QString to;
+        for (const auto &[newName, oldName] : m_appliedRenames) {
+            if (oldName == subject) {
+                to = newName.section(QLatin1Char('/'), -1);  // path-ok: the wording of a line shown after a save, display only
+            }
+        }
+        life << leaf + QStringLiteral(" renamed") + (to.isEmpty() ? QString() : QStringLiteral(" to ") + quoted(to));
+    }
+    if (count("create-folder") > 0) {
+        life << QStringLiteral("Folder ") + leaf + QStringLiteral(" created") + in;
+    }
+    if (count("move-playlist-node") > 0) {
+        QString to;
+        for (const auto &[dest, was] : m_appliedMovedTo) {
+            if (was == subject) {
+                to = dest.section(QLatin1Char('/'), 0, -2);  // path-ok: the wording of a line shown after a save, display only
+            }
+        }
+        life << leaf + QStringLiteral(" moved")
+                    + (to.isEmpty() ? QStringLiteral(" to the top level") : QStringLiteral(" to ") + quoted(to));
+    }
+    if (count("delete-folder") > 0) {
+        const int inside = count("delete-playlist-in-folder");
+        const QString with = inside == 0   ? QString()
+                             : inside == 1 ? QStringLiteral(", with 1 playlist")
+                                           : QStringLiteral(", with %1 playlists").arg(inside);
+        life << QStringLiteral("Folder ") + leaf + QStringLiteral(" deleted") + from + with;
+    }
+    if (count("delete-playlist") > 0) {
+        // "With its tracks" when the save took those too.
+        life << QStringLiteral("Playlist ") + leaf + QStringLiteral(" deleted") + from
+                    + (count("delete-playlist-tracks") > 0 ? QStringLiteral(" with its tracks") : QString());
+    } else if (count("delete-playlist-tracks") > 0) {
+        // The tracks alone: their playlist went in a save before this one.
+        life << QStringLiteral("The tracks of ") + leaf + QStringLiteral(" deleted");
+    }
+    // The tracks that came, went or moved: named after the playlist
+    // where nothing else is said of it, short beside what is.
+    QStringList moves;
+    const bool alone = life.isEmpty();
+    if (const int n = count("add-to-playlist")) {
+        moves << tracks(n, "added") + (alone ? QStringLiteral(" to ") + leaf : QString());
+    }
+    if (const int n = count("move-in-playlist")) {
+        moves << tracks(n, "moved") + (alone ? QStringLiteral(" in ") + leaf : QString());
+    }
+    if (const int n = count("remove-from-playlist")) {
+        moves << tracks(n, "removed") + (alone ? QStringLiteral(" from ") + leaf : QString());
+    }
+    int other = 0;
+    for (const auto &[kind, n] : m_appliedKinds) {
+        static const QStringList known{QStringLiteral("create-playlist"), QStringLiteral("rename-playlist"),
+                                       QStringLiteral("add-to-playlist"),
+                                       QStringLiteral("move-in-playlist"), QStringLiteral("remove-from-playlist"),
+                                       QStringLiteral("delete-playlist"), QStringLiteral("delete-playlist-tracks"),
+                                       QStringLiteral("create-folder"), QStringLiteral("move-playlist-node"),
+                                       QStringLiteral("delete-folder"), QStringLiteral("delete-playlist-in-folder")};
+        other += known.contains(kind) ? 0 : n;
+    }
+    if (other > 0) {
+        moves << QStringLiteral("%1 %2").arg(other).arg(other == 1 ? QStringLiteral("change") : QStringLiteral("changes"));
+        if (alone) {
+            moves.last() += QStringLiteral(" to ") + leaf;
+        }
+    }
+    return (life + moves).join(QStringLiteral(", "));
 }
 
 void PlaylistEditController::setBusy(bool busy)

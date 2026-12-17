@@ -456,6 +456,9 @@ private:
     // the tally once the save is done.
     void noteApplied(const QString &changeId);
     QString describeApplied() const;
+    // The same for a save that touched one folder or playlist, in a
+    // sentence about it: Folder "Sub" deleted from "Track IDs".
+    QString describeAppliedOne(const QString &subject) const;
     void setErrorMessage(const QString &message);
     // stagedWithNote(message), unless kept calls are being made again.
     void notify(const QString &message);

@@ -864,6 +864,51 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // The line after a save is a sentence about what was done, not
+    // "<path> saved: <action>": a folder deleted from the folder it was in
+    // reads Folder "Sub" deleted from "Track IDs". And the delete does what
+    // it says: the folder is gone from the library, its parent stays.
+    function test_aSaveIsSaidAsASentenceAboutTheFolderOrPlaylist() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        compare(stickFixture.plantPlaylist(stick, "Picked", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const staged = ok => {
+            verify(ok, edits.errorMessage);
+            compare(settledEdits(edits), "");
+        };
+        staged(edits.createFolder(pioneer, engine, "Track IDs"));
+        saved(session);
+        compare(edits.lastSavedSummary, "Folder \"Track IDs\" created");
+        staged(edits.createFolder(pioneer, engine, "Sub", ["Track IDs"]));
+        saved(session);
+        compare(edits.lastSavedSummary, "Folder \"Sub\" created in \"Track IDs\"");
+        staged(edits.movePlaylist(pioneer, engine, ["Picked"], ["Track IDs"], ""));
+        saved(session);
+        compare(edits.lastSavedSummary, "\"Picked\" moved to \"Track IDs\"");
+        staged(edits.renamePlaylist(pioneer, engine, "Track IDs/Picked", "Chosen"));
+        saved(session);
+        compare(edits.lastSavedSummary, "\"Picked\" renamed to \"Chosen\"");
+        staged(edits.deletePlaylist(pioneer, engine, "Track IDs/Chosen"));
+        saved(session);
+        compare(edits.lastSavedSummary, "Playlist \"Chosen\" deleted from \"Track IDs\"");
+
+        const plan = plannedDelete(edits, pioneer, engine, ["Track IDs", "Sub"]);
+        verify(plan !== null, edits.errorMessage);
+        staged(edits.deleteFolder(pioneer, engine, ["Track IDs", "Sub"], plan.contents));
+        saved(session);
+        compare(edits.lastSavedSummary, "Folder \"Sub\" deleted from \"Track IDs\"");
+        compare(plannedDelete(edits, pioneer, engine, ["Track IDs", "Sub"]), null, "the folder is gone");
+        verify(plannedDelete(edits, pioneer, engine, ["Track IDs"]) !== null, "its parent stays");
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     // A folder staged for deletion shows as a playlist staged for
     // deletion does; a new one never does.
     function test_aFolderStagedForDeletionIsMarked() {

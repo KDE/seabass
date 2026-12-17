@@ -754,7 +754,7 @@ TestCase {
         verify(edited(browse, browse.renamePlaylist(t.pioneer, engine, "Fresh B", "Fresh C")), browse.errorMessage);
         const renamedOnly = saveAndWait(t.session);
         compare(renamedOnly.error, "", JSON.stringify(renamedOnly));
-        compare(browse.lastSavedSummary, "\"Fresh B\" saved: renamed");
+        compare(browse.lastSavedSummary, "\"Fresh B\" renamed to \"Fresh C\"");
     }
 
     PlaybackController { id: realPlayback }
