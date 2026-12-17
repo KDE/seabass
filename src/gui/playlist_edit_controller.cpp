@@ -1123,8 +1123,19 @@ bool PlaylistEditController::dropNewFolder(const QString &path)
     if (path.isEmpty() || m_staged.count(createId) == 0) {
         return false;
     }
+    // What this page made in it or moved into it, and what is below
+    // those: a name that only spells a path inside it is a playlist
+    // beside it whose title holds "/", and its edits stay (#324).
+    const QStringList holds = newFolderHolds(path);
+    const auto inside = [&](const QString &name) {
+        return std::any_of(holds.begin(), holds.end(), [&](const QString &made) {
+            return name == made || (made != path && within(name, made));
+        });
+    };
     // What relies on it, of this page: taken back with it. Of another
-    // page: that page's to take back, so this one refuses.
+    // page: that page's to take back, so this one refuses. Another page's
+    // titles are not known here: whatever it spells inside the folder
+    // counts, so a doubt refuses and takes nothing back.
     std::vector<QString> mine;
     if (m_session) {
         for (const auto &change : m_session->pendingChanges()) {
@@ -1136,12 +1147,14 @@ bool PlaylistEditController::dropNewFolder(const QString &path)
             if (const QString edited = change->playlistEdited(); !edited.isEmpty()) {
                 names << edited;
             }
-            const bool relies = std::any_of(names.begin(), names.end(),
-                                            [&](const QString &n) { return !n.isEmpty() && within(n, path); });
+            const bool ours = m_staged.count(id) > 0;
+            const bool relies = std::any_of(names.begin(), names.end(), [&](const QString &n) {
+                return !n.isEmpty() && (ours ? inside(n) : within(n, path));
+            });
             if (!relies) {
                 continue;
             }
-            if (m_staged.count(id) == 0) {
+            if (!ours) {
                 setErrorMessage(QStringLiteral("The new folder \"%1\" is not taken back: another page has edits "
                                                "waiting that rely on it (%2). Save or discard those first, then try "
                                                "again.")
@@ -1151,12 +1164,12 @@ bool PlaylistEditController::dropNewFolder(const QString &path)
             mine.push_back(id);
         }
     }
-    for (const QString &id : editsAddressing(path)) {
+    for (const QString &id : editsAddressing(inside)) {
         mine.push_back(id);
     }
     const QStringList newPlaylists = m_newPlaylists;
     for (const QString &name : newPlaylists) {
-        if (within(name, path)) {
+        if (inside(name)) {
             dropNewPlaylist(name);
         }
     }
@@ -1713,8 +1726,7 @@ void PlaylistEditController::keepOutOfPlaylist(const QString &playlist, const QS
 
 void PlaylistEditController::takeBackUnneededCreate(const QString &playlist)
 {
-    if (m_madeWhereMissing.count(playlist) == 0 || !isNewPlaylistStaged(playlist)
-        || !editsAddressing(playlist).empty()) {
+    if (m_madeWhereMissing.count(playlist) == 0 || !isNewPlaylistStaged(playlist) || !editsOfPlaylist(playlist).empty()) {
         return;
     }
     for (const auto &[key, add] : m_waitingAdds) {
@@ -1885,7 +1897,7 @@ void PlaylistEditController::dropNewPlaylist(const QString &name)
 {
     // The tracks staged into it go with it, and their moves: without the
     // playlist there is nothing to add them to.
-    for (const QString &id : editsAddressing(name)) {
+    for (const QString &id : editsOfPlaylist(name)) {
         unstage(id);
     }
     unstage(CreatePlaylistChange::idFor(name.toStdString()));
@@ -2349,7 +2361,7 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
     // first's place in the order), and edits staged under the first's new
     // name would then address a name nothing gives it.
     if (const auto earlier = renameOf(playlist); earlier != m_renames.end()) {
-        if (!editsAddressing(playlist).empty() || m_staged.count(DeletePlaylistChange::idFor(playlist.toStdString())) > 0) {
+        if (!editsOfPlaylist(playlist).empty() || m_staged.count(DeletePlaylistChange::idFor(playlist.toStdString())) > 0) {
             setErrorMessage(QStringLiteral("\"%1\" has edits staged under its new name. Save them first, or take them "
                                            "back, to rename it again.")
                                 .arg(playlist));
@@ -2557,7 +2569,7 @@ void PlaylistEditController::keepPlaylistName(const QString &playlist)
     }
     const Rename taken = *rename;
     // The edits asked for under the new name would find nothing at Save.
-    for (const QString &id : editsAddressing(taken.to)) {
+    for (const QString &id : editsOfPlaylist(taken.to)) {
         unstage(id);
     }
     unstage(taken.id);
@@ -2636,10 +2648,54 @@ QStringList PlaylistEditController::namesOf(const QString &shown) const
 
 std::vector<QString> PlaylistEditController::editsAddressing(const QString &path) const
 {
+    return editsAddressing([&](const QString &name) {
+        return within(name, path);
+    });
+}
+
+std::vector<QString> PlaylistEditController::editsOfPlaylist(const QString &playlist) const
+{
+    return editsAddressing([&](const QString &name) {
+        return name == playlist;
+    });
+}
+
+QStringList PlaylistEditController::newFolderHolds(const QString &path) const
+{
+    QStringList holds{path};
+    const auto folder = m_requests.find(CreateFolderChange::idFor(path.toStdString()));
+    if (folder == m_requests.end()) {
+        return holds;
+    }
+    // A request's `title` holds its parent's titles, `playlist` the name
+    // (a new folder) or the node's titles (a move).
+    QStringList folderTitles = folder->second.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts);
+    folderTitles << folder->second.playlist;
+    for (const auto &[id, request] : m_requests) {
+        if (m_staged.count(id) == 0) {
+            continue;
+        }
+        QStringList titles = request.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts);
+        if (request.kind == QLatin1String("create-folder")) {
+            titles << request.playlist;
+        } else if (request.kind == QLatin1String("move-playlist")) {
+            titles << request.playlist.section(PlaylistFileSeparator, -1);
+        } else {
+            continue;
+        }
+        if (titles.size() > folderTitles.size() && titles.mid(0, folderTitles.size()) == folderTitles) {
+            holds << titles.join(QLatin1Char('/'));
+        }
+    }
+    return holds;
+}
+
+std::vector<QString> PlaylistEditController::editsAddressing(const std::function<bool(const QString &)> &addresses) const
+{
     std::vector<QString> ids;
     for (const auto *list : {&m_additions, &m_removals, &m_moves}) {
         for (const Edit &e : *list) {
-            if (within(e.playlist, path) && m_staged.count(e.id) > 0) {
+            if (addresses(e.playlist) && m_staged.count(e.id) > 0) {
                 ids.push_back(e.id);
             }
         }
@@ -2647,7 +2703,7 @@ std::vector<QString> PlaylistEditController::editsAddressing(const QString &path
     // A playlist's delete, and the delete of its tracks staged with it.
     for (const QString &id : m_staged) {
         for (const QString &prefix : {DeleteTracksChange::idForPlaylist(std::string()), DeletePlaylistChange::idFor(std::string())}) {
-            if (id.startsWith(prefix) && within(id.mid(prefix.size()), path)) {
+            if (id.startsWith(prefix) && addresses(id.mid(prefix.size()))) {
                 ids.push_back(id);
                 break;
             }

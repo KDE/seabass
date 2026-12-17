@@ -479,10 +479,22 @@ private:
     // `shown` and, when a rename maps it, the stick's path: the names an
     // edit of it may have been staged under.
     QStringList namesOf(const QString &shown) const;
-    // Whether `path` is `folder` or lies below it.
+    // Whether `path` is `folder` or spelled below it. The spelling alone:
+    // a title may hold "/", so a match only refuses, it never acts.
     static bool within(const QString &path, const QString &folder);
-    // The edits staged under a name at or below `path`.
+    // The edits staged under a name at or spelled below `path`.
     std::vector<QString> editsAddressing(const QString &path) const;
+    // The edits staged under a name `addresses` takes.
+    std::vector<QString> editsAddressing(const std::function<bool(const QString &)> &addresses) const;
+    // The edits staged under the playlist `playlist`, and that name only:
+    // a playlist holds no other, and a title that starts with its name
+    // and "/" is another playlist beside it (#324).
+    std::vector<QString> editsOfPlaylist(const QString &playlist) const;
+    // The new folder this page staged at `path`, and what this page made
+    // in it or moved into it, as paths. Found by titles: nothing on the
+    // stick is inside a folder Save has yet to make, and a title holding
+    // "/" may only spell a path inside it (#324).
+    QStringList newFolderHolds(const QString &path) const;
     // A staged new playlist renamed in place (see renamePlaylist).
     void renameNewPlaylist(const QString &playlist, const QString &renamed);
     // An add as asked for, with the libraries its lookup found.

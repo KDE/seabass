@@ -658,6 +658,52 @@ TestCase {
         compare(t.session.pendingCount, 1);
     }
 
+    // A new top-level folder "Slash" taken back takes this page's edits
+    // inside it along, and nothing else: a top-level playlist whose title
+    // is "Slash/001" is beside it, not in it, and its staged rename stays
+    // (#324).
+    function test_aNewFolderTakenBackLeavesATitleWithASlashBesideIt() {
+        const t = scannedCopy(stick => verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 001", "Slash/001")));
+        const engine = t.stick + "/Engine Library";
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        verify(edited(browse, browse.renamePlaylist(t.pioneer, engine, "Slash/001", "Plain", ["Slash/001"])),
+               browse.errorMessage);
+        verify(edited(browse, browse.createFolder(t.pioneer, engine, "Slash")), browse.errorMessage);
+        compare(t.session.pendingCount, 2);
+
+        verify(browse.dropNewFolder("Slash"), browse.errorMessage);
+        compare(t.session.pendingCount, 1, "the rename beside the folder stays");
+        compare(JSON.stringify(browse.pendingRenames), JSON.stringify({"Slash/001": "Plain"}));
+    }
+
+    // The same for a new playlist: "Slash" taken back takes its own adds
+    // only, never an add to the playlist titled "Slash/001" (#324).
+    function test_aNewPlaylistTakenBackLeavesATitleWithASlashBesideIt() {
+        const t = scannedCopy(stick => verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 001", "Slash/001")));
+        const engine = t.stick + "/Engine Library";
+        const scan = createTemporaryObject(scanControllerComponent, testCase);
+        scan.scan("onelibrary", t.pioneer);
+        tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, "onelibrary scanned");
+        verify(scan.playlistNames.indexOf("Slash/001") >= 0, JSON.stringify(scan.playlistNames));
+        scan.filterByPlaylist("");
+        let file = "";
+        for (let i = 0; i < scan.tracks.trackCount() && file === ""; ++i) {
+            if (scan.tracks.trackAt(i).playlistNames.indexOf("Slash/001") < 0) {
+                file = scan.tracks.trackAt(i).filePath;
+            }
+        }
+        verify(file !== "", "a track \"Slash/001\" does not hold");
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        verify(edited(browse, browse.addToPlaylist(t.pioneer, engine, "Slash/001", file, "A Track")),
+               browse.errorMessage);
+        verify(edited(browse, browse.createPlaylist(t.pioneer, engine, "Slash")), browse.errorMessage);
+        compare(t.session.pendingCount, 2);
+
+        browse.dropNewPlaylist("Slash");
+        compare(t.session.pendingCount, 1, "the add beside the playlist stays");
+        verify(browse.isAdditionStaged("Slash/001", file));
+    }
+
     // Browse's rename with the real controllers on a stick copy. Staged,
     // the list names the playlist anew and shows its tracks under the new
     // name; a track then added to it is looked up by the old name (the
