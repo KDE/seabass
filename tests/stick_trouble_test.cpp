@@ -77,7 +77,7 @@ int main()
     const auto withClean = [&](int saves) {
         auto notes = twice;
         for (int i = 0; i < saves; ++i) {
-            notes.push_back({Now - 4 * Day + i, Event::CleanSave});
+            notes.push_back({Now - 4 * Day + i * Day, Event::CleanSave});
         }
         return notes;
     };
@@ -87,9 +87,21 @@ int main()
     check(said(writable, twice) == StickTrouble::ProbablyWornOut, "two are a stick going, though it takes writes now");
     check(said(writable, withClean(1)) == StickTrouble::ProbablyWornOut, "one clean save does not clear that");
     check(said(writable, withClean(3)) == StickTrouble::None, "three do");
+    auto sameDay = twice;
+    for (int i = 0; i < 5; ++i) {
+        sameDay.push_back({Now - 4 * Day + i * 600, Event::CleanSave});
+    }
+    check(said(writable, sameDay) == StickTrouble::ProbablyWornOut, "but not all on one day");
+    check(domain::standingWriteErrors(twice, Now) == 2 && domain::standingWriteErrors(withClean(3), Now) == 0
+              && domain::standingWriteErrors(twice, Now + 300 * Day) == 0,
+          "errors stand until they are let go or too old");
+    auto ahead = withClean(3);
+    ahead.push_back({Now + 9 * Day, Event::WriteError});
+    ahead.push_back({Now + 10 * Day, Event::WriteError});
+    check(said(writable, ahead) == StickTrouble::None, "notes from a clock that was ahead say nothing");
     auto between = withClean(2);
     between.push_back({Now - Day, Event::WriteError});
-    between.push_back({Now, Event::CleanSave});
+    between.push_back({Now - Day / 2, Event::CleanSave});
     check(said(writable, between) == StickTrouble::ProbablyWornOut, "three with another error between them do not");
     check(said(writable, {{Now - 200 * Day, Event::WriteError}, {Now - Day, Event::WriteError}}) == StickTrouble::None,
           "an error of long ago no longer counts");
@@ -111,6 +123,25 @@ int main()
               "each stick has its own, one without a name none");
     }
     std::ofstream(file, std::ios::binary | std::ios::app) << "1\ta\tsomething-newer\nnot a line of ours\n";
+    {
+        // A stick that fails once in every session, with saves that go well
+        // between: each failure counts, and the good saves of a day as one.
+        const fs::path sessions = dir / "sessions.tsv";
+        infrastructure::local::StickTroubleHistory history(sessions);
+        history.append("s", {Now, Event::WriteError});
+        for (int i = 1; i <= 4; ++i) {
+            history.append("s", {Now + i * 300, Event::CleanSave});
+        }
+        check(history.forStick("s").size() == 2, "the good saves of a day are one note");
+        history.append("s", {Now + 1800, Event::WriteError});
+        history.append("s", {Now + 1805, Event::WriteError});
+        check(history.forStick("s").size() == 3, "an error after a good save is one of its own, within the hour too");
+        check(domain::stickTroubleFor({}, history.forStick("s"), Now + 1900) == StickTrouble::ProbablyWornOut,
+              "and the second is a stick going");
+        history.append("s", {Now + 2000, Event::CleanSave});
+        check(history.forStick("s").size() == 4, "a good save after an error is noted the same day");
+    }
+
     {
         infrastructure::local::StickTroubleHistory history(file);
         for (int i = 0; i < 25; ++i) {

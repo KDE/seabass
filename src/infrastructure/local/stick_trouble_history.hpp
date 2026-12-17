@@ -24,7 +24,9 @@ public:
     // Per stick, the newest: a failing one can give an error per file.
     static constexpr int kKeep = 20;
     // One bad spot read three times, or one stick giving up in the middle of
-    // a save, is one event: the same again this soon is not noted.
+    // a save, is one event: the same again this soon is not noted, unless
+    // a save went well in between. Of saves that go well one a day is, until
+    // the next error (domain::CleanSaveEverySeconds).
     static constexpr std::int64_t SameEventSeconds = 3600;
 
     explicit StickTroubleHistory(std::filesystem::path path = defaultPath());

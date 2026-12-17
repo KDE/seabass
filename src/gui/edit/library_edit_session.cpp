@@ -1304,7 +1304,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 if (const std::string said = stickWatch.failed(); !said.empty()) {
                     result.error += QStringLiteral("\n\n") + QString::fromStdString(said);
                 }
-            } else if (!result.cancelled && result.appliedIds.size() > result.skippedIds.size()) {
+            } else if (!result.cancelled) {
                 stickWatch.landed();
             }
             // Only a save that landed: one that went back wrote its

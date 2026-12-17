@@ -7,7 +7,6 @@
 #include <QDateTime>
 #include <QLoggingCategory>
 
-#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <mutex>
@@ -37,6 +36,18 @@ std::function<domain::StickTrouble(const std::string &)> &answerForTesting()
 {
     static std::function<domain::StickTrouble(const std::string &)> answer;
     return answer;
+}
+
+std::function<std::int64_t()> &clockForTesting()
+{
+    static std::function<std::int64_t()> clock;
+    return clock;
+}
+
+std::int64_t nowUnix()
+{
+    const std::lock_guard<std::mutex> lock(answerMutex());
+    return clockForTesting() ? clockForTesting()() : QDateTime::currentSecsSinceEpoch();
 }
 
 using infrastructure::media::MountedDevice;
@@ -110,7 +121,7 @@ std::string SaveStickWatch::failed()
         noteStickTrouble(m_stick, domain::StickTroubleNote::Event::WriteError);
         // As it stands now, for a stick that takes writes: by its notes.
         const auto notes = infrastructure::local::StickTroubleHistory().forStick(m_stick->stickIdentifier);
-        return domain::stickTroubleFor({}, notes, QDateTime::currentSecsSinceEpoch())
+        return domain::stickTroubleFor({}, notes, nowUnix())
                 == domain::StickTrouble::ProbablyWornOut
             ? StickGaveWriteErrors
             : StickGaveAWriteError;
@@ -122,19 +133,23 @@ std::string SaveStickWatch::failed()
 
 void SaveStickWatch::landed()
 {
-    if (!m_stick || m_errors.count() > 0) {
+    if (!m_stick || m_errors.count() > 0 || m_errors.landed() == 0) {
         return;
     }
     try {
         const auto notes = infrastructure::local::StickTroubleHistory().forStick(m_stick->stickIdentifier);
-        if (std::any_of(notes.begin(), notes.end(), [](const domain::StickTroubleNote &note) {
-                return note.event == domain::StickTroubleNote::Event::WriteError;
-            })) {
+        if (domain::standingWriteErrors(notes, nowUnix()) > 0) {
             noteStickTrouble(m_stick, domain::StickTroubleNote::Event::CleanSave);
         }
     } catch (const std::exception &e) {
         qCWarning(lcStickTrouble) << "could not read what went wrong with the stick before:" << e.what();
     }
+}
+
+void setStickTroubleClockForTesting(std::function<std::int64_t()> clock)
+{
+    const std::lock_guard<std::mutex> lock(answerMutex());
+    clockForTesting() = std::move(clock);
 }
 
 void setStickTroubleForTesting(std::function<domain::StickTrouble(const std::string &stickRoot)> answer)
@@ -163,7 +178,7 @@ domain::StickTrouble stickTroubleNow(const std::string &stickRoot, const std::st
     } catch (const std::exception &e) {
         qCWarning(lcStickTrouble) << "could not read what went wrong with the stick before:" << e.what();
     }
-    return domain::stickTroubleFor(state, notes, QDateTime::currentSecsSinceEpoch());
+    return domain::stickTroubleFor(state, notes, nowUnix());
 }
 
 void noteStickTrouble(const std::optional<StickWriteKey> &stick, domain::StickTroubleNote::Event event)
@@ -173,7 +188,7 @@ void noteStickTrouble(const std::optional<StickWriteKey> &stick, domain::StickTr
     }
     try {
         infrastructure::local::StickTroubleHistory().append(stick->stickIdentifier,
-                                                            {QDateTime::currentSecsSinceEpoch(), event});
+                                                            {nowUnix(), event});
     } catch (const std::exception &e) {
         qCWarning(lcStickTrouble) << "could not note what went wrong with the stick:" << e.what();
     }

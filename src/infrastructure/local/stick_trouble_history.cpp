@@ -123,12 +123,25 @@ void StickTroubleHistory::append(const std::string &stickIdentifier, const domai
         }
     }
     std::vector<Line> lines = readAll();
-    const bool error = note.event == domain::StickTroubleNote::Event::WriteError
-        || note.event == domain::StickTroubleNote::Event::ReadError;
-    if (error && std::any_of(lines.begin(), lines.end(), [&](const Line &line) {
-            return line.known && line.stickIdentifier == stick && line.note.event == note.event
-                && note.atUnix >= line.note.atUnix && note.atUnix - line.note.atUnix < SameEventSeconds;
-        })) {
+    using Event = domain::StickTroubleNote::Event;
+    // The note this one repeats: the last of its kind, as long as the other
+    // of a write error and a clean save does not come after it.
+    const domain::StickTroubleNote *last = nullptr;
+    for (const Line &line : lines) {
+        if (!line.known || line.stickIdentifier != stick) {
+            continue;
+        }
+        if (line.note.event == note.event) {
+            last = &line.note;
+        } else if ((note.event == Event::WriteError && line.note.event == Event::CleanSave)
+                   || (note.event == Event::CleanSave && line.note.event == Event::WriteError)) {
+            last = nullptr;
+        }
+    }
+    const std::int64_t again = note.event == Event::CleanSave ? domain::CleanSaveEverySeconds
+        : note.event == Event::WriteError || note.event == Event::ReadError ? SameEventSeconds
+                                                                            : 0;
+    if (last && note.atUnix >= last->atUnix && note.atUnix - last->atUnix < again) {
         return;
     }
     lines.push_back({std::to_string(note.atUnix) + '\t' + stick + '\t' + domain::nameOf(note.event), stick, note, true});

@@ -63,15 +63,20 @@ enum class StickTrouble {
 // One error can be a loose plug, a hub or one bad spot: more than one, each
 // in a save (or a read) of its own, are a stick going.
 inline constexpr int ErrorsOfAWornStick = 2;
-// That many saves without an error after one, and it is let go. Not a
-// single one: a stick that is wearing out works in between.
+// Saves without an error on that many different days after one, and it is
+// let go. Not a few in a row: a stick that is wearing out works in between.
 inline constexpr int CleanSavesThatClear = 3;
+inline constexpr std::int64_t CleanSaveEverySeconds = 24 * 3600;
 // Older notes say nothing of the stick any more.
 inline constexpr std::int64_t NotesCountSeconds = 180LL * 24 * 3600;
 // Pulling a stick early once more is no wear; read-only after that many
 // repairs this close together is.
 inline constexpr int RepairsOfAWornStick = 2;
 inline constexpr std::int64_t RepairsCountSeconds = 30LL * 24 * 3600;
+
+// The write errors still held against a stick: not let go since, not too old,
+// and not from a clock that was ahead.
+int standingWriteErrors(const std::vector<StickTroubleNote> &notes, std::int64_t nowUnix);
 
 StickTrouble stickTroubleFor(const StickWriteState &now, const std::vector<StickTroubleNote> &notes,
                              std::int64_t nowUnix);

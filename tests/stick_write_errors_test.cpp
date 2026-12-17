@@ -52,6 +52,7 @@ void check(bool ok, const std::string &what)
 class WriteOne : public gui::PendingChange
 {
 public:
+    // No file: applied, and nothing written.
     WriteOne(std::string file, bool fails) : m_file(std::move(file)), m_fails(fails) {}
     QString id() const override { return QStringLiteral("probe:1"); }
     QString description() const override { return QStringLiteral("probe"); }
@@ -59,7 +60,11 @@ public:
     QStringList formatsTouched() const override { return {}; }
     gui::ChangeOutcome apply(gui::SaveContext &) override
     {
-        infrastructure::writeFileDurablyAtomic(m_file, "x");
+        if (!m_file.empty()) {
+            // The first lands whatever the test makes of the second.
+            infrastructure::writeFileDurablyAtomic(m_file.substr(0, m_file.rfind('/')) + "/lands.bin", "x");
+            infrastructure::writeFileDurablyAtomic(m_file, "x");
+        }
         return m_fails ? gui::ChangeOutcome::failure(QStringLiteral("it failed")) : gui::ChangeOutcome::success();
     }
 
@@ -129,6 +134,22 @@ int main(int argc, char **argv)
     check(counted(stick, writes) == 1, "a folder that cannot be flushed is counted");
     infrastructure::setDirectorySyncFailureForTests({});
     check(counted(stick, writes) == 0, "a write that works is not");
+    const auto goodBatch = [&]() {
+        infrastructure::DeferredDurableWrites later;
+        std::string error;
+        check(later.write(file, "x") && later.commit(error), "the batch lands");
+    };
+    const auto landed = [&](const std::string &folder, auto &&work) {
+        const DeviceWriteErrorWatch watch(folder);
+        work();
+        return watch.landed();
+    };
+    check(landed(stick, writes) == 1 && landed(stick, appends) == 1 && landed(stick, goodBatch) == 1,
+          "each write that works is counted as landed");
+    check(landed(other, writes) == 0 && landed(stick, [] {}) == 0, "one elsewhere, or none, is not");
+    failAt(DurableStep::Write, ENOSPC);
+    check(landed(stick, writes) == 0 && landed(stick, appends) == 0, "nor one that fails");
+    infrastructure::setDurableStepFailureForTests({});
 
     // Saves of a session. What the stick is, before and after, is faked.
     const gui::StickWriteKey key{"test-stick-write-errors", {}};
@@ -142,13 +163,14 @@ int main(int argc, char **argv)
         std::make_unique<infrastructure::local::FileLibraryEditLockStore>(dir / "locks"));
     gui::LibraryEditSession *session = registry.openSession(QStringLiteral("lib"), QStringLiteral("S"));
     session->setLibraryPaths(QString(), QString::fromStdString(stick + "/Engine Library"));
+    bool writesAFile = true;
     const auto save = [&](int why, bool fails) {
         infrastructure::setDurableStepFailureForTests([why, file](const std::string &path, DurableStep step) {
             return step == DurableStep::Write && path.rfind(file, 0) == 0 ? why : 0;
         });
         asked = false;
         QSignalSpy finished(session, &gui::LibraryEditSession::saveFinished);
-        check(session->stage(std::make_unique<WriteOne>(file, fails)), "staged");
+        check(session->stage(std::make_unique<WriteOne>(writesAFile ? file : std::string(), fails)), "staged");
         session->save();
         for (int i = 0; finished.isEmpty() && i < 600; ++i) {
             finished.wait(50);
@@ -196,16 +218,33 @@ int main(int argc, char **argv)
                                                         {notes().front().atUnix - 2 * 24 * 3600, Event::WriteError});
     check(says(save(EIO, true), gui::StickGaveWriteErrors) && trouble() == domain::StickTrouble::ProbablyWornOut,
           "an error again: probably worn out");
+    const auto cleanSaves = [&]() {
+        int n = 0;
+        for (const domain::StickTroubleNote &note : notes()) {
+            n += note.event == Event::CleanSave ? 1 : 0;
+        }
+        return n;
+    };
+    writesAFile = false;
+    check(save(0, false).empty() && cleanSaves() == 0, "a save that wrote nothing to the stick says nothing of it");
+    writesAFile = true;
+    check(save(EIO, false).empty() && cleanSaves() == 0, "nor does one that landed with an error");
+    const std::int64_t start = notes().back().atUnix;
     for (int i = 0; i < domain::CleanSavesThatClear; ++i) {
+        gui::setStickTroubleClockForTesting([&, i] { return start + (i + 1) * domain::CleanSaveEverySeconds; });
         check(trouble() == domain::StickTrouble::ProbablyWornOut, "not let go after " + std::to_string(i));
-        check(save(0, false).empty(), "a clean save");
+        check(save(0, false).empty() && save(0, false).empty() && cleanSaves() == i + 1, "two clean saves of a day");
     }
-    check(trouble() == domain::StickTrouble::None, "three clean saves, and it is let go");
+    check(trouble() == domain::StickTrouble::None, "clean saves on three days, and it is let go");
+    gui::setStickTroubleClockForTesting([&] { return start + 9 * domain::CleanSaveEverySeconds; });
+    check(save(0, false).empty() && cleanSaves() == domain::CleanSavesThatClear, "and nothing more is noted");
+    gui::setStickTroubleClockForTesting({});
 
     gui::setMountedDeviceForTesting({});
     gui::setStickWriteKeyLookupForTesting({});
 #endif
 
+    fs::remove_all(dir);
     std::cout << (failures ? "stick_write_errors_test: FAILED\n" : "stick_write_errors_test: OK\n");
     std::cout.flush();
     return failures ? 1 : 0;

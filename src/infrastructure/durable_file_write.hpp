@@ -46,10 +46,12 @@ bool writeFileDurablyAtomic(const std::string &path, const std::string &data, Wh
 constexpr std::chrono::milliseconds ReplaceRetryFor{5000};
 
 // Counts, while it lives, the durable writes under `folder`, on any thread,
-// that the device answered with an I/O error (#364): not a full stick, a
+// that landed, and those that the device answered with an I/O error (#364):
+// not a full stick, a
 // missing permission or a file that is open. On its own the number does not
 // say that the device is failing: a stick that was pulled answers so too,
-// and so does a damaged FAT. POSIX only; 0 on Windows.
+// and so does a damaged FAT. Errors on POSIX only; 0 on Windows. What SQLite
+// writes into a database by itself is in neither number.
 class DeviceWriteErrorWatch
 {
 public:
@@ -58,14 +60,19 @@ public:
     DeviceWriteErrorWatch(const DeviceWriteErrorWatch &) = delete;
     DeviceWriteErrorWatch &operator=(const DeviceWriteErrorWatch &) = delete;
     std::size_t count() const { return m_count.load(); }
+    std::size_t landed() const { return m_landed.load(); }
 
 private:
     friend void noteDeviceWriteError(const std::filesystem::path &path, const std::error_code &error) noexcept;
+    friend void noteDurableWriteLanded(const std::string &path) noexcept;
+    bool covers(const std::string &file) const;
     std::string m_prefix;
     std::atomic<std::size_t> m_count{0};
+    std::atomic<std::size_t> m_landed{0};
 };
 // Called by the durable writes; throws nothing, as a descriptor is open.
 void noteDeviceWriteError(const std::filesystem::path &path, const std::error_code &error) noexcept;
+void noteDurableWriteLanded(const std::string &path) noexcept;
 
 // Tests: the errno a write or a flush of `path` fails with, 0 for none.
 enum class DurableStep { Write, Flush };

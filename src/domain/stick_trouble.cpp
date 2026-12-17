@@ -39,33 +39,60 @@ std::optional<Event> stickTroubleEventFrom(const std::string &name)
     return at == Names.end() ? std::nullopt : std::optional<Event>(at->first);
 }
 
+namespace
+{
+
+// The notes that count, in the order of their times: two windows' need not
+// be in order. One of a time yet to come was made by a clock that was ahead,
+// and nobody knows what it came before.
+std::vector<StickTroubleNote> notesThatCount(const std::vector<StickTroubleNote> &all, std::int64_t nowUnix)
+{
+    std::vector<StickTroubleNote> notes;
+    std::copy_if(all.begin(), all.end(), std::back_inserter(notes), [&](const StickTroubleNote &note) {
+        return note.atUnix <= nowUnix && nowUnix - note.atUnix <= NotesCountSeconds;
+    });
+    std::stable_sort(notes.begin(), notes.end(),
+                     [](const StickTroubleNote &a, const StickTroubleNote &b) { return a.atUnix < b.atUnix; });
+    return notes;
+}
+
+}  // namespace
+
+int standingWriteErrors(const std::vector<StickTroubleNote> &all, std::int64_t nowUnix)
+{
+    int errors = 0;
+    int cleanSaves = 0;
+    std::int64_t lastClean = 0;
+    for (const StickTroubleNote &note : notesThatCount(all, nowUnix)) {
+        if (note.event == Event::WriteError) {
+            ++errors;
+            cleanSaves = 0;
+        } else if (note.event == Event::CleanSave
+                   && (cleanSaves == 0 || note.atUnix - lastClean >= CleanSaveEverySeconds)) {
+            lastClean = note.atUnix;
+            if (++cleanSaves >= CleanSavesThatClear) {
+                errors = 0;
+            }
+        }
+    }
+    return errors;
+}
+
 StickTrouble stickTroubleFor(const StickWriteState &now, const std::vector<StickTroubleNote> &all,
                              std::int64_t nowUnix)
 {
-    std::vector<StickTroubleNote> notes;
-    std::copy_if(all.begin(), all.end(), std::back_inserter(notes),
-                 [&](const StickTroubleNote &note) { return nowUnix - note.atUnix <= NotesCountSeconds; });
-    // Two windows' notes need not be in order.
-    std::stable_sort(notes.begin(), notes.end(),
-                     [](const StickTroubleNote &a, const StickTroubleNote &b) { return a.atUnix < b.atUnix; });
-    int writeErrors = 0;
+    const std::vector<StickTroubleNote> notes = notesThatCount(all, nowUnix);
+    const int writeErrors = standingWriteErrors(all, nowUnix);
     int readErrors = 0;
-    int cleanSaves = 0;
     int repairs = 0;
     bool repairFailed = false;
     for (const StickTroubleNote &note : notes) {
         switch (note.event) {
         case Event::WriteError:
-            ++writeErrors;
-            cleanSaves = 0;
-            break;
+        case Event::CleanSave:
+            break;  // standingWriteErrors()
         case Event::ReadError:
             ++readErrors;
-            break;
-        case Event::CleanSave:
-            if (++cleanSaves >= CleanSavesThatClear) {
-                writeErrors = 0;
-            }
             break;
         case Event::RepairFailed:
             repairFailed = true;

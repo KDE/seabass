@@ -796,12 +796,28 @@ void noteDeviceWriteError(const fs::path &path, const std::error_code &error) no
         DeviceWriteErrorWatches &watches = deviceWriteErrorWatches();
         const std::lock_guard<std::mutex> guard(watches.lock);
         for (DeviceWriteErrorWatch *watch : watches.all) {
-            if (!watch->m_prefix.empty() && file.rfind(watch->m_prefix, 0) == 0) {
-                ++watch->m_count;
-            }
+            watch->m_count += watch->covers(file) ? 1 : 0;
         }
     } catch (...) {
         // Not counted; the write itself still says that it failed.
+    }
+}
+
+bool DeviceWriteErrorWatch::covers(const std::string &file) const
+{
+    return !m_prefix.empty() && file.rfind(m_prefix, 0) == 0;
+}
+
+void noteDurableWriteLanded(const std::string &path) noexcept
+{
+    try {
+        DeviceWriteErrorWatches &watches = deviceWriteErrorWatches();
+        const std::lock_guard<std::mutex> guard(watches.lock);
+        for (DeviceWriteErrorWatch *watch : watches.all) {
+            watch->m_landed += watch->covers(path) ? 1 : 0;
+        }
+    } catch (...) {
+        // Not counted: the stick is let go a save later.
     }
 }
 
@@ -931,6 +947,7 @@ bool appendToFileDurably(const std::string &path, const std::string &data)
         // stick loses.
         fsyncDirectoryContaining(path);
     }
+    noteDurableWriteLanded(path);
     return true;
 }
 
@@ -969,6 +986,7 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
     if (isAnalysisFilePath(path) || isExportPdbPath(path) || isEngineDbPath(path)) {
         noteAnalysisFileWritten(path);
     }
+    noteDurableWriteLanded(path);
     return true;
 }
 
@@ -1166,6 +1184,7 @@ bool DeferredDurableWrites::commit(std::string &error)
         }
     }
     for (const Entry &e : m_entries) {
+        noteDurableWriteLanded(e.path);
         if (isAnalysisFilePath(e.path) || isExportPdbPath(e.path) || isEngineDbPath(e.path)) {
             noteAnalysisFileWritten(e.path);
         }

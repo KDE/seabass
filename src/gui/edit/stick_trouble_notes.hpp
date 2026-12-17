@@ -40,8 +40,9 @@ void noteStickTrouble(const std::optional<StickWriteKey> &stick, domain::StickTr
 // later, as a pulled stick fails its writes a moment before it is gone.
 // Nothing is written to the stick to find out.
 //
-// A save without an error is noted while a write error stands, so that the
-// stick is let go again (domain::CleanSavesThatClear).
+// A save without an error, in which a file landed on the stick, is noted
+// while a write error stands, so that the stick is let go again
+// (domain::standingWriteErrors()).
 class SaveStickWatch
 {
 public:
@@ -49,7 +50,7 @@ public:
 
     // What a save that failed adds to its error, empty for nothing.
     std::string failed();
-    // A save that landed.
+    // A save that did not fail.
     void landed();
 
 private:
@@ -66,6 +67,9 @@ extern const char *const StickGaveWriteErrors;
 // puts the real question back.
 void setMountedDeviceForTesting(
     std::function<std::optional<infrastructure::media::MountedDevice>(const std::string &stickRoot)> answer);
+
+// Tests: the time notes are made and judged at. Empty for the real one.
+void setStickTroubleClockForTesting(std::function<std::int64_t()> nowUnix);
 
 // Tests: what stickTroubleNow() answers. An empty function puts the real
 // answer back.
