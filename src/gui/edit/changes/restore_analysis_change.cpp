@@ -129,7 +129,7 @@ struct RestoreNotes
     std::map<QString, std::string> cuesRefused;
     std::map<QString, Restored> restored;
     // The restored tracks with a row in Engine whose cue points are damaged
-    // and were left as they are (#276): the track's name, one note each.
+    // and were left as they are (#276): the track's name, for one alone.
     std::map<QString, QString> engineCuesDamaged;
     // The tracks refused because a row of another audio file names one of
     // their analysis files: the summary's whole note, naming both tracks.
@@ -196,12 +196,24 @@ RestoreNotes &saveNotesOf(SaveContext &ctx)
                     ctx.addSummaryNote(text);
                 }
             }
+            int cuesDamaged = 0;
+            QString damagedTitle;
             for (const auto &[id, title] : notes->engineCuesDamaged) {
                 if (after.appliedIds.contains(id) && !after.skippedIds.contains(id)) {
-                    ctx.addSummaryNote(QStringLiteral("\"%1\": its cue points in Engine are damaged, so they were left "
-                                                      "as they are. The rest of its original analysis is back.")
-                                           .arg(title));
+                    ++cuesDamaged;
+                    damagedTitle = title;
                 }
+            }
+            if (cuesDamaged > 0) {
+                ctx.addSummaryNote(
+                    cuesDamaged == 1
+                        ? QStringLiteral("\"%1\" has damaged cue points in Engine: they were left as they are, and the "
+                                         "rest of its original analysis is back. Check its cue points in Engine DJ.")
+                              .arg(damagedTitle)
+                        : QStringLiteral("%1 tracks have damaged cue points in Engine: they were left as they are, and "
+                                         "the rest of their original analysis is back. Check their cue points in "
+                                         "Engine DJ (the log names the tracks).")
+                              .arg(cuesDamaged));
             }
             // One note per reason, with the number of tracks, and what to
             // do once after them.
@@ -1032,7 +1044,8 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             bool notAsked = false;
             bool soundRow = false;
             for (const EngineCues &row : engineRows) {
-                if (std::find(engineRestores.begin(), engineRestores.end(), row.id) != engineRestores.end()
+                if (switchOn
+                    && std::find(engineRestores.begin(), engineRestores.end(), row.id) != engineRestores.end()
                     && engineCuesDamaged(row.id)) {
                     ctx.log().record(std::string(Label) + ": " + name + ": Engine's row " + std::to_string(row.id)
                                      + " has damaged cue points: they are left as they are, the rest goes back");

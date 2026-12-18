@@ -1369,6 +1369,11 @@ int main(int argc, char **argv)
             return sqliteQuery(copy, select);
         };
         const auto healthy = blobNow();
+        const auto gridsNow = [&] {
+            return std::vector<std::string>{datGrid("t one.wav"), engineGrid("t one.wav"), datGrid("t four.wav"),
+                                            engineGrid("t four.wav")};
+        };
+        const auto gridsBefore = gridsNow();
         // The warm after an undo reads m.db: over before the test writes it.
         const auto noReader = [&] {
             require(waitUntil([] {
@@ -1400,13 +1405,29 @@ int main(int argc, char **argv)
                     && std::abs(hotCueOf(oneLibraryRow("t one.wav")) - onBeat) < 1.0,
                 where + ": rekordbox's cue points back on the beat");
         require(blobNow() == damaged, where + ": the damaged blob left as it is");
-        require(notes.contains(QLatin1String("\"t one\": its cue points in Engine are damaged, so they were left as "
-                                             "they are.")),
+        require(notes.contains(QLatin1String("\"t one\" has damaged cue points in Engine: they were left as they are, "
+                                             "and the rest of its original analysis is back. Check its cue points in "
+                                             "Engine DJ.")),
                 where + ": the summary names the track: " + notes.toStdString());
         require(!notes.contains(QLatin1String("had changed since")) && !notes.contains(QLatin1String("in Engine moved back")),
                 where + ": and says nothing else of its cue points in Engine: " + notes.toStdString());
-        undoNow();
-        noReader();
+        const auto undone = [&](const std::string &which) {
+            undoNow();
+            noReader();
+            invalidate();
+            require(gridsNow() == gridsBefore, where + which + ": undone, both tracks have the grids from before the save");
+            require(blobNow() == damaged, where + which + ": and the blob is the damaged one");
+        };
+        undone("");
+
+        // With the switch off no cue point was to move: the damage is in
+        // nobody's way and is not spoken of.
+        restoreTrack("t one.wav");
+        const QVariantMap unasked = saveNow();
+        require(unasked.value("error").toString().isEmpty(), where + ", switch off: the save lands");
+        require(!unasked.value("notes").toString().contains(QLatin1String("damaged")),
+                where + ", switch off: " + unasked.value("notes").toString().toStdString());
+        undone(", switch off");
         require(testing::sqlExec(stick.db, "UPDATE PerformanceData SET " + blob + " = X'" + healthy.front() + "'" + ofRow),
                 where + ": the blob is whole again");
         invalidate();
