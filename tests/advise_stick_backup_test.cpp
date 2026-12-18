@@ -679,35 +679,69 @@ int main()
     // Two look-alike sticks (#294): the same label and size, so the same label-and-size identifier, and
     // libraries too small (or unreadable) for the fingerprints to tell them apart. The other stick's
     // backup is newer than this stick's catalog. Nothing may call it this stick's backup: no "the backup
-    // is newer", no update offer. A UUID identifier is certain, so there the backup is this stick's.
+    // is newer", no update offer. A volume's own identifier is certain, so there it is this stick's.
     {
         const std::vector<Track> otherStick = makeLibrary(3, 7);
         const StickBackupDescription lookAlike = makeBackup("/lookalike/STICK.zip", "STICK-8000000000", "STICK", 4000000000, otherStick);
+        const StickBackupDescription byUuid = makeBackup("/uuid/STICK.zip", "uuid-STICK", "STICK", 4000000000, otherStick);
         const std::int64_t stickCatalog = 1000;
 
         for (const bool readable : {true, false}) {
             StickBackupAdviceInput input;
             input.hasLibrary = true;
-            input.stickIdentifier = "STICK-8000000000";
             input.stickLabel = "STICK";
             input.catalogModifiedAtUnix = stickCatalog;
             if (readable) {
                 input.liveFingerprint = fingerprintLibrary(makeLibrary(3, 8));  // under five tracks: Unknown
             }
-            input.backups = {lookAlike};
 
-            input.identifierIsFallback = false;  // the control: a UUID identifier is this stick's own
+            input.stickIdentifier = "uuid-STICK";  // the control: a volume's own identifier is this stick's own
+            input.backups = {byUuid};
             const StickBackupAdvice certain = adviseStickBackup(input);
             assert(certain.state == StickBackupAdvice::State::BehindBackup);
             assert(certain.updateSource.kind == Kind::DiskBackup);
 
-            input.identifierIsFallback = true;
+            input.stickIdentifier = "STICK-8000000000";
+            input.backups = {lookAlike};
             const StickBackupAdvice weak = adviseStickBackup(input);
-            std::cout << "look-alike (" << (readable ? "small" : "unreadable") << " library): state "
-                      << static_cast<int>(weak.state) << "\n";
             assert(weak.state != StickBackupAdvice::State::BehindBackup);
             assert(weak.updateSource.kind == Kind::None);
             assert(weak.backupPath.empty());
+
+            // The same look-alike backup found by the legacy identifier of a stick that has a UUID now.
+            input.stickIdentifier = "uuid-STICK";
+            input.legacyStickIdentifier = "STICK-8000000000";
+            const StickBackupAdvice legacy = adviseStickBackup(input);
+            assert(legacy.state != StickBackupAdvice::State::BehindBackup);
+            assert(legacy.updateSource.kind == Kind::None);
+        }
+
+        // This stick's own backup under the label-and-size identifier, exactly up to date: the databases
+        // show the stick holds it, so it is still found and still current.
+        {
+            StickBackupAdviceInput input;
+            input.hasLibrary = true;
+            input.stickIdentifier = "STICK-8000000000";
+            input.stickLabel = "STICK";
+            input.catalogModifiedAtUnix = 5000000000;
+            input.liveFingerprint = fingerprintLibrary(otherStick);
+            input.liveDatabaseFingerprints = {{"PIONEER/rekordbox/export.pdb", "db-/lookalike/STICK.zip"}};
+            input.backups = {lookAlike};
+            const StickBackupAdvice own = adviseStickBackup(input);
+            assert(own.state == StickBackupAdvice::State::Current);
+            assert(own.backupPath == "/lookalike/STICK.zip");
+        }
+
+        // An empty stick: the look-alike's backup may be offered, but not as "this stick's own".
+        {
+            StickBackupAdviceInput input;
+            input.hasLibrary = false;
+            input.stickIdentifier = "STICK-8000000000";
+            input.stickLabel = "STICK";
+            input.backups = {lookAlike};
+            const StickBackupAdvice empty = adviseStickBackup(input);
+            assert(empty.state == StickBackupAdvice::State::Restore);
+            assert(empty.detail.find("own backup") == std::string::npos);
         }
     }
 

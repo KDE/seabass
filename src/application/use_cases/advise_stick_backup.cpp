@@ -11,6 +11,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
+#include "infrastructure/system/stick_hardware_info.hpp"
 
 namespace seabass::application
 {
@@ -114,6 +115,13 @@ const StickBackupDescription *firstByIdentifier(const StickBackupAdviceInput &in
         }
     }
     return nullptr;
+}
+
+// A backup recorded under the label-and-size identifier (or the legacy one that was the same) is not
+// certainly this stick's: a look-alike stick has it too (#243, #294).
+bool identifierIsOnlyLabelAndSize(const StickBackupAdviceInput &input, const StickBackupDescription &backup)
+{
+    return infrastructure::system::isFallbackStickIdentifier(backup.stickIdentifier, input.stickLabel);
 }
 
 const StickBackupDescription *firstByLabel(const StickBackupAdviceInput &input,
@@ -309,8 +317,14 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
         if (const StickBackupDescription *backup = firstByIdentifier(input, readable)) {
             fillBackup(advice, *backup);
             advice.matchedBy = StickBackupAdvice::MatchedBy::Identifier;
-            advice.detail = backup->lacksCatalog ? "This stick's own backup has its music, but not its whole library."
-                                                 : "This stick's own backup can be restored onto it.";
+            if (identifierIsOnlyLabelAndSize(input, *backup)) {
+                advice.detail = backup->lacksCatalog
+                    ? "The backup with this stick's name and size has its music, but not its whole library."
+                    : "A backup with this stick's name and size can be restored onto it.";
+            } else {
+                advice.detail = backup->lacksCatalog ? "This stick's own backup has its music, but not its whole library."
+                                                     : "This stick's own backup can be restored onto it.";
+            }
         } else if (const StickBackupDescription *byLabel = firstByLabel(input, readable)) {
             fillBackup(advice, *byLabel);
             advice.matchedBy = StickBackupAdvice::MatchedBy::Label;
@@ -346,9 +360,10 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
             }
         }
         // The library could not settle it (under five tracks, or unreadable). A label-and-size identifier is
-        // the same on a look-alike stick, so it does not make this backup this stick's: no "the backup is
-        // newer", no update offer (#294). A UUID identifier is certain, as before.
-        if (input.identifierIsFallback) {
+        // the same on a look-alike stick, so alone it does not make this backup this stick's: no "the backup is
+        // newer", no update offer (#294). Where the databases show this stick holds the backup, it is its own.
+        // A volume's own identifier is certain.
+        if (identifierIsOnlyLabelAndSize(input, *byIdentifier) && !holdsThisLibrary(input, *byIdentifier)) {
             candidate = {};
         }
     }

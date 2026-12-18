@@ -146,7 +146,6 @@ private:
         bool hasLibrary = false;
         std::string stickIdentifier;
         std::string legacyStickIdentifier;
-        bool identifierIsFallback = false;
         std::string stickLabel;
         std::optional<domain::LibraryFingerprint> fingerprint;
         std::map<std::string, std::string> databaseFingerprints;

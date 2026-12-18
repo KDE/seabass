@@ -244,7 +244,6 @@ void BackupAdvisorController::startNext()
             infrastructure::system::readStickHardwareInfo(request.mountPoint.toStdString(), facts.stickLabel);
         facts.stickIdentifier = hardware.stickIdentifier;
         facts.legacyStickIdentifier = hardware.legacyStickIdentifier;
-        facts.identifierIsFallback = hardware.identifierIsFallback;
         facts.freeBytes = hardware.freeBytes;
         facts.usedBytes = hardware.totalBytes > hardware.freeBytes ? hardware.totalBytes - hardware.freeBytes : 0;
         const fs::path root = pathFromQString(request.mountPoint);
@@ -392,7 +391,6 @@ void BackupAdvisorController::recomputeAdvice()
         input.hasLibrary = facts.hasLibrary;
         input.stickIdentifier = facts.stickIdentifier;
         input.legacyStickIdentifier = facts.legacyStickIdentifier;
-        input.identifierIsFallback = facts.identifierIsFallback;
         input.stickLabel = facts.stickLabel;
         input.liveFingerprint = facts.fingerprint;
         input.liveDatabaseFingerprints = facts.databaseFingerprints;
