@@ -1425,6 +1425,29 @@ int main()
         std::cout << "case (#296: a cover that does not read whole is left out) OK\n";
     }
 
+    // The sentence for those covers names five, then counts the rest, and
+    // says what to do; the log keeps every path (#296).
+    {
+        using seabass::infrastructure::engine::describeCoversNotReadWhole;
+        assert(describeCoversNotReadWhole({}).empty());
+        const std::string one = describeCoversNotReadWhole({"/m/a.jpg"});
+        assert(one.find("One cover image could not be read whole and was left out: /m/a.jpg.") == 0);
+        assert(one.find("check that disk, then create the library again to include it.") != std::string::npos);
+        std::vector<std::string> seven;
+        for (int i = 1; i <= 7; ++i) {
+            seven.push_back("/m/c" + std::to_string(i) + ".jpg");
+        }
+        const std::string many = describeCoversNotReadWhole(seven);
+        assert(many.find("7 cover images could not be read whole and were left out: "
+                         "/m/c1.jpg, /m/c2.jpg, /m/c3.jpg, /m/c4.jpg, /m/c5.jpg and 2 more.")
+                   == 0
+               && "five named, the rest counted");
+        assert(many.find("/m/c6.jpg") == std::string::npos && many.find("/m/c7.jpg") == std::string::npos);
+        assert(many.find("create the library again to include them.") != std::string::npos);
+        assert(many.find("--") == std::string::npos && many.find("\u2014") == std::string::npos);
+        std::cout << "case (#296: covers not read whole, five named, then a count) OK\n";
+    }
+
     fs::remove_all(root);
     std::cout << "All libdjinterop_engine_library_creator tests passed.\n";
 

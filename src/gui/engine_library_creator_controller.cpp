@@ -23,6 +23,7 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/engine_cue_timeline.hpp"
+#include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
 #include "application/sync_analysis_policy.hpp"
 
 namespace seabass::gui
@@ -218,14 +219,15 @@ void EngineLibraryCreatorController::onCreateFinished()
         if (!result.coversNotReadWhole.isEmpty()) {
             // Left out, not copied in part (#296), and said: the disk the
             // covers are on may be failing.
-            const bool one = result.coversNotReadWhole.size() == 1;
-            // One arg() for all four, so a path holding "%1" is not filled in.
-            detailLines << QStringLiteral("%1 could not be read whole and %2 left out: %3. The disk %4 on may be failing.")
-                               .arg(one ? QStringLiteral("One cover image")
-                                        : QStringLiteral("%1 cover images").arg(result.coversNotReadWhole.size()),
-                                    one ? QStringLiteral("was") : QStringLiteral("were"),
-                                    result.coversNotReadWhole.join(QStringLiteral(", ")),
-                                    one ? QStringLiteral("it is") : QStringLiteral("they are"));
+            // The sentence names five; the log keeps every path.
+            std::vector<std::string> covers;
+            covers.reserve(static_cast<std::size_t>(result.coversNotReadWhole.size()));
+            for (const QString &cover : result.coversNotReadWhole) {
+                qWarning("Cover image not read whole, left out: %s", qUtf8Printable(cover));
+                covers.push_back(cover.toStdString());
+            }
+            detailLines << QString::fromStdString(
+                seabass::infrastructure::engine::describeCoversNotReadWhole(covers));
         }
         if (!result.analysisWarning.isEmpty()) {
             detailLines << result.analysisWarning;

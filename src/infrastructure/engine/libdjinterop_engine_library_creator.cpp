@@ -1362,6 +1362,30 @@ std::string describePlaylistNotCreated(const PlaylistNotCreated &entry)
     return entry.path + " (" + notCreatedReason(entry.why) + ")";
 }
 
+std::string describeCoversNotReadWhole(const std::vector<std::string> &covers)
+{
+    if (covers.empty()) {
+        return {};
+    }
+    constexpr std::size_t kNamed = 5;
+    const bool one = covers.size() == 1;
+    std::string text = one ? std::string("One cover image could not be read whole and was left out: ")
+                           : std::to_string(covers.size()) + " cover images could not be read whole and were left out: ";
+    const std::size_t named = std::min(covers.size(), kNamed);
+    for (std::size_t i = 0; i < named; ++i) {
+        if (i > 0) {
+            text += ", ";
+        }
+        text += covers[i];
+    }
+    if (covers.size() > named) {
+        text += " and " + std::to_string(covers.size() - named) + " more";
+    }
+    text += one ? ". The disk it is on may be failing: check that disk, then create the library again to include it."
+                : ". The disk they are on may be failing: check that disk, then create the library again to include them.";
+    return text;
+}
+
 std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry)
 {
     if (entry.playlistNotCreated) {

@@ -105,6 +105,11 @@ struct PlaylistEntryNotAdded
 // Engine keeps one entry, so you can remove the extra ones in rekordbox if you like".
 std::string describePlaylistEntryNotAdded(const PlaylistEntryNotAdded &entry);
 
+// One sentence for the cover images that opened but could not be read whole
+// and were left out (#296): names the first five, then "and N more", and
+// says what to do next. Empty for an empty list. The caller logs every path.
+std::string describeCoversNotReadWhole(const std::vector<std::string> &covers);
+
 struct EngineLibraryCreationResult
 {
     int tracksCreated = 0;
