@@ -70,6 +70,13 @@ Window {
         page.parent = root.host.matchingPanelPane;
     }
 
+    // Escape closes the window, as its title bar's close button does: the
+    // page goes back to the panel (closing() reaches ScanPage).
+    Shortcut {
+        sequence: "Esc"
+        onActivated: root.close()
+    }
+
     // A track dropped on the window becomes the Source: a system drag of
     // seabass/track carrying this page's token, from any popup of this
     // page. Anything else (files, text, another program) passes by.

@@ -3863,6 +3863,12 @@ Page {
         popup.releasePage();
         popup.hide();
         popup.destroy(100);
+        // The keyboard goes back to Browse's list, where it was before the
+        // window took it.
+        if (root.Window.window) {
+            root.Window.window.requestActivate();
+        }
+        trackListView.forceActiveFocus();
     }
 
     // A system drag entered this page at `x`, `y` of popupDropArea,
@@ -4441,10 +4447,14 @@ Page {
     property var anchorPlaylistNames: []
 
     // Toggles: clicking edit on the row that's already the open panel's
-    // anchor closes it again; clicking it on any other row (or opening
-    // fresh) sets that row as the anchor and (re)opens the panel.
+    // anchor closes it again (and its popup window, when it is in one);
+    // clicking it on any other row (or opening fresh) sets that row as the
+    // anchor and (re)opens the panel.
     function toggleAnchor(delegate) {
         if (root.matchingPanelOpen && delegate.sourceId === root.anchorSourceId) {
+            if (root.matchingPopup !== null) {
+                root.closeMatchingPopup();
+            }
             root.matchingPanelOpen = false;
             return;
         }

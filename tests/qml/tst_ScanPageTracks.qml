@@ -1482,6 +1482,65 @@ TestCase {
         tryVerify(() => t.page.matchingPopup === null, 5000);
         cleanupExperimental();
     }
+
+    // Escape in the popup window closes it, as its close button does: the
+    // page goes back to the panel, which stays open, and the keyboard goes
+    // back to Browse's list.
+    function test_escapeClosesTheMatchingPopup() {
+        const t = makeDragPage();
+        t.page.toggleAnchor(trackRow(t, 0));
+        waitForRendering(t.page);
+        const matching = findChild(t.page, "matchingPage");
+        mouseClick(findChild(matching, "matchingPopupButton"));
+        const popup = t.page.matchingPopup;
+        verify(popup !== null);
+        tryCompare(popup, "visible", true);
+        popup.requestActivate();
+        tryCompare(popup, "active", true, 5000, "the window has the keyboard");
+        keyClick(Qt.Key_Escape);
+        tryVerify(() => t.page.matchingPopup === null, 5000, "Escape closed the window");
+        compare(matching.parent, findChild(t.page, "matchingPanelPane"), "the page is back in the panel");
+        compare(t.page.matchingPanelOpen, true, "the panel is still open");
+        tryCompare(t.list, "activeFocus", true, 5000, "the keyboard is back on Browse's list");
+        cleanupExperimental();
+    }
+
+    // The edit button of the Source's own row turns Matching off: with
+    // the panel in its window, the window closes with it.
+    function test_turningMatchingOffClosesItsPopup() {
+        const t = makeDragPage();
+        t.page.toggleAnchor(trackRow(t, 0));
+        waitForRendering(t.page);
+        const matching = findChild(t.page, "matchingPage");
+        mouseClick(findChild(matching, "matchingPopupButton"));
+        const popup = t.page.matchingPopup;
+        verify(popup !== null);
+        tryCompare(popup, "visible", true);
+        t.page.toggleAnchor(trackRow(t, 0));
+        compare(t.page.matchingPanelOpen, false, "Matching is off");
+        compare(t.page.matchingPopup, null, "and its window closed");
+        compare(popup.visible, false);
+        compare(matching.parent, findChild(t.page, "matchingPanelPane"), "the page is back in the panel");
+        cleanupExperimental();
+    }
+
+    // Leaving Browse with the popup open takes the window with it: it is
+    // a child of the page.
+    function test_leavingBrowseClosesTheMatchingPopup() {
+        const t = makeDragPage();
+        t.page.toggleAnchor(trackRow(t, 0));
+        waitForRendering(t.page);
+        mouseClick(findChild(findChild(t.page, "matchingPage"), "matchingPopupButton"));
+        const popup = t.page.matchingPopup;
+        verify(popup !== null);
+        tryCompare(popup, "visible", true);
+        compare(popup.title, "Matching Tracks");
+        t.page.destroy();
+        // A destroyed window's properties read as undefined.
+        tryVerify(() => popup.title === undefined, 5000, "the window went with the page");
+        cleanupExperimental();
+    }
+
     // ---- Sorting by the column headers ----
 
 
