@@ -2185,6 +2185,16 @@ TestCase {
         tryCompare(edits, "busy", false, 60000);
         return edits.errorMessage;
     }
+    // A folder's delete staged the way Browse stages it: planned, then
+    // asked for with what the plan found in it. The plan, null for none.
+    function plannedFolderDelete(edits, pioneer, engine, titles) {
+        const spy = signalSpy.createObject(testCase, {target: edits, signalName: "folderDeletePlanned"});
+        const asked = edits.planFolderDelete(pioneer, engine, titles);
+        tryCompare(edits, "busy", false, 60000);
+        const plan = asked && spy.count === 1 ? spy.signalArguments[0][0] : null;
+        spy.destroy();
+        return plan;
+    }
     function playlistCount(stick, format, name) {
         return stickFixture.playlistsIn(stick, format).filter(n => n === name).length;
     }
@@ -3243,11 +3253,13 @@ TestCase {
         edits.discardLeftOverEdits(t.pioneer, t.engine);
         compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "F")), "");
         compare(saveStick(t.stick).error, "");
-        compare(edited(edits, edits.deletePlaylist(t.pioneer, t.engine, "F")), "");
+        const plan = plannedFolderDelete(edits, t.pioneer, t.engine, ["F"]);
+        verify(plan !== null, edits.errorMessage);
+        compare(edited(edits, edits.deleteFolder(t.pioneer, t.engine, ["F"], plan.contents)), "");
         compare(t.session.pendingCount, 1);
         compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Mover"], ["F"], "")),
-                "Moving \"Mover\" cannot be staged now: an edit waiting to be saved deletes or renames \"F\", "
-                + "which it relies on. Save or discard that edit first, then try again.");
+                "Moving \"Mover\" cannot be staged now: the folder \"F\" waits to be deleted. "
+                + "Keep the folder first (its menu, Keep this folder), then try again.");
         compare(t.session.pendingCount, 1, JSON.stringify(t.session.pendingDescriptions));
         edits.discardLeftOverEdits(t.pioneer, t.engine);
     }
@@ -3559,20 +3571,19 @@ TestCase {
         return t;
     }
 
-    // What a thing was made as follows it when it is renamed and saved:
-    // on Engine alone a renamed new folder still takes no track, or the
-    // track would make it a playlist there.
-    function test_aRenamedNewFolderStillTakesNoTrack() {
+    // A new folder Seabass made keeps its name in Engine, as Browse offers
+    // no rename for a folder, and still takes no track there, or the track
+    // would make it a playlist.
+    function test_aNewFolderKeepsItsNameAndTakesNoTrack() {
         const t = engineOnlyStick();
         const edits = createTemporaryObject(realEditsComponent, testCase);
         edits.discardLeftOverEdits(t.pioneer, t.engine);
         compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Box")), "");
         compare(saveStick(t.stick).error, "");
-        compare(edited(edits, edits.renamePlaylist(t.pioneer, t.engine, "Box", "Crate")), "");
-        compare(saveStick(t.stick).error, "");
-        verify(stickFixture.playlistsIn(t.stick, "engine").indexOf("Crate") >= 0, "precondition: renamed in Engine");
-        compare(edits.addToPlaylist(t.pioneer, t.engine, "Crate", t.stick + "/Contents/any.mp3", "Any track"), false);
-        compare(edits.errorMessage, "\"Crate\" was made as a folder, and a folder takes only playlists and folders, "
+        compare(edited(edits, edits.renamePlaylist(t.pioneer, t.engine, "Box", "Crate")),
+                "\"Box\" is not renamed. In Engine it is a folder, not a playlist, and it keeps its name.");
+        compare(edits.addToPlaylist(t.pioneer, t.engine, "Box", t.stick + "/Contents/any.mp3", "Any track"), false);
+        compare(edits.errorMessage, "\"Box\" was made as a folder, and a folder takes only playlists and folders, "
                                     + "no tracks. Choose a playlist to add the track to.");
         compare(t.session.pendingCount, 0, JSON.stringify(t.session.pendingDescriptions));
         edits.discardLeftOverEdits(t.pioneer, t.engine);
@@ -3587,7 +3598,9 @@ TestCase {
         edits.discardLeftOverEdits(t.pioneer, t.engine);
         compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "X")), "");
         compare(saveStick(t.stick).error, "");
-        compare(edited(edits, edits.deletePlaylist(t.pioneer, t.engine, "X")), "");
+        const plan = plannedFolderDelete(edits, t.pioneer, t.engine, ["X"]);
+        verify(plan !== null, edits.errorMessage);
+        compare(edited(edits, edits.deleteFolder(t.pioneer, t.engine, ["X"], plan.contents)), "");
         compare(saveStick(t.stick).error, "");
         verify(stickFixture.playlistsIn(t.stick, "engine").indexOf("X") < 0, "precondition: deleted in Engine");
         compare(edited(edits, edits.createPlaylist(t.pioneer, t.engine, "X")), "");
