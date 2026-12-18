@@ -824,6 +824,63 @@ TestCase {
         browse.discardLeftOverEdits(pioneer, engine);
     }
 
+    // Beside Engine's "Slash", renamed "Dash", OneLibrary has top-level
+    // playlists titled "Dash/001" and "Slash/001", in neither. The save's
+    // summary counts each as its own playlist (#324).
+    function test_theSummaryCountsAPlaylistSpelledInsideARenamedOneAsItsOwn() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantFolder(stick, "Slash", "engine"), "Engine's Slash holds Slash/Inside");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        const file = playlistFilesOf(stick, "engine", "Playlist 001")[0];
+        verify(file !== undefined && file.length > 0);
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 002", "Dash/001"));
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 003", "Slash/001"));
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Slash", "Dash")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Slash/001", file, "Added")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Dash/001", file, "Added")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Dash/Inside", file, "Added")), browse.errorMessage);
+        const summary = saveAndWait(session);
+        verify(!summary.error, JSON.stringify(summary));
+        tryCompare(browse, "lastSavedSummary", "4 playlists saved: 1 renamed, 3 tracks added", 10000);
+    }
+
+    // A playlist inside a renamed one waits for that rename to be saved, and
+    // the other way round; one only spelled as if it were inside does not
+    // (#324).
+    function test_onlyAPlaylistReallyInsideARenamedOneWaitsForIt() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantFolder(stick, "Slash", "engine"), "Engine's Slash holds Slash/Inside");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 002", "Dash/001"));
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Slash", "Dash")), browse.errorMessage);
+        verify(!edited(browse, browse.renamePlaylist(pioneer, engine, "Dash/Inside", "Inner", ["Dash", "Inside"])),
+               "Inside waits for the rename around it");
+        verify(browse.errorMessage.indexOf("Save that first") >= 0, browse.errorMessage);
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Dash/001", "Other", ["Dash/001"])),
+               browse.errorMessage);
+        compare(session.pendingCount, 2, JSON.stringify(session.pendingDescriptions));
+        browse.keepPlaylistName("Other");
+        browse.keepPlaylistName("Dash");
+        compare(session.pendingCount, 0, "both taken back: " + JSON.stringify(session.pendingDescriptions));
+
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Slash/Inside", "Inner", ["Slash", "Inside"])),
+               browse.errorMessage);
+        verify(!edited(browse, browse.renamePlaylist(pioneer, engine, "Slash", "Dash")), "Slash holds a renamed one");
+        verify(browse.errorMessage.indexOf("Save that first") >= 0, browse.errorMessage);
+        compare(session.pendingCount, 1, JSON.stringify(session.pendingDescriptions));
+        browse.discardLeftOverEdits(pioneer, engine);
+    }
+
     // Browse's rename with the real controllers on a stick copy. Staged,
     // the list names the playlist anew and shows its tracks under the new
     // name; a track then added to it is looked up by the old name (the

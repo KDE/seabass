@@ -427,9 +427,12 @@ private:
     // The reasons a delete with tracks cannot go ahead on what was read,
     // set as the error; false when there is one.
     bool tracksDeletable(const QString &playlist, const PlaylistWhereabouts &where);
-    // The same for two paths read in one turn: a rename's old and new.
+    // The same for two paths read in one turn, a move's or a rename's old
+    // and new; `withReach` reads what a rename takes along as well
+    // (PlaylistWhereabouts::reach).
     void lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
-                const std::string &also, std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then);
+                const std::string &also, std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
+                bool withReach = false);
     // The same for a folder: what it holds (PlaylistWhereabouts::folder).
     void lookUpFolder(const QString &rekordboxPath, const QString &enginePath, const std::vector<std::string> &titles,
                       std::function<void(const PlaylistWhereabouts &)> then);
@@ -585,6 +588,7 @@ private:
         std::string file;  // asked of the first path (PlaylistWhereabouts::withFile)
         std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then;
         bool withTracks = false;  // read the first path's tracks too (PlaylistWhereabouts::tracks)
+        bool withReach = false;  // read what a rename to `also` takes along (PlaylistWhereabouts::reach)
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
     };
     std::deque<Lookup> m_lookups;
@@ -594,10 +598,6 @@ private:
     // playlists they were in.
     std::map<QString, int> m_appliedKinds;
     std::set<QString> m_appliedPlaylists;
-    // The renames this save applied, new path to old: the edits written
-    // after one address the playlist by its new name, and are counted
-    // under the old one with the rename, as one playlist.
-    std::map<QString, QString> m_appliedRenames;
     // The moves this save applied, the path each put a node at to the path
     // it had before the save, and those first paths: a node moved twice
     // in one save is said once.
@@ -680,9 +680,18 @@ private:
         QString to;
         // The stick's paths of the playlists its tree holds in it
         // (RenameReach::inside): the ones shown under the new name too.
+        // As the stick was when the rename was staged: nothing else writes
+        // it before Save.
         QStringList inside;
+        // Whether `shown` is the playlist under its new name, or one the
+        // tree holds in it, never one only spelled as if it were (#324).
+        bool gives(const QString &shown) const;
     };
     std::vector<Rename> m_renames;
+    // The renames this save applied: the edits written after one address
+    // the playlist by its new name, and are counted under the old one with
+    // the rename, as one playlist.
+    std::vector<Rename> m_appliedRenames;
     // How each staged new playlist's create is made again under another
     // name, by its name.
     std::map<QString, std::function<std::unique_ptr<PendingChange>(const std::string &playlist)>> m_creates;

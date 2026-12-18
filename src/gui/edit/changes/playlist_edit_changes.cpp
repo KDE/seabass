@@ -727,6 +727,8 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
         return reach;
     }
     const auto nodes = read("engine", engineDbOf(engine), engine);
+    // In any playlist spelled `from`: two of one spelling both count, as
+    // an edit cannot say which of them it means.
     const auto isInside = [&](const PlaylistPathsRead::Node &node) {
         return std::any_of(nodes.begin(), nodes.end(), [&](const PlaylistPathsRead::Node &folder) {
             return folder.path == from && node.titles.size() > folder.titles.size()

@@ -595,6 +595,28 @@ TestCase {
         cleanupExperimental();
     }
 
+    // Two folders at the path picked, B inside A and a top-level "A/B": not
+    // known which is meant, so a new folder goes to the top of the list and
+    // the dialog says so. With one it goes inside (#324).
+    function test_aNewFolderWithTwoFoldersPickedGoesToTheTop() {
+        const rows = [["A", "A", 0, true], ["A/B", "B", 1, true], ["A/B/In", "In", 2, false]];
+        for (const twin of [false, true]) {
+            const page = pageWithRows(twin ? rows.concat([["A/B", "A/B", 0, true]]) : rows);
+            const list = findChild(page, "playlistList");
+            tryVerify(() => list.treeRows.length === (twin ? 4 : 3));
+            page.showFolder("A/B", []);
+            page.openNewFolderDialog();
+            const dialog = findChild(page, "newFolderDialog");
+            tryCompare(dialog, "opened", true);
+            compare(JSON.stringify(dialog.parentTitles), JSON.stringify(twin ? [] : ["A", "B"]));
+            compare(dialog.headline.indexOf("top of the playlist list") >= 0, twin, dialog.headline);
+            dialog.reject();
+            tryCompare(dialog, "visible", false);
+            page.destroy();
+        }
+        cleanupExperimental();
+    }
+
     // A playlist with a move staged keeps its path on the stick until
     // Save: its rename goes with the titles of that place, which spell
     // the path, not with those of the folder it is shown in (#324).

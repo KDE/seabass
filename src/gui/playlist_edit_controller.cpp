@@ -871,6 +871,9 @@ QString PlaylistEditController::folderDeleteBlocked(const QString &path) const
     if (!editsAddressing(path).empty()) {
         return inside;
     }
+    // By the path alone, here and below: a top-level playlist titled
+    // "Folder/Name" counts as inside "Folder" too. Only a delete is refused
+    // for it, and only until the next Save.
     for (const Rename &r : m_renames) {
         if (m_staged.count(r.id) > 0 && (within(r.from, path) || within(r.to, path))) {
             return inside;
@@ -2386,13 +2389,20 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
             return true;
         }
     }
-    // Nested renames would each have to know the other's order.
-    for (const Rename &r : m_renames) {
-        if (r.to != playlist && (within(playlist, r.to) || within(r.to, playlist) || within(r.from, playlist))) {
-            setErrorMessage(QStringLiteral("\"%1\" is being renamed to \"%2\". Save that first to rename \"%3\".")
-                                .arg(r.from, r.to, playlist));
-            return false;
+    // Nested renames would each have to know the other's order. What this
+    // one holds is known only once the stick was read (`inside`).
+    const auto nested = [=, this](const QStringList &inside) -> QString {
+        for (const Rename &r : m_renames) {
+            if (r.to != playlist && (r.gives(playlist) || inside.contains(r.from))) {
+                return QStringLiteral("\"%1\" is being renamed to \"%2\". Save that first to rename \"%3\".")
+                    .arg(r.from, r.to, playlist);
+            }
         }
+        return {};
+    };
+    if (const QString refusal = nested({}); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
+        return false;
     }
     const QString from = stickPathOf(playlist);
     // The stick's path as titles, kept with the staged rename so that a
@@ -2487,6 +2497,11 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                                        .arg(playlist, where.reach->taken.first()));
                    return;
                }
+               const QStringList inside = where.reach ? where.reach->inside : QStringList();
+               if (const QString refusal = nested(inside); !refusal.isEmpty()) {
+                   setErrorMessage(refusal);
+                   return;
+               }
                auto change = std::make_unique<RenamePlaylistChange>(rekordboxPath, enginePath, from.toStdString(),
                                                                     name.toStdString(), libraries);
                change->sayLeftAlone(folders);  // said by the save's summary as well
@@ -2496,7 +2511,7 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                const QString id = RenamePlaylistChange::idFor(from.toStdString());
                m_staged.insert(id);
                std::erase_if(m_renames, [&](const Rename &r) { return r.id == id; });
-               m_renames.push_back({id, from, renamed, where.reach ? where.reach->inside : QStringList()});
+               m_renames.push_back({id, from, renamed, inside});
                // Under the path the stick has: a second rename replaces the
                // first in place, and is made again from the stick's name.
                record(id, {QStringLiteral("rename"), from, QString(), fromTitles.join(PlaylistFileSeparator), -1, name});
@@ -2506,7 +2521,8 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                    notify(QStringLiteral("\"%1\" is renamed \"%2\" in %3 when you Save. %4")
                               .arg(playlist, renamed, spokenNames(libraries), folderWords));
                }
-           });
+           },
+           /*withReach=*/true);
     return true;
 }
 
@@ -2650,10 +2666,15 @@ bool PlaylistEditController::madeAs(const QString &path, bool folder) const
     return it != m_madeAsFolder.end() && it->second == folder;
 }
 
+bool PlaylistEditController::Rename::gives(const QString &shown) const
+{
+    return shown == to || (within(shown, to) && inside.contains(from + shown.mid(to.size())));
+}
+
 const PlaylistEditController::Rename *PlaylistEditController::renameGiving(const QString &shown) const
 {
     for (const Rename &r : m_renames) {
-        if (m_staged.count(r.id) > 0 && (shown == r.to || (within(shown, r.to) && r.inside.contains(r.from + shown.mid(r.to.size()))))) {
+        if (m_staged.count(r.id) > 0 && r.gives(shown)) {
             return &r;
         }
     }
@@ -2764,9 +2785,11 @@ void PlaylistEditController::lookUp(const QString &rekordboxPath, const QString 
 
 void PlaylistEditController::lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
                                     const std::string &also,
-                                    std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then)
+                                    std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
+                                    bool withReach)
 {
     m_lookups.push_back({rekordboxPath, enginePath, playlist, also, std::string(), std::move(then)});
+    m_lookups.back().withReach = withReach;
     runNextLookup();
 }
 
@@ -2808,7 +2831,7 @@ void PlaylistEditController::runNextLookup()
     const Lookup &next = m_lookups.front();
     m_lookupWatcher.setFuture(QtConcurrent::run(
         [rekordboxPath = next.rekordboxPath, enginePath = next.enginePath, playlist = next.playlist, also = next.also,
-         file = next.file, withTracks = next.withTracks, folderTitles = next.folderTitles]() {
+         file = next.file, withTracks = next.withTracks, folderTitles = next.folderTitles, withReach = next.withReach]() {
             if (!folderTitles.empty()) {
                 auto contents = std::make_shared<FolderContents>(folderContents(rekordboxPath, enginePath, folderTitles));
                 PlaylistWhereabouts where;
@@ -2829,9 +2852,7 @@ void PlaylistEditController::runNextLookup()
                 }
                 where.tracks = readPlaylistTracks(rekordboxPath, enginePath, playlist, leftAlone);
             }
-            // Asked with a new path (a rename; a move asks too and leaves
-            // this unused): what goes along.
-            if (!also.empty()) {
+            if (withReach) {
                 where.reach = std::make_shared<const RenameReach>(renameReach(rekordboxPath, enginePath, playlist, also));
                 for (const QString &library : where.reach->unreadable) {
                     if (!where.unreadable.contains(library)) {
@@ -2948,13 +2969,13 @@ void PlaylistEditController::noteApplied(const QString &changeId)
     if (kind == QLatin1String("rename-playlist")) {
         for (const Rename &r : m_renames) {
             if (r.id == changeId) {
-                m_appliedRenames[r.to] = r.from;
+                m_appliedRenames.push_back(r);
             }
         }
     }
-    for (const auto &[to, from] : m_appliedRenames) {
-        if (within(playlist, to)) {
-            playlist = from + playlist.mid(to.size());
+    for (const Rename &r : m_appliedRenames) {
+        if (r.gives(playlist)) {
+            playlist = r.from + playlist.mid(r.to.size());
         }
     }
     m_appliedPlaylists.insert(playlist);
