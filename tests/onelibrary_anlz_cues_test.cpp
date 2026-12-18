@@ -44,6 +44,7 @@
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "fixture_copy.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -456,6 +457,42 @@ int main(int argc, char **argv)
             const std::string now((std::istreambuf_iterator<char>(after)), std::istreambuf_iterator<char>());
             check(sabotaged && threw, "the cue table failed after the analysis file was written");
             check(now == before, "the writer put the analysis file back when the table failed");
+        }
+        // #296: the copy kept to put the file back is the whole file, or
+        // nothing is written. Part of it was kept as the whole when its
+        // read stopped early, and a put-back would have left a damaged
+        // analysis file.
+        {
+            const std::string ext = rekordbox::extAnlzPath(root, ownRow.analysisFile);
+            const std::string before = [&ext] {
+                std::ifstream in(seabass::pathFromUtf8(ext), std::ios::binary);
+                return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            }();
+            bool armed = false;
+            std::string failure;
+            {
+                const seabass::testing::ReadStops stops([&](const fs::path &read) -> std::optional<std::size_t> {
+                    if (armed && seabass::pathToUtf8(read) == ext) {
+                        return 100;
+                    }
+                    return std::nullopt;
+                });
+                try {
+                    onelibrary::OneLibraryCueWriter writer(root);
+                    // Only the read for the copy stops, not the writer's own.
+                    writer.setBeforeCueFileWrite([&](const std::string &file) { armed = armed || file == ext; });
+                    writer.writeCuesForPath(ownRow.filePath, {hot(6, 8000.0)});
+                    writer.finishWriting();
+                } catch (const std::exception &e) {
+                    failure = e.what();
+                }
+            }
+            std::ifstream after(seabass::pathFromUtf8(ext), std::ios::binary);
+            const std::string now((std::istreambuf_iterator<char>(after)), std::istreambuf_iterator<char>());
+            check(armed, "the .EXT was about to be written");
+            check(failure.find("could not be read whole before writing it") != std::string::npos,
+                  "a copy that is not whole stops the write: '" + failure + "'");
+            check(now == before, "the analysis file is left as it was");
         }
         std::cout << "writer: the analysis file first, the table in step\n";
     }

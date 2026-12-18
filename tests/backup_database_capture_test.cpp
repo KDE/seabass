@@ -26,6 +26,7 @@
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::stick_backup;
@@ -632,6 +633,20 @@ int main()
         assert(elapsed < std::chrono::seconds(2));
         assert(capture.detail.find("huge.db") != std::string::npos);
         std::cout << "case 5 (>= 1 GiB database refused up front) OK\n";
+    }
+
+    // ---- hashDbSet: a read that stops early is no hash at all (#296) ----
+    {
+        fs::path shortDb = root / "short" / "m.db";
+        fs::create_directories(shortDb.parent_path());
+        createDatabase(shortDb, 4);
+        assert(hashDbSet(shortDb).has_value());
+        {
+            seabass::testing::ReadStops stops(shortDb, 10);
+            assert(!hashDbSet(shortDb).has_value());
+        }
+        assert(hashDbSet(shortDb).has_value());
+        std::cout << "case 6 (hash of a database read short is refused) OK\n";
     }
 
     fs::remove_all(root);

@@ -42,8 +42,10 @@
 #include "infrastructure/stick_backup/sqlite_db_set.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
 
 #include "infrastructure/long_paths.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 // Last: on Windows it brings in windows.h's macros, which the headers
 // above need not meet.
@@ -863,6 +865,30 @@ int main()
         assert(!Zip64Reader::tryOpen(abandoned).has_value());
         fs::remove_all(root / "work2");
         std::cout << "case 4 (cancelled vacuum yields no usable archive) OK\n";
+
+        // A vacuumed database read back only in part must not be packed as
+        // if it were whole: the digest would describe a prefix (#296).
+        {
+            const fs::path work3 = root / "work3";
+            // Only the vacuumed output carries this name; the source the
+            // vacuum unpacks is read through SQLite, never this hook.
+            seabass::testing::ReadStops stops([](const fs::path &read) -> std::optional<std::size_t> {
+                if (read.filename() == "vacuumed.db") {
+                    return 4096;
+                }
+                return std::nullopt;
+            });
+            InMemoryArchiveFile shortRead;
+            bool threw = false;
+            try {
+                vacuumArchive(reader, manifest, shortRead, work3);
+            } catch (const ArchiveFormatError &e) {
+                threw = std::string(e.what()).find("could not read the whole") != std::string::npos;
+            }
+            assert(threw);
+            fs::remove_all(work3);
+        }
+        std::cout << "case 4b (vacuumed database read short is refused) OK\n";
     }
 
     // ---- The use case on disk: preflight, verified replace, refusal ----

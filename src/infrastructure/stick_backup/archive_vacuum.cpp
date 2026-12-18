@@ -20,6 +20,7 @@
 #include "infrastructure/stick_backup/archive_updater.hpp"
 #include "infrastructure/stick_backup/zip64_writer.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -83,16 +84,32 @@ struct FileDigest
 FileDigest digestFile(const fs::path &path)
 {
     FileEntrySource in(path);
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(path, ec);
+    if (ec) {
+        throw ArchiveFormatError("could not find the size of the vacuumed database to pack it");
+    }
+    const auto &stopsAt = readStopsAtForTesting();
+    const std::optional<std::size_t> stop = stopsAt ? stopsAt(pathToUtf8(path)) : std::nullopt;
     Sha256 sha;
     FileDigest digest;
     std::vector<std::byte> chunk(1u << 20);
     for (;;) {
-        const std::size_t got = in.read(chunk);
+        std::size_t got = in.read(chunk);
+        if (stop && digest.size + got > *stop) {
+            got = *stop > digest.size ? static_cast<std::size_t>(*stop - digest.size) : 0;
+        }
         if (got == 0) {
             break;
         }
         sha.update(std::span<const std::byte>(chunk.data(), got));
         digest.size += got;
+    }
+    // Part of it would be packed, and named, as the whole (#296): a read
+    // that stops early looks like the end of the file to the stream.
+    if (digest.size != size) {
+        throw ArchiveFormatError("could not read the whole vacuumed database to pack it: "
+                                 + std::to_string(digest.size) + " of its " + std::to_string(size) + " bytes came");
     }
     digest.sha256 = sha.finish();
     return digest;

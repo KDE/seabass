@@ -36,6 +36,7 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::onelibrary
 {
@@ -453,10 +454,33 @@ std::uint32_t OneLibraryCueWriter::computeChecksum() const
     if (!in) {
         throw std::runtime_error("onelibrary: " + m_dbPath + " could not be opened to checksum it");
     }
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(m_dbFile, ec);
+    if (ec) {
+        throw std::runtime_error("onelibrary: " + m_dbPath + " has no size to checksum it by (" + ec.message() + ")");
+    }
+    // Counted against the size: a read that stops early looks like the end
+    // of the file to the stream, and the checksum of part of the database
+    // would pass for the database's (#296).
+    const auto &stopsAt = infrastructure::readStopsAtForTesting();
+    const std::optional<std::size_t> stop = stopsAt ? stopsAt(m_dbPath) : std::nullopt;
     unsigned long crc = crc32(0L, Z_NULL, 0);
+    std::uintmax_t came = 0;
     std::array<char, 65536> buffer;
     while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || in.gcount() > 0) {
-        crc = crc32(crc, reinterpret_cast<const Bytef *>(buffer.data()), static_cast<uInt>(in.gcount()));
+        std::uintmax_t got = static_cast<std::uintmax_t>(in.gcount());
+        if (stop && came + got > *stop) {
+            got = *stop > came ? *stop - came : 0;
+        }
+        crc = crc32(crc, reinterpret_cast<const Bytef *>(buffer.data()), static_cast<uInt>(got));
+        came += got;
+        if (stop && came >= *stop) {
+            break;
+        }
+    }
+    if (came != size) {
+        throw std::runtime_error("onelibrary: " + m_dbPath + " could not be read whole to checksum it: "
+                                 + std::to_string(came) + " of its " + std::to_string(size) + " bytes came");
     }
     return static_cast<std::uint32_t>(crc);
 }
@@ -921,12 +945,16 @@ void OneLibraryCueWriter::writeCuesForRows(SqlCipherDb &db, const std::string &w
                         if (m_beforeCueFileWrite) {
                             m_beforeCueFileWrite(file);
                         }
-                        std::ifstream in(pathFromUtf8(file), std::ios::binary);
-                        if (!in) {
-                            throw std::runtime_error("onelibrary: " + file + " could not be read before writing it");
+                        // The undo record holds the whole file or the write
+                        // does not happen: part of it restored would be a
+                        // damaged analysis file (#296).
+                        std::string why;
+                        std::optional<std::string> before = infrastructure::readWholeFile(pathFromUtf8(file), &why);
+                        if (!before) {
+                            throw std::runtime_error("onelibrary: " + file + " could not be read whole before writing it: "
+                                                     + why);
                         }
-                        written.push_back(
-                            {file, std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>())});
+                        written.push_back({file, std::move(*before)});
                     }
                 },
                 moved);

@@ -37,6 +37,7 @@
 #include "infrastructure/engine/rekordbox_key_parser.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/work_counters.hpp"
 
 namespace seabass::infrastructure::engine
@@ -1084,13 +1085,12 @@ std::optional<std::string> readFileBytes(const std::filesystem::path &path)
     if (!std::filesystem::is_regular_file(path, ec)) {
         return std::nullopt;
     }
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        throw std::runtime_error("cannot open " + pathToUtf8(path));
-    }
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        throw std::runtime_error("cannot read " + pathToUtf8(path));
+    // Part of the file never passes for it (#296): what is read here is
+    // kept to restore, or compared against what Seabass wrote.
+    std::string why;
+    std::optional<std::string> text = readWholeFile(path, &why);
+    if (!text) {
+        throw std::runtime_error("cannot read " + pathToUtf8(path) + " whole: " + why);
     }
     return text;
 }
@@ -1430,15 +1430,13 @@ std::string fileBytesOf(const OverviewBlob &blob)
 // or it does not decode (a player can leave a truncated one behind).
 std::optional<OverviewBlob> readOverviewFile(const std::filesystem::path &path)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
+    // Part of the file is not taken for it (#296): one that does not read
+    // whole is written again, as one that does not decode is.
+    const std::optional<std::string> text = readWholeFile(path);
+    if (!text) {
         return std::nullopt;
     }
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) {
-        return std::nullopt;
-    }
-    return fromEngineBlob<OverviewBlob>(text);
+    return fromEngineBlob<OverviewBlob>(*text);
 }
 
 }  // namespace

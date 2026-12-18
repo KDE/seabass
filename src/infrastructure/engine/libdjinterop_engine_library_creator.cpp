@@ -41,6 +41,7 @@
 #include "infrastructure/local/sqlite_statement.hpp"
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/scratch_dir_guard.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::engine
 {
@@ -719,11 +720,14 @@ int copyArtworkInto(const std::filesystem::path &databaseDirectory,
         if (auto seen = albumArtIdBySource.find(source); seen != albumArtIdBySource.end()) {
             albumArtId = seen->second;
         } else {
-            std::ifstream image(pathFromUtf8(source), std::ios::binary);
-            if (!image) {
+            // A cover that does not read whole is left out as one that
+            // does not open is: part of it would go onto the stick under
+            // the hash of that part (#296).
+            const std::optional<std::string> whole = readWholeFile(pathFromUtf8(source));
+            if (!whole) {
                 continue;
             }
-            const std::string bytes((std::istreambuf_iterator<char>(image)), std::istreambuf_iterator<char>());
+            const std::string &bytes = *whole;
             if (bytes.empty()) {
                 continue;
             }
@@ -1221,6 +1225,21 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
                 throwCopyFailed(to, errno);
             }
             made.push_back(to);
+            // Counted against the size of the copy in scratch: a read that
+            // stops early looks like the end of the file to the stream,
+            // and part of a database would go onto the stick for the
+            // whole (#296).
+            std::error_code sizeError;
+            const std::uintmax_t size = fs::file_size(scratch / relative, sizeError);
+            if (sizeError) {
+                throw std::runtime_error("Could not copy the new library onto the stick: the size of its own copy "
+                                         + pathToUtf8(scratch / relative) + " is not known (" + sizeError.message()
+                                         + "). Try again.");
+            }
+            const auto &stopsAt = readStopsAtForTesting();
+            const std::optional<std::size_t> stop =
+                stopsAt ? stopsAt(pathToUtf8(scratch / relative)) : std::optional<std::size_t>();
+            std::uintmax_t fileCopied = 0;
             for (;;) {
                 if (cancel.cancelled()) {
                     throw application::OperationCancelled();
@@ -1233,14 +1252,19 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
                                              + pathToUtf8(scratch / relative) + " failed" + systemSaid(error)
                                              + ". Try again.");
                 }
-                if (in.gcount() <= 0) {
+                std::streamsize got = in.gcount();
+                if (stop && fileCopied + static_cast<std::uintmax_t>(got) > *stop) {
+                    got = static_cast<std::streamsize>(*stop > fileCopied ? *stop - fileCopied : 0);
+                }
+                if (got <= 0) {
                     break;
                 }
                 errno = 0;
-                if (!out.write(chunk.data(), in.gcount())) {
+                if (!out.write(chunk.data(), got)) {
                     throwCopyFailed(to, errno);
                 }
-                copied += static_cast<std::uintmax_t>(in.gcount());
+                fileCopied += static_cast<std::uintmax_t>(got);
+                copied += static_cast<std::uintmax_t>(got);
                 if (copied - flushedAt >= CopyFlushWindow) {
                     errno = 0;
                     if (!out.flush()) {
@@ -1253,6 +1277,12 @@ void copyLibraryDatabaseLast(const fs::path &scratch, const fs::path &destinatio
                     ticked = at;
                     reporter.tick(at);
                 }
+            }
+            if (fileCopied != size) {
+                throw std::runtime_error("Could not copy the new library onto the stick: only "
+                                         + std::to_string(fileCopied) + " of the " + std::to_string(size)
+                                         + " bytes of its own copy " + pathToUtf8(scratch / relative)
+                                         + " could be read. Try again.");
             }
             errno = 0;
             out.close();

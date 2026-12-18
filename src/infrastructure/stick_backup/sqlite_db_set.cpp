@@ -8,6 +8,7 @@
 #include "infrastructure/stick_backup/file_entry_source.hpp"
 #include "infrastructure/paths/file_times.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -18,6 +19,7 @@
 #include "infrastructure/paths/shared_read_stream.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::infrastructure::stick_backup
 {
@@ -94,16 +96,33 @@ std::optional<hashing::Sha256Digest> hashFile(const fs::path &path)
     if (!in) {
         return std::nullopt;
     }
+    std::error_code ec;
+    const std::uintmax_t size = fs::file_size(path, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    // Counted against the size as well (#296): a read that stops early
+    // can leave the stream as the end of the file does, without badbit.
+    const auto &stopsAt = readStopsAtForTesting();
+    const std::optional<std::size_t> stop = stopsAt ? stopsAt(pathToUtf8(path)) : std::nullopt;
     hashing::Sha256 hasher;
+    std::uintmax_t came = 0;
     std::vector<char> buffer(1u << 20);
     while (in) {
         in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        std::streamsize got = in.gcount();
+        std::uintmax_t got = static_cast<std::uintmax_t>(std::max<std::streamsize>(in.gcount(), 0));
+        if (stop && came + got > *stop) {
+            got = *stop > came ? *stop - came : 0;
+        }
         if (got > 0) {
             hasher.update(std::as_bytes(std::span<const char>(buffer.data(), static_cast<std::size_t>(got))));
         }
+        came += got;
+        if (stop && came >= *stop) {
+            break;
+        }
     }
-    if (in.bad()) {
+    if (in.bad() || came != size) {
         return std::nullopt;  // a prefix is not this file's hash
     }
     return hasher.finish();

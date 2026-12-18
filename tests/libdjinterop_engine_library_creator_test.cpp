@@ -26,6 +26,7 @@
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/engine/engine_import_state.hpp"
 #include "infrastructure/engine/libdjinterop_engine_library_creator.hpp"
+#include "read_stops.hpp"
 
 namespace
 {
@@ -162,6 +163,8 @@ Track makeTrack(std::string id, std::string title, std::string artist, std::stri
 }
 
 }  // namespace
+
+using seabass::testing::ReadStops;
 
 int main()
 {
@@ -1375,6 +1378,46 @@ int main()
         assert(result.cancelled && result.errorMessage.c_str());
         assert(nothingLeft(target) && "a cancelled copy leaves nothing on the target");
         std::cout << "case (cancel during the copy: taken back, nothing on the target) OK\n";
+    }
+
+    // #296: the copy of the new library onto the stick counts what it
+    // read against the size of its copy in scratch. A read that stopped
+    // early looked like the end of the file, and part of m.db went onto
+    // the stick as the whole database.
+    {
+        const fs::path target = root / "read stops in the copy" / "Engine Library";
+        const std::vector<Track> tracks = {makeTrack("s1", "Short", "Artist", pathToUtf8(root / "song1.mp3"))};
+        const ReadStops stops([&](const fs::path &read) -> std::optional<std::size_t> {
+            if (read.filename() == "m.db" && pathToUtf8(read).find(pathToUtf8(target)) == std::string::npos) {
+                return 4096;
+            }
+            return std::nullopt;
+        });
+        const auto result = EngineLibraryCreator::create(pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {});
+        assert(!result.errorMessage.empty() && "part of the database is not copied as the whole");
+        assert(result.errorMessage.find("could be read") != std::string::npos);
+        assert(nothingLeft(target) && "a copy that stopped takes back what it had put on the target");
+        std::cout << "case (#296: a read that stops in the copy fails it, nothing on the target) OK\n";
+    }
+
+    // #296: a cover that does not read whole is left out, as one that
+    // does not open is; part of it went onto the stick under the hash of
+    // that part.
+    {
+        const fs::path cover = root / "short-cover.jpg";
+        {
+            std::ofstream out(cover, std::ios::binary);
+            const std::string jpeg = std::string("\xFF\xD8\xFF", 3) + std::string(4000, 'j');
+            out.write(jpeg.data(), static_cast<std::streamsize>(jpeg.size()));
+        }
+        const fs::path target = root / "short cover" / "Engine Library";
+        std::vector<Track> tracks = {makeTrack("a1", "Cover", "Artist", pathToUtf8(root / "song1.mp3"))};
+        tracks[0].artworkPath = pathToUtf8(cover);
+        const ReadStops stops(cover, 100);
+        const auto result = EngineLibraryCreator::create(pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {});
+        assert(result.errorMessage.empty());
+        assert(result.artworkCopied == 0 && "part of a cover is not stored as the cover");
+        std::cout << "case (#296: a cover that does not read whole is left out) OK\n";
     }
 
     fs::remove_all(root);
