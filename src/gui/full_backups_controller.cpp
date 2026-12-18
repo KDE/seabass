@@ -8,6 +8,7 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFileInfo>
+#include <QThreadPool>
 #include <QUrl>
 
 #include "gui/async_request.hpp"
@@ -83,7 +84,7 @@ FullBackupsController::~FullBackupsController()
         // throwing) does not stop the others. The other views read the
         // folder again when they are next shown (the backup advisor's
         // reassessAll()), so none of them is left listing a deleted one.
-        QtConcurrent::run([queued]() {
+        QThreadPool::globalInstance()->start([queued]() {
             for (const QString &path : queued) {
                 try {
                     const auto result = application::ManageStickBackups::remove(pathFromQString(path));
