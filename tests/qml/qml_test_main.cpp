@@ -5121,6 +5121,32 @@ public:
     }
 };
 
+// What an edit session measures of its stick's free space (see
+// setStickSpaceMeasureForTesting() below): held back, as on a slow stick,
+// or too little for a backup on the stick.
+class StickSpaceHooks : public QObject
+{
+    Q_OBJECT
+public:
+    Q_INVOKABLE void hold() { s_held = true; }
+    Q_INVOKABLE void release() { s_held = false; }
+    Q_INVOKABLE void setNoRoom(bool noRoom) { s_noRoom = noRoom; }
+
+    // On the measuring worker. Bounded: a test that forgets to release
+    // does not hang the run.
+    static void waitWhileHeld()
+    {
+        for (int i = 0; s_held && i < 3000; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    static bool noRoom() { return s_noRoom; }
+
+private:
+    static inline std::atomic<bool> s_held{false};
+    static inline std::atomic<bool> s_noRoom{false};
+};
+
 class RowStripHooks : public QObject
 {
     Q_OBJECT
@@ -5319,7 +5345,14 @@ void seedMetadataStoreForTests()
         // stick is measured as it is, its free space then at least what
         // the question asks for. The question itself is tst_MessageDialog's.
         seabass::gui::LibraryEditSession::setStickSpaceMeasureForTesting([](const std::filesystem::path &root) {
+            StickSpaceHooks::waitWhileHeld();
             auto space = seabass::infrastructure::backup::measureStickSpace(root);
+            if (StickSpaceHooks::noRoom()) {
+                space.capacityBytes = std::uint64_t{32} << 30;
+                space.freeBytes = std::uint64_t{1} << 20;
+                space.worstCaseBackupBytes = std::uint64_t{64} << 20;
+                return space;
+            }
             if (space.capacityBytes == 0) {
                 return space;  // not measured: nothing is asked anyway
             }
@@ -5469,6 +5502,8 @@ void seedMetadataStoreForTests()
         seabass::gui::registerRowWaveformImageProvider(engine, rowStripService);
         static RowStripHooks rowStripHooks(rowStripService);
         engine->rootContext()->setContextProperty(QStringLiteral("rowStripHooks"), &rowStripHooks);
+        static StickSpaceHooks stickSpaceHooks;
+        engine->rootContext()->setContextProperty(QStringLiteral("stickSpaceHooks"), &stickSpaceHooks);
         static PlaybackHooks playbackHooks;
         engine->rootContext()->setContextProperty(QStringLiteral("playbackHooks"), &playbackHooks);
         engine->rootContext()->setContextProperty(QStringLiteral("screenshotDir"),

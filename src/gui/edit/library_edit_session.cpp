@@ -105,6 +105,7 @@ LibraryEditSession::LibraryEditSession(EditSessionRegistry *registry, QString li
         // zeros, which every reader of these numbers already treats as
         // "not measured" and stays silent about.
         m_stickSpace = gui::takeResult(m_stickSpaceWatcher);
+        m_stickSpaceMeasured = true;
         emit stickSpaceChanged();
     });
     adoptInterruptedSave();

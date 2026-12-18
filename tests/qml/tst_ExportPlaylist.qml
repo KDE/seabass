@@ -74,6 +74,8 @@ TestCase {
         realAppSettings.experimentalFeaturesEnabled = false;
         realAppSettings.lastPlaylistName = "";
         browseFixture.restore();
+        stickSpaceHooks.release();
+        stickSpaceHooks.setNoRoom(false);
     }
 
     // Only another stick that can take the playlist is offered: not this
@@ -303,7 +305,7 @@ TestCase {
             })
             // What saveStaged() answers: whether the save started.
             property bool saveStarts: false
-            signal exported()
+            signal exported(bool whole)
             function saveStaged() {
                 calls = calls.concat([["saveStaged"]]);
                 return saveStarts;
@@ -345,7 +347,8 @@ TestCase {
         }
     }
 
-    function makeExportPage() {
+    // `measured`: waited until the other stick's free space is measured.
+    function makeExportPage(measured = true) {
         const controller = createTemporaryObject(fakeControllerComponent, testCase);
         const stack = createTemporaryObject(exportPageComponent, testCase, {width: 1000, height: 800});
         verify(stack !== null);
@@ -355,6 +358,9 @@ TestCase {
         // yet there: ask again, as a page shown would.
         page.startExport();
         waitForRendering(page);
+        if (measured) {
+            tryCompare(page.writeSession, "stickSpaceMeasured", true);
+        }
         return {page: page, controller: controller};
     }
 
@@ -524,7 +530,7 @@ TestCase {
         made.controller.overview = Object.assign({}, made.controller.overview);
         compare(saveCalls(made.controller), 1);
         made.controller.stagedCount = 0;
-        made.controller.exported();
+        made.controller.exported(true);
         compare(findChild(page, "exportState").text, "Saved to OTHERSTICK as “Sets/Peak”.");
         compare(findChild(page, "exportFigures").visible, false);
         compare(findChild(page, "differsSection").visible, false);
@@ -560,10 +566,116 @@ TestCase {
         made.controller.overview = staged;
         compare(saveCalls(made.controller), 1);
         made.controller.stagedCount = 1;
-        made.controller.exported();
+        made.controller.exported(false);
         compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
         made.controller.overview = Object.assign({}, staged);
         compare(saveCalls(made.controller), 1);
         verify(findChild(made.page, "exportState").text.startsWith("Ready: "));
+    }
+
+    // A staged export of a new playlist, as the controller says it.
+    function stageNewPlaylist(controller) {
+        controller.overview = Object.assign({}, controller.overview, {
+            playlistExists: false, targetPlaylist: "Peak", openQuestions: 0, staged: true});
+    }
+
+    // A save that skipped something left nothing waiting, and is still not
+    // said to have saved it all.
+    function test_aSaveThatSkippedIsNotSaidToBeWhole() {
+        const made = makeExportPage();
+        made.controller.saveStarts = true;
+        stageNewPlaylist(made.controller);
+        compare(saveCalls(made.controller), 1);
+        made.controller.stagedCount = 0;
+        made.controller.exported(false);
+        verify(!findChild(made.page, "exportState").text.startsWith("Saved to "));
+        compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
+    }
+
+    // Until the free space is measured nobody knows where the backup goes:
+    // the save waits for it.
+    function test_theSaveWaitsForTheFreeSpace() {
+        stickSpaceHooks.hold();
+        const made = makeExportPage(false);
+        stageNewPlaylist(made.controller);
+        compare(made.page.writeSession.stickSpaceMeasured, false);
+        compare(saveCalls(made.controller), 0, "not before it is measured");
+        stickSpaceHooks.release();
+        tryVerify(() => saveCalls(made.controller) === 1);
+    }
+
+    // No room for the backup on the stick: the save starts once the backup
+    // may go to this computer, and never when that is declined, whichever
+    // came first, the question or the export.
+    function test_aBackupOnThisComputerIsAskedFirst_data() {
+        return [
+            {tag: "question first, accepted", measuredFirst: true, accept: true},
+            {tag: "question first, declined", measuredFirst: true, accept: false},
+            {tag: "export first, accepted", measuredFirst: false, accept: true},
+            {tag: "export first, declined", measuredFirst: false, accept: false},
+        ];
+    }
+    function test_aBackupOnThisComputerIsAskedFirst(data) {
+        stickSpaceHooks.setNoRoom(true);
+        stickSpaceHooks.hold();
+        const made = makeExportPage(false);
+        const dialog = findChild(made.page, "lowSpaceDialog");
+        if (data.measuredFirst) {
+            stickSpaceHooks.release();
+            tryCompare(dialog, "opened", true);
+            stageNewPlaylist(made.controller);
+        } else {
+            stageNewPlaylist(made.controller);
+            stickSpaceHooks.release();
+            tryCompare(dialog, "opened", true);
+        }
+        compare(saveCalls(made.controller), 0, "not while it is asked");
+        if (data.accept) {
+            dialog.accept();
+        } else {
+            dialog.reject();
+        }
+        tryCompare(dialog, "visible", false);
+        made.controller.overview = Object.assign({}, made.controller.overview);
+        compare(saveCalls(made.controller), data.accept ? 1 : 0);
+    }
+
+    // What the page reads of the other stick's edit session.
+    Component {
+        id: fakeSessionComponent
+        QtObject {
+            property bool writing: false
+            property bool writingPassively: false
+            property bool stickSpaceMeasured: true
+            property bool backupGoesLocal: false
+            property bool canUndo: false
+            property int undone: 0
+            signal stickSpaceChanged()
+            signal saveFinished(var summary)
+            function undoLastSave() { undone += 1; }
+        }
+    }
+
+    // Nobody pressed Save, so the page offers the way back beside "Saved".
+    function test_theSaveCanBeUndoneHere() {
+        const made = makeExportPage();
+        const session = createTemporaryObject(fakeSessionComponent, testCase);
+        made.page.writeSession = session;
+        made.controller.saveStarts = true;
+        const undo = findChild(made.page, "undoExportButton");
+        compare(undo.visible, false);
+        stageNewPlaylist(made.controller);
+        session.canUndo = true;
+        compare(undo.visible, false, "not before the export is saved");
+        made.controller.exported(true);
+        compare(undo.visible, true);
+        verify(waitForPolish(made.page.Window.window));
+        mouseClick(undo);
+        compare(session.undone, 1);
+        session.saveFinished({undo: true, cancelled: false, error: "The stick went."});
+        compare(findChild(made.page, "exportState").text, "Saved to OTHERSTICK as “Peak”.", "an undo that failed");
+        session.saveFinished({undo: true, cancelled: false, error: ""});
+        compare(findChild(made.page, "exportState").text, "Undone: “Peak” is off OTHERSTICK again.");
+        compare(undo.visible, false);
     }
 }

@@ -56,17 +56,23 @@ Page {
         && root.overview.existingChoice === "add"
     // A new playlist saves by itself once its export is staged: once for
     // the page, so a save that failed or was cancelled waits for Save. Not
-    // over the question whether the backup may go to this computer.
+    // before B's free space is measured, and where the backup would go to
+    // this computer not before that is accepted: the session is asked, as
+    // the host's own properties may not have followed it yet.
     property bool ownSaveTried: false
     property bool ownSave: false
     property bool localBackupAccepted: false
-    // That save wrote the whole export.
+    // That save wrote the whole export; and Undo took it back.
     property bool saved: false
-    readonly property bool savingItself: root.ownSave && !root.saved && editHost.session?.writing === true
-        && editHost.session.writingPassively === true
+    property bool undone: false
+    // Not readonly: tests put a session of their own here.
+    property var writeSession: editHost.session
+    readonly property bool savingItself: root.ownSave && !root.saved && root.writeSession?.writing === true
+        && root.writeSession.writingPassively === true
     function saveNewPlaylist() {
         if (root.ownSaveTried || root.overview.staged !== true || root.addsToExisting
-            || (editHost.backupWouldGoLocal && !root.localBackupAccepted)) {
+            || root.writeSession?.stickSpaceMeasured !== true
+            || (root.writeSession.backupGoesLocal && !root.localBackupAccepted)) {
             return;
         }
         root.ownSaveTried = true;
@@ -137,13 +143,26 @@ Page {
         }
         // The page's own save wrote all of it: done, and said so. After any
         // other, both sticks are read again, so the page says what B has now.
-        function onExported() {
-            if (root.ownSave && root.exporter.stagedCount === 0) {
+        function onExported(whole) {
+            if (root.ownSave && whole) {
                 root.saved = true;
                 return;
             }
             root.ownSave = false;
             root.exporter.refresh();
+        }
+    }
+
+    Connections {
+        target: root.writeSession
+        function onStickSpaceChanged() {
+            root.saveNewPlaylist();
+        }
+        function onSaveFinished(summary) {
+            if (root.saved && summary.undo === true && summary.cancelled !== true
+                && (summary.error ?? "").length === 0) {
+                root.undone = true;
+            }
         }
     }
 
@@ -314,6 +333,9 @@ Page {
                 textFormat: Text.PlainText
                 color: root.overview.staged === true ? Theme.good : Theme.textMuted
                 text: {
+                    if (root.undone) {
+                        return "Undone: “" + (root.overview.targetPlaylist ?? "") + "” is off " + root.targetName + " again.";
+                    }
                     if (root.saved) {
                         return "Saved to " + root.targetName + " as “" + (root.overview.targetPlaylist ?? "") + "”.";
                     }
@@ -345,23 +367,31 @@ Page {
                 }
             }
 
+            // The way back from a save nobody pressed.
+            Button {
+                objectName: "undoExportButton"
+                visible: root.saved && !root.undone && root.writeSession?.canUndo === true
+                enabled: root.writeSession?.writing !== true
+                text: "Undo Last Save"
+                onClicked: root.writeSession.undoLastSave()
+            }
+
             // The page's own save as it runs, in place of the modal dialog.
             PassiveProgress {
                 objectName: "exportSaveProgress"
-                readonly property var writeSession: editHost.session
                 Layout.fillWidth: true
                 Layout.preferredHeight: implicitHeight
                 visible: running
                 running: root.savingItself
-                done: writeSession?.writeCurrent ?? 0
-                total: writeSession?.writeTotal ?? 0
-                summary: writeSession?.writeLabel ?? ""
-                note: writeSession?.writeNotice ?? ""
+                done: root.writeSession?.writeCurrent ?? 0
+                total: root.writeSession?.writeTotal ?? 0
+                summary: root.writeSession?.writeLabel ?? ""
+                note: root.writeSession?.writeNotice ?? ""
                 hasDetail: false
                 // Not while it puts the stick back: that has to finish.
-                cancellable: writeSession?.waitingToPutBack !== true
+                cancellable: root.writeSession?.waitingToPutBack !== true
                 focusFallback: root
-                onCancelRequested: writeSession.cancelWrite()
+                onCancelRequested: root.writeSession.cancelWrite()
             }
 
             // A playlist of that name on B, or one where a folder of it would go.
@@ -592,7 +622,7 @@ Page {
                     readonly property var listed: root.rowsOf(modelData.status)
                     objectName: "list_" + modelData.status
                     Layout.fillWidth: true
-                    visible: listed.length > 0
+                    visible: !root.undone && listed.length > 0
                     spacing: Theme.tightSpacing
                     Subtitle {
                         Layout.fillWidth: true

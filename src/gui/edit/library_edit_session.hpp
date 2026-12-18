@@ -95,6 +95,9 @@ class LibraryEditSession : public QObject
     // thread now (it is thousands of stats on a real stick) and lands
     // after the page is already up, so a binding has to be told.
     Q_PROPERTY(bool backupGoesLocal READ backupGoesLocal NOTIFY stickSpaceChanged)
+    // Whether that measurement has come in once: until then backupGoesLocal
+    // is false because nothing is known, not because there is room.
+    Q_PROPERTY(bool stickSpaceMeasured READ stickSpaceMeasured NOTIFY stickSpaceChanged)
     Q_PROPERTY(double stickBytesFree READ stickBytesFree NOTIFY stickSpaceChanged)
     Q_PROPERTY(double stickBytesCapacity READ stickBytesCapacity NOTIFY stickSpaceChanged)
     Q_PROPERTY(double backupBytesWorstCase READ backupBytesWorstCase NOTIFY stickSpaceChanged)
@@ -186,6 +189,7 @@ public:
     void setLibraryPaths(const QString &rekordboxPath, const QString &enginePath);
     void setStickLabel(const QString &label);
     bool backupGoesLocal() const { return m_stickSpace.backupGoesLocal(); }
+    bool stickSpaceMeasured() const { return m_stickSpaceMeasured; }
     // Test seam: what measures a stick's space when a session opens, in
     // place of infrastructure::backup::measureStickSpace; empty restores
     // it. The QML suite's scratch sticks live on the developer's own disk,
@@ -366,6 +370,7 @@ private:
     QString m_rekordboxPath;
     QString m_enginePath;
     infrastructure::backup::StickSpace m_stickSpace;
+    bool m_stickSpaceMeasured = false;
     // Kept so the session can be torn down while a measurement is still
     // running; the task itself touches nothing but a path, so a watcher
     // going away with it is safe.
