@@ -49,8 +49,9 @@ private:
     DuplicatesCopyOp m_op;
     // Parallel to m_op.targets: the source's cues as they go onto that
     // target, moved by its shift, without the ones that would land off
-    // either end of it (domain::movedCues()), and with the target's own in
-    // the first second, which stay (domain::writtenOverStartCues()).
+    // either end of it (domain::movedCues()). The target's own in the first
+    // second stay (domain::writtenOverStartCues()): apply() adds the ones
+    // it has then.
     std::vector<std::vector<domain::CuePoint>> m_targetCues;
     std::vector<int> m_leftOutOf;  // by target
     int m_cuesLeftOut = 0;

@@ -5678,7 +5678,7 @@ if(TARGET seabass_edit)
     target_include_directories(copy_cues_mirror_test PRIVATE src)
     target_compile_definitions(copy_cues_mirror_test PRIVATE
         SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-    target_link_libraries(copy_cues_mirror_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB)
+    target_link_libraries(copy_cues_mirror_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB SQLite::SQLite3)
     if(NOT WIN32)
         target_link_libraries(copy_cues_mirror_test PRIVATE ${CMAKE_DL_LIBS})
     endif()
@@ -5767,7 +5767,7 @@ if(TARGET seabass_edit)
         read-back align-refused align-damaged align-unreadable shard put-back-rekordbox put-back-engine
         put-back-moved-since sync-records sync-skip copy-cues-records copy-cues-skip merge-cues-records
         damaged-add-cue damaged-copy-cues damaged-merge-cues damaged-junk-cue damaged-cleanup damaged-ext damaged-onelibrary damaged-cleanup-secondary
-        undo-after-left-alone missing-still-fails
+        undo-after-left-alone missing-still-fails start-cues-now
         repair-records restore-metadata-records restore-metadata-onelibrary-records restore-metadata-skip
         cleanup-records cli-sync codec-name put-back-name keyless-refused cli-sync-write-fails memory-inserted cli-sync-engine-half settle-rekordbox settle-onelibrary settle-unreadable file-with write-whole aside-hooks
         cli-sync-start-cue-rekordbox cli-sync-start-cue-onelibrary

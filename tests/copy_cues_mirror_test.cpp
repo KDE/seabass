@@ -55,6 +55,9 @@
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "scratch_path.hpp"
 
+// After sqlcipher_dyn.hpp, whose constants its macros would replace.
+#include <sqlite3.h>
+
 using namespace seabass::gui;
 using namespace seabass::domain;
 using seabass::application::CancellationToken;
@@ -194,6 +197,18 @@ SaveLoopResult copyThroughSave(const fs::path &pioneerRoot, const DuplicatesCopy
     std::vector<std::shared_ptr<PendingChange>> changes = {
         std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), root, QStringLiteral("group"), op)};
     return runSaveLoop(changes, ctx);
+}
+
+// The mark of Engine's rekordbox import on row `id` of `mdb`.
+bool setImportMark(const std::string &mdb, const std::string &id)
+{
+    sqlite3 *db = nullptr;
+    const bool opened = sqlite3_open_v2(mdb.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+    const std::string sql = "UPDATE PerformanceData SET thirdPartySourceId = 1 WHERE trackId = " + id;
+    const bool done = opened && sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK
+        && sqlite3_changes(db) == 1;
+    sqlite3_close(db);
+    return done;
 }
 
 }  // namespace
@@ -453,6 +468,12 @@ int main()
             op.source.cues = {CuePoint{CuePoint::Kind::Hot, 2, 30000.0, "", ""}};
             op.targets.front().cues = {CuePoint{CuePoint::Kind::Memory, 0, 10.0, "", ""}};
             op.targets.front().engineCueWriteShiftMs = shiftMs;
+            // On the stick too: the save keeps what is there then (#264).
+            seabass::infrastructure::engine::LibdjinteropEngineCueWriter(seabass::pathToUtf8(engineRoot))
+                .writeEngineStoredCues(op.targets.front().sourceId, op.targets.front().cues);
+            const bool marked = setImportMark(seabass::pathToUtf8(engineRoot / "Database2" / "m.db"), op.targets.front().sourceId);
+            assert(marked && "the row carries the import's mark");
+            (void)marked;
             SaveContext ctx(token, noProgress, {}, {}, root);
             assert(CopyCuesChange(QStringLiteral("engine"), root, QStringLiteral("group"), op).apply(ctx).ok);
             assert(!ctx.runFinishHooks(true).error);

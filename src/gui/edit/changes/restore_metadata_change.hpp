@@ -58,6 +58,9 @@ private:
     QString m_sourceId;
     domain::MetadataRestoreProposal m_proposal;
     int m_itemCountHint = 1;
+    // Once applied: the rekordbox cues written, with the ones of the first
+    // second the track had by then.
+    std::optional<std::vector<domain::CuePoint>> m_cuesWritten;
 };
 
 }  // namespace seabass::gui

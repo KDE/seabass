@@ -74,6 +74,11 @@ public:
     // them first. Throws if the track does not exist.
     double cueTimelineShiftMs(const std::string &trackSourceId);
 
+    // What puts the row's storedCues() on rekordbox's timeline: the shift
+    // above, or 0 on a row with the mark of Engine's rekordbox import,
+    // whose cues are there already (Track::engineCuesOnRekordboxTimeline).
+    double storedCuesShiftMs(const std::string &trackSourceId);
+
     // Memory cues left out, over every write so far, because the lead-in
     // shift alone put them at or before Engine's 0 (#50): a cue in the
     // first 51 ms of a LAME MP3. Engine reads a main cue at 0 as none, so
@@ -461,6 +466,7 @@ private:
     // thirdPartySourceId set to NULL where it is 1 (the mark), through the
     // library's tables (one connection with database()). Nothing on 1.x.
     void takeOffRekordboxImportMark(std::int64_t id);
+    bool hasRekordboxImportMark(std::int64_t id);
     // The row's damaged blobs (EngineBlobGuard). Throws
     // DamagedEngineRowError, naming the row (id and title) and the blob,
     // when one of `needed` is damaged, before the libdjinterop call `what`

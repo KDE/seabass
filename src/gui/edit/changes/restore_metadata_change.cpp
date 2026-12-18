@@ -534,8 +534,10 @@ std::vector<RekordboxWrite> RestoreMetadataChange::rekordboxWrites() const
     RekordboxWrite write;
     write.filePath = m_proposal.stickTrack.filePath;
     if (m_proposal.cuesOffered) {
-        write.cues = domain::writtenOverStartCues(m_proposal.cuesNowOn(m_format.toStdString(), m_sourceId.toStdString()),
-                                                  cuesForPioneer(m_proposal, m_format.toStdString(), m_sourceId.toStdString()), false);
+        write.cues = m_cuesWritten
+            ? *m_cuesWritten
+            : domain::writtenOverStartCues(m_proposal.cuesNowOn(m_format.toStdString(), m_sourceId.toStdString()),
+                                           cuesForPioneer(m_proposal, m_format.toStdString(), m_sourceId.toStdString()), false);
     }
     if (m_proposal.ratingOffered && m_proposal.rating) {
         write.rating = *m_proposal.rating;
@@ -641,34 +643,43 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         std::vector<domain::CuePoint> cues = asStored ? cuesAsEngineStored(m_proposal, sourceId)
                                            : engine ? cuesForEngine(m_proposal, sourceId)
                                                     : cuesForPioneer(m_proposal, m_format.toStdString(), sourceId);
-        // The track's cues in the first second stay where they are.
-        std::vector<domain::CuePoint> startCues =
-            domain::startCuesOf(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));
         // Where the track's cues were first (#192), just before they are
         // written. A record that cannot be written leaves the track alone,
         // its rating with it.
         domain::Track row = track;
         row.format = m_format.toStdString();
         row.sourceId = sourceId;
+        for (const auto &ref : track.catalogRows) {
+            if (ref.format == row.format && ref.sourceId == sourceId) {
+                row.analysisFile = ref.analysisFile;
+            }
+        }
         try {
+            // The track's cues in the first second stay where they are: the
+            // ones it has now, not at the scan (#264).
+            std::vector<domain::CuePoint> under =
+                cuesOnStickNow(ctx, m_path.toStdString(), row, engine)
+                    .value_or(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));
             if (engine) {
                 // The backup may hold rekordbox's whole milliseconds: a cue
                 // only that rounding away stays where Engine has it.
                 std::vector<domain::CuePoint> now = cuesForRecord(ctx, m_path.toStdString(), row, engine);
                 if (asStored) {
-                    // At Engine's own positions, like the cues written.
-                    for (domain::CuePoint &cue : startCues) {
-                        for (const domain::CuePoint &stored : now) {
-                            if (stored.kind == cue.kind && stored.hotCueNumber == cue.hotCueNumber && !stored.isLoop) {
-                                cue.positionMs = stored.positionMs;
-                            }
+                    // At Engine's own positions, like the cues written: the
+                    // same cues in the same order. Which are in the first
+                    // second is told on rekordbox's timeline.
+                    std::vector<domain::CuePoint> own;
+                    for (std::size_t i = 0; i < under.size() && i < now.size(); ++i) {
+                        if (now[i].isLoop || !domain::startCuesOf({under[i]}).empty()) {
+                            own.push_back(now[i]);
                         }
                     }
+                    under = std::move(own);
                 }
                 infrastructure::engine::shiftCuePositions(now, asStored ? 0.0 : engine->cueTimelineShiftMs(sourceId));
                 cues = domain::keepExistingPlaces(std::move(cues), now);
             }
-            cues = domain::writtenOverStartCues(startCues, std::move(cues), engine != nullptr, nullptr,
+            cues = domain::writtenOverStartCues(under, std::move(cues), engine != nullptr, nullptr,
                                                 engine && !asStored ? engine->cueTimelineShiftMs(sourceId) : 0.0);
             recordCueWrite(ctx, m_path.toStdString(), row, cues, "restore-metadata", engine,
                            asStored ? CueListTimeline::AsStored : CueListTimeline::Rekordbox,
@@ -683,6 +694,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
             engine->writeEngineStoredCues(sourceId, cues);
         } else {
             writer.writer->writeHotCues(sourceId, cues);
+        }
+        if (!engine) {
+            m_cuesWritten = cues;
         }
         // Counted, because FormatWriteSession throws a scratch copy away
         // on a cancel when nothing was applied to it. Engine and

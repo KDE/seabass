@@ -292,6 +292,12 @@ double LibdjinteropEngineCueWriter::cueTimelineShiftMs(const std::string &trackS
     return shiftMsOf(*track);
 }
 
+double LibdjinteropEngineCueWriter::storedCuesShiftMs(const std::string &trackSourceId)
+{
+    const double shiftMs = cueTimelineShiftMs(trackSourceId);
+    return hasRekordboxImportMark(std::stoll(trackSourceId)) ? 0.0 : shiftMs;
+}
+
 std::optional<std::vector<domain::CuePoint>> LibdjinteropEngineCueWriter::storedCues(const std::string &trackSourceId)
 {
     auto track = database().track_by_id(std::stoll(trackSourceId));
@@ -524,6 +530,18 @@ EngineBlobs LibdjinteropEngineCueWriter::refuseDamagedBlobs(djinterop::track &tr
                                     + what);
     }
     return *damaged;
+}
+
+bool LibdjinteropEngineCueWriter::hasRekordboxImportMark(std::int64_t id)
+{
+    (void)database();
+    if (!m_tables) {
+        return false;
+    }
+    // Only the value 1 is the mark.
+    return m_tables->v3   ? m_tables->v3->performance_data().get_third_party_source_id(id) == 1
+           : m_tables->v2 ? m_tables->v2->track().get_third_party_source_id(id) == 1
+                          : false;
 }
 
 void LibdjinteropEngineCueWriter::takeOffRekordboxImportMark(std::int64_t id)

@@ -23,10 +23,13 @@
 #include "gui/edit/pending_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_cue_timeline.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
+#include "infrastructure/rekordbox/anlz_source_for_root.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/rekordbox/pdb_lookup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -586,16 +589,59 @@ namespace
 // By the set's normalizedPathKey.
 struct CuesBeforePutBack
 {
-    std::map<std::string, std::vector<domain::CuePoint>> sets;
+    struct Set
+    {
+        std::vector<domain::CuePoint> cues;
+        std::vector<domain::CuePoint> onStick;
+    };
+    std::map<std::string, Set> sets;
 };
 constexpr const char *CuesBeforePutBackKey = "cue-origins:before-put-back";
 
 }  // namespace
 
-void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std::vector<domain::CuePoint> cues)
+void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std::vector<domain::CuePoint> cues,
+                           std::vector<domain::CuePoint> onStick)
 {
     ctx.sharedForWholeSave<CuesBeforePutBack>(CuesBeforePutBackKey, [] { return std::make_unique<CuesBeforePutBack>(); })
-        .sets[application::normalizedPathKey(analyzePath)] = std::move(cues);
+        .sets[application::normalizedPathKey(analyzePath)] = {std::move(cues), std::move(onStick)};
+}
+
+std::optional<std::vector<domain::CuePoint>> cuesOnStickNow(SaveContext &ctx, const std::string &catalogPath,
+                                                            const domain::Track &row,
+                                                            infrastructure::engine::LibdjinteropEngineCueWriter *engine)
+{
+    namespace rb = infrastructure::rekordbox;
+    if (row.format == "engine") {
+        if (!engine) {
+            throw std::runtime_error("no Engine writer to read the row's cues with");
+        }
+        std::vector<domain::CuePoint> cues = cuesForRecord(ctx, catalogPath, row, engine);
+        infrastructure::engine::shiftCuePositions(cues, engine->storedCuesShiftMs(row.sourceId));
+        return cues;
+    }
+    std::string analyzePath = row.analysisFile;
+    if (row.format == "rekordbox") {
+        const auto *pathIndex = sharedAnlzPathIndex(ctx, QString::fromStdString(catalogPath));
+        const auto trackId = static_cast<std::uint32_t>(std::stoul(row.sourceId));
+        analyzePath = (pathIndex ? pathIndex->pathFor(trackId) : rb::findAnlzPathForTrackId(catalogPath, trackId))
+                          .value_or(std::string());
+    }
+    if (analyzePath.empty()) {
+        return std::nullopt;
+    }
+    if (auto *putBack = ctx.sharedForWholeSaveIfPresent<CuesBeforePutBack>(CuesBeforePutBackKey)) {
+        if (const auto was = putBack->sets.find(application::normalizedPathKey(analyzePath)); was != putBack->sets.end()) {
+            return was->second.onStick;
+        }
+    }
+    try {
+        bool damaged = false;
+        auto cues = rb::readAnalysisFileCues(*rb::anlzSourceForPioneerRoot(catalogPath), analyzePath, nullptr, &damaged);
+        return damaged ? std::nullopt : std::move(cues);
+    } catch (const rb::AnalysisFileUnreadable &) {
+        return std::nullopt;
+    }
 }
 
 void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
@@ -619,7 +665,7 @@ void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const doma
         // Once: after this write the files hold what was written.
         if (auto *putBack = ctx.sharedForWholeSaveIfPresent<CuesBeforePutBack>(CuesBeforePutBackKey)) {
             if (auto was = putBack->sets.extract(application::normalizedPathKey(named.analysisFile))) {
-                before = std::move(was.mapped());
+                before = std::move(was.mapped().cues);
             }
         }
     }

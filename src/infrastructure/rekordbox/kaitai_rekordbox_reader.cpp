@@ -507,6 +507,25 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
     }
 }
 
+std::vector<domain::CuePoint> readDatCues(AnlzByteSource &source, const std::string &analyzePath)
+{
+    bool damaged = false;
+    const auto bytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/false), &damaged);
+    if (damaged || !bytes || bytes->empty() || cutShort(*bytes)) {
+        return {};
+    }
+    try {
+        std::istringstream stream(*bytes, std::ios::binary);
+        kaitai::kstream ks(&stream);
+        Anlz dat(&ks);
+        std::vector<domain::CuePoint> cues;
+        appendLegacyCues(dat, cues);
+        return cues;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
 std::optional<std::int64_t> analysisFileModifiedAt(const std::string &pioneerRoot, const std::string &analyzePath)
 {
     // The conversion is spelled out here rather than borrowed from

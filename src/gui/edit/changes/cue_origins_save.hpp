@@ -130,7 +130,20 @@ std::vector<domain::CuePoint> cuesForRecord(SaveContext &ctx, const std::string 
 // before (none where the .EXT was gone), and the next recordCueWrite() of
 // that set goes by those. A place only the backup knows is no place the
 // stick had.
-void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std::vector<domain::CuePoint> cues);
+// `onStick` is what cuesOnStickNow() gives for the set: `cues`, or those of
+// the .DAT alone where the .EXT was gone.
+void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std::vector<domain::CuePoint> cues,
+                           std::vector<domain::CuePoint> onStick);
+
+// The cues `row` holds on the stick at this point of the save, on
+// rekordbox's timeline, as a scan would read them: what earlier changes of
+// the save wrote included, files a restore put back left out (the set's
+// cues from before that count). An Engine row needs `engine`. nullopt where
+// it cannot be told: the row names no analysis file, or the file is gone or
+// damaged. That is not "no cues".
+std::optional<std::vector<domain::CuePoint>> cuesOnStickNow(SaveContext &ctx, const std::string &catalogPath,
+                                                            const domain::Track &row,
+                                                            infrastructure::engine::LibdjinteropEngineCueWriter *engine);
 
 // How a writer takes the cue list it is handed.
 enum class CueListTimeline {

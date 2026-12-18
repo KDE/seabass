@@ -109,7 +109,9 @@ CopyCuesChange::CopyCuesChange(QString format, QString path, QString groupKey, D
     : m_format(std::move(format)), m_path(std::move(path)), m_groupKey(std::move(groupKey)), m_op(std::move(op))
 {
     // Worked out once, here, so what the row says before Save and what
-    // the save writes cannot differ.
+    // the save writes cannot differ. Only a copy's cues in the first second
+    // are read again by the save (#264): the count of those replaced is the
+    // scan's.
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
         const double shift = i < m_op.targetShiftMs.size() ? m_op.targetShiftMs[i] : 0.0;
         domain::MovedCues moved = domain::movedCues(m_op.source.cues, shift, m_op.targets[i].durationSeconds);
@@ -119,8 +121,8 @@ CopyCuesChange::CopyCuesChange(QString format, QString path, QString groupKey, D
         // that gets no cue is not written (apply()).
         if (!moved.cues.empty() || m_op.source.cues.empty()) {
             int replaced = 0;
-            moved.cues = domain::writtenOverStartCues(m_op.targets[i].cues, std::move(moved.cues), m_format == "engine",
-                                                      &replaced, m_op.targets[i].engineCueWriteShiftMs);
+            (void)domain::writtenOverStartCues(m_op.targets[i].cues, moved.cues, m_format == "engine", &replaced,
+                                               m_op.targets[i].engineCueWriteShiftMs);
             m_startCuesReplaced += replaced;
         }
         m_leftOutOf.push_back(moved.leftOut);
@@ -231,6 +233,7 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     if (anyDamaged) {
         return ChangeOutcome::leaveAlone();
     }
+    std::vector<std::vector<domain::CuePoint>> cuesToWrite(m_op.targets.size());  // by target
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
         if (m_targetCues[i].empty() && !m_op.source.cues.empty()) {
             continue;
@@ -238,7 +241,10 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
         domain::Track row = m_op.targets[i];
         row.format = m_format.toStdString();
         try {
-            recordCueWrite(ctx, m_path.toStdString(), row, m_targetCues[i], "copy-cues", engine);
+            cuesToWrite[i] = domain::writtenOverStartCues(
+                cuesOnStickNow(ctx, m_path.toStdString(), row, engine).value_or(row.cues), m_targetCues[i],
+                engine != nullptr, nullptr, row.engineCueWriteShiftMs);
+            recordCueWrite(ctx, m_path.toStdString(), row, cuesToWrite[i], "copy-cues", engine);
         } catch (const infrastructure::engine::DamagedEngineRowError &) {
             throw;  // the save's own answer for a damaged row (save_loop.cpp)
         } catch (const std::exception &e) {
@@ -249,10 +255,10 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
 
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
         const auto &target = m_op.targets[i];
-        const std::vector<domain::CuePoint> &cues = m_targetCues[i];
+        const std::vector<domain::CuePoint> &cues = cuesToWrite[i];
         const double shift = i < m_op.targetShiftMs.size() ? m_op.targetShiftMs[i] : 0.0;
         const int leftOut = m_leftOutOf[i];
-        if (cues.empty() && !m_op.source.cues.empty()) {
+        if (m_targetCues[i].empty() && !m_op.source.cues.empty()) {
             // Every cue would land off this copy's ends. Writing the empty
             // set would only take away whatever the copy has.
             ctx.log().record("copied no cue to track id=" + target.sourceId + ": all "

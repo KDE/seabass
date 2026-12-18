@@ -65,6 +65,11 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
                                                                  domain::Track::CueListsCheck *cueLists = nullptr,
                                                                  bool *cuesDamaged = nullptr);
 
+// The cues in the .DAT's own (legacy) lists, for a pair whose .EXT is gone:
+// readAnalysisFileCues() gives none then. Empty where there is no .DAT or
+// its lists cannot be read.
+std::vector<domain::CuePoint> readDatCues(AnlzByteSource &source, const std::string &analyzePath);
+
 // The .EXT's mtime in Unix seconds: the one file that moves when this
 // track's cues change and for no other track. nullopt when it cannot be
 // stat'd (no such file, or bytes served from an archive).

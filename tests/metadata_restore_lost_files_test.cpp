@@ -63,6 +63,9 @@
 //     backup's cues keep their first places.
 // 28. A library the stick has no row of any more keeps its lines in the
 //     backup, unless the stick's record has lines of it.
+// 29. An .EXT lost beside a whole .DAT, beat grid and cues together: a
+//     memory cue in the first second, which only the .DAT still has, stays
+//     (#264).
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1474,6 +1477,53 @@ void cueOriginsMovedSinceTheBackup()
 
 }  // namespace
 
+void earlyCueOfTheDat()
+{
+    Case c("early-dat");
+    c.backUp(true);
+    const Picked lost = c.picked[0];
+    domain::CuePoint early;
+    early.kind = domain::CuePoint::Kind::Memory;
+    early.positionMs = 400.0;
+    const auto hasEarly = [&] {
+        for (const auto &track : tracksOf(c.root)) {
+            for (const auto &row : track.catalogRows) {
+                if (track.filePath == lost.file && row.format == Rekordbox) {
+                    return std::any_of(row.cues.begin(), row.cues.end(), [](const domain::CuePoint &cue) {
+                        return cue.kind == domain::CuePoint::Kind::Memory && std::abs(cue.positionMs - 400.0) < 2.0;
+                    });
+                }
+            }
+        }
+        return false;
+    };
+    // Put on after the backup, so no file of the backup has it.
+    for (const auto &track : c.tracks) {
+        for (const auto &row : track.catalogRows) {
+            if (track.filePath == lost.file && row.format == Rekordbox) {
+                auto cues = row.cues;
+                cues.push_back(early);
+                for (const char *extension : {"DAT", "EXT"}) {
+                    writeFile(lost.part(extension), readFile(lost.part(extension)));
+                }
+                infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(c.root / "PIONEER"))
+                    .writeCuesToAnalysisFile(row.analysisFile, cues);
+            }
+        }
+    }
+    check(hasEarly(), "29: the early cue is on the stick");
+    lost.lose({"EXT"});
+    check(!hasEarly(), "29: the scan sees none without the .EXT");
+    c.scan();
+    c.choose();
+    c.controller->stage(c.rowOf(lost));
+    check(c.model->isMetadataStaged(c.indexOf(lost)) && c.model->isAnalysisStaged(c.indexOf(lost)), "29: both ticked");
+    const QVariantMap summary = c.save();
+    check(summary.value(QStringLiteral("skipped")).toInt() == 0 && hasCueMore(tracksOf(c.root), lost.file, Rekordbox),
+          "29: the backup's cues are back: " + summary.value(QStringLiteral("notes")).toString().toStdString());
+    check(hasEarly(), "29: and the early cue is still there");
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -1500,7 +1550,7 @@ int main(int argc, char **argv)
         engineCuesARoundingAway, lostDatBesideAnUnreadableExt, cueOriginsComeBack,
         cueOriginsOfAnotherStick, cueOriginsOfTheSticksOwn, cueOriginsOverADamagedOne,
         cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup,
-        cueOriginsOfALibraryGone};
+        cueOriginsOfALibraryGone, earlyCueOfTheDat};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {

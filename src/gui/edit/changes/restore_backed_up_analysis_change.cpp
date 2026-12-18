@@ -506,6 +506,9 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             // The cues of each set that gets a file it had not, as the stick
             // has them until now.
             std::map<std::string, std::vector<domain::CuePoint>> cuesBefore;
+            // Of a set whose .EXT is gone, where the scan sees none: what its
+            // .DAT holds.
+            std::map<std::string, std::vector<domain::CuePoint>> datCues;
             for (const auto &[setKey, a] : bySet) {
                 const bool putBack = std::any_of(files.begin(), files.end(), [&, set = a](const auto &file) {
                     const std::string extension = pathToUtf8(file.path.extension());
@@ -516,9 +519,12 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                     continue;
                 }
                 try {
-                    cuesBefore[a->analyzePath] =
-                        rekordbox::readAnalysisFileCues(*rekordbox::anlzSourceForPioneerRoot(pioneer), a->analyzePath, nullptr)
-                            .value_or(std::vector<domain::CuePoint>{});
+                    const auto source = rekordbox::anlzSourceForPioneerRoot(pioneer);
+                    const auto now = rekordbox::readAnalysisFileCues(*source, a->analyzePath, nullptr);
+                    cuesBefore[a->analyzePath] = now.value_or(std::vector<domain::CuePoint>{});
+                    if (!now) {
+                        datCues[a->analyzePath] = rekordbox::readDatCues(*source, a->analyzePath);
+                    }
                 } catch (const rekordbox::AnalysisFileUnreadable &) {
                     // The cue write reads the file itself, and leaves the
                     // track alone where it cannot.
@@ -554,7 +560,9 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
                                                   .arg(subject(), QString::fromStdString(error)));
             }
             for (auto &[analyzePath, cues] : cuesBefore) {
-                noteCuesBeforePutBack(ctx, analyzePath, std::move(cues));
+                const auto dat = datCues.find(analyzePath);
+                std::vector<domain::CuePoint> onStick = dat != datCues.end() ? std::move(dat->second) : cues;
+                noteCuesBeforePutBack(ctx, analyzePath, std::move(cues), std::move(onStick));
             }
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);
             done.push_back(std::to_string(files.size()) + " analysis file(s) put back");

@@ -2756,6 +2756,183 @@ void missingStillFails()
     }
 }
 
+// ---- the cues in the first second, as they are at save time (#264) --------
+
+// A hot cue in the first second, on a pad the fixture's tracks do not use.
+constexpr int EarlyPad = 6;
+constexpr double EarlyMs = 400.0;
+
+CuePoint earlyCue()
+{
+    CuePoint cue;
+    cue.kind = CuePoint::Kind::Hot;
+    cue.hotCueNumber = EarlyPad;
+    cue.positionMs = EarlyMs;
+    return cue;
+}
+
+// The row's cues on the stick changed behind the app's back, on
+// rekordbox's timeline.
+void putOnStick(const Stick &stick, const Track &row, const std::vector<CuePoint> &cues)
+{
+    if (row.format == "engine") {
+        infrastructure::engine::LibdjinteropEngineCueWriter(stick.engine()).writeHotCues(row.sourceId, cues);
+    } else {
+        rb::RekordboxCueWriter(stick.pioneer()).writeCuesToAnalysisFile(row.analysisFile, cues);
+    }
+}
+
+// The mark of Engine's rekordbox import on row `id` of `mdb`.
+bool setImportMark(const std::string &mdb, const std::string &id)
+{
+    sqlite3 *db = nullptr;
+    const bool opened = sqlite3_open_v2(mdb.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+    const std::string sql = "UPDATE PerformanceData SET thirdPartySourceId = 1 WHERE trackId = " + id;
+    const bool done = opened && sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK
+        && sqlite3_changes(db) == 1;
+    sqlite3_close(db);
+    return done;
+}
+
+void startCuesNow()
+{
+    enum class Kind { Restore, RestoreAsStored, Copy, Junk };
+    const auto changeOf = [](Kind kind, const std::string &format, const PathRow &row,
+                             const std::vector<CuePoint> &cues) -> std::shared_ptr<PendingChange> {
+        const QString f = QString::fromStdString(format);
+        if (kind == Kind::Copy) {
+            return std::make_shared<CopyCuesChange>(f, row.catalog, QStringLiteral("group"), copyOnto(row, cues, 0.0));
+        }
+        if (kind == Kind::Junk) {
+            // One further on is the one listed.
+            return std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead, std::vector<CuePoint>{cues.back()});
+        }
+        domain::MetadataRestoreProposal proposal = restoreOf(row, cues);
+        proposal.stickTrack.catalogRows = {{.format = format,
+                                            .sourceId = row.asRead->sourceId,
+                                            .cues = row.asRead->cues,
+                                            .analysisFile = row.asRead->analysisFile,
+                                            .cueTimelineShiftMs = row.asRead->cueTimelineShiftMs}};
+        proposal.cuesToleranceMs = 2.0;
+        if (kind == Kind::RestoreAsStored) {
+            proposal.cuesEngineShiftMs = row.asRead->cueTimelineShiftMs;
+        }
+        return std::make_shared<RestoreMetadataChange>(f, row.catalog, QString::fromStdString(row.asRead->sourceId),
+                                                       proposal, 1);
+    };
+    const std::vector<std::pair<Kind, std::string>> kinds = {
+        {Kind::Restore, "restore"}, {Kind::RestoreAsStored, "restore as stored"}, {Kind::Copy, "copy"}, {Kind::Junk, "junk"}};
+    for (const std::string format : {"rekordbox", "onelibrary", "engine"}) {
+        for (const auto &[kind, kindName] : kinds) {
+            if (kind == Kind::RestoreAsStored && format != "engine") {
+                continue;
+            }
+            for (const bool gone : {true, false}) {
+                const std::string name = "start cues now, " + kindName + " " + format
+                    + (gone ? ", removed since" : ", put on since");
+                const Stick stick = freshStick("start_cues_now");
+                PathRow row = pathRow(stick, format);
+                if (!row.asRead || row.asRead->cues.empty()) {
+                    check(false, name + ": the fixture's row with cues");
+                    continue;
+                }
+                row.asRead->format = format;
+                const std::vector<CuePoint> without = domain::withoutJunkCues(row.asRead->cues);
+                check(!without.empty(), name + ": a cue further on");
+                std::vector<CuePoint> with = without;
+                with.push_back(earlyCue());
+                // The scan, then the stick.
+                putOnStick(stick, *row.asRead, gone ? with : without);
+                row = pathRow(stick, format);
+                row.asRead->format = format;
+                check(hasHotAt(row.asRead, EarlyPad, EarlyMs) == gone, name + ": as scanned: " + describe(row.asRead->cues));
+                putOnStick(stick, *row.asRead, gone ? without : with);
+
+                const SaveLoopResult result = save(stick, {changeOf(kind, format, row, without)});
+                check(result.error.isEmpty() && result.skippedIds.isEmpty(),
+                      name + ": the change saves: " + result.error.toStdString());
+                const std::optional<Track> after = pathRow(stick, format).asRead;
+                check(after && hasHotAt(after, EarlyPad, EarlyMs) == !gone,
+                      name + ": the stick's own: " + (after ? describe(after->cues) : std::string("unread")));
+                check(after && after->cues.size() == without.size() + (gone ? 0 : 1) - (kind == Kind::Junk ? 1 : 0),
+                      name + ": and the others: " + (after ? describe(after->cues) : std::string("unread")));
+            }
+        }
+        // Both in one save, whichever comes first: the stray goes, the
+        // restored cue stays.
+        for (const bool junkFirst : {true, false}) {
+            const std::string name = "start cues now, one save " + format + (junkFirst ? ", junk first" : ", restore first");
+            const Stick stick = freshStick("start_cues_now");
+            PathRow row = pathRow(stick, format);
+            if (!row.asRead) {
+                check(false, name + ": the fixture's row");
+                continue;
+            }
+            row.asRead->format = format;
+            std::vector<CuePoint> cues = domain::withoutJunkCues(row.asRead->cues);
+            cues.push_back(earlyCue());
+            putOnStick(stick, *row.asRead, cues);
+            row = pathRow(stick, format);
+            row.asRead->format = format;
+            cues.back().hotCueNumber = 7;
+            cues.back().positionMs = 9000.0;
+            const auto junk = std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead, std::vector<CuePoint>{});
+            const auto restore = changeOf(Kind::Restore, format, row, cues);
+            const SaveLoopResult result = save(stick, junkFirst ? std::vector<std::shared_ptr<PendingChange>>{junk, restore}
+                                                                : std::vector<std::shared_ptr<PendingChange>>{restore, junk});
+            check(result.error.isEmpty() && result.skippedIds.isEmpty(), name + ": saves: " + result.error.toStdString());
+            const std::optional<Track> after = pathRow(stick, format).asRead;
+            const std::string now = after ? describe(after->cues) : std::string("unread");
+            check(after && !hasHotAt(after, EarlyPad, EarlyMs), name + ": the stray is gone: " + now);
+            check(hasHotAt(after, 7, 9000.0), name + ": the restored cue is there: " + now);
+        }
+    }
+    // A row with the mark of Engine's rekordbox import holds its cues on
+    // rekordbox's timeline: the stray seen there is the one on the stick.
+    {
+        const Stick stick = freshStick("start_cues_now");
+        PathRow row = pathRow(stick, "engine");
+        if (!row.asRead) {
+            return check(false, "start cues now, marked row: the fixture's row");
+        }
+        check(row.asRead->cueTimelineShiftMs > 1.0, "start cues now, marked row: its file has a shift");
+        std::vector<CuePoint> cues = domain::withoutJunkCues(row.asRead->cues);
+        cues.push_back(earlyCue());
+        infrastructure::engine::LibdjinteropEngineCueWriter(stick.engine()).writeEngineStoredCues(row.asRead->sourceId, cues);
+        check(setImportMark(pathToUtf8(pathFromUtf8(stick.engine()) / "Database2" / "m.db"), row.asRead->sourceId),
+              "start cues now, marked row: marked");
+        row = pathRow(stick, "engine");
+        row.asRead->format = "engine";
+        check(row.asRead->engineCuesOnRekordboxTimeline && hasHotAt(row.asRead, EarlyPad, EarlyMs),
+              "start cues now, marked row: the stray is there: " + describe(row.asRead->cues));
+        const SaveLoopResult result =
+            save(stick, {std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead, std::vector<CuePoint>{})});
+        const std::optional<Track> after = engineRowAsRead(stick);
+        check(result.error.isEmpty() && after && after->cues.size() + 1 == row.asRead->cues.size()
+                  && !hasHotAt(after, EarlyPad, EarlyMs),
+              "start cues now, marked row: the stray is gone: " + (after ? describe(after->cues) : std::string("unread")));
+    }
+    // A OneLibrary row whose .DAT is gone: whatever comes of the save, the
+    // cues the .EXT holds are not emptied out.
+    const Stick stick = freshStick("start_cues_now");
+    PathRow row = pathRow(stick, "onelibrary");
+    if (!row.asRead || row.asRead->cues.empty()) {
+        return check(false, "start cues now, no .DAT: the fixture's row with cues");
+    }
+    row.asRead->format = "onelibrary";
+    std::vector<CuePoint> cues = domain::withoutJunkCues(row.asRead->cues);
+    cues.push_back(earlyCue());
+    putOnStick(stick, *row.asRead, cues);
+    fs::remove(pathFromUtf8(rb::datAnlzPath(stick.pioneer(), row.asRead->analysisFile)));
+    row.asRead = oneLibraryRow(stick);
+    row.asRead->format = "onelibrary";
+    check(!row.asRead->cues.empty(), "start cues now, no .DAT: the scan reads cues");
+    (void)save(stick, {std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead, std::vector<CuePoint>{})});
+    const std::optional<Track> after = oneLibraryRow(stick);
+    check(after && after->cues.size() + 1 >= cues.size(),
+          "start cues now, no .DAT: the cues further on stay: " + (after ? describe(after->cues) : std::string("unread")));
+}
+
 // ---- a cue that moves keeps its name, colour and the rest (#239) ----------
 
 using testing::DjName;
@@ -4066,6 +4243,8 @@ int main(int argc, char **argv)
         syncSkip();
     } else if (which == "copy-cues-records") {
         copyCuesRecords();
+    } else if (which == "start-cues-now") {
+        startCuesNow();
     } else if (which == "copy-cues-skip") {
         copyCuesSkip();
     } else if (which == "merge-cues-records") {

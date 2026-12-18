@@ -5,6 +5,7 @@
 #include "gui/edit/changes/remove_junk_cue_change.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 #include <filesystem>
 #include <memory>
@@ -14,6 +15,7 @@
 
 #include "domain/junk_cue.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/edit/changes/cue_origins_save.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
@@ -32,36 +34,28 @@ namespace
 // Two cues are the same cue when they are the same kind at the same
 // place with the same pad number. Position alone is not enough: a hot
 // cue and a memory cue can sit on the same millisecond, and only one of
-// them was listed.
+// them was listed. The place to half a millisecond: an Engine cue's is
+// worked out again at save time.
 bool sameCue(const domain::CuePoint &a, const domain::CuePoint &b)
 {
-    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && a.positionMs == b.positionMs;
+    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && a.isLoop == b.isLoop
+        && std::abs(a.positionMs - b.positionMs) < 0.5;
 }
 
-std::vector<domain::CuePoint> cuesWithoutJunk(const domain::Track &track,
-                                               const std::vector<domain::CuePoint> &alsoRemove)
+// `cues` without the strays the scan saw on `track`: the ones in the first
+// second, the rule the finder uses (domain::JunkCueFinder), and those of
+// `alsoRemove`, which that rule cannot see (a clustered hot cue sits past
+// the first second). Any other cue stays, one put on since the scan too.
+std::vector<domain::CuePoint> cuesWithoutJunk(std::vector<domain::CuePoint> cues, const domain::Track &track,
+                                              const std::vector<domain::CuePoint> &alsoRemove)
 {
-    std::vector<domain::CuePoint> remainingCues;
-    for (const auto &c : track.cues) {
-        // The same rule the finder uses (domain::JunkCueFinder): a memory
-        // cue inside the first second. The remover used to test == 0.0,
-        // so a cue at 12 ms was listed, "removed", and survived the
-        // rewrite.
-        if (domain::isJunkCue(c)) {
-            continue;
-        }
-        // And the ones that rule cannot see. A clustered hot cue sits
-        // past the first second, so deriving the set here instead of
-        // taking what the rows named would leave it on the stick while
-        // every count said it had gone.
-        const bool named = std::any_of(alsoRemove.begin(), alsoRemove.end(),
-                                       [&c](const domain::CuePoint &other) { return sameCue(c, other); });
-        if (named) {
-            continue;
-        }
-        remainingCues.push_back(c);
-    }
-    return remainingCues;
+    std::erase_if(cues, [&](const domain::CuePoint &cue) {
+        const auto same = [&cue](const domain::CuePoint &other) { return sameCue(cue, other); };
+        return std::any_of(track.cues.begin(), track.cues.end(),
+                           [&](const domain::CuePoint &seen) { return domain::isJunkCue(seen) && same(seen); })
+            || std::any_of(alsoRemove.begin(), alsoRemove.end(), same);
+    });
+    return cues;
 }
 
 // The writer of one save's stray-cue removals for one format.
@@ -148,7 +142,7 @@ QString RemoveJunkCueChange::unit() const
 
 int RemoveJunkCueChange::unitsWritten() const
 {
-    return static_cast<int>(m_track.cues.size() - cuesWithoutJunk(m_track, m_alsoRemove).size());
+    return static_cast<int>(m_track.cues.size() - cuesWithoutJunk(m_track.cues, m_track, m_alsoRemove).size());
 }
 
 QStringList RemoveJunkCueChange::formatsTouched() const
@@ -180,7 +174,6 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
     std::string root = m_path.toStdString();
     JunkCueWriterContext &w = ctx.shared<JunkCueWriterContext>(
         "junk:" + m_track.format, [&]() { return std::make_unique<JunkCueWriterContext>(format, m_path, ctx); });
-    auto remainingCues = cuesWithoutJunk(m_track, m_alsoRemove);
     // A damaged analysis file would make the writer throw and fail the
     // whole save: leave this track alone, before anything is recorded or
     // written for it (cueFilesDamaged()). Its files were backed up already,
@@ -190,6 +183,10 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
                             m_track.sourceId, "junk-cue");
         return ChangeOutcome::leaveAlone();
     }
+    // From the cues the track has now: an earlier change of this save may
+    // have written others than the scan saw (#264).
+    const std::vector<domain::CuePoint> remainingCues = cuesWithoutJunk(
+        cuesOnStickNow(ctx, root, m_track, w.engine.get()).value_or(m_track.cues), m_track, m_alsoRemove);
 
     if (format == "rekordbox") {
         const auto *pathIndex = sharedAnlzPathIndex(ctx, m_path);
