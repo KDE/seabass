@@ -307,10 +307,12 @@ The library follows KDE's binary compatibility policy;
 `docs/binary-compatibility.md` says how, and lists what a change may and
 may not do. In short:
 
-- Every class (`Analyzer`, `BeatGridAnalyzer`, `KeyAnalyzer`,
-  `WaveformMeter`, `experimental::MixMeter`) is one pointer to a private
-  part, with its constructor, destructor and moves out of line, so what
-  it holds can change.
+- `Analyzer` is one pointer to a private part. `BeatGridAnalyzer`,
+  `KeyAnalyzer`, `WaveformMeter` and `experimental::MixMeter` keep a
+  fixed layout: a pointer to their state and a cancel flag, and
+  `BeatGridAnalyzer` its `CachePolicy` too. Every class has its
+  constructor, destructor and moves out of line, so what it points to
+  can change.
 - The results are plain value structs. **Adding, removing or reordering
   a member of one, or changing its type, breaks the binary interface and
   raises SOVERSION**; before 1.0 that is a minor version.

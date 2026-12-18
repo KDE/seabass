@@ -35,7 +35,8 @@ with a new minor version.
   d-pointer: one `std::unique_ptr<Private> d` and nothing else.
   `BeatGridAnalyzer`, `KeyAnalyzer`, `WaveformMeter` and
   `experimental::MixMeter` hold a `std::unique_ptr` to their state and
-  their `std::atomic<bool>` cancel flag, a layout that stays as it is.
+  their `std::atomic<bool>` cancel flag, and `BeatGridAnalyzer` its
+  `CachePolicy` as well: a layout that stays as it is.
   Either way what they hold can change without their size changing.
   Constructor, destructor and moves are out of line; a class holding a
   `std::unique_ptr` cannot be copied. `musicanalyze_abi_test` asserts

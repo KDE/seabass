@@ -45,7 +45,8 @@ the last bit, and so is everything Seabass stores.
   `sizeof(Analyzer)` is one pointer.
 - `BeatGridAnalyzer`, `KeyAnalyzer`, `WaveformMeter` and
   `experimental::MixMeter` keep their layout: a pointer to their state
-  and their cancel flag. Neither changes size when the work inside does.
+  and their cancel flag (and `BeatGridAnalyzer` its `CachePolicy`).
+  Neither changes size when the work inside does.
 - A moved-from `Analyzer` is spent: `feed()` and `cancel()` do nothing
   and `finish()` gives `AnalysisError::AlreadyFinished`.
 - `isValid()` on `BeatGridAnalysis`, `KeyAnalysis`, `Waveform` and
