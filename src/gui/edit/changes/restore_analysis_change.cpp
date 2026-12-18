@@ -128,8 +128,8 @@ struct RestoreNotes
     // cannot: the reason, in words that fit one track and many.
     std::map<QString, std::string> cuesRefused;
     std::map<QString, Restored> restored;
-    // The restored tracks with a row in Engine whose cue points are damaged
-    // and were left as they are (#276): the track's name, for one alone.
+    // The tracks refused because their cue points in Engine were to move
+    // back and are damaged (#276): the track's name.
     std::map<QString, QString> engineCuesDamaged;
     // The tracks refused because a row of another audio file names one of
     // their analysis files: the summary's whole note, naming both tracks.
@@ -196,24 +196,14 @@ RestoreNotes &saveNotesOf(SaveContext &ctx)
                     ctx.addSummaryNote(text);
                 }
             }
-            int cuesDamaged = 0;
-            QString damagedTitle;
+            // One note per track, by name: each needs a repair.
             for (const auto &[id, title] : notes->engineCuesDamaged) {
-                if (after.appliedIds.contains(id) && !after.skippedIds.contains(id)) {
-                    ++cuesDamaged;
-                    damagedTitle = title;
+                if (after.skippedIds.contains(id)) {
+                    ctx.addSummaryNote(QStringLiteral("\"%1\" was not restored: its cue points in Engine are damaged. It "
+                                                      "keeps the analysis it has, and its original stays kept. Check its "
+                                                      "cue points in Engine DJ, then restore it again.")
+                                           .arg(title));
                 }
-            }
-            if (cuesDamaged > 0) {
-                ctx.addSummaryNote(
-                    cuesDamaged == 1
-                        ? QStringLiteral("\"%1\" has damaged cue points in Engine: they were left as they are, and the "
-                                         "rest of its original analysis is back. Check its cue points in Engine DJ.")
-                              .arg(damagedTitle)
-                        : QStringLiteral("%1 tracks have damaged cue points in Engine: they were left as they are, and "
-                                         "the rest of their original analysis is back. Check their cue points in "
-                                         "Engine DJ (the log names the tracks).")
-                              .arg(cuesDamaged));
             }
             // One note per reason, with the number of tracks, and what to
             // do once after them.
@@ -955,7 +945,6 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
         // Asked here, before the first write: the writer refuses a row with
         // a damaged cue blob, and by then the rest of the track is written
         // and the whole save would go back for it (#276).
-        bool damagedInEngine = false;
         const auto engineCuesDamaged = [&](std::int64_t row) {
             try {
                 (void)engineAnalysisWriterFor(ctx, *engineSession, stickRoot).storedCues(std::to_string(row));
@@ -1042,17 +1031,19 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             // moved onto that grid.
             bool onKeptGrid = false;
             bool notAsked = false;
-            bool soundRow = false;
             for (const EngineCues &row : engineRows) {
                 if (switchOn
                     && std::find(engineRestores.begin(), engineRestores.end(), row.id) != engineRestores.end()
                     && engineCuesDamaged(row.id)) {
-                    ctx.log().record(std::string(Label) + ": " + name + ": Engine's row " + std::to_string(row.id)
-                                     + " has damaged cue points: they are left as they are, the rest goes back");
-                    damagedInEngine = true;
-                    continue;
+                    // Refused whole, as on rekordbox's side: the grid never
+                    // goes back with the cue points left off it.
+                    ctx.log().record(std::string(Label) + ": " + name
+                                     + ": the original analysis not restored, nothing written: its cue points were to "
+                                       "move back with the grid, and those of Engine's row "
+                                     + std::to_string(row.id) + " are damaged");
+                    saveNotesOf(ctx).engineCuesDamaged[id()] = subject();
+                    return ChangeOutcome::skip();
                 }
-                soundRow = true;
                 auto moved = cuesMovedBack(kept->cueMoves, "engine", row.cues);
                 if (!moved) {
                     continue;
@@ -1068,8 +1059,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
             engineCueFate = !engineCues.empty() ? CueFate::Back
                             : onKeptGrid        ? CueFate::OnKeptGrid
                             : notAsked          ? CueFate::NotAsked
-                            : soundRow          ? CueFate::Gone
-                                                : CueFate::None;
+                                                : CueFate::Gone;
         }
         cuesMove = !deviceLibraryCues.empty() || oneLibraryCues || !engineCues.empty();
         if (switchOn && (rekordboxCues == CueFate::Gone || engineCueFate == CueFate::Gone)) {
@@ -1540,9 +1530,6 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                                  + words.join(QLatin1Char(' ')).toStdString());
             }
             saveNotesOf(ctx).restored[id()] = std::move(said);
-            if (damagedInEngine) {
-                saveNotesOf(ctx).engineCuesDamaged[id()] = subject();
-            }
         }
         // The analysis ledger after the commit: no entry when no library
         // keeps Seabass's analysis of the track, else the entry without

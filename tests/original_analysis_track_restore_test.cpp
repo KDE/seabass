@@ -1357,8 +1357,9 @@ int main(int argc, char **argv)
     }
 
     // 8b. The same with one of the row's cue blobs in Engine damaged since
-    // (#276): its cues cannot be written, and that is no reason to undo
-    // the restore of everything else, nor the rest of the save.
+    // (#276): its cues cannot move back with the grid, so the track is left
+    // as it is in every library, its original still kept for after a
+    // repair, and the rest of the save lands.
     for (const std::string blob : {"loops", "quickCues"}) {
         const std::string where = "8b, " + blob;
         const std::string ofRow = " WHERE trackId = " + engineRow("t one.wav").sourceId;
@@ -1374,6 +1375,14 @@ int main(int argc, char **argv)
                                             engineGrid("t four.wav")};
         };
         const auto gridsBefore = gridsNow();
+        // t one's files, rows and kept originals, the damaged blob apart.
+        const auto oneNow = [&] {
+            return std::vector<std::string>{bytesOf(anlzOf("t one.wav", "DAT")), bytesOf(anlzOf("t one.wav", "EXT")),
+                                            bytesOf(keptFile("t one.wav")), bytesOf(keptEngineFile("t one.wav")),
+                                            engineGrid("t one.wav"), std::to_string(hotCueOf(pdbRow("t one.wav"))),
+                                            std::to_string(hotCueOf(oneLibraryRow("t one.wav")))};
+        };
+        const auto oneBefore = oneNow();
         // The warm after an undo reads m.db: over before the test writes it.
         const auto noReader = [&] {
             require(waitUntil([] {
@@ -1398,16 +1407,12 @@ int main(int argc, char **argv)
         require(summary.value("error").toString().isEmpty(),
                 where + ": the save lands: " + summary.value("error").toString().toStdString());
         invalidate();
-        require(datGrid("t one.wav") == originalGrid["t one.wav"] && datGrid("t four.wav") == originalGrid["t four.wav"],
-                where + ": both tracks' grids back");
-        require(engineGrid("t one.wav") == originalEngineGrid["t one.wav"], where + ": Engine's grid back too");
-        require(std::abs(hotCueOf(pdbRow("t one.wav")) - onBeat) < 1.0
-                    && std::abs(hotCueOf(oneLibraryRow("t one.wav")) - onBeat) < 1.0,
-                where + ": rekordbox's cue points back on the beat");
+        require(datGrid("t four.wav") == originalGrid["t four.wav"], where + ": the other track's grid back");
+        require(oneNow() == oneBefore, where + ": the track's grids, cue points and kept originals as they were");
         require(blobNow() == damaged, where + ": the damaged blob left as it is");
-        require(notes.contains(QLatin1String("\"t one\" has damaged cue points in Engine: they were left as they are, "
-                                             "and the rest of its original analysis is back. Check its cue points in "
-                                             "Engine DJ.")),
+        require(notes.contains(QLatin1String("\"t one\" was not restored: its cue points in Engine are damaged. It "
+                                             "keeps the analysis it has, and its original stays kept. Check its cue "
+                                             "points in Engine DJ, then restore it again.")),
                 where + ": the summary names the track: " + notes.toStdString());
         require(!notes.contains(QLatin1String("had changed since")) && !notes.contains(QLatin1String("in Engine moved back")),
                 where + ": and says nothing else of its cue points in Engine: " + notes.toStdString());
@@ -1434,7 +1439,19 @@ int main(int argc, char **argv)
         restorer.warmKeptCounts(pioneer, engine);
         require(waitUntil([&] { return restorer.keptOriginalOf(pioneer, engine, fileOf("t one.wav")) == "both"; }),
                 where + ": offered again");
-        std::cout << "case " << where << " (damaged cue points in Engine: those alone stay, the save lands) OK\n";
+        restoreTrack("t one.wav");
+        require(session->pendingCount() == 1 && restorer.setMoveCuesBack(id, true), where + ", repaired: staged");
+        require(saveNow().value("error").toString().isEmpty(), where + ", repaired: the save lands");
+        invalidate();
+        require(datGrid("t one.wav") == originalGrid["t one.wav"]
+                    && engineGrid("t one.wav") == originalEngineGrid["t one.wav"]
+                    && std::abs(hotCueOf(pdbRow("t one.wav")) - onBeat) < 1.0,
+                where + ", repaired: its grids and cue points are back");
+        undoNow();
+        noReader();
+        invalidate();
+        require(oneNow() == oneBefore, where + ", repaired: undone");
+        std::cout << "case " << where << " (damaged cue points in Engine: the track stays as it is, the rest lands) OK\n";
     }
 
     // 9. A save with t one's restore in it that goes back.
