@@ -1724,7 +1724,43 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             return true;
         };
         try {
-            const BackupRecord copy = makeRecord(currentPaths, "pre-restore", {}, BackupOrigin::UserRequested, damaged);
+            BackupRecord copy = makeRecord(currentPaths, "pre-restore", {}, BackupOrigin::UserRequested, damaged);
+            // A database left out takes its sidecars along. Alone in the
+            // record, a -wal would be put back beside another generation of
+            // its database and replayed over it: restoreFromArchive() clears
+            // them only for a database it writes. Made again, since which
+            // files do not read is known only now.
+            std::set<std::string> leftOut;
+            for (const std::string &file : m_lastRestoreUncopied) {
+                leftOut.insert(application::normalizedPathKey(file));
+                if (pathFromUtf8(file).extension() == ".db") {
+                    for (const char *sidecar : {"-wal", "-shm", "-journal"}) {
+                        leftOut.insert(application::normalizedPathKey(file + sidecar));
+                    }
+                }
+            }
+            const auto isLeftOut = [&leftOut](const std::string &file) {
+                return leftOut.contains(application::normalizedPathKey(file));
+            };
+            if (std::any_of(copy.filePaths.begin(), copy.filePaths.end(), [&](const std::string &recorded) {
+                    return isLeftOut(pathToUtf8(resolveRecordedPath(recorded)));
+                })) {
+                if (!remove(copy.id)) {
+                    throw std::runtime_error("the copy " + copy.id + " holds the log of a damaged database and could not be removed");
+                }
+                std::vector<std::string> sidecars;
+                std::erase_if(currentPaths, [&](const std::string &file) {
+                    if (!isLeftOut(file)) {
+                        return false;
+                    }
+                    if (std::find(m_lastRestoreUncopied.begin(), m_lastRestoreUncopied.end(), file) == m_lastRestoreUncopied.end()) {
+                        sidecars.push_back(file);
+                    }
+                    return true;
+                });
+                m_lastRestoreUncopied.insert(m_lastRestoreUncopied.end(), sidecars.begin(), sidecars.end());
+                copy = makeRecord(currentPaths, "pre-restore", {}, BackupOrigin::UserRequested, damaged);
+            }
             if (copy.filePaths.empty() && moves.empty()) {
                 remove(copy.id); // every file was left out
             } else {

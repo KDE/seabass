@@ -593,7 +593,7 @@ int main()
         const DamagedFile damaged(saved.anlz, "anlz-after");
         const SaveLoopResult result = runUndo(saved);
         if (result.failedId != "undo:last-save" || !fs::exists(saved.anlz) || read(saved.anlz) != "anlz-before" || read(saved.pdb) != "pdb-after"
-            || result.rolledBack || !result.error.contains(QStringLiteral("ANLZ0000.EXT was damaged"))) {
+            || result.rolledBack || !result.error.contains(QStringLiteral("ANLZ0000.EXT was damaged")) || result.error.contains(QStringLiteral(".,"))) {
             std::cerr << "FAILED: an undo over a damaged file that fails later: \"" << read(saved.anlz) << "\" \"" << read(saved.pdb) << "\" rolled back "
                       << result.rolledBack << " " << result.error.toStdString() << std::endl;
             return 1;
@@ -657,6 +657,64 @@ int main()
         }
     }
     std::cout << "case 17 (an ordinary change is refused for a damaged file) OK\n";
+
+    // 18. A damaged database is left out of the undo's own copy with its
+    //     -wal, which reads: alone in a record, that log would be put beside
+    //     another generation of the database and replayed over it. The other
+    //     file of the save is copied as ever (#295).
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_database");
+        const SavedStick saved(scratch.path);
+        const fs::path db = scratch.path / "Engine Library" / "Database2" / "m.db";
+        const fs::path wal = pathFromUtf8(seabass::pathToUtf8(db) + "-wal");
+        write(db, "db-before");
+        write(wal, "wal-before");
+        const fs::path backupDir = scratch.path / "Seabass" / "backups";
+        const std::string record = FilesystemBackupStore(seabass::pathToUtf8(backupDir))
+                                       .backup({seabass::pathToUtf8(wal), seabass::pathToUtf8(saved.pdb), seabass::pathToUtf8(db)}, "engine-save")
+                                       .id;
+        write(db, "db-after");
+        write(wal, "wal-after");
+        const DamagedFile damaged(db, "db-after");
+        const SaveLoopResult result = runUndo(saved.pioneer, {{seabass::gui::pathToQString(backupDir), QString::fromStdString(record)}});
+        const std::vector<std::string> kept = keptBeforeTheUndo(scratch.path);
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        if (!result.error.isEmpty() || read(db) != "db-before" || read(wal) != "wal-before" || kept != std::vector<std::string>{"export.pdb"}
+            || !notes.contains(QStringLiteral("One file was damaged on the stick (m.db)"))) {
+            std::cerr << "FAILED: an undo over a damaged database: \"" << read(db) << "\" \"" << read(wal) << "\" " << result.error.toStdString()
+                      << " notes: " << notes.toStdString() << " kept";
+            for (const std::string &name : kept) {
+                std::cerr << " " << name;
+            }
+            std::cerr << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 18 (a damaged database is left out of the undo's copy with its -wal) OK\n";
+
+    // 19. The list of files waiting to be deleted is damaged as well: the
+    //     undo is refused before it restores anything. Refused after, the
+    //     damaged file it had replaced could not go back (#295).
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_list");
+        const SavedStick saved(scratch.path);
+        const fs::path list = seabass::infrastructure::paths::stickPendingDeletions(scratch.path);
+        write(list, "a list that does not read");
+        seabass::infrastructure::readStopsAtForTesting() = [list = seabass::pathToUtf8(list),
+                                                            file = saved.anlz](const std::string &path) -> std::optional<std::size_t> {
+            const bool damaged = path == list || (path == seabass::pathToUtf8(file) && read(file) == "anlz-after");
+            return damaged ? std::optional<std::size_t>(3) : std::nullopt;
+        };
+        const SaveLoopResult result = runUndo(saved);
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+        if (result.failedId != "undo:last-save" || read(saved.anlz) != "anlz-after" || read(saved.pdb) != "pdb-after"
+            || !keptBeforeTheUndo(scratch.path).empty()) {
+            std::cerr << "FAILED: an undo with a damaged list of pending deletions: \"" << read(saved.anlz) << "\" \"" << read(saved.pdb) << "\" rolled back "
+                      << result.rolledBack << " " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 19 (a damaged list of pending deletions refuses the undo before it writes) OK\n";
 
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;

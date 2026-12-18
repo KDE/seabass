@@ -618,6 +618,9 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // and not as a cancel (the pages decide on `cancelled` first).
         result.cancelled = false;
         if (changeUndoError && rollbackError && ctx.onlyLeftToOthers().isEmpty()) {
+            while (result.error.endsWith(QLatin1Char('.'))) {
+                result.error.chop(1); // one sentence with what follows
+            }
             result.error += QStringLiteral(", and putting back what it had already written failed (%1)")
                                 .arg(*changeUndoError);
         }

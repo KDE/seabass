@@ -181,7 +181,8 @@ public:
     // Files the last restore() replaced or removed without a copy of them in
     // its pre-restore record, as they are damaged on the stick and do not
     // read (#295): that record does not name them, so undoing the restore
-    // leaves them alone.
+    // leaves them alone. A database among them has its -wal, -shm and
+    // -journal here too, whether those read or not.
     const std::vector<std::string> &lastRestoreUncopied() const
     {
         return m_lastRestoreUncopied;

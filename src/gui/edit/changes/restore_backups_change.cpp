@@ -99,6 +99,19 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         }
     }
 
+    // The list of pending deletions, rewritten at the end, is copied before
+    // anything is restored: damaged, it refuses the undo while the stick is
+    // as it was. Later, a damaged file already replaced could not go back
+    // (#295). Inside this change, so a rollback of it puts the list back
+    // along with the catalogs.
+    const QString &catalogPath = ctx.rekordboxPath().isEmpty() ? ctx.enginePath() : ctx.rekordboxPath();
+    std::string pendingPath;
+    if (!catalogPath.isEmpty()) {
+        const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(catalogPath.toStdString());
+        pendingPath = pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot));
+        ctx.protectForThisChange(pendingPath);
+    }
+
     // Closed or pulled halfway, this undo is offered again (#271).
     {
         std::vector<std::string> ids;
@@ -137,14 +150,23 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             // A restore that fails moves back the files it had moved
             // (#103); only when it could not is the second sentence untrue,
             // and then the store's own message names the files instead.
+            // Nor is it said with a damaged file among them: replaced, that
+            // one stays, and the rollback names it (#295).
             return ChangeOutcome::failure(
                 QStringLiteral("Undo Last Save stopped at backup %1: %2.%3")
-                    .arg(it->id, QString::fromStdString(store.lastRestoreError()),
-                         store.lastRestoreLeftFilesMoved() ? QString()
-                                                           : QStringLiteral(" Nothing it had restored was kept.")));
+                    .arg(it->id,
+                         QString::fromStdString(store.lastRestoreError()),
+                         store.lastRestoreLeftFilesMoved() || !uncopied.empty() ? QString() : QStringLiteral(" Nothing it had restored was kept.")));
         }
         restored++;
         for (const std::string &file : store.lastRestoreUncopied()) {
+            // A sidecar goes with its damaged database, which is the one
+            // the person is told of.
+            const auto dash = file.rfind('-');
+            if (dash != std::string::npos && file.substr(0, dash).ends_with(".db") && uncopied.contains(file.substr(0, dash))) {
+                ctx.log().record("undo: no copy was kept of " + file + ", whose database was damaged on the stick");
+                continue;
+            }
             uncopied.insert(file);
         }
         kept += store.lastRestoreKept().size();
@@ -215,17 +237,11 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     // The rows are back now, so those files are not orphaned any more;
     // left listed, the page offered to delete files the library uses again
     // (deleting them was refused, but the list said otherwise).
-    const QString &catalogPath = ctx.rekordboxPath().isEmpty() ? ctx.enginePath() : ctx.rekordboxPath();
-    if (!catalogPath.isEmpty()) {
+    if (!pendingPath.empty()) {
         std::set<std::string> ids;
         for (const UndoableBackup &backup : m_backups) {
             ids.insert(backup.id.toStdString());
         }
-        const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(catalogPath.toStdString());
-        const std::string pendingPath = pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot));
-        // Rewritten inside this change, so a rollback of it puts the list
-        // back along with the catalogs.
-        ctx.protectForThisChange(pendingPath);
         // An undo that cannot drop these lines leaves the stick saying
         // two different things: the rows are back, and the files they
         // name are still listed as waiting to be deleted.
