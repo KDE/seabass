@@ -1599,6 +1599,16 @@ if(SEABASS_GUI AND Qt6_FOUND)
     # indirection (staged_save_bench -> seabass_edit -> seabass_core).
     target_link_libraries(staged_save_bench PRIVATE seabass_edit Qt6::Core SQLite::SQLite3)
 
+    # The undo copy of an Analyse again save on a stick built from the
+    # 1161-track fixture: what it declares, copies and writes, and where
+    # the time goes. Not built by default and not a test.
+    if(UNIX)
+        add_executable(undo_copy_bench EXCLUDE_FROM_ALL tools/undo_copy_bench.cpp)
+        target_include_directories(undo_copy_bench PRIVATE src)
+        target_compile_definitions(undo_copy_bench PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+        target_link_libraries(undo_copy_bench PRIVATE seabass_edit Qt6::Core SQLite::SQLite3 ZLIB::ZLIB)
+    endif()
+
     # Times a catalog read stage by stage (Tracks, Cues, Full) through the
     # GUI's own cache against a real stick, read-only. The evidence for the
     # progressive read: what a page pays before it can show a track.
