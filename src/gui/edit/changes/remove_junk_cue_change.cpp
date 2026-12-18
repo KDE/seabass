@@ -51,8 +51,13 @@ std::vector<domain::CuePoint> cuesWithoutJunk(std::vector<domain::CuePoint> cues
 {
     std::erase_if(cues, [&](const domain::CuePoint &cue) {
         const auto same = [&cue](const domain::CuePoint &other) { return sameCue(cue, other); };
-        return std::any_of(track.cues.begin(), track.cues.end(),
-                           [&](const domain::CuePoint &seen) { return domain::isJunkCue(seen) && same(seen); })
+        // Engine's memory cue is the player's CUE point, which the finder
+        // never lists (#61).
+        const bool enginesCuePoint =
+            track.format == "engine" && cue.kind == domain::CuePoint::Kind::Memory && cue.positionMs >= 0.0;
+        return (!enginesCuePoint
+                && std::any_of(track.cues.begin(), track.cues.end(),
+                               [&](const domain::CuePoint &seen) { return domain::isJunkCue(seen) && same(seen); }))
             || std::any_of(alsoRemove.begin(), alsoRemove.end(), same);
     });
     return cues;

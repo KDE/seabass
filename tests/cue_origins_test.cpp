@@ -2912,6 +2912,33 @@ void startCuesNow()
                   && !hasHotAt(after, EarlyPad, EarlyMs),
               "start cues now, marked row: the stray is gone: " + (after ? describe(after->cues) : std::string("unread")));
     }
+    // Engine's one memory cue is the player's CUE point, which its analysis
+    // puts in the first second: never listed as a stray (#61), so it stays
+    // when one is removed.
+    {
+        const Stick stick = freshStick("start_cues_now");
+        PathRow row = pathRow(stick, "engine");
+        if (!row.asRead) {
+            return check(false, "start cues now, main cue: the fixture's row");
+        }
+        row.asRead->format = "engine";
+        std::vector<CuePoint> cues = domain::withoutJunkCues(row.asRead->cues);
+        std::erase_if(cues, [](const CuePoint &cue) { return cue.kind == CuePoint::Kind::Memory; });
+        cues.push_back(earlyCue());
+        cues.push_back(memory(300.0));
+        putOnStick(stick, *row.asRead, cues);
+        row = pathRow(stick, "engine");
+        row.asRead->format = "engine";
+        check(hasMemoryAt(row.asRead, 300.0), "start cues now, main cue: it is there: " + describe(row.asRead->cues));
+        RemoveJunkCueChange counted(row.catalog, *row.asRead, {});
+        check(counted.unitsWritten() == 1, "start cues now, main cue: one cue counted, not "
+                                               + std::to_string(counted.unitsWritten()));
+        const SaveLoopResult result =
+            save(stick, {std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead, std::vector<CuePoint>{})});
+        const std::optional<Track> after = engineRowAsRead(stick);
+        check(result.error.isEmpty() && after && !hasHotAt(after, EarlyPad, EarlyMs) && hasMemoryAt(after, 300.0),
+              "start cues now, main cue: it stays, the stray goes: " + (after ? describe(after->cues) : std::string("unread")));
+    }
     // A OneLibrary row whose .DAT is gone: whatever comes of the save, the
     // cues the .EXT holds are not emptied out.
     const Stick stick = freshStick("start_cues_now");
