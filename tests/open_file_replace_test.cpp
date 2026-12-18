@@ -146,11 +146,13 @@ public:
         // Elsewhere the hooks are the other program's open file. On Windows
         // the handle is the real one, so they only note the first ask and
         // answer "no" (the real check gives the true answer).
-        const auto isHeld = [this, name = pathToUtf8(held)](const std::string &path) {
+        const auto isHeld = [this, held](const std::string &path) {
+            // The same file by `/` or by `\` is the same file on Windows.
+            const bool same = pathFromUtf8(path) == held;
 #if defined(_WIN32)
-            return path == name;
+            return same;
 #else
-            return m_open && path == name;
+            return m_open && same;
 #endif
         };
         const auto answer = [this, isHeld](const std::string &path) {
