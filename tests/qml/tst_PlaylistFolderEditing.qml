@@ -892,7 +892,7 @@ TestCase {
         staged(edits.movePlaylist(pioneer, engine, ["Picked"], ["Track IDs"], ""));
         saved(session);
         compare(edits.lastSavedSummary, "\"Picked\" moved to \"Track IDs\"");
-        staged(edits.renamePlaylist(pioneer, engine, "Track IDs/Picked", "Chosen"));
+        staged(edits.renamePlaylist(pioneer, engine, "Track IDs/Picked", "Chosen", ["Track IDs", "Picked"]));
         saved(session);
         compare(edits.lastSavedSummary, "\"Track IDs/Picked\" renamed to \"Track IDs/Chosen\"");
         staged(edits.deletePlaylist(pioneer, engine, "Track IDs/Chosen"));
