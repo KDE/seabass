@@ -4716,6 +4716,7 @@ int main()
                                     {"X/Sub", false, 12, 10, "Sub"}};
             // A playlist holding tracks and playlists reads as a folder.
             w.enginePlaylists = {{"X", true, 1}, {"X/Sub", false, 1}};
+            w.enginePlaylists[0].hasChildren = true;
             return w;
         }();
         const auto folded = [&](World w, std::optional<RekordboxBaseline> base,
@@ -4768,6 +4769,27 @@ int main()
                 std::cerr << "FAIL: conflict \"" << c.header.reasonText << "\"\n";
             }
             assert(noTracksChild(p) && p.membership.empty() && p.conflicts.empty() && p.playlistsToDelete.empty());
+        }
+        // Paired, no record, Engine's X emptied of its own tracks (only
+        // X/Sub under it): still Engine's playlist with a child, not a
+        // folder Seabass marked (#360), so no "rename one of the two"
+        // conflict; A and B go back into X.
+        {
+            World w = pioneer;
+            w.engine[0].playlists.clear();
+            w.engine[1].playlists.clear();
+            const auto p = folded(w, std::nullopt, pairs);
+            for (const auto &c : p.conflicts) {
+                std::cerr << "FAIL: conflict \"" << c.header.reasonText << "\"\n";
+            }
+            std::set<std::string> addedToX;
+            for (const auto &m : p.membership) {
+                if (m.kind == MembershipEdit::Kind::Add && m.playlistPath == "X") {
+                    addedToX.insert(m.pathKey);
+                }
+            }
+            assert(noTracksChild(p) && p.conflicts.empty() && removes(p) == 0 && p.playlistsToDelete.empty());
+            assert((addedToX == std::set<std::string>{"music/a.mp3", "music/b.mp3"}));
         }
         // Paired, recorded before the fold (the child its own playlist in
         // the record), rekordbox added D to the child: D goes into X.

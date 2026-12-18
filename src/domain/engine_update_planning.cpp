@@ -346,9 +346,10 @@ private:
     // Engine playlist members by Engine path, in Engine's order.
     std::map<std::string, std::vector<std::string>> eMembers;
     std::map<std::string, int> eCount;
-    // Whether Engine's node at a path is a folder, including an empty one a
-    // folder Seabass made, whose side store's mark reads folder=true (#360).
-    std::map<std::string, bool> eFolderAt;
+    // Whether Engine's node at a path is a folder only by its mark: one
+    // Seabass made, with no child yet (#360). A node with children is
+    // Engine's own folder, or its playlist with child playlists (#361).
+    std::map<std::string, bool> eMarkedFolderAt;
     // Engine playlist entries the plan cannot see, by Engine path: streaming
     // tracks and tracks with no key (not on the stick). Not in eMembers.
     std::map<std::string, std::vector<const Track *>> unseenIn;
@@ -715,7 +716,8 @@ private:
         // Two entries at one path are ambiguous whatever countAtPath says.
         for (const auto &playlist : in.enginePlaylists) {
             ++eCount[playlist.path];
-            eFolderAt[playlist.path] = eFolderAt[playlist.path] || playlist.folder;
+            eMarkedFolderAt[playlist.path] =
+                eMarkedFolderAt[playlist.path] || (playlist.folder && !playlist.hasChildren);
         }
         for (const auto &playlist : in.enginePlaylists) {
             auto &count = eCount[playlist.path];
@@ -1970,16 +1972,18 @@ private:
                 }
             }
             if (countAt(r.path) == 1 && !twinMovesAway) {
-                // Engine's node at the path is a folder -- an empty one
-                // Seabass made, whose mark reads folder=true, included
-                // (#360) -- where rekordbox has a playlist: a folder takes
+                // Engine's node at the path is an empty folder Seabass
+                // made, whose mark reads folder=true (#360), where rekordbox
+                // has a playlist: Engine shows it as a folder, which takes
                 // no tracks, so nothing is planned into it and nothing of
                 // the playlist is dropped silently either; the DJ decides.
-                // A node that already holds tracks (Engine's playlist with
-                // child playlists, which reads as a folder, #361) takes them.
+                // A node with children (Engine's playlist with child
+                // playlists, which reads as a folder, #361) takes the
+                // tracks, with tracks of its own or without; so does a
+                // marked node that already holds tracks.
                 const auto holding = eMembers.find(r.path);
                 const bool holdsTracks = holding != eMembers.end() && !holding->second.empty();
-                if (!r.folder && eFolderAt[r.path] && !holdsTracks) {
+                if (!r.folder && eMarkedFolderAt[r.path] && !holdsTracks) {
                     claimedEnginePaths.insert(r.path);
                     EngineUpdateConflict conflict;
                     conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
