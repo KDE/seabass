@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "folder_link.hpp"
 #include "scratch_path.hpp"
 #include "application/use_cases/open_stick_backup.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -306,6 +307,31 @@ int main(int argc, char **argv)
         fs::remove(archivePath);
         fs::rename(movedAside, archivePath);
         std::cout << "case 5e (retired copy put back when it is all there is) OK\n";
+    }
+
+    // The leftovers an open clears first (<cache>.old from an interrupted
+    // swap, <cache>.partial from an interrupted extraction) can hold a link.
+    // It goes as a name: what it leads to is the user's own folder and stays.
+    {
+        const fs::path outside = scratch / "outside-the-cache";
+        fs::create_directories(outside / "sub");
+        std::ofstream(outside / "kept.txt") << "the user's own file";
+        std::ofstream(outside / "sub" / "kept-too.txt") << "another";
+        const fs::path retired = fs::path(cache).concat(".old");
+        const fs::path partial = fs::path(cache).concat(".partial");
+        for (const fs::path &leftover : {retired, partial}) {
+            fs::create_directories(leftover / "inner");
+            std::ofstream(leftover / "inner" / "stale.txt") << "stale";
+            const std::string linked = seabass::testing::linkFolder(outside, leftover / "inner" / "to-outside");
+            assert(linked.empty());
+        }
+        const auto reopened = OpenStickBackup::execute(archivePath, cache);
+        assert(reopened.error.empty());
+        assert(!fs::exists(retired));
+        assert(!fs::exists(partial));
+        assert(fs::exists(outside / "kept.txt"));
+        assert(fs::exists(outside / "sub" / "kept-too.txt"));
+        std::cout << "case 5f (links inside the leftovers are removed as names, never followed) OK\n";
     }
 
     // The marker names the directory it was written for. Copy the cache

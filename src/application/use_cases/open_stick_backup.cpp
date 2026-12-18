@@ -83,11 +83,17 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
                 return result;
             }
         } else {
-            fs::remove_all(retired, ec);
-            if (fs::exists(retired, ec)) {
+            // removeTree, not remove_all: a link inside the old copy goes as
+            // a name, never followed into what it leads to, and a failure is
+            // told with the entry that stayed.
+            const auto cleared = infrastructure::removeTree(retired);
+            if (!cleared.ok() || fs::exists(retired, ec)) {
                 result.error = "A previous copy of this backup could not be cleared away (" + pathToUtf8(retired)
                                + "). Something still has a file in it open, possibly a scan of this "
                                  "backup that is still running in Seabass; wait for it and try again.";
+                if (!cleared.ok()) {
+                    result.error += " (" + pathToUtf8(cleared.failedAt) + ": " + cleared.error.message() + ")";
+                }
                 return result;
             }
         }
@@ -113,9 +119,10 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
     // with the marker missing.
     fs::path staging = cacheRoot;
     staging += ".partial";
-    fs::remove_all(staging, ec);
-    if (ec) {
-        result.error = "Could not clear the staging directory for the backup: " + ec.message();
+    const auto stagingCleared = infrastructure::removeTree(staging);
+    if (!stagingCleared.ok()) {
+        result.error = "Could not clear the staging directory for the backup: " + stagingCleared.error.message()
+                       + " (" + pathToUtf8(stagingCleared.failedAt) + ")";
         return result;
     }
     fs::create_directories(staging, ec);
