@@ -581,6 +581,30 @@ int main()
         std::cout << "case 7 (an error after staging removes the folder and is reported) OK\n";
     }
 
+    // An output folder this run did not make is never removed: not where
+    // making it fails (a file in the way), and not where it cannot even be
+    // looked at (on Windows such a path can be a folder full of files).
+    {
+        writeFile(root / "a file", "x");
+        const fs::path tooLong = root / std::string(300, 'n');
+        for (const fs::path &outDir : {root / "a file" / "out", tooLong}) {
+            std::vector<fs::path> removals;
+            AnonymizeLibrary::folderStaysForTesting() = [&](const fs::path &folder) {
+                removals.push_back(folder);
+                return true;
+            };
+            AnonymizeLibrary useCase;
+            const auto summary = useCase.execute(seabass::pathToUtf8(rekordboxSource), seabass::pathToUtf8(engineSource), seabass::pathToUtf8(outDir), AnonymizationOptions{});
+            AnonymizeLibrary::folderStaysForTesting() = nullptr;
+            assert(removals.empty() && "nothing was asked to be removed");
+            assert(!summary.succeeded() && summary.outputZipPath.empty());
+            assert(summary.outputError.find(seabass::pathToUtf8(outDir)) != std::string::npos && "the folder is named");
+            assert(summary.outputError.find("may still hold copies") == std::string::npos && "nothing was copied");
+        }
+        assert(fs::exists(root / "a file"));
+        std::cout << "case 8 (a folder this run did not make is never removed) OK\n";
+    }
+
     // A file that could not be removed is a failed export, on its own.
     //
     // These are the ones nothing in Seabass can anonymize, which is why

@@ -393,14 +393,13 @@ void removeRefusedOutput(const std::string &outputDir, AnonymizationSummary &sum
                            "library that are not anonymized. Delete it yourself, and do not share anything from it";
 }
 
-// Everything from the first copy on. May throw: execute() removes the
-// output folder then.
+// Everything from the first copy on, into the output folder execute() made.
+// May throw: execute() removes that folder then.
 void writeExport(const std::optional<std::string> &rekordboxRoot, const std::optional<std::string> &engineRoot,
                  const std::string &outputDir, const AnonymizationOptions &options, ProgressReporter &reporter,
                  AnonymizationSummary &summary)
 {
     const fs::path outputPath = pathFromUtf8(outputDir);
-    fs::create_directories(outputPath);
 
     // Set when a library whose anonymizer failed left its staging folder
     // behind and that folder could not be removed: no zip may be written
@@ -611,12 +610,21 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
                 return summary;
             }
         }
-        if (fs::exists(outputPath, ec)) {
-            if (!fs::is_directory(outputPath, ec)) {
+        // By the long form: on Windows the plain one says "not there" of a
+        // folder past MAX_PATH, whatever it holds.
+        const fs::path folder = infrastructure::longPathSafe(outputPath);
+        const bool there = fs::exists(folder, ec);
+        if (ec) {
+            summary.outputError = "the output location " + outputDir + " could not be looked at (" + ec.message()
+                                  + "); pick another one";
+            return summary;
+        }
+        if (there) {
+            if (!fs::is_directory(folder, ec)) {
                 summary.outputError = "the output location " + outputDir + " exists and is not a directory";
                 return summary;
             }
-            if (!fs::is_empty(outputPath, ec)) {
+            if (!fs::is_empty(folder, ec) || ec) {
                 summary.outputError = "the output directory " + outputDir + " already exists and is not empty; refusing to "
                                       "use it, since it would be removed when the zip is written. If it is the leftover "
                                       "of an earlier run that did not finish, delete it or choose another name";
@@ -625,12 +633,24 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
         }
     }
 
+    // Outside the try below: a folder that could not be made is not this
+    // run's, and is never removed. From here on it is: made now, or empty
+    // when it was looked at above.
+    std::error_code made;
+    fs::create_directories(infrastructure::longPathSafe(outputPath), made);
+    if (made) {
+        summary.outputError = "The export was not written: the folder " + outputDir + " could not be made ("
+                              + made.message() + "). Pick another place and export again.";
+        return summary;
+    }
+
     // A stick pulled while it is read, a disk that fills: whatever is thrown,
     // what was staged may be raw and goes.
     try {
         writeExport(rekordboxRoot, engineRoot, outputDir, options, reporter, summary);
     } catch (const std::exception &e) {
-        summary.outputError = std::string("The export was not written: ") + e.what();
+        summary.outputError = std::string("The export was not written: ") + e.what()
+                              + "\nCheck that the disk has room and the stick is still in, then export again.";
         removeRefusedOutput(outputDir, summary);
     }
     return summary;
