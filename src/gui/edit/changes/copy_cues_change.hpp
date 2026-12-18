@@ -54,6 +54,7 @@ private:
     // it has then.
     std::vector<std::vector<domain::CuePoint>> m_targetCues;
     std::vector<int> m_leftOutOf;  // by target
+    std::vector<int> m_startCuesReplacedOf;  // by target, as scanned
     int m_cuesLeftOut = 0;
     int m_startCuesReplaced = 0;
     bool m_anyMoved = false;

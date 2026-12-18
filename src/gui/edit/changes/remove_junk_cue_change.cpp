@@ -46,6 +46,7 @@ bool sameCue(const domain::CuePoint &a, const domain::CuePoint &b)
 // second, the rule the finder uses (domain::JunkCueFinder), and those of
 // `alsoRemove`, which that rule cannot see (a clustered hot cue sits past
 // the first second). Any other cue stays, one put on since the scan too.
+// How many of the scan's strays `cues` does not have: listedNotIn().
 std::vector<domain::CuePoint> cuesWithoutJunk(std::vector<domain::CuePoint> cues, const domain::Track &track,
                                               const std::vector<domain::CuePoint> &alsoRemove)
 {
@@ -61,6 +62,18 @@ std::vector<domain::CuePoint> cuesWithoutJunk(std::vector<domain::CuePoint> cues
             || std::any_of(alsoRemove.begin(), alsoRemove.end(), same);
     });
     return cues;
+}
+
+int listedNotIn(const std::vector<domain::CuePoint> &cues, const domain::Track &track,
+                const std::vector<domain::CuePoint> &alsoRemove)
+{
+    const std::vector<domain::CuePoint> kept = cuesWithoutJunk(track.cues, track, alsoRemove);
+    const auto has = [](const std::vector<domain::CuePoint> &in, const domain::CuePoint &cue) {
+        return std::any_of(in.begin(), in.end(), [&](const domain::CuePoint &other) { return sameCue(cue, other); });
+    };
+    return static_cast<int>(std::count_if(track.cues.begin(), track.cues.end(), [&](const domain::CuePoint &seen) {
+        return !has(kept, seen) && !has(cues, seen);
+    }));
 }
 
 // The writer of one save's stray-cue removals for one format.
@@ -150,6 +163,11 @@ int RemoveJunkCueChange::unitsWritten() const
     return static_cast<int>(m_track.cues.size() - cuesWithoutJunk(m_track.cues, m_track, m_alsoRemove).size());
 }
 
+int RemoveJunkCueChange::unitsSkipped() const
+{
+    return m_notFound;
+}
+
 QStringList RemoveJunkCueChange::formatsTouched() const
 {
     return {QString::fromStdString(m_track.format)};
@@ -190,8 +208,26 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
     }
     // From the cues the track has now: an earlier change of this save may
     // have written others than the scan saw (#264).
-    const std::vector<domain::CuePoint> remainingCues = cuesWithoutJunk(
-        cuesOnStickNow(ctx, root, m_track, w.engine.get()).value_or(m_track.cues), m_track, m_alsoRemove);
+    const std::vector<domain::CuePoint> cuesNow =
+        cuesOnStickNow(ctx, root, m_track, w.engine.get()).value_or(m_track.cues);
+    const std::vector<domain::CuePoint> remainingCues = cuesWithoutJunk(cuesNow, m_track, m_alsoRemove);
+    // One that is not where the scan saw it is not removed, and the summary
+    // counts it as skipped.
+    m_notFound = listedNotIn(cuesNow, m_track, m_alsoRemove);
+    if (m_notFound > 0) {
+        ctx.log().record("junk-cue: " + std::to_string(m_notFound) + " of " + std::to_string(unitsWritten())
+                         + " listed cue(s) of \"" + m_track.title + "\" (id=" + m_track.sourceId
+                         + ") not found where the scan saw them");
+        const std::string &name = m_track.title.empty() ? m_track.filename : m_track.title;
+        ctx.addSummaryNote(QStringLiteral("\"%1\" on %2: %3 of its %4 listed cue(s) were not removed. They are no "
+                                          "longer where the scan found them.")
+                               .arg(QString::fromStdString(name), formatLabel(m_track.format))
+                               .arg(m_notFound)
+                               .arg(unitsWritten()));
+    }
+    if (remainingCues.size() == cuesNow.size()) {
+        return ChangeOutcome::skip();
+    }
 
     if (format == "rekordbox") {
         const auto *pathIndex = sharedAnlzPathIndex(ctx, m_path);
@@ -248,7 +284,7 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
     } else {
         return ChangeOutcome::failure("Unknown library format: " + format);
     }
-    ctx.log().record("junk-cue: removed 0:00 memory cue from \"" + m_track.title + "\" (id=" + m_track.sourceId + ")");
+    ctx.log().record("junk-cue: removed " + std::to_string(cuesNow.size() - remainingCues.size()) + " cue(s) from \"" + m_track.title + "\" (id=" + m_track.sourceId + ")");
     return ChangeOutcome::success();
 }
 

@@ -2848,14 +2848,81 @@ void startCuesNow()
                 check(hasHotAt(row.asRead, EarlyPad, EarlyMs) == gone, name + ": as scanned: " + describe(row.asRead->cues));
                 putOnStick(stick, *row.asRead, gone ? without : with);
 
-                const SaveLoopResult result = save(stick, {changeOf(kind, format, row, without)});
+                const auto change = changeOf(kind, format, row, without);
+                const SaveLoopResult result = save(stick, {change});
                 check(result.error.isEmpty() && result.skippedIds.isEmpty(),
                       name + ": the change saves: " + result.error.toStdString());
+                // Of the two strays listed, the one gone since is told apart.
+                const bool missed = kind == Kind::Junk && gone;
+                check(change->unitsSkipped() == (missed ? 1 : 0), name + ": "
+                                                                      + std::to_string(change->unitsSkipped())
+                                                                      + " counted as not removed");
+                check(result.notes.size() == (missed ? 1 : 0),
+                      name + ": and said: " + result.notes.join(QLatin1Char('|')).toStdString());
                 const std::optional<Track> after = pathRow(stick, format).asRead;
                 check(after && hasHotAt(after, EarlyPad, EarlyMs) == !gone,
                       name + ": the stick's own: " + (after ? describe(after->cues) : std::string("unread")));
                 check(after && after->cues.size() == without.size() + (gone ? 0 : 1) - (kind == Kind::Junk ? 1 : 0),
                       name + ": and the others: " + (after ? describe(after->cues) : std::string("unread")));
+            }
+        }
+        // The only stray listed, gone since: nothing to remove, so the whole
+        // change is skipped and the track keeps what it has.
+        {
+            const std::string name = "start cues now, the only stray gone " + format;
+            const Stick stick = freshStick("start_cues_now");
+            PathRow row = pathRow(stick, format);
+            if (!row.asRead) {
+                check(false, name + ": the fixture's row");
+                continue;
+            }
+            row.asRead->format = format;
+            const std::vector<CuePoint> without = domain::withoutJunkCues(row.asRead->cues);
+            std::vector<CuePoint> with = without;
+            with.push_back(earlyCue());
+            putOnStick(stick, *row.asRead, with);
+            row = pathRow(stick, format);
+            row.asRead->format = format;
+            putOnStick(stick, *row.asRead, without);
+            const SaveLoopResult result =
+                save(stick, {std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead, std::vector<CuePoint>{})});
+            check(result.error.isEmpty() && result.skippedIds.size() == 1, name + ": skipped, not counted as removed");
+            check(result.notes.size() == 1, name + ": and said: " + result.notes.join(QLatin1Char('|')).toStdString());
+            const std::optional<Track> after = pathRow(stick, format).asRead;
+            check(after && after->cues.size() == without.size(),
+                  name + ": its cues stay: " + (after ? describe(after->cues) : std::string("unread")));
+        }
+        // A cue on the pad of one written, put in the first second since the
+        // scan or gone since: another number is replaced than the scan found,
+        // and the summary says which.
+        for (const Kind kind : {Kind::Restore, Kind::Copy}) {
+            for (const bool gone : {true, false}) {
+                const std::string name = std::string("start cues now, replaced by a ")
+                    + (kind == Kind::Copy ? "copy " : "restore ") + format + (gone ? ", gone since" : ", put on since");
+                const Stick stick = freshStick("start_cues_now");
+                PathRow row = pathRow(stick, format);
+                if (!row.asRead) {
+                    check(false, name + ": the fixture's row");
+                    continue;
+                }
+                row.asRead->format = format;
+                const std::vector<CuePoint> without = domain::withoutJunkCues(row.asRead->cues);
+                std::vector<CuePoint> with = without;
+                with.push_back(earlyCue());
+                putOnStick(stick, *row.asRead, gone ? with : without);
+                row = pathRow(stick, format);
+                row.asRead->format = format;
+                putOnStick(stick, *row.asRead, gone ? without : with);
+                std::vector<CuePoint> written = without;
+                written.push_back(earlyCue());
+                written.back().positionMs = 9000.0;
+                const SaveLoopResult result = save(stick, {changeOf(kind, format, row, written)});
+                const std::string said = result.notes.join(QLatin1Char('|')).toStdString();
+                check(result.error.isEmpty() && result.notes.size() == 1
+                          && said.find(gone ? ": 0 cue point(s)" : ": 1 cue point(s)") != std::string::npos
+                          && said.find(gone ? "not the 1 " : "not the 0 ") != std::string::npos,
+                      name + ": the summary has the save's number: " + said);
+                check(hasHotAt(pathRow(stick, format).asRead, EarlyPad, 9000.0), name + ": the cue is written");
             }
         }
         // Both in one save, whichever comes first: the stray goes, the

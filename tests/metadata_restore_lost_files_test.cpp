@@ -63,9 +63,12 @@
 //     backup's cues keep their first places.
 // 28. A library the stick has no row of any more keeps its lines in the
 //     backup, unless the stick's record has lines of it.
-// 29. An .EXT lost beside a whole .DAT, beat grid and cues together: a
+// 30. An .EXT lost beside a whole .DAT, beat grid and cues together: a
 //     memory cue in the first second, which only the .DAT still has, stays
 //     (#264).
+//
+// To run one alone, the test takes its place in main()'s list: one more
+// than the number here for 3 to 28, its number for 30.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1511,17 +1514,17 @@ void earlyCueOfTheDat()
             }
         }
     }
-    check(hasEarly(), "29: the early cue is on the stick");
+    check(hasEarly(), "30: the early cue is on the stick");
     lost.lose({"EXT"});
-    check(!hasEarly(), "29: the scan sees none without the .EXT");
+    check(!hasEarly(), "30: the scan sees none without the .EXT");
     c.scan();
     c.choose();
     c.controller->stage(c.rowOf(lost));
-    check(c.model->isMetadataStaged(c.indexOf(lost)) && c.model->isAnalysisStaged(c.indexOf(lost)), "29: both ticked");
+    check(c.model->isMetadataStaged(c.indexOf(lost)) && c.model->isAnalysisStaged(c.indexOf(lost)), "30: both ticked");
     const QVariantMap summary = c.save();
     check(summary.value(QStringLiteral("skipped")).toInt() == 0 && hasCueMore(tracksOf(c.root), lost.file, Rekordbox),
-          "29: the backup's cues are back: " + summary.value(QStringLiteral("notes")).toString().toStdString());
-    check(hasEarly(), "29: and the early cue is still there");
+          "30: the backup's cues are back: " + summary.value(QStringLiteral("notes")).toString().toStdString());
+    check(hasEarly(), "30: and the early cue is still there");
 }
 
 int main(int argc, char **argv)

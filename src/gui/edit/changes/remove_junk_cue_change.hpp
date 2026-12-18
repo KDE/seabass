@@ -39,6 +39,9 @@ public:
     // Every stray cue on this track, not one: apply() rewrites the cue
     // list without any of them.
     int unitsWritten() const override;
+    // Of those, the ones the last apply() did not find where the scan saw
+    // them.
+    int unitsSkipped() const override;
     QString verb() const override;
     QStringList formatsTouched() const override;
     QStringList targetPaths() const override { return {m_path}; }
@@ -49,6 +52,7 @@ private:
     QString m_path;
     domain::Track m_track;
     std::vector<domain::CuePoint> m_alsoRemove;
+    int m_notFound = 0;
 };
 
 }  // namespace seabass::gui

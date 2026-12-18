@@ -5656,7 +5656,7 @@ if(TARGET seabass_edit)
     # save did not touch is written back where it was.
     add_executable(engine_save_lead_in_test tests/engine_save_lead_in_test.cpp)
     target_include_directories(engine_save_lead_in_test PRIVATE src tests)
-    target_link_libraries(engine_save_lead_in_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop)
+    target_link_libraries(engine_save_lead_in_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB DjInterop SQLite::SQLite3)
     if(NOT WIN32)
         target_link_libraries(engine_save_lead_in_test PRIVATE ${CMAKE_DL_LIBS})
     endif()

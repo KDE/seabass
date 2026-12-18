@@ -57,10 +57,31 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "scratch_path.hpp"
 
+// After the rest: sqlcipher_dyn.hpp has constants its macros would replace.
+#include <sqlite3.h>
+
 using namespace seabass::gui;
 using seabass::domain::CuePoint;
 using seabass::domain::Track;
 namespace fs = std::filesystem;
+
+namespace
+{
+
+// The mark of Engine's rekordbox import on row `id` of `mdb`, an Engine 2
+// library, which keeps it in its Track table.
+bool setImportMark(const std::string &mdb, const std::string &id)
+{
+    sqlite3 *db = nullptr;
+    const bool opened = sqlite3_open_v2(mdb.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK;
+    const std::string sql = "UPDATE Track SET thirdPartySourceId = 1 WHERE id = " + id;
+    const bool done = opened && sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr) == SQLITE_OK
+        && sqlite3_changes(db) == 1;
+    sqlite3_close(db);
+    return done;
+}
+
+}  // namespace
 
 int main(int argc, char **argv)
 {
@@ -242,6 +263,12 @@ int main(int argc, char **argv)
     // nearer to 0 than the lead-in: it stays, as near to 0 as Engine holds one.
     {
         bare.cues = {CuePoint{CuePoint::Kind::Memory, 0, 10.0, "", ""}};
+        // On the stick too: the save keeps what is there then (#264).
+        seabass::infrastructure::engine::LibdjinteropEngineCueWriter(seabass::pathToUtf8(restoreLibrary))
+            .writeEngineStoredCues(restoreId, bare.cues);
+        const bool marked = setImportMark(seabass::pathToUtf8(restoreLibrary / "Database2" / "m.db"), restoreId);
+        assert(marked && "the row carries the import's mark");
+        (void)marked;
         restore(5000.0, std::nullopt);
         bare.cues.clear();
         auto db = djinterop::engine::load_database(seabass::pathToUtf8(restoreLibrary));

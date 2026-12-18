@@ -196,6 +196,21 @@ void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::
                      + " alone: its analysis file for cues is damaged or empty");
 }
 
+void noteStartCuesReplaced(SaveContext &ctx, const std::string &title, const std::string &format,
+                           const std::string &sourceId, const std::string &logTag, int scanned, int now)
+{
+    if (scanned == now) {
+        return;
+    }
+    ctx.addSummaryNote(QStringLiteral("\"%1\" on %2: %3 cue point(s) in its first second were replaced, not the %4 "
+                                      "the scan found. Its cue points changed after the scan.")
+                           .arg(QString::fromStdString(title), formatLabel(format))
+                           .arg(now)
+                           .arg(scanned));
+    ctx.log().record(logTag + ": replaced " + std::to_string(now) + " cue(s) in the first second of track id="
+                     + sourceId + " on " + format + ", " + std::to_string(scanned) + " at the scan");
+}
+
 std::vector<std::int64_t> mirrorIntoRowsSharingFiles(SaveContext &ctx,
                                                      infrastructure::onelibrary::OneLibraryCueWriter &mirror,
                                                      const std::string &pioneerRoot, const std::string &filePath,

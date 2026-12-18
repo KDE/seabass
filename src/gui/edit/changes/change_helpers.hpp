@@ -111,6 +111,13 @@ bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString 
 void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
                          const std::string &sourceId, const std::string &logTag, const QString &alsoLeft = {});
 
+// A write goes over the cues in a track's first second it has at save time
+// (#264), which need not be those the scan saw. The note and the log line
+// when it replaced `now` of them, not the `scanned` the page went by before
+// Save; nothing when the two agree.
+void noteStartCuesReplaced(SaveContext &ctx, const std::string &title, const std::string &format,
+                           const std::string &sourceId, const std::string &logTag, int scanned, int now);
+
 // "Rekordbox", "OneLibrary" or "Engine", as the pages name a library.
 QString formatLabel(const std::string &format);
 

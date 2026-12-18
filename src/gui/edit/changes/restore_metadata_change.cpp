@@ -654,12 +654,23 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                 row.analysisFile = ref.analysisFile;
             }
         }
+        int startCuesScanned = 0;
+        int startCuesReplaced = 0;
         try {
             // The track's cues in the first second stay where they are: the
             // ones it has now, not at the scan (#264).
             std::vector<domain::CuePoint> under =
                 cuesOnStickNow(ctx, m_path.toStdString(), row, engine)
                     .value_or(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));
+            // Counted as the page counts them (startCuesReplaced()).
+            const auto replacedOf = [&](const std::vector<domain::CuePoint> &target) {
+                int replaced = 0;
+                (void)domain::writtenOverStartCues(target, m_proposal.cuesFor(m_format.toStdString(), sourceId),
+                                                   engine != nullptr, &replaced);
+                return replaced;
+            };
+            startCuesScanned = replacedOf(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));
+            startCuesReplaced = replacedOf(under);
             if (engine) {
                 // The backup may hold rekordbox's whole milliseconds: a cue
                 // only that rounding away stays where Engine has it.
@@ -676,7 +687,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                     }
                     under = std::move(own);
                 }
-                infrastructure::engine::shiftCuePositions(now, asStored ? 0.0 : engine->cueTimelineShiftMs(sourceId));
+                infrastructure::engine::shiftCuePositions(now, asStored ? 0.0 : engine->storedCuesShiftMs(sourceId));
                 cues = domain::keepExistingPlaces(std::move(cues), now);
             }
             cues = domain::writtenOverStartCues(under, std::move(cues), engine != nullptr, nullptr,
@@ -698,6 +709,8 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         if (!engine) {
             m_cuesWritten = cues;
         }
+        noteStartCuesReplaced(ctx, track.title.empty() ? track.filename : track.title, m_format.toStdString(), sourceId,
+                              LogTag, startCuesScanned, startCuesReplaced);
         // Counted, because FormatWriteSession throws a scratch copy away
         // on a cancel when nothing was applied to it. Engine and
         // OneLibrary cues are written INTO that copy, so leaving them
