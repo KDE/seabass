@@ -56,6 +56,12 @@ set_target_properties(musicanalyze PROPERTIES
     # hidden either way, so the interface is what the headers mark.
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
+    # Before 1.0 the SOVERSION follows the minor version: 0.12.x is
+    # libmusicanalyze.so.0.12, and every minor version may break the binary
+    # interface (docs/binary-compatibility.md). From 1.0 on it is the major
+    # version. A static build ignores both.
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
 )
 target_compile_definitions(musicanalyze PRIVATE MUSICANALYZE_BUILDING)
 target_compile_features(musicanalyze PUBLIC cxx_std_20)

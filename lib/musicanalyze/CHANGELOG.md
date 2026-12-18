@@ -18,8 +18,8 @@ the last bit, and so is everything Seabass stores.
 
 ### Policy
 
-- Before 1.0 the SOVERSION follows the minor version (the shared build
-  itself comes with #309). The result structs stay plain value structs:
+- Before 1.0 the SOVERSION follows the minor version: the target's
+  `SOVERSION` is `0.12` (the shared build itself comes with #309). The result structs stay plain value structs:
   adding, removing or reordering a member, or changing its type, breaks
   the binary interface and raises SOVERSION. README, `version.hpp`,
   the main page and the new page say so.
