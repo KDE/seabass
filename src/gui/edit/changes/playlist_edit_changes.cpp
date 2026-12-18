@@ -615,7 +615,9 @@ std::optional<EngineMarksLocation> engineMarksLocation(const QString &enginePath
         return std::nullopt;
     }
     EngineMarksLocation loc;
-    loc.root = pathFromUtf8(stickRoot);
+    // One spelling of the separator: a root handed over with '/' and joined with
+    // fs::path's '\' would read C:/x/PIONEER<folder><uuid>.tsv on Windows.
+    loc.root = pathFromUtf8(stickRoot).make_preferred();
     loc.uuid = uuid;
     loc.file = infrastructure::local::engineFolderMarksFile(loc.root, uuid);
     return loc;
