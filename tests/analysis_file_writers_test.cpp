@@ -146,7 +146,6 @@ const std::map<std::string, Entry> &knownWriters()
          {Kind::NeverAnalysis, "analysis files copied into a new anonymised copy, which no cache entry names"}},
         {"infrastructure/sqlite_pending_journal.hpp", {Kind::NeverAnalysis, "a database and its journal kept aside"}},
         {"infrastructure/sqlite_settle_copy.cpp", {Kind::NeverAnalysis, "a database's copy, settled"}},
-        {"infrastructure/stick_backup/archive_journal.hpp", {Kind::NeverAnalysis, "the list of damaged files of a kept first backup"}},
         {"infrastructure/stick_backup/archive_vacuum.cpp",
          {Kind::NeverAnalysis, "a backup's database set unpacked into its working folder, and its vacuumed copy"}},
         {"infrastructure/stick_backup/backup_artwork_lookup.cpp", {Kind::NeverAnalysis, "a cover read from a backup"}},

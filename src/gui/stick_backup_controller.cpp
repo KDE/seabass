@@ -1272,7 +1272,8 @@ bool StickBackupController::renameArchiveTo(const QString &target)
     const fs::path toJournal = BackupStick::journalPathFor(to);
     if (infrastructure::isSymlinkOrJunction(to, ec) || ec
         || fs::symlink_status(to, ec).type() != fs::file_type::not_found
-        || infrastructure::entryHoldsBytes(toJournal)) {
+        || infrastructure::entryHoldsBytes(toJournal)
+        || infrastructure::entryHoldsBytes(infrastructure::stick_backup::journal::damagedListPathFor(to))) {
         // Someone else's archive already has this name. The collision
         // path handles choosing another; silently overwriting here would
         // destroy a backup.

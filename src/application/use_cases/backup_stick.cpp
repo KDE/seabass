@@ -236,13 +236,17 @@ struct OpenedArchive
                 // What an earlier run that did not finish mending left, and what this open found. Written down
                 // again, since only a committed backup of those files settles it.
                 damagedEntries = infrastructure::stick_backup::journal::readDamagedList(options.archivePath);
+                const std::size_t alreadyWritten = damagedEntries.size();
                 for (const std::string &name : recovered.damagedEntries) {
                     if (std::find(damagedEntries.begin(), damagedEntries.end(), name) == damagedEntries.end()) {
                         damagedEntries.push_back(name);
                     }
                 }
-                if (!damagedEntries.empty()) {
-                    infrastructure::stick_backup::journal::writeDamagedList(options.archivePath, damagedEntries);
+                if (damagedEntries.size() != alreadyWritten
+                    && !infrastructure::stick_backup::journal::writeDamagedList(options.archivePath, damagedEntries)) {
+                    // Without the list a mending run that stops leaves the next one knowing nothing.
+                    error = "could not write the list of damaged files of this backup beside it, so the backup was not started";
+                    return false;
                 }
             } else {
                 // Reading only, so read-only: a backup that is write
@@ -992,6 +996,7 @@ struct PendingBackup::Impl
         std::error_code ec;
         fs::remove(options.archivePath, ec);
         fs::remove(BackupStick::journalPathFor(options.archivePath), ec);
+        fs::remove(infrastructure::stick_backup::journal::damagedListPathFor(options.archivePath), ec);
         if (lock) {
             lock->releaseAndRemoveFile();
         }
@@ -1340,12 +1345,23 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     outcome.warnings = plan.walk.skipped;
     if (!opened.damagedEntries.empty()) {
         // The first backup was kept whole with damaged files (a leftover journal and a damaged byte): said here,
-        // where they are read from the stick again.
-        std::string names;
-        for (const std::string &name : opened.damagedEntries) {
-            names += (names.empty() ? "" : ", ") + name;
+        // where they are read from the stick again, or found no longer to be on it.
+        std::set<std::string> onStick;
+        for (const TreeEntry &entry : plan.walk.entries) {
+            onStick.insert(entry.relativePath);
         }
-        outcome.warnings.push_back("The earlier backup held damaged files, read from the stick again: " + names);
+        std::string again;
+        std::string gone;
+        for (const std::string &name : opened.damagedEntries) {
+            std::string &list = onStick.count(name) != 0 ? again : gone;
+            list += (list.empty() ? "" : ", ") + name;
+        }
+        if (!again.empty()) {
+            outcome.warnings.push_back("The earlier backup held damaged files, read from the stick again: " + again);
+        }
+        if (!gone.empty()) {
+            outcome.warnings.push_back("The earlier backup held damaged files that are no longer on the stick: " + gone);
+        }
     }
     // Deliberate skips (symlinks, excluded folders) are warnings the
     // walk explains; anything added after this line is a file the

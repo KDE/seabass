@@ -832,6 +832,13 @@ int main(int argc, char **argv)
         }
         assert(unverified == 0 && "a run that did not finish did not make the next one forget the damaged file");
         assert(!fs::exists(journal::damagedListPathFor(unfinishedPath)) && "and the list of damaged files is gone once it is mended");
+        // A list left beside a backup that is deleted goes with it (Manage Backups).
+        {
+            std::ofstream(journal::damagedListPathFor(unfinishedPath)) << "Contents/track.mp3\n";
+            const auto deleted = ManageStickBackups::remove(unfinishedPath);
+            assert(deleted.status == seabass::application::DeleteStickBackupResult::Status::Deleted);
+            assert(!fs::exists(journal::damagedListPathFor(unfinishedPath)) && "a deleted backup leaves no list of damaged files");
+        }
         std::cout << "case 12c (" << (crash ? "a crash after the first write" : "a cancelled and discarded run")
                   << " does not make the next backup forget the damaged file) OK\n";
     }

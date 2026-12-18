@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_file.hpp"
 
 namespace seabass::infrastructure::stick_backup
@@ -97,27 +99,26 @@ inline std::vector<std::string> readDamagedList(const std::filesystem::path &arc
     return names;
 }
 
-// An empty list removes the file. Written beside and renamed over, so a
-// crash leaves the old list or the new, never half of one.
-inline void writeDamagedList(const std::filesystem::path &archivePath, const std::vector<std::string> &names)
+// An empty list removes the file. Written the way the project writes a
+// file that must still be there after a crash (durable and atomic).
+// False: it could not be written, and the caller says so; the list is
+// what lets the next backup know which files to read again.
+inline bool writeDamagedList(const std::filesystem::path &archivePath, const std::vector<std::string> &names)
 {
     const std::filesystem::path path = damagedListPathFor(archivePath);
     std::error_code ec;
     if (names.empty()) {
         std::filesystem::remove(path, ec);
-        return;
+        return true;
     }
-    std::filesystem::path temporary = path;
-    temporary += ".new";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        for (const std::string &name : names) {
-            if (name.find('\n') == std::string::npos) {
-                out << name << '\n';
-            }
+    std::string text;
+    for (const std::string &name : names) {
+        if (name.find('\n') == std::string::npos) {
+            text += name;
+            text += '\n';
         }
     }
-    std::filesystem::rename(temporary, path, ec);
+    return infrastructure::writeFileDurablyAtomic(pathToUtf8(path), text);
 }
 
 }  // namespace journal
