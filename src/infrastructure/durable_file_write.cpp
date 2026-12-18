@@ -844,6 +844,9 @@ std::string damageReading(const std::string &path)
     if (stopAt) {
         came = std::min<std::uintmax_t>(came, *stopAt);
     }
+    // Closed before held() looks: on Windows that look opens the file shared
+    // with nobody, which our own open stream would refuse.
+    in.close();
     if (came == size || fs::file_size(file, ec) != size || ec || held()) {
         return {};
     }
