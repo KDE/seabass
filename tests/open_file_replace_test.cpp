@@ -142,17 +142,28 @@ public:
 #if defined(_WIN32)
         m_handle = CreateFileW(held.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         check(m_handle != INVALID_HANDLE_VALUE, "the other program has " + pathToUtf8(held.filename()));
-#else
-        const auto isHeld = [this, name = pathToUtf8(held)](const std::string &path) { return m_open && path == name; };
-        infrastructure::fileIsOpenForTesting() = [this, isHeld](const std::string &path) {
-            m_asked = m_asked || isHeld(path);
-            return isHeld(path);
-        };
-        infrastructure::fileIsUnreadableForTesting() = [this, isHeld](const std::string &path) {
-            m_asked = m_asked || isHeld(path);
-            return isHeld(path);
-        };
 #endif
+        // Elsewhere the hooks are the other program's open file. On Windows
+        // the handle is the real one, so they only note the first ask and
+        // answer "no" (the real check gives the true answer).
+        const auto isHeld = [this, name = pathToUtf8(held)](const std::string &path) {
+#if defined(_WIN32)
+            return path == name;
+#else
+            return m_open && path == name;
+#endif
+        };
+        const auto answer = [this, isHeld](const std::string &path) {
+            const bool held = isHeld(path);
+            m_asked = m_asked || held;
+#if defined(_WIN32)
+            return false;
+#else
+            return held;
+#endif
+        };
+        infrastructure::fileIsOpenForTesting() = answer;
+        infrastructure::fileIsUnreadableForTesting() = answer;
         m_thread = std::thread([this, held, changes, time] {
             while (!m_asked && !m_stop) {
                 std::this_thread::sleep_for(5ms);
