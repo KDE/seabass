@@ -613,7 +613,15 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
         // By the long form: on Windows the plain one says "not there" of a
         // folder past MAX_PATH, whatever it holds.
         const fs::path folder = infrastructure::longPathSafe(outputPath);
-        const bool there = fs::exists(folder, ec);
+        // Through a link, the raw copies would be made in the folder it
+        // leads to and stay there: removing a link leaves what it points at.
+        if (infrastructure::folderKind(outputPath, ec) == infrastructure::FolderKind::Link) {
+            summary.outputError = "The export was not written: " + outputDir + " is a link to another folder, where "
+                                  "copies of your library that are not anonymized would be left behind. Pick a folder "
+                                  "that is not a link, or a new name, and export again.";
+            return summary;
+        }
+        const bool there = !ec && fs::exists(folder, ec);
         if (ec) {
             summary.outputError = "the output location " + outputDir + " could not be looked at (" + ec.message()
                                   + "); pick another one";

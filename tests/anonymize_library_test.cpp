@@ -23,6 +23,7 @@
 #include "infrastructure/rekordbox/pdb_lookup.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
+#include "folder_link.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::application;
@@ -603,6 +604,30 @@ int main()
         }
         assert(fs::exists(root / "a file"));
         std::cout << "case 8 (a folder this run did not make is never removed) OK\n";
+    }
+
+    // An output folder that is a link: the library's raw copies would be
+    // written into the folder it leads to and stay there, as removing a
+    // link removes only the link. Refused before anything is copied, with
+    // a separator after the name too.
+    {
+        const fs::path elsewhere = root / "elsewhere";
+        fs::create_directories(elsewhere);
+        const fs::path link = root / "linked out";
+        const std::string linked = seabass::testing::linkFolder(elsewhere, link);
+        assert(linked.empty() && "the test needs a link");
+        for (const std::string &outDir : {seabass::pathToUtf8(link), seabass::pathToUtf8(link) + "/"}) {
+            AnonymizeLibrary useCase;
+            const auto summary = useCase.execute(seabass::pathToUtf8(rekordboxSource), seabass::pathToUtf8(engineSource), outDir, AnonymizationOptions{});
+            assert(fs::is_empty(elsewhere) && "nothing is written through the link");
+            assert(!summary.succeeded() && summary.outputZipPath.empty());
+            assert(summary.outputError.find("is a link to another folder") != std::string::npos);
+            assert(summary.outputError.find(outDir) != std::string::npos);
+            assert(fs::exists(link) && "the link is the person's, and stays");
+        }
+        const std::string unlinked = seabass::testing::unlinkFolder(link);
+        assert(unlinked.empty());
+        std::cout << "case 9 (an output folder that is a link is refused) OK\n";
     }
 
     // A file that could not be removed is a failed export, on its own.
