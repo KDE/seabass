@@ -3575,6 +3575,31 @@ TestCase {
         waitForRendering(list);
         return {popup: popup, list: list};
     }
+    // The popup's cover plays its track as a Browse row's does: hovering
+    // it shows the play key, and pressing it has the page's player load that
+    // track. The row's drag area lies over the cover and must pass the click.
+    function test_thePopupCoverPlaysItsTrack() {
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        const row = p.list.itemAtIndex(1);
+        const cover = findChild(row, "playlistPopupCover");
+        verify(cover !== null, "the popup row has a playable cover");
+        const key = findChild(cover, "rowPlayButton");
+        verify(key !== null);
+        compare(key.visible, false, "no key before the pointer comes");
+        mouseMove(cover, cover.width / 2, cover.height / 2);
+        tryCompare(key, "visible", true);
+        tryCompare(key, "enabled", true);
+        const wanted = row.modelData.sourceId;
+        verify(wanted.length > 0);
+        mouseClick(cover);
+        tryCompare(realPlayback, "currentSourceId", wanted);
+        tryCompare(cover, "isCurrentTrack", true, 5000, "and the popup shows it as playing");
+        realPlayback.stop();
+        p.popup.close();
+        cleanupExperimental();
+    }
+
     // The payload a drag of row `index` of the popup carries, by pressing
     // and moving on the row as the person would.
     function popupPayload(p, index) {

@@ -3739,7 +3739,7 @@ Page {
             return have;
         }
         const popup = playlistPopupComponent.createObject(root, {
-            playlist: name, host: root, controller: scanController, editController: root.playlistEditController,
+            playlist: name, host: root, playbackController: root.playbackController, controller: scanController, editController: root.playlistEditController,
             dragToken: root.popupDragToken, renamesWhenOpened: root.renamesInvolving(name),
             keyNotation: root.appSettingsController.keyNotation, appSettings: root.appSettingsController,
             transientParent: root.Window.window});
@@ -3764,7 +3764,7 @@ Page {
         }
         const popup = playlistPopupComponent.createObject(root, {
             playlist: key, folder: true, folderName: name, folderPlaylists: playlists,
-            host: root, controller: scanController, editController: root.playlistEditController,
+            host: root, playbackController: root.playbackController, controller: scanController, editController: root.playlistEditController,
             dragToken: root.popupDragToken, renamesWhenOpened: "",
             keyNotation: root.appSettingsController.keyNotation, appSettings: root.appSettingsController,
             transientParent: root.Window.window});
@@ -4316,6 +4316,12 @@ Page {
         root.playbackController.load(root.format, root.currentPath(), row.sourceId, row.filePath, row.title,
             row.artist, row.artworkPath, row.cues);
         root.openDetails(row);
+    }
+    // A track played from a playlist's window: the row of the list, which
+    // carries the cues, when it is there, else the window's own.
+    function playPopupTrack(track) {
+        const at = scanController.tracks.indexOfSourceId(track.sourceId);
+        root.playRow(at >= 0 ? scanController.tracks.trackAt(at) : track);
     }
     // A recording plays as the Recordings page plays one: a file no catalog
     // lists, with no queue (offerQueue()) and no details pane.

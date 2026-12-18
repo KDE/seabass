@@ -42,6 +42,8 @@ Window {
     property var editController: null
     // The ScanPage, which owns the drag card (trackDragCard.canDrag).
     property var host: null
+    // The player the covers' keys play through (the page's own).
+    property var playbackController: null
     // Put in every drag's payload: the page takes only its own.
     property string dragToken: ""
     // The staged renames that involved this name when the window opened
@@ -301,16 +303,25 @@ Window {
                 anchors.leftMargin: Theme.tightSpacing
                 anchors.rightMargin: Theme.tightSpacing
                 spacing: Theme.rowSpacing
-                Rectangle {
+                // The cover plays the track as a Browse row's does. The row's
+                // MouseArea (the drag) lies over it and takes the press, so
+                // its click is passed on to the cover's key below.
+                PlayableCover {
+                    id: cover
+                    objectName: "playlistPopupCover"
                     Layout.preferredWidth: root.coverSize
                     Layout.preferredHeight: root.coverSize
-                    color: Theme.surface
-                    radius: Theme.coverRadius(Math.min(width, height))
-                    ArtworkImage {
-                        anchors.fill: parent
-                        source: row.modelData.artworkPath
-                        fallbackSource: row.modelData.fallbackArtworkPath
-                    }
+                    source: row.modelData.artworkPath
+                    fallbackSource: row.modelData.fallbackArtworkPath
+                    playbackController: root.playbackController
+                    playSource: root.host ? ({format: root.host.format, libraryPath: root.host.currentPath(),
+                                              sourceId: row.modelData.sourceId}) : ({})
+                    playFilePath: (row.modelData.streamingSource || "").length === 0
+                        ? row.modelData.filePath || "" : ""
+                    trackFilePath: row.modelData.filePath || ""
+                    unavailableText: qsTr("No audio file for this track on the stick")
+                    rowHovered: area.containsMouse
+                    onPlayRequested: root.host.playPopupTrack(row.modelData)
                 }
                 // Compact: title and artist on one line; otherwise two.
                 GridLayout {
@@ -411,6 +422,13 @@ Window {
                         dragSource.Drag.hotSpot = area.pressedAt;
                         root.dragRunning = true;
                         dragSource.Drag.active = true;
+                    }
+                }
+                onClicked: mouse => {
+                    // A press on the cover is the key's, unless it was a drag.
+                    if (!area.started && cover.playKey.visible && cover.playKey.enabled
+                        && cover.contains(area.mapToItem(cover, mouse.x, mouse.y))) {
+                        cover.press();
                     }
                 }
                 onReleased: area.started = false
