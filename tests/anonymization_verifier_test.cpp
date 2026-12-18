@@ -144,6 +144,44 @@ int main(int argc, char **argv)
         std::cout << "case 1 (the fixture passes apart from its two known-dirty files) OK\n";
     }
 
+    // MANIFEST.txt is prose, but it has no reason to hold a path: those
+    // carry the user's name and the stick's. What the submitter typed as
+    // hardware and notes is theirs to say and is left alone.
+    {
+        const fs::path manifest = copy / "MANIFEST.txt";
+        std::ifstream in(manifest, std::ios::binary);
+        const std::string pristine((std::istreambuf_iterator<char>(in)), {});
+        in.close();
+        const auto problemsWith = [&](const std::string &text) {
+            {
+                std::ofstream out(manifest, std::ios::binary | std::ios::trunc);
+                out << text;
+            }
+            int found = 0;
+            for (const std::string &problem : infrastructure::verifyAnonymizedExport(pathToUtf8(copy)).problems) {
+                if (problem.find("MANIFEST.txt") != std::string::npos) {
+                    ++found;
+                    assert(problem.find("jane") == std::string::npos && "the report does not repeat the path");
+                }
+            }
+            return found;
+        };
+        const std::string head = "Seabass anonymized library export\n\nHardware (as entered by the submitter): ";
+        for (const std::string &path : {"/media/jane/STICK/PIONEER", "C:\\Users\\jane\\STICK", "C:/Users/jane", "\\\\nas\\jane"}) {
+            assert(problemsWith(head + "x\nNotes (as entered by the submitter): y\n\nrekordbox:\nFAILED: no library found at " + path + "\n") == 1);
+            assert(problemsWith(head + "x\nNotes (as entered by the submitter): y\n\nEngine:\nFAILED: could not read \"" + path + "\": gone\n") == 1);
+        }
+        assert(problemsWith(head + "on /dev/sdb\nNotes (as entered by the submitter): mounted at /media/x\nand C:\\x\n\nrekordbox:\nTracks anonymized: 1\n") == 0);
+        {
+            std::ofstream out(manifest, std::ios::binary | std::ios::trunc);
+            out << pristine;
+        }
+        if (pristine.empty()) {
+            fs::remove(manifest, ec);
+        }
+        std::cout << "a path in MANIFEST.txt is a problem, the submitter's own words are not OK\n";
+    }
+
     // Layout: anything the manifest does not account for is a leak,
     // because it was never anonymized by anything.
     {

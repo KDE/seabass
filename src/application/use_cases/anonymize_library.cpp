@@ -126,6 +126,13 @@ void writeFileListing(const fs::path &listingPath, const fs::path &stickRoot, in
     filesListed = static_cast<int>(rows.size());
 }
 
+// What the manifest says of a library that failed. Never the error itself:
+// that names files by their full path, which holds the user's and the
+// stick's name, and this page goes to whoever gets the export (#298).
+constexpr const char *FailedInManifest =
+    "FAILED: this library could not be anonymized, so nothing of it is in this\n"
+    "export. Seabass showed the reason to the submitter.\n";
+
 void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &summary,
                     const AnonymizationOptions &options)
 {
@@ -145,7 +152,7 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
             m << "Distinct artists renamed: " << summary.rekordboxArtistsRenamed << "\n";
             m << "Playlists/folders renamed: " << summary.rekordboxPlaylistsRenamed << "\n";
         } else {
-            m << "FAILED: " << summary.rekordboxError << "\n";
+            m << FailedInManifest;
         }
         m << "\n";
     }
@@ -157,11 +164,11 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
             if (summary.engineTracksRefused > 0) {
                 m << "\n*** WARNING: " << summary.engineTracksRefused
                   << " track(s) could NOT be anonymized and still hold their real\n"
-                     "    title, artist and file path. Reason: " << summary.engineFirstRefusalReason << "\n"
+                     "    title, artist, file path or cue names.\n"
                      "    DO NOT SHARE THIS EXPORT.\n";
             }
         } else {
-            m << "FAILED: " << summary.engineError << "\n";
+            m << FailedInManifest;
         }
         m << "\n";
     }
@@ -311,7 +318,7 @@ bool AnonymizationSummary::succeeded() const
     // of two checks happens to catch it.
     // A failed verification is a failed export: no zip was written.
     return anyAttempted && !anyFailed && !verificationFailed && outputError.empty()
-        && unanonymizableFilesLeftBehind.empty() && rowsNotAnonymized.empty();
+        && refusalReason().empty();
 }
 
 std::function<bool(const fs::path &)> &AnonymizeLibrary::folderStaysForTesting()
@@ -335,88 +342,65 @@ std::string AnonymizationSummary::refusalReason() const
     };
     std::string reason;
     if (!rowsNotAnonymized.empty()) {
-        reason += "the export was not written, because some names or texts in the rekordbox library could not be "
+        reason += "The export was not written, because some names or texts in the rekordbox library could not be "
                   "replaced:\n"
                   + listed(rowsNotAnonymized) + "Please report this with the lines above.";
     }
+    // The verifier reads titles and paths back, but not the names of cues
+    // and loops: an Engine track refused at those would pass it.
+    if (engineTracksRefused > 0) {
+        reason += (reason.empty() ? "" : "\n");
+        reason += "The export was not written, because " + std::to_string(engineTracksRefused)
+            + " track(s) in the Engine library could not be anonymized. The first reason:\n  " + engineFirstRefusalReason
+            + "\nPlease report this with the lines above.";
+    }
     if (!unanonymizableFilesLeftBehind.empty()) {
         reason += (reason.empty() ? "" : "\n");
-        reason += "the export was not written, because files that cannot be anonymized could not be removed from it:\n"
+        reason += "The export was not written, because files that cannot be anonymized could not be removed from it:\n"
                   + listed(unanonymizableFilesLeftBehind)
                   + "Close other programs that may be using the export folder, then export again.";
     }
     return reason;
 }
 
-AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> &rekordboxRoot,
-                                                const std::optional<std::string> &engineRoot,
-                                                const std::string &outputDir, const AnonymizationOptions &options,
-                                                ProgressReporter &reporter)
+namespace
 {
-    AnonymizationSummary summary;
-    const fs::path outputPath = pathFromUtf8(outputDir);
 
-    // The staging directory is created here and removed at the end, so it
-    // must be ours from the start. A user who typed an existing folder as
-    // the output ("/home/me/Music", with the .zip stripped by the GUI)
-    // would otherwise get that folder zipped and deleted. Refuse anything
-    // that already holds content, anything inside a library being read,
-    // and anything that would swallow one.
-    {
-        std::error_code ec;
-        const auto normalized = [&ec](const fs::path &p) { return pathToUtf8(fs::absolute(p, ec).lexically_normal()); };
-        const auto contains = [](const std::string &outer, const std::string &inner) {
-            return outer == inner || pathIsUnder(inner, outer);
-        };
-        const std::string out = normalized(outputPath);
-        for (const auto &source : {rekordboxRoot, engineRoot}) {
-            if (!source) {
-                continue;
-            }
-            const std::string catalog = normalized(pathFromUtf8(*source));
-            if (contains(catalog, out) || contains(out, catalog)) {
-                summary.outputError = "the output location " + outputDir + " overlaps the library being read (" + *source
-                                      + "); pick a folder of its own";
-                return summary;
-            }
-        }
-        if (fs::exists(outputPath, ec)) {
-            if (!fs::is_directory(outputPath, ec)) {
-                summary.outputError = "the output location " + outputDir + " exists and is not a directory";
-                return summary;
-            }
-            if (!fs::is_empty(outputPath, ec)) {
-                summary.outputError = "the output directory " + outputDir + " already exists and is not empty; refusing to "
-                                      "use it, since it would be removed when the zip is written. If it is the leftover "
-                                      "of an earlier run that did not finish, delete it or choose another name";
-                return summary;
-            }
-        }
+// Removes a folder of the export's own.
+void removeTree(const fs::path &folder)
+{
+    if (const auto &stays = AnonymizeLibrary::folderStaysForTesting(); stays && stays(folder)) {
+        return;
     }
+    infrastructure::removeTreeDeepestFirst(folder);
+}
 
+// Removes the whole output folder of an export that is refused. What is in
+// it may be unscrubbed, so a folder that stays is said, after whatever else
+// went wrong. An empty one that stays holds nothing to warn about.
+void removeRefusedOutput(const std::string &outputDir, AnonymizationSummary &summary)
+{
+    const fs::path outputPath = pathFromUtf8(outputDir);
+    removeTree(outputPath);
+    const fs::path folder = infrastructure::longPathSafe(outputPath);
+    std::error_code ec;
+    const bool there = fs::exists(folder, ec);
+    if (!ec && (!there || fs::is_empty(folder, ec)) && !ec) {
+        return;
+    }
+    summary.outputError += (summary.outputError.empty() ? "" : "\n");
+    summary.outputError += "the folder " + outputDir + " could not be removed and may still hold copies of your "
+                           "library that are not anonymized. Delete it yourself, and do not share anything from it";
+}
+
+// Everything from the first copy on. May throw: execute() removes the
+// output folder then.
+void writeExport(const std::optional<std::string> &rekordboxRoot, const std::optional<std::string> &engineRoot,
+                 const std::string &outputDir, const AnonymizationOptions &options, ProgressReporter &reporter,
+                 AnonymizationSummary &summary)
+{
+    const fs::path outputPath = pathFromUtf8(outputDir);
     fs::create_directories(outputPath);
-
-    const auto removeTree = [](const fs::path &folder) {
-        if (const auto &stays = folderStaysForTesting(); stays && stays(folder)) {
-            return;
-        }
-        infrastructure::removeTreeDeepestFirst(folder);
-    };
-
-    // Removes the whole output folder of an export that is refused. What
-    // is in it may be unscrubbed, so a folder that stays is said. An empty
-    // one that stays holds nothing to warn about.
-    const auto removeRefusedOutput = [&] {
-        removeTree(outputPath);
-        const fs::path folder = infrastructure::longPathSafe(outputPath);
-        std::error_code ec;
-        const bool there = fs::exists(folder, ec);
-        if (!ec && (!there || fs::is_empty(folder, ec)) && !ec) {
-            return;
-        }
-        summary.outputError = "the folder " + outputDir + " could not be removed and may still hold copies of your "
-                              "library that are not anonymized. Delete it yourself, and do not share anything from it";
-    };
 
     // Set when a library whose anonymizer failed left its staging folder
     // behind and that folder could not be removed: no zip may be written
@@ -485,6 +469,18 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
                                                      result.unremovedUnanonymizableFiles.end());
     }
 
+    // Checked before anything else is done: a failed library's staging
+    // folder that could not be removed still holds raw, never-scrubbed
+    // copies, so no zip may be written at all (#298), and running the
+    // verifier would only add the misleading "this export still held real
+    // data" message after an ordinary copy error. The copy failure is
+    // reported, and so is the output folder if it cannot be removed now
+    // either.
+    if (failedStagingLeftBehind) {
+        removeRefusedOutput(outputDir, summary);
+        return;
+    }
+
     std::uintmax_t rekordboxBytes = infrastructure::directoryTreeSizeBytes(outputPath / "rekordbox");
     std::uintmax_t engineBytes = infrastructure::directoryTreeSizeBytes(outputPath / "engine");
     summary.outputSizeBytes = rekordboxBytes + engineBytes;
@@ -516,18 +512,6 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
         summary.manifestText = manifestContent.str();
     }
 
-    // A failed library's staging folder that could not be removed is
-    // checked FIRST, before anything below: it still holds raw,
-    // never-scrubbed copies, so no zip may be written at all (#298), and
-    // running the verifier would only add the misleading "this export
-    // still held real data" message after an ordinary copy error. The
-    // copy failure is reported, and so is the output folder if it cannot
-    // be removed now either.
-    if (failedStagingLeftBehind) {
-        removeRefusedOutput();
-        return summary;
-    }
-
     // outputDir was only ever a staging area -- the actual deliverable
     // is one zip file, not a directory tree the user has to remember to
     // zip themselves before emailing it. fs::path's own manipulation
@@ -555,17 +539,17 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     // analysis file, which looks exactly like every other .DAT beside
     // it while still carrying the real path of a deleted track. See #35
     // for why that removal can fail at all.
-    if (!summary.unanonymizableFilesLeftBehind.empty() || !summary.rowsNotAnonymized.empty()) {
-        removeRefusedOutput();
-        return summary;
+    if (!summary.refusalReason().empty()) {
+        removeRefusedOutput(outputDir, summary);
+        return;
     }
 
     auto verification = infrastructure::verifyAnonymizedExport(outputDir);
     if (!verification.ok) {
         summary.verificationFailed = true;
         summary.verificationReport = verification.describe();
-        removeRefusedOutput();
-        return summary;
+        removeRefusedOutput(outputDir, summary);
+        return;
     }
 
     // Last thing before zipping: SQLite's side files, recreated by the
@@ -591,7 +575,64 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     // returns on one -- it spins instead of reporting that it is stuck.
     // See infrastructure/long_paths.hpp.
     infrastructure::removeTreeDeepestFirst(outputPath);
+}
 
+}  // namespace
+
+AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> &rekordboxRoot,
+                                                const std::optional<std::string> &engineRoot,
+                                                const std::string &outputDir, const AnonymizationOptions &options,
+                                                ProgressReporter &reporter)
+{
+    AnonymizationSummary summary;
+    const fs::path outputPath = pathFromUtf8(outputDir);
+
+    // The staging directory is created here and removed at the end, so it
+    // must be ours from the start. A user who typed an existing folder as
+    // the output ("/home/me/Music", with the .zip stripped by the GUI)
+    // would otherwise get that folder zipped and deleted. Refuse anything
+    // that already holds content, anything inside a library being read,
+    // and anything that would swallow one.
+    {
+        std::error_code ec;
+        const auto normalized = [&ec](const fs::path &p) { return pathToUtf8(fs::absolute(p, ec).lexically_normal()); };
+        const auto contains = [](const std::string &outer, const std::string &inner) {
+            return outer == inner || pathIsUnder(inner, outer);
+        };
+        const std::string out = normalized(outputPath);
+        for (const auto &source : {rekordboxRoot, engineRoot}) {
+            if (!source) {
+                continue;
+            }
+            const std::string catalog = normalized(pathFromUtf8(*source));
+            if (contains(catalog, out) || contains(out, catalog)) {
+                summary.outputError = "the output location " + outputDir + " overlaps the library being read (" + *source
+                                      + "); pick a folder of its own";
+                return summary;
+            }
+        }
+        if (fs::exists(outputPath, ec)) {
+            if (!fs::is_directory(outputPath, ec)) {
+                summary.outputError = "the output location " + outputDir + " exists and is not a directory";
+                return summary;
+            }
+            if (!fs::is_empty(outputPath, ec)) {
+                summary.outputError = "the output directory " + outputDir + " already exists and is not empty; refusing to "
+                                      "use it, since it would be removed when the zip is written. If it is the leftover "
+                                      "of an earlier run that did not finish, delete it or choose another name";
+                return summary;
+            }
+        }
+    }
+
+    // A stick pulled while it is read, a disk that fills: whatever is thrown,
+    // what was staged may be raw and goes.
+    try {
+        writeExport(rekordboxRoot, engineRoot, outputDir, options, reporter, summary);
+    } catch (const std::exception &e) {
+        summary.outputError = std::string("The export was not written: ") + e.what();
+        removeRefusedOutput(outputDir, summary);
+    }
     return summary;
 }
 

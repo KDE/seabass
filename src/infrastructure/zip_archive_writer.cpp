@@ -198,6 +198,23 @@ void writeZipArchive(const fs::path &sourceDir, const fs::path &zipPath)
         throw std::runtime_error("writeZipArchive: could not open " + pathToUtf8(zipPath) + " for writing");
     }
 
+    // What a write that fails leaves is no archive. Only a file: the path
+    // may name a device.
+    struct Unfinished
+    {
+        std::ofstream &out;
+        const fs::path &path;
+        bool done = false;
+        ~Unfinished()
+        {
+            std::error_code ec;
+            if (!done && fs::is_regular_file(path, ec)) {
+                out.close();
+                fs::remove(path, ec);
+            }
+        }
+    } unfinished{out, zipPath};
+
     DosDateTime timestamp = currentDosDateTime();
     std::vector<EntryRecord> entries;
     std::uint32_t offset = 0;
@@ -240,9 +257,13 @@ void writeZipArchive(const fs::path &sourceDir, const fs::path &zipPath)
     putU16(eocd, 0);  // comment length
     out.write(eocd.data(), static_cast<std::streamsize>(eocd.size()));
 
+    // Closed before it is believed: what is left in the buffer goes out only
+    // now, and on a full disk that is what fails.
+    out.close();
     if (!out) {
         throw std::runtime_error("writeZipArchive: write failed for " + pathToUtf8(zipPath));
     }
+    unfinished.done = true;
 }
 
 }  // namespace seabass::infrastructure

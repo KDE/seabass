@@ -277,6 +277,25 @@ int main()
         std::cout << "case 5 (a damaged local-header offset is refused, nothing written) OK\n";
     }
 
+#if defined(__linux__)
+    // A disk that is full at the very end: the last bytes are still in the
+    // stream's buffer when everything was handed to it, so the failure
+    // shows only once they are flushed. Linux's /dev/full is that disk.
+    {
+        const fs::path source = root / "full-source";
+        touch(source / "one.txt", "a few bytes, less than one buffer");
+        bool threw = false;
+        try {
+            writeZipArchive(source, "/dev/full");
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        assert(threw && "a cut archive is not a written one");
+        assert(fs::exists("/dev/full") && "only a file of its own is removed");
+        std::cout << "case 6 (a disk full at the last bytes is an error) OK\n";
+    }
+#endif
+
     std::cout << "all cases passed\n";
     return 0;
 }

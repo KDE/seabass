@@ -231,6 +231,23 @@ void extractZip(const fs::path &zipPath, const fs::path &destDir)
 
 }  // namespace
 
+// No file under `folder` holds `path`, with either kind of slash.
+static void assertNoPathIn(const fs::path &folder, const fs::path &path)
+{
+    for (const auto &entry : fs::recursive_directory_iterator(folder)) {
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const std::string content = readFile(entry.path());
+        for (const std::string &spelled : {seabass::pathToUtf8(path), seabass::pathToGenericUtf8(path)}) {
+            if (content.find(spelled) != std::string::npos) {
+                std::cerr << seabass::pathToUtf8(entry.path()) << " holds " << spelled << "\n";
+                assert(false && "a file in the export holds a path of this computer");
+            }
+        }
+    }
+}
+
 int main()
 {
     fs::path root = seabass::testing::scratchRoot() / "seabass_anonymize_library_test";
@@ -456,6 +473,10 @@ int main()
         assert(!fs::exists(extracted / "rekordbox")
                && "a failed library's never-scrubbed copies must not be in the zip");
         assert(fs::exists(extracted / "engine") && "the zip really was read back");
+        // Nor does any file in it say where the library or the export was:
+        // those paths hold the user's and the stick's name.
+        assertNoPathIn(extracted, root);
+        assert(summary.rekordboxError.find(seabass::pathToUtf8(root)) != std::string::npos && "the full error is still for the screen");
         std::cout << "case 4 (a failed library's raw staging copies are not in the zip, and the failure is reported) OK\n";
     }
 
@@ -500,6 +521,8 @@ int main()
         assert(!fs::exists(extracted / "engine")
                && "a failed Engine library's never-scrubbed copies must not be in the zip");
         assert(fs::exists(extracted / "rekordbox") && "the zip really was read back");
+        assertNoPathIn(extracted, root);
+        assert(summary.engineError.find(seabass::pathToUtf8(root)) != std::string::npos && "the full error is still for the screen");
         std::cout << "case 5 (a failed Engine library's raw staging copies are not in the zip, and the failure is reported) OK\n";
     }
 
@@ -535,6 +558,27 @@ int main()
         assert(!fs::exists(freedDir));
         assert(freed.outputError.empty() && "nothing stayed, so nothing is said to have stayed");
         std::cout << "case 6 (raw copies that cannot be removed: no zip, and the folder is named if it stays) OK\n";
+    }
+
+    // Anything thrown once the copies are staged (here a folder where the
+    // zip should go) ends as a refused export, not with the staging folder
+    // left behind and nobody told.
+    {
+        const fs::path outDir = root / "out_thrown";
+        writeFile(root / "out_thrown.zip" / "in the way", "x");
+        AnonymizeLibrary useCase;
+        AnonymizationSummary summary;
+        try {
+            summary = useCase.execute(seabass::pathToUtf8(rekordboxSource), seabass::pathToUtf8(engineSource), seabass::pathToUtf8(outDir), AnonymizationOptions{});
+        } catch (const std::exception &e) {
+            std::cerr << "thrown out of execute(): " << e.what() << "\n";
+            assert(false && "execute() reports what went wrong");
+        }
+        assert(!summary.succeeded());
+        assert(summary.outputError.find("out_thrown.zip") != std::string::npos && "what went wrong is said");
+        assert(summary.outputZipPath.empty());
+        assert(!fs::exists(outDir) && "the staging folder is gone");
+        std::cout << "case 7 (an error after staging removes the folder and is reported) OK\n";
     }
 
     // A file that could not be removed is a failed export, on its own.
@@ -602,6 +646,21 @@ int main()
         assert(both.find("and 3 more") != std::string::npos);
         assert(both.find("hm.db") != std::string::npos);
         std::cout << "case 3c (a row that kept its real text fails the export by itself) OK\n";
+    }
+
+    // An Engine track that was refused keeps real text, its cue labels at
+    // the least, which no check reads back: that fails the export too.
+    {
+        AnonymizationSummary summary;
+        summary.engineAttempted = true;
+        summary.engineTracksAnonymized = 1;
+        summary.engineTracksRefused = 2;
+        summary.engineFirstRefusalReason = "the cue blob is damaged";
+        assert(!summary.succeeded());
+        const std::string reason = summary.refusalReason();
+        assert(reason.find("2 track(s)") != std::string::npos);
+        assert(reason.find("the cue blob is damaged") != std::string::npos);
+        std::cout << "case 3d (a refused Engine track fails the export by itself) OK\n";
     }
 
     // The output directory is created and, at the end, removed. One that

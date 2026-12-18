@@ -312,6 +312,51 @@ std::optional<std::string> walkTree(const fs::path &dir, const fs::path &root,
     return walkWith<fs::recursive_directory_iterator>(dir, root, visit);
 }
 
+// Whether `line` holds an absolute path: "/media/...", "C:\\..." or a
+// network share. Not a slash between two words, as in "hot/memory".
+bool holdsAbsolutePath(const std::string &line)
+{
+    const auto wordAt = [&line](size_t i) {
+        return i < line.size() && std::isalnum(static_cast<unsigned char>(line[i]));
+    };
+    for (size_t i = 0; i < line.size(); ++i) {
+        const bool startsWord = i == 0 || !wordAt(i - 1);
+        const bool goesOn = i + 1 < line.size() && line[i + 1] != ' ';
+        if (line[i] == '/' && startsWord && goesOn) {
+            return true;
+        }
+        if (line[i] == '\\' && goesOn && line[i + 1] == '\\') {
+            return true;
+        }
+        if (startsWord && std::isalpha(static_cast<unsigned char>(line[i])) && goesOn && line[i + 1] == ':'
+            && i + 2 < line.size() && (line[i + 2] == '\\' || line[i + 2] == '/')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The number of the first line of the manifest with an absolute path in it,
+// 0 for none. What the submitter typed as hardware and notes is left out:
+// they are shown it and told that it may be published.
+int manifestLineWithPath(std::istream &manifest)
+{
+    bool submitted = false;
+    int number = 0;
+    for (std::string line; std::getline(manifest, line);) {
+        ++number;
+        if (line.starts_with("Hardware (as entered by the submitter):")) {
+            submitted = true;
+        } else if (line == "rekordbox:" || line == "Engine:" || line.starts_with("What's included")) {
+            submitted = false;
+        }
+        if (!submitted && holdsAbsolutePath(line)) {
+            return number;
+        }
+    }
+    return 0;
+}
+
 }  // namespace
 
 AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, int trackSampleSize)
@@ -346,6 +391,17 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
             return pathToGenericUtf8(path.filename());
         }
         return relative == "." ? std::string("the export root") : pathToGenericUtf8(relative);
+    };
+
+    // Names the line and not the path: this report is pasted too.
+    const auto checkManifest = [&](const fs::path &path) {
+        std::ifstream manifest(path, std::ios::binary);
+        const int line = manifest ? manifestLineWithPath(manifest) : 0;
+        if (!manifest.is_open() || manifest.bad()) {
+            fail("MANIFEST.txt could not be read, so it was never checked");
+        } else if (line > 0) {
+            fail("MANIFEST.txt holds the path of a file or folder on this computer, in line " + std::to_string(line));
+        }
     };
 
     std::set<std::string> gatesReported;
@@ -648,7 +704,13 @@ AnonymizationVerification verifyAnonymizedExport(const std::string &exportRoot, 
         // the contributor what was kept and what was replaced, including
         // any hardware and notes they chose to type in themselves. Sweeping
         // it reports the explanation as the leak.
-        if (isHarnessFile(name) || name == "MANIFEST.txt") {
+        // Looked at for paths instead, which no part of that explanation
+        // needs.
+        if (name == "MANIFEST.txt") {
+            checkManifest(entry.path());
+            return;
+        }
+        if (isHarnessFile(name)) {
             return;
         }
         const auto unaccounted = readableTextInRawBytes(entry.path());
