@@ -41,7 +41,9 @@ Flickable {
     // does not scroll for it.
     bottomMargin: Theme.pageEndCushion
     clip: true
-    ScrollBar.vertical: BigScrollBar {}
+    // The bar's size counts the margins, so a page that fits but not with the cushion added would show a bar
+    // for nothing to scroll: it is asked for only where the page scrolls.
+    ScrollBar.vertical: BigScrollBar { policy: root.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
 
     // The scroll bar is an overlay: it is drawn on top of the content
     // rather than taking width from it, so without reserving room the

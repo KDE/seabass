@@ -73,6 +73,21 @@ TestCase {
         }
     }
 
+    // A page whose content is exactly as high as the page: it fits, but not with the cushion added to it.
+    // The running restore's dialog is one (its scroller is as high as its body).
+    Component {
+        id: exactPage
+        Page {
+            property alias scroll: scroll
+            PageScrollView {
+                id: scroll
+                anchors.fill: parent
+                contentHeight: height
+                Item { width: 100; height: 10 }
+            }
+        }
+    }
+
     Component {
         id: listPage
         Page {
@@ -109,6 +124,7 @@ TestCase {
     function test_theLastButtonOfALongFormEndsClearOfTheBar() {
         const t = makeShell(formPage);
         verify(t.page.scroll.interactive, "the form is longer than the page");
+        verify(t.page.scroll.ScrollBar.vertical.visible, "and shows its scroll bar");
         scrollToEnd(t.page.scroll);
         const saveBottom = t.page.saveButton.mapToItem(t.shell, 0, t.page.saveButton.height).y;
         verify(t.shell.bar.y - saveBottom > 0, "Save does not end flush on the bar: " + saveBottom + " vs " + t.shell.bar.y);
@@ -139,10 +155,24 @@ TestCase {
         verify(t.page.scroll.contentHeight + testCase.barHeight > t.page.scroll.height,
                "but not with a bar's height under them");
         verify(!t.page.scroll.interactive, "nothing to scroll with the bar shown");
+        // And no scroll bar either: the cushion is margin, not content, and a bar sized by it would show on
+        // every page that fits (the running restore's short dialog among them).
+        verify(!t.page.scroll.ScrollBar.vertical.visible, "a page that fits shows no scroll bar");
         t.shell.bar.visible = false;
         waitForPolish(t.shell.stack);
         verify(!t.page.scroll.interactive, "nor with it hidden");
         compare(t.page.scroll.bottomMargin, Theme.pageEndCushion, "the cushion does not follow the bar");
+    }
+
+    // The cushion is margin, not content: a page that fits exactly neither scrolls nor shows a scroll bar
+    // for it (the bar's size counts the margin, so it has to be asked for only where there is scrolling).
+    function test_aPageThatFitsExactlyShowsNoScrollBar() {
+        const t = makeShell(exactPage);
+        const scroll = t.page.scroll;
+        verify(scroll.height > 0);
+        compare(scroll.contentHeight, scroll.height);
+        verify(!scroll.interactive, "it does not scroll");
+        verify(!scroll.ScrollBar.vertical.visible, "and shows no scroll bar: size " + scroll.ScrollBar.vertical.size);
     }
 
     // The cushion is small: it is room to breathe, not a bar's height.
