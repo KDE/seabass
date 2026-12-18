@@ -384,35 +384,41 @@ int main()
         const std::string name(200, 'd');
         const int depth = 25; // 25 * 201 characters is well past PATH_MAX (4096)
         int made = 0;
-        assert(::chdir(root.c_str()) == 0);
-        for (int level = 0; level < depth; ++level) {
+        const bool entered = ::chdir(root.c_str()) == 0;
+        for (int level = 0; entered && level < depth; ++level) {
             if (::mkdir(name.c_str(), 0755) != 0 || ::chdir(name.c_str()) != 0) {
                 break;
             }
             ++made;
         }
-        assert(made == depth);
-        assert(::chdir(origin.c_str()) == 0);
+        const bool backHome = ::chdir(origin.c_str()) == 0;
 
         const auto result = removeTree(root);
+
+        // Take the rest down from inside, one short name at a time. This
+        // runs before any assert: an assert aborts, and an abort runs no
+        // destructor, so a guard object could not keep 25 levels out of
+        // the scratch folder.
+        if (::chdir(root.c_str()) == 0) {
+            for (int level = 0; level < depth; ++level) {
+                if (::chdir(name.c_str()) != 0) {
+                    break;
+                }
+            }
+            for (int level = 0; level < depth; ++level) {
+                if (::chdir("..") != 0) {
+                    break;
+                }
+                ::rmdir(name.c_str());
+            }
+        }
+        const bool backAgain = ::chdir(origin.c_str()) == 0;
+        removeTreeBestEffort(root);
+
+        assert(entered && backHome && backAgain);
+        assert(made == depth);
         assert(!result.ok());
         assert(!result.failedAt.empty());
-
-        // Take the rest down from inside, one short name at a time.
-        assert(::chdir(root.c_str()) == 0);
-        for (int level = 0; level < depth; ++level) {
-            if (::chdir(name.c_str()) != 0) {
-                break;
-            }
-        }
-        for (int level = 0; level < depth; ++level) {
-            if (::chdir("..") != 0) {
-                break;
-            }
-            ::rmdir(name.c_str());
-        }
-        assert(::chdir(origin.c_str()) == 0);
-        removeTreeBestEffort(root);
         std::cout << "case 8 (removeTree: a path past PATH_MAX is told with the entry) OK\n";
     }
 #endif

@@ -366,13 +366,18 @@ std::string AnonymizationSummary::refusalReason() const
 namespace
 {
 
-// Removes a folder of the export's own.
-void removeTree(const fs::path &folder)
+// Removes a folder of the export's own. Returns why something stayed, empty
+// when nothing did.
+std::string removeTree(const fs::path &folder)
 {
     if (const auto &stays = AnonymizeLibrary::folderStaysForTesting(); stays && stays(folder)) {
-        return;
+        return {};
     }
-    infrastructure::removeTreeBestEffort(folder);
+    const auto removal = infrastructure::removeTree(folder);
+    if (removal.ok()) {
+        return {};
+    }
+    return pathToUtf8(removal.failedAt) + ": " + removal.error.message();
 }
 
 // Removes the whole output folder of an export that is refused. What is in
@@ -381,7 +386,7 @@ void removeTree(const fs::path &folder)
 void removeRefusedOutput(const std::string &outputDir, AnonymizationSummary &summary)
 {
     const fs::path outputPath = pathFromUtf8(outputDir);
-    removeTree(outputPath);
+    const std::string why = removeTree(outputPath);
     const fs::path folder = infrastructure::longPathSafe(outputPath);
     std::error_code ec;
     const bool there = fs::exists(folder, ec);
@@ -390,7 +395,8 @@ void removeRefusedOutput(const std::string &outputDir, AnonymizationSummary &sum
     }
     summary.outputError += (summary.outputError.empty() ? "" : "\n");
     summary.outputError += "the folder " + outputDir + " could not be removed and may still hold copies of your "
-                           "library that are not anonymized. Delete it yourself, and do not share anything from it";
+                           "library that are not anonymized. Delete it yourself, and do not share anything from it"
+                           + (why.empty() ? std::string() : " (" + why + ")");
 }
 
 // Everything from the first copy on, into the output folder execute() made.
@@ -406,7 +412,7 @@ void writeExport(const std::optional<std::string> &rekordboxRoot, const std::opt
     // then, because the staging holds raw, never-scrubbed copies.
     bool failedStagingLeftBehind = false;
     const auto removeFailedStaging = [&](const fs::path &staging) {
-        removeTree(staging);
+        (void) removeTree(staging);
         // longPathSafe: past MAX_PATH, exists() on the plain path says "not
         // there" without an error, and the raw copies would be zipped.
         std::error_code ec;
