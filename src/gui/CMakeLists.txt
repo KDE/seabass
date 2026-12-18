@@ -65,8 +65,6 @@ set_source_files_properties(qml/RowSizes.qml PROPERTIES QT_QML_SINGLETON_TYPE TR
 set_source_files_properties(qml/CamelotWheelPosition.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # Where progress is showing, which a toast stays clear of (#122).
 set_source_files_properties(qml/ProgressAreas.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
-# The player bar's height, which every page keeps clear at its bottom.
-set_source_files_properties(qml/PlayerBarSpace.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 # The app's QML files and C++ sources, shared with seabass_qml_tests
 # (top-level CMakeLists.txt) so the test binary registers the very same
@@ -212,7 +210,6 @@ set(SEABASS_GUI_QML_FILES
     qml/BpmKeyHeatmap.qml
     qml/CamelotWheelPopup.qml
     qml/CamelotWheelHost.qml
-    qml/PlayerBarSpace.qml
     qml/ProgressAreas.qml
     qml/AboutPage.qml
     qml/DonationPage.qml

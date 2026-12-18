@@ -939,13 +939,13 @@ Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             // Not draggable when everything already fits.
-            interactive: contentHeight + bottomMargin > height
+            interactive: contentHeight > height
             clip: true
             model: syncController.plans
             spacing: 2
             // Scrolls the last row clear of the floating Save button, which
             // it would otherwise sit behind for good.
-            bottomMargin: editHost.saveClearance + PlayerBarSpace.height
+            bottomMargin: editHost.saveClearance
             ScrollBar.vertical: BigScrollBar {}
 
             // BigScrollBar overlays the list rather than reserving its own

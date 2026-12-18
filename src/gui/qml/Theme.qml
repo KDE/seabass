@@ -644,6 +644,9 @@ QtObject {
     readonly property real pageMargin: 16
     readonly property real cardPadding: 16
     readonly property real sectionSpacing: 14   // between blocks down a page
+    // Room under a page's last item, so it never ends flush on the edge
+    // (above the player bar while a track is loaded).
+    readonly property real pageEndCushion: 16
     readonly property real rowSpacing: 10       // between controls across a row
     readonly property real tightSpacing: 6      // a label and the thing it labels
     // Charts (the cue points pie on Library Statistics): the colour key

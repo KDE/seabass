@@ -171,7 +171,7 @@ HealthCheckPage {
         clip: true
         contentWidth: width
         contentHeight: differencesColumn.implicitHeight
-        bottomMargin: root.saveClearance + PlayerBarSpace.height
+        bottomMargin: root.saveClearance
         interactive: contentHeight + bottomMargin > height
         ScrollBar.vertical: BigScrollBar {}
         ColumnLayout {

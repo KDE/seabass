@@ -941,7 +941,7 @@ Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            bottomMargin: PlayerBarSpace.height
+            bottomMargin: Theme.pageEndCushion
             model: controller.proposals
             spacing: 2
             ScrollBar.vertical: BigScrollBar {}
@@ -1092,7 +1092,7 @@ Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            bottomMargin: PlayerBarSpace.height
+            bottomMargin: Theme.pageEndCushion
             model: controller.browseModel
             spacing: 2
             ScrollBar.vertical: BigScrollBar {}

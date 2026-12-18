@@ -355,8 +355,8 @@ Page {
                 objectName: "diffList"
                 anchors.fill: parent
                 clip: true
-                bottomMargin: PlayerBarSpace.height
-                interactive: contentHeight + bottomMargin > height
+                bottomMargin: Theme.pageEndCushion
+                interactive: contentHeight > height
                 model: controller.rows
                 readonly property real cellWidth: (width - root.gutterWidth) / 2
                 ScrollBar.vertical: BigScrollBar {}

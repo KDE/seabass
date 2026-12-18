@@ -22,7 +22,7 @@ ListView {
     // is down on a row that can be dragged away: the list would scroll under
     // the pointer (Qt 6.8 on macOS), and the row is dropped where the pointer
     // is.
-    interactive: contentHeight + bottomMargin > height && !rowHeld
+    interactive: contentHeight > height && !rowHeld
     property bool rowHeld: false
     required property var scanController
     property string searchQuery: ""

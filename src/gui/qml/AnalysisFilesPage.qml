@@ -277,7 +277,7 @@ Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            bottomMargin: PlayerBarSpace.height
+            bottomMargin: Theme.pageEndCushion
             spacing: Theme.sectionSpacing
             model: root.tracks
             ScrollBar.vertical: BigScrollBar {}

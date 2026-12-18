@@ -103,9 +103,9 @@ HealthCheckPage {
     TabListView {
         id: junkCueListView
         objectName: "junkCueList"
-        bottomMargin: root.saveClearance + PlayerBarSpace.height
+        bottomMargin: root.saveClearance
         // Not draggable when everything already fits.
-        interactive: contentHeight + bottomMargin > height
+        interactive: contentHeight > height
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true

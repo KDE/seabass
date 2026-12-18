@@ -848,7 +848,7 @@ Page {
             objectName: "rowsList"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            interactive: contentHeight + bottomMargin > height
+            interactive: contentHeight > height
             clip: true
             // No reuse: a pooled row handed back while the "shown" group
             // changes kept another row's data (a Tracks to add row drawn
@@ -856,7 +856,7 @@ Page {
             // only while in view, and a folded section's are not in it.
             reuseItems: false
             model: rowsModel
-            bottomMargin: editHost.saveClearance + PlayerBarSpace.height
+            bottomMargin: editHost.saveClearance
             ScrollBar.vertical: BigScrollBar {}
             // BigScrollBar overlays the list, so rows stop short of it.
             readonly property real delegateWidth: width - 14

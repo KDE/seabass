@@ -33,10 +33,10 @@ import SeabassGui
 ListView {
     id: list
 
-    // Room under the last row for the player bar, so a page's last row
-    // (and the Save button floating over it) scrolls up above the bar.
-    // A page that keeps its own margin adds PlayerBarSpace.height to it.
-    bottomMargin: PlayerBarSpace.height
+    // A little room under the last row, so a list never ends flush on
+    // its bottom edge. A page that keeps its own margin (room for the
+    // Save button) sets that instead.
+    bottomMargin: Theme.pageEndCushion
 
     // The box of a row, by its index. The default reads the delegate's
     // `tabBoxes`; set this when a row's boxes are not a plain property

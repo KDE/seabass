@@ -231,7 +231,7 @@ Page {
             id: pendingListView
             objectName: "pendingListView"
             // Not draggable when everything already fits.
-            interactive: contentHeight + bottomMargin > height
+            interactive: contentHeight > height
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

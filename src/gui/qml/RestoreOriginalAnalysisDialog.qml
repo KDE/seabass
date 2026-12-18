@@ -177,7 +177,7 @@ SeabassDialog {
         Layout.fillWidth: true
         Layout.preferredHeight: Math.min(contentHeight, Theme.scaled(240))
         clip: true
-        // A list inside a dialog, not a page: the player bar is never under it.
+        // A list inside a dialog, not a page: no room kept under it.
         bottomMargin: 0
         interactive: contentHeight > height
         spacing: Theme.rowSpacing

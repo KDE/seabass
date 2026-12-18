@@ -5419,7 +5419,7 @@ Page {
                     objectName: "playlistList"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    bottomMargin: PlayerBarSpace.height
+                    bottomMargin: Theme.pageEndCushion
                     scanController: scanController
                     searchQuery: playlistFilterField.text
                     selectedIndex: root.selectedPlaylistIndex
@@ -5665,7 +5665,7 @@ Page {
 
             ListView {
                 // Room to scroll the last row clear of the Save overlay (bottom right).
-                bottomMargin: 80 + PlayerBarSpace.height
+                bottomMargin: 80
                 id: trackListView
                 objectName: "trackListView"
                 visible: !root.summaryPageShown
@@ -5676,7 +5676,7 @@ Page {
                 // default (320 px).
                 cacheBuffer: root.rowSizeStop === 4 ? height : 320
                 // Not draggable when everything already fits.
-                interactive: contentHeight + bottomMargin > height
+                interactive: contentHeight > height
                 // Ctrl + wheel zooms the rows, one stop per 120 units, and the
                 // row under the pointer stays under it. A plain wheel is not
                 // taken (acceptedModifiers), so the list flicks as always.

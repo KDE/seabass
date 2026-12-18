@@ -465,12 +465,6 @@ ApplicationWindow {
     // changes the ratio under it, and every snapped length re-rounds.
     Binding { target: Theme; property: "devicePixelRatio"; value: window.Screen.devicePixelRatio }
 
-    // The room every page leaves under its last item, so nothing at the
-    // end of a page (a Save button above all) can end up under the player
-    // bar for good: it always scrolls clear. 0 while the bar is hidden.
-    // See PlayerBarSpace.qml.
-    Binding { target: PlayerBarSpace; property: "height"; value: playerBar.visible ? playerBar.height : 0 }
-
     // Explicit, guaranteed background fill. The Material style's own
     // window-background handling doesn't reliably respect a plain
     // `color:` on ApplicationWindow (observed: it kept rendering the
