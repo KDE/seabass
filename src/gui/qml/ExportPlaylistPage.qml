@@ -31,6 +31,9 @@ Page {
     required property string playlist
     // B: the stick it goes to.
     required property string targetLabel
+    // What B is called on screen: its label, and where it is mounted when
+    // another stick has the same one (ScanPage.exportSticks).
+    property string targetName: root.targetLabel
     required property string targetRekordboxPath
     required property string targetEnginePath
 
@@ -121,7 +124,7 @@ Page {
                 stack: root.StackView.view
                 stickLabel: root.sourceLabel
                 middleLabel: "Browse"
-                title: "Export to " + root.targetLabel
+                title: "Export to " + root.targetName
                 backEnabled: !(editHost.session?.writing ?? false)
                 onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                 onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
@@ -189,7 +192,7 @@ Page {
                 font.pointSize: Theme.subtitleSize
                 text: (root.exporter?.busy ?? false) && !root.ready
                     ? "Reading both sticks..."
-                    : "“" + root.playlist + "” from " + root.sourceLabel + " to " + root.targetLabel
+                    : "“" + root.playlist + "” from " + root.sourceLabel + " to " + root.targetName
             }
 
             Label {
@@ -234,13 +237,13 @@ Page {
                 Figure {
                     objectName: "freeFigure"
                     value: root.sizeText(root.overview.freeBytes ?? 0)
-                    label: "free on " + root.targetLabel
+                    label: "free on " + root.targetName
                     valueColor: root.overview.fits === false ? Theme.danger : Theme.text
                 }
                 Figure {
                     objectName: "onTargetFigure"
                     value: root.overview.onTarget ?? 0
-                    label: "on " + root.targetLabel + " already"
+                    label: "on " + root.targetName + " already"
                 }
                 Figure {
                     objectName: "unsureFigure"
@@ -270,7 +273,7 @@ Page {
                 color: root.overview.staged === true ? Theme.good : Theme.textMuted
                 text: {
                     if (root.overview.fits === false) {
-                        return "The tracks to copy do not fit on " + root.targetLabel + ".";
+                        return "The tracks to copy do not fit on " + root.targetName + ".";
                     }
                     const open = root.overview.openQuestions ?? 0;
                     if (open > 0) {
@@ -281,9 +284,9 @@ Page {
                         // it goes into is named too.
                         const target = "“" + (root.overview.targetPlaylist ?? "") + "”";
                         return root.overview.existingChoice === "add"
-                            ? "Ready: Export Playlist adds the missing tracks to " + target + " on " + root.targetLabel
+                            ? "Ready: Export Playlist adds the missing tracks to " + target + " on " + root.targetName
                               + ", with a backup first."
-                            : "Ready: Export Playlist saves it to " + root.targetLabel + " as " + target
+                            : "Ready: Export Playlist saves it to " + root.targetName + " as " + target
                               + ", with a backup first.";
                     }
                     if ((root.overview.note ?? "").length > 0) {
@@ -307,7 +310,7 @@ Page {
                     wrapMode: Text.WordWrap
                     text: existingSection.nameNeeded
                         ? (root.overview.nameNeededWhy ?? "")
-                        : root.targetLabel + " has a playlist “" + (root.overview.targetPlaylist ?? "") + "”"
+                        : root.targetName + " has a playlist “" + (root.overview.targetPlaylist ?? "") + "”"
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -376,7 +379,7 @@ Page {
                     }
                     Button {
                         objectName: "keepAllButton"
-                        text: "Use " + root.targetLabel + "'s for All"
+                        text: "Use " + root.targetName + "'s for All"
                         enabled: root.idle
                         onClicked: root.exporter.setAllDiffering("keep")
                     }
@@ -410,7 +413,7 @@ Page {
                                 Layout.fillWidth: true
                                 font.family: Theme.dataFamily
                                 font.pointSize: Theme.fontSmall
-                                text: root.targetLabel + ": " + root.plural(differs.modelData.targetCueCount, "cue", "cues")
+                                text: root.targetName + ": " + root.plural(differs.modelData.targetCueCount, "cue", "cues")
                                     + ", " + root.bpmText(differs.modelData.targetBpm)
                             }
                         }
@@ -419,7 +422,7 @@ Page {
                             spacing: Theme.tightSpacing
                             Button {
                                 objectName: "keepTargetButton"
-                                text: "Use " + root.targetLabel + "'s Track"
+                                text: "Use " + root.targetName + "'s Track"
                                 highlighted: differs.modelData.answered && differs.modelData.choice === "keep"
                                 enabled: root.idle
                                 onClicked: root.exporter.setDifferingChoice(differs.modelData.sourceFile, "keep")
@@ -512,7 +515,7 @@ Page {
             Repeater {
                 model: [
                     {status: "copy", title: "To copy"},
-                    {status: "onTarget", title: "On " + root.targetLabel + " already"},
+                    {status: "onTarget", title: "On " + root.targetName + " already"},
                     {status: "leftOut", title: "Left out"},
                 ]
                 delegate: ColumnLayout {

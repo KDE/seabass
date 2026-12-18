@@ -36,46 +36,79 @@ Page {
     // Free Up Space page of this stick, pushed over this page, so edits
     // that wait for Save stay where they are.
     signal freeUpSpaceRequested()
-    // "Export to another stick..." in a playlist's menu, with the stick
-    // picked: Export Playlist to Another Stick (#347) of `playlist` (its
-    // full path) onto that stick.
+    // "Export to <stick>" in a playlist's menu: Export Playlist to Another
+    // Stick (#347) of `playlist` (its full path) onto that stick, known by
+    // its library paths. targetLabel is its label, targetName what it is
+    // called on screen (exportSticks()).
     signal exportPlaylistRequested(string playlist, string targetLabel, string targetRekordboxPath,
-                                   string targetEnginePath)
+                                   string targetEnginePath, string targetName)
 
     // The window's MediaController, whose sticks a playlist can be exported
     // to; null: no other stick is offered.
     property var mediaController: null
-    // The sticks other than this one a playlist can go to: plugged in (or
-    // a folder library), with a library, not a backup being browsed and
-    // not read-only. Asked when the playlist menu opens.
-    function exportTargets() {
+    // The sticks other than this one (or folder libraries), a browsed
+    // backup left out: {key, label, name, rekordboxPath, enginePath,
+    // refusal}. refusal says why no playlist can go there, "" when one
+    // can. key is the stick's own (where it is mounted): a label is not,
+    // two sticks may share one. Of those that do, name adds that place.
+    // Asked when the playlist menu opens.
+    function exportSticks() {
         const sticks = root.mediaController?.sticks ?? null;
         if (sticks === null) {
             return [];
         }
-        const targets = [];
+        const others = [];
         const count = sticks.rowCount();
         for (let i = 0; i < count; ++i) {
             const stick = sticks.get(i);
             const rekordbox = stick.hasRekordbox ? (stick.rekordboxPath ?? "") : "";
             const engine = stick.hasEngine ? (stick.enginePath ?? "") : "";
-            if (rekordbox.length === 0 && engine.length === 0) {
-                continue;
-            }
-            // Not yet known to be writable (readOnlyKnown false, its
-            // reading is still out) is not a target either.
-            if (stick.isBrowsedBackup || stick.readOnly || stick.readOnlyKnown === false
-                || (!stick.mounted && !stick.isFolder)) {
-                continue;
-            }
             const same = (rekordbox.length > 0 && rekordbox === root.rekordboxPath)
                 || (engine.length > 0 && engine === root.enginePath);
-            if (same) {
+            if (same || stick.isBrowsedBackup) {
                 continue;
             }
-            targets.push({label: stick.label, rekordboxPath: rekordbox, enginePath: engine});
+            const place = stick.mountPoint ?? "";
+            const other = {
+                key: [place, stick.devicePath ?? "", rekordbox, engine].find(id => id.length > 0) ?? "",
+                label: stick.label, name: stick.label, place: place,
+                rekordboxPath: rekordbox, enginePath: engine};
+            others.push({stick: stick, other: other});
         }
-        return targets;
+        const labels = others.map(entry => entry.other.label).concat([root.stickLabel]);
+        return others.map(({stick, other}) => {
+            if (other.label.length === 0) {
+                other.name = other.place.length > 0 ? other.place : qsTr("The other stick");
+            } else if (labels.filter(label => label === other.label).length > 1 && other.key.length > 0) {
+                other.name = qsTr("%1 (%2)").arg(other.label).arg(other.key);
+            }
+            other.refusal = root.exportRefusal(stick, other);
+            return other;
+        });
+    }
+    // Why no playlist can go to that stick, as one line; "" when it can.
+    function exportRefusal(stick, other) {
+        if (!stick.mounted && !stick.isFolder) {
+            return qsTr("%1 is not mounted").arg(other.name);
+        }
+        if (stick.libraryAccessDenied === true) {
+            return qsTr("Seabass may not read %1").arg(other.name);
+        }
+        if (other.rekordboxPath.length === 0 && other.enginePath.length === 0) {
+            return qsTr("%1 has no library yet").arg(other.name);
+        }
+        if (stick.readOnly) {
+            return qsTr("%1 is write-protected").arg(other.name);
+        }
+        // Not yet known to be writable: its reading is still out.
+        if (stick.readOnlyKnown === false) {
+            return qsTr("%1 is still being read, try again in a moment").arg(other.name);
+        }
+        return "";
+    }
+    // Those a playlist can go to.
+    function exportTargets() {
+        return root.exportSticks().filter(other => other.refusal.length === 0);
     }
 
     // The window's KeepRecordingController, which Save as FLAC on a
@@ -2042,7 +2075,14 @@ Page {
         // The sticks the playlist can be exported to, read as the menu
         // opens.
         property var exportTargets: []
-        onAboutToShow: playlistMenu.exportTargets = root.exportTargets()
+        // With none: why, a line for each stick that is in.
+        property string exportRefusals: ""
+        onAboutToShow: {
+            const sticks = root.exportSticks();
+            playlistMenu.exportRefusals = sticks.filter(other => other.refusal.length > 0)
+                .map(other => other.refusal).join("\n");
+            playlistMenu.exportTargets = sticks.filter(other => other.refusal.length === 0);
+        }
         // Tracks of this playlist waiting for Save with a new analysis.
         readonly property int reanalysing: root.trackImportController.pendingRevision >= 0 && playlist.length > 0
             && ("reanalysisCount" in root.trackImportController)
@@ -2099,17 +2139,28 @@ Page {
         // Where the exports are offered: not for a new or staged playlist,
         // nor with track import off.
         readonly property bool exportOffered: root.trackImportEnabled && !playlistMenu.isNew && !playlistMenu.staged
-        // With no second stick: greyed out, saying what it needs.
-        MenuItem {
-            id: exportPlaylistItem
-            objectName: "exportPlaylistItem"
+        // With no stick to export to: greyed out, saying why. A disabled
+        // item gets no hover of its own, so the handler sits on the slot
+        // around it (as BackBreadcrumb's).
+        Item {
+            id: exportPlaylistSlot
             visible: playlistMenu.exportOffered && playlistMenu.exportTargets.length === 0
-            enabled: false
-            height: visible ? implicitHeight : 0
-            text: qsTr("Export to another stick...")
-            ToolTip.visible: hovered
-            ToolTip.delay: 400
-            ToolTip.text: qsTr("Plug in a second stick to use this feature")
+            implicitWidth: exportPlaylistItem.implicitWidth
+            height: visible ? exportPlaylistItem.implicitHeight : 0
+            MenuItem {
+                id: exportPlaylistItem
+                objectName: "exportPlaylistItem"
+                anchors.fill: parent
+                enabled: false
+                text: qsTr("Export to another stick...")
+                ToolTip.visible: exportPlaylistHover.hovered
+                ToolTip.delay: 400
+                ToolTip.text: playlistMenu.exportRefusals.length > 0 ? playlistMenu.exportRefusals
+                    : qsTr("Plug in a second stick to use this feature")
+            }
+            HoverHandler {
+                id: exportPlaylistHover
+            }
         }
         // One entry per other stick, "Export to <stick>", straight to it.
         // Made in a hidden Item, as the Add To entries are (a Menu is no
@@ -2123,14 +2174,19 @@ Page {
             id: exportEntryComponent
             MenuItem {
                 property var target: ({})
-                objectName: "exportTo_" + target.label
+                objectName: "exportTo_" + target.key
                 enabled: !root.copyingToStick
-                text: qsTr("Export to %1").arg(target.label)
-                onTriggered: root.exportPlaylistRequested(playlistMenu.playlist, target.label,
-                                                          target.rekordboxPath, target.enginePath)
+                text: qsTr("Export to %1").arg(target.name)
+                onTriggered: root.exportPlaylistRequested(playlistMenu.playlist, target.label, target.rekordboxPath,
+                                                          target.enginePath, target.name)
             }
         }
+        // By the stick's key, never its label: two sticks may share one.
         property var exportEntries: new Map()
+        // The style's width, or what the widest of them needs: where a
+        // stick is mounted is what tells it from another, never cut off.
+        property real exportWidth: 0
+        width: Math.min(root.width, Math.max(implicitWidth, exportWidth))
         property var exportParked: new Map()
         function indexOfEntry(item) {
             for (let i = 0; i < playlistMenu.count; ++i) {
@@ -2142,30 +2198,30 @@ Page {
         }
         function syncExportEntries() {
             const targets = playlistMenu.exportOffered ? playlistMenu.exportTargets : [];
-            const wanted = new Set(targets.map(t => t.label));
-            for (const [label, item] of Array.from(playlistMenu.exportEntries)) {
-                if (wanted.has(label)) {
+            const wanted = new Set(targets.map(t => t.key));
+            for (const [key, item] of Array.from(playlistMenu.exportEntries)) {
+                if (wanted.has(key)) {
                     continue;
                 }
                 playlistMenu.takeItem(playlistMenu.indexOfEntry(item));
                 item.visible = false;
-                playlistMenu.exportParked.set(label, item);
-                playlistMenu.exportEntries.delete(label);
+                playlistMenu.exportParked.set(key, item);
+                playlistMenu.exportEntries.delete(key);
             }
-            const first = playlistMenu.indexOfEntry(exportPlaylistItem) + 1;
+            const first = playlistMenu.indexOfEntry(exportPlaylistSlot) + 1;
             for (let i = 0; i < targets.length; ++i) {
                 const target = targets[i];
-                let item = playlistMenu.exportEntries.get(target.label);
+                let item = playlistMenu.exportEntries.get(target.key);
                 if (item === undefined) {
-                    item = playlistMenu.exportParked.get(target.label);
+                    item = playlistMenu.exportParked.get(target.key);
                     if (item !== undefined) {
-                        playlistMenu.exportParked.delete(target.label);
+                        playlistMenu.exportParked.delete(target.key);
                         item.visible = true;
                         item.target = target;
                     } else {
                         item = exportEntryComponent.createObject(exportEntryHome, {target: target});
                     }
-                    playlistMenu.exportEntries.set(target.label, item);
+                    playlistMenu.exportEntries.set(target.key, item);
                     playlistMenu.insertItem(first + i, item);
                     continue;
                 }
@@ -2175,6 +2231,9 @@ Page {
                     playlistMenu.moveItem(at, first + i);
                 }
             }
+            playlistMenu.exportWidth = targets.reduce((widest, target) => Math.max(widest,
+                playlistMenu.exportEntries.get(target.key).implicitWidth + playlistMenu.leftPadding
+                + playlistMenu.rightPadding), 0);
         }
         onExportTargetsChanged: playlistMenu.syncExportEntries()
         onExportOfferedChanged: playlistMenu.syncExportEntries()

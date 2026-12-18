@@ -45,15 +45,15 @@ TestCase {
     }
 
     readonly property var otherStick: ({
-        label: "OTHERSTICK", hasRekordbox: true, rekordboxPath: "/nonexistent/OTHERSTICK/PIONEER",
+        label: "OTHERSTICK", mountPoint: "/nonexistent/OTHERSTICK", hasRekordbox: true, rekordboxPath: "/nonexistent/OTHERSTICK/PIONEER",
         hasEngine: true, enginePath: "/nonexistent/OTHERSTICK/Engine Library",
         isBrowsedBackup: false, readOnly: false, mounted: true, isFolder: false})
     readonly property var thisStick: ({
-        label: "TESTSTICK", hasRekordbox: true, rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+        label: "TESTSTICK", mountPoint: "/nonexistent/TESTSTICK", hasRekordbox: true, rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
         hasEngine: true, enginePath: "/nonexistent/TESTSTICK/Engine Library",
         isBrowsedBackup: false, readOnly: false, mounted: true, isFolder: false})
     readonly property var readOnlyStick: ({
-        label: "LOCKED", hasRekordbox: true, rekordboxPath: "/nonexistent/LOCKED/PIONEER",
+        label: "LOCKED", mountPoint: "/nonexistent/LOCKED", hasRekordbox: true, rekordboxPath: "/nonexistent/LOCKED/PIONEER",
         hasEngine: false, enginePath: "", isBrowsedBackup: false, readOnly: true, mounted: true, isFolder: false})
 
     function makeScanPage(sticks) {
@@ -87,57 +87,187 @@ TestCase {
         compare(targets[0].enginePath, "/nonexistent/OTHERSTICK/Engine Library");
     }
 
-    // The playlist's menu offers the export, the dialog the other stick,
-    // and OK asks for the export of that playlist onto it.
+    // A stick with both libraries, mounted at `place`.
+    function stickAt(label, place, more) {
+        return Object.assign({}, testCase.otherStick, {label: label, mountPoint: place,
+            rekordboxPath: place + "/PIONEER", enginePath: place + "/Engine Library"}, more ?? {});
+    }
+
+    function openMenu(page) {
+        page.openPlaylistMenu("Peak", page);
+        const menu = findChild(page, "playlistMenu");
+        tryCompare(menu, "opened", true);
+        verify(waitForPolish(menu.contentItem));
+        return menu;
+    }
+
+    function closeMenu(menu) {
+        menu.close();
+        tryCompare(menu, "visible", false);
+    }
+
+    // The export entries shown, in the menu's order.
+    function exportEntries(menu) {
+        const entries = [];
+        for (let i = 0; i < menu.count; ++i) {
+            const item = menu.itemAt(i);
+            if (item.visible && (item.objectName ?? "").startsWith("exportTo_")) {
+                entries.push(item);
+            }
+        }
+        return entries;
+    }
+
+    function exportTexts(menu) {
+        return exportEntries(menu).map(item => item.text).join(", ");
+    }
+
+    // The playlist's menu exports straight to the other stick, with no
+    // picker between.
     function test_thePlaylistMenuExportsToTheOtherStick() {
         const page = makeScanPage([testCase.thisStick, testCase.otherStick]);
         const requested = createTemporaryObject(signalSpyComponent, testCase,
                                                 {target: page, signalName: "exportPlaylistRequested"});
-        page.openPlaylistMenu("Peak", page);
-        const menu = findChild(page, "playlistMenu");
-        tryCompare(menu, "opened", true);
+        const menu = openMenu(page);
         compare(findChild(page, "exportPlaylistItem").visible, false, "the greyed entry is for no stick only");
-        const item = findChild(page, "exportTo_OTHERSTICK");
-        verify(item !== null);
-        compare(item.visible, true);
-        compare(item.text, "Export to OTHERSTICK");
-        // Straight to that stick: no picker.
-        item.triggered();
+        compare(exportTexts(menu), "Export to OTHERSTICK");
+        mouseClick(exportEntries(menu)[0]);
         compare(findChild(page, "exportTargetDialog"), null);
         compare(requested.count, 1);
         compare(JSON.stringify(requested.signalArguments[0]),
                 JSON.stringify({"0": "Peak", "1": "OTHERSTICK", "2": "/nonexistent/OTHERSTICK/PIONEER",
-                                "3": "/nonexistent/OTHERSTICK/Engine Library"}));
+                                "3": "/nonexistent/OTHERSTICK/Engine Library", "4": "OTHERSTICK"}));
     }
 
-    // Two other sticks: an entry each, in order.
-    function test_eachOtherStickHasItsOwnEntry() {
-        const second = Object.assign({}, testCase.otherStick, {label: "THIRDSTICK"});
-        const page = makeScanPage([testCase.thisStick, testCase.otherStick, second]);
-        page.openPlaylistMenu("Peak", page);
-        const menu = findChild(page, "playlistMenu");
-        tryCompare(menu, "opened", true);
-        compare(findChild(page, "exportTo_OTHERSTICK").text, "Export to OTHERSTICK");
-        compare(findChild(page, "exportTo_THIRDSTICK").text, "Export to THIRDSTICK");
-        menu.close();
+    // An entry each, in the sticks' order, also once one was taken out,
+    // came back and another came in before it.
+    function test_theEntriesKeepTheSticksOrder() {
+        const one = stickAt("ONE", "/nonexistent/ONE");
+        const two = stickAt("TWO", "/nonexistent/TWO");
+        const three = stickAt("THREE", "/nonexistent/THREE");
+        const page = makeScanPage([testCase.thisStick, one, two, three]);
+        const menu = openMenu(page);
+        compare(exportTexts(menu), "Export to ONE, Export to TWO, Export to THREE");
+        // All together, where the greyed entry is when there are none.
+        let at = -1;
+        for (let i = 0; i < menu.count; ++i) {
+            if (menu.itemAt(i) === findChild(page, "exportPlaylistItem").parent) {
+                at = i;
+            }
+        }
+        verify(at >= 0);
+        exportEntries(menu).forEach((item, i) => compare(menu.itemAt(at + 1 + i), item));
+        closeMenu(menu);
+        page.mediaController.rows = [three, testCase.thisStick, one];
+        openMenu(page);
+        compare(exportTexts(menu), "Export to THREE, Export to ONE");
+        closeMenu(menu);
+        page.mediaController.rows = [two, testCase.thisStick, one, three];
+        openMenu(page);
+        compare(exportTexts(menu), "Export to TWO, Export to ONE, Export to THREE");
+        closeMenu(menu);
     }
 
-    // No other stick: the entry is there, greyed out, and says what it needs.
-    function test_withoutAnotherStickTheEntryIsDisabledWithATip() {
-        const page = makeScanPage([testCase.thisStick]);
+    // A click on an entry exports to that stick, whichever it is.
+    // Two sticks of one name are two entries, told apart by where they
+    // are mounted, and each keeps to its own.
+    function test_aClickExportsToThatStick_data() {
+        const sticks = [["USB", "/nonexistent/USB"], ["MIDDLE", "/nonexistent/MIDDLE"], ["USB", "/nonexistent/USB1"]];
+        return [0, 1, 2].map(i => ({
+            tag: sticks[i][1], index: i, label: sticks[i][0], place: sticks[i][1],
+            name: sticks[i][0] === "USB" ? "USB (" + sticks[i][1] + ")" : sticks[i][0]}));
+    }
+    function test_aClickExportsToThatStick(data) {
+        const page = makeScanPage([testCase.thisStick, stickAt("USB", "/nonexistent/USB"),
+                                   stickAt("MIDDLE", "/nonexistent/MIDDLE"), stickAt("USB", "/nonexistent/USB1")]);
         const requested = createTemporaryObject(signalSpyComponent, testCase,
                                                 {target: page, signalName: "exportPlaylistRequested"});
-        page.openPlaylistMenu("Peak", page);
-        const menu = findChild(page, "playlistMenu");
-        tryCompare(menu, "opened", true);
+        const menu = openMenu(page);
+        const entries = exportEntries(menu);
+        compare(entries.length, 3, exportTexts(menu));
+        const item = entries[data.index];
+        compare(item.text, "Export to " + data.name);
+        verify(item.width >= item.implicitWidth, "the place is not cut off: " + item.width + " of " + item.implicitWidth);
+        mouseClick(item);
+        compare(requested.count, 1);
+        compare(JSON.stringify(requested.signalArguments[0]),
+                JSON.stringify({"0": "Peak", "1": data.label, "2": data.place + "/PIONEER",
+                                "3": data.place + "/Engine Library", "4": data.name}));
+    }
+
+    // One of two same-named sticks goes: the other keeps its own entry,
+    // now by its label alone.
+    function test_aSameNamedStickGoes() {
+        const second = stickAt("USB", "/nonexistent/USB1");
+        const page = makeScanPage([testCase.thisStick, stickAt("USB", "/nonexistent/USB"), second]);
+        const requested = createTemporaryObject(signalSpyComponent, testCase,
+                                                {target: page, signalName: "exportPlaylistRequested"});
+        const menu = openMenu(page);
+        closeMenu(menu);
+        page.mediaController.rows = [testCase.thisStick, second];
+        openMenu(page);
+        compare(exportTexts(menu), "Export to USB");
+        mouseClick(exportEntries(menu)[0]);
+        compare(requested.signalArguments[0][2], "/nonexistent/USB1/PIONEER");
+    }
+
+    // The other stick has this one's name.
+    function test_aStickNamedAsThisOneSaysWhereItIs() {
+        const page = makeScanPage([testCase.thisStick, stickAt("TESTSTICK", "/nonexistent/TESTSTICK1")]);
+        const menu = openMenu(page);
+        compare(exportTexts(menu), "Export to TESTSTICK (/nonexistent/TESTSTICK1)");
+        closeMenu(menu);
+    }
+
+    // No stick to export to: one greyed entry, and its tooltip says why,
+    // a line for each stick that is in.
+    function test_withNoTargetTheEntrySaysWhy_data() {
+        const bare = {hasRekordbox: false, rekordboxPath: "", hasEngine: false, enginePath: ""};
+        const at = (label, more) => testCase.stickAt(label, "/nonexistent/" + label, more);
+        return [
+            {tag: "no second stick", sticks: [], tip: "Plug in a second stick to use this feature"},
+            {tag: "a browsed backup is no stick", sticks: [at("KEPT", {isBrowsedBackup: true})],
+             tip: "Plug in a second stick to use this feature"},
+            {tag: "no library", sticks: [at("EMPTY", bare)], tip: "EMPTY has no library yet"},
+            {tag: "write-protected", sticks: [testCase.readOnlyStick], tip: "LOCKED is write-protected"},
+            {tag: "not mounted", sticks: [at("AWAY", Object.assign({mounted: false}, bare))], tip: "AWAY is not mounted"},
+            {tag: "no permission", sticks: [at("SHUT", Object.assign({libraryAccessDenied: true}, bare))],
+             tip: "Seabass may not read SHUT"},
+            {tag: "still being read", sticks: [at("NEW", {readOnlyKnown: false})],
+             tip: "NEW is still being read, try again in a moment"},
+            {tag: "two", sticks: [at("EMPTY", bare), testCase.readOnlyStick],
+             tip: "EMPTY has no library yet\nLOCKED is write-protected"},
+        ];
+    }
+    function test_withNoTargetTheEntrySaysWhy(data) {
+        const page = makeScanPage([testCase.thisStick].concat(data.sticks));
+        const requested = createTemporaryObject(signalSpyComponent, testCase,
+                                                {target: page, signalName: "exportPlaylistRequested"});
+        const menu = openMenu(page);
+        compare(exportTexts(menu), "");
         const item = findChild(page, "exportPlaylistItem");
         compare(item.visible, true);
         compare(item.enabled, false);
-        compare(item.ToolTip.text, "Plug in a second stick to use this feature");
+        compare(item.ToolTip.text, data.tip);
         // A click on it does nothing: no request.
         mouseClick(item);
         compare(requested.count, 0);
-        menu.close();
+        closeMenu(menu);
+    }
+
+    // The greyed entry's tooltip comes up under the pointer, though a
+    // disabled item takes no hover, and goes with it.
+    function test_theGreyedEntryShowsItsTip() {
+        const page = makeScanPage([testCase.thisStick]);
+        const menu = openMenu(page);
+        const item = findChild(page, "exportPlaylistItem");
+        compare(item.ToolTip.visible, false);
+        mouseMove(item, item.width / 2, item.height / 2);
+        tryCompare(item.ToolTip, "visible", true);
+        const other = findChild(page, "importTracksItem");
+        mouseMove(other, other.width / 2, other.height / 2);
+        tryCompare(item.ToolTip, "visible", false);
+        closeMenu(menu);
     }
 
     Component {

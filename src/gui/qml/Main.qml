@@ -822,13 +822,14 @@ ApplicationWindow {
             keepController: recordingsKeepCtrl
             // The sticks a playlist can be exported to (#347).
             mediaController: mediaCtrl
-            onExportPlaylistRequested: (playlist, targetLabel, targetRekordboxPath, targetEnginePath) =>
+            onExportPlaylistRequested: (playlist, targetLabel, targetRekordboxPath, targetEnginePath, targetName) =>
                 stackView.push(exportPlaylistPageComponent, {
                     sourceLabel: scanPage.stickLabel,
                     sourceRekordboxPath: scanPage.rekordboxPath,
                     sourceEnginePath: scanPage.enginePath,
                     playlist: playlist,
                     targetLabel: targetLabel,
+                    targetName: targetName,
                     targetRekordboxPath: targetRekordboxPath,
                     targetEnginePath: targetEnginePath,
                 })
