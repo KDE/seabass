@@ -884,7 +884,7 @@ TestCase {
         for (const library of all) {
             verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
         }
-        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1, ["Box", "In"]).length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
@@ -951,7 +951,7 @@ TestCase {
         for (const library of all) {
             verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
         }
-        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1, ["Box", "In"]).length, 1);
         compare(stickFixture.plantPlaylist(stick, "Taken", all, 1).length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
@@ -982,7 +982,7 @@ TestCase {
         for (const library of all) {
             verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
         }
-        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1, ["Box", "In"]).length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
@@ -1020,7 +1020,7 @@ TestCase {
         for (const library of all) {
             verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
         }
-        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1, ["Box", "In"]).length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
@@ -1175,7 +1175,7 @@ TestCase {
         for (const library of all) {
             verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
         }
-        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1, ["Box", "In"]).length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const libraryId = EditSessionRegistry.libraryIdForPath(pioneer);
@@ -1207,7 +1207,7 @@ TestCase {
         for (const library of all) {
             verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
         }
-        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1, ["Box", "In"]).length, 1);
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
