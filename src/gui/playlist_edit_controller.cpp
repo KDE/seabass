@@ -3136,9 +3136,9 @@ QString PlaylistEditController::describeAppliedOne(const QString &subject) const
     // A playlist made and renamed in one save is said by the name it
     // ends with.
     QString renamedTo;
-    for (const auto &[newName, oldName] : m_appliedRenames) {
-        if (oldName == subject) {
-            renamedTo = newName;
+    for (const Rename &r : m_appliedRenames) {
+        if (r.from == subject) {
+            renamedTo = r.to;
         }
     }
     const bool createdThenRenamed = count("create-playlist") > 0 && !renamedTo.isEmpty();
