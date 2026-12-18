@@ -250,5 +250,11 @@ TestCase {
         const links = makePage({result: {coverLinks: "3 covers now name another drive."}});
         compare(links.feedbackTitle(false), "Cloned");
         compare(links.feedbackTitle(true), "", "an error has its own title");
+        // A drive that may be failing is a warning (#373).
+        const failing = makePage({result: {filesUnreadable: 1}});
+        compare(failing.feedbackTitle(false), "Cloned");
+        compare(failing.feedbackWarns(false), true);
+        compare(failing.feedbackWarns(true), false);
+        compare(links.feedbackWarns(false), false);
     }
 }

@@ -39,8 +39,10 @@ MessageDialog {
     // explicit sink a host or test sets.
     property var toastSink: null
 
-    function show(message, isError, title) {
-        if (!isError && (title === undefined || title.length === 0)) {
+    // `warns`: it worked, but left something to look after (a drive that
+    // may be failing). Never a toast.
+    function show(message, isError, title, warns) {
+        if (!isError && !warns && (title === undefined || title.length === 0)) {
             const sink = popup.toastSink !== null ? popup.toastSink : (popup.parent ? popup.parent.Window.window : null);
             if (sink !== null && typeof sink.sayDone === "function") {
                 sink.sayDone(message);
@@ -48,7 +50,7 @@ MessageDialog {
             }
         }
         popup.headline = message;
-        popup.severity = isError ? SeabassDialog.Error : SeabassDialog.Info;
+        popup.severity = isError ? SeabassDialog.Error : warns ? SeabassDialog.Warning : SeabassDialog.Info;
         popup.title = (title !== undefined && title.length > 0) ? title : (isError ? "That did not work" : "Done");
         popup.open();
     }

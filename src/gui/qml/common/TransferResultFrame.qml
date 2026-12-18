@@ -105,7 +105,8 @@ Card {
             // already had is a success, not a warning (#305).
             color: resultFrame.errorMessage.length > 0 || resultFrame.writeFailed ? Theme.danger
                  : resultFrame.problems.length > 0
-                   || (resultFrame.result.partial || []).length > 0 ? Theme.conflictText : Theme.good
+                   || (resultFrame.result.partial || []).length > 0
+                   || resultFrame.result.filesUnreadable > 0 ? Theme.conflictText : Theme.good
             text: resultFrame.errorMessage.length > 0 ? resultFrame.errorMessage : resultFrame.statusMessage
         }
         Label {

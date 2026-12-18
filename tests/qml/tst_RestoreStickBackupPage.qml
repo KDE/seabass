@@ -1515,6 +1515,25 @@ TestCase {
         controller.actionFeedback("Restored 3 files (0 already up to date, 1 held back).", false, "");
         tryVerify(() => popup.opened, 2000);
         compare(popup.title, "Restored");
+        compare(popup.severity, SeabassDialog.Info);
         popup.close();
+        // A drive that may be failing is a warning, in the dialog and in
+        // the result's line, never a plain "done" (#373).
+        controller.result = {filesUnreadable: 1};
+        controller.actionFeedback("Restored 3 files. The drive may be failing.", false, "");
+        tryVerify(() => popup.opened, 2000);
+        compare(popup.title, "Restored");
+        compare(popup.severity, SeabassDialog.Warning);
+        popup.close();
+        controller.actionFeedback("It failed.", true, "");
+        tryVerify(() => popup.opened, 2000);
+        compare(popup.severity, SeabassDialog.Error, "an error stays one");
+        popup.close();
+    }
+    function test_anUnreadableFileColoursTheResultLine() {
+        const line = result => findChild(findChild(makePage([makeDisk({})], {result: result, statusMessage: "Restored."}),
+                                                   "restoreResultFrame"), "resultStatusLabel");
+        verify(Qt.colorEqual(line({filesWritten: 1}).color, Theme.good));
+        verify(Qt.colorEqual(line({filesWritten: 1, filesUnreadable: 1}).color, Theme.conflictText));
     }
 }

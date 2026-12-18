@@ -340,7 +340,8 @@ Page {
             lockedDialog.openFor(libraryId, holder);
         }
         function onActionFeedback(message, isError, title) {
-            messagePopup.show(message, isError, root.feedbackTitle(isError, title));
+            messagePopup.show(message, isError, root.feedbackTitle(isError, title),
+                              !isError && (root.controller.result || {}).filesUnreadable > 0);
         }
         function onTargetChangedSinceAnalysis(targetRoot, exact) {
             targetChangedDialog.targetRoot = targetRoot;

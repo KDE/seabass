@@ -89,7 +89,11 @@ Page {
     // plain "done" is a toast.
     function feedbackTitle(isError) {
         const links = root.controller.result ? root.controller.result.coverLinks : "";
-        return !isError && links && links.length > 0 ? qsTr("Cloned") : "";
+        return !isError && ((links && links.length > 0) || root.feedbackWarns(isError)) ? qsTr("Cloned") : "";
+    }
+    // Files the target did not give back: it may be failing (#373).
+    function feedbackWarns(isError) {
+        return !isError && (root.controller.result || {}).filesUnreadable > 0;
     }
     Connections {
         // A plain JS stand-in (tests) has no signals and is not a QObject.
@@ -99,7 +103,7 @@ Page {
             lockedDialog.openFor(libraryId, holder);
         }
         function onActionFeedback(message, isError) {
-            messagePopup.show(message, isError, root.feedbackTitle(isError));
+            messagePopup.show(message, isError, root.feedbackTitle(isError), root.feedbackWarns(isError));
         }
     }
 
