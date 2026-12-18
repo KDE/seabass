@@ -1866,6 +1866,40 @@ TestCase {
         tryCompare(strip, "visible", false);
     }
 
+    // The copy of a save has nothing to list: the panel is only as high as
+    // its title, bar, note and Cancel, and what waits its turn is in view.
+    function test_theOpenPanelIsLowWhileASaveCopies() {
+        const page = makePage(true);
+        page.Window.window.width = Math.max(page.Window.window.width, 1200);
+        page.Window.window.height = Math.max(page.Window.window.height, 1000);
+        page.width = 1200;
+        page.height = 1000;
+        const fake = page.trackImportController;
+        const strip = findChild(page, "importProgress");
+        fake.copying = true;
+        tryCompare(strip, "visible", true);
+        strip.open();
+        verify(waitForPolish(page.Window.window));
+        compare(strip.expanded, true);
+        const bar = findChild(strip, "passiveProgressBar");
+        const note = findChild(strip, "passiveProgressNote");
+        const cancel = findChild(strip, "passiveProgressCancel");
+        verify(strip.height < page.height / 5, "no empty room: " + strip.height);
+        const under = item => item.mapToItem(strip, 0, item.height).y;
+        const top = item => item.mapToItem(strip, 0, 0).y;
+        verify(note.text.length > 0);
+        verify(top(note) >= under(bar), "the note is under the bar");
+        verify(top(cancel) >= under(bar), "and so is Cancel: " + top(cancel) + ", " + under(bar));
+        verify(under(note) <= strip.height, "the note is inside the panel");
+        verify(top(note) - under(bar) < Theme.scaled(60), "and close to it: " + (top(note) - under(bar)));
+        compare(findChild(strip, "passiveProgressActivity").visible, false, "no empty list");
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/browse_import_panel_copying.png");
+        }
+        fake.copying = false;
+    }
+
     function findAll(item, objectName) {
         const found = [];
         const seen = [];

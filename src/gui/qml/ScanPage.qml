@@ -5222,6 +5222,10 @@ Page {
                     return item.implicitHeight;
                 }
                 const room = availableHeight - Theme.scaled(100) - (other.visible && !other.expanded ? other.implicitHeight : 0);
+                // Nothing to list, as while a save copies: no empty room.
+                if (item.compact) {
+                    return Math.max(0, Math.min(room, item.compactHeight));
+                }
                 return Math.max(0, Math.min(room, Math.max(item.openHeight, root.height * 0.4)));
             }
 

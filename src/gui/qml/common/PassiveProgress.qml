@@ -56,6 +56,17 @@ Rectangle {
     // of what is in hand scroll in the room the rest leaves them. A page
     // sets it by the room it has, never by what is in the panel.
     property real openHeight: Theme.scaled(280)
+    // Neither steps nor anything in hand by name: work that has only its
+    // line and its bar, as the copy of a save. compactHeight is how high
+    // the open panel has to be then, with what waits its turn.
+    readonly property bool compact: root.steps.length === 0 && root.activity.length === 0
+    readonly property real compactHeight: {
+        const gap = Theme.tightSpacing;
+        return 2 * gap + titleRow.implicitHeight + gap + bar.implicitHeight
+            + (root.waiting.length > 0 ? gap + activityLines.implicitHeight : 0)
+            + (detailLine.visible ? gap + detailLine.implicitHeight : 0)
+            + 2 * gap + Math.max(footRow.implicitHeight, cancelButton.visible ? cancelButton.implicitHeight : 0);
+    }
     // How high it has to be for that many lines, steps and what is in hand
     // together, to show without scrolling. For a page that knows how many
     // there can be at most: of the fonts only, so it is the same for the
@@ -329,7 +340,7 @@ Rectangle {
                     scrollTo(row.mapToItem(activityLines, 0, row.height).y - height);
                 }
             }
-            visible: root.expanded
+            visible: root.expanded && (!root.compact || root.waiting.length > 0)
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
@@ -402,7 +413,7 @@ Rectangle {
                     }
                 }
                 Rectangle {
-                    visible: root.expanded
+                    visible: root.expanded && !root.compact
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.tightSpacing
                     implicitHeight: 1
@@ -460,7 +471,8 @@ Rectangle {
         // Its line is kept while there is nothing to say, so nothing moves
         // when there is.
         Item {
-            visible: root.expanded && root.hasDetail
+            id: detailLine
+            visible: root.expanded && root.hasDetail && (!root.compact || root.detail.length > 0)
             Layout.fillWidth: true
             implicitHeight: activityMetrics.height
             Label {
@@ -475,9 +487,11 @@ Rectangle {
         }
         // The foot: the note, beside the room the Cancel button takes.
         RowLayout {
+            id: footRow
             visible: root.expanded
             Layout.fillWidth: true
             Layout.topMargin: Theme.tightSpacing
+            Layout.alignment: Qt.AlignBottom
             spacing: Theme.rowSpacing
             Label {
                 objectName: "passiveProgressNote"
