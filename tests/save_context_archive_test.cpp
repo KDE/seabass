@@ -422,6 +422,20 @@ int main()
         assert(ctx.backupOnce(seabass::pathToUtf8(database), "long"));
         const auto names = filenamesIn(onlyRecord(stick));
         assert(names.contains("library.db") && names.contains("library.db-wal"));
+
+        // The wait watcher stamps a file past MAX_PATH as it is, not as "not
+        // there", so another program's change to it during a wait is seen.
+        {
+            SaveContext watched(CancellationToken(), noProgress, {}, seabass::gui::pathToQString(stick / "PIONEER"),
+                                QString());
+            watched.beginChange({});
+            watched.protectForThisChange(seabass::pathToUtf8(song));
+            SaveContext::WaitWatch watch(watched);
+            watch.begins({seabass::pathToUtf8(song)});
+            assert(!watch.changed(false) && "nothing changed yet");
+            put(song, "changed by another program");
+            assert(watch.changed(false) && "a change to a name past 240 characters is seen");
+        }
         std::cout << "case 9 (past MAX_PATH: a rollback restores, a database brings its -wal) OK\n";
     }
 

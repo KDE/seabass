@@ -85,7 +85,8 @@ void noteFileFlush(const fs::path &path)
 // DeferredDurableWrites batch flushes it later, flushWrittenFile()).
 bool writeFileDurably(const fs::path &path, const std::string &data, bool /*closeLaterAllowed*/, bool flush = true)
 {
-    HANDLE h = CreateFileW(longPathSafe(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = CreateFileW(longPathSafe(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -109,7 +110,8 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool /*clos
 bool flushWrittenFile(const fs::path &path, std::error_code &error)
 {
     noteFileFlush(path);
-    HANDLE h = CreateFileW(longPathSafe(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    HANDLE h = CreateFileW(longPathSafe(path).c_str(), GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
@@ -138,7 +140,8 @@ bool appendDurably(const fs::path &path, const std::string &data)
     // FIRST entry's (longer) one, with the first entry's own tail left
     // dangling afterwards as a second, truncated "line". The append
     // offset is not automatic here, so it is made explicit instead.
-    HANDLE h = CreateFileW(longPathSafe(path).c_str(), FILE_APPEND_DATA | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+    HANDLE h = CreateFileW(longPathSafe(path).c_str(), FILE_APPEND_DATA | GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                           OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         return false;
@@ -1362,7 +1365,7 @@ bool copyFileDurablyAtomic(const std::string &sourcePath, const std::string &tar
     // FileEntrySource::readFailed(), fixed for the same reason): what
     // was read has to equal what the file says it holds.
     refused = Refused::No;
-    const fs::path source = pathFromUtf8(sourcePath);
+    const fs::path source = longPathSafe(pathFromUtf8(sourcePath));
     std::error_code sizeEc;
     const std::uintmax_t declared = fs::file_size(source, sizeEc);
     if (sizeEc) {

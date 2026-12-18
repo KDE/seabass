@@ -348,7 +348,8 @@ int main()
         };
 #if defined(_WIN32)
         // Another program holds it for a moment, as a virus scanner does.
-        HANDLE held = CreateFileW(longPathSafe(target).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE held = CreateFileW(longPathSafe(target).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                                  FILE_ATTRIBUTE_NORMAL, nullptr);
         assert(held != INVALID_HANDLE_VALUE);
         std::thread letGo([held] {
             std::this_thread::sleep_for(std::chrono::milliseconds(300));
