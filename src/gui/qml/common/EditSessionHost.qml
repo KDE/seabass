@@ -73,6 +73,10 @@ Item {
     // discard; the app's own rule is "Save or discard them there".
     readonly property bool ownsStagedChanges: host.dirty && host.editorOwner === host.feature
     readonly property bool writing: internal.session !== null && internal.session.writing === true
+    // "Save or discard?" or "Discard staged changes?" is on screen: a page
+    // that saves by itself waits for the answer, since a discard does
+    // nothing once a save writes.
+    readonly property bool askingAboutChanges: unsavedDialog.visible || discardDialog.visible
 
     // --- Where this session's backups will go -----------------------------
     // A cue backup is written before anything on the stick changes and it

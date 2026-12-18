@@ -470,6 +470,30 @@ TestCase {
         compare(cancel.visible, true, "beside a page's own label too");
     }
 
+    // A page that saves by itself waits while either question is open, and
+    // is told of it before the dialog has faded in.
+    function test_aQuestionAboutTheChangesIsKnown_data() {
+        return [{tag: "leaving", leave: true, dialog: "unsavedDialog", button: "discardButton"},
+                {tag: "discarding", leave: false, dialog: "discardDialog", button: "confirmDiscardButton"}];
+    }
+    function test_aQuestionAboutTheChangesIsKnown(data) {
+        const t = makeEditingHost(3);
+        let left = 0;
+        compare(t.host.askingAboutChanges, false);
+        if (data.leave) {
+            t.host.requestLeave(() => left += 1);
+        } else {
+            t.host.requestDiscard();
+        }
+        compare(t.host.askingAboutChanges, true);
+        const dialog = findByObjectName(t.host, data.dialog);
+        tryCompare(dialog, "opened", true);
+        mouseClick(findByObjectName(dialog.footer, data.button));
+        compare(t.session.calls[t.session.calls.length - 1], "discard");
+        compare(left, data.leave ? 1 : 0);
+        tryCompare(t.host, "askingAboutChanges", false);
+    }
+
     // One change staged goes at once: no question, nothing said after, and
     // leaving needs no dialog any more.
     function test_cancellingOneChangeDiscardsItAtOnce() {

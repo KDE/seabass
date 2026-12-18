@@ -17,9 +17,16 @@ import SeabassGui
 // side by side and nothing written until each is answered: a playlist of
 // that name on B, a track on both sticks with other cues or another
 // tempo, a track that cannot be matched with certainty. With every
-// question answered the export is staged into B's edit session and waits
-// for Save, as any other edit: backup first, with Undo after. Nothing is
-// written to A.
+// question answered the export is staged into B's edit session. One that
+// makes a new playlist on B saves by itself then, in the background
+// (LibraryEditSession::saveInBackground), its progress on this page; one
+// that adds to a playlist B has waits for Save. Either way backup first,
+// with Undo after. Nothing is written to A.
+//
+// Nothing saves by itself once the person turned away from it: on the way
+// off the page, under a question about leaving, discarding or closing
+// (heldBack), and after a discard, a save of their own or a pulled stick
+// (waitsForSave).
 Page {
     id: root
     objectName: "exportPlaylistPage"
@@ -52,27 +59,55 @@ Page {
     // The export adds to a playlist B has, rather than making a new one.
     readonly property bool addsToExisting: root.overview.playlistExists === true
         && root.overview.existingChoice === "add"
-    // Off: every export waits for Save. On, one that makes a new playlist
-    // saves by itself as soon as the exporter says it may
-    // (readyToSaveItself has the whole rule): once for the page, so a save
-    // that failed or was cancelled waits for Save.
-    property bool savesNewPlaylists: false
-    property bool ownSaveTried: false
+    // A new playlist saves by itself as soon as the exporter says it may
+    // (readyToSaveItself has the whole rule of what is staged) and nobody
+    // is turning away from it (heldBack). Off, every export waits for Save.
+    property bool savesNewPlaylists: true
+    // Not now: the page is leaving or covered, or a question is open whose
+    // answer may be no. Asked again once it is over.
+    readonly property bool heldBack: root.StackView.status !== StackView.Active || editHost.askingAboutChanges
+        || root.Window.window?.askingToClose === true
+    // Not any more, for as long as the page is open: it saved once, or
+    // tried to; someone pressed Save; what was staged was discarded; the
+    // stick was pulled.
+    property bool waitsForSave: false
     property bool ownSave: false
     // That save wrote the whole export; and Undo took it back.
     property bool saved: false
     property bool undone: false
+    // What was staged was discarded, and nothing is prepared since.
+    property bool discarded: false
     // Not readonly: tests put a session of their own here.
     property var writeSession: editHost.session
     readonly property bool savingItself: root.ownSave && !root.saved && root.writeSession?.writing === true
         && root.writeSession.writingPassively === true
     function saveNewPlaylist() {
-        if (!root.savesNewPlaylists || root.ownSaveTried || root.exporter.readyToSaveItself !== true) {
+        if (!root.savesNewPlaylists || root.waitsForSave || root.heldBack
+            || root.exporter.readyToSaveItself !== true) {
             return;
         }
-        root.ownSaveTried = true;
+        root.waitsForSave = true;
         root.ownSave = root.exporter.saveStaged();
     }
+    // Later, not here: a dialog is closed before its answer is acted on.
+    onHeldBackChanged: {
+        if (!root.heldBack) {
+            Qt.callLater(root.saveNewPlaylist);
+        }
+    }
+    readonly property bool targetWriting: root.writeSession?.writing === true
+    onTargetWritingChanged: {
+        if (root.targetWriting) {
+            root.waitsForSave = true;
+        }
+    }
+    // The window says so when the stick this page is for is gone.
+    function stickWentAway() {
+        root.waitsForSave = true;
+    }
+    // Left with the sticks still being read: the run would stage into the
+    // other stick's session, with no page to save or discard it.
+    StackView.onDeactivating: root.exporter.cancel()
 
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
@@ -130,6 +165,11 @@ Page {
 
     Connections {
         target: root.exporter
+        function onBusyChanged() {
+            if (root.exporter.busy) {
+                root.discarded = false;
+            }
+        }
         function onReadyToSaveItselfChanged() {
             root.saveNewPlaylist();
         }
@@ -147,7 +187,16 @@ Page {
 
     Connections {
         target: root.writeSession
+        // Discarded, also while a newer answer is prepared: that one is
+        // not staged in its place.
+        function onChangesDiscarded() {
+            root.waitsForSave = true;
+            root.discarded = true;
+            root.exporter.cancel();
+        }
         function onSaveFinished(summary) {
+            // Refused before it wrote anything is an answer too.
+            root.waitsForSave = true;
             if (root.saved && summary.undo === true && summary.cancelled !== true
                 && (summary.error ?? "").length === 0) {
                 root.undone = true;
@@ -334,6 +383,9 @@ Page {
                     }
                     if (root.overview.fits === false) {
                         return "The tracks to copy do not fit on " + root.targetName + ".";
+                    }
+                    if (root.discarded && root.overview.staged !== true) {
+                        return "Discarded: nothing waits to be saved to " + root.targetName + ".";
                     }
                     const open = root.overview.openQuestions ?? 0;
                     if (open > 0) {

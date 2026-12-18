@@ -254,6 +254,7 @@ bool PlaylistExportController::attachSession()
             });
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
                 forgetStaged();
+                m_overview[QStringLiteral("staged")] = false;
                 emit overviewChanged();
             });
         }
