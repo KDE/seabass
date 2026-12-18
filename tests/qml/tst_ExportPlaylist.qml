@@ -298,7 +298,13 @@ TestCase {
                      reason: "other cues", targetFile: "/b/Contents/two.mp3", candidates: [], sourceCueCount: 5,
                      targetCueCount: 2, sourceBpm: 126, targetBpm: 126, choice: "", answered: false}]
             })
+            // What saveStaged() answers: whether the save started.
+            property bool saveStarts: false
             signal exported()
+            function saveStaged() {
+                calls = calls.concat([["saveStaged"]]);
+                return saveStarts;
+            }
             function prepare(sr, se, tr, te, playlist) { calls = calls.concat([["prepare", sr, se, tr, te, playlist]]); }
             function setExistingPlaylist(choice, name) {
                 calls = calls.concat([["existing", choice, name]]);
@@ -493,5 +499,67 @@ TestCase {
             nameNeeded: false, openQuestions: 0, staged: true});
         tryCompare(findChild(page, "exportState"), "text",
                    "Ready: Export Playlist saves it to OTHERSTICK as “Sets/Peak”, with a backup first.");
+    }
+
+    function saveCalls(controller) {
+        return controller.calls.filter(call => call[0] === "saveStaged").length;
+    }
+
+    // An export that makes a new playlist is saved by the page itself,
+    // once, and the page says it is done and asks nothing more.
+    function test_aNewPlaylistSavesByItself() {
+        const made = makeExportPage();
+        const page = made.page;
+        made.controller.saveStarts = true;
+        compare(saveCalls(made.controller), 0, "not while questions are open");
+        made.controller.stagedCount = 3;
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistName: "Peak", targetPlaylist: "Sets/Peak", playlistExists: false, openQuestions: 0, staged: true});
+        compare(saveCalls(made.controller), 1);
+        // The end of a save says the overview again: not saved again.
+        made.controller.overview = Object.assign({}, made.controller.overview);
+        compare(saveCalls(made.controller), 1);
+        made.controller.stagedCount = 0;
+        made.controller.exported();
+        compare(findChild(page, "exportState").text, "Saved to OTHERSTICK as “Sets/Peak”.");
+        compare(findChild(page, "exportFigures").visible, false);
+        compare(findChild(page, "differsSection").visible, false);
+        compare(made.controller.calls.filter(call => call[0] === "refresh").length, 0, "nothing is asked again");
+    }
+
+    // The same with a new name, where the other stick has the playlist.
+    function test_aNewNameSavesByItself() {
+        const made = makeExportPage();
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistExists: true, existingChoice: "rename", newName: "Late", targetPlaylist: "Late",
+            openQuestions: 0, staged: true});
+        compare(saveCalls(made.controller), 1);
+    }
+
+    // Adding to a playlist the other stick has waits for Save.
+    function test_addingToAPlaylistWaitsForSave() {
+        const made = makeExportPage();
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistExists: true, existingChoice: "add", openQuestions: 0, staged: true});
+        compare(saveCalls(made.controller), 0);
+        compare(findChild(made.page, "exportState").text,
+                "Ready: Export Playlist adds the missing tracks to “Peak” on OTHERSTICK, with a backup first.");
+    }
+
+    // Stopped part way, the page reads the sticks again and leaves the
+    // rest to Save.
+    function test_aStoppedSaveIsNotStartedAgain() {
+        const made = makeExportPage();
+        made.controller.saveStarts = true;
+        made.controller.stagedCount = 3;
+        const staged = Object.assign({}, made.controller.overview, {playlistExists: false, openQuestions: 0, staged: true});
+        made.controller.overview = staged;
+        compare(saveCalls(made.controller), 1);
+        made.controller.stagedCount = 1;
+        made.controller.exported();
+        compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
+        made.controller.overview = Object.assign({}, staged);
+        compare(saveCalls(made.controller), 1);
+        verify(findChild(made.page, "exportState").text.startsWith("Ready: "));
     }
 }

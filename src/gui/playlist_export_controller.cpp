@@ -383,6 +383,15 @@ void PlaylistExportController::cancel()
     m_prepare.cancel();
 }
 
+bool PlaylistExportController::saveStaged()
+{
+    if (!m_session || m_session->writing() || m_session->interruptedSave() || stillStaged().isEmpty() || othersPending()) {
+        return false;
+    }
+    m_session->saveInBackground();
+    return m_session->writing();
+}
+
 void PlaylistExportController::dropStaged()
 {
     if (m_session && !m_staged.empty() && !m_session->writing()) {

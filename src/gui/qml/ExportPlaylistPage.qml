@@ -17,8 +17,11 @@ import SeabassGui
 // side by side and nothing written until each is answered: a playlist of
 // that name on B, a track on both sticks with other cues or another
 // tempo, a track that cannot be matched with certainty. With every
-// question answered the export is staged into B's edit session, and B's
-// Save writes it, backup first, with Undo after. Nothing is written to A.
+// question answered the export is staged into B's edit session. One that
+// makes a new playlist on B saves by itself then, in the background
+// (LibraryEditSession::saveInBackground), its progress on this page; one
+// that adds to a playlist B has waits for Save. Either way backup first,
+// with Undo after. Nothing is written to A.
 Page {
     id: root
     objectName: "exportPlaylistPage"
@@ -45,6 +48,28 @@ Page {
     readonly property bool ready: root.overview.ready === true
     readonly property var rows: root.overview.rows ?? []
     readonly property bool idle: !(root.exporter?.busy ?? false) && !(editHost.session?.writing ?? false)
+
+    // The export adds to a playlist B has, rather than making a new one.
+    readonly property bool addsToExisting: root.overview.playlistExists === true
+        && root.overview.existingChoice === "add"
+    // A new playlist saves by itself once its export is staged: once for
+    // the page, so a save that failed or was cancelled waits for Save. Not
+    // over the question whether the backup may go to this computer.
+    property bool ownSaveTried: false
+    property bool ownSave: false
+    property bool localBackupAccepted: false
+    // That save wrote the whole export.
+    property bool saved: false
+    readonly property bool savingItself: root.ownSave && !root.saved && editHost.session?.writing === true
+        && editHost.session.writingPassively === true
+    function saveNewPlaylist() {
+        if (root.ownSaveTried || root.overview.staged !== true || root.addsToExisting
+            || (editHost.backupWouldGoLocal && !root.localBackupAccepted)) {
+            return;
+        }
+        root.ownSaveTried = true;
+        root.ownSave = root.exporter.saveStaged();
+    }
 
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
@@ -94,14 +119,28 @@ Page {
         rekordboxPath: root.targetRekordboxPath
         enginePath: root.targetEnginePath
         saveLabel: "Export Playlist"
+        // The page says itself that its own save landed.
+        quietCleanSaves: root.ownSave
+        onBackupLocationAccepted: {
+            root.localBackupAccepted = true;
+            root.saveNewPlaylist();
+        }
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
     }
 
     Connections {
         target: root.exporter
-        // The save wrote the export: read both sticks again, so the page
-        // says what B has now.
+        function onOverviewChanged() {
+            root.saveNewPlaylist();
+        }
+        // The page's own save wrote all of it: done, and said so. After any
+        // other, both sticks are read again, so the page says what B has now.
         function onExported() {
+            if (root.ownSave && root.exporter.stagedCount === 0) {
+                root.saved = true;
+                return;
+            }
+            root.ownSave = false;
             root.exporter.refresh();
         }
     }
@@ -227,7 +266,8 @@ Page {
             Flow {
                 objectName: "exportFigures"
                 Layout.fillWidth: true
-                visible: root.ready && (root.overview.refusal ?? "").length === 0
+                // Saved, they would say what was still to do.
+                visible: !root.saved && root.ready && (root.overview.refusal ?? "").length === 0
                 spacing: Theme.sectionSpacing
                 Figure {
                     objectName: "toCopyFigure"
@@ -272,6 +312,13 @@ Page {
                 textFormat: Text.PlainText
                 color: root.overview.staged === true ? Theme.good : Theme.textMuted
                 text: {
+                    if (root.saved) {
+                        return "Saved to " + root.targetName + " as “" + (root.overview.targetPlaylist ?? "") + "”.";
+                    }
+                    if (root.savingItself) {
+                        return "Saving to " + root.targetName + " as “" + (root.overview.targetPlaylist ?? "")
+                            + "”, with a backup first. Do not remove the stick until it is done.";
+                    }
                     if (root.overview.fits === false) {
                         return "The tracks to copy do not fit on " + root.targetName + ".";
                     }
@@ -283,7 +330,7 @@ Page {
                         // The playlist on B by its whole path, so a folder
                         // it goes into is named too.
                         const target = "“" + (root.overview.targetPlaylist ?? "") + "”";
-                        return root.overview.existingChoice === "add"
+                        return root.addsToExisting
                             ? "Ready: Export Playlist adds the missing tracks to " + target + " on " + root.targetName
                               + ", with a backup first."
                             : "Ready: Export Playlist saves it to " + root.targetName + " as " + target
@@ -296,13 +343,32 @@ Page {
                 }
             }
 
+            // The page's own save as it runs, in place of the modal dialog.
+            PassiveProgress {
+                objectName: "exportSaveProgress"
+                readonly property var writeSession: editHost.session
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                visible: running
+                running: root.savingItself
+                done: writeSession?.writeCurrent ?? 0
+                total: writeSession?.writeTotal ?? 0
+                summary: writeSession?.writeLabel ?? ""
+                note: writeSession?.writeNotice ?? ""
+                hasDetail: false
+                // Not while it puts the stick back: that has to finish.
+                cancellable: writeSession?.waitingToPutBack !== true
+                focusFallback: root
+                onCancelRequested: writeSession.cancelWrite()
+            }
+
             // A playlist of that name on B, or one where a folder of it would go.
             ColumnLayout {
                 id: existingSection
                 objectName: "existingSection"
                 Layout.fillWidth: true
                 readonly property bool nameNeeded: root.overview.nameNeeded === true
-                visible: root.ready && (root.overview.playlistExists === true || nameNeeded)
+                visible: !root.saved && root.ready && (root.overview.playlistExists === true || nameNeeded)
                 spacing: Theme.tightSpacing
                 Subtitle {
                     objectName: "existingTitle"
@@ -368,7 +434,7 @@ Page {
             ColumnLayout {
                 objectName: "differsSection"
                 Layout.fillWidth: true
-                visible: differsRepeater.count > 0
+                visible: !root.saved && differsRepeater.count > 0
                 spacing: Theme.tightSpacing
                 RowLayout {
                     Layout.fillWidth: true
@@ -452,7 +518,7 @@ Page {
             ColumnLayout {
                 objectName: "unsureSection"
                 Layout.fillWidth: true
-                visible: unsureRepeater.count > 0
+                visible: !root.saved && unsureRepeater.count > 0
                 spacing: Theme.tightSpacing
                 Subtitle {
                     Layout.fillWidth: true
@@ -514,7 +580,7 @@ Page {
             // out and why.
             Repeater {
                 model: [
-                    {status: "copy", title: "To copy"},
+                    {status: "copy", title: root.saved ? "Copied" : "To copy"},
                     {status: "onTarget", title: "On " + root.targetName + " already"},
                     {status: "leftOut", title: "Left out"},
                 ]

@@ -280,6 +280,59 @@ int main(int argc, char **argv)
     }
     std::cout << "case 5 (a change of the same id put over the export's: not taken for the export's) OK\n";
 
+    // 6. The export of a new playlist saved by itself: in the background,
+    //    so no modal dialog, and B has the playlist. Nothing to save, or
+    //    another page's edit waiting, or an earlier save left unfinished,
+    //    starts no save.
+    {
+        controller.dropStaged();
+        require(!controller.saveStaged(), "nothing staged, no save");
+        const std::string tenth = "Superseded Check Tenth";
+        stageUnder(QString::fromStdString(tenth));
+        auto other = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "Unrelated Check", all, 2);
+        require(session->stageAll(std::vector<std::shared_ptr<PendingChange>>{other}), "an unrelated edit of B is staged");
+        require(!controller.saveStaged() && !session->writing(), "another edit waits: no save takes it along");
+        session->unstageAll(QStringList{other->id()});
+        // The fixture's own saves leave their note on B, as one a pulled
+        // stick stopped does. A save that ends takes it away.
+        require(session->interruptedSave(), "B's last save reads as unfinished");
+        require(!controller.saveStaged() && !session->writing(), "an unfinished save's undo is not replaced unasked");
+        controller.dropStaged();
+        // B has no Engine library to make it in.
+        auto alone = std::make_shared<CreatePlaylistChange>(
+            b.pioneerPath(), QString(), "Unrelated Check",
+            QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")}, 2);
+        require(session->stageAll(std::vector<std::shared_ptr<PendingChange>>{alone}), "another edit is staged alone");
+        session->save();
+        require(waitUntil([&] { return !session->writing(); }), "the other edit's save ends in time");
+        require(!session->interruptedSave(), "B's last save has finished: "
+                + session->lastSummary().value(QStringLiteral("error")).toString().toStdString());
+        stageUnder(QString::fromStdString(tenth));
+
+        QVariantMap summary;
+        int exported = 0;
+        QObject::connect(session, &LibraryEditSession::saveFinished, &controller,
+                         [&](const QVariantMap &finished) { summary = finished; });
+        QObject::connect(&controller, &PlaylistExportController::exported, &controller, [&] { ++exported; });
+        require(controller.saveStaged(), "the save starts: " + summary.value(QStringLiteral("error")).toString().toStdString());
+        require(session->writing() && session->writingPassively(), "it runs in the background");
+        require(!controller.saveStaged(), "not a second one while it runs");
+        require(waitUntil([&] { return !session->writing(); }), "the save ends in time");
+        require(summary.value(QStringLiteral("error")).toString().isEmpty()
+                    && summary.value(QStringLiteral("written")).toInt() > 0,
+                "the save lands: " + summary.value(QStringLiteral("error")).toString().toStdString());
+        require(exported == 1 && controller.stagedCount() == 0, "the export is said to be saved, all of it");
+        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
+        const StickCatalogRead read =
+            readAllStickCatalogTracks(pathToUtf8(b.pioneer), application::CancellationToken::none());
+        require(read.catalogs.rekordbox.has_value(), "B reads after the save");
+        require(std::any_of(read.catalogs.rekordbox->begin(), read.catalogs.rekordbox->end(), [&](const auto &track) {
+                    return std::any_of(track.playlists.begin(), track.playlists.end(),
+                                       [&](const auto &held) { return held.name == tenth; });
+                }), "B has the new playlist with its track");
+    }
+    std::cout << "case 6 (a staged export saves in the background) OK\n";
+
     std::cout << "playlist_export_controller_test: all cases passed\n";
     return 0;
 }

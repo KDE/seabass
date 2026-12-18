@@ -32,7 +32,7 @@ class LibraryEditSession;
 // prepare() reads both sticks off the GUI thread
 // (preparePlaylistExport); `busy` meanwhile. Then `overview` says what
 // the export comes to, and with every question answered its changes are
-// staged into B's edit session as one batch: B's page's Save writes
+// staged into B's edit session as one batch: saveStaged() or Save writes
 // them, backup first, with Undo after. Nothing is written to A.
 //
 // Each answer (setExistingPlaylist(), setUnsureChoice(),
@@ -97,6 +97,12 @@ public:
     Q_INVOKABLE bool refresh();
     // Stops the preparing; what was staged stays.
     Q_INVOKABLE void cancel();
+    // Saves the staged batch in the background
+    // (LibraryEditSession::saveInBackground): what the page does by itself
+    // for a new playlist. Whether the save started: not with nothing
+    // staged, another page's edit waiting in B's session, or an earlier
+    // save to B left unfinished, whose undo this one would replace.
+    Q_INVOKABLE bool saveStaged();
     // Takes the staged batch back out of B's session.
     Q_INVOKABLE void dropStaged();
 
