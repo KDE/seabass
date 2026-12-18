@@ -372,7 +372,7 @@ void removeTree(const fs::path &folder)
     if (const auto &stays = AnonymizeLibrary::folderStaysForTesting(); stays && stays(folder)) {
         return;
     }
-    infrastructure::removeTreeDeepestFirst(folder);
+    infrastructure::removeTreeBestEffort(folder);
 }
 
 // Removes the whole output folder of an export that is refused. What is in
@@ -573,7 +573,7 @@ void writeExport(const std::optional<std::string> &rekordboxRoot, const std::opt
     // library, so it can hold a path past MAX_PATH, and remove_all never
     // returns on one -- it spins instead of reporting that it is stuck.
     // See infrastructure/long_paths.hpp.
-    infrastructure::removeTreeDeepestFirst(outputPath);
+    infrastructure::removeTreeBestEffort(outputPath);
 }
 
 }  // namespace

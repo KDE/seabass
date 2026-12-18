@@ -353,8 +353,8 @@ int main()
         assert(notUnlinked.empty());
         assert(bytesOf(keptOutside) == keptBytes);
         assert(bytesOf(copyOutside) == copyBytes);
-        infrastructure::removeTreeDeepestFirst(stick);
-        infrastructure::removeTreeDeepestFirst(music);
+        infrastructure::removeTreeBestEffort(stick);
+        infrastructure::removeTreeBestEffort(music);
         std::cout << "case 9 (a Contents folder linked elsewhere is refused, nothing behind it offered or deleted) OK\n";
     }
 

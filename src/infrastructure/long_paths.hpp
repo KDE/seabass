@@ -152,7 +152,7 @@ bool belongsToAnotherUser(const std::filesystem::path &path) noexcept;
 // itself; what it leads to is left alone. That is asked of the system, not
 // of std::filesystem, which on MinGW follows a junction. Failures are not
 // reported here (see removeTree()); this is the best-effort form.
-std::uintmax_t removeTreeDeepestFirst(const std::filesystem::path &path);
+std::uintmax_t removeTreeBestEffort(const std::filesystem::path &path);
 
 // What removeTree() did: how many names it removed, and the first thing
 // that went wrong, if anything. A tree that is not wholly gone has
@@ -165,7 +165,7 @@ struct TreeRemoval
     bool ok() const { return !error; }
 };
 
-// removeTreeDeepestFirst() with its failures told, for a caller that must
+// removeTreeBestEffort() with its failures told, for a caller that must
 // know the tree is gone (a delete the user asked for must not be reported
 // as done when part of it stayed). A link, to a file or a folder, dangling
 // or not, is removed as the name it is, also as `path` itself; what it
@@ -175,7 +175,7 @@ struct TreeRemoval
 [[nodiscard]] TreeRemoval removeTree(const std::filesystem::path &path);
 
 // Total size of every regular file at or under `path`, listing through
-// DirectoryReader for the same reason removeTreeDeepestFirst does:
+// DirectoryReader for the same reason removeTreeBestEffort does:
 // fs::recursive_directory_iterator cannot descend past MAX_PATH, and on
 // Windows it does not even fail there -- it reports success while
 // enumerating the working directory, so a total built from it can count

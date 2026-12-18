@@ -188,7 +188,7 @@ int main()
     // Not fs::remove_all: case 4 builds a tree past MAX_PATH, and
     // remove_all never returns on one (see infrastructure/long_paths.hpp),
     // so one interrupted run would hang every later run of this file.
-    seabass::infrastructure::removeTreeDeepestFirst(root);
+    seabass::infrastructure::removeTreeBestEffort(root);
     fs::create_directories(root);
     fs::path manifestPath = root / "Seabass" / "orphaned" / "pending-deletions.jsonl";
 
@@ -260,7 +260,7 @@ int main()
         }
         // Checked out here, not inside: an assert aborts, an abort skips
         // ~UndeletableFile, and the 0500 directory it leaves behind
-        // outlives the run -- removeTreeDeepestFirst() reads no error
+        // outlives the run -- removeTreeBestEffort() reads no error
         // code and never chmods, so the next run cleans up around it in
         // silence.
         everyEntryReportedOnce(given, outcomes, false);
@@ -461,8 +461,8 @@ int main()
         assert(!fs::exists(throughLink));
         assert(manifest.list().empty());
         assert(bytesOf(outside / "original.flac") == "the user's own recording");
-        seabass::infrastructure::removeTreeDeepestFirst(outside);
-        seabass::infrastructure::removeTreeDeepestFirst(root / "Contents");
+        seabass::infrastructure::removeTreeBestEffort(outside);
+        seabass::infrastructure::removeTreeBestEffort(root / "Contents");
         std::cout << "case: a file reached through a linked folder is refused, kept in the manifest, and its "
                      "original keeps its bytes OK\n";
     }

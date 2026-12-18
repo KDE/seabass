@@ -41,7 +41,7 @@ using namespace seabass::application;
 using namespace seabass::infrastructure::stick_backup;
 using seabass::pathFromUtf8;
 using seabass::infrastructure::hashing::Sha256;
-using seabass::infrastructure::removeTreeDeepestFirst;
+using seabass::infrastructure::removeTreeBestEffort;
 namespace fs = std::filesystem;
 using namespace seabass::test_fixture;
 
@@ -724,7 +724,7 @@ int main()
         const fs::path root = seabass::testing::scratchRoot() / "seabass_backup_restore_test_longpath";
         const fs::path archive = root / "Seabass Backups" / "STICK.zip";
         const fs::path target = fs::absolute(root / "target");
-        removeTreeDeepestFirst(root);
+        removeTreeBestEffort(root);
         fs::create_directories(target);
 
         std::string deep = "Contents";
@@ -769,7 +769,7 @@ int main()
         assert(readLongPathFile(destination) == content);
         assert(!fs::exists(longPathSafe(temp)));
         std::cout << "case 10 (destination past MAX_PATH: a leftover temp is replaced, not appended to) OK\n";
-        removeTreeDeepestFirst(root);
+        removeTreeBestEffort(root);
     }
 
     // ---- A bulk-corrupted archive is refused outright, not ground through ----

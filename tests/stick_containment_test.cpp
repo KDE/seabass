@@ -110,7 +110,7 @@ int main()
         using seabass::pathToUtf8;
         const fs::path stick = seabass::testing::scratchRoot() / "seabass_stick_containment_test";
         const fs::path music = seabass::testing::scratchRoot() / "seabass_stick_containment_test_music";
-        seabass::infrastructure::removeTreeDeepestFirst(stick);
+        seabass::infrastructure::removeTreeBestEffort(stick);
         fs::create_directories(stick / "Contents" / "Real");
         fs::create_directories(music);
         std::ofstream(stick / "Contents" / "Real" / "own.mp3") << "on the stick";
@@ -242,8 +242,8 @@ int main()
         std::string bytes;
         std::getline(in, bytes);
         assert(bytes == "the user's own file");
-        seabass::infrastructure::removeTreeDeepestFirst(stick);
-        seabass::infrastructure::removeTreeDeepestFirst(music);
+        seabass::infrastructure::removeTreeBestEffort(stick);
+        seabass::infrastructure::removeTreeBestEffort(music);
     }
 
     // The file's leading names must be the root's own folder, not only a
@@ -256,7 +256,7 @@ int main()
         namespace fs = std::filesystem;
         using seabass::pathToUtf8;
         const fs::path base = seabass::testing::scratchRoot() / "seabass_stick_containment_case";
-        seabass::infrastructure::removeTreeDeepestFirst(base);
+        seabass::infrastructure::removeTreeBestEffort(base);
         fs::create_directories(base / "Stick" / "Contents");
         const bool foldsCase = fs::exists(base / "STICK");
         fs::create_directories(base / "STICK" / "Contents");
@@ -266,7 +266,7 @@ int main()
         assert(isUnderStickRoot(pathToUtf8(base / "STICK" / "Contents" / "x.mp3"), pathToUtf8(base / "Stick")));
         assert(foldersOnTheWay(pathToUtf8(base / "STICK" / "Contents" / "x.mp3"), pathToUtf8(base / "Stick"))
                == (foldsCase ? FoldersOnTheWay::SticksOwn : FoldersOnTheWay::NotTheStick));
-        seabass::infrastructure::removeTreeDeepestFirst(base);
+        seabass::infrastructure::removeTreeBestEffort(base);
     }
 
     // Each answer has its own reason, said plainly.

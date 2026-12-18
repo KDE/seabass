@@ -16,7 +16,7 @@ namespace seabass::infrastructure::stick_backup
 
 // longPathSafe started here, but the walker needs it too and cannot
 // include this header (this one already includes the walker). It now
-// lives in infrastructure/long_paths.hpp alongside removeTreeDeepestFirst;
+// lives in infrastructure/long_paths.hpp alongside removeTreeBestEffort;
 // this keeps the unqualified name resolving for everything that reaches
 // it through `using namespace ...::stick_backup`.
 using infrastructure::longPathSafe;

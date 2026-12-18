@@ -18,6 +18,11 @@
 #include <string>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
@@ -74,7 +79,7 @@ fs::path freshRoot(const std::string &name)
 {
     fs::path root = seabass::testing::scratchRoot() / ("seabass_long_paths_test_" + name);
     // Deliberately not fs::remove_all -- see the case 1 comment.
-    removeTreeDeepestFirst(root);
+    removeTreeBestEffort(root);
     std::error_code ec;
     fs::create_directories(root, ec);
     return root;
@@ -101,7 +106,7 @@ void makeLink(const fs::path &target, const fs::path &at)
 
 int main()
 {
-    // ---- removeTreeDeepestFirst finishes where remove_all cannot ----
+    // ---- removeTreeBestEffort finishes where remove_all cannot ----
     {
         fs::path root = freshRoot("remove");
         fs::path deep = makeDeepTree(root);
@@ -109,7 +114,7 @@ int main()
         assert(deep.native().size() > 260);
         assert(fs::exists(longPathSafe(deep / "track.mp3")));
 
-        const std::uintmax_t removed = removeTreeDeepestFirst(root);
+        const std::uintmax_t removed = removeTreeBestEffort(root);
         // 6 directories + the root + the file.
         assert(removed == 8);
         assert(!fs::exists(longPathSafe(root)));
@@ -117,7 +122,7 @@ int main()
         // Not asserted by running it: fs::remove_all on this same tree
         // never returns on Windows, so a test that called it to compare
         // would hang the suite rather than fail it.
-        std::cout << "case 1 (removeTreeDeepestFirst deletes a tree past MAX_PATH and reports the count) OK\n";
+        std::cout << "case 1 (removeTreeBestEffort deletes a tree past MAX_PATH and reports the count) OK\n";
     }
 
     // ---- DirectoryReader lists the directory it was asked about ----
@@ -146,7 +151,7 @@ int main()
         // happened to contain a file by that name. Only requiring that
         // nothing else came back catches it.
         assert((names == std::set<std::string>{"ONE.txt", "TWO.txt"}));
-        removeTreeDeepestFirst(root);
+        removeTreeBestEffort(root);
         std::cout << "case 2 (DirectoryReader past MAX_PATH lists exactly that directory) OK\n";
     }
 
@@ -188,7 +193,7 @@ int main()
                 assert(!entry.isDirectory && entry.size == 2048);
             }
         }
-        removeTreeDeepestFirst(root);
+        removeTreeBestEffort(root);
         std::cout << "case 3 (walkStickTree reaches a file past MAX_PATH, with nothing skipped) OK\n";
     }
 
@@ -215,7 +220,7 @@ int main()
         assert(directoryTreeSizeBytes(deep / "deep.bin") == 2000);
         assert(directoryTreeSizeBytes(root / "does-not-exist") == 0);
 
-        removeTreeDeepestFirst(root);
+        removeTreeBestEffort(root);
         std::cout << "case 4 (directoryTreeSizeBytes totals a tree past MAX_PATH exactly) OK\n";
     }
 
@@ -286,12 +291,12 @@ int main()
         }
         assert(bytesOf(outside / "kept.mp3") == "the user's own file");
         assert(bytesOf(root / "file.txt") == "a file");
-        removeTreeDeepestFirst(root);
+        removeTreeBestEffort(root);
         std::cout << "case 5 (folderKind: a folder, links to a folder, to a file and to nothing, a file, "
                      "nothing) OK\n";
     }
 
-    // ---- removeTreeDeepestFirst never goes through a link (#186) ----
+    // ---- removeTreeBestEffort never goes through a link (#186) ----
     // A link inside the tree is removed as the name it is; what it leads to
     // stays, whichever standard library the build has.
     {
@@ -308,14 +313,14 @@ int main()
         makeLink(root / "gone", tree / "dangling");
         fs::remove(root / "gone");
 
-        removeTreeDeepestFirst(tree);
+        removeTreeBestEffort(tree);
 
         std::error_code ec;
         assert(!fs::exists(fs::symlink_status(tree, ec)));
         assert(bytesOf(outside / "kept.mp3") == "the user's own file");
         assert(bytesOf(outside / "sub" / "kept-too.mp3") == "another");
-        removeTreeDeepestFirst(root);
-        std::cout << "case 6 (removeTreeDeepestFirst removes links as names, never what they lead to) OK\n";
+        removeTreeBestEffort(root);
+        std::cout << "case 6 (removeTreeBestEffort removes links as names, never what they lead to) OK\n";
     }
 
     // ---- removeTree: the link as the top path, a read-only file, the error result (#186) ----
@@ -365,9 +370,52 @@ int main()
         assert(removeTree(stuck).ok());
         assert(!fs::exists(fs::symlink_status(stuck, ec)));
 #endif
-        removeTreeDeepestFirst(root);
+        removeTreeBestEffort(root);
         std::cout << "case 7 (removeTree: link as top path, read-only file, nothing there, a held file is told) OK\n";
     }
+
+#if !defined(_WIN32)
+    // ---- removeTree: a path past PATH_MAX is told, not swallowed (#186) ----
+    // Here the long tree is the one thing the system cannot name in full, so
+    // swallowing every error must not look like success on this platform.
+    {
+        const fs::path root = freshRoot("remove_tree_too_long");
+        const fs::path origin = fs::current_path();
+        const std::string name(200, 'd');
+        const int depth = 25; // 25 * 201 characters is well past PATH_MAX (4096)
+        int made = 0;
+        assert(::chdir(root.c_str()) == 0);
+        for (int level = 0; level < depth; ++level) {
+            if (::mkdir(name.c_str(), 0755) != 0 || ::chdir(name.c_str()) != 0) {
+                break;
+            }
+            ++made;
+        }
+        assert(made == depth);
+        assert(::chdir(origin.c_str()) == 0);
+
+        const auto result = removeTree(root);
+        assert(!result.ok());
+        assert(!result.failedAt.empty());
+
+        // Take the rest down from inside, one short name at a time.
+        assert(::chdir(root.c_str()) == 0);
+        for (int level = 0; level < depth; ++level) {
+            if (::chdir(name.c_str()) != 0) {
+                break;
+            }
+        }
+        for (int level = 0; level < depth; ++level) {
+            if (::chdir("..") != 0) {
+                break;
+            }
+            ::rmdir(name.c_str());
+        }
+        assert(::chdir(origin.c_str()) == 0);
+        removeTreeBestEffort(root);
+        std::cout << "case 8 (removeTree: a path past PATH_MAX is told with the entry) OK\n";
+    }
+#endif
 
     std::cout << "all cases passed\n";
     return 0;

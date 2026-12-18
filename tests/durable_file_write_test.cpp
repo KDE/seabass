@@ -381,7 +381,7 @@ int main()
         std::string error;
         assert(batch.commit(error) && error.empty());
         assert(readFile(longPathSafe(seabass::pathFromUtf8(batched))) == "batched");
-        removeTreeDeepestFirst(root / "long");
+        removeTreeBestEffort(root / "long");
         std::cout << "case 11 (long names: the prefix only at the system calls) OK\n";
     }
 

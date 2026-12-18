@@ -308,7 +308,11 @@ bool removeOneName(const fs::path &full, std::error_code &ec) noexcept
     }
     if ((attributes & FILE_ATTRIBUTE_READONLY) != 0) {
         // DeleteFileW and RemoveDirectoryW refuse a read-only name.
-        ::SetFileAttributesW(full.c_str(), attributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY));
+        if (!::SetFileAttributesW(full.c_str(), attributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY))) {
+            // Without the clear the delete cannot work: say why, not "access denied" alone.
+            ec = std::error_code(static_cast<int>(::GetLastError()), std::system_category());
+            return false;
+        }
     }
     const BOOL done = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? ::RemoveDirectoryW(full.c_str())
                                                                     : ::DeleteFileW(full.c_str());
@@ -379,7 +383,7 @@ TreeRemoval removeTree(const fs::path &path)
     return result;
 }
 
-std::uintmax_t removeTreeDeepestFirst(const fs::path &path)
+std::uintmax_t removeTreeBestEffort(const fs::path &path)
 {
     return removeTree(path).removed;
 }
