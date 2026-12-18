@@ -45,7 +45,7 @@ TestCase {
     }
 
     readonly property var otherStick: ({
-        label: "OTHERSTICK", mountPoint: "/nonexistent/OTHERSTICK", hasRekordbox: true, rekordboxPath: "/nonexistent/OTHERSTICK/PIONEER",
+        label: "OTHERSTICK", libraryId: "id-other", mountPoint: "/nonexistent/OTHERSTICK", hasRekordbox: true, rekordboxPath: "/nonexistent/OTHERSTICK/PIONEER",
         hasEngine: true, enginePath: "/nonexistent/OTHERSTICK/Engine Library",
         isBrowsedBackup: false, readOnly: false, mounted: true, isFolder: false})
     readonly property var thisStick: ({
@@ -90,6 +90,7 @@ TestCase {
     // A stick with both libraries, mounted at `place`.
     function stickAt(label, place, more) {
         return Object.assign({}, testCase.otherStick, {label: label, mountPoint: place,
+            libraryId: "id " + place,
             rekordboxPath: place + "/PIONEER", enginePath: place + "/Engine Library"}, more ?? {});
     }
 
@@ -136,7 +137,8 @@ TestCase {
         compare(requested.count, 1);
         compare(JSON.stringify(requested.signalArguments[0]),
                 JSON.stringify({"0": "Peak", "1": "OTHERSTICK", "2": "/nonexistent/OTHERSTICK/PIONEER",
-                                "3": "/nonexistent/OTHERSTICK/Engine Library", "4": "OTHERSTICK"}));
+                                "3": "/nonexistent/OTHERSTICK/Engine Library", "4": "OTHERSTICK",
+                                "5": "id-other"}));
     }
 
     // An entry each, in the sticks' order, also once one was taken out,
@@ -192,7 +194,8 @@ TestCase {
         compare(requested.count, 1);
         compare(JSON.stringify(requested.signalArguments[0]),
                 JSON.stringify({"0": "Peak", "1": data.label, "2": data.place + "/PIONEER",
-                                "3": data.place + "/Engine Library", "4": data.name}));
+                                "3": data.place + "/Engine Library", "4": data.name,
+                                "5": "id " + data.place}));
     }
 
     // One of two same-named sticks goes: the other keeps its own entry,
@@ -228,7 +231,7 @@ TestCase {
             {tag: "no second stick", sticks: [], tip: "Plug in a second stick to use this feature"},
             {tag: "a browsed backup is no stick", sticks: [at("KEPT", {isBrowsedBackup: true})],
              tip: "Plug in a second stick to use this feature"},
-            {tag: "no library", sticks: [at("EMPTY", bare)], tip: "EMPTY has no library yet"},
+            {tag: "no library", sticks: [at("EMPTY", bare)], tip: "EMPTY has no library Seabass can export to"},
             {tag: "write-protected", sticks: [testCase.readOnlyStick], tip: "LOCKED is write-protected"},
             {tag: "not mounted", sticks: [at("AWAY", Object.assign({mounted: false}, bare))], tip: "AWAY is not mounted"},
             {tag: "no permission", sticks: [at("SHUT", Object.assign({libraryAccessDenied: true}, bare))],
@@ -236,7 +239,7 @@ TestCase {
             {tag: "still being read", sticks: [at("NEW", {readOnlyKnown: false})],
              tip: "NEW is still being read, try again in a moment"},
             {tag: "two", sticks: [at("EMPTY", bare), testCase.readOnlyStick],
-             tip: "EMPTY has no library yet\nLOCKED is write-protected"},
+             tip: "EMPTY has no library Seabass can export to\nLOCKED is write-protected"},
         ];
     }
     function test_withNoTargetTheEntrySaysWhy(data) {
@@ -305,7 +308,7 @@ TestCase {
                 calls = calls.concat([["saveStaged"]]);
                 return saveStarts;
             }
-            function prepare(sr, se, tr, te, playlist) { calls = calls.concat([["prepare", sr, se, tr, te, playlist]]); }
+            function prepare(sr, se, tr, te, playlist, id) { calls = calls.concat([["prepare", sr, se, tr, te, playlist, id]]); }
             function setExistingPlaylist(choice, name) {
                 calls = calls.concat([["existing", choice, name]]);
                 overview = Object.assign({}, overview, {existingChoice: choice,
@@ -335,6 +338,7 @@ TestCase {
                 sourceEnginePath: "/nonexistent/TESTSTICK/Engine Library"
                 playlist: "Peak"
                 targetLabel: "OTHERSTICK"
+                targetLibraryId: "id-other"
                 targetRekordboxPath: "/nonexistent/OTHERSTICK/PIONEER"
                 targetEnginePath: "/nonexistent/OTHERSTICK/Engine Library"
             }
@@ -367,7 +371,7 @@ TestCase {
         const page = made.page;
         compare(JSON.stringify(made.controller.calls[0]),
                 JSON.stringify(["prepare", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library",
-                                "/nonexistent/OTHERSTICK/PIONEER", "/nonexistent/OTHERSTICK/Engine Library", "Peak"]));
+                                "/nonexistent/OTHERSTICK/PIONEER", "/nonexistent/OTHERSTICK/Engine Library", "Peak", "id-other"]));
         compare(figureText(page, "toCopyFigure"), "3");
         compare(findChild(page, "toCopyFigure").label, "to copy (24.0 MB)");
         compare(figureText(page, "freeFigure"), "3.00 GB");

@@ -324,7 +324,7 @@ ApplicationWindow {
 
     // The catalog path the page in front was opened against, or "" for
     // a page that is not about one stick. Read off whichever property
-    // the page happens to carry -- the three names below are the only
+    // the page happens to carry -- the names below are the only
     // spellings in use, and a page with none of them is not referencing
     // a stick.
     function currentPageStickPath() {
@@ -332,7 +332,9 @@ ApplicationWindow {
         if (!page) {
             return "";
         }
-        var candidates = [page.rekordboxPath, page.enginePath, page.pioneerRoot];
+        // The last two are the stick a playlist is exported to.
+        var candidates = [page.rekordboxPath, page.enginePath, page.pioneerRoot,
+                          page.targetRekordboxPath, page.targetEnginePath];
         for (var i = 0; i < candidates.length; ++i) {
             if (typeof candidates[i] === "string" && candidates[i].length > 0) {
                 return candidates[i];
@@ -822,7 +824,8 @@ ApplicationWindow {
             keepController: recordingsKeepCtrl
             // The sticks a playlist can be exported to (#347).
             mediaController: mediaCtrl
-            onExportPlaylistRequested: (playlist, targetLabel, targetRekordboxPath, targetEnginePath, targetName) =>
+            onExportPlaylistRequested: (playlist, targetLabel, targetRekordboxPath, targetEnginePath, targetName,
+                                       targetLibraryId) =>
                 stackView.push(exportPlaylistPageComponent, {
                     sourceLabel: scanPage.stickLabel,
                     sourceRekordboxPath: scanPage.rekordboxPath,
@@ -830,6 +833,7 @@ ApplicationWindow {
                     playlist: playlist,
                     targetLabel: targetLabel,
                     targetName: targetName,
+                    targetLibraryId: targetLibraryId,
                     targetRekordboxPath: targetRekordboxPath,
                     targetEnginePath: targetEnginePath,
                 })

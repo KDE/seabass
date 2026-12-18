@@ -37,6 +37,8 @@ Page {
     // What B is called on screen: its label, and where it is mounted when
     // another stick has the same one (ScanPage.exportSticks).
     property string targetName: root.targetLabel
+    // B itself, known again if another stick takes its place.
+    property string targetLibraryId: ""
     required property string targetRekordboxPath
     required property string targetEnginePath
 
@@ -99,7 +101,7 @@ Page {
     }
     function startExport() {
         root.exporter.prepare(root.sourceRekordboxPath, root.sourceEnginePath,
-                              root.targetRekordboxPath, root.targetEnginePath, root.playlist);
+                              root.targetRekordboxPath, root.targetEnginePath, root.playlist, root.targetLibraryId);
     }
 
     PlaylistExportController {

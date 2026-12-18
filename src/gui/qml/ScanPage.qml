@@ -38,17 +38,18 @@ Page {
     signal freeUpSpaceRequested()
     // "Export to <stick>" in a playlist's menu: Export Playlist to Another
     // Stick (#347) of `playlist` (its full path) onto that stick, known by
-    // its library paths. targetLabel is its label, targetName what it is
+    // its library paths and, should another one take its place, its
+    // targetLibraryId. targetLabel is its label, targetName what it is
     // called on screen (exportSticks()).
     signal exportPlaylistRequested(string playlist, string targetLabel, string targetRekordboxPath,
-                                   string targetEnginePath, string targetName)
+                                   string targetEnginePath, string targetName, string targetLibraryId)
 
     // The window's MediaController, whose sticks a playlist can be exported
     // to; null: no other stick is offered.
     property var mediaController: null
     // The sticks other than this one (or folder libraries), a browsed
     // backup left out: {key, label, name, rekordboxPath, enginePath,
-    // refusal}. refusal says why no playlist can go there, "" when one
+    // libraryId, refusal}. refusal says why no playlist can go there, "" when one
     // can. key is the stick's own (where it is mounted): a label is not,
     // two sticks may share one. Of those that do, name adds that place.
     // Asked when the playlist menu opens.
@@ -72,7 +73,7 @@ Page {
             const other = {
                 key: [place, stick.devicePath ?? "", rekordbox, engine].find(id => id.length > 0) ?? "",
                 label: stick.label, name: stick.label, place: place,
-                rekordboxPath: rekordbox, enginePath: engine};
+                rekordboxPath: rekordbox, enginePath: engine, libraryId: stick.libraryId ?? ""};
             others.push({stick: stick, other: other});
         }
         const labels = others.map(entry => entry.other.label).concat([root.stickLabel]);
@@ -95,7 +96,7 @@ Page {
             return qsTr("Seabass may not read %1").arg(other.name);
         }
         if (other.rekordboxPath.length === 0 && other.enginePath.length === 0) {
-            return qsTr("%1 has no library yet").arg(other.name);
+            return qsTr("%1 has no library Seabass can export to").arg(other.name);
         }
         if (stick.readOnly) {
             return qsTr("%1 is write-protected").arg(other.name);
@@ -2178,7 +2179,7 @@ Page {
                 enabled: !root.copyingToStick
                 text: qsTr("Export to %1").arg(target.name)
                 onTriggered: root.exportPlaylistRequested(playlistMenu.playlist, target.label, target.rekordboxPath,
-                                                          target.enginePath, target.name)
+                                                          target.enginePath, target.name, target.libraryId)
             }
         }
         // By the stick's key, never its label: two sticks may share one.

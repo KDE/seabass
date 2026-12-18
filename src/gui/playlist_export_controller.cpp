@@ -88,7 +88,7 @@ PlaylistExportController::~PlaylistExportController() = default;
 
 bool PlaylistExportController::prepare(const QString &sourceRekordbox, const QString &sourceEngine,
                                        const QString &targetRekordbox, const QString &targetEngine,
-                                       const QString &playlist)
+                                       const QString &playlist, const QString &targetLibraryId)
 {
     setErrorMessage({});
     if (busy()) {
@@ -113,6 +113,9 @@ bool PlaylistExportController::prepare(const QString &sourceRekordbox, const QSt
     m_request.targetRekordboxPath = targetRekordbox;
     m_request.targetEnginePath = targetEngine;
     m_request.playlist = playlist.toStdString();
+    m_targetLibraryId = !targetLibraryId.isEmpty() ? targetLibraryId
+        : EditSessionRegistry::instance()->libraryIdForPath(targetRekordbox.isEmpty() ? targetEngine : targetRekordbox);
+    m_targetStrongId.clear();
     m_overview.clear();
     emit overviewChanged();
     return start();
@@ -180,8 +183,33 @@ bool PlaylistExportController::refresh()
     return start();
 }
 
+bool PlaylistExportController::targetIsThere()
+{
+    auto *registry = EditSessionRegistry::instance();
+    const QString &library =
+        m_request.targetRekordboxPath.isEmpty() ? m_request.targetEnginePath : m_request.targetRekordboxPath;
+    const QString strongId =
+        registry->strongStickIdentityAt(stickRootOf(m_request.targetRekordboxPath, m_request.targetEnginePath));
+    const bool sameLibrary = registry->libraryIdForPath(library) == m_targetLibraryId;
+    if (sameLibrary && (m_targetStrongId.isEmpty() || strongId.isEmpty() || strongId == m_targetStrongId)) {
+        if (m_targetStrongId.isEmpty()) {
+            m_targetStrongId = strongId;
+        }
+        return true;
+    }
+    setErrorMessage(tr("Another stick is now where the stick for this export was. Nothing was written to it. Plug "
+                       "the right stick back in and answer again, or go back and pick the stick to export to."));
+    return false;
+}
+
 bool PlaylistExportController::attachSession()
 {
+    // Before the session is looked up: by that place it would be the other
+    // stick's, which has nothing against a save of its own.
+    if (!targetIsThere()) {
+        dropStaged();
+        return false;
+    }
     auto *registry = EditSessionRegistry::instance();
     const QString &rekordbox = m_request.targetRekordboxPath;
     const QString &engine = m_request.targetEnginePath;
@@ -206,11 +234,14 @@ bool PlaylistExportController::attachSession()
                 }
             });
             connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &summary) {
-                const bool wrote = m_applied > 0 && summary.value(QStringLiteral("written")).toInt() > 0;
+                const int written = summary.value(QStringLiteral("written")).toInt();
+                const bool wrote = m_applied > 0 && written > 0;
+                const bool whole = wrote && m_staged.empty() && written == summary.value(QStringLiteral("total")).toInt()
+                    && summary.value(QStringLiteral("error")).toString().isEmpty();
                 m_applied = 0;
                 emit overviewChanged();
                 if (wrote) {
-                    emit exported();
+                    emit exported(whole);
                 }
             });
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
@@ -291,6 +322,11 @@ bool PlaylistExportController::start()
 
 void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
 {
+    // The sticks may have changed places while the run read them.
+    if (!targetIsThere()) {
+        dropStaged();
+        return;
+    }
     // start()'s guard again, as the run lands: an edit of the other stick
     // staged while it ran (start() refused a newer run for it, and this
     // one was not stopped) must not be saved together with the export.
@@ -385,7 +421,8 @@ void PlaylistExportController::cancel()
 
 bool PlaylistExportController::saveStaged()
 {
-    if (!m_session || m_session->writing() || m_session->interruptedSave() || stillStaged().isEmpty() || othersPending()) {
+    if (!m_session || m_session->writing() || m_session->interruptedSave() || stillStaged().isEmpty() || othersPending()
+        || !targetIsThere()) {
         return false;
     }
     m_session->saveInBackground();

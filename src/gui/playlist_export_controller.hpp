@@ -73,9 +73,12 @@ public:
     // and Engine Library folders are sourceRekordbox and sourceEngine, to
     // the stick of targetRekordbox and targetEngine (either of a pair may
     // be empty). Every answer starts open. False, with errorMessage, for
-    // a request refused at once.
+    // a request refused at once. targetLibraryId is B's
+    // (StickIdentity::libraryId) where it was picked; empty, the stick at
+    // B's place now is B. Another stick there later is never exported to.
     Q_INVOKABLE bool prepare(const QString &sourceRekordbox, const QString &sourceEngine,
-                             const QString &targetRekordbox, const QString &targetEngine, const QString &playlist);
+                             const QString &targetRekordbox, const QString &targetEngine, const QString &playlist,
+                             const QString &targetLibraryId = QString());
     // B has a playlist of that name: "add" puts the missing tracks at its
     // end, "rename" makes a new one named `newName`, "ask" takes the
     // answer back.
@@ -100,8 +103,9 @@ public:
     // Saves the staged batch in the background
     // (LibraryEditSession::saveInBackground): what the page does by itself
     // for a new playlist. Whether the save started: not with nothing
-    // staged, another page's edit waiting in B's session, or an earlier
-    // save to B left unfinished, whose undo this one would replace.
+    // staged, another page's edit waiting in B's session, an earlier save
+    // to B left unfinished, whose undo this one would replace, or another
+    // stick in B's place (errorMessage says so).
     Q_INVOKABLE bool saveStaged();
     // Takes the staged batch back out of B's session.
     Q_INVOKABLE void dropStaged();
@@ -110,11 +114,15 @@ signals:
     void busyChanged();
     void errorMessageChanged();
     void overviewChanged();
-    // A save wrote the export to B.
-    void exported();
+    // A save wrote the export to B; whole when it wrote every change,
+    // none skipped and none left waiting.
+    void exported(bool whole);
 
 private:
     bool attachSession();
+    // Whether the stick at B's place is the one the export is for; another
+    // one there, or none known, is refused with errorMessage.
+    bool targetIsThere();
     // Whether B's session holds a change that is not the export's own:
     // known by the change itself, not its id, since another page's edit
     // of the same playlist or track has the same id and takes the
@@ -131,6 +139,10 @@ private:
 
     QPointer<LibraryEditSession> m_session;
     PlaylistExportRequest m_request;
+    // B's library id, and its strong one
+    // (EditSessionRegistry::strongStickIdentityAt) when it has one.
+    QString m_targetLibraryId;
+    QString m_targetStrongId;
     QString m_errorMessage;
     QVariantMap m_overview;
     std::map<QString, std::shared_ptr<PendingChange>> m_staged;

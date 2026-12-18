@@ -37,8 +37,11 @@
 #include "gui/edit/edit_session_registry.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "gui/library_catalog_cache.hpp"
+#include "gui/media_controller.hpp"
 #include "gui/playlist_export_controller.hpp"
 #include "gui/stick_catalogs.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "engine_change_fixture.hpp"
 #include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
@@ -309,11 +312,37 @@ int main(int argc, char **argv)
                 + session->lastSummary().value(QStringLiteral("error")).toString().toStdString());
         stageUnder(QString::fromStdString(tenth));
 
+        // A direct write (a backup, a restore) holds B: the save does not
+        // start, and the export waits for Save.
+        const int waiting = controller.stagedCount();
+        {
+            const auto hold = registry->enterDirectWrite(session->libraryId(), QStringLiteral("B"));
+            require(!hold.has_value(), "B is held by a direct write");
+            require(!controller.saveStaged() && !session->writing(), "no save beside a direct write");
+            registry->leaveDirectWriteNothingWritten(session->libraryId(), true);
+        }
+        // Another program holds the stick's lock: the save ends with
+        // nothing written, and the export waits for Save.
+        {
+            const fs::path backups = pathFromUtf8(session->stickBackupDir());
+            fs::create_directories(backups);
+            const infrastructure::backup::StickWriteLock held(backups / infrastructure::backup::WriteLockName);
+            if (controller.saveStaged()) {
+                require(waitUntil([&] { return !session->writing(); }), "the refused save ends in time");
+            }
+            require(session->lastSummary().value(QStringLiteral("written")).toInt() == 0
+                        && !session->lastSummary().value(QStringLiteral("error")).toString().isEmpty(),
+                    "nothing is written beside another program, and the summary says so");
+        }
+        require(controller.stagedCount() == waiting && session->pendingCount() == waiting,
+                "the whole export still waits");
+
         QVariantMap summary;
         int exported = 0;
         QObject::connect(session, &LibraryEditSession::saveFinished, &controller,
                          [&](const QVariantMap &finished) { summary = finished; });
-        QObject::connect(&controller, &PlaylistExportController::exported, &controller, [&] { ++exported; });
+        QObject::connect(&controller, &PlaylistExportController::exported, &controller,
+                         [&](bool whole) { exported += whole ? 1 : 100; });
         require(controller.saveStaged(), "the save starts: " + summary.value(QStringLiteral("error")).toString().toStdString());
         require(session->writing() && session->writingPassively(), "it runs in the background");
         require(!controller.saveStaged(), "not a second one while it runs");
@@ -332,6 +361,88 @@ int main(int argc, char **argv)
                 }), "B has the new playlist with its track");
     }
     std::cout << "case 6 (a staged export saves in the background) OK\n";
+
+    // 7. The stick the export is for is pulled with a question open, and
+    //    another one is mounted in its place: no answer, no run in hand and
+    //    no save goes to that one, though its own session would take them.
+    //    Told apart by filesystem id, and by serial where both have the
+    //    same label and size and no filesystem id.
+    {
+        MediaController media;
+        const auto mount = [&](const std::string &uuid, const std::string &serial) {
+            application::DetectedStick stick;
+            stick.devicePath = "/dev/seabass-test-none";
+            stick.mountPoint = pathToUtf8(b.root);
+            stick.label = "USB";
+            stick.mounted = true;
+            stick.rekordboxPath = pathToUtf8(b.pioneer);
+            stick.identity.label = "USB";
+            stick.identity.capacityBytes = 1000;
+            stick.identity.filesystemUuid = uuid;
+            stick.identity.hardwareSerial = serial;
+            media.sticksModel()->setSticks({});  // the one before is pulled
+            media.sticksModel()->setSticks({stick});
+        };
+        registry->setMediaController(&media);
+        const auto pendingAt = [&] {
+            LibraryEditSession *there = registry->sessionFor(registry->libraryIdForPath(b.pioneerPath()));
+            return there->pendingCount() + (there->writing() ? 1000 : 0);
+        };
+        const auto landed = [&] {
+            require(waitUntil([&] { return !controller.busy(); }), "the run lands in time");
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
+        };
+        int round = 0;
+        for (const bool byUuid : {true, false}) {
+            const auto right = [&] { mount(byUuid ? "STICK-X" : "", "SERIAL-X"); };
+            const auto wrong = [&] { mount(byUuid ? "STICK-Y" : "", "SERIAL-Y"); };
+            const QString name = QStringLiteral("Swapped Check %1").arg(++round);
+            right();
+            const QString picked = registry->libraryIdForPath(b.pioneerPath());
+            const auto prepare = [&] {
+                return controller.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(),
+                                          QString::fromStdString(playlist), picked);
+            };
+            require(prepare(), "the export is prepared: " + controller.errorMessage().toStdString());
+            landed();
+            require(controller.overview().value(QStringLiteral("openQuestions")).toInt() > 0, "a question is open");
+
+            wrong();
+            require(!controller.setExistingPlaylist(QStringLiteral("rename"), name),
+                    "the answer is refused (" + std::to_string(round) + "): the stick there is "
+                        + registry->strongStickIdentityAt(pathToQString(b.root)).toStdString());
+            require(!controller.errorMessage().isEmpty(), "the page is told why");
+            landed();
+            require(pendingAt() == 0 && !controller.saveStaged() && pendingAt() == 0, "nothing for the other stick");
+
+            right();
+            require(controller.setExistingPlaylist(QStringLiteral("rename"), name), "the right stick back: answered");
+            wrong();
+            landed();
+            require(!controller.errorMessage().isEmpty() && controller.stagedCount() == 0 && pendingAt() == 0,
+                    "a run that lands after the swap stages nothing");
+
+            right();
+            require(controller.setExistingPlaylist(QStringLiteral("rename"), name), "answered again");
+            landed();
+            require(controller.stagedCount() > 0, "staged for the right stick");
+            wrong();
+            require(!controller.saveStaged(), "no save to the other stick");
+            require(!controller.errorMessage().isEmpty(), "the page is told why");
+            right();
+            controller.dropStaged();
+            require(pendingAt() == 0, "nothing is left staged");
+
+            if (byUuid) {
+                wrong();
+                require(!prepare() && !controller.busy(), "picked in the menu, then swapped: not even read");
+                right();
+            }
+        }
+        controller.dropStaged();
+        registry->setMediaController(nullptr);
+    }
+    std::cout << "case 7 (another stick in the place of the one picked: nothing goes to it) OK\n";
 
     std::cout << "playlist_export_controller_test: all cases passed\n";
     return 0;
