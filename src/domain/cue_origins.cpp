@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <set>
 #include <utility>
@@ -459,6 +460,24 @@ CueOrigins withLinesKept(const CueOrigins &record, const CueOrigins &kept, const
             out.cues.push_back(kept.cues[k]);
         }
     }
+    out.cues.insert(out.cues.end(), record.cues.begin(), record.cues.end());
+    return out;
+}
+
+CueOrigins withLinesOfOtherName(const CueOrigins &record, const CueOrigins &otherName)
+{
+    const auto known = [&](const CueOrigin &line) {
+        CuePoint last = line.origin;
+        last.positionMs = line.lastMs;
+        last.loopEndMs = line.lastEndMs;
+        return std::any_of(record.cues.begin(), record.cues.end(), [&](const CueOrigin &own) {
+            return sameFirstPlace(own, line) || lastLeftAt(line, own.library, own.origin) || lastLeftAt(own, line.library, last);
+        });
+    };
+    CueOrigins out = record;
+    out.cues.clear();
+    std::copy_if(otherName.cues.begin(), otherName.cues.end(), std::back_inserter(out.cues),
+                 [&](const CueOrigin &line) { return !known(line); });
     out.cues.insert(out.cues.end(), record.cues.begin(), record.cues.end());
     return out;
 }

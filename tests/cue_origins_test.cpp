@@ -490,6 +490,27 @@ void backedUpLines()
     }
 }
 
+// The lines kept under a file's name from before (#269): only for places
+// the ones under its own name say nothing of.
+void linesOfAnOldName()
+{
+    const auto at = [](int pad, double ms) { return std::vector<CuePoint>{hot(pad, ms)}; };
+    const auto line = [&](int pad, double from, double to, const std::string &library = "engine") {
+        return domain::withCueMoves({"key", "/Contents/a.mp3", {}}, library, at(pad, from), at(pad, to), "align-cues", 100);
+    };
+    const auto joinedWith = [&](const CueOrigins &own, const CueOrigins &old) { return domain::withLinesOfOtherName(own, old); };
+    const CueOrigins own = line(1, 1000.0, 1030.0);
+    check(joinedWith(own, line(1, 500.0, 1000.0)) == own, "old name: not where the file's own line starts");
+    check(joinedWith(own, line(1, 900.0, 1030.0)) == own, "old name: not where it ends");
+    check(joinedWith(own, line(1, 1000.0, 1070.0)) == own, "old name: not the same first place");
+    for (const CueOrigins &other : {line(2, 500.0, 1000.0), line(1, 500.0, 530.0), line(1, 500.0, 1000.0, "rekordbox:a")}) {
+        const CueOrigins both = joinedWith(own, other);
+        check(both.cues.size() == 2 && both.cues.front() == other.cues.front() && both.cues.back() == own.cues.front()
+                  && both.pathKey == own.pathKey,
+              "old name: another place's line goes first: " + describe(both));
+    }
+}
+
 // What a later backup keeps of the lines it has: never less than the first
 // place of a cue the backup or the stick holds.
 void keptLines()
@@ -4382,6 +4403,7 @@ int main(int argc, char **argv)
     } else if (which == "continue-only") {
         continueOnly();
     } else if (which == "kept-lines") {
+        linesOfAnOldName();
         keptLines();
     } else if (which == "backed-up-lines") {
         backedUpLines();

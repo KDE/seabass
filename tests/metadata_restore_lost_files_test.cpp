@@ -1478,6 +1478,35 @@ void cueOriginsMovedSinceTheBackup()
     check(moved.backIn(local::StickCueOriginsStore(c.root).find(moved.key).record, Rekordbox), "27: restored with them");
 }
 
+// Lines that only the backup had when the file was pointed at under another
+// name stay under the old one (#269).
+void cueOriginsUnderTheOldName()
+{
+    enum class Old { Gone, OnTheStick, AnotherSticks };
+    for (const Old old : {Old::Gone, Old::OnTheStick, Old::AnotherSticks}) {
+        const std::string at = old == Old::Gone ? "30" : old == Old::OnTheStick ? "30, still a file" : "30, another stick's";
+        Case c("cue-origins-old-name-" + std::to_string(static_cast<int>(old)));
+        const MovedCues moved(c, at);
+        c.backUp(false);
+        moved.keptFromThisStick(true);
+        std::string name = "contents/where it was.mp3";
+        for (const auto &file : c.tracks) {
+            if (old == Old::OnTheStick && file.filePath != moved.track.file) {
+                name = local::cueOriginsKeyOf(pathToUtf8(c.root / "PIONEER"), file);
+            }
+        }
+        check(sqlExec(local::MetadataStore::defaultDatabasePath(), "UPDATE cue_origins SET path_key = '" + name + "'"
+                                                                       + (old == Old::AnotherSticks ? ", stick = 'another'" : "")),
+              at + ": kept under " + name);
+        moved.loseRecords();
+        moved.track.lose({"DAT", "EXT", "2EX"});
+        moved.restore(at);
+        const auto now = local::StickCueOriginsStore(c.root).find(moved.key);
+        check(moved.backIn(now.record, Rekordbox) == (old == Old::Gone),
+              at + (old == Old::Gone ? ": the lines are there" : ": those lines are not this file's"));
+    }
+}
+
 }  // namespace
 
 void earlyCueOfTheDat()
@@ -1553,7 +1582,7 @@ int main(int argc, char **argv)
         engineCuesARoundingAway, lostDatBesideAnUnreadableExt, cueOriginsComeBack,
         cueOriginsOfAnotherStick, cueOriginsOfTheSticksOwn, cueOriginsOverADamagedOne,
         cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup,
-        cueOriginsOfALibraryGone, earlyCueOfTheDat};
+        cueOriginsOfALibraryGone, earlyCueOfTheDat, cueOriginsUnderTheOldName};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {

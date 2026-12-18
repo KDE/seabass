@@ -10,6 +10,7 @@
 #include <exception>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -77,20 +78,65 @@ void sayWhereFrom(MetadataRestoreProposal &proposal, const Sources &sources)
     }
 }
 
-// Where the DJ first put the cues Seabass moved, as the backup has it.
-// `own` are those kept from the stick on the page.
-void addCueOrigins(MetadataRestoreProposal &proposal, const MetadataStore::CueOriginsBlocks &blocks,
-                   const MetadataStore::CueOriginsBlocks &own, const QString &libraryPath)
+// The names the stick's files have now, as the cue origins are kept by.
+std::set<std::string> cueOriginsKeysOf(const std::vector<domain::Track> &stickTracks, const QString &libraryPath)
 {
+    std::set<std::string> keys;
+    for (const domain::Track &track : stickTracks) {
+        keys.insert(infrastructure::local::cueOriginsKeyOf(libraryPath.toStdString(), track));
+    }
+    return keys;
+}
+
+// Where the DJ first put the cues Seabass moved, as the backup has it.
+// `own` are those kept from the stick on the page, `onStick` the names of
+// the files on it. A record kept from this stick under a name none of them
+// has is of the track's file before it got another (Moved Files carries
+// only what the stick still had): its lines tell of the places the new
+// name's do not (#269).
+void addCueOrigins(MetadataRestoreProposal &proposal, const MetadataStore::CueOriginsBlocks &blocks,
+                   const MetadataStore::CueOriginsBlocks &own, const std::set<std::string> &onStick,
+                   const QString &libraryPath)
+{
+    using infrastructure::local::CueOriginsLookup;
     try {
-        const auto found = blocks.find({std::stoll(proposal.storedId),
-                                        infrastructure::local::cueOriginsKeyOf(libraryPath.toStdString(), proposal.stickTrack)});
-        if (found == blocks.end()) {
+        const std::int64_t storedId = std::stoll(proposal.storedId);
+        const std::string key = infrastructure::local::cueOriginsKeyOf(libraryPath.toStdString(), proposal.stickTrack);
+        if (const auto found = blocks.find({storedId, key}); found != blocks.end()) {
+            auto lookup = infrastructure::local::parseCueOriginsBlock(found->second);
+            if (lookup.status == CueOriginsLookup::Status::Found) {
+                proposal.cueOrigins = domain::BackedUpCueOrigins{std::move(lookup.record), own.count(found->first) == 0};
+            }
+        }
+        if (key.empty() || (proposal.cueOrigins && proposal.cueOrigins->ofAnotherStick)) {
             return;
         }
-        auto lookup = infrastructure::local::parseCueOriginsBlock(found->second);
-        if (lookup.status == infrastructure::local::CueOriginsLookup::Status::Found) {
-            proposal.cueOrigins = domain::BackedUpCueOrigins{std::move(lookup.record), own.count(found->first) == 0};
+        std::vector<domain::CueOrigins> before;
+        for (auto it = own.lower_bound({storedId, std::string()}); it != own.end() && it->first.first == storedId; ++it) {
+            if (it->first.second == key || onStick.count(it->first.second) > 0) {
+                continue;
+            }
+            auto lookup = infrastructure::local::parseCueOriginsBlock(it->second);
+            if (lookup.status == CueOriginsLookup::Status::Found && !lookup.record.cues.empty()) {
+                before.push_back(std::move(lookup.record));
+            }
+        }
+        // The name written to last counts before an older one.
+        const auto lastWrite = [](const domain::CueOrigins &record) {
+            std::int64_t last = 0;
+            for (const domain::CueOrigin &line : record.cues) {
+                last = std::max(last, line.lastUnix);
+            }
+            return last;
+        };
+        std::stable_sort(before.begin(), before.end(), [&](const domain::CueOrigins &a, const domain::CueOrigins &b) {
+            return lastWrite(a) > lastWrite(b);
+        });
+        for (const domain::CueOrigins &record : before) {
+            if (!proposal.cueOrigins) {
+                proposal.cueOrigins = domain::BackedUpCueOrigins{domain::CueOrigins{key, record.stickPath, {}}, false};
+            }
+            proposal.cueOrigins->record = domain::withLinesOfOtherName(proposal.cueOrigins->record, record);
         }
     } catch (const std::exception &) {
         // No stored row to ask about.
@@ -126,6 +172,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         const auto cueOrigins = store.cueOrigins(from.only ? *from.only : from.stick, !from.only);
         const auto ownCueOrigins = from.only && *from.only != from.stick ? MetadataStore::CueOriginsBlocks{}
                                                                         : store.cueOrigins(from.stick);
+        const auto namesOnStick = cueOriginsKeysOf(stickTracks, libraryPath);
         progress.start("Comparing beat grids and waveforms", matched.size());
         for (std::size_t i = 0; i < matched.size(); ++i) {
             if (cancel.cancelled()) {
@@ -143,7 +190,7 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
             proposal.analysis = planner.offerFor(proposal.stickTrack, rowId);
             if (proposal.analysis.kind != domain::RestoreAnalysisOffer::Kind::Nothing) {
                 sayWhereFrom(proposal, sources);
-                addCueOrigins(proposal, cueOrigins, ownCueOrigins, libraryPath);
+                addCueOrigins(proposal, cueOrigins, ownCueOrigins, namesOnStick, libraryPath);
                 proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
                     proposal.stickTrack, pathFromQString(libraryPath).parent_path());
                 proposal.keepNewerCuesElsewhere();
@@ -195,6 +242,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
         const auto stickSources = store.stickSourcesByTrackId();
         const auto cueOrigins = store.cueOrigins(stick, true);
         const auto ownCueOrigins = store.cueOrigins(stick);
+        const auto namesOnStick = cueOriginsKeysOf(stickTracks, libraryPath);
         for (const auto &[trackId, source] : stickSources) {
             if (!source.stickLabel.empty() && !source.libraryId.empty()) {
                 result.recordedIdsByLabel[source.stickLabel].insert(source.libraryId);
@@ -225,7 +273,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
             }
             sayWhereFrom(proposal, stickSources);
             if (proposal.cuesOffered) {
-                addCueOrigins(proposal, cueOrigins, ownCueOrigins, libraryPath);
+                addCueOrigins(proposal, cueOrigins, ownCueOrigins, namesOnStick, libraryPath);
                 proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
                     proposal.stickTrack, pathFromQString(libraryPath).parent_path());
                 proposal.keepNewerCuesElsewhere();
