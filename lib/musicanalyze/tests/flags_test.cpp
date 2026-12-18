@@ -37,6 +37,22 @@ using caller::Parts;
 using musicanalyze::experimental::GridRefusal;
 using musicanalyze::experimental::GridRefusals;
 
+// What each test takes: testFlag(), testAnyFlag() and setFlag() one flag,
+// testFlags() and testAnyFlags() a set, such as flags combined with `|`.
+template<typename Set, typename Arg>
+concept TestFlagTakes = requires(Set set, Arg arg) { set.testFlag(arg); };
+template<typename Set, typename Arg>
+concept TestAnyFlagTakes = requires(Set set, Arg arg) { set.testAnyFlag(arg); };
+template<typename Set, typename Arg>
+concept SetFlagTakes = requires(Set set, Arg arg) { set.setFlag(arg); };
+template<typename Set, typename Arg>
+concept TestFlagsTakes = requires(Set set, Arg arg) { set.testFlags(arg); set.testAnyFlags(arg); };
+using Combined = decltype(Part::Grid | Part::Key);
+static_assert(TestFlagTakes<Parts, Part> && TestAnyFlagTakes<Parts, Part> && SetFlagTakes<Parts, Part>);
+static_assert(!TestFlagTakes<Parts, Combined> && !TestAnyFlagTakes<Parts, Combined> && !SetFlagTakes<Parts, Combined>,
+              "a flag test that takes one flag does not take several: testFlags() does");
+static_assert(TestFlagsTakes<Parts, Combined> && TestFlagsTakes<Parts, Part>);
+
 // The layout: a set is its enum, nothing more.
 static_assert(sizeof(Parts) == sizeof(Part) && sizeof(GridRefusals) == sizeof(GridRefusal));
 static_assert(std::is_trivially_copyable_v<Parts> && std::is_standard_layout_v<GridRefusals>);

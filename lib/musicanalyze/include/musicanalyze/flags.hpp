@@ -67,7 +67,7 @@ public:
     constexpr IntType toInt() const noexcept { return m_value; }
 
     /// \brief Whether the set holds a flag.
-    /// \param flag The flag, or several combined with `|`.
+    /// \param flag One flag; for several combined with `|`, testFlags().
     /// \return True where the set holds every bit of `flag`; for a flag of
     /// 0 (the empty set), true only where the set is empty, as QFlags says.
     /// \since 0.12
@@ -82,7 +82,7 @@ public:
         return flags.m_value == 0 ? m_value == 0 : (m_value & flags.m_value) == flags.m_value;
     }
     /// \brief Whether the set holds any of the bits of a flag.
-    /// \param flag The flag, or several combined with `|`.
+    /// \param flag One flag; for several combined with `|`, testAnyFlags().
     /// \return True where the set and `flag` share a bit; false for 0.
     /// \since 0.12
     constexpr bool testAnyFlag(Enum flag) const noexcept { return testAnyFlags(flag); }
@@ -92,7 +92,7 @@ public:
     /// \since 0.12
     constexpr bool testAnyFlags(Flags flags) const noexcept { return (m_value & flags.m_value) != 0; }
     /// \brief Puts a flag in the set or takes it out.
-    /// \param flag The flag, or several combined with `|`.
+    /// \param flag One flag; for several combined with `|`, `|=` or `&= ~`.
     /// \param on Whether to put it in (the default) or take it out.
     /// \return The set.
     /// \since 0.12
