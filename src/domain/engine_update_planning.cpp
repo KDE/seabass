@@ -640,6 +640,13 @@ private:
         return titles.empty() ? parentPath(path) : joined(titles, titles.size() - 1);
     }
 
+    // Of one playlist by its own titles: another may spell its path (#324).
+    std::string parentOf(const BaselinePlaylist &playlist) const
+    {
+        const auto titles = titlesOf(playlist);
+        return titles.empty() ? parentPath(playlist.path) : joined(titles, titles.size() - 1);
+    }
+
     std::string leafOf(const std::string &path) const
     {
         const auto titles = titlesOf(path);
@@ -1034,7 +1041,7 @@ private:
     // (kindChanged's answer that makes the folder with it).
     bool plainCreate(const BaselinePlaylist &r, bool parentCounts = true) const
     {
-        const std::string parent = parentOf(r.path);
+        const std::string parent = parentOf(r);
         if (parentCounts && !parent.empty() && countAt(parent) != 1) {
             return false;
         }
@@ -1140,7 +1147,7 @@ private:
     {
         const std::string engineName = catalogDisplayName("engine");
         const auto kind = [](const BaselinePlaylist &p) { return std::string(p.folder ? "folder" : "playlist"); };
-        const std::string parent = parentOf(r.path);
+        const std::string parent = parentOf(r);
         const auto parentSt = r.parentId != 0 ? status.find(r.parentId) : status.end();
         const bool parentMadeHere = parentSt != status.end() && parentSt->second.created;
         std::string why;
@@ -1195,7 +1202,7 @@ private:
     {
         const std::string engineName = catalogDisplayName("engine");
         const auto kind = [](const BaselinePlaylist &p) { return std::string(p.folder ? "folder" : "playlist"); };
-        const std::string parent = parentOf(r.path);
+        const std::string parent = parentOf(r);
         claimedEnginePaths.insert(b.path);
         madeByAnAnswer.emplace(r.id, r.path);
         EngineUpdateConflict conflict;
@@ -1601,7 +1608,7 @@ private:
         int candidates = 0;
         for (const auto &playlist : in.enginePlaylists) {
             if (playlist.folder || rekordboxPaths.count(playlist.path) || claimedEnginePaths.count(playlist.path)
-                || countAt(playlist.path) != 1 || parentOf(playlist.path) != parentOf(r.path)) {
+                || countAt(playlist.path) != 1 || parentOf(playlist.path) != parentOf(r)) {
                 continue;
             }
             const auto it = eMembers.find(playlist.path);
@@ -1901,7 +1908,7 @@ private:
                         + " is made by that save and this comes at the next sync; answered " + engineName
                         + "'s way, it does not come until " + quoted(folder) + " is in " + engineName;
                 } else {
-                    why = "Seabass does not make its folder " + quoted(parentOf(r.path))
+                    why = "Seabass does not make its folder " + quoted(parentOf(r))
                         + " in this save (see that row), so not this " + what + " either";
                 }
                 EngineUpdateConflict conflict;
@@ -2016,10 +2023,10 @@ private:
             // until the folder exists again, so that is what is asked.
             if (const auto parentSt = r.parentId != 0 ? status.find(r.parentId) : status.end();
                 b && b->path != r.path && countAt(b->path) == 1 && parentSt != status.end()
-                && parentSt->second.engineLacks && countAt(parentOf(r.path)) == 0
+                && parentSt->second.engineLacks && countAt(parentOf(r)) == 0
                 && std::find(parentSt->second.deps.begin(), parentSt->second.deps.end(), playlistItemKey(r.parentId))
                        == parentSt->second.deps.end()) {
-                const std::string parent = parentOf(r.path);
+                const std::string parent = parentOf(r);
                 const std::string from = pathAfterRenames(*b);
                 const std::string what = r.folder ? "folder" : "playlist";
                 claimedEnginePaths.insert(b->path);
@@ -2032,7 +2039,7 @@ private:
                                                    "makes the folder again",
                                              state, parentDeps);
                 conflict.rekordboxSide = "Make " + quoted(parent) + " again and move " + quoted(from) + " into it"
-                    + (leafOf(from) != leafOf(r.path) ? " as " + quoted(leafOf(r.path)) : std::string());
+                    + (leafOf(from) != ownLeaf(r) ? " as " + quoted(ownLeaf(r)) : std::string());
                 conflict.engineSide = "Leave " + quoted(from) + " where it is in " + engineName;
                 PlaylistCreate folder;
                 folder.pdbId = r.parentId;
@@ -2188,7 +2195,7 @@ private:
                 }
             }
 
-            const std::string parent = parentOf(r.path);
+            const std::string parent = parentOf(r);
             if (!parent.empty() && countAt(parent) > 1) {
                 claimedEnginePaths.insert(parent);
                 ambiguous(r.id, parent, state);

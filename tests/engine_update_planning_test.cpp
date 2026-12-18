@@ -1663,8 +1663,60 @@ int main()
         reused.rekordbox[1].playlists = {{"A/B", 0, 2}};
         reused.rekordbox[2].playlists = {{"A/B", 0, 7}};
         const int id = ownTitles("a recorded id given to a top-level \"A/B\" beside B in A", reused, plan(reused, reusedBase));
-        if (shared < 1 || folder < 1 || id < 1) {
-            std::cerr << "FAIL: created by the titles of their own: " << shared << " " << folder << " " << id << "\n";
+
+        // A playlist's id given to the folder Y in X, which Engine deleted,
+        // beside a top-level folder "X/Y" that comes first in the list. The
+        // one create asked of the DJ where two items share a path: those of
+        // playlists are settled before (sharedPath).
+        World kind;
+        kind.rekordbox = {rb("1", "Music/A.mp3", {{"Old", 0}})};
+        kind.engine = {en("e1", "Music/A.mp3", {{"Old", 0}})};
+        kind.importKey = {{"e1", 14204}};
+        kind.rekordboxPlaylists = {{"X", true, 1, 0, "X", 0, {"X"}}, {"Old", false, 7, 0, "Old", 1, {"Old"}}};
+        kind.enginePlaylists = {{"X", true, 0, {"X"}}, {"Old", false, 1, {"Old"}}};
+        const auto kindBase = baselineOf(kind);
+        kind.enginePlaylists = {{"Old", false, 1, {"Old"}}};
+        kind.rekordboxPlaylists = {{"X/Y", true, 9, 0, "X/Y", 0, {"X/Y"}},
+                                   {"X", true, 1, 0, "X", 1, {"X"}},
+                                   {"X/Y", true, 7, 1, "Y", 0, {"X", "Y"}}};
+        kind.rekordbox[0].playlists.clear();
+        const auto kindPlan = plan(kind, kindBase);
+        const int given = ownTitles("a playlist's id given to Y in X beside a top-level \"X/Y\"", kind, kindPlan);
+        // Y's folder is X, whatever the first item at its path is in.
+        const bool inX = kindPlan.conflicts.size() == 1
+            && kindPlan.conflicts[0].header.reasonText
+                == "rekordbox gave the id of the playlist \"Old\" to the new folder \"X/Y\", so it is no rename; its "
+                   "folder \"X\" is not in Engine, so creating it makes the folder too";
+        if (!inX) {
+            for (const auto &c : kindPlan.conflicts) {
+                std::cerr << "FAIL: " << c.header.key << ": " << c.header.reasonText << "\n";
+            }
+        }
+
+        // The same with both inside a folder that reads "X/Y": Z in Y in X,
+        // and Z in a top-level "X/Y".
+        World deep = kind;
+        deep.rekordboxPlaylists = {{"X", true, 1, 0, "X", 0, {"X"}},
+                                   {"X/Y", true, 2, 1, "Y", 0, {"X", "Y"}},
+                                   {"Old", false, 7, 0, "Old", 1, {"Old"}}};
+        deep.enginePlaylists = {{"X", true, 0, {"X"}}, {"X/Y", true, 0, {"X", "Y"}}, {"Old", false, 1, {"Old"}}};
+        deep.rekordbox[0].playlists = {{"Old", 0}};
+        const auto deepBase = baselineOf(deep);
+        deep.enginePlaylists = {{"Old", false, 1, {"Old"}}};
+        deep.rekordbox[0].playlists.clear();
+        deep.rekordboxPlaylists = {{"X/Y", true, 8, 0, "X/Y", 0, {"X/Y"}},
+                                   {"X/Y/Z", true, 9, 8, "Z", 0, {"X/Y", "Z"}},
+                                   {"X", true, 1, 0, "X", 1, {"X"}},
+                                   {"X/Y", true, 2, 1, "Y", 0, {"X", "Y"}},
+                                   {"X/Y/Z", true, 7, 2, "Z", 0, {"X", "Y", "Z"}}};
+        const auto deepPlan = plan(deep, deepBase);
+        const int replaced = ownTitles("a playlist's id given to Z in Y in X beside Z in \"X/Y\"", deep, deepPlan);
+        for (const auto &c : deepPlan.conflicts) {
+            std::cout << "    " << c.header.key << ": " << c.header.reasonText << "\n";
+        }
+        if (shared < 1 || folder < 1 || id < 1 || given < 1 || !inX || replaced < 1) {
+            std::cerr << "FAIL: created by the titles of their own: " << shared << " " << folder << " " << id << " "
+                      << given << " " << replaced << "\n";
             std::abort();
         }
         std::cout << "a playlist or folder with a twin at its path is created by its own titles (#324) OK\n";
