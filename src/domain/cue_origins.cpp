@@ -471,7 +471,8 @@ CueOrigins withLinesOfOtherName(const CueOrigins &record, const CueOrigins &othe
         last.positionMs = line.lastMs;
         last.loopEndMs = line.lastEndMs;
         return std::any_of(record.cues.begin(), record.cues.end(), [&](const CueOrigin &own) {
-            return sameFirstPlace(own, line) || lastLeftAt(line, own.library, own.origin) || lastLeftAt(own, line.library, last);
+            return sameFirstPlace(own, line) || lastLeftAt(line, own.library, own.origin)
+                || lastLeftAt(own, line.library, last) || lastLeftAt(own, line.library, line.origin);
         });
     };
     CueOrigins out = record;

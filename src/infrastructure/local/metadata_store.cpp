@@ -2963,6 +2963,31 @@ MetadataStore::CueOriginsBlocks MetadataStore::cueOrigins(const std::string &sti
     return blocks;
 }
 
+std::set<std::string> MetadataStore::earlierNamesOf(std::int64_t trackId, const std::string &stick,
+                                                    const std::string &stickFile, std::uint64_t audioBytes)
+{
+    std::set<std::string> names;
+    if (m_analysisTablesNewer || audioBytes == 0) {
+        return names;
+    }
+    Stmt all(m_db, "SELECT stick_file FROM analyses WHERE track_id = ? AND stick = ? AND stick_file NOT IN (?, '') "
+                   "GROUP BY stick_file HAVING MIN(audio_bytes) = ? AND MAX(audio_bytes) = ? "
+                   "AND MAX(last_seen) < COALESCE((SELECT MIN(own.first_seen) FROM analyses own "
+                   "WHERE own.track_id = ? AND own.stick = ? AND own.stick_file = ?), '~')");  // '~' is after any date
+    all.bindInt64(1, trackId);
+    all.bind(2, stick);
+    all.bind(3, stickFile);
+    all.bindInt64(4, static_cast<sqlite3_int64>(audioBytes));
+    all.bindInt64(5, static_cast<sqlite3_int64>(audioBytes));
+    all.bindInt64(6, trackId);
+    all.bind(7, stick);
+    all.bind(8, stickFile);
+    while (all.step()) {
+        names.insert(all.columnText(0));
+    }
+    return names;
+}
+
 std::set<MetadataStore::CueOriginsKey> MetadataStore::newerCueOrigins(const std::string &stick)
 {
     std::set<CueOriginsKey> keys;

@@ -453,6 +453,14 @@ public:
     // The blocks kept from `stick`; with `others`, where it has none of a
     // key, the one kept last from any stick.
     CueOriginsBlocks cueOrigins(const std::string &stick, bool others = false);
+    // The other stick files (stickFileOf()) of row `trackId` kept from
+    // `stick` that can be the file `stickFile` of `audioBytes` before it got
+    // that name (#269): every record of one is for that very size, and none
+    // was seen at or after the first of `stickFile`. Two files of one song
+    // (an MP3 and a WAV of it) are one row, so the row alone does not say
+    // it. None where the size is not known (0) or no analysis was kept.
+    std::set<std::string> earlierNamesOf(std::int64_t trackId, const std::string &stick, const std::string &stickFile,
+                                         std::uint64_t audioBytes);
     // The keys of `stick` whose block a newer Seabass kept: never replaced.
     std::set<CueOriginsKey> newerCueOrigins(const std::string &stick);
     // Whether this is the first time `stick` is found to have records of a

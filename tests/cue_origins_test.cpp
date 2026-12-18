@@ -502,6 +502,7 @@ void linesOfAnOldName()
     const CueOrigins own = line(1, 1000.0, 1030.0);
     check(joinedWith(own, line(1, 500.0, 1000.0)) == own, "old name: not where the file's own line starts");
     check(joinedWith(own, line(1, 900.0, 1030.0)) == own, "old name: not where it ends");
+    check(joinedWith(own, line(1, 1030.0, 1060.0)) == own, "old name: not on from where it ends");
     check(joinedWith(own, line(1, 1000.0, 1070.0)) == own, "old name: not the same first place");
     for (const CueOrigins &other : {line(2, 500.0, 1000.0), line(1, 500.0, 530.0), line(1, 500.0, 1000.0, "rekordbox:a")}) {
         const CueOrigins both = joinedWith(own, other);

@@ -150,9 +150,10 @@ CueOrigins withLinesKept(const CueOrigins &record, const CueOrigins &kept, const
                          const std::vector<CuePoint> &now, const std::vector<CuePoint> &stored);
 
 // `record`, the backup's for a file, with the lines of `otherName`, its one
-// for the name the file had before (#269), that tell of places no line of
-// `record` starts, ends or began at. They go first, so a later line of the
-// file's own counts before them.
+// for the name the file had before (#269), except where a line of `record`
+// has the same first place, ends where it ends, or meets it: starts where it
+// ends, or ends where it starts. They go first, so a line of the file's own
+// counts before them.
 CueOrigins withLinesOfOtherName(const CueOrigins &record, const CueOrigins &otherName);
 
 // What putting a library's cues back where the DJ set them gives.

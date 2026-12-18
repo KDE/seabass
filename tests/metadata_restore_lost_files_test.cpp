@@ -1479,12 +1479,21 @@ void cueOriginsMovedSinceTheBackup()
 }
 
 // Lines that only the backup had when the file was pointed at under another
-// name stay under the old one (#269).
+// name stay under the old one (#269). Two files of one song are one stored
+// row: those of one that is not this very file stay away.
 void cueOriginsUnderTheOldName()
 {
-    enum class Old { Gone, OnTheStick, AnotherSticks };
-    for (const Old old : {Old::Gone, Old::OnTheStick, Old::AnotherSticks}) {
-        const std::string at = old == Old::Gone ? "30" : old == Old::OnTheStick ? "30, still a file" : "30, another stick's";
+    enum class Old { Gone, OnTheStick, AnotherSticks, OtherAudio, SeenTogether, NoAnalysis, AnotherSticksNow };
+    const std::vector<std::pair<Old, std::string>> olds{
+        {Old::Gone, "30"},
+        {Old::OnTheStick, "30, still a file"},
+        {Old::AnotherSticks, "30, another stick's"},
+        {Old::OtherAudio, "30, other audio of the song"},
+        {Old::SeenTogether, "30, a copy there beside it"},
+        {Old::NoAnalysis, "30, no telling which file"},
+        {Old::AnotherSticksNow, "30, another stick's under the name now"},
+    };
+    for (const auto &[old, at] : olds) {
         Case c("cue-origins-old-name-" + std::to_string(static_cast<int>(old)));
         const MovedCues moved(c, at);
         c.backUp(false);
@@ -1495,15 +1504,49 @@ void cueOriginsUnderTheOldName()
                 name = local::cueOriginsKeyOf(pathToUtf8(c.root / "PIONEER"), file);
             }
         }
-        check(sqlExec(local::MetadataStore::defaultDatabasePath(), "UPDATE cue_origins SET path_key = '" + name + "'"
-                                                                       + (old == Old::AnotherSticks ? ", stick = 'another'" : "")),
+        const fs::path db = local::MetadataStore::defaultDatabasePath();
+        const std::string own = " WHERE stick_file = '" + moved.key + "'";
+        // The backup's analyses: this stick's, and the file's under the old
+        // name with its record.
+        check(sqlExec(db, "UPDATE analyses SET stick = (SELECT stick FROM cue_origins)"), at + ": the analyses are too");
+        check(sqlExec(db, "UPDATE cue_origins SET path_key = '" + name + "'"
+                              + (old == Old::AnotherSticks ? ", stick = 'another'" : "")),
               at + ": kept under " + name);
+        if (old == Old::SeenTogether || old == Old::OtherAudio || old == Old::OnTheStick) {
+            check(sqlExec(db, "INSERT INTO analyses (track_id, library, content_sha, audio_bytes, first_seen, last_seen, "
+                              "seen_order, stick_file, stick) SELECT track_id, library, content_sha, audio_bytes"
+                                  + std::string(old == Old::OtherAudio   ? " + 1, '2026', '2026'"
+                                                : old == Old::OnTheStick ? ", '2026', '2026'"
+                                                                         : ", first_seen, last_seen")
+                                  + ", seen_order, '" + name + "', stick FROM analyses" + own),
+                  at + ": each has its analyses");
+        } else if (old != Old::NoAnalysis) {
+            check(sqlExec(db, "UPDATE analyses SET stick_file = '" + name + "'" + own), at + ": its analyses too");
+        }
+        if (old == Old::AnotherSticksNow) {
+            domain::CuePoint cue;
+            cue.kind = domain::CuePoint::Kind::Hot;
+            cue.hotCueNumber = 7;
+            cue.positionMs = 70000.0;
+            auto on = cue;
+            on.positionMs += 30.0;
+            std::string block = local::serializeCueOrigins(
+                domain::withCueMoves({moved.key, moved.stickPath, {}}, Engine, {cue}, {on}, "align-cues", 100));
+            check(local::parseCueOriginsBlock(block).status == local::CueOriginsLookup::Status::Found, at + ": a block");
+            for (std::size_t q = 0; (q = block.find('\'', q)) != std::string::npos; q += 2) {
+                block.insert(q, 1, '\'');
+            }
+            check(sqlExec(db, "INSERT INTO cue_origins (track_id, stick, path_key, format, block, kept_order) SELECT "
+                              "track_id, 'another', '" + moved.key + "', format, '" + block + "', kept_order + 1 "
+                              "FROM cue_origins"),
+                  at + ": and another stick's");
+        }
         moved.loseRecords();
         moved.track.lose({"DAT", "EXT", "2EX"});
         moved.restore(at);
         const auto now = local::StickCueOriginsStore(c.root).find(moved.key);
         check(moved.backIn(now.record, Rekordbox) == (old == Old::Gone),
-              at + (old == Old::Gone ? ": the lines are there" : ": those lines are not this file's"));
+              at + (old == Old::Gone ? ": the lines are there" : ": those lines do not come"));
     }
 }
 
