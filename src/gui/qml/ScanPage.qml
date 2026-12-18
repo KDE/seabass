@@ -2876,9 +2876,9 @@ Page {
         if (at < 0) {
             return [];
         }
-        const stick = playlistSidebarList.stickRows;
-        const there = stick.findIndex(r => r.key === rows[at].key);
-        return there >= 0 ? playlistSidebarList.titlesAt(stick, there) : playlistSidebarList.titlesAt(rows, at);
+        const there = rows[at].stickIndex;  // never by key: twins share one
+        return there === undefined ? playlistSidebarList.titlesAt(rows, at)
+                                   : playlistSidebarList.titlesAt(playlistSidebarList.stickRows, there);
     }
 
     function openNewFolderDialog() {

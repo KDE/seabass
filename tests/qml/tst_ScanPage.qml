@@ -499,6 +499,43 @@ TestCase {
         cleanupExperimental();
     }
 
+    // Twins with no rename staged have one path and one key: folder
+    // "Slash" holding "001", beside a top-level "Slash/001". Each row's
+    // titles are its own, also with a move staged that shifts the rows
+    // (#324). The scan lists one row per path, so the list is given its
+    // rows here.
+    function test_twinsOfOneKeyEachHaveTheirOwnTitles() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        browseFixture.holdCues(0);
+        browseFixture.setPlaylistNodes([{path: "Slash/001", ownName: "Slash/001", depth: 0, folder: false}]);
+        const page = makePage();
+        tryCompare(findChild(page, "scanController"), "busy", false);
+        const list = findChild(page, "playlistList");
+        const row = (path, name, depth, folder, parent) => ({path: path, key: path, name: name, depth: depth,
+                                                             folder: folder, playlist: !folder, parent: parent});
+        list.scanController = {
+            playlistTreeRows: [row("Other", "Other", 0, true, ""), row("Slash", "Slash", 0, true, ""),
+                               row("Slash/001", "001", 1, false, "Slash"), row("Slash/001", "Slash/001", 0, false, "")],
+            playlistNames: ["Slash/001"], playlistTrackCounts: {}, totalTrackCount: 0, collapsedPlaylistFolders: [],
+            playlistThumbnails: {}, playlistSummary: () => "", folderSummary: () => ""
+        };
+        const titlesOfTwins = () => {
+            const titles = [];
+            list.treeRows.forEach((r, i) => {
+                if (r.path === "Slash/001") {
+                    titles.push(JSON.stringify(page.playlistTitles(r.path, i)));
+                }
+            });
+            return titles.sort().join(" ");
+        };
+        const both = JSON.stringify(["Slash", "001"]) + " " + JSON.stringify(["Slash/001"]);
+        compare(titlesOfTwins(), both, "each twin's own titles");
+        list.treeEdits = [{kind: "move", titles: ["Slash/001"], parent: ["Other"], before: ""}];
+        compare(list.treeRows[1].name, "Slash/001", "the top-level twin is shown in Other");
+        compare(titlesOfTwins(), both, "each twin's own titles, one of them moved");
+        cleanupExperimental();
+    }
+
     // A playlist with a move staged keeps its path on the stick until
     // Save: its rename goes with the titles of that place, which spell
     // the path, not with those of the folder it is shown in (#324).
