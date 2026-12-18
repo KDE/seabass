@@ -88,6 +88,17 @@ the last bit, and so is everything Seabass stores.
   `is...Compared`) are separate facts of a value struct. A flag enum for
   any of those that comes later uses `Flags`.
 
+### API documentation
+
+- `-DMUSICANALYZE_DOCS=ON` (off by default) adds the target
+  `musicanalyze_docs`: Doxygen over the public headers and the binary
+  compatibility page, HTML in `docs/api/` of the build directory. It
+  warns on every undocumented public item, parameter and return value
+  (`WARN_IF_UNDOCUMENTED`, `WARN_NO_PARAMDOC`, `WARN_IF_INCOMPLETE_DOC`)
+  and fails on any warning; `musicanalyze_api_docs_test` runs it where
+  the tests are on. The move assignments now say what they return, so
+  the headers give no warning.
+
 ### Tests
 
 - `musicanalyze_export_lint`: every class, struct and function in the

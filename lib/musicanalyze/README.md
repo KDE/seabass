@@ -247,9 +247,13 @@ public; `src/` is not.
 ## Documentation
 
 Every public declaration carries a doxygen comment, and
-`include/musicanalyze/mainpage.dox` is the front page: run `doxygen` with
-`INPUT = include/musicanalyze` (or `INPUT = include` and `RECURSIVE = YES`)
-to read it as pages.
+`include/musicanalyze/mainpage.dox` is the front page. Configure with
+`-DMUSICANALYZE_DOCS=ON` (off by default; needs Doxygen) and build the
+`musicanalyze_docs` target for HTML in `docs/api/` of the build
+directory, the binary compatibility page included. Doxygen warns on every
+public item without documentation, on a parameter or a return value left
+out, and on a `\param` that names no parameter, and any warning fails the
+target; with the tests on, `musicanalyze_api_docs_test` runs it too.
 
 ## Building it into a project
 

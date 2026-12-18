@@ -235,6 +235,50 @@ if(MUSICANALYZE_TESTS)
     set_tests_properties(musicanalyze_test musicanalyze_mix_test musicanalyze_cancel_test musicanalyze_handover_test PROPERTIES TIMEOUT 1200)
 endif()
 
+# The API documentation, from the public headers and the binary
+# compatibility page: `cmake --build . --target musicanalyze_docs` writes
+# HTML to docs/api in the build directory. Off by default, and needs
+# Doxygen. Doxygen warns on every public item that is undocumented or has
+# an undocumented parameter or return value, and every warning fails the
+# target; with the tests on, musicanalyze_api_docs_test runs it as a test.
+option(MUSICANALYZE_DOCS "Build musicanalyze's API documentation with Doxygen" OFF)
+if(MUSICANALYZE_DOCS)
+    find_package(Doxygen REQUIRED)
+    set(DOXYGEN_PROJECT_NAME "musicanalyze")
+    set(DOXYGEN_PROJECT_NUMBER "${PROJECT_VERSION}")
+    set(DOXYGEN_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/docs/api")
+    set(DOXYGEN_GENERATE_HTML YES)
+    set(DOXYGEN_GENERATE_LATEX NO)
+    set(DOXYGEN_RECURSIVE YES)
+    set(DOXYGEN_FILE_PATTERNS "*.hpp" "*.dox" "*.md")
+    set(DOXYGEN_STRIP_FROM_PATH "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(DOXYGEN_STRIP_FROM_INC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    set(DOXYGEN_QUIET YES)
+    set(DOXYGEN_WARNINGS YES)
+    set(DOXYGEN_WARN_IF_UNDOCUMENTED YES)
+    set(DOXYGEN_WARN_IF_DOC_ERROR YES)
+    set(DOXYGEN_WARN_IF_INCOMPLETE_DOC YES)
+    set(DOXYGEN_WARN_NO_PARAMDOC YES)
+    set(DOXYGEN_WARN_AS_ERROR FAIL_ON_WARNINGS)
+    set(DOXYGEN_EXTRACT_ALL NO)
+    set(DOXYGEN_EXTRACT_PRIVATE NO)
+    set(DOXYGEN_ENABLE_PREPROCESSING YES)
+    set(DOXYGEN_MACRO_EXPANSION YES)
+    set(DOXYGEN_EXPAND_ONLY_PREDEF YES)
+    # The export mark is no part of a declaration a reader needs, and the
+    # flag operators' macro declares nothing to document by name.
+    set(DOXYGEN_PREDEFINED "MUSICANALYZE_EXPORT=" "MUSICANALYZE_DECLARE_FLAG_OPERATORS(x)=")
+    doxygen_add_docs(musicanalyze_docs
+        "${CMAKE_CURRENT_SOURCE_DIR}/include/musicanalyze"
+        "${CMAKE_CURRENT_SOURCE_DIR}/docs/binary-compatibility.md"
+        COMMENT "musicanalyze: API documentation")
+    if(MUSICANALYZE_TESTS)
+        add_test(NAME musicanalyze_api_docs_test
+                 COMMAND Doxygen::doxygen "${CMAKE_CURRENT_BINARY_DIR}/Doxyfile.musicanalyze_docs"
+                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+endif()
+
 # Installed only where it is the project being built: carried inside
 # another, it is that project's own static library.
 if(NOT _musicanalyze_has_parent)

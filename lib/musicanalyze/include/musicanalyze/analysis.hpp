@@ -119,6 +119,7 @@ public:
     /// Moves the analyzer; the one moved from is spent.
     Analyzer(Analyzer &&) noexcept;
     /// Moves the analyzer; the one moved from is spent.
+    /// \return This analyzer.
     Analyzer &operator=(Analyzer &&) noexcept;
 
     /// \brief The next piece of audio, in order, of any length.

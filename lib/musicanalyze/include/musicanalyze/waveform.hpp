@@ -175,6 +175,7 @@ public:
     /// Moves the meter; the one moved from is spent.
     WaveformMeter(WaveformMeter &&) noexcept;
     /// Moves the meter; the one moved from is spent.
+    /// \return This meter.
     WaveformMeter &operator=(WaveformMeter &&) noexcept;
 
     /// \brief The next piece of audio, in order, of any length.

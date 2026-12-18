@@ -254,6 +254,7 @@ public:
     /// Moves the analyzer; the one moved from is spent.
     KeyAnalyzer(KeyAnalyzer &&) noexcept;
     /// Moves the analyzer; the one moved from is spent.
+    /// \return This analyzer.
     KeyAnalyzer &operator=(KeyAnalyzer &&) noexcept;
 
     /// \brief The next piece of audio, in order, of any length.

@@ -411,6 +411,7 @@ public:
     /// Moves the meter; the one moved from is spent.
     MixMeter(MixMeter &&) noexcept;
     /// Moves the meter; the one moved from is spent.
+    /// \return This meter.
     MixMeter &operator=(MixMeter &&) noexcept;
 
     /// \brief The next piece of audio, in order, of any length.

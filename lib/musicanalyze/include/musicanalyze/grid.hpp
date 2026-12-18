@@ -304,6 +304,7 @@ public:
     /// Moves the analyzer; the one moved from is spent.
     BeatGridAnalyzer(BeatGridAnalyzer &&) noexcept;
     /// Moves the analyzer; the one moved from is spent.
+    /// \return This analyzer.
     BeatGridAnalyzer &operator=(BeatGridAnalyzer &&) noexcept;
 
     /// \brief The next piece of audio, in order, of any length.
