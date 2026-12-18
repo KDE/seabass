@@ -1946,6 +1946,80 @@ int main(int argc, char **argv)
         std::cout << "case 33 (where a playlist is: a read that leaves m.db, -wal and -shm as they were) done\n";
     }
 
+    // 34. The marks follow the right row of an "A/B" pair: a top-level
+    //     playlist titled "A/B" beside the marked folder B inside the
+    //     marked folder A spell the same path. Moving the top-level one
+    //     leaves B's mark alone; moving, renaming and deleting B carry
+    //     or drop B's mark, and the top-level one is never marked.
+    {
+        const Stick k = stick("marks-slash-pair", Libs{false, false, true});
+        made.push_back(k.root);
+        const std::string lib = pathToUtf8(k.library);
+        SaveLoopResult r = save(k, {folder(k, "A"), folderIn(k, "A", "B")});
+        check(r.error.isEmpty(), "marks-slash-pair: A and A/B saved (got \"" + r.error.toStdString() + "\")");
+        const std::int64_t aId = enginePlaylistId(k, "A");
+        const std::int64_t f2Id = enginePlaylistId(k, "F2");
+        const auto idsB = infrastructure::engine::enginePlaylistIdsByTitles(lib, {"A", "B"});
+        const std::int64_t bId = idsB.size() == 1 ? idsB.front() : -1;
+        const std::int64_t xId = infrastructure::engine::createEnginePlaylist(lib, {"A/B"}, true);
+        infrastructure::StickReadSnapshots::instance().forget();
+        check(aId > 0 && bId > 0 && xId > 0 && xId != bId, "marks-slash-pair: three rows, B and the top-level A/B apart");
+        const auto infoOf = [&](std::int64_t id) {
+            const auto infos = infrastructure::engine::listEnginePlaylists(lib);
+            const auto it = std::find_if(infos.begin(), infos.end(), [&](const auto &i) { return i.id == id; });
+            return it == infos.end() ? domain::EnginePlaylistInfo{} : *it;
+        };
+        const auto markOf = [&](std::int64_t id) -> std::optional<infrastructure::local::EngineFolderMark> {
+            for (const auto &m : marksOf(k)) {
+                if (m.playlistId == id) {
+                    return m;
+                }
+            }
+            return std::nullopt;
+        };
+        check(marksOf(k).size() == 2 && markOf(aId) && markOf(bId) && markOf(bId)->parentListId == aId,
+              "marks-slash-pair: A and B are marked, B under A");
+        check(!markOf(xId) && !infoOf(xId).folder && infoOf(bId).folder,
+              "marks-slash-pair: the top-level A/B is a playlist, B a folder");
+
+        // Move the top-level "A/B" into F2: B's mark stays as it was.
+        r = save(k, {std::make_shared<MovePlaylistChange>(k.pioneerQ, k.libraryQ, std::vector<std::string>{"A/B"},
+                                                          std::vector<std::string>{"F2"}, "", k.list)});
+        check(r.error.isEmpty(), "marks-slash-pair: the move of the top-level A/B (got \"" + r.error.toStdString() + "\")");
+        check(infoOf(xId).titles == std::vector<std::string>{"F2", "A/B"}, "marks-slash-pair: the top-level A/B is in F2");
+        check(infoOf(bId).titles == std::vector<std::string>{"A", "B"}, "marks-slash-pair: B stayed in A");
+        check(markOf(bId) && markOf(bId)->parentListId == aId && markOf(bId)->title == "B" && !markOf(xId),
+              "marks-slash-pair: B's mark untouched by the other row's move, that row unmarked");
+        check(infoOf(bId).folder && !infoOf(xId).folder, "marks-slash-pair: B still a folder, F2/A/B a playlist");
+
+        // Move B itself into F2: its mark follows, the other row is untouched.
+        r = save(k, {move(k, "A/B", "F2", "")});
+        check(r.error.isEmpty(), "marks-slash-pair: the move of B (got \"" + r.error.toStdString() + "\")");
+        check(infoOf(bId).titles == std::vector<std::string>{"F2", "B"}, "marks-slash-pair: B is in F2");
+        check(markOf(bId) && markOf(bId)->parentListId == f2Id,
+              "marks-slash-pair: B's mark carries F2 as its parent (got "
+                  + std::to_string(markOf(bId) ? markOf(bId)->parentListId : -1) + ", wanted " + std::to_string(f2Id) + ")");
+        check(infoOf(bId).folder && !infoOf(xId).folder && !markOf(xId)
+                  && infoOf(xId).titles == std::vector<std::string>{"F2", "A/B"},
+              "marks-slash-pair: after B's move, B a folder, the other row an unmarked playlist where it was");
+
+        // Rename B: its mark takes the new title.
+        r = save(k, {std::make_shared<RenamePlaylistChange>(k.pioneerQ, k.libraryQ, "F2/B", "C", k.list)});
+        check(r.error.isEmpty(), "marks-slash-pair: the rename of B (got \"" + r.error.toStdString() + "\")");
+        check(markOf(bId) && markOf(bId)->title == "C" && infoOf(bId).folder,
+              "marks-slash-pair: B's mark carries the title C, the row still a folder");
+        check(infoOf(xId).titles == std::vector<std::string>{"F2", "A/B"} && !infoOf(xId).folder,
+              "marks-slash-pair: the rename left the other row alone");
+
+        // Delete it: only A is marked after that, and still a folder.
+        r = save(k, {dropFolder(k, "F2/C")});
+        check(r.error.isEmpty(), "marks-slash-pair: the delete of C (got \"" + r.error.toStdString() + "\")");
+        check(infrastructure::engine::engineMarkedFolderIds(lib) == std::set<std::int64_t>{aId},
+              "marks-slash-pair: after the delete only A is marked");
+        check(infoOf(aId).folder && !infoOf(xId).folder, "marks-slash-pair: A a folder, the other row a playlist");
+        std::cout << "case 34 (marks follow the right row of an \"A/B\" pair through move, rename and delete) done\n";
+    }
+
     if (g_failures != 0) {
         std::cerr << "playlist_move_test: " << g_failures << " check(s) failed\n";
         return 1;
