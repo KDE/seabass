@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -194,6 +195,20 @@ void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::
                                         "the change again. Library Health looks for other broken files."));
     ctx.log().record(logTag + ": left track id=" + sourceId + " on " + format
                      + " alone: its analysis file for cues is damaged or empty");
+}
+
+const std::vector<domain::CuePoint> &cuesBeforeSave(SaveContext &ctx, const domain::Track &row,
+                                                    const std::vector<domain::CuePoint> &now, bool *first)
+{
+    using Before = std::map<std::string, std::vector<domain::CuePoint>>;
+    auto &before = ctx.sharedForWholeSave<Before>("cues-before-save", [] { return std::make_unique<Before>(); });
+    const std::string file = row.format == "engine" ? std::string() : row.analysisFile;
+    const auto [it, added] =
+        before.try_emplace(file.empty() ? row.format + ":" + row.sourceId : application::normalizedPathKey(file), now);
+    if (first != nullptr) {
+        *first = added;
+    }
+    return it->second;
 }
 
 void noteStartCuesReplaced(SaveContext &ctx, const std::string &title, const std::string &format,

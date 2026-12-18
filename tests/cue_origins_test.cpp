@@ -2964,6 +2964,66 @@ void startCuesNow()
             check(hasHotAt(after, 7, 9000.0), name + ": the restored cue is there: " + now);
         }
     }
+    // rekordbox's two libraries name one analysis file: the second row of a
+    // save finds what the first wrote, which is no change since the scan.
+    for (const auto &[kind, kindName] : kinds) {
+        if (kind == Kind::RestoreAsStored) {
+            continue;
+        }
+        for (const bool gone : {false, true}) {
+            if (gone && kind != Kind::Junk) {
+                continue;
+            }
+            const std::string name = "start cues now, both libraries, " + kindName + (gone ? ", gone since" : "");
+            const Stick stick = freshStick("start_cues_now");
+            PathRow first = pathRow(stick, "rekordbox");
+            PathRow second = first;
+            const auto rows = first.asRead
+                ? testing::giveOneLibraryItsOwnAnalysis(stick.str(), first.asRead->sourceId, true)
+                : std::nullopt;
+            const auto sharing = [&]() {
+                return rows ? testing::oneLibraryRowWithCues(stick.str(), rows->shared) : std::nullopt;
+            };
+            second.asRead = sharing();
+            if (!first.asRead || !second.asRead || first.asRead->analysisFile != second.asRead->analysisFile) {
+                check(false, name + ": the fixture's rows of one analysis file");
+                continue;
+            }
+            first.asRead->format = "rekordbox";
+            const std::vector<CuePoint> without = domain::withoutJunkCues(first.asRead->cues);
+            std::vector<CuePoint> with = without;
+            with.push_back(earlyCue());
+            putOnStick(stick, *first.asRead, with);
+            first = pathRow(stick, "rekordbox");
+            second.asRead = sharing();
+            if (!second.asRead) {
+                check(false, name + ": the sharing row is read again");
+                continue;
+            }
+            first.asRead->format = "rekordbox";
+            second.asRead->format = "onelibrary";
+            if (gone) {
+                putOnStick(stick, *first.asRead, without);
+            }
+            std::vector<CuePoint> written = without;
+            written.push_back(earlyCue());
+            written.back().positionMs = 9000.0;
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            for (const auto &[format, row] : {std::pair{"rekordbox", first}, std::pair{"onelibrary", second}}) {
+                changes.push_back(kind == Kind::Junk ? std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead,
+                                                                                             std::vector<CuePoint>{})
+                                                     : changeOf(kind, format, row, written));
+            }
+            const SaveLoopResult result = save(stick, changes);
+            // Gone before the save: not removed from either.
+            check(result.error.isEmpty() && result.skippedIds.size() == (gone ? 2 : 0)
+                      && changes[0]->unitsSkipped() == (gone ? 1 : 0) && changes[1]->unitsSkipped() == (gone ? 1 : 0),
+                  name + ": counted as done in both or in neither");
+            check(result.notes.size() == (gone ? 2 : 0), name + ": said: " + result.notes.join(QLatin1Char('|')).toStdString());
+            const std::optional<Track> after = sharing();
+            check(after && !hasHotAt(after, EarlyPad, EarlyMs), name + ": the early cue is gone");
+        }
+    }
     // A row with the mark of Engine's rekordbox import holds its cues on
     // rekordbox's timeline: the stray seen there is the one on the stick.
     {

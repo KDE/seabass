@@ -111,6 +111,13 @@ bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString 
 void noteDamagedCueFiles(SaveContext &ctx, const std::string &title, const std::string &format,
                          const std::string &sourceId, const std::string &logTag, const QString &alsoLeft = {});
 
+// The cues `row` had before this save first wrote its cue file, `now` when
+// this is the first change to ask: rekordbox's two libraries name one file,
+// and the second row to be written finds what the first wrote, which is no
+// change since the scan. `first`, when given, says whether it was the first.
+const std::vector<domain::CuePoint> &cuesBeforeSave(SaveContext &ctx, const domain::Track &row,
+                                                    const std::vector<domain::CuePoint> &now, bool *first = nullptr);
+
 // A write goes over the cues in a track's first second it has at save time
 // (#264), which need not be those the scan saw. The note and the log line
 // when it replaced `now` of them, not the `scanned` the page went by before

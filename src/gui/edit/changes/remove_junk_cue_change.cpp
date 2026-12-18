@@ -211,9 +211,9 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
     const std::vector<domain::CuePoint> cuesNow =
         cuesOnStickNow(ctx, root, m_track, w.engine.get()).value_or(m_track.cues);
     const std::vector<domain::CuePoint> remainingCues = cuesWithoutJunk(cuesNow, m_track, m_alsoRemove);
-    // One that is not where the scan saw it is not removed, and the summary
-    // counts it as skipped.
-    m_notFound = listedNotIn(cuesNow, m_track, m_alsoRemove);
+    // One that was not where the scan saw it when the save began is not
+    // removed by it, and the summary counts it as skipped.
+    m_notFound = listedNotIn(cuesBeforeSave(ctx, m_track, cuesNow), m_track, m_alsoRemove);
     if (m_notFound > 0) {
         ctx.log().record("junk-cue: " + std::to_string(m_notFound) + " of " + std::to_string(unitsWritten())
                          + " listed cue(s) of \"" + m_track.title + "\" (id=" + m_track.sourceId
@@ -225,7 +225,7 @@ ChangeOutcome RemoveJunkCueChange::apply(SaveContext &ctx)
                                .arg(m_notFound)
                                .arg(unitsWritten()));
     }
-    if (remainingCues.size() == cuesNow.size()) {
+    if (m_notFound >= unitsWritten() && remainingCues.size() == cuesNow.size()) {
         return ChangeOutcome::skip();
     }
 
