@@ -18,6 +18,14 @@ SeabassDialog {
     // False where a Save would do nothing: the dialog then offers Stay
     // beside Discard instead.
     property bool saveOffered: true
+    // No Save for the moment: the page is working out anew what is staged,
+    // and it would write what was staged before. Stay is there meanwhile,
+    // so that nobody has to discard to get out of a wait that drags on.
+    property bool saveHeld: false
+    // Held at some time since it opened: Stay remains then, or it would go
+    // from under the hand about to press it.
+    property bool waited: false
+    onAboutToShow: dialog.waited = dialog.saveHeld
 
     // A count with its noun in English, singular or plural.
     function plural(n, one, many) {
@@ -31,7 +39,8 @@ SeabassDialog {
     closePolicy: Popup.NoAutoClose
     title: "Unsaved changes"
     headline: dialog.message
-    detailText: dialog.pendingCount > 0
+    detailText: dialog.saveHeld ? "Seabass is still working out what your last answer changes. You can save in a moment."
+        : dialog.pendingCount > 0
         ? dialog.plural(dialog.pendingCount, "change is staged and not on the stick yet.",
                         "changes are staged and not on the stick yet.") : ""
 
@@ -40,6 +49,7 @@ SeabassDialog {
             id: saveButton
             objectName: "saveButton"
             visible: dialog.saveOffered
+            enabled: !dialog.saveHeld
             text: dialog.saveText
             highlighted: true
             DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
@@ -47,9 +57,9 @@ SeabassDialog {
         Button {
             id: stayButton
             objectName: "stayButton"
-            visible: !dialog.saveOffered
+            visible: !dialog.saveOffered || dialog.saveHeld || dialog.waited
             text: "Stay"
-            highlighted: true
+            highlighted: !dialog.saveOffered
             DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
         }
         Button {
@@ -69,6 +79,22 @@ SeabassDialog {
     function markOwnDefault() {
         dialog.markFooterDefault(dialog.saveOffered ? saveButton : stayButton);
     }
-    onSaveOfferedChanged: dialog.markOwnDefault()
+    onSaveOfferedChanged: {
+        dialog.markOwnDefault();
+        Qt.callLater(dialog.focusDefault);
+    }
+    // Save stays the default while it is held, and Return presses nothing
+    // then. Once the wait is over the default gets the focus a disabled or
+    // hidden button could not have, unless a button was picked meanwhile.
+    onSaveHeldChanged: {
+        dialog.waited = dialog.waited || dialog.saveHeld;
+        Qt.callLater(dialog.focusDefault);
+    }
+    function focusDefault() {
+        const button = dialog.footerDefaultButton;
+        if (dialog.opened && !dialog.saveHeld && button !== null && !button.activeFocus) {
+            dialog.focusFooterButton(button);
+        }
+    }
     Component.onCompleted: dialog.markOwnDefault()
 }

@@ -506,7 +506,13 @@ Item {
         id: unsavedDialog
         objectName: "unsavedDialog"
         pendingCount: host.session ? host.session.pendingCount : 0
+        saveHeld: host.saveHeld
+        // The wait can end with nothing staged: a question is open again.
+        saveOffered: host.dirty || host.saveHeld || host.writing
         onSaveRequested: {
+            if (host.saveHeld) {
+                return;
+            }
             internal.leaveAfterSave = true;
             host.session.save();
         }

@@ -928,6 +928,30 @@ TestCase {
         compare(findChild(made.page, "exportState").text, "Undone: “Peak” on OTHERSTICK is as it was.");
     }
 
+    // Leaving while a changed answer is still worked out: the question's
+    // Save waits as the button does, and is not offered once nothing is
+    // staged any more.
+    function test_leavingWaitsForTheAnswerToo() {
+        const made = makeExportPage();
+        const dialog = findChild(made.page, "unsavedDialog");
+        const save = findChild(dialog.footer, "saveButton");
+        const asked = createTemporaryObject(signalSpyComponent, testCase, {target: dialog, signalName: "saveRequested"});
+        made.controller.busy = true;
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.saveOffered, true);
+        compare(save.enabled, false);
+        verify(dialog.detailText.indexOf("in a moment") > 0, dialog.detailText);
+        mouseClick(save);
+        keyClick(Qt.Key_Return);
+        compare(asked.count, 0, "neither a click nor Return saves");
+        compare(dialog.opened, true);
+        made.controller.busy = false;
+        compare(save.enabled, true);
+        compare(dialog.saveOffered, false, "nothing is staged: Stay or Discard");
+        dialog.close();
+    }
+
     // A save that began while a changed answer was still worked out wrote
     // the answer before it: not done, the sticks are read again.
     function test_aSaveOfTheOldAnswerIsNotTheEnd() {

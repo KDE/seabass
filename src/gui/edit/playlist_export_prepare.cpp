@@ -480,6 +480,10 @@ Difference differenceOf(const domain::Track &a, const domain::Track &b)
             difference.cues = true;
             difference.cuesOnA = static_cast<int>(left->cues.size());
             difference.cuesOnB = static_cast<int>(right->cues.size());
+            if (!difference.tempo) {
+                difference.bpmOnA = left->bpm;
+                difference.bpmOnB = right->bpm;
+            }
             what.push_back("the cues differ in " + domain::catalogDisplayName(format)
                            + (left->cues.size() == right->cues.size() ? " (as many, but not the same ones)" : ""));
         }
@@ -487,6 +491,10 @@ Difference differenceOf(const domain::Track &a, const domain::Track &b)
             difference.tempo = true;
             difference.bpmOnA = left->bpm;
             difference.bpmOnB = right->bpm;
+            if (!difference.cues) {
+                difference.cuesOnA = static_cast<int>(left->cues.size());
+                difference.cuesOnB = static_cast<int>(right->cues.size());
+            }
             what.push_back("the tempo differs in " + domain::catalogDisplayName(format));
         }
     }
@@ -500,14 +508,10 @@ void askAboutDifference(PlaylistExportRow &row, const Difference &difference)
 {
     row.status = PlaylistExportRow::Status::Differs;
     row.reason = difference.text;
-    if (difference.cues) {
-        row.sourceCueCount = difference.cuesOnA;
-        row.targetCueCount = difference.cuesOnB;
-    }
-    if (difference.tempo) {
-        row.sourceBpm = difference.bpmOnA;
-        row.targetBpm = difference.bpmOnB;
-    }
+    row.sourceCueCount = difference.cuesOnA;
+    row.targetCueCount = difference.cuesOnB;
+    row.sourceBpm = difference.bpmOnA;
+    row.targetBpm = difference.bpmOnB;
 }
 
 }  // namespace playlist_export_rules

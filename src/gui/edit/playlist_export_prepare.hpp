@@ -276,7 +276,8 @@ std::string nameWithoutSemicolon(const std::string &title);
 // by library where both have a row: the cues (colours aside) and the
 // tempo. `text` is empty when nothing does. The counts and tempos are
 // those of the library they differ in: the track's own are another
-// library's, and can be the same on both sticks.
+// library's, and can be the same on both sticks. Where only one of the
+// two differs, the other is of that same library.
 struct Difference
 {
     std::string text;

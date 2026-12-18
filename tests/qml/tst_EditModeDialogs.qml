@@ -158,6 +158,50 @@ TestCase {
         compare(button.enabled, false, "nothing to press while it writes");
     }
 
+    // Held, the question still has a way out that discards nothing, and
+    // Return presses nothing. Once the wait ends Return answers it again:
+    // Save, or Stay where nothing is staged any more. A button picked
+    // meanwhile keeps the focus.
+    function test_unsavedChangesDialogAfterAWait_data() {
+        return [{tag: "save", staged: true, pick: false, saved: 1, rejected: 0},
+                {tag: "nothing staged", staged: false, pick: false, saved: 0, rejected: 1},
+                {tag: "stay picked", staged: true, pick: true, saved: 0, rejected: 1}];
+    }
+    function test_unsavedChangesDialogAfterAWait(data) {
+        const dialog = createTemporaryObject(unsavedComponent, testCase, {pendingCount: 1, saveHeld: true});
+        const saved = createTemporaryObject(spyComponent, testCase, {target: dialog, signalName: "saveRequested"});
+        const discarded = createTemporaryObject(spyComponent, testCase, {target: dialog, signalName: "discardRequested"});
+        const rejected = createTemporaryObject(spyComponent, testCase, {target: dialog, signalName: "rejected"});
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        const save = findChild(dialog.footer, "saveButton");
+        const stay = findChild(dialog.footer, "stayButton");
+        compare(save.enabled, false);
+        compare(stay.visible, true, "a way out that discards nothing");
+        keyClick(Qt.Key_Return);
+        compare(dialog.opened, true, "Return presses nothing meanwhile");
+        if (data.pick) {
+            dialog.selectFooterButton(stay);
+            compare(stay.activeFocus, true);
+        }
+        dialog.saveHeld = false;
+        dialog.saveOffered = data.staged;
+        if (data.pick) {
+            // The refocusing runs from the event loop.
+            wait(0);
+            compare(stay.visible, true, "not taken from under the hand");
+            compare(stay.activeFocus, true);
+        } else {
+            tryCompare(data.staged ? save : stay, "activeFocus", true);
+            compare((data.staged ? save : stay).highlighted, true);
+        }
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "visible", false);
+        compare(saved.count, data.saved);
+        compare(rejected.count, data.rejected);
+        compare(discarded.count, 0);
+    }
+
     function test_unsavedChangesDialogRoutesBothButtons() {
         var dialog = createTemporaryObject(unsavedComponent, testCase, {pendingCount: 2});
         var saveSpy = createTemporaryObject(spyComponent, testCase, {target: dialog, signalName: "saveRequested"});

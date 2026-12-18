@@ -361,11 +361,24 @@ void theTemposThatDiffer()
         track->catalogRows[0].cues = {cueAt(1000), cueAt(20000), cueAt(40000)};
         track->catalogRows[1].cues = {cueAt(1000)};
     }
+    // Only the tempo differs: the cue counts beside it are Engine's too.
+    auto tempoB = cuesB;
+    tempoB.catalogRows[1].bpm = 126.0;
+    PlaylistExportRow tempoRow;
+    tempoRow.sourceCueCount = tempoRow.targetCueCount = 3;
+    askAboutDifference(tempoRow, differenceOf(cuesA, tempoB));
+    require(tempoRow.reason == "the tempo differs in Engine" && tempoRow.sourceCueCount == 1 && tempoRow.targetCueCount == 1
+                && tempoRow.sourceBpm == 126.5 && tempoRow.targetBpm == 126.0,
+            "one library's cues and tempo on a line: " + std::to_string(tempoRow.sourceCueCount));
+    for (auto *track : {&cuesA, &cuesB}) {
+        track->catalogRows[1].bpm = 127.0;
+    }
     cuesB.catalogRows[1].cues.push_back(cueAt(20000));
     PlaylistExportRow cueRow;
     cueRow.sourceCueCount = cueRow.targetCueCount = 3;
     askAboutDifference(cueRow, differenceOf(cuesA, cuesB));
-    require(cueRow.reason == "the cues differ in Engine" && cueRow.sourceCueCount == 1 && cueRow.targetCueCount == 2,
+    require(cueRow.reason == "the cues differ in Engine" && cueRow.sourceCueCount == 1 && cueRow.targetCueCount == 2
+                && cueRow.sourceBpm == 127.0 && cueRow.targetBpm == 127.0,
             "Engine's cue counts: " + cueRow.reason + ", " + std::to_string(cueRow.sourceCueCount) + " and "
                 + std::to_string(cueRow.targetCueCount));
     cuesB.catalogRows[1].cues = {cueAt(5000)};

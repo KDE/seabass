@@ -2272,8 +2272,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
                     ENVIRONMENT ${_seabass_qml_fluent_env}
                     TIMEOUT ${_seabass_qml_file_timeout}
                     PROCESSORS 1
-                    ONLY tst_DialogPlacement tst_MatchingPage tst_PlayerBar tst_PlaylistPickerCombo tst_ScanPage tst_ScanPageTracks
-                         tst_WaveformZoomPopup)
+                    ONLY tst_DialogPlacement tst_EditModeDialogs tst_ExportPlaylist tst_MatchingPage tst_PlayerBar
+                         tst_PlaylistPickerCombo tst_ScanPage tst_ScanPageTracks tst_WaveformZoomPopup)
             else()
                 message(STATUS "FluentWinUI3 not found: the Fluent-style QML lane is not registered.")
             endif()
