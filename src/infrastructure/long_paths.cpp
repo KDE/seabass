@@ -290,12 +290,19 @@ std::uintmax_t removeTreeDeepestFirst(const fs::path &path)
 {
     std::error_code ec;
     const fs::path full = longPathSafe(path);
+    // Asked of the system (folderKind), not of std::filesystem: MinGW's
+    // library sees no junction on Windows and would descend through one
+    // into the folder it leads to. A link is removed as the name it is.
+    const FolderKind kind = folderKind(full, ec);
+    if (ec) {
+        return 0;
+    }
     const fs::file_status status = fs::symlink_status(full, ec);
     if (ec || !fs::exists(status)) {
         return 0;
     }
     std::uintmax_t removed = 0;
-    if (fs::is_directory(status) && !fs::is_symlink(status)) {
+    if (kind == FolderKind::RealFolder) {
         DirectoryReader reader(full, ec);
         if (!ec) {
             fs::path child;

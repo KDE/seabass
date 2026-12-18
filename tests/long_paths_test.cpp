@@ -291,6 +291,33 @@ int main()
                      "nothing) OK\n";
     }
 
+    // ---- removeTreeDeepestFirst never goes through a link (#186) ----
+    // A link inside the tree is removed as the name it is; what it leads to
+    // stays, whichever standard library the build has.
+    {
+        fs::path root = freshRoot("remove_links");
+        const fs::path outside = root / "outside";
+        fs::create_directories(outside / "sub");
+        writeThrough(outside / "kept.mp3", "the user's own file");
+        writeThrough(outside / "sub" / "kept-too.mp3", "another");
+        const fs::path tree = root / "tree";
+        fs::create_directories(tree / "inner");
+        writeThrough(tree / "inner" / "own.txt", "part of the tree");
+        makeLink(outside, tree / "inner" / "to-folder");
+        fs::create_directories(root / "gone");
+        makeLink(root / "gone", tree / "dangling");
+        fs::remove(root / "gone");
+
+        removeTreeDeepestFirst(tree);
+
+        std::error_code ec;
+        assert(!fs::exists(fs::symlink_status(tree, ec)));
+        assert(bytesOf(outside / "kept.mp3") == "the user's own file");
+        assert(bytesOf(outside / "sub" / "kept-too.mp3") == "another");
+        removeTreeDeepestFirst(root);
+        std::cout << "case 6 (removeTreeDeepestFirst removes links as names, never what they lead to) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }
