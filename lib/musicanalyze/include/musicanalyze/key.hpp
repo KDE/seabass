@@ -65,7 +65,7 @@ struct MUSICANALYZE_EXPORT MusicalKey
     /// \brief Whether two keys are the same.
     /// \param other The key to compare with.
     /// \return True where tonic and mode are equal.
-    /// \since 0.11 (defaulted in the header before)
+    /// \since 0.12 (defaulted in the header before)
     bool operator==(const MusicalKey &other) const;
 };
 

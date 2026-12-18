@@ -25,7 +25,7 @@
 /// one, so `nm` on the static library shows what a shared one will
 /// export. tests/export_lint_test.cpp holds every public class and
 /// function to it.
-/// \since 0.11
+/// \since 0.12
 
 #if defined(_WIN32) || defined(__CYGWIN__)
 #if defined(MUSICANALYZE_SHARED)

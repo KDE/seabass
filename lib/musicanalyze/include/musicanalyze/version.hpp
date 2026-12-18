@@ -11,10 +11,19 @@
 
 /// The library's version: what its interface is. The only place it is
 /// written down; the build reads it from these three lines.
+///
+/// Binary compatibility (docs/binary-compatibility.md in the library's
+/// source tree): before 1.0 the SOVERSION follows the minor version, so
+/// every minor version may break the binary interface and a patch version
+/// never does. The result structs (Analysis, BeatGridAnalysis, KeyAnalysis,
+/// Waveform and the others) are plain value structs: adding, removing or
+/// reordering a member, or changing its type, breaks the binary interface
+/// and raises SOVERSION. Enums may grow at the end, flag enums by the next
+/// bit; neither is a break.
 /// The major version.
 #define MUSICANALYZE_VERSION_MAJOR 0
 /// The minor version.
-#define MUSICANALYZE_VERSION_MINOR 11
+#define MUSICANALYZE_VERSION_MINOR 12
 /// The patch version.
 #define MUSICANALYZE_VERSION_PATCH 0
 /// A version as one number, to compare with MUSICANALYZE_VERSION:
@@ -93,12 +102,12 @@ struct MUSICANALYZE_EXPORT Revisions
     /// \brief Whether two sets of revisions are the same.
     /// \param other The revisions to compare with.
     /// \return True where every part's revision is equal.
-    /// \since 0.11 (defaulted in the header before)
+    /// \since 0.12 (defaulted in the header before)
     bool operator==(const Revisions &other) const;
 };
 
 /// \brief The version of the library that is linked.
-/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.10.0"),
+/// \return The version as a string, "MAJOR.MINOR.PATCH" (for example "0.12.0"),
 /// where the lines above are those of the headers a caller was built with.
 /// \since 0.1
 MUSICANALYZE_EXPORT const char *version();

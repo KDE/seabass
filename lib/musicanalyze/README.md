@@ -256,8 +256,9 @@ to read it as pages.
 Any of:
 
 - `add_subdirectory(musicanalyze)` and link `musicanalyze::musicanalyze`.
-- Compile the six files in `src/` with `include/` on the include path.
-  There is no generated header and no configure step.
+- Compile the files in `src/` with `include/` on the include path.
+  There is no generated header and no configure step; with nothing
+  defined, `MUSICANALYZE_EXPORT` is right for a static build.
 - Build and install it on its own (`cmake -S . -B build && cmake --build
   build && cmake --install build`), then `find_package(musicanalyze)`.
 
@@ -266,14 +267,19 @@ no ECM); `-DMUSICANALYZE_TESTS=OFF` skips the tests. Inside Seabass
 it is built by the top-level `CMakeLists.txt` and linked into
 `seabass_core`; Seabass is its first user and reference, and the library
 does not depend on it. It is a static library for now. It compiles as
-strict C++20 whatever the project around it uses.
+strict C++20 whatever the project around it uses, with every symbol
+hidden that the headers do not mark `MUSICANALYZE_EXPORT` (export.hpp).
+A shared build defines `MUSICANALYZE_SHARED` for itself and its users and
+`MUSICANALYZE_BUILDING` for its own sources.
 
 ## Versions and revisions
 
 Two things are numbered, in `include/musicanalyze/version.hpp`:
 
-- The library's **version** (0.11.0) is about its interface. Before 1.0
-  every minor version may change it; a patch version never does. Nothing
+- The library's **version** (0.12.0) is about its interface. Before 1.0
+  every minor version may change it; a patch version never does. The
+  same holds for the binary interface: before 1.0 the SOVERSION follows
+  the minor version. Nothing
   under `experimental` (the header directory `musicanalyze/experimental/`
   and the namespace `musicanalyze::experimental`) is covered: any
   version may change it.
@@ -291,7 +297,32 @@ Two things are numbered, in `include/musicanalyze/version.hpp`:
 `CHANGELOG.md` says what changed in the interface with each version, and
 holds the history of values that left the headers.
 
+## Binary compatibility
+
+The library follows KDE's binary compatibility policy;
+`docs/binary-compatibility.md` says how, and lists what a change may and
+may not do. In short:
+
+- Every class (`Analyzer`, `BeatGridAnalyzer`, `KeyAnalyzer`,
+  `WaveformMeter`, `experimental::MixMeter`) is one pointer to a private
+  part, with its constructor, destructor and moves out of line, so what
+  it holds can change.
+- The results are plain value structs. **Adding, removing or reordering
+  a member of one, or changing its type, breaks the binary interface and
+  raises SOVERSION**; before 1.0 that is a minor version.
+- Every enum says its underlying type and may grow at the end: handle a
+  value you do not know (a `default:` branch). Flag enums are held in
+  `Flags<Enum>` (flags.hpp, in the manner of QFlags) and may grow by the
+  next bit; ignore a bit you do not know.
+- Every public class and function carries `MUSICANALYZE_EXPORT`; nothing
+  else is exported. `musicanalyze_export_lint` and `musicanalyze_abi_test`
+  check what can be checked by machine.
+
 ## Tests
+
+`musicanalyze_export_lint`, `musicanalyze_abi_test` and
+`musicanalyze_flags_test` guard the binary interface (see above), and
+`musicanalyze_docs_test` the documentation's contracts.
 
 `musicanalyze_test` needs nothing but the library: it generates its own
 audio, checks the interface, and compares the results with

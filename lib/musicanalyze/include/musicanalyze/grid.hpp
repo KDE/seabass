@@ -59,7 +59,7 @@ struct MUSICANALYZE_EXPORT TempoRange
     /// \brief Whether two ranges are the same.
     /// \param other The range to compare with.
     /// \return True where both ends are equal.
-    /// \since 0.11 (defaulted in the header before)
+    /// \since 0.12 (defaulted in the header before)
     bool operator==(const TempoRange &other) const;
 };
 

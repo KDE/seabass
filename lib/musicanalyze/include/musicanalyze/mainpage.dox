@@ -17,6 +17,8 @@ The public headers:
 - beat.hpp: one beat of a beat grid
 - error.hpp: why a part has no result, one AnalysisError for every part
 - version.hpp: the library's version and what made a result
+- flags.hpp: Flags, a set of an enum's flags in the manner of QFlags
+- export.hpp: MUSICANALYZE_EXPORT, what the library exports
 
 Experimental, and not covered by the stability policy below:
 
@@ -59,6 +61,20 @@ examples/analyze_streaming.cpp decodes on one thread and analyzes on
 another as the samples arrive; examples/cancel_from_another_thread.cpp
 stops an analyzer with cancel() and analyze() with a std::jthread's stop.
 Every example runs as a test, so what they show keeps working.
+
+\section abi Binary compatibility
+
+The library follows KDE's binary compatibility policy, and
+docs/binary-compatibility.md in its source tree lists what a change may
+and may not do. Before 1.0 the SOVERSION follows the minor version. Analyzer
+is one pointer to a private part; the other analyzers and meters keep a
+fixed layout (a pointer to their state and a cancel flag). Every class
+has its destructor and moves out of line. The results are plain value structs: adding,
+removing or reordering a member breaks the binary interface and raises
+SOVERSION. Every enum says its underlying type and may grow at the end,
+so a caller handles a value it does not know (a default branch); flag
+enums are held in Flags and may grow by the next bit. Every public class
+and function carries MUSICANALYZE_EXPORT, and nothing else is exported.
 
 \section threads Threads, reentrancy and exceptions
 

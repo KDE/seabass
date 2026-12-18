@@ -205,6 +205,21 @@ int main()
         check(examples > 0, "no examples/*.cpp found");
     }
 
+    // The binary compatibility policy: stated on the main page, in the
+    // README and in version.hpp, and written out in docs/.
+    check(mainpage.find("docs/binary-compatibility.md") != std::string::npos, "mainpage.dox does not point to the binary compatibility page");
+    check(mainpage.find("SOVERSION follows the minor version") != std::string::npos, "mainpage.dox does not tie SOVERSION to the minor version");
+    check(readme.find("docs/binary-compatibility.md") != std::string::npos, "README.md does not point to the binary compatibility page");
+    check(readme.find("raises SOVERSION") != std::string::npos, "README.md does not say a changed result struct raises SOVERSION");
+    check(readFile(include + "version.hpp").find("raises SOVERSION") != std::string::npos,
+          "version.hpp does not say a changed result struct raises SOVERSION");
+    const std::string policy = readFile(root + "/docs/binary-compatibility.md");
+    check(!policy.empty(), "docs/binary-compatibility.md is missing or unreadable");
+    for (const char *rule : {"virtual", "reorder", "default argument", "inline", "enum", "Flags", "MUSICANALYZE_EXPORT", "abidiff"}) {
+        check(policy.find(rule) != std::string::npos, std::string("docs/binary-compatibility.md does not mention ") + rule);
+    }
+
+
     // Every streaming class says it is not thread safe, and shows in a
     // snippet how it is used from a thread of its own.
     const std::vector<ClassContract> classes = {

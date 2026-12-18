@@ -10,6 +10,96 @@ One section per version: what changed in the interface, and which
 revisions went up. The headers say how things are now; this file says how
 they came to be.
 
+## 0.12.0
+
+Binary compatibility, after KDE's policy (`docs/binary-compatibility.md`,
+new). No revision went up: every result is the same as under 0.11.0, to
+the last bit, and so is everything Seabass stores.
+
+### Policy
+
+- Before 1.0 the SOVERSION follows the minor version (the shared build
+  itself comes with #309). The result structs stay plain value structs:
+  adding, removing or reordering a member, or changing its type, breaks
+  the binary interface and raises SOVERSION. README, `version.hpp`,
+  the main page and the new page say so.
+- Enums may grow at the end and flag enums by the next bit, neither a
+  break; a caller handles a value or a bit it does not know.
+
+### Export
+
+- `export.hpp`: `MUSICANALYZE_EXPORT` on every public class, struct and
+  function. The library is compiled with hidden visibility and hidden
+  inline functions, so only what the headers mark is exported. Static
+  needs no definition; a shared build defines `MUSICANALYZE_SHARED`
+  (and `MUSICANALYZE_BUILDING` for its own sources), which gives
+  `__declspec(dllexport)`/`(dllimport)` on Windows.
+
+### Classes
+
+- `Analyzer` has a d-pointer: its private part holds the grid analyzer,
+  the key analyzer and the waveform meter, which it held by value before.
+  Its destructor and move operations are declared in the header and
+  defined in the library, as they are for the other classes.
+  `sizeof(Analyzer)` is one pointer.
+- `BeatGridAnalyzer`, `KeyAnalyzer`, `WaveformMeter` and
+  `experimental::MixMeter` keep their layout: a pointer to their state
+  and their cancel flag. Neither changes size when the work inside does.
+- A moved-from `Analyzer` is spent: `feed()` and `cancel()` do nothing
+  and `finish()` gives `AnalysisError::AlreadyFinished`.
+- `isValid()` on `BeatGridAnalysis`, `KeyAnalysis`, `Waveform` and
+  `experimental::MixMeasures`, and `operator==` of `TempoRange`,
+  `MusicalKey` and `Revisions`, are compiled in the library now, not
+  inline in the header: no inline function reads a member.
+
+### Enums
+
+- `AnalysisError`, `CachePolicy`, `GridShape`, `PitchClass` and `Mode`
+  say their underlying type, `int`, which they had implicitly: their size
+  is unchanged. There is no `Count` or `Last` value, and none will come.
+- They stay plain enums, as each is a choice of one: `GridShape`
+  (`StraightWholeBpm` is named for what it does, not a combination one
+  could take apart), `Mode`, `PitchClass` (the twelve, never more),
+  `AnalysisError` (one reason a result has none) and `CachePolicy` (keep
+  or release: the two cannot be combined).
+
+### Flags
+
+- `flags.hpp`: `Flags<Enum>`, a set of an enum's flags in the manner of
+  QFlags, with the standard library only and everything constexpr: `|`,
+  `&`, `^`, `~`, `|=`, `&=`, `^=`, `==`, `testFlag()`, `testFlags()`,
+  `testAnyFlag()`, `testAnyFlags()`, `setFlag()`, `fromInt()`,
+  `toInt()`, an explicit `operator bool` and `!`. The enum needs an
+  unsigned underlying type and a power of two a flag;
+  `MUSICANALYZE_DECLARE_FLAG_OPERATORS(Enum)` beside it lets two values
+  combine with `|`, `&`, `^` and `~`.
+- `experimental::GridRefusal` is the one flag enum: several rules may
+  refuse one grid, so a result holds a set of them. It moves onto
+  `Flags`: `MixGridFit::refusals` is a `GridRefusals`
+  (`Flags<GridRefusal>`, the same size), and its hand-written operators,
+  `hasRefusal()` and `hasAnyRefusal()` are gone: `refusals.testFlag(r)`,
+  and `refusals` (or `!refusals`) for whether there is any. Unlike
+  `hasRefusal()`, `testFlag(GridRefusal::None)` is true for the empty set,
+  as QFlags has it.
+- Nothing else in the interface is a set: there is no option of what to
+  analyze or which parts to measure (an `Analyzer` always gives the grid,
+  the key and the waveform), and the bools left in results
+  (`MixMeasures::isKickSteady`, `hasDownbeat`, `GrooveFit`'s three
+  `is...Compared`) are separate facts of a value struct. A flag enum for
+  any of those that comes later uses `Flags`.
+
+### Tests
+
+- `musicanalyze_export_lint`: every class, struct and function in the
+  headers carries `MUSICANALYZE_EXPORT`; no member function body or
+  `= default` in a class; no public data in a class; every enum has an
+  explicit underlying type.
+- `musicanalyze_abi_test`: `Analyzer` is the size of one pointer, the
+  five classes are move-only, the plain enums are `int`, and a moved-from
+  `Analyzer` is spent.
+- `musicanalyze_flags_test`: `Flags` by static_assert and at run time.
+- `musicanalyze_docs_test` checks the policy is written down.
+
 ## 0.11.0
 
 No break of the source interface: every new parameter has a default. The
