@@ -2895,10 +2895,17 @@ void startCuesNow()
         // A cue on the pad of one written, put in the first second since the
         // scan or gone since: another number is replaced than the scan found,
         // and the summary says which.
-        for (const Kind kind : {Kind::Restore, Kind::Copy}) {
-            for (const bool gone : {true, false}) {
+        // Nothing is said where the stick is as scanned.
+        enum class Since { Gone, PutOn, Same };
+        for (const Kind kind : {Kind::Restore, Kind::RestoreAsStored, Kind::Copy}) {
+            if (kind == Kind::RestoreAsStored && format != "engine") {
+                continue;
+            }
+            for (const Since since : {Since::Gone, Since::PutOn, Since::Same}) {
+                const bool gone = since == Since::Gone;
                 const std::string name = std::string("start cues now, replaced by a ")
-                    + (kind == Kind::Copy ? "copy " : "restore ") + format + (gone ? ", gone since" : ", put on since");
+                    + (kind == Kind::Copy ? "copy " : kind == Kind::Restore ? "restore " : "restore as stored ") + format
+                    + (gone ? ", gone since" : since == Since::PutOn ? ", put on since" : ", as scanned");
                 const Stick stick = freshStick("start_cues_now");
                 PathRow row = pathRow(stick, format);
                 if (!row.asRead) {
@@ -2909,7 +2916,7 @@ void startCuesNow()
                 const std::vector<CuePoint> without = domain::withoutJunkCues(row.asRead->cues);
                 std::vector<CuePoint> with = without;
                 with.push_back(earlyCue());
-                putOnStick(stick, *row.asRead, gone ? with : without);
+                putOnStick(stick, *row.asRead, since == Since::PutOn ? without : with);
                 row = pathRow(stick, format);
                 row.asRead->format = format;
                 putOnStick(stick, *row.asRead, gone ? without : with);
@@ -2918,9 +2925,12 @@ void startCuesNow()
                 written.back().positionMs = 9000.0;
                 const SaveLoopResult result = save(stick, {changeOf(kind, format, row, written)});
                 const std::string said = result.notes.join(QLatin1Char('|')).toStdString();
-                check(result.error.isEmpty() && result.notes.size() == 1
+                check(since != Since::Same || (result.error.isEmpty() && result.notes.isEmpty()),
+                      name + ": nothing is said: " + said);
+                check(since == Since::Same
+                          || (result.error.isEmpty() && result.notes.size() == 1
                           && said.find(gone ? ": 0 cue point(s)" : ": 1 cue point(s)") != std::string::npos
-                          && said.find(gone ? "not the 1 " : "not the 0 ") != std::string::npos,
+                          && said.find(gone ? "not the 1 " : "not the 0 ") != std::string::npos),
                       name + ": the summary has the save's number: " + said);
                 check(hasHotAt(pathRow(stick, format).asRead, EarlyPad, 9000.0), name + ": the cue is written");
             }

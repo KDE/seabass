@@ -663,14 +663,9 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                 cuesOnStickNow(ctx, m_path.toStdString(), row, engine)
                     .value_or(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));
             // Counted as the page counts them (startCuesReplaced()).
-            const auto replacedOf = [&](const std::vector<domain::CuePoint> &target) {
-                int replaced = 0;
-                (void)domain::writtenOverStartCues(target, m_proposal.cuesFor(m_format.toStdString(), sourceId),
-                                                   engine != nullptr, &replaced);
-                return replaced;
-            };
-            startCuesScanned = replacedOf(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));
-            startCuesReplaced = replacedOf(under);
+            (void)domain::writtenOverStartCues(m_proposal.cuesNowOn(m_format.toStdString(), sourceId),
+                                               m_proposal.cuesFor(m_format.toStdString(), sourceId), engine != nullptr,
+                                               &startCuesScanned);
             if (engine) {
                 // The backup may hold rekordbox's whole milliseconds: a cue
                 // only that rounding away stays where Engine has it.
@@ -690,7 +685,7 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
                 infrastructure::engine::shiftCuePositions(now, asStored ? 0.0 : engine->storedCuesShiftMs(sourceId));
                 cues = domain::keepExistingPlaces(std::move(cues), now);
             }
-            cues = domain::writtenOverStartCues(under, std::move(cues), engine != nullptr, nullptr,
+            cues = domain::writtenOverStartCues(under, std::move(cues), engine != nullptr, &startCuesReplaced,
                                                 engine && !asStored ? engine->cueTimelineShiftMs(sourceId) : 0.0);
             recordCueWrite(ctx, m_path.toStdString(), row, cues, "restore-metadata", engine,
                            asStored ? CueListTimeline::AsStored : CueListTimeline::Rekordbox,
