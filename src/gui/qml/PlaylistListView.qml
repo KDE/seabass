@@ -58,11 +58,12 @@ ListView {
     // players' order (the tree's, each folder's own first).
     signal folderPicked(string path, var playlists)
     // Where a row of treeRows stands in it now, -1 when it is gone: by its
-    // place on the stick, as two rows may share a path (#324); a folder
-    // still to be made has none, and is the staged one of its path.
+    // place on the stick, as two rows may share a path (#324), and its
+    // path, as after a new scan another row may stand in that place. A
+    // folder still to be made has no place, and is the staged one of its
+    // path.
     function rowIndexOf(row) {
-        return root.treeRows.findIndex(r => r.stickIndex === row.stickIndex
-            && (row.stickIndex !== undefined || r.path === row.path));
+        return root.treeRows.findIndex(r => r.stickIndex === row.stickIndex && r.path === row.path);
     }
     // The playlists under the folder at `row`, in the order of the tree.
     function playlistsUnder(row) {

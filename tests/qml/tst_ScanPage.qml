@@ -570,6 +570,37 @@ TestCase {
         cleanupExperimental();
     }
 
+    // The rows read anew while one is dragged: another playlist stands in
+    // its place now, and is not the one that moves (#324).
+    function test_aDragOverANewListMovesNoOtherRow() {
+        const rows = [["Other", "Other", 0, true], ["One", "One", 0, false], ["Two", "Two", 0, false]];
+        const page = pageWithRows(rows);
+        const list = findChild(page, "playlistList");
+        tryVerify(() => list.treeRows.length === 3);
+        const moves = [];
+        const took = titles => moves.push(JSON.stringify(titles));
+        list.treeMoveRequested.connect(took);
+        list.treeDragEnabled = true;
+        const dropped = () => {
+            list.dropPlan = {intoPath: "", parentTitles: ["Other"], before: "", lineY: 0, lineDepth: 1, rowHeight: 10};
+            list.endRowDrag();
+        };
+        list.beginRowDrag(list.treeRows[2]);
+        list.scanController = Object.assign({}, list.scanController, {
+            playlistTreeRows: [rows[0], ["New", "New", 0, false], rows[1], rows[2]].map(
+                r => ({path: r[0], key: r[0], name: r[1], depth: r[2], folder: r[3], playlist: !r[3], parent: ""}))
+        });
+        tryVerify(() => list.treeRows.length === 4);
+        compare(list.treeRows[2].path, "One", "One stands where Two was");
+        dropped();
+        compare(moves.join(" "), "", "One is not moved for Two");
+        list.beginRowDrag(list.treeRows[3]);
+        dropped();
+        compare(moves.join(" "), JSON.stringify(["Two"]), "taken from the new list, Two moves");
+        list.treeMoveRequested.disconnect(took);
+        cleanupExperimental();
+    }
+
     // Folder "B" in "A", beside a top-level folder "A/B": the menu of each
     // deletes the folder it was opened on (#324).
     function test_theMenuOfATwinFolderIsThatFolders() {
