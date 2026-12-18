@@ -133,6 +133,10 @@ struct EngineLibraryCreationResult
     // be created at all (#336). Named here, not dropped quietly.
     std::vector<PlaylistEntryNotAdded> playlistEntriesNotAdded;
     int artworkCopied = 0;     // tracks that ended up with a cover
+    // Cover images that opened but did not read whole, by their paths, each
+    // once: left out, since part of one would go onto the stick (#296), and
+    // named, since the disk they are on may be failing.
+    std::vector<std::string> coversNotReadWhole;
     int tracksLeftForDeviceAnalysis = 0;  // tracks the player is asked to analyse itself
     int tracksTotal = 0;       // what was asked for, created or not
     // The rekordbox sequence this library was recorded as imported from

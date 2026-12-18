@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass::infrastructure::onelibrary;
@@ -1433,6 +1435,31 @@ int main()
         }
         std::cout << "case #161 (a database damaged right after the write throws as a failed check with the NOTADB "
                      "code, recorded nowhere as unchecked) OK\n";
+    }
+
+    // #296: the staleness checksum is taken over the whole database or
+    // not at all. A database that reads only in part is refused at once,
+    // not fingerprinted by the part that came.
+    {
+        fs::path scratch = freshScratch();
+        fs::path pioneerRoot = scratch / "PIONEER";
+        createFixture(pioneerRoot);
+        const fs::path db = pathFromUtf8(OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneerRoot)));
+        std::string thrown;
+        {
+            const seabass::testing::ReadStops stops(db, 10);
+            try {
+                OneLibraryCueWriter writer(pathToUtf8(pioneerRoot));
+            } catch (const std::exception &error) {
+                thrown = error.what();
+            }
+        }
+        if (thrown.find("could not be read whole to checksum it") == std::string::npos) {
+            std::cerr << "FAIL: a database read only in part was not refused: '" << thrown << "'\n";
+            return 1;
+        }
+        OneLibraryCueWriter whole(pathToUtf8(pioneerRoot));
+        std::cout << "case #296 (a database read only in part is not checksummed) OK\n";
     }
 
     std::cout << "All onelibrary_cue_writer_test cases passed.\n";

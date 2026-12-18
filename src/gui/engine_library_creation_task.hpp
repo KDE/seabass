@@ -44,6 +44,9 @@ struct EngineLibraryCreationTaskResult
     // calm sentence each (describePlaylistEntryNotAdded, #339): said, not
     // dropped quietly.
     QStringList playlistEntriesNotAdded;
+    // Cover images left out because they did not read whole, by their
+    // paths (#296): said, not dropped quietly.
+    QStringList coversNotReadWhole;
     // With "Copy beat grids/waveforms from rekordbox to Engine" on in
     // Preferences: what the copy of rekordbox's analysis did, in the
     // sentence the syncs say (analysisSummaryNote()); empty when the

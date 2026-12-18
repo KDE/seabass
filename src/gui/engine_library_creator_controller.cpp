@@ -215,6 +215,18 @@ void EngineLibraryCreatorController::onCreateFinished()
             // quietly (#339, #336).
             detailLines << notAdded + QStringLiteral(".");
         }
+        if (!result.coversNotReadWhole.isEmpty()) {
+            // Left out, not copied in part (#296), and said: the disk the
+            // covers are on may be failing.
+            const bool one = result.coversNotReadWhole.size() == 1;
+            // One arg() for all four, so a path holding "%1" is not filled in.
+            detailLines << QStringLiteral("%1 could not be read whole and %2 left out: %3. The disk %4 on may be failing.")
+                               .arg(one ? QStringLiteral("One cover image")
+                                        : QStringLiteral("%1 cover images").arg(result.coversNotReadWhole.size()),
+                                    one ? QStringLiteral("was") : QStringLiteral("were"),
+                                    result.coversNotReadWhole.join(QStringLiteral(", ")),
+                                    one ? QStringLiteral("it is") : QStringLiteral("they are"));
+        }
         if (!result.analysisWarning.isEmpty()) {
             detailLines << result.analysisWarning;
         }

@@ -666,7 +666,8 @@ std::string albumArtColumnName(sqlite3 *db)
 }
 
 int copyArtworkInto(const std::filesystem::path &databaseDirectory,
-                     const std::map<std::string, std::string> &artworkByTrackPath)
+                     const std::map<std::string, std::string> &artworkByTrackPath,
+                     std::vector<std::string> &notReadWhole)
 {
     if (artworkByTrackPath.empty()) {
         return 0;
@@ -722,9 +723,14 @@ int copyArtworkInto(const std::filesystem::path &databaseDirectory,
         } else {
             // A cover that does not read whole is left out as one that
             // does not open is: part of it would go onto the stick under
-            // the hash of that part (#296).
-            const std::optional<std::string> whole = readWholeFile(pathFromUtf8(source));
+            // the hash of that part (#296). Unlike one that is missing,
+            // it is named: the stick or disk it is on may be failing.
+            bool opened = false;
+            const std::optional<std::string> whole = readWholeFile(pathFromUtf8(source), nullptr, &opened);
             if (!whole) {
+                if (opened && std::find(notReadWhole.begin(), notReadWhole.end(), source) == notReadWhole.end()) {
+                    notReadWhole.push_back(source);
+                }
                 continue;
             }
             const std::string &bytes = *whole;
@@ -1666,7 +1672,7 @@ EngineLibraryCreationResult EngineLibraryCreator::create(const std::string &dire
         // Cover art, also on the scratch copy. Unlike the row above this
         // is not a condition of the library working: a failure here costs
         // the covers, so it is reported as a count rather than an error.
-        const int artworkGiven = copyArtworkInto(scratchDir, artworkByTrackPath);
+        const int artworkGiven = copyArtworkInto(scratchDir, artworkByTrackPath, result.coversNotReadWhole);
         result.artworkCopied = artworkGiven < 0 ? 0 : artworkGiven;
 
         // Also on the scratch copy, and also not a condition of the

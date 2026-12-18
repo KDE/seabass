@@ -56,6 +56,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -80,6 +81,7 @@
 #include "infrastructure/engine/libdjinterop_waveform_reader.hpp"
 #include "infrastructure/local/rekordbox_analysis_source.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 namespace fs = std::filesystem;
@@ -418,6 +420,33 @@ int main(int argc, char **argv)
         check(column(copy.mdb, "Track", "id", kAnalysed, "lastEditTime") == "12345", "the row's edit time stays");
         check(fs::last_write_time(copy.root / fileOf(kAnalysed)) == fileTime, "the file's time stays");
         check(fileBytes(pathFromUtf8(copy.mdb)) == dbBytes, "m.db is byte for byte as it was");
+
+        // An overview file that reads only in part is not taken for the
+        // one that is due (#296): it is written again.
+        {
+            const std::string wanted = fileBytes(copy.root / fileOf(kAnalysed));
+            const seabass::testing::ReadStops stops(copy.root / fileOf(kAnalysed), 10);
+            auto cut = unshiftedWriter(pathToUtf8(copy.root));
+            const auto rewritten = cut.importAnalysis(std::to_string(kAnalysed), analysis, replace);
+            check(rewritten.waveform == Waveform::Written && rewritten.overviewFileRelativePath == fileOf(kAnalysed),
+                  "an overview file read only in part is written again: " + rewritten.overviewFileRelativePath);
+            check(fileBytes(copy.root / fileOf(kAnalysed)) == wanted, "with the bytes that were due");
+        }
+        // Kept to restore, an overview file is read whole or not at all.
+        {
+            const std::string whole = fileBytes(copy.root / fileOf(kAnalysed));
+            check(infrastructure::engine::readEngineOverviewFile(pathToUtf8(copy.root), fileOf(kAnalysed)) == whole,
+                  "the overview file reads whole");
+            const seabass::testing::ReadStops stops(copy.root / fileOf(kAnalysed), 10);
+            std::string thrown;
+            try {
+                (void)infrastructure::engine::readEngineOverviewFile(pathToUtf8(copy.root), fileOf(kAnalysed));
+            } catch (const std::exception &error) {
+                thrown = error.what();
+            }
+            check(thrown.find("whole") != std::string::npos,
+                  "an overview file read only in part is refused, not taken: " + thrown);
+        }
         std::cout << "case 1 (analysed row) done\n";
     }
 

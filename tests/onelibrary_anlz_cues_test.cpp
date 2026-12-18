@@ -461,9 +461,20 @@ int main(int argc, char **argv)
         // #296: the copy kept to put the file back is the whole file, or
         // nothing is written. Part of it was kept as the whole when its
         // read stopped early, and a put-back would have left a damaged
-        // analysis file.
+        // analysis file. On a fresh copy of the stick: the case above
+        // dropped this one's cue table, and a write that fails at the
+        // table puts the file back whatever the copy held, so "left as it
+        // was" could not fail there.
         {
-            const std::string ext = rekordbox::extAnlzPath(root, ownRow.analysisFile);
+            const fs::path freshPioneer = scratch / "undo-image" / "PIONEER";
+            std::error_code copyError;
+            seabass::testing::copyPioneerFixture(fixture, freshPioneer, copyError);
+            check(!copyError, "a fresh copy of the stick for the undo image: " + copyError.message());
+            const std::string fresh = seabass::pathToUtf8(freshPioneer);
+            // The track as the fresh stick spells it: beside its PIONEER.
+            const std::string freshTrack = seabass::pathToUtf8(
+                freshPioneer.parent_path() / seabass::pathFromUtf8(ownRow.filePath).lexically_relative(scratch));
+            const std::string ext = rekordbox::extAnlzPath(fresh, ownRow.analysisFile);
             const std::string before = [&ext] {
                 std::ifstream in(seabass::pathFromUtf8(ext), std::ios::binary);
                 return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -478,10 +489,10 @@ int main(int argc, char **argv)
                     return std::nullopt;
                 });
                 try {
-                    onelibrary::OneLibraryCueWriter writer(root);
+                    onelibrary::OneLibraryCueWriter writer(fresh);
                     // Only the read for the copy stops, not the writer's own.
                     writer.setBeforeCueFileWrite([&](const std::string &file) { armed = armed || file == ext; });
-                    writer.writeCuesForPath(ownRow.filePath, {hot(6, 8000.0)});
+                    writer.writeCuesForPath(freshTrack, {hot(6, 8000.0)});
                     writer.finishWriting();
                 } catch (const std::exception &e) {
                     failure = e.what();

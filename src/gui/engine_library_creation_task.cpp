@@ -261,6 +261,9 @@ EngineLibraryCreationTaskResult runEngineLibraryCreation(const QString &rekordbo
             result.playlistEntriesNotAdded << QString::fromStdString(
                 infrastructure::engine::describePlaylistEntryNotAdded(entry));
         }
+        for (const auto &cover : creation.coversNotReadWhole) {
+            result.coversNotReadWhole << QString::fromStdString(cover);
+        }
         if (!creation.errorMessage.empty()) {
             result.errorMessage = QString::fromStdString(creation.errorMessage);
         }

@@ -1413,10 +1413,15 @@ int main()
         const fs::path target = root / "short cover" / "Engine Library";
         std::vector<Track> tracks = {makeTrack("a1", "Cover", "Artist", pathToUtf8(root / "song1.mp3"))};
         tracks[0].artworkPath = pathToUtf8(cover);
+        // One that is not there at all is not said to be cut short.
+        tracks.push_back(makeTrack("a2", "Gone", "Artist", pathToUtf8(root / "song2.mp3")));
+        tracks[1].artworkPath = pathToUtf8(root / "no-such-cover.jpg");
         const ReadStops stops(cover, 100);
         const auto result = EngineLibraryCreator::create(pathToUtf8(target), tracks, EngineSchemaGeneration::V2, {});
         assert(result.errorMessage.empty());
         assert(result.artworkCopied == 0 && "part of a cover is not stored as the cover");
+        assert(result.coversNotReadWhole == std::vector<std::string>{pathToUtf8(cover)}
+               && "and it is named, once, by its path");
         std::cout << "case (#296: a cover that does not read whole is left out) OK\n";
     }
 
