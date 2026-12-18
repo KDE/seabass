@@ -323,6 +323,27 @@ void flushDeferredDeletes()
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
+// Until `session` has told `finished`, a spy on its saveFinished, how its
+// save went. However long that takes while it writes: a save waits for the
+// disk (syncfs()), and one under load kept a save longer than the minute
+// this test used to give it. One that stopped writing and told nothing, or
+// writes for half an hour, fails the test here.
+void waitForSave(QSignalSpy &finished, const seabass::gui::LibraryEditSession *session)
+{
+    const auto start = std::chrono::steady_clock::now();
+    while (finished.count() == 0) {
+        const bool writing = session->writing();
+        if (finished.wait(1000) || finished.count() > 0) {
+            return;
+        }
+        const bool tooLong = std::chrono::steady_clock::now() - start > std::chrono::minutes(30);
+        if (!writing || tooLong) {
+            std::cerr << (writing ? "the save does not end" : "the save ended, or never began, and told nothing") << std::endl;
+            std::abort();
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -467,7 +488,7 @@ int main(int argc, char **argv)
         assert(registry.hasSession(QStringLiteral("lib-e")));
 
         release = true;
-        assert(finished.wait(20000));
+        waitForSave(finished, busy);
         assert(!busy->writing());
         assert(!registry.anyWriting());
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
@@ -765,9 +786,7 @@ int main(int argc, char **argv)
 
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            if (finished.count() == 0) {
-                finished.wait(120000);
-            }
+            waitForSave(finished, session);
             assert(finished.count() == 1);
             const QVariantMap summary = finished.takeFirst().at(0).toMap();
             const QString error = summary.value("error").toString();
@@ -853,9 +872,7 @@ int main(int argc, char **argv)
             std::ofstream(mount / ".test-stick-id", std::ios::trunc) << "strong:0123-4567";
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            if (finished.count() == 0) {
-                finished.wait(60000);
-            }
+            waitForSave(finished, session);
             const QString error = finished.takeFirst().at(0).toMap().value("error").toString();
             if (!error.isEmpty()) {
                 std::cerr << "a weak id then a strong one was refused: " << error.toStdString() << "\n";
@@ -890,9 +907,7 @@ int main(int argc, char **argv)
             assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:again"))));
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            if (finished.count() == 0) {
-                finished.wait(60000);
-            }
+            waitForSave(finished, session);
             const QString error = finished.takeFirst().at(0).toMap().value("error").toString();
             if (!error.isEmpty()) {
                 std::cerr << "staging again after a verified return was refused: " << error.toStdString() << "\n";
@@ -934,9 +949,7 @@ int main(int argc, char **argv)
         assert(media.openFolder(seabass::gui::pathToQString(folderB)).isEmpty());
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
-        if (finished.count() == 0) {
-            finished.wait(60000);
-        }
+        waitForSave(finished, session);
         const QString error = finished.takeFirst().at(0).toMap().value("error").toString();
         if (!error.isEmpty()) {
             std::cerr << "folder A was refused after folder B was opened: " << error.toStdString() << "\n";
@@ -1001,9 +1014,7 @@ int main(int argc, char **argv)
             std::make_unique<NoopChange>(QStringLiteral("test:left-alone"), nullptr, ChangeOutcome::leaveAlone())));
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
-        if (finished.count() == 0) {
-            finished.wait(60000);
-        }
+        waitForSave(finished, session);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
         if (!summary.value("error").toString().isEmpty()) {
             std::cerr << "the left-alone save failed: " << summary.value("error").toString().toStdString() << "\n";
@@ -1045,9 +1056,7 @@ int main(int argc, char **argv)
         assert(session->stage(std::make_unique<FailsIfAppliedChange>(QStringLiteral("test:same-unit"), unit)));
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
-        if (finished.count() == 0) {
-            finished.wait(60000);
-        }
+        waitForSave(finished, session);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
         if (!summary.value("error").toString().isEmpty()) {
             std::cerr << "the damaged-row save failed: " << summary.value("error").toString().toStdString() << "\n";
@@ -1127,9 +1136,7 @@ int main(int argc, char **argv)
         first.release();
         assert(!registry->anyWriting());
         session->save();
-        if (finished.count() == 0) {
-            finished.wait(60000);
-        }
+        waitForSave(finished, session);
         assert(finished.count() == 1);
         summary = finished.takeFirst().at(0).toMap();
         if (!summary.value("error").toString().isEmpty()) {
@@ -1179,7 +1186,7 @@ int main(int argc, char **argv)
         }
 
         release = true;
-        assert(finished.wait(60000));
+        waitForSave(finished, session);
         assert(!session->writing() && "the save has finished");
 
         // Once the save has finished, the exclusive hold is granted.
@@ -1243,9 +1250,7 @@ int main(int argc, char **argv)
         assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:shared"))));
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
-        if (finished.count() == 0) {
-            finished.wait(60000);
-        }
+        waitForSave(finished, session);
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
         assert(summary.value("error").toString().isEmpty() && summary.value("written").toInt() == 1
@@ -1309,9 +1314,7 @@ int main(int argc, char **argv)
                 QStringLiteral("test:fails"), anlz, blockTheRollback ? std::function<void()>(block) : nullptr)));
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            if (finished.count() == 0) {
-                finished.wait(60000);
-            }
+            waitForSave(finished, session);
             assert(finished.count() == 1);
             const QVariantMap summary = finished.takeFirst().at(0).toMap();
             assert(!summary.value("error").toString().isEmpty() && "the save failed");
@@ -1430,9 +1433,7 @@ int main(int argc, char **argv)
         // regression of the background copy.
 
         release = true;
-        if (finished.count() == 0) {
-            finished.wait(20000);
-        }
+        waitForSave(finished, session);
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
         assert(summary.value("error").toString().isEmpty());
@@ -1462,9 +1463,7 @@ int main(int argc, char **argv)
                == "USB Stick PASSIVE is not ejected: Seabass is saving changes to it. Eject it when the save is done, "
                   "or cancel the save first.");
         releasePlain = true;
-        if (finished.count() == 0) {
-            finished.wait(20000);
-        }
+        waitForSave(finished, session);
         assert(finished.count() == 1);
         assert(!finished.takeFirst().at(0).toMap().value("passive").toBool());
 
@@ -1509,9 +1508,7 @@ int main(int argc, char **argv)
         fs::remove_all(stick / "PIONEER" / "USBANLZ");
         registry.onStickRemoved(id, QStringLiteral("PULLED"));
         release = true;
-        if (finished.count() == 0) {
-            finished.wait(20000);
-        }
+        waitForSave(finished, session);
         assert(finished.count() == 1);
         const QVariantMap summary = finished.takeFirst().at(0).toMap();
         std::cerr << "case 25: pulled: " << summary.value("error").toString().toStdString() << "\n";
@@ -1606,9 +1603,7 @@ int main(int argc, char **argv)
             assert(media.errorMessage() == ejectText && "and it is refused with the reason");
 
             release = true;
-            if (finished.count() == 0) {
-                finished.wait(20000);
-            }
+            waitForSave(finished, session);
             assert(finished.count() == 1);
             registry.closeSession(id);
             registry.setMediaController(nullptr);
@@ -1684,9 +1679,7 @@ int main(int argc, char **argv)
                 QStringLiteral("test:second-half"), std::vector<fs::path>{both, blocked}, block)));
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            if (finished.count() == 0) {
-                finished.wait(60000);
-            }
+            waitForSave(finished, session);
             assert(finished.count() == 1);
             const QVariantMap summary = finished.takeFirst().at(0).toMap();
             assert(!summary.value("error").toString().isEmpty() && "the second half failed");
@@ -1732,9 +1725,7 @@ int main(int argc, char **argv)
             assert(later->canUndo() && later->interruptedSave() && "the session after the restart takes the note up");
             QSignalSpy undone(later, &LibraryEditSession::saveFinished);
             later->undoLastSave();
-            if (undone.count() == 0) {
-                undone.wait(60000);
-            }
+            waitForSave(undone, later);
             assert(undone.count() == 1);
             const QVariantMap summary = undone.takeFirst().at(0).toMap();
             if (!summary.value("error").toString().isEmpty()) {
@@ -1776,7 +1767,7 @@ int main(int argc, char **argv)
             })));
             QSignalSpy finished(session, &LibraryEditSession::saveFinished);
             session->save();
-            assert(finished.wait(20000));
+            waitForSave(finished, session);
             const QVariantMap summary = finished.takeFirst().at(0).toMap();
             std::cerr << "  the save reported: " << summary.value("error").toString().toStdString() << "\n";
             assert(summary.value("error").toString().contains(QLatin1String("refused on purpose")));
@@ -1796,7 +1787,7 @@ int main(int argc, char **argv)
             {
                 QSignalSpy finished(again, &LibraryEditSession::saveFinished);
                 again->save();
-                assert(finished.wait(20000));
+                waitForSave(finished, again);
                 assert(finished.takeFirst().at(0).toMap().value("rolledBack").toBool());
             }
             assert(again->canUndo() && again->interruptedSave());
@@ -1805,7 +1796,7 @@ int main(int argc, char **argv)
             assert(third.openSession(QStringLiteral("lib-l"), QStringLiteral("L"), pioneer)->canUndo());
             QSignalSpy undone(again, &LibraryEditSession::saveFinished);
             again->undoLastSave();
-            assert(undone.wait(20000));
+            waitForSave(undone, again);
             assert(undone.takeFirst().at(0).toMap().value("error").toString().isEmpty());
             assert(!again->canUndo() && !again->interruptedSave());
         }
@@ -1829,7 +1820,7 @@ int main(int argc, char **argv)
         assert(session->stage(std::make_unique<ThrowingChange>()));
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
-        assert(finished.wait(20000));
+        waitForSave(finished, session);
         assert(finished.takeFirst().at(0).toMap().value("error").toString().contains(QLatin1String("thrown on purpose")));
         assert(session->canUndo() && session->interruptedSave());
         EditSessionRegistry next(lockStoreIn(locks));
@@ -1849,7 +1840,7 @@ int main(int argc, char **argv)
             registry.leaveDirectWrite(QStringLiteral("lib-t"));
         }
         session->undoLastSave();
-        assert(finished.wait(20000));
+        waitForSave(finished, session);
         std::ifstream in(file, std::ios::binary);
         assert(std::string(std::istreambuf_iterator<char>(in), {}) == "before");
         std::cout << "case 30 (an exception out of the save loop keeps the undo) OK\n";
