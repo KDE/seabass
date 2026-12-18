@@ -262,7 +262,8 @@ MUSICANALYZE_EXPORT BeatGridAnalysis analyzeBeatGrid(std::span<const float> samp
 /// heard so far (about 45 MB, and 4.2 MB a minute of music), and never the
 /// track. No sample rate or one too low, or nothing fed: the error says
 /// so. A second finish(), or one of an analyzer moved from, gives
-/// AnalysisError::AlreadyFinished; a feed() after finish() is ignored.
+/// AnalysisError::AlreadyFinished (AnalysisError::Cancelled after
+/// cancel()); a feed() after finish() is ignored.
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are
@@ -301,9 +302,11 @@ public:
     explicit BeatGridAnalyzer(int sampleRateHz, const GridOptions &options = {}, CachePolicy cachePolicy = CachePolicy::KeepForThread);
     /// Destroys the analyzer.
     ~BeatGridAnalyzer();
-    /// Moves the analyzer; the one moved from is spent.
+    /// Moves the analyzer; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished, or AnalysisError::Cancelled after cancel().
     BeatGridAnalyzer(BeatGridAnalyzer &&) noexcept;
-    /// Moves the analyzer; the one moved from is spent.
+    /// Moves the analyzer; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished, or AnalysisError::Cancelled after cancel().
     /// \return This analyzer.
     BeatGridAnalyzer &operator=(BeatGridAnalyzer &&) noexcept;
 

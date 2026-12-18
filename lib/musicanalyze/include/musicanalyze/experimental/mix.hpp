@@ -408,9 +408,11 @@ public:
     explicit MixMeter(int sampleRateHz, double longestSeconds = MixLongestSeconds);
     /// Destroys the meter.
     ~MixMeter();
-    /// Moves the meter; the one moved from is spent.
+    /// Moves the meter; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished.
     MixMeter(MixMeter &&) noexcept;
-    /// Moves the meter; the one moved from is spent.
+    /// Moves the meter; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished.
     /// \return This meter.
     MixMeter &operator=(MixMeter &&) noexcept;
 

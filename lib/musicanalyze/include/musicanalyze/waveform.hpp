@@ -137,7 +137,8 @@ MUSICANALYZE_EXPORT Waveform measureWaveform(std::span<const float> samples, int
 /// WaveformLowestSampleRateHz: nothing is measured and finish() gives an
 /// empty waveform with the error AnalysisError::SampleRateTooLow. A second
 /// finish(), or one of a meter moved from, gives
-/// AnalysisError::AlreadyFinished; a feed() after finish() is ignored.
+/// AnalysisError::AlreadyFinished (AnalysisError::Cancelled after
+/// cancel()); a feed() after finish() is ignored.
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are
@@ -172,9 +173,11 @@ public:
     explicit WaveformMeter(int sampleRateHz);
     /// Destroys the meter.
     ~WaveformMeter();
-    /// Moves the meter; the one moved from is spent.
+    /// Moves the meter; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished, or AnalysisError::Cancelled after cancel().
     WaveformMeter(WaveformMeter &&) noexcept;
-    /// Moves the meter; the one moved from is spent.
+    /// Moves the meter; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished, or AnalysisError::Cancelled after cancel().
     /// \return This meter.
     WaveformMeter &operator=(WaveformMeter &&) noexcept;
 

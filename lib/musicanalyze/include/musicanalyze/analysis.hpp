@@ -116,9 +116,11 @@ public:
     explicit Analyzer(int sampleRateHz, const GridOptions &options = {}, CachePolicy cachePolicy = CachePolicy::KeepForThread);
     /// Destroys the analyzer.
     ~Analyzer();
-    /// Moves the analyzer; the one moved from is spent.
+    /// Moves the analyzer; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished, and cancel() does nothing.
     Analyzer(Analyzer &&) noexcept;
-    /// Moves the analyzer; the one moved from is spent.
+    /// Moves the analyzer; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished, and cancel() does nothing.
     /// \return This analyzer.
     Analyzer &operator=(Analyzer &&) noexcept;
 

@@ -214,8 +214,8 @@ MUSICANALYZE_EXPORT KeyAnalysis analyzeKey(std::span<const float> samples, int s
 /// 2.5 MB and 1.1 MB a minute, up to twice that while the stores grow
 /// (measured: 14 MB for a four-minute track, 179 MB for 73 minutes, the
 /// whole process). A second finish(),
-/// or one of an analyzer moved from, gives AnalysisError::AlreadyFinished;
-/// a feed() after finish() is ignored.
+/// or one of an analyzer moved from, gives AnalysisError::AlreadyFinished
+/// (AnalysisError::Cancelled after cancel()); a feed() after finish() is ignored.
 ///
 /// It is not thread safe: use one instance from one thread at a time (it may
 /// move between threads between calls); separate instances are
@@ -251,9 +251,11 @@ public:
     explicit KeyAnalyzer(int sampleRateHz);
     /// Destroys the analyzer.
     ~KeyAnalyzer();
-    /// Moves the analyzer; the one moved from is spent.
+    /// Moves the analyzer; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished, or AnalysisError::Cancelled after cancel().
     KeyAnalyzer(KeyAnalyzer &&) noexcept;
-    /// Moves the analyzer; the one moved from is spent.
+    /// Moves the analyzer; the one moved from gives
+    /// no result: finish() gives AnalysisError::AlreadyFinished, or AnalysisError::Cancelled after cancel().
     /// \return This analyzer.
     KeyAnalyzer &operator=(KeyAnalyzer &&) noexcept;
 
