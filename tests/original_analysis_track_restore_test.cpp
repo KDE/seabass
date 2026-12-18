@@ -1356,6 +1356,66 @@ int main(int argc, char **argv)
         std::cout << "case 8 (one track's cue points move back with its grid) OK\n";
     }
 
+    // 8b. The same with one of the row's cue blobs in Engine damaged since
+    // (#276): its cues cannot be written, and that is no reason to undo
+    // the restore of everything else, nor the rest of the save.
+    for (const std::string blob : {"loops", "quickCues"}) {
+        const std::string where = "8b, " + blob;
+        const std::string ofRow = " WHERE trackId = " + engineRow("t one.wav").sourceId;
+        const std::string select = "SELECT hex(" + blob + ") FROM PerformanceData" + ofRow;
+        const auto blobNow = [&] {
+            const fs::path copy = computer / "blob.db";
+            fs::copy_file(stick.db, copy, fs::copy_options::overwrite_existing);
+            return sqliteQuery(copy, select);
+        };
+        const auto healthy = blobNow();
+        // The warm after an undo reads m.db: over before the test writes it.
+        const auto noReader = [&] {
+            require(waitUntil([] {
+                        auto &prefetches = application::PrefetchRegistry::instance();
+                        return prefetches.liveTicketsForTesting() == 0 && prefetches.owedForTesting() == 0;
+                    }),
+                    where + ": no prefetch running");
+        };
+        noReader();
+        // Cut in the middle of its stream, as a bad sector leaves it.
+        require(testing::sqlExec(stick.db, "UPDATE PerformanceData SET " + blob + " = substr(" + blob + ", 1, 14)" + ofRow),
+                where + ": the blob is damaged");
+        invalidate();
+        const auto damaged = blobNow();
+        require(damaged != healthy, where + ": it is another blob now");
+        restoreTrack("t one.wav");
+        restoreTrack("t four.wav");
+        const QString id = RestoreAnalysisChange::idFor("/Contents/UnknownArtist/original_analysis_track_restore_computer/t one.wav");
+        require(session->pendingCount() == 2 && restorer.setMoveCuesBack(id, true), where + ": both staged, the switch set");
+        const QVariantMap summary = saveNow();
+        const QString notes = summary.value("notes").toString();
+        require(summary.value("error").toString().isEmpty(),
+                where + ": the save lands: " + summary.value("error").toString().toStdString());
+        invalidate();
+        require(datGrid("t one.wav") == originalGrid["t one.wav"] && datGrid("t four.wav") == originalGrid["t four.wav"],
+                where + ": both tracks' grids back");
+        require(engineGrid("t one.wav") == originalEngineGrid["t one.wav"], where + ": Engine's grid back too");
+        require(std::abs(hotCueOf(pdbRow("t one.wav")) - onBeat) < 1.0
+                    && std::abs(hotCueOf(oneLibraryRow("t one.wav")) - onBeat) < 1.0,
+                where + ": rekordbox's cue points back on the beat");
+        require(blobNow() == damaged, where + ": the damaged blob left as it is");
+        require(notes.contains(QLatin1String("\"t one\": its cue points in Engine are damaged, so they were left as "
+                                             "they are.")),
+                where + ": the summary names the track: " + notes.toStdString());
+        require(!notes.contains(QLatin1String("had changed since")) && !notes.contains(QLatin1String("in Engine moved back")),
+                where + ": and says nothing else of its cue points in Engine: " + notes.toStdString());
+        undoNow();
+        noReader();
+        require(testing::sqlExec(stick.db, "UPDATE PerformanceData SET " + blob + " = X'" + healthy.front() + "'" + ofRow),
+                where + ": the blob is whole again");
+        invalidate();
+        restorer.warmKeptCounts(pioneer, engine);
+        require(waitUntil([&] { return restorer.keptOriginalOf(pioneer, engine, fileOf("t one.wav")) == "both"; }),
+                where + ": offered again");
+        std::cout << "case " << where << " (damaged cue points in Engine: those alone stay, the save lands) OK\n";
+    }
+
     // 9. A save with t one's restore in it that goes back.
     {
         restoreTrack("t one.wav");

@@ -104,6 +104,8 @@ namespace seabass::gui
 // stayed off the restored grid as they were not moved back. Each sentence
 // is made of what this save did. The summary has one note per distinct
 // outcome with the number of tracks; the log has each track's.
+// An Engine row whose cue blobs are damaged keeps its cue points as they
+// are while everything else goes back, and the summary names the track.
 // With the switch on, a track whose rekordbox cue points cannot go back
 // (rekordboxCuesCannotGoBack(): DeviceLibrary's and OneLibrary's rows
 // hold different cue points, two rows of one library do, or an analysis
