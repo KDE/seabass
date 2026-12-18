@@ -49,11 +49,12 @@ with a new minor version.
   interface: **adding, removing or reordering a member, or changing its
   type, breaks it** and raises SOVERSION. That is the price of results a
   caller can copy, compare and store as plain values.
-- **No inline function touches a member.** Their member functions
-  (`isValid()`, `operator==`, `TempoRange::normalized()`) are compiled in
-  the library, not in the caller, so their meaning can change with the
-  library. The export lint fails on a member function defined in a class
-  body and on `= default` there.
+- **No member function is defined in a class body.** The results'
+  member functions (`isValid()`, `operator==`, `TempoRange::normalized()`)
+  are compiled in the library, not in the caller, so their meaning can
+  change with the library. The export lint fails on a member function
+  defined in a class body and on `= default` there; templates such as
+  `Flags` are held whole in their header and excepted.
 - **Enums say their underlying type** (`int` for the plain ones, what
   they always were; `unsigned` for flag enums) and **may grow**: a value
   added at the end is no break. A caller handles a value it does not know
