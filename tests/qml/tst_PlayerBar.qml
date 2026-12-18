@@ -146,7 +146,8 @@ TestCase {
             property bool playWhenExtracted: false
             property bool damagedInBackup: false
             property var calls: []
-            // As the real player: told before the position follows.
+            // As the real player (PlaybackController::seek): the position
+            // has already moved when it says so.
             signal seeked(real positionMs)
             function beatTicksAt(durationMs, widthPx) { return []; }
             function togglePlay() { playing = !playing; }
@@ -532,8 +533,8 @@ TestCase {
         mouseClick(time);
         verify(time.showsLeft);
         for (let i = 0; i < 5; ++i) {
-            controller.seeked(controller.position - 5000);
             controller.position -= 5000;
+            controller.seeked(controller.position);
             wait(5);
         }
         wait(100);
