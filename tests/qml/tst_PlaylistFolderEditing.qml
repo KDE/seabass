@@ -1231,12 +1231,6 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
-    // A folder's playlist deleted by the first half of a Save, the folder
-    // refused by the second (export.pdb's new copy has a folder in its
-    // way; the playlist is OneLibrary's alone, so the first half never
-    // writes export.pdb): the summary says the playlists are gone, the
-    // folder is not, and that Undo Last Save brings them back; kept over a
-    // restart, it says that save deleted them.
     // A rename kept by a build from before #324 has no titles: replayed,
     // one whose name holds a "/" is refused, saying how to go on, never
     // guessed into a folder; one without a "/" is renamed as before.
@@ -1284,6 +1278,12 @@ TestCase {
         EditSessionRegistry.discardAll();
     }
 
+    // A folder's playlist deleted by the first half of a Save, the folder
+    // refused by the second (export.pdb's new copy has a folder in its
+    // way; the playlist is OneLibrary's alone, so the first half never
+    // writes export.pdb): the summary says the playlists are gone, the
+    // folder is not, and that Undo Last Save brings them back; kept over a
+    // restart, it says that save deleted them.
     function test_aFolderRefusedAfterItsPlaylistsWentSaysHowToUndo() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");
