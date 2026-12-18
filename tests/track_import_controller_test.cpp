@@ -3055,6 +3055,92 @@ int main(int argc, char **argv)
                      "the new beat) OK\n";
     }
 
+    // 17b. The strip of a cue whose window reaches past the end of the
+    //      audio, as on a file trimmed shorter than the row that holds
+    //      its cues (#306): the strip spans the whole window around the
+    //      cue, the waveform's columns are in it and the rest of the
+    //      window is empty columns, and every marker sits inside the
+    //      strip at its place, so the picture shows the waveform there
+    //      is and the cue where it is.
+    if (runs(1)) {
+        auto analysis = std::make_shared<ImportAnalysis>();
+        analysis->waveform.sampleRateHz = 44100;
+        analysis->waveform.sampleCount = 10 * 44100;
+        analysis->waveform.entries.assign(1500, domain::WaveformEntry{0.8f, 0.4f, 0.1f, 0.9f});  // 10 s, loud
+        for (int i = 0; i < 20; ++i) {
+            analysis->beats.push_back({i * 500.0, i % 4 + 1});
+        }
+        analysis->bpm = 120.0;
+        ReanalyseTrackChange change(pathToUtf8(stick.root / "Contents" / "x.mp3"), "/Contents/x.mp3", pathToQString(stick.root),
+                                    pioneer, QString(), {}, analysis, {}, QStringLiteral("x"), QString(), 1);
+        ReanalyseTrackChange::CueReview review;
+        const double offset = 26.0;
+        for (int i = 0; i < 20; ++i) {
+            review.oldBeats.push_back(i * 500.0);           // the old grid, on rekordbox's timeline
+            review.newBeats.push_back(i * 500.0 + offset);  // the analysis's, moved onto it
+        }
+        domain::CuePoint loop;
+        loop.kind = domain::CuePoint::Kind::Hot;
+        loop.hotCueNumber = 3;
+        loop.isLoop = true;
+        loop.positionMs = 9500.0;   // the old grid's last beat
+        loop.loopEndMs = 11500.0;  // past the end of the 10 s audio
+        review.cues = {loop};
+        review.plan = application::planCueGridMoves(review.cues, review.oldBeats, review.newBeats);
+        review.waveformOffsetMs = offset;
+        change.setCueReview(review);
+        assert(review.plan.moves.size() == 1 && review.plan.moves[0].isLoop);
+        const QVariantMap strip = change.reviewStrip(review.plan.moves[0]);
+        const double columnMs = 1000.0 / 150.0;
+        const double span = strip.value("spanMs").toDouble();
+        const QVariantList columns = strip.value("columns").toList();
+        std::cerr << "  strip of the loop past the end: span " << span << " ms, " << columns.size() << " columns, old cue "
+                  << strip.value("oldCueMs").toDouble() << ", new cue " << strip.value("newCueMs").toDouble()
+                  << ", old end " << strip.value("oldEndMs").toDouble() << ", new end " << strip.value("newEndMs").toDouble()
+                  << std::endl;
+        // The window around the cue runs from 8.5 s to 12.5 s (two beats of
+        // the 500 ms grid either side): the strip spans all of it, not
+        // only the part the audio covers.
+        assert(span > 3900.0 && span < 4200.0);
+        assert(columns.size() > 500 && std::abs(columns.size() * columnMs - span) < columnMs);
+        // Every marker is inside the strip at its place.
+        for (const char *key : {"oldCueMs", "newCueMs", "oldEndMs", "newEndMs"}) {
+            const double at = strip.value(key).toDouble();
+            assert(at >= 0.0 && at <= span && key);
+        }
+        // The waveform's columns are there where the audio is (8.5 s to
+        // 10.026 s of it), empty past its end: about 229 loud columns,
+        // then more than 300 empty ones.
+        int loud = 0;
+        for (int i = 0; i < columns.size(); ++i) {
+            if (columns[i].toMap().value("low").toDouble() > 0.5) {
+                ++loud;
+            }
+        }
+        std::cerr << "  loud columns " << loud << " of " << columns.size() << std::endl;
+        assert(loud >= 220 && loud <= 235);
+        assert(columns.size() - loud > 300);
+
+        // A cue whose whole window is past the end of the audio (an
+        // Engine-only loop of a row made for the longer file): the strip
+        // still spans the window and holds the markers at their places,
+        // instead of collapsing to no columns and no span.
+        application::CueGridMove past;
+        past.oldMs = 13000.0;
+        past.newMs = 13026.0;
+        const QVariantMap pastStrip = change.reviewStrip(past);
+        const double pastSpan = pastStrip.value("spanMs").toDouble();
+        const QVariantList pastColumns = pastStrip.value("columns").toList();
+        std::cerr << "  strip of the cue past the end: span " << pastSpan << " ms, " << pastColumns.size()
+                  << " columns, cue at " << pastStrip.value("oldCueMs").toDouble() << std::endl;
+        assert(pastSpan > 2000.0 && pastSpan < 2100.0);
+        assert(pastColumns.size() > 300 && std::abs(pastColumns.size() * columnMs - pastSpan) < columnMs);
+        assert(pastStrip.value("oldCueMs").toDouble() >= 0.0 && pastStrip.value("oldCueMs").toDouble() <= pastSpan);
+        assert(pastStrip.value("newCueMs").toDouble() >= 0.0 && pastStrip.value("newCueMs").toDouble() <= pastSpan);
+        std::cout << "case 17b (the strip past the end of the audio: the window spanned, the waveform's columns and the "
+                     "markers at their places) OK\n";
+    }
+
     // 18. The analysis ledger (<stick>/Seabass/analysis.tsv.gz). An import
     //     records each track it analysed: the analyser's revisions, the
     //     tempo range, the file on the stick, and the grids the libraries

@@ -2498,21 +2498,34 @@ QVariantMap ReanalyseTrackChange::reviewStrip(const application::CueGridMove &mo
     from -= 2.0 * spacing;
     to += 2.0 * spacing;
     // Whole columns: entry i is at i / 150 s on the decoder's timeline,
-    // the offset later on rekordbox's.
+    // the offset later on rekordbox's. The strip spans the whole window
+    // around the cue, also where the audio has already ended (a loop's
+    // end past a trimmed file's last column): the columns the waveform
+    // has are in it, the rest stay empty, and every marker keeps its
+    // place, so the picture shows the waveform there is and the cue
+    // where it is, instead of collapsing to no columns at all (#306).
     const double columnMs = 1000.0 / domain::WaveformEntriesPerSecond;
     const auto entries = static_cast<long long>(waveform.entries.size());
-    const long long first = std::clamp<long long>(
-        static_cast<long long>(std::ceil((from - review.waveformOffsetMs) / columnMs)), 0, entries);
-    const long long last = std::clamp<long long>(
-        static_cast<long long>(std::floor((to - review.waveformOffsetMs) / columnMs)), first, entries);
+    const long long first = static_cast<long long>(std::floor((from - review.waveformOffsetMs) / columnMs));
+    long long last = static_cast<long long>(std::ceil((to - review.waveformOffsetMs) / columnMs));
+    if (last <= first) {
+        last = first + 1;
+    }
     const double startMs = static_cast<double>(first) * columnMs + review.waveformOffsetMs;
     const double spanMs = static_cast<double>(last - first) * columnMs;
     QVariantList columns;
+    columns.reserve(static_cast<qsizetype>(last - first));
     for (long long i = first; i < last; ++i) {
-        const domain::WaveformEntry &entry = waveform.entries[static_cast<std::size_t>(i)];
-        columns << QVariantMap{{QStringLiteral("low"), std::min(1.0f, entry.low)},
-                               {QStringLiteral("mid"), std::min(1.0f, entry.mid)},
-                               {QStringLiteral("high"), std::min(1.0f, entry.high)}};
+        if (i >= 0 && i < entries) {
+            const domain::WaveformEntry &entry = waveform.entries[static_cast<std::size_t>(i)];
+            columns << QVariantMap{{QStringLiteral("low"), std::min(1.0f, entry.low)},
+                                   {QStringLiteral("mid"), std::min(1.0f, entry.mid)},
+                                   {QStringLiteral("high"), std::min(1.0f, entry.high)}};
+        } else {
+            columns << QVariantMap{{QStringLiteral("low"), 0.0},
+                                   {QStringLiteral("mid"), 0.0},
+                                   {QStringLiteral("high"), 0.0}};
+        }
     }
     const auto inStrip = [&](const std::vector<double> &beats) {
         QVariantList shown;
