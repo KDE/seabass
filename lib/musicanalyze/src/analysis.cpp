@@ -7,23 +7,55 @@
 namespace musicanalyze
 {
 
+// The three parts. A moved-from Analyzer holds none (its d is null): it is
+// spent.
+class Analyzer::Private
+{
+public:
+    Private(int sampleRateHz, const GridOptions &options, CachePolicy cachePolicy)
+        : grid(sampleRateHz, options, cachePolicy), key(sampleRateHz), waveform(sampleRateHz)
+    {
+    }
+    BeatGridAnalyzer grid;
+    KeyAnalyzer key;
+    WaveformMeter waveform;
+};
+
 Analyzer::Analyzer(int sampleRateHz, const GridOptions &options, CachePolicy cachePolicy)
-    : m_grid(sampleRateHz, options, cachePolicy), m_key(sampleRateHz), m_waveform(sampleRateHz) {}
+    : d(std::make_unique<Private>(sampleRateHz, options, cachePolicy))
+{
+}
+
+Analyzer::~Analyzer() = default;
+
+Analyzer::Analyzer(Analyzer &&) noexcept = default;
+
+Analyzer &Analyzer::operator=(Analyzer &&) noexcept = default;
 
 void Analyzer::feed(std::span<const float> samples)
 {
-    m_waveform.feed(samples);
-    m_grid.feed(samples);
-    m_key.feed(samples);
+    if (!d) {
+        return;
+    }
+    d->waveform.feed(samples);
+    d->grid.feed(samples);
+    d->key.feed(samples);
 }
 
 Analysis Analyzer::finish()
 {
     Analysis analysis;
-    analysis.waveform = m_waveform.finish();
-    analysis.grid = m_grid.finish();
-    analysis.key = m_key.finish();
     analysis.revisions = revisions();
+    if (!d) {
+        // As its three parts would say, were they moved from.
+        analysis.grid.error = AnalysisError::AlreadyFinished;
+        analysis.key.error = AnalysisError::AlreadyFinished;
+        analysis.waveform.error = AnalysisError::AlreadyFinished;
+        return analysis;
+    }
+    analysis.waveform = d->waveform.finish();
+    analysis.grid = d->grid.finish();
+    analysis.key = d->key.finish();
     // A cancel that came between the parts' finishing cancels them all:
     // the call answers Cancelled, with no result, and never a part of one.
     if (analysis.waveform.error == AnalysisError::Cancelled || analysis.grid.error == AnalysisError::Cancelled
@@ -42,9 +74,12 @@ Analysis Analyzer::finish()
 
 void Analyzer::cancel() noexcept
 {
-    m_grid.cancel();
-    m_key.cancel();
-    m_waveform.cancel();
+    if (!d) {
+        return;
+    }
+    d->grid.cancel();
+    d->key.cancel();
+    d->waveform.cancel();
 }
 
 Analysis analyze(std::span<const float> samples, int sampleRateHz, const GridOptions &options, std::stop_token stop)

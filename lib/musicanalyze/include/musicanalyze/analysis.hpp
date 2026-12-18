@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <memory>
 #include <span>
 #include <stop_token>
 
@@ -113,6 +114,12 @@ public:
     /// transform cache (CachePolicy); kept by default. Since 0.11.
     /// \since 0.2
     explicit Analyzer(int sampleRateHz, const GridOptions &options = {}, CachePolicy cachePolicy = CachePolicy::KeepForThread);
+    /// Destroys the analyzer.
+    ~Analyzer();
+    /// Moves the analyzer; the one moved from is spent.
+    Analyzer(Analyzer &&) noexcept;
+    /// Moves the analyzer; the one moved from is spent.
+    Analyzer &operator=(Analyzer &&) noexcept;
 
     /// \brief The next piece of audio, in order, of any length.
     /// \param samples Mono audio, full scale 1.0; copied, so the buffer may
@@ -137,9 +144,10 @@ public:
     void cancel() noexcept;
 
 private:
-    BeatGridAnalyzer m_grid;
-    KeyAnalyzer m_key;
-    WaveformMeter m_waveform;
+    // One pointer: what the analyzer holds can change without its size
+    // changing (docs/binary-compatibility.md).
+    class Private;
+    std::unique_ptr<Private> d;
 };
 
 }  // namespace musicanalyze

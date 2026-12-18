@@ -203,6 +203,15 @@ if(MUSICANALYZE_TESTS)
     target_compile_definitions(musicanalyze_export_lint PRIVATE MUSICANALYZE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     set_target_properties(musicanalyze_export_lint PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     add_test(NAME musicanalyze_export_lint COMMAND musicanalyze_export_lint)
+
+    add_executable(musicanalyze_abi_test tests/abi_test.cpp)
+    target_link_libraries(musicanalyze_abi_test PRIVATE musicanalyze)
+    set_target_properties(musicanalyze_abi_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(musicanalyze_abi_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME musicanalyze_abi_test COMMAND musicanalyze_abi_test)
+
     # Every example runs: what the documentation points to keeps working.
     if(MUSICANALYZE_EXAMPLES)
         foreach(_musicanalyze_target IN LISTS _musicanalyze_example_targets)
