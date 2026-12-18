@@ -1272,6 +1272,7 @@ if(TARGET Qt6::Multimedia)
         src/infrastructure/audio/qt_multimedia_silence_probe.cpp
         src/infrastructure/audio/qt_multimedia_alignment_probe.cpp
         src/infrastructure/audio/qt_multimedia_detail_waveform.cpp
+        src/infrastructure/audio/default_output_follower.cpp
         src/infrastructure/audio/player_start_guard.cpp
         src/infrastructure/audio/qt_multimedia_pcm_source.cpp
         # Qt-free arithmetic, but their one caller is each a decoder
@@ -1402,6 +1403,35 @@ if(TARGET seabass_audio_qt AND SEABASS_TESTS)
         ${CMAKE_SOURCE_DIR}/tests/fixtures/beat-click ${CMAKE_SOURCE_DIR}/tests/fixtures/mp3-click
         ${CMAKE_SOURCE_DIR}/tests/fixtures/alignment)
     set_tests_properties(player_start_timeline_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+endif()
+
+# Playback follows the system's default output (#374), on a PipeWire the
+# test starts for itself. Only where that can run: Linux with the PipeWire
+# programs and pactl.
+if(TARGET seabass_audio_qt AND SEABASS_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(SEABASS_PIPEWIRE pipewire)
+    find_program(SEABASS_WIREPLUMBER wireplumber)
+    find_program(SEABASS_PIPEWIRE_PULSE pipewire-pulse)
+    find_program(SEABASS_PACTL pactl)
+    find_program(SEABASS_DBUS_RUN_SESSION dbus-run-session)
+    # 0.5 at the least: an older one does not read the setting that keeps
+    # the test's WirePlumber off the machine's sound hardware.
+    set(_seabass_wireplumber_version "")
+    if(SEABASS_WIREPLUMBER)
+        execute_process(COMMAND ${SEABASS_WIREPLUMBER} --version OUTPUT_VARIABLE _seabass_wireplumber_version ERROR_QUIET)
+        string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" _seabass_wireplumber_version "${_seabass_wireplumber_version}")
+    endif()
+    if(SEABASS_PIPEWIRE AND _seabass_wireplumber_version VERSION_GREATER_EQUAL 0.5 AND SEABASS_PIPEWIRE_PULSE AND SEABASS_PACTL AND SEABASS_DBUS_RUN_SESSION)
+        add_executable(default_output_follower_test tests/default_output_follower_test.cpp)
+        target_include_directories(default_output_follower_test PRIVATE src)
+        target_link_libraries(default_output_follower_test PRIVATE seabass_audio_qt Qt6::Core Qt6::Gui Qt6::Multimedia)
+        add_test(NAME default_output_follower_test COMMAND bash
+            ${CMAKE_SOURCE_DIR}/tests/default_output_follower_test.sh $<TARGET_FILE:default_output_follower_test>)
+        set_tests_properties(default_output_follower_test PROPERTIES TIMEOUT 120)
+    else()
+        message(WARNING "default_output_follower_test is not registered: it needs pipewire, wireplumber 0.5, "
+            "pipewire-pulse, pactl and dbus-run-session")
+    endif()
 endif()
 
 # An Engine track's scrolling waveform made from its audio, on Engine's

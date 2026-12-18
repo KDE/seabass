@@ -83,9 +83,14 @@ Window {
         }
     }
 
+    MediaDevices {
+        id: mediaDevices
+    }
+
     MediaPlayer {
         id: player
-        audioOutput: AudioOutput {}
+        // On the system's default output, also when that changes (#374).
+        audioOutput: AudioOutput { device: mediaDevices.defaultAudioOutput }
         loops: MediaPlayer.Infinite
         onPositionChanged: root.heard(position)
         // Paused and played again: the last report is as old as the pause.

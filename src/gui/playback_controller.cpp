@@ -33,6 +33,7 @@
 #if defined(Q_OS_LINUX)
 #include "mpris_service.hpp"
 #endif
+#include "infrastructure/audio/default_output_follower.hpp"
 #include "infrastructure/audio/playback_timeline.hpp"
 #include "infrastructure/audio/player_start_guard.hpp"
 #include "infrastructure/local/browsed_backup_file.hpp"
@@ -456,6 +457,8 @@ QMediaPlayer *PlaybackController::player()
     m_audioOutput = new QAudioOutput(this);
     m_audioOutput->setVolume(static_cast<float>(m_volume));
     m_player->setAudioOutput(m_audioOutput);
+    // A speaker or headphones connected later: play on those (#374).
+    new infrastructure::audio::DefaultOutputFollower(m_player, m_audioOutput);
     // First on the player's signals: a file is moved past its cut first
     // frame before anything else hears it has loaded (#109).
     m_startGuard = new infrastructure::audio::PlayerStartGuard(m_player, this);
