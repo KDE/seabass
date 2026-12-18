@@ -57,10 +57,17 @@ ListView {
     // A folder row was picked: its path, and the playlists under it in the
     // players' order (the tree's, each folder's own first).
     signal folderPicked(string path, var playlists)
+    // Where a row of treeRows stands in it now, -1 when it is gone: by its
+    // place on the stick, as two rows may share a path (#324); a folder
+    // still to be made has none, and is the staged one of its path.
+    function rowIndexOf(row) {
+        return root.treeRows.findIndex(r => r.stickIndex === row.stickIndex
+            && (row.stickIndex !== undefined || r.path === row.path));
+    }
     // The playlists under the folder at `row`, in the order of the tree.
     function playlistsUnder(row) {
         const rows = root.treeRows;
-        const at = rows.findIndex(r => r.path === row.path);
+        const at = root.rowIndexOf(row);
         const found = [];
         for (let i = at + 1; at >= 0 && i < rows.length && rows[i].depth > row.depth; ++i) {
             if (rows[i].playlist) {
@@ -701,7 +708,7 @@ ListView {
     // y, or null.
     function planDrop(source, y) {
         const rows = root.treeRows;
-        const si = rows.findIndex(r => r.path === source.path);
+        const si = root.rowIndexOf(source);
         const at = root.indexAt(root.width / 2, y);
         const item = at >= root.fixedRowCount ? root.itemAtIndex(at) : null;
         if (si >= 0 && at < 0) {
@@ -710,7 +717,7 @@ ListView {
         if (si < 0 || item === null || item === undefined || item.treeRow === undefined || item.isNew) {
             return null;
         }
-        const ti = rows.findIndex(r => r.path === item.treeRow.path);
+        const ti = item.treeIndex;
         if (ti < 0) {
             return null;
         }
@@ -761,7 +768,7 @@ ListView {
                 && (before === source.name || before === root.nextSiblingName(rows, si))) {
             return null;
         }
-        return {intoPath: into, parentTitles: parentTitles, before: before, lineY: lineY, lineDepth: lineDepth,
+        return {intoPath: into, intoRow: into.length > 0 ? target : null, parentTitles: parentTitles, before: before, lineY: lineY, lineDepth: lineDepth,
                 rowHeight: item.height};
     }
     // A drop below the last row, in the empty part of the list: the row
@@ -842,7 +849,7 @@ ListView {
             return;
         }
         const rows = root.treeRows;
-        const at = rows.findIndex(r => r.path === row.path);
+        const at = root.rowIndexOf(row);
         if (at < 0) {
             return;
         }
@@ -851,8 +858,8 @@ ListView {
         // from sight: once the host has staged the move (it shows among
         // treeEdits), not on a refusal.
         if (plan.intoPath.length > 0) {
-            const folder = root.treeRowByPath.get(plan.intoPath);
-            if (folder !== undefined && root.closedFolders.has(folder.key)) {
+            const folder = plan.intoRow;
+            if (folder && root.closedFolders.has(folder.key)) {
                 root.folderToOpen = {key: folder.key, titles: titles, parent: plan.parentTitles,
                                      count: root.stagedMoveCount(titles, plan.parentTitles)};
             }

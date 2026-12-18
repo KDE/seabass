@@ -2845,11 +2845,12 @@ Page {
 
     // The titles from the top level of the folder row at `path` in the
     // sidebar's tree (a moved one keeps its path), or none when the list
-    // has no such folder.
+    // has no such folder. The first of two folders of one path: to act on
+    // one, go by its row (openFolderMenu).
     function folderTitles(path) {
         const rows = playlistSidebarList.treeRows;
-        const at = path.length > 0 ? rows.findIndex(r => r.path === path) : -1;
-        return at >= 0 && rows[at].folder ? playlistSidebarList.titlesAt(rows, at) : [];
+        const at = path.length > 0 ? rows.findIndex(r => r.path === path && r.folder) : -1;
+        return at >= 0 ? playlistSidebarList.titlesAt(rows, at) : [];
     }
 
     // The titles from the top level of the playlist row at `path` in the
@@ -2882,7 +2883,9 @@ Page {
     }
 
     function openNewFolderDialog() {
-        newFolderDialog.parentTitles = root.folderTitles(root.shownFolder);
+        // Two folders of that path: not known which is shown, so at the top.
+        const twins = playlistSidebarList.treeRows.filter(r => r.folder && r.path === root.shownFolder).length > 1;
+        newFolderDialog.parentTitles = twins ? [] : root.folderTitles(root.shownFolder);
         newFolderDialog.open();
     }
 
@@ -3369,12 +3372,15 @@ Page {
 
     // A folder's menu: only the pop-up, with all the tracks under it.
     function openFolderMenu(path, name, playlists, row) {
+        // The row it was opened on: another folder may show the same path
+        // (#324). Without a row, the folder at the path.
         const rows = playlistSidebarList.treeRows;
-        const at = rows.findIndex(r => r.path === path);
+        const at = row && row.treeIndex >= 0 && row.treeIndex < rows.length && rows[row.treeIndex].path === path
+            ? row.treeIndex : rows.findIndex(r => r.path === path && r.folder);
         folderMenu.path = path;
         folderMenu.folderName = name;
         folderMenu.playlists = playlists;
-        folderMenu.titles = root.folderTitles(path);
+        folderMenu.titles = at >= 0 && rows[at].folder ? playlistSidebarList.titlesAt(rows, at) : [];
         folderMenu.isNew = at >= 0 && rows[at].staged === true;
         folderMenu.hasContent = at >= 0 && at + 1 < rows.length && rows[at + 1].depth > rows[at].depth;
         folderMenu.popup(row);

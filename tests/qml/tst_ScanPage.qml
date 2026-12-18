@@ -502,23 +502,27 @@ TestCase {
     // Twins with no rename staged have one path and one key: folder
     // "Slash" holding "001", beside a top-level "Slash/001". Each row's
     // titles are its own, also with a move staged that shifts the rows
-    // (#324). The scan lists one row per path, so the list is given its
+    // (#324). The scan keeps one row per path (ScanController's `placed`),
+    // so twins of one key do not come from it today: the list is given its
     // rows here.
-    function test_twinsOfOneKeyEachHaveTheirOwnTitles() {
+    function pageWithRows(rows) {
         realAppSettings.experimentalFeaturesEnabled = false;
         browseFixture.holdCues(0);
         browseFixture.setPlaylistNodes([{path: "Slash/001", ownName: "Slash/001", depth: 0, folder: false}]);
         const page = makePage();
         tryCompare(findChild(page, "scanController"), "busy", false);
-        const list = findChild(page, "playlistList");
-        const row = (path, name, depth, folder, parent) => ({path: path, key: path, name: name, depth: depth,
-                                                             folder: folder, playlist: !folder, parent: parent});
-        list.scanController = {
-            playlistTreeRows: [row("Other", "Other", 0, true, ""), row("Slash", "Slash", 0, true, ""),
-                               row("Slash/001", "001", 1, false, "Slash"), row("Slash/001", "Slash/001", 0, false, "")],
-            playlistNames: ["Slash/001"], playlistTrackCounts: {}, totalTrackCount: 0, collapsedPlaylistFolders: [],
-            playlistThumbnails: {}, playlistSummary: () => "", folderSummary: () => ""
+        findChild(page, "playlistList").scanController = {
+            playlistTreeRows: rows.map(r => ({path: r[0], key: r[0], name: r[1], depth: r[2], folder: r[3],
+                                              playlist: !r[3], parent: ""})),
+            playlistNames: rows.filter(r => !r[3]).map(r => r[0]), playlistTrackCounts: {}, totalTrackCount: 0,
+            collapsedPlaylistFolders: [], playlistThumbnails: {}, playlistSummary: () => "", folderSummary: () => ""
         };
+        return page;
+    }
+    function test_twinsOfOneKeyEachHaveTheirOwnTitles() {
+        const page = pageWithRows([["Other", "Other", 0, true], ["Slash", "Slash", 0, true],
+                                   ["Slash/001", "001", 1, false], ["Slash/001", "Slash/001", 0, false]]);
+        const list = findChild(page, "playlistList");
         const titlesOfTwins = () => {
             const titles = [];
             list.treeRows.forEach((r, i) => {
@@ -533,6 +537,61 @@ TestCase {
         list.treeEdits = [{kind: "move", titles: ["Slash/001"], parent: ["Other"], before: ""}];
         compare(list.treeRows[1].name, "Slash/001", "the top-level twin is shown in Other");
         compare(titlesOfTwins(), both, "each twin's own titles, one of them moved");
+        cleanupExperimental();
+    }
+
+    // Dragged, a twin is the row that was taken, and the row under the
+    // pointer is that row, not the first one of the same path (#324).
+    function test_aDraggedTwinIsTheRowThatMoves() {
+        const page = pageWithRows([["Other", "Other", 0, true], ["Slash", "Slash", 0, true],
+                                   ["Slash/001", "001", 1, false], ["Slash/001", "Slash/001", 0, false]]);
+        const list = findChild(page, "playlistList");
+        tryVerify(() => list.treeRows.length === 4 && list.count >= 4);
+        list.forceLayout();
+        const top = list.itemAtIndex(list.count - 1);
+        verify(top !== null);
+        compare(top.treeIndex, 3, "the last row is the top-level twin");
+        const above = list.planDrop(list.treeRows[2], top.y + top.height * 0.2);
+        verify(above !== null, "the twin inside Slash can go above the one beside it");
+        compare(JSON.stringify([above.parentTitles, above.before]), JSON.stringify([[], "Slash/001"]));
+        compare(list.planDrop(list.treeRows[3], top.y + top.height * 0.2), null, "a row is not dropped on itself");
+
+        const moves = [];
+        const took = titles => moves.push(JSON.stringify(titles));
+        list.treeMoveRequested.connect(took);
+        list.treeDragEnabled = true;
+        for (const i of [2, 3]) {
+            list.beginRowDrag(list.treeRows[i]);
+            list.dropPlan = {intoPath: "", parentTitles: ["Other"], before: "", lineY: 0, lineDepth: 1, rowHeight: 10};
+            list.endRowDrag();
+        }
+        list.treeMoveRequested.disconnect(took);
+        compare(moves.join(" "), JSON.stringify(["Slash", "001"]) + " " + JSON.stringify(["Slash/001"]));
+        cleanupExperimental();
+    }
+
+    // Folder "B" in "A", beside a top-level folder "A/B": the menu of each
+    // deletes the folder it was opened on (#324).
+    function test_theMenuOfATwinFolderIsThatFolders() {
+        const page = pageWithRows([["A", "A", 0, true], ["A/B", "B", 1, true], ["A/B/In", "In", 2, false],
+                                   ["A/B", "A/B", 0, true]]);
+        const list = findChild(page, "playlistList");
+        tryVerify(() => list.treeRows.length === 4 && list.count >= 4);
+        list.forceLayout();
+        const menu = findChild(page, "folderMenu");
+        const asked = [];
+        for (let i = 0; i < list.count; ++i) {
+            const row = list.itemAtIndex(i);
+            if (row !== null && row.modelData === "A/B") {
+                row.contextRequested();
+                tryCompare(menu, "opened", true);
+                asked.push(JSON.stringify([menu.titles, menu.hasContent, menu.playlists]));
+                menu.close();
+                tryCompare(menu, "visible", false);
+            }
+        }
+        compare(asked.join(" "), JSON.stringify([["A", "B"], true, ["A/B/In"]]) + " "
+                + JSON.stringify([["A/B"], false, []]));
         cleanupExperimental();
     }
 
