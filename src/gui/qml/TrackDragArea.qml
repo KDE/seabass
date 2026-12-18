@@ -14,6 +14,11 @@ import QtQuick
 // Without a drag card (trackDrag null, playlist editing off) or for a
 // track with no file, this is a plain MouseArea and the list under it
 // scrolls by dragging as before.
+//
+// In a window of its own (a popup, systemDrag on), the drag instead
+// leaves through the window system as seabass/track text (`dragText`),
+// for the main window's drop area to take: the page's card lives in the
+// main window and cannot follow a pointer in another one.
 MouseArea {
     id: area
 
@@ -22,6 +27,14 @@ MouseArea {
     // The row's track: a Browse delegate, or a Matching result's map,
     // anything with the drag contract's fields.
     property var track: null
+    // The popup mode: the drag goes out as a system drag of `dragText`.
+    property bool systemDrag: false
+    // The seabass/track payload the system drag carries.
+    property string dragText: ""
+    // Off in the tests: the drag is then only reported, not started (the
+    // window system would wait for a real pointer).
+    property bool systemDragLive: true
+    signal systemDragStarted(string payload)
     readonly property bool draggable: area.trackDrag !== null && area.track !== null && area.trackDrag.canDrag(area.track)
     // A press held this long shows the closed hand before anything moves:
     // the track can be picked up. Longer than a click, shorter than a
@@ -42,9 +55,13 @@ MouseArea {
     onReleased: {
         holdTimer.stop();
         area.held = false;
+        if (area.systemDrag) {
+            area.systemStarted = false;
+            area.Drag.active = false;
+        }
     }
 
-    drag.target: area.draggable ? area.trackDrag : null
+    drag.target: area.draggable && !area.systemDrag ? area.trackDrag : null
     // The card under the pointer from the start, where the drop targets
     // look for it, rather than trailing it by the drag threshold.
     drag.smoothed: false
@@ -54,9 +71,39 @@ MouseArea {
     preventStealing: area.draggable
 
     onPressed: mouse => {
+        if (area.systemDrag) {
+            area.systemPressedAt = Qt.point(mouse.x, mouse.y);
+            area.systemStarted = false;
+            return;
+        }
         if (area.draggable) {
             area.trackDrag.arm(area.track, area, mouse.x, mouse.y);
             holdTimer.restart();
+        }
+    }
+    // The window-system drag: automatic only in the popup (systemDrag
+    // and the drag live), none in the page, where the card drag below
+    // carries it and the attached Drag stays out of the way.
+    Drag.dragType: area.systemDrag && area.systemDragLive ? Drag.Automatic : Drag.None
+    Drag.supportedActions: Qt.CopyAction | Qt.MoveAction
+    Drag.proposedAction: Qt.CopyAction
+    Drag.mimeData: area.systemDrag && area.dragText.length > 0 ? {"seabass/track": area.dragText} : ({})
+    property point systemPressedAt: Qt.point(0, 0)
+    property bool systemStarted: false
+    onPositionChanged: mouse => {
+        if (!area.systemDrag || !area.pressed || area.systemStarted || !area.draggable) {
+            return;
+        }
+        const moved = Math.hypot(mouse.x - area.systemPressedAt.x, mouse.y - area.systemPressedAt.y);
+        if (moved < Qt.styleHints.startDragDistance) {
+            return;
+        }
+        area.systemStarted = true;
+        area.held = true;
+        area.systemDragStarted(area.dragText);
+        if (area.systemDragLive) {
+            area.Drag.hotSpot = area.systemPressedAt;
+            area.Drag.active = true;
         }
     }
     drag.onActiveChanged: {
@@ -80,7 +127,9 @@ MouseArea {
     onCanceled: {
         holdTimer.stop();
         area.held = false;
-        if (area.trackDrag && area.trackDrag.dragging && !area.trackDrag.carried) {
+        area.systemStarted = false;
+        area.Drag.active = false;
+        if (area.trackDrag && !area.systemDrag && area.trackDrag.dragging && !area.trackDrag.carried) {
             area.trackDrag.close();
         }
     }

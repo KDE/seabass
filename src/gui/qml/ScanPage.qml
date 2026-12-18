@@ -3817,6 +3817,54 @@ Page {
         });
     }
 
+    // ---- Matching Tracks as a popup window (#372) ----
+    // One window, raised when asked for again. The MatchingPage itself
+    // moves into it (adopt), so the Source, the filters and the results
+    // are the panel's own and stay in step with Browse; closing the
+    // window moves the page back to the panel. The window is a child of
+    // this page, so closing Browse closes it too.
+    readonly property alias matchingPanelPane: matchingPanelPane
+    property var matchingPopup: null
+    // The last drag a Matching result in the popup started, as its
+    // seabass/track payload: the tests take it to the drop area.
+    property string lastMatchingDragPayload: ""
+    Component {
+        id: matchingPopupComponent
+        MatchingPopupWindow {}
+    }
+    function openMatchingPopup() {
+        if (root.matchingPopup !== null) {
+            root.matchingPopup.show();
+            root.matchingPopup.raise();
+            root.matchingPopup.requestActivate();
+            return root.matchingPopup;
+        }
+        const popup = matchingPopupComponent.createObject(root, {
+            host: root, dragToken: root.popupDragToken, transientParent: root.Window.window});
+        if (popup === null) {
+            return null;
+        }
+        popup.closing.connect(() => {
+            if (root.matchingPopup === popup) {
+                root.closeMatchingPopup();
+            }
+        });
+        popup.sourceDropped.connect(payload => root.anchorFromDrop(payload));
+        popup.adopt(matchingPage);
+        root.matchingPopup = popup;
+        return popup;
+    }
+    function closeMatchingPopup() {
+        const popup = root.matchingPopup;
+        if (popup === null) {
+            return;
+        }
+        root.matchingPopup = null;
+        popup.releasePage();
+        popup.hide();
+        popup.destroy(100);
+    }
+
     // A system drag entered this page at `x`, `y` of popupDropArea,
     // carrying `payload` (the popup's seabass/track text): whether it is
     // one of ours, in which case the card is under the pointer from here
@@ -3828,7 +3876,9 @@ Page {
         } catch (e) {
             return false;
         }
-        if (!drop || drop.token !== root.popupDragToken || !drop.track || !root.playlistPopups[drop.playlist]
+        if (!drop || drop.token !== root.popupDragToken || !drop.track
+            || !(root.playlistPopups[drop.playlist]
+                 || (drop.playlist === "matching" && root.matchingPopup !== null))
             || !trackDrag.canDrag(drop.track)) {
             return false;
         }
@@ -4392,9 +4442,7 @@ Page {
 
     // Toggles: clicking edit on the row that's already the open panel's
     // anchor closes it again; clicking it on any other row (or opening
-    // fresh) sets that row as the anchor and (re)opens the panel, which
-    // then updates live since every anchor* property below is a plain
-    // binding on MatchingPage's own required properties.
+    // fresh) sets that row as the anchor and (re)opens the panel.
     function toggleAnchor(delegate) {
         if (root.matchingPanelOpen && delegate.sourceId === root.anchorSourceId) {
             root.matchingPanelOpen = false;
@@ -4415,6 +4463,24 @@ Page {
         root.anchorFallbackArtworkPath = track.fallbackArtworkPath;
         root.anchorPlaylistNames = track.playlistNames;
         root.matchingPanelOpen = true;
+    }
+    // A track dropped on the Matching popup window becomes the Source
+    // (MatchingPopupWindow's drop area hands its payload here, as the
+    // tests do too): a system drag of seabass/track carrying this
+    // page's token, from any popup of this page.
+    function anchorFromDrop(payload) {
+        let drop = null;
+        try {
+            drop = JSON.parse(payload);
+        } catch (e) {
+            return false;
+        }
+        if (!drop || drop.token !== root.popupDragToken || !drop.track) {
+            return false;
+        }
+        root.setAnchor(drop.track);
+        root.matchingPanelOpen = true;
+        return true;
     }
 
     // Called by the window when a stick is plugged in again. A read that
@@ -4467,6 +4533,8 @@ Page {
         root.trackPanelOpen = false;
         root.matchingPanelOpen = false;
         root.anchorSourceId = "";
+        // The popup window goes with the panel: its anchor row is gone.
+        root.closeMatchingPopup();
     }
 
     // Live-applies without a rescan, setHideStreamingTracks() just
@@ -6928,12 +6996,20 @@ Page {
             onRescanRequested: root.rescan()
         }
 
+        // The Matching panel's pane: the page lives in it, and moves into
+        // its own window (MatchingPopupWindow, #372) while that is open,
+        // leaving this pane empty and out of the way.
+        Item {
+            id: matchingPanelPane
+            objectName: "matchingPanelPane"
+            visible: root.matchingPanelOpen && root.matchingPopup === null
+            SplitView.preferredWidth: Math.max(420, root.width * 0.38)
+            SplitView.minimumWidth: 420
         MatchingPage {
             id: matchingPage
             objectName: "matchingPage"
+            anchors.fill: parent
             visible: root.matchingPanelOpen
-            SplitView.preferredWidth: Math.max(420, root.width * 0.38)
-            SplitView.minimumWidth: 420
             scanController: scanController
             keyNotation: root.appSettingsController.keyNotation
             browseSelectedPlaylistIndex: root.selectedPlaylistIndex
@@ -6950,7 +7026,16 @@ Page {
             anchorPlaylistNames: root.anchorPlaylistNames
             experimentalFeaturesEnabled: root.appSettingsController.experimentalFeaturesEnabled === true
             mixFitController: scanController.mixFit
-            onCloseRequested: root.matchingPanelOpen = false
+            onCloseRequested: {
+                // The page is in its own window when that is open: the
+                // Close there closes the window and the panel both.
+                if (root.matchingPopup !== null) {
+                    root.closeMatchingPopup();
+                }
+                root.matchingPanelOpen = false;
+            }
+            onPopupRequested: root.openMatchingPopup()
+            onPopupDragStarted: payload => { root.lastMatchingDragPayload = payload; }
             // A track dragged onto the panel is the Source, as the edit
             // button of its row makes it.
             onAnchorDropped: track => root.setAnchor(track)
@@ -6962,6 +7047,7 @@ Page {
                 candidate.sourceId, candidate.filePath, candidate.title, candidate.artist,
                 candidate.artworkPath, candidate.cues)
         }
+        } // Item matchingPanelPane
         } // SplitView
     }
 

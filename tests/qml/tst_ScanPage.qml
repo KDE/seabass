@@ -5197,6 +5197,160 @@ TestCase {
         cleanupExperimental();
     }
 
+    // ---- Matching Tracks as a popup window (#372) ----
+
+    // The panel's header button opens the panel in a window of its own:
+    // the very page moves into it, so the window shows the same Source as
+    // the panel. Asking again raises the one window; closing the window
+    // moves the page back to the panel, which stays open.
+    function test_theMatchingPanelOpensAsAPopupWindow() {
+        const t = makeDragPage();
+        t.page.toggleAnchor(trackRow(t, 0));
+        compare(t.page.matchingPanelOpen, true);
+        waitForRendering(t.page);
+        const matching = findChild(t.page, "matchingPage");
+        verify(matching !== null);
+        const button = findChild(matching, "matchingPopupButton");
+        verify(button !== null, "the header has the popup button");
+        compare(button.text, "Open as popup");
+        mouseClick(button);
+        const popup = t.page.matchingPopup;
+        verify(popup !== null, "the popup window opened");
+        tryCompare(popup, "visible", true);
+        compare(popup.title, "Matching Tracks");
+        compare(popup.transientParent, t.page.Window.window);
+        // The page itself is in the window, not a copy of it (reparenting
+        // is visual, so the window's contentItem holds it).
+        compare(matching.parent, popup.contentItem, "the same page is in the window");
+        compare(findChild(popup.contentItem, "matchingPage"), matching);
+        compare(matching.inPopup, true);
+        compare(matching.anchorTitle, trackRow(t, 0).title, "the Source went with it");
+        // The panel's pane is out of the way while the window is open.
+        compare(findChild(t.page, "matchingPanelPane").visible, false);
+        // Asking again raises the one window.
+        compare(t.page.openMatchingPopup(), popup, "the same window");
+        // Closing the window moves the page back to the panel.
+        popup.close();
+        tryVerify(() => t.page.matchingPopup === null, 5000, "the popup is gone");
+        compare(findChild(t.page, "matchingPage"), matching, "the page is back in the panel");
+        compare(matching.parent, findChild(t.page, "matchingPanelPane"));
+        compare(matching.inPopup, false);
+        compare(findChild(t.page, "matchingPanelPane").visible, true);
+        compare(t.page.matchingPanelOpen, true, "the panel is still open");
+        cleanupExperimental();
+    }
+
+    // The popup stays in step with Browse: it is the panel's own page, and
+    // a new anchor picked in Browse while the window is open is the one
+    // the window shows.
+    function test_theMatchingPopupStaysInStepWithBrowse() {
+        const t = makeDragPage();
+        t.page.toggleAnchor(trackRow(t, 0));
+        const matching = showResults(t, [{title: "Match One"}, {title: "Match Two"}]);
+        mouseClick(findChild(matching, "matchingPopupButton"));
+        const popup = t.page.matchingPopup;
+        verify(popup !== null);
+        tryCompare(popup, "visible", true);
+        compare(matching.parent, popup.contentItem, "the window holds the panel's page");
+        const list = findChild(matching, "candidatesList");
+        tryCompare(list, "count", 2, 5000, "the window's list is the panel's results");
+        // Another row becomes the anchor in Browse while the window is open.
+        t.page.toggleAnchor(trackRow(t, 1));
+        compare(matching.anchorSourceId, trackRow(t, 1).sourceId, "the window's page follows the anchor");
+        compare(matching.anchorTitle, trackRow(t, 1).title);
+        popup.close();
+        tryVerify(() => t.page.matchingPopup === null, 5000);
+        cleanupExperimental();
+    }
+
+    // A result dragged out of the popup window is a system drag of
+    // seabass/track with the page's token, naming the matching list; over
+    // Browse the page takes it, and a drop on a playlist stages the same
+    // add as a drag from a Browse row (with no playlist to move out of,
+    // only Add is offered).
+    function test_aMatchingResultDragsFromThePopupToAPlaylist() {
+        const t = makeDragPage();
+        t.page.toggleAnchor(trackRow(t, 0));
+        const matching = showResults(t, [{title: "Match", filePath: "/nonexistent/m.mp3"}]);
+        mouseClick(findChild(matching, "matchingPopupButton"));
+        const popup = t.page.matchingPopup;
+        verify(popup !== null);
+        tryCompare(popup, "visible", true);
+        // The window system's drag would wait for a real pointer: the
+        // test takes the reported payload to the page's drop area itself.
+        matching.popupDragLive = false;
+        // The popup needs a rendered frame and the activation before the
+        // presses land in it.
+        waitForRendering(popup.contentItem);
+        popup.raise();
+        popup.requestActivate();
+        tryVerify(() => popup.active, 5000, "the popup window is active");
+        const area = resultDragArea(matching, "Match");
+        t.page.lastMatchingDragPayload = "";
+        const at = Qt.point(area.width * 0.6, area.height / 2);
+        mousePress(area, at.x, at.y, Qt.LeftButton);
+        for (let i = 1; i <= 4; ++i) {
+            mouseMove(area, at.x + 6 * i, at.y + 2 * i, 0, Qt.LeftButton);
+        }
+        mouseRelease(area, at.x + 24, at.y + 8, Qt.LeftButton);
+        const payload = t.page.lastMatchingDragPayload;
+        verify(payload.length > 0, "the row started a drag");
+        const drop = JSON.parse(payload);
+        compare(drop.token, t.page.popupDragToken);
+        compare(drop.playlist, "matching");
+        compare(drop.track.title, "Match");
+        compare(drop.track.filePath, "/nonexistent/m.mp3");
+        compare(t.page.dragging, false, "the page's card waits for the drag to come over");
+        const target = playlistRow(t, "Held Playlist");
+        verify(dropEnterOver(t, t.list, payload), "the page takes its own drag");
+        compare(t.page.dragging, true);
+        compare(t.page.dragSource, "", "a match is not picked up from a playlist");
+        compare(t.page.draggedTrack.title, "Match");
+        dropMoveOver(t, target);
+        tryCompare(target, "dropTarget", true);
+        verify(dropReleaseOver(t, target), "the drop is taken");
+        compare(t.card.confirming, true, "the card asks");
+        compare(findChild(t.card, "dropMoveButton").visible, false, "no Move out of a match");
+        clickDropChoice(t, findChild(t.card, "dropAddButton"));
+        compare(JSON.stringify(t.fake.calls), JSON.stringify([["add", "/nonexistent/TESTSTICK/PIONEER",
+                "/nonexistent/TESTSTICK/Engine Library", "Held Playlist", "/nonexistent/m.mp3", "Match"]]));
+        tryCompare(t.card, "visible", false);
+        popup.close();
+        tryVerify(() => t.page.matchingPopup === null, 5000);
+        cleanupExperimental();
+    }
+
+    // A track dropped on the popup window becomes the Source: the
+    // payload a popup of this page drags, which the window's drop area
+    // hands to the page (the tests call the handler as that area does).
+    // A payload with another token is not taken.
+    function test_aTrackDroppedOnTheMatchingPopupBecomesTheSource() {
+        const t = makeDragPage();
+        const matching = showResults(t, []);
+        mouseClick(findChild(matching, "matchingPopupButton"));
+        const popup = t.page.matchingPopup;
+        verify(popup !== null);
+        tryCompare(popup, "visible", true);
+        // A drag of a playlist popup's row, carrying this page's token.
+        const p = openTestPopup(t, "Held Playlist");
+        const payload = popupPayload(p, 0);
+        compare(t.page.anchorSourceId, "", "no Source yet");
+        verify(t.page.anchorFromDrop(payload), "the drop is taken");
+        const drop = JSON.parse(payload);
+        compare(t.page.anchorSourceId, drop.track.sourceId);
+        compare(t.page.anchorTitle, drop.track.title);
+        compare(t.page.matchingPanelOpen, true);
+        // A payload from another program or another Seabass is not taken.
+        const wrong = JSON.parse(payload);
+        wrong.token = "someone-else";
+        compare(t.page.anchorFromDrop(JSON.stringify(wrong)), false);
+        compare(t.page.anchorSourceId, drop.track.sourceId, "the Source is unchanged");
+        p.popup.close();
+        popup.close();
+        tryVerify(() => t.page.matchingPopup === null, 5000);
+        cleanupExperimental();
+    }
+
     // ---- Sorting by the column headers ----
 
     function header(page, key) {

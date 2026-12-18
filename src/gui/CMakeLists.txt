@@ -256,6 +256,7 @@ set(SEABASS_GUI_QML_FILES
     qml/SummaryKeyPie.qml
     qml/PlaylistSummaryPage.qml
     qml/MatchingPage.qml
+    qml/MatchingPopupWindow.qml
     qml/StarRating.qml
     qml/FormatUsbPage.qml
     qml/StickBackupPage.qml

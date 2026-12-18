@@ -46,6 +46,31 @@ ColumnLayout {
     // to become the Source. Its drag card's roles: sourceId, title, artist,
     // key, bpm, artworkPath, fallbackArtworkPath, playlistNames.
     signal anchorDropped(var track)
+    // Opened in a window of its own (the header's "Open as popup", as "Open
+    // playlist as popup" does for playlists): ScanPage reparents this very
+    // page into MatchingPopupWindow, so the Source, the filters and the
+    // results stay the panel's own and in step with Browse.
+    signal popupRequested()
+    // While the page is in that window: its result rows drag through the
+    // window system (seabass/track with the page's token) instead of
+    // dragging the card, which lives in the main window.
+    property bool inPopup: false
+    property string popupDragToken: ""
+    // Off in the tests: a row's drag is then only reported, not started.
+    property bool popupDragLive: true
+    signal popupDragStarted(string payload)
+    function popupDragPayloadOf(track) {
+        return JSON.stringify({
+            token: root.popupDragToken,
+            playlist: "matching",
+            track: {
+                sourceId: track.sourceId, filePath: track.filePath, title: track.title, artist: track.artist,
+                durationSeconds: track.durationSeconds, bpm: track.bpm, key: track.key,
+                artworkPath: track.artworkPath, fallbackArtworkPath: track.fallbackArtworkPath,
+                streamingSource: track.streamingSource, playlistNames: track.playlistNames
+            }
+        });
+    }
     // A candidate's cover was clicked: play it, as a Browse row's cover does.
     signal playRequested(var candidate)
     // A candidate's menu button was clicked: Browse opens its row menu
@@ -497,11 +522,21 @@ ColumnLayout {
                     Layout.fillWidth: true
                 }
             }
-            IconToolButton {
+            RowLayout {
                 Layout.alignment: Qt.AlignTop
-                text: "Close"
-                iconName: "window-close"
-                onClicked: root.closeRequested()
+                spacing: 0
+                IconToolButton {
+                    objectName: "matchingPopupButton"
+                    text: qsTr("Open as popup")
+                    iconName: "view-fullscreen"
+                    onClicked: root.popupRequested()
+                }
+                IconToolButton {
+                    objectName: "matchingCloseButton"
+                    text: "Close"
+                    iconName: "window-close"
+                    onClicked: root.closeRequested()
+                }
             }
         }
 
@@ -985,11 +1020,16 @@ ColumnLayout {
 
             // Behind the row's controls: press and move drags the result
             // to a playlist. The buttons and the cover keep their clicks.
+            // In the popup window the drag goes out as a system drag.
             TrackDragArea {
                 objectName: "candidateDragArea"
                 anchors.fill: parent
                 trackDrag: root.trackDrag
                 track: candidateDelegate.modelData
+                systemDrag: root.inPopup
+                systemDragLive: root.popupDragLive
+                dragText: root.inPopup ? root.popupDragPayloadOf(candidateDelegate.modelData) : ""
+                onSystemDragStarted: payload => root.popupDragStarted(payload)
             }
 
             RowLayout {
@@ -1032,6 +1072,10 @@ ColumnLayout {
                         anchors.fill: parent
                         trackDrag: root.trackDrag
                         track: candidateDelegate.modelData
+                        systemDrag: root.inPopup
+                        systemDragLive: root.popupDragLive
+                        dragText: root.inPopup ? root.popupDragPayloadOf(candidateDelegate.modelData) : ""
+                        onSystemDragStarted: payload => root.popupDragStarted(payload)
                         cursorShape: held ? Qt.ClosedHandCursor : parent.playable ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: {
                             if (parent.playable) {
