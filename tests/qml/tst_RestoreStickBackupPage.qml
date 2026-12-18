@@ -1287,8 +1287,13 @@ TestCase {
         controller.defaultBackupDirectory = "/nonexistent/seabass-restore-test";
         verify(controllerFixture.finishRestoreWith(controller, "repaired"));
         compare(controller.statusMessage, "Restored 3 files (7 already up to date). 2 files already on the drive "
-                + "did not match the backup and were replaced.");
+                + "did not match the backup and were replaced. 1 file on the drive could not be read and was "
+                + "written again. The drive may be failing.");
         compare(controller.result.filesRepaired, 2);
+        compare(controller.result.filesUnreadable, 1);
+        verify(controllerFixture.finishRestoreWith(controller, "partialAndRepaired"));
+        verify(controller.statusMessage.indexOf("could only be read in part") >= 0, controller.statusMessage);
+        verify(controller.statusMessage.indexOf("The drive may be failing.") >= 0, controller.statusMessage);
     }
     // "(0 already up to date)" is a count of nothing: the bracket is said
     // only when something was, and the line has no exclamation mark.

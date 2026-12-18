@@ -37,8 +37,8 @@ struct RestoreProgress
     // filesDone/bytesDone start at the *AlreadyPresent figures below and
     // advance past every file this run deals with (written, failed, or
     // deliberately left alone), so they reach the totals. In Comparing
-    // they climb from zero to those figures as files are found to hold
-    // the backup's bytes, so the two phases fill one bar.
+    // they climb from zero as the files already there are read, and
+    // Writing goes on from where that ended: one bar, never backwards.
     std::size_t filesDone = 0;
     std::size_t filesTotal = 0;
     std::uint64_t bytesDone = 0;
@@ -50,6 +50,13 @@ struct RestoreProgress
     // gigabytes a second.
     std::size_t filesAlreadyPresent = 0;
     std::uint64_t bytesAlreadyPresent = 0;
+    // What this phase has read (Comparing) or written (Writing) so far, for
+    // a rate: bytesDone is the bar's place, not always a count of bytes
+    // moved (see RestoreBar in the .cpp). And what is left to move until
+    // the files are done, none while that cannot be told: Comparing with
+    // files to write after it, which go at another speed.
+    std::uint64_t bytesMoved = 0;
+    std::optional<std::uint64_t> bytesLeft;
     std::string currentFile;
 };
 
@@ -105,6 +112,9 @@ struct RestoreOptions
     std::uint64_t freeSpaceMarginBytes = 64u << 20;
     // Stands in for asking the target's volume how much room it has.
     std::function<std::uint64_t(const std::filesystem::path &)> freeBytesForTesting;
+    // For tests: a file already on the target whose reading fails part way,
+    // as a bad sector makes it (EIO).
+    std::function<bool(const std::filesystem::path &)> targetReadFailsForTesting;
 };
 
 struct RestorePreview
@@ -221,8 +231,10 @@ struct RestoreSummary
     std::size_t filesWritten = 0;
     std::size_t filesUnchanged = 0;  // on the target with the backup's bytes
     // Of filesWritten: files that had the backup's size and mtime on the
-    // target but not its content, or could not be read there (#373).
+    // target but not its content (#373), and those that could not be read
+    // there, which says something about the drive.
     std::size_t filesRepaired = 0;
+    std::size_t filesUnreadable = 0;
     // Files this restore deliberately did not write because their
     // database set was held back: a sibling could only be read in part
     // and the drive's own copy of that sibling is whole, so writing any
@@ -263,7 +275,8 @@ struct RestoreSummary
 std::string coverLinksSentence(const RestoreSummary &summary);
 
 // "2 files already on the drive did not match the backup and were
-// replaced.", or empty when filesRepaired is 0.
+// replaced.", and for filesUnreadable that the drive may be failing; empty
+// when both are 0.
 std::string repairedSentence(const RestoreSummary &summary);
 
 // Streams entries out of the archive onto the target -- one seek and one

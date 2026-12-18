@@ -119,6 +119,8 @@ Card {
             text: resultFrame.result.filesWritten + " written · " + resultFrame.result.filesUnchanged + " unchanged · "
                 + (resultFrame.result.filesRepaired > 0
                        ? resultFrame.result.filesRepaired + " repaired · " : "")
+                + (resultFrame.result.filesUnreadable > 0
+                       ? resultFrame.result.filesUnreadable + " unreadable, written again · " : "")
                 + (resultFrame.result.filesHeldBack > 0
                        ? resultFrame.result.filesHeldBack + " held back · " : "")
                 + resultFrame.result.directoriesCreated + " folders created · " + resultFrame.result.extrasRemoved + " removed"

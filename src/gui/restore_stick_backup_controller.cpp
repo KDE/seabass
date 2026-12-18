@@ -438,12 +438,12 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
     m_currentFile = QString::fromStdString(progress.currentFile);
     // Same sampling as StickBackupController: a one-second window for the
     // rate, no ETA before five seconds in (too jumpy until then). The rate
-    // is taken over the bytes this run wrote, not over bytesDone: on a
+    // is taken over the bytes this phase moved, not over bytesDone: on a
     // restore run again onto a half-restored drive bytesDone starts at
     // what was already there, and the first window would count all of it
     // as written in that one second.
     const qint64 now = m_progressClock.elapsed();
-    const qlonglong bytesThisRun = m_bytesDone - static_cast<qlonglong>(progress.bytesAlreadyPresent);
+    const qlonglong bytesThisRun = static_cast<qlonglong>(progress.bytesMoved);
     if (phaseChanged) {
         // Reading the drive says nothing about how fast it is written.
         m_bytesPerSecond = 0;
@@ -455,9 +455,9 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
         m_lastProgressMs = now;
         m_lastProgressBytes = bytesThisRun;
     }
-    m_etaSeconds = (phaseHasBytes(progress.phase) && m_bytesPerSecond > 0 && m_bytesTotal > m_bytesDone
+    m_etaSeconds = (phaseHasBytes(progress.phase) && m_bytesPerSecond > 0 && progress.bytesLeft.value_or(0) > 0
                     && now > 5000)
-                       ? static_cast<int>(static_cast<double>(m_bytesTotal - m_bytesDone) / m_bytesPerSecond)
+                       ? static_cast<int>(static_cast<double>(*progress.bytesLeft) / m_bytesPerSecond)
                        : -1;
     emit progressChanged();
 }
@@ -665,6 +665,7 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     map["filesWritten"] = static_cast<qlonglong>(s.filesWritten);
     map["filesUnchanged"] = static_cast<qlonglong>(s.filesUnchanged);
     map["filesRepaired"] = static_cast<qlonglong>(s.filesRepaired);
+    map["filesUnreadable"] = static_cast<qlonglong>(s.filesUnreadable);
     map["filesHeldBack"] = static_cast<qlonglong>(s.filesHeldBack);
     map["directoriesCreated"] = static_cast<qlonglong>(s.directoriesCreated);
     map["extrasRemoved"] = static_cast<qlonglong>(s.extrasRemoved);
@@ -753,7 +754,8 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
             setStatusMessage(QStringLiteral("Restored %1 files. %2 of them could only be read in part off the "
                                             "damaged stick.")
                                  .arg(s.filesWritten)
-                                 .arg(s.partial.size()));
+                                 .arg(s.partial.size())
+                             + notesAfter);
         } else {
             setStatusMessage(QStringLiteral("Restored %1 files, but with problems.").arg(s.filesWritten) + notesAfter);
         }

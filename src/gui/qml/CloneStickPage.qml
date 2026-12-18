@@ -59,7 +59,7 @@ Page {
         case "writing": return root.controller.stage === "backup" ? "Writing the backup" : "Writing files";
         case "verifying": return "Verifying the backup";
         case "analyzing": return "Comparing with " + root.targetName;
-        case "comparing": return "Checking existing files";
+        case "comparing": return "Reading existing files";
         case "removing": return "Removing extras";
         case "checking": return "Checking the library";
         default: return "Working";

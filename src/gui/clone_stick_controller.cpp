@@ -322,7 +322,8 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
     // RestoreProgress): counted as moved, an update onto a stick that
     // already has most of the library opened on a rate of gigabytes a
     // second and an ETA to match.
-    qlonglong alreadyPresent = 0;
+    qlonglong moved = 0;
+    qlonglong left = 0;
     bool phaseChanged = false;
     if (progress.stage == CloneProgress::Stage::Backup) {
         const BackupProgress &b = progress.backup;
@@ -333,6 +334,8 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
         m_bytesTotal = static_cast<qlonglong>(b.bytesTotal);
         m_currentFile = QString::fromStdString(b.currentFile);
         determinate = b.phase == BackupProgress::Phase::Reading;
+        moved = m_bytesDone;
+        left = m_bytesTotal - m_bytesDone;
     } else {
         const RestoreProgress &r = progress.restore;
         const QString phase = restorePhaseName(r.phase);
@@ -344,11 +347,12 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
         m_bytesTotal = static_cast<qlonglong>(r.bytesTotal);
         m_currentFile = QString::fromStdString(r.currentFile);
         determinate = r.phase == RestoreProgress::Phase::Comparing || r.phase == RestoreProgress::Phase::Writing;
-        alreadyPresent = static_cast<qlonglong>(r.bytesAlreadyPresent);
+        moved = static_cast<qlonglong>(r.bytesMoved);
+        left = static_cast<qlonglong>(r.bytesLeft.value_or(0));
     }
     // Same sampling as the backup and restore controllers: a one-second
     // window for the rate, no ETA before five seconds into the stage.
-    const qlonglong bytesThisStage = m_bytesDone - alreadyPresent;
+    const qlonglong bytesThisStage = moved;
     if (phaseChanged) {
         // Reading the target says nothing about how fast it is written.
         m_bytesPerSecond = 0;
@@ -360,8 +364,8 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
         m_lastProgressMs = now;
         m_lastProgressBytes = bytesThisStage;
     }
-    m_etaSeconds = (determinate && m_bytesPerSecond > 0 && m_bytesTotal > m_bytesDone && now - m_stageStartMs > 5000)
-                       ? static_cast<int>(static_cast<double>(m_bytesTotal - m_bytesDone) / m_bytesPerSecond)
+    m_etaSeconds = (determinate && m_bytesPerSecond > 0 && left > 0 && now - m_stageStartMs > 5000)
+                       ? static_cast<int>(static_cast<double>(left) / m_bytesPerSecond)
                        : -1;
     emit progressChanged();
 }
@@ -560,6 +564,7 @@ void CloneStickController::onRunFinished()
         map["filesWritten"] = static_cast<qlonglong>(s.filesWritten);
         map["filesUnchanged"] = static_cast<qlonglong>(s.filesUnchanged);
         map["filesRepaired"] = static_cast<qlonglong>(s.filesRepaired);
+        map["filesUnreadable"] = static_cast<qlonglong>(s.filesUnreadable);
         map["directoriesCreated"] = static_cast<qlonglong>(s.directoriesCreated);
         map["extrasRemoved"] = static_cast<qlonglong>(s.extrasRemoved);
         map["bytesWritten"] = static_cast<qlonglong>(s.bytesWritten);

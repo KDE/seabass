@@ -174,7 +174,7 @@ Page {
     function phaseLabel(phase) {
         switch (phase) {
         case "analyzing": return "Comparing with the drive";
-        case "comparing": return "Checking existing files";
+        case "comparing": return "Reading existing files";
         case "writing": return "Restoring files";
         case "removing": return "Removing extras";
         case "checking": return "Checking the library";
@@ -328,7 +328,8 @@ Page {
             return title;
         }
         const result = root.controller.result || {};
-        const toRead = (result.coverLinks && result.coverLinks.length > 0) || result.filesHeldBack > 0;
+        const toRead = (result.coverLinks && result.coverLinks.length > 0) || result.filesHeldBack > 0
+            || result.filesUnreadable > 0;
         return !isError && toRead ? qsTr("Restored") : "";
     }
     Connections {
@@ -834,6 +835,7 @@ Page {
                                 ? root.plural(root.preview.filesToWrite, "file to write", "files to write")
                                   + " (" + Theme.humanBytes(root.preview.bytesToWrite) + "), "
                                   + root.preview.filesUnchanged + " already there"
+                                  + (root.preview.filesUnchanged > 0 ? ", checked first" : "")
                                 : "Analyzing…"
                         }
                         Label { text: "On the drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
@@ -975,8 +977,8 @@ Page {
             visible: root.controller.restoring === true
             phases: root.exact ? ["analyzing", "comparing", "writing", "removing", "checking"]
                                : ["analyzing", "comparing", "writing", "checking"]
-            // Only the writing phase has a byte total; the others
-            // (comparing, removing, checking) sweep instead.
+            // Reading what is already there and writing the rest have a
+            // byte total and share the bar; the other phases sweep.
             determinatePhases: ["comparing", "writing"]
             phase: root.controller.phase
             phaseLabel: root.phaseLabel

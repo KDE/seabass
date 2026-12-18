@@ -341,6 +341,23 @@ int main()
             assert(fs::file_size(path) == size && fs::last_write_time(path) == mtime);
         };
 
+        // One bar from the first file read to the last one written: never
+        // back, never standing still while files are written, full at the end.
+        const auto barOnlyMovesForward = [](const std::vector<RestoreProgress> &comparing,
+                                            const std::vector<RestoreProgress> &writing) {
+            std::vector<RestoreProgress> all = comparing;
+            all.insert(all.end(), writing.begin(), writing.end());
+            for (std::size_t i = 1; i < all.size(); ++i) {
+                assert(all[i].bytesTotal == all[0].bytesTotal && all[i].filesTotal == all[0].filesTotal);
+                assert(all[i].bytesDone >= all[i - 1].bytesDone && "the bar never goes back");
+                assert(all[i].filesDone >= all[i - 1].filesDone && "nor does the file count");
+                assert(all[i].bytesDone <= all[i].bytesTotal && all[i].filesDone <= all[i].filesTotal);
+            }
+            assert(writing.front().bytesDone < writing.front().bytesTotal && "room is left for what is written");
+            assert(writing.back().bytesDone == writing.back().bytesTotal);
+            assert(writing.back().filesDone == writing.back().filesTotal);
+        };
+
         damage(anlz, 4'999);
         assert(snapshot(f.target) != whole);
         RestoreSummary summary = RestoreStickBackup::execute(f.restore);
@@ -369,19 +386,55 @@ int main()
         assert(summary.filesRepaired == 2 && summary.filesWritten == 2 && summary.filesUnchanged == 6);
         assert(repairedSentence(summary) == "2 files already on the drive did not match the backup and were replaced.");
         assert(!comparing.empty() && !writing.empty());
-        assert(comparing.front().bytesDone == 0 && comparing.front().bytesTotal == writing.front().bytesTotal);
-        assert(comparing.back().bytesDone == writing.front().bytesDone && comparing.back().filesDone == 6);
+        assert(comparing.front().bytesDone == 0);
         assert(writing.front().filesAlreadyPresent == 6);
-        assert(writing.back().bytesDone == writing.back().bytesTotal);
+        barOnlyMovesForward(comparing, writing);
+        // By bytes within the one long file, not file by file.
+        const auto within = std::count_if(comparing.begin(), comparing.end(), [](const RestoreProgress &p) {
+            return p.currentFile == "Contents/long.mp3" && p.bytesMoved > 0;
+        });
+        assert(within >= 3 && "a long file moves the bar while it is read");
+        // Nothing was planned to be written, so the time left is known.
+        assert(comparing.front().bytesLeft == comparing.front().bytesTotal);
+        assert(writing.front().bytesMoved == 0 && writing.front().bytesLeft == 3'000'000 + 4096);
+        assert(writing.back().bytesLeft == 0);
 
         // A page in the middle of a database: its header, and so its
         // fingerprint, are as they were.
         const fs::path db = fs::path("Engine Library") / "Database2" / "m.db";
+        // A file missing beside it: the bar goes on over both.
         damage(db, static_cast<std::streamoff>(fs::file_size(f.target / db)) - 1);
-        summary = RestoreStickBackup::execute(f.restore);
+        comparing.clear();
+        writing.clear();
+        summary = RestoreStickBackup::execute(options);
+        barOnlyMovesForward(comparing, writing);
         assert(summary.status == RestoreSummary::Status::Restored);
         assert(snapshot(f.target) == whole);
         assert(summary.filesRepaired == 1 && summary.filesWritten == 1);
+        // And with a file to write beside it, which is known beforehand.
+        damage(db, static_cast<std::streamoff>(fs::file_size(f.target / db)) - 1);
+        fs::remove(f.target / "Contents" / "a.mp3");
+        comparing.clear();
+        writing.clear();
+        summary = RestoreStickBackup::execute(options);
+        assert(summary.filesRepaired == 1 && summary.filesWritten == 2 && snapshot(f.target) == whole);
+        barOnlyMovesForward(comparing, writing);
+        assert(!comparing.front().bytesLeft && "how long the writing takes is not known from reading");
+
+        // Bytes the drive does not give back: written again, and said for
+        // what it is, not as a file that differed.
+        comparing.clear();
+        writing.clear();
+        options.targetReadFailsForTesting = [&](const fs::path &path) { return path == f.target / anlz; };
+        damage(fs::path("Contents") / "a.mp3", 5);
+        summary = RestoreStickBackup::execute(options);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(summary.filesUnreadable == 1 && summary.filesRepaired == 1 && summary.filesWritten == 2);
+        assert(repairedSentence(summary) == "1 file already on the drive did not match the backup and was replaced. "
+                                            "1 file on the drive could not be read and was written again. The drive may "
+                                            "be failing.");
+        assert(snapshot(f.target) == whole);
+        barOnlyMovesForward(comparing, writing);
 
         // Cancelled while comparing: nothing is written, and it says so.
         damage(anlz, 0);
