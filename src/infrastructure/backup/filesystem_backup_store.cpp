@@ -768,6 +768,18 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
         // memory.
         std::uint64_t units = 0;
         std::string buffer(static_cast<std::size_t>(CopyChunkBytes), '\0');
+        // Where the archive was last sent on to the medium: every
+        // SettleBytes of it goes, and is waited for, as the copy goes, so
+        // the bar ticked after it moves at the stick's pace, and the
+        // barrier at the end has a few MB left to wait for instead of all
+        // of it.
+        std::uint64_t settledAt = file.size();
+        const auto settleIfDue = [&] {
+            if (file.size() - settledAt >= SettleBytes) {
+                file.settle();
+                settledAt = file.size();
+            }
+        };
         for (const auto &filePath : filePaths) {
             if (m_onFile) {
                 m_onFile(begun);
@@ -913,6 +925,7 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
                         if (store) {
                             sink->write(std::as_bytes(std::span<const char>(buffer.data(), static_cast<std::size_t>(got))));
                             ++chunks;
+                            settleIfDue();
                             tell(baseUnits + std::min<std::uint64_t>(allotted, chunks));
                         }
                         if (got < want) {
@@ -1009,6 +1022,7 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             }
             sink->finish();
             sink.reset();
+            settleIfDue();
             units += allotted;
             // The file's whole share, however few chunks it came in: the
             // caller's count of a label is what was told here.

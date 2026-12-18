@@ -18,6 +18,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -522,6 +523,83 @@ int main()
         fs::remove(big, ec);
         fs::remove(second, ec);
         std::cout << "case 1e (a file that shrank after its copy does not hold the bar back, #345) OK\n";
+    }
+
+    // 1f. A large database in the undo copy, one file: the bar moves while
+    //     it copies, and the archive is put on the stick as it goes, so the
+    //     copy's stretch of the bar does not fill at memory speed and then
+    //     stand still while the barrier waits for all of it at the stick's.
+    {
+        Log log;
+        CancellationToken token;
+        constexpr std::uint64_t mb = 1024 * 1024;
+        constexpr std::uint64_t bigBytes = 12 * mb;
+        const fs::path big = pioneer / "rekordbox" / "large.db";
+        {
+            // As a database of covers is: deflate cannot shrink it, so the
+            // archive grows by the file's own size.
+            std::ofstream out(big, std::ios::binary | std::ios::trunc);
+            std::uint64_t state = 0x9E3779B97F4A7C15ull;
+            std::string content(static_cast<std::size_t>(bigBytes), '\0');
+            for (char &c : content) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                c = static_cast<char>(state);
+            }
+            out.write(content.data(), static_cast<std::streamsize>(content.size()));
+            assert(out.good());
+        }
+        // How far the archive was on the stick at each tick of the bar.
+        std::uint64_t settled = 0;
+        seabass::infrastructure::stick_backup::archiveSettledHookForTesting() = [&](std::uint64_t to) {
+            settled = to;
+        };
+        std::vector<std::uint64_t> settledAtTick;
+        struct SettleReporter : RecordingReporter
+        {
+            std::function<void()> onTick;
+            void tick(size_t current) override
+            {
+                RecordingReporter::tick(current);
+                onTick();
+            }
+        } settling;
+        settling.onTick = [&] { settledAtTick.push_back(settled); };
+        SaveContext ctx(token, settling, [&](const QString &s) { log.statuses << s; }, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {
+            std::make_shared<BacksUpFiles>("a", std::vector<std::string>{pathToUtf8(big)}),
+        };
+        const auto result = runSaveLoop(changes, ctx);
+        seabass::infrastructure::stick_backup::archiveSettledHookForTesting() = nullptr;
+        assert(result.error.isEmpty() && result.appliedIds == QStringList{"a"});
+        // One unit per MB of the file; the bar ticks through them.
+        const size_t copyUnits = bigBytes / mb;
+        std::vector<size_t> copyTicks;
+        for (const size_t tick : settling.ticks) {
+            if (tick <= copyUnits) {
+                copyTicks.push_back(tick);
+            }
+        }
+        assert(copyTicks.size() >= copyUnits - 1 && "the bar moves with each MB of the one large file");
+#if defined(__linux__)
+        // Put on the stick as it goes: by the bar's last MB of the copy,
+        // all but the last two stretches of it are on the stick, not none.
+        assert(settledAtTick.size() == settling.ticks.size());
+        size_t lastCopyTick = 0;
+        for (size_t i = 0; i < settling.ticks.size(); ++i) {
+            if (settling.ticks[i] <= copyUnits) {
+                lastCopyTick = i;
+            }
+        }
+        assert(settledAtTick[lastCopyTick] + 2 * seabass::infrastructure::backup::FilesystemBackupStore::SettleBytes
+                       + mb
+                   >= bigBytes
+               && "the archive goes onto the stick while it is copied, not all at the barrier");
+#endif
+        std::error_code ec;
+        fs::remove(big, ec);
+        std::cout << "case 1f (one large file: the bar and the stick move together) OK\n";
     }
 
     // 2. Cancel lands between changes: the change that was running when

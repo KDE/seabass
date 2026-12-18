@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 
 #include "infrastructure/stick_backup/archive_file.hpp"
 
@@ -47,6 +49,18 @@ public:
     void readAt(std::uint64_t offset, std::span<std::byte> out) const override;
     void truncate(std::uint64_t newSize) override;
     void barrier() override;
+    // Sends what was appended so far on its way to the medium, and waits
+    // for what the call before sent: no durability (that is barrier()'s),
+    // only pace. A copy onto a USB stick lands in the page cache at memory
+    // speed, and the barrier at its end then waits for all of it at the
+    // stick's speed, a minute for a few hundred MB, with a bar that says
+    // the copy is done standing still. Called every few MB, it keeps the
+    // copy at most two calls ahead of the stick, so a bar ticked after it
+    // moves at the stick's pace and the barrier has little left to wait
+    // for. Throws ArchiveIoError when the medium refuses the write. Only
+    // on Linux; elsewhere it does nothing (Windows writes to a removable
+    // drive through, by its default policy).
+    void settle();
 
 #if !defined(_WIN32)
     // Lets go of the descriptor without closing it, for a caller that
@@ -59,11 +73,20 @@ private:
     std::filesystem::path m_path;
     OpenMode m_mode;
     std::uint64_t m_size = 0;
+    // settle(): up to where the medium has the bytes, and up to where
+    // they were sent on their way.
+    std::uint64_t m_settled = 0;
+    std::uint64_t m_sent = 0;
 #if defined(_WIN32)
     void *m_handle = nullptr;  // HANDLE, kept as void* so <windows.h> stays out of this header
 #else
     int m_fd = -1;
 #endif
 };
+
+// Told the offset up to which settle() has waited for the medium, each
+// time it waited; for tests that check a copy is put on the medium as it
+// goes and not only at the end.
+std::function<void(std::uint64_t settledTo)> &archiveSettledHookForTesting();
 
 }  // namespace seabass::infrastructure::stick_backup

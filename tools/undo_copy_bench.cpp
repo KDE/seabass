@@ -37,6 +37,8 @@
 
 #include <QString>
 
+#include <functional>
+
 #include <fcntl.h>
 #include <unistd.h>
 #include <zlib.h>
@@ -71,6 +73,7 @@
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/backup_bench_hooks.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
 #include "infrastructure/work_counters.hpp"
 
 namespace fs = std::filesystem;
@@ -95,7 +98,14 @@ public:
     std::size_t total = 0;
     std::vector<std::pair<double, std::size_t>> ticks;
     void start(const std::string &, std::size_t t) override { total = t; }
-    void tick(std::size_t current) override { ticks.emplace_back(since(began), current); }
+    std::function<void()> onTick;
+    void tick(std::size_t current) override
+    {
+        ticks.emplace_back(since(began), current);
+        if (onTick) {
+            onTick();
+        }
+    }
     void finish() override {}
     void warn(const std::string &) override {}
 };
@@ -375,6 +385,12 @@ int main(int argc, char **argv)
     infrastructure::stick_backup::BackupStepTimes steps;
     infrastructure::stick_backup::backupStepTimesForBench = &steps;
     const auto durableBefore = infrastructure::WorkCounters::instance().snapshot().durableFileWrites;
+    // How much of the archive was on the medium when the bar's last tick
+    // came: the rest is what the barrier waits for with the bar still.
+    std::uint64_t settled = 0;
+    std::uint64_t settledAtLastTick = 0;
+    infrastructure::stick_backup::archiveSettledHookForTesting() = [&](std::uint64_t to) { settled = to; };
+    progress.onTick = [&] { settledAtLastTick = settled; };
     progress.start("Saving changes", static_cast<std::size_t>(units));
     progress.began = Clock::now();
     t0 = Clock::now();
@@ -426,6 +442,9 @@ int main(int argc, char **argv)
     for (const QString &status : statuses) {
         std::cout << "status: " << status.toStdString() << "\n";
     }
+    const std::uint64_t unsettled = archiveBytes - std::min(archiveBytes, settledAtLastTick);
+    std::cout << "unsettled_at_last_tick=" << unsettled << " still_at_end_on_rv2=" << static_cast<double>(unsettled) / 3.5e6
+              << " s\n";
     // On RV2: every file opened, every byte read once, every archive byte
     // written once.
     const double projected = static_cast<double>(declaredFiles) / 716.0

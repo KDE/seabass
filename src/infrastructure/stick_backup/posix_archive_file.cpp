@@ -5,6 +5,7 @@
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
 
 #include <cerrno>
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -175,6 +176,8 @@ void PosixArchiveFile::barrier()
     }
 }
 
+void PosixArchiveFile::settle() {}
+
 #else
 
 PosixArchiveFile::PosixArchiveFile(const std::filesystem::path &path, OpenMode mode) : m_path(path), m_mode(mode)
@@ -318,6 +321,47 @@ void PosixArchiveFile::barrier()
     }
 }
 
+void PosixArchiveFile::settle()
+{
+#if defined(__linux__)
+    if (m_mode == OpenMode::ReadOnly) {
+        return;
+    }
+    // Cut back since: nothing past the end is waited for.
+    m_settled = std::min(m_settled, m_size);
+    m_sent = std::min(m_sent, m_size);
+    // What the last call sent, waited for; then the rest sent. One stretch
+    // stays in flight while the caller reads the next, so the stick never
+    // waits for the copy, and the copy never runs more than two stretches
+    // ahead of the stick.
+    if (m_sent > m_settled) {
+        if (::sync_file_range(m_fd, static_cast<off_t>(m_settled), static_cast<off_t>(m_sent - m_settled),
+                              SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER)
+            != 0) {
+            throwIo("write failed on", m_path);
+        }
+        m_settled = m_sent;
+        if (const auto &hook = archiveSettledHookForTesting()) {
+            hook(m_settled);
+        }
+    }
+    if (m_size > m_sent) {
+        if (::sync_file_range(m_fd, static_cast<off_t>(m_sent), static_cast<off_t>(m_size - m_sent),
+                              SYNC_FILE_RANGE_WRITE)
+            != 0) {
+            throwIo("write failed on", m_path);
+        }
+        m_sent = m_size;
+    }
 #endif
+}
+
+#endif
+
+std::function<void(std::uint64_t settledTo)> &archiveSettledHookForTesting()
+{
+    static std::function<void(std::uint64_t)> hook;
+    return hook;
+}
 
 }  // namespace seabass::infrastructure::stick_backup

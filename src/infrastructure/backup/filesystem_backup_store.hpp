@@ -112,6 +112,9 @@ public:
     // totalled from those units is never filled before the copy is done.
     static constexpr std::uint64_t CopyChunkBytes = 1u << 20;
     void setCopyProgress(std::function<void(std::uint64_t unitsDone)> onUnit) { m_onUnit = std::move(onUnit); }
+    // How much of the archive goes into the page cache before it is sent
+    // on to the medium and waited for (PosixArchiveFile::settle()).
+    static constexpr std::uint64_t SettleBytes = 4u << 20;
     std::vector<application::BackupRecord> list() override;
     application::PruneResult prune(size_t keepCount) override;
     // What prune(keepCount) removes, oldest first: the automatic backups
