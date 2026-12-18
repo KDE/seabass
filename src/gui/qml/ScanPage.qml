@@ -5207,8 +5207,11 @@ Page {
             // the page wide, over the tracks, and about 40% of it high:
             // every run starts that way, hard to miss, and is minimised to
             // the strip under the playlists by hand (#207) or by the other
-            // one opening. Its size is the window's doing only, never that
-            // of the lines in it, and it leaves the playlists some room.
+            // one opening. It is one size for the whole run, never that of
+            // the lines in it at the moment: an import's has room from the
+            // start for its four steps and the eight files it can have in
+            // hand at once (analysisJobsFor()), so they do not scroll where
+            // the window is high enough. It leaves the playlists some room.
             function panelWidth(expanded) {
                 return expanded ? Math.max(availableWidth, Math.min(Math.max(Theme.scaled(460), root.width / 3),
                                                                     root.width - 2 * Theme.pageMargin))
@@ -5251,6 +5254,7 @@ Page {
                 objectName: "importProgress"
                 anchors.left: parent.left
                 anchors.bottom: parent.bottom
+                openHeight: Math.max(Theme.scaled(280), heightForLines(4 + 8))
                 // Open, it has the width to show a file's name whole,
                 // however narrow the sidebar is.
                 width: playlistSidebar.panelWidth(expanded)

@@ -1833,6 +1833,10 @@ TestCase {
             verify(count === 0 || line.mapToItem(view, 0, line.height).y <= view.height,
                    "every step and a line of what is in hand are in view: " + view.height);
             compare(view.contentY, 0);
+            if (count <= 8 && data.height >= 1000) {
+                compare(view.interactive, false, count + " files in hand fit without a scroll bar: "
+                        + view.contentHeight + " in " + view.height);
+            }
             if (count === 16) {
                 compare(view.interactive, true, "more than fit: they scroll");
                 if (screenshotDir && screenshotDir.length > 0) {

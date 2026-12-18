@@ -56,6 +56,20 @@ Rectangle {
     // of what is in hand scroll in the room the rest leaves them. A page
     // sets it by the room it has, never by what is in the panel.
     property real openHeight: Theme.scaled(280)
+    // How high it has to be for that many lines, steps and what is in hand
+    // together, to show without scrolling. For a page that knows how many
+    // there can be at most: of the fonts only, so it is the same for the
+    // whole run.
+    function heightForLines(lines) {
+        const line = Math.ceil(activityMetrics.height);
+        const gap = Theme.tightSpacing;
+        // The rule between the steps and the lines: a gap, itself, a gap.
+        const shown = lines * (line + gap) + gap + 1;
+        // Two lines of small print at the foot.
+        const foot = gap + Math.max(cancelButton.implicitHeight, 2 * line);
+        return 2 * gap + titleRow.implicitHeight + gap + bar.implicitHeight + gap + shown
+            + (root.hasDetail ? gap + line : 0) + gap + foot;
+    }
     // Every run starts as the open panel, with the keyboard on it.
     property bool opensOnStart: false
     property bool cancellable: true
@@ -232,6 +246,7 @@ Rectangle {
         spacing: Theme.tightSpacing
 
         RowLayout {
+            id: titleRow
             Layout.fillWidth: true
             spacing: Theme.tightSpacing
             Label {
@@ -276,6 +291,7 @@ Rectangle {
             }
         }
         ProgressTrack {
+            id: bar
             objectName: "passiveProgressBar"
             Layout.fillWidth: true
             barHeight: root.expanded ? 8 : 6
