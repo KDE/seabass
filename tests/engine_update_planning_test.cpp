@@ -1589,6 +1589,86 @@ int main()
         std::cout << "C inside a top-level folder \"A/B\" written by 1.0.5 as A > B > C still syncs (#324) OK\n";
     }
 
+    // Two of rekordbox's items spell one path, B inside folder A and a
+    // top-level one titled "A/B". Whatever an answer creates goes by the
+    // titles of the item it is made for, never by its twin's (#324).
+    {
+        const auto ownTitles = [](const char *what, const World &w, const EngineUpdateProposal &p) {
+            std::vector<PlaylistCreate> creates = p.playlistsToCreate;
+            for (const auto &c : p.conflicts) {
+                for (const auto &edit : c.rekordboxChoice) {
+                    if (const auto *create = std::get_if<PlaylistCreate>(&edit)) {
+                        creates.push_back(*create);
+                    }
+                }
+            }
+            bool right = true;
+            for (const auto &create : creates) {
+                for (const auto &info : w.rekordboxPlaylists) {
+                    if (info.id == create.pdbId && info.titles != create.titles) {
+                        right = false;
+                        std::cerr << "FAIL: " << what << ": " << create.path << " of id " << create.pdbId << " is made as";
+                        for (const auto &title : create.titles) {
+                            std::cerr << " [" << title << "]";
+                        }
+                        std::cerr << "\n";
+                    }
+                }
+            }
+            std::cout << "  " << what << ": " << creates.size() << " created, " << p.conflicts.size() << " conflicts\n";
+            return right ? static_cast<int>(creates.size()) : -1;
+        };
+        // B inside A is recorded and Engine deleted it; "A/B" is new.
+        World both;
+        both.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}}), rb("2", "Music/B.mp3", {})};
+        both.engine = {en("e1", "Music/A.mp3", {}), en("e2", "Music/B.mp3", {})};
+        both.importKey = {{"e1", 14204}, {"e2", 14204}};
+        both.rekordboxPlaylists = {{"A", true, 1, 0, "A", 0, {"A"}}, {"A/B", false, 2, 1, "B", 0, {"A", "B"}}};
+        both.enginePlaylists = {{"A", true, 0, {"A"}}};
+        const auto bothBase = baselineOf(both);
+        both.rekordboxPlaylists.push_back({"A/B", false, 9, 0, "A/B", 1, {"A/B"}});
+        both.rekordbox[1].playlists = {{"A/B", 0, 9}};
+        const int shared = ownTitles("a new top-level \"A/B\" beside a deleted B in A", both, plan(both, bothBase));
+
+        // Q moves into a top-level folder "X/Y" that Engine deleted, as it
+        // did the folder Y inside X.
+        World moved;
+        moved.rekordbox = {rb("1", "Music/A.mp3", {{"Q", 0}})};
+        moved.engine = {en("e1", "Music/A.mp3", {{"Q", 0}})};
+        moved.importKey = {{"e1", 14204}};
+        moved.rekordboxPlaylists = {{"X", true, 1, 0, "X", 0, {"X"}},
+                                    {"X/Y", true, 2, 1, "Y", 0, {"X", "Y"}},
+                                    {"X/Y", true, 5, 0, "X/Y", 1, {"X/Y"}},
+                                    {"Q", false, 7, 0, "Q", 2, {"Q"}}};
+        moved.enginePlaylists = {{"X", true, 0, {"X"}}, {"Q", false, 1, {"Q"}}};
+        const auto movedBase = baselineOf(moved);
+        moved.rekordboxPlaylists[3] = {"X/Y/Q", false, 7, 5, "Q", 0, {"X/Y", "Q"}};
+        moved.rekordbox[0].playlists = {{"X/Y/Q", 0}};
+        const int folder = ownTitles("a move into a top-level folder \"X/Y\"", moved, plan(moved, movedBase));
+
+        // The id of a recorded list now has a top-level "A/B" beside B in
+        // A, which shares none of its tracks.
+        World reused;
+        reused.rekordbox = {rb("1", "Music/A.mp3", {{"X/Y", 0}}), rb("2", "Music/B.mp3", {}), rb("3", "Music/C.mp3", {})};
+        reused.engine = {en("e1", "Music/A.mp3", {{"X/Y", 0}}), en("e2", "Music/B.mp3", {}), en("e3", "Music/C.mp3", {})};
+        reused.importKey = {{"e1", 14204}, {"e2", 14204}, {"e3", 14204}};
+        reused.rekordboxPlaylists = {{"X", true, 6, 0, "X", 0, {"X"}}, {"X/Y", false, 7, 6, "Y", 0, {"X", "Y"}}};
+        reused.enginePlaylists = {{"X", true, 0, {"X"}}, {"X/Y", false, 1, {"X", "Y"}}};
+        const auto reusedBase = baselineOf(reused);
+        reused.rekordboxPlaylists = {{"X", true, 6, 0, "X", 0, {"X"}},
+                                     {"A", true, 1, 0, "A", 1, {"A"}},
+                                     {"A/B", false, 2, 1, "B", 0, {"A", "B"}},
+                                     {"A/B", false, 7, 0, "A/B", 2, {"A/B"}}};
+        reused.rekordbox[0].playlists.clear();
+        reused.rekordbox[1].playlists = {{"A/B", 0, 2}};
+        reused.rekordbox[2].playlists = {{"A/B", 0, 7}};
+        const int id = ownTitles("a recorded id given to a top-level \"A/B\" beside B in A", reused, plan(reused, reusedBase));
+        if (shared < 1 || folder < 1 || id < 1) {
+            std::cerr << "FAIL: created by the titles of their own: " << shared << " " << folder << " " << id << "\n";
+            std::abort();
+        }
+        std::cout << "a playlist or folder with a twin at its path is created by its own titles (#324) OK\n";
+    }
 
     // #137: rekordbox moved F/Y out to H/Y and deleted folder F. Engine's
     // delete of F takes everything below it, so it depends on Y's move:

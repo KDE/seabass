@@ -1223,7 +1223,7 @@ private:
         PlaylistCreate create;
         create.pdbId = r.id;
         create.path = r.path;
-        create.titles = titlesOf(r.path);
+        create.titles = titlesOf(r);
         create.folder = r.folder;
         create.header = makeHeader(playlistItemKey(r.id), true, false, EngineUpdateReason::RekordboxAdded,
                                    "Create " + quoted(r.path) + " in " + engineName, state, parentDeps);
@@ -1537,7 +1537,7 @@ private:
             PlaylistCreate create;
             create.pdbId = r.id;
             create.path = r.path;
-            create.titles = titlesOf(r.path);
+            create.titles = titlesOf(r);
             create.folder = false;
             create.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxAdded,
                                        "Create " + quoted(r.path) + " in " + engineName, state, parentDeps);
@@ -1702,7 +1702,7 @@ private:
             PlaylistCreate create;
             create.pdbId = first.id;
             create.path = path;
-            create.titles = titlesOf(path);
+            create.titles = titlesOf(first);
             create.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxPathShared,
                                        "Create " + quoted(path) + " in " + engineName + " for all " + count, state,
                                        parentDeps);
@@ -2037,7 +2037,15 @@ private:
                 PlaylistCreate folder;
                 folder.pdbId = r.parentId;
                 folder.path = parent;
-                folder.titles = titlesOf(parent);
+                // The folder's own titles, from the item in it: another
+                // folder may spell the same path (#324).
+                folder.titles = titlesOf(r);
+                if (!folder.titles.empty()) {
+                    folder.titles.pop_back();
+                }
+                if (joined(folder.titles, folder.titles.size()) != parent) {
+                    folder.titles = titlesOf(parent);
+                }
                 folder.folder = true;
                 folder.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxAdded,
                                            "Create " + quoted(parent) + " in " + engineName, state, parentDeps);
