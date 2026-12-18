@@ -17,11 +17,9 @@ import SeabassGui
 // side by side and nothing written until each is answered: a playlist of
 // that name on B, a track on both sticks with other cues or another
 // tempo, a track that cannot be matched with certainty. With every
-// question answered the export is staged into B's edit session. One that
-// makes a new playlist on B saves by itself then, in the background
-// (LibraryEditSession::saveInBackground), its progress on this page; one
-// that adds to a playlist B has waits for Save. Either way backup first,
-// with Undo after. Nothing is written to A.
+// question answered the export is staged into B's edit session and waits
+// for Save, as any other edit: backup first, with Undo after. Nothing is
+// written to A.
 Page {
     id: root
     objectName: "exportPlaylistPage"
@@ -54,9 +52,11 @@ Page {
     // The export adds to a playlist B has, rather than making a new one.
     readonly property bool addsToExisting: root.overview.playlistExists === true
         && root.overview.existingChoice === "add"
-    // A new playlist saves by itself as soon as the exporter says it may
+    // Off: every export waits for Save. On, one that makes a new playlist
+    // saves by itself as soon as the exporter says it may
     // (readyToSaveItself has the whole rule): once for the page, so a save
     // that failed or was cancelled waits for Save.
+    property bool savesNewPlaylists: false
     property bool ownSaveTried: false
     property bool ownSave: false
     // That save wrote the whole export; and Undo took it back.
@@ -67,7 +67,7 @@ Page {
     readonly property bool savingItself: root.ownSave && !root.saved && root.writeSession?.writing === true
         && root.writeSession.writingPassively === true
     function saveNewPlaylist() {
-        if (root.ownSaveTried || root.exporter.readyToSaveItself !== true) {
+        if (!root.savesNewPlaylists || root.ownSaveTried || root.exporter.readyToSaveItself !== true) {
             return;
         }
         root.ownSaveTried = true;

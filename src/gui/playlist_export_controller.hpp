@@ -114,7 +114,7 @@ public:
     Q_INVOKABLE void cancel();
     // Saves the staged batch in the background
     // (LibraryEditSession::saveInBackground): what the page does by itself
-    // for a new playlist. Whether the save started: never when
+    // for a new playlist when its savesNewPlaylists is on. Whether the save started: never when
     // readyToSaveItself would be false if asked now.
     Q_INVOKABLE bool saveStaged();
     // Takes the staged batch back out of B's session.

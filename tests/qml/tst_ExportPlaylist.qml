@@ -512,10 +512,32 @@ TestCase {
         return controller.calls.filter(call => call[0] === "saveStaged").length;
     }
 
+    // The page as it is with its save of a new playlist switched on, which
+    // it is not in the app for now. Every test of that save starts here.
+    function makeSelfSavingPage() {
+        const made = makeExportPage();
+        made.page.savesNewPlaylists = true;
+        return made;
+    }
+
+    // A finished export to a new playlist stays staged until Save.
+    function test_aNewPlaylistWaitsForSave() {
+        const made = makeExportPage();
+        made.controller.saveStarts = true;
+        stageNewPlaylist(made.controller);
+        compare(saveCalls(made.controller), 0);
+        compare(made.controller.calls.filter(call => call[0] === "dropStaged").length, 0);
+        compare(findChild(made.page, "exportState").text,
+                "Ready: Export Playlist saves it to OTHERSTICK as “Peak”, with a backup first.");
+        // Saved by the person, both sticks are read again.
+        made.controller.exported(true);
+        compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
+    }
+
     // An export that makes a new playlist is saved by the page itself,
     // once, and the page says it is done and asks nothing more.
     function test_aNewPlaylistSavesByItself() {
-        const made = makeExportPage();
+        const made = makeSelfSavingPage();
         const page = made.page;
         made.controller.saveStarts = true;
         compare(saveCalls(made.controller), 0, "not while questions are open");
@@ -546,7 +568,7 @@ TestCase {
     // Stopped part way, the page reads the sticks again and leaves the
     // rest to Save.
     function test_aStoppedSaveIsNotStartedAgain() {
-        const made = makeExportPage();
+        const made = makeSelfSavingPage();
         made.controller.saveStarts = true;
         made.controller.stagedCount = 3;
         const staged = Object.assign({}, made.controller.overview, {playlistExists: false, openQuestions: 0, staged: true});
@@ -573,7 +595,7 @@ TestCase {
     // A save that skipped something left nothing waiting, and is still not
     // said to have saved it all.
     function test_aSaveThatSkippedIsNotSaidToBeWhole() {
-        const made = makeExportPage();
+        const made = makeSelfSavingPage();
         made.controller.saveStarts = true;
         stageNewPlaylist(made.controller);
         compare(saveCalls(made.controller), 1);
@@ -619,7 +641,7 @@ TestCase {
 
     // Nobody pressed Save, so the page offers the way back beside "Saved".
     function test_theSaveCanBeUndoneHere() {
-        const made = makeExportPage();
+        const made = makeSelfSavingPage();
         const session = createTemporaryObject(fakeSessionComponent, testCase);
         made.page.writeSession = session;
         made.controller.saveStarts = true;
