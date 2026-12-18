@@ -165,7 +165,8 @@ TestCase {
     function test_unsavedChangesDialogAfterAWait_data() {
         return [{tag: "save", staged: true, pick: false, saved: 1, rejected: 0},
                 {tag: "nothing staged", staged: false, pick: false, saved: 0, rejected: 1},
-                {tag: "stay picked", staged: true, pick: true, saved: 0, rejected: 1}];
+                {tag: "stay picked", staged: true, pick: true, saved: 0, rejected: 1},
+                {tag: "stay tabbed to", staged: true, pick: true, tab: true, saved: 0, rejected: 1}];
     }
     function test_unsavedChangesDialogAfterAWait(data) {
         const dialog = createTemporaryObject(unsavedComponent, testCase, {pendingCount: 1, saveHeld: true});
@@ -181,14 +182,20 @@ TestCase {
         keyClick(Qt.Key_Return);
         compare(dialog.opened, true, "Return presses nothing meanwhile");
         if (data.pick) {
-            dialog.selectFooterButton(stay);
+            if (data.tab === true) {
+                // As Tab does it: the focus alone, not the default.
+                stay.forceActiveFocus(Qt.TabFocusReason);
+            } else {
+                dialog.selectFooterButton(stay);
+            }
             compare(stay.activeFocus, true);
         }
         dialog.saveHeld = false;
         dialog.saveOffered = data.staged;
         if (data.pick) {
             // The refocusing runs from the event loop.
-            wait(0);
+            wait(50);
+            compare(stay.highlighted, true, "and Return is seen to mean it");
             compare(stay.visible, true, "not taken from under the hand");
             compare(stay.activeFocus, true);
         } else {
@@ -200,6 +207,30 @@ TestCase {
         compare(saved.count, data.saved);
         compare(rejected.count, data.rejected);
         compare(discarded.count, 0);
+    }
+
+    // Another question came up on top during the wait (the window's, when it
+    // is closed): the focus stays there, and Return answers that one.
+    function test_aWaitOverUnderAnotherDialogTakesNoFocus() {
+        const under = createTemporaryObject(unsavedComponent, testCase, {pendingCount: 1, saveHeld: true});
+        const saved = createTemporaryObject(spyComponent, testCase, {target: under, signalName: "saveRequested"});
+        under.open();
+        tryCompare(under, "opened", true);
+        const over = createTemporaryObject(unsavedComponent, testCase, {pendingCount: 1, saveOffered: false});
+        const stayed = createTemporaryObject(spyComponent, testCase, {target: over, signalName: "rejected"});
+        over.open();
+        tryCompare(over, "opened", true);
+        const stay = findChild(over.footer, "stayButton");
+        tryCompare(stay, "activeFocus", true);
+        under.saveHeld = false;
+        wait(50);
+        compare(stay.activeFocus, true, "the dialog on top keeps the focus");
+        keyClick(Qt.Key_Return);
+        tryCompare(over, "visible", false);
+        compare(stayed.count, 1);
+        compare(saved.count, 0, "nothing is saved underneath");
+        compare(under.opened, true);
+        under.close();
     }
 
     function test_unsavedChangesDialogRoutesBothButtons() {

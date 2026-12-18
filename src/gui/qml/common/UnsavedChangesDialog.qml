@@ -85,15 +85,25 @@ SeabassDialog {
     }
     // Save stays the default while it is held, and Return presses nothing
     // then. Once the wait is over the default gets the focus a disabled or
-    // hidden button could not have, unless a button was picked meanwhile.
+    // hidden button could not have, unless the person put it somewhere
+    // meanwhile or another dialog is on top: Return would save unmeant.
     onSaveHeldChanged: {
         dialog.waited = dialog.waited || dialog.saveHeld;
         Qt.callLater(dialog.focusDefault);
     }
     function focusDefault() {
         const button = dialog.footerDefaultButton;
-        if (dialog.opened && !dialog.saveHeld && button !== null && !button.activeFocus) {
+        if (!dialog.opened || dialog.saveHeld) {
+            return;
+        }
+        if (button !== null && dialog.focusIsIdle()) {
             dialog.focusFooterButton(button);
+            return;
+        }
+        // A button picked keeps the focus, and is shown as what Return does.
+        const picked = dialog.footerButtons().find((one) => one.activeFocus);
+        if (picked !== undefined) {
+            dialog.markFooterDefault(picked, true);
         }
     }
     Component.onCompleted: dialog.markOwnDefault()

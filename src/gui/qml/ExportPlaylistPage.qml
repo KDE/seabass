@@ -354,6 +354,20 @@ Page {
                 wrapMode: Text.WordWrap
             }
 
+            // The sticks could not be read for the answer given last: what
+            // is shown and staged is still from the ones before it.
+            Label {
+                objectName: "exportKeptAnswers"
+                Layout.fillWidth: true
+                visible: !root.saved && root.exporter?.busy !== true && root.overview.staged === true
+                    && (root.exporter?.errorMessage ?? "").length > 0
+                text: "Your last answer is not in the export yet. The answers below are the ones it has. "
+                    + "Give the last one again, or export with these."
+                textFormat: Text.PlainText
+                color: Theme.warnText
+                wrapMode: Text.WordWrap
+            }
+
             WarningBanner {
                 objectName: "exportRefusal"
                 Layout.fillWidth: true

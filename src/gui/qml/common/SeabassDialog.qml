@@ -626,6 +626,18 @@ Dialog {
         }
         return true;
     }
+    // Whether the focus is in this dialog and on nothing the person put it
+    // on: on the dialog itself, around its buttons, or left on one that is
+    // hidden or disabled by now. Not while another dialog on top of this
+    // one has it.
+    function focusIsIdle() {
+        const item = contentRow.Window.activeFocusItem;
+        if (!item) {
+            return false;
+        }
+        return item === root.contentItem.parent || root.isFooterFrame(item)
+            || (root.holdsInDialog(item) && (!item.visible || !item.enabled));
+    }
     function holdsInDialog(item) {
         for (let at = item; at; at = at.parent) {
             if (at === contentRow || (root.footer !== null && at === root.footer)) {

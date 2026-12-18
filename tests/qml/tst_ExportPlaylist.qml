@@ -952,6 +952,51 @@ TestCase {
         dialog.close();
     }
 
+    // The sticks could not be read for the last answer: the page says that
+    // the export still has the ones before it.
+    function test_anAnswerThatCouldNotBeReadIsSaid() {
+        const made = makeExportPage();
+        const kept = findChild(made.page, "exportKeptAnswers");
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistExists: true, existingChoice: "add", openQuestions: 0, staged: true});
+        compare(kept.visible, false);
+        made.controller.busy = true;
+        made.controller.errorMessage = "The stick could not be read.";
+        compare(kept.visible, false, "not while it reads");
+        made.controller.busy = false;
+        compare(kept.visible, true);
+        // Nothing is staged (a first read that failed): nothing is kept.
+        made.controller.overview = Object.assign({}, made.controller.overview, {staged: false});
+        compare(kept.visible, false);
+    }
+
+    // The window's question about closing waits for a changed answer too.
+    function test_closingTheWindowWaitsForTheAnswerToo() {
+        const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
+        compare(comp.status, Component.Ready, comp.errorString());
+        const win = createTemporaryObject(comp, null, {});
+        verify(win !== null);
+        testCase.openedMain = win;
+        const controller = createTemporaryObject(fakeControllerComponent, testCase);
+        const page = findChild(win, "stackView").push("qrc:/qt/qml/SeabassGui/src/gui/qml/ExportPlaylistPage.qml",
+            {sourceLabel: "TESTSTICK", sourceRekordboxPath: "/nonexistent/TESTSTICK/PIONEER", sourceEnginePath:
+             "/nonexistent/TESTSTICK/Engine Library", playlist: "Peak", targetLabel: "OTHERSTICK",
+             targetLibraryId: "id-other", targetRekordboxPath: "/nonexistent/OTHERSTICK/PIONEER",
+             targetEnginePath: "/nonexistent/OTHERSTICK/Engine Library"}, StackView.Immediate);
+        verify(page !== null);
+        page.controller = controller;
+        const dialog = findChild(win, "quitDialog");
+        controller.busy = true;
+        compare(dialog.saveHeld, true);
+        dialog.open();
+        compare(findChild(dialog.footer, "saveButton").enabled, false);
+        controller.busy = false;
+        compare(dialog.saveHeld, false);
+        compare(dialog.saveOffered, false, "nothing is staged after the wait");
+        dialog.close();
+        tryCompare(win, "askingToClose", false);
+    }
+
     // A save that began while a changed answer was still worked out wrote
     // the answer before it: not done, the sticks are read again.
     function test_aSaveOfTheOldAnswerIsNotTheEnd() {
