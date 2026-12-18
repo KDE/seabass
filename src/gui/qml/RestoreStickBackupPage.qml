@@ -174,6 +174,7 @@ Page {
     function phaseLabel(phase) {
         switch (phase) {
         case "analyzing": return "Comparing with the drive";
+        case "comparing": return "Checking existing files";
         case "writing": return "Restoring files";
         case "removing": return "Removing extras";
         case "checking": return "Checking the library";
@@ -832,7 +833,7 @@ Page {
                             text: root.preview.filesToWrite !== undefined
                                 ? root.plural(root.preview.filesToWrite, "file to write", "files to write")
                                   + " (" + Theme.humanBytes(root.preview.bytesToWrite) + "), "
-                                  + root.preview.filesUnchanged + " already up to date"
+                                  + root.preview.filesUnchanged + " already there"
                                 : "Analyzing…"
                         }
                         Label { text: "On the drive"; color: Theme.textMuted; font.pointSize: Theme.fontSmall }
@@ -972,10 +973,11 @@ Page {
             objectName: "restoreProgressFrame"
             Layout.fillWidth: true
             visible: root.controller.restoring === true
-            phases: root.exact ? ["analyzing", "writing", "removing", "checking"] : ["analyzing", "writing", "checking"]
+            phases: root.exact ? ["analyzing", "comparing", "writing", "removing", "checking"]
+                               : ["analyzing", "comparing", "writing", "checking"]
             // Only the writing phase has a byte total; the others
             // (comparing, removing, checking) sweep instead.
-            determinatePhases: ["writing"]
+            determinatePhases: ["comparing", "writing"]
             phase: root.controller.phase
             phaseLabel: root.phaseLabel
             filesDone: root.controller.filesDone

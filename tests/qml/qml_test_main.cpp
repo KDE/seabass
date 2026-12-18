@@ -3874,6 +3874,7 @@ public:
     // just finished, without running one: `kind` is "missingTracksOnly"
     // ("oneFileMissingTracksOnly" for a single file written,
     // "someUpToDateMissingTracksOnly" for 12 written beside 7 unchanged),
+    // "repaired" (3 written, 2 of them over files that only looked up to date),
     // (everything written, the database check found rows whose file is
     // not on the drive), "writeErrorAndMissingTracks" (the same, plus a
     // file that could not be written) or "driveRemoved" (the stick pulled
@@ -3903,6 +3904,12 @@ public:
         } else if (kind == QLatin1String("someUpToDateMissingTracksOnly")) {
             s.filesWritten = 12;
             s.filesUnchanged = 7;
+        } else if (kind == QLatin1String("repaired")) {
+            s.status = seabass::application::RestoreSummary::Status::Restored;
+            s.filesWritten = 3;
+            s.filesUnchanged = 7;
+            s.filesRepaired = 2;
+            s.missingTrackPaths.reset();
         } else if (kind != QLatin1String("missingTracksOnly")) {
             return false;
         }

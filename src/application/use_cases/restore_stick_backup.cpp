@@ -363,7 +363,8 @@ struct PlannedEntry
     fs::path relative;            // sanitized
     bool isDirectory = false;
     std::uint64_t size = 0;
-    bool unchanged = false;       // file already on the target with the same size and mtime (and, for a database set, the same fingerprint)
+    bool unchanged = false;       // on the target with the same size and mtime (and, for a database set, the same fingerprint); execute() also compares the content
+    bool repair = false;          // looked unchanged, but its content is not the backup's
     bool databaseMember = false;  // written last, sets kept together
     std::string setMainPath;      // databaseMember only: archive path of the set's main file
 };
@@ -392,6 +393,20 @@ struct RestorePlan
     std::set<std::string> filesAsRestored;
     std::set<std::string> foldersAsRestored;
 };
+
+// What the plan leaves alone and what it writes.
+void countPlan(RestorePlan &plan)
+{
+    plan.unchanged = 0;
+    plan.bytesToWrite = 0;
+    for (const PlannedEntry &file : plan.files) {
+        if (file.unchanged) {
+            ++plan.unchanged;
+        } else {
+            plan.bytesToWrite += file.size;
+        }
+    }
+}
 
 // Whether this restore makes the Engine library's player links
 // label-proof after writing it (see the end of execute()): onto a stick,
@@ -520,14 +535,101 @@ RestorePlan planRestore(const Zip64Reader &reader, const BackupManifest &manifes
     // X.db-wal adjacent -- one set is written without other files between.
     std::sort(databaseFiles.begin(), databaseFiles.end(), byName);
     plan.files.insert(plan.files.end(), databaseFiles.begin(), databaseFiles.end());
-    for (const PlannedEntry &file : plan.files) {
-        if (file.unchanged) {
-            ++plan.unchanged;
-        } else {
-            plan.bytesToWrite += file.size;
+    countPlan(plan);
+    return plan;
+}
+
+// Whether the file at `path` has the bytes the backup recorded for it. A
+// file that cannot be read to its end has not.
+bool holdsBackupContent(const fs::path &path, const CentralEntry &entry, const ManifestRow *row, std::size_t chunkSize,
+                        const application::CancellationToken &cancel,
+                        const std::function<void(std::uint64_t)> &progress)
+{
+    std::ifstream in(longPathSafe(path), std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    // As in writeEntry(): a thread per small file costs more than it saves.
+    constexpr std::uint64_t HashOnThreadFrom = 1u << 20;
+    infrastructure::hashing::BackgroundChecksum checksum(
+        8u << 20, infrastructure::hashing::Sha256::Implementation::Automatic, entry.size >= HashOnThreadFrom);
+    std::vector<char> buffer(static_cast<std::size_t>(
+        std::clamp<std::uint64_t>(entry.size, 1, std::max<std::size_t>(chunkSize, 1))));
+    std::uint64_t read = 0;
+    while (in && !cancel.cancelled()) {
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto got = static_cast<std::size_t>(in.gcount());
+        if (got == 0) {
+            break;
+        }
+        checksum.feed(std::as_bytes(std::span<const char>(buffer.data(), got)));
+        read += got;
+        progress(read);
+    }
+    const infrastructure::hashing::Checksums sums = checksum.finish();
+    if (in.bad() || read != entry.size) {
+        return false;
+    }
+    return row != nullptr ? sums.sha256 == row->sha256 : sums.crc32 == entry.crc32;
+}
+
+// Reads every file the plan would leave alone, and plans the ones that do
+// not hold the backup's bytes to be written: a bad sector or a stick pulled
+// in the middle of a write changes neither size nor mtime (#373). A
+// database member takes its whole set with it. `compared` is told the
+// files and bytes found right so far. False when it stopped early: it was
+// cancelled, or the target went away.
+bool compareContent(RestorePlan &plan, const Zip64Reader &reader, const BackupManifest &manifest,
+                    const RestoreOptions &options,
+                    const std::function<void(const PlannedEntry &, std::size_t, std::uint64_t)> &compared)
+{
+    std::map<std::string, const ManifestRow *> rowsByPath;
+    for (const ManifestRow &row : manifest.rows) {
+        rowsByPath.emplace(row.path, &row);
+    }
+    std::set<std::string> setsToWrite;
+    std::size_t files = 0;
+    std::uint64_t bytes = 0;
+    for (PlannedEntry &file : plan.files) {
+        if (!file.unchanged) {
+            continue;
+        }
+        // A database an earlier restore made label-proof is not the
+        // backup's bytes and is not meant to be.
+        if (!file.databaseMember || plan.setsAsRestored.count(file.setMainPath) == 0) {
+            compared(file, files, bytes);
+            const auto row = rowsByPath.find(file.name);
+            const bool same = holdsBackupContent(
+                options.targetRoot / file.relative, reader.entries()[file.index],
+                row == rowsByPath.end() ? nullptr : row->second, options.chunkSize, options.cancel,
+                [&](std::uint64_t read) { compared(file, files, bytes + std::min(read, file.size)); });
+            if (options.cancel.cancelled()) {
+                return false;
+            }
+            if (!same) {
+                std::error_code ec;
+                if (!fs::is_directory(options.targetRoot, ec)) {
+                    return false;
+                }
+                file.unchanged = false;
+                file.repair = true;
+                if (file.databaseMember) {
+                    setsToWrite.insert(file.setMainPath);
+                }
+                continue;
+            }
+        }
+        ++files;
+        bytes += file.size;
+        compared(file, files, bytes);
+    }
+    for (PlannedEntry &file : plan.files) {
+        if (file.databaseMember && setsToWrite.count(file.setMainPath) != 0) {
+            file.unchanged = false;
         }
     }
-    return plan;
+    countPlan(plan);
+    return true;
 }
 
 // What exact mode removes: everything on the target the backup does not hold.
@@ -959,6 +1061,16 @@ std::string coverLinksSentence(const RestoreSummary &summary)
            + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + ".";
 }
 
+std::string repairedSentence(const RestoreSummary &summary)
+{
+    if (summary.filesRepaired == 0) {
+        return {};
+    }
+    return summary.filesRepaired == 1
+        ? std::string("1 file already on the drive did not match the backup and was replaced.")
+        : std::to_string(summary.filesRepaired) + " files already on the drive did not match the backup and were replaced.";
+}
+
 namespace
 {
 
@@ -1204,6 +1316,26 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     };
     report(RestoreProgress::Phase::Analyzing);
     RestorePlan plan = planRestore(*opened.reader, *opened.manifest, options);
+    progress.filesTotal = plan.files.size();
+    progress.bytesTotal = plan.totalBytes;
+    const bool comparedAll = compareContent(
+        plan, *opened.reader, *opened.manifest, options,
+        [&](const PlannedEntry &file, std::size_t files, std::uint64_t bytes) {
+            progress.currentFile = file.name;
+            progress.filesDone = files;
+            progress.bytesDone = bytes;
+            report(RestoreProgress::Phase::Comparing);
+        });
+    if (!comparedAll) {
+        if (options.cancel.cancelled()) {
+            summary.status = RestoreSummary::Status::Cancelled;
+            summary.message = "cancelled; nothing was changed";
+        } else {
+            summary.driveRemoved = true;
+            summary.message = "The drive went before anything was written. Reconnect it and restore again.";
+        }
+        return summary;
+    }
     summary.rejected = plan.rejected;
     summary.filesUnchanged = plan.unchanged;
     // The exact mode's walk also finds what an earlier, stopped restore
@@ -1319,8 +1451,6 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // Measured against the whole backup (see RestoreProgress): what is
     // already on the target counts as done from the start, so a restore
     // run again after an interruption picks the bar up where it was.
-    progress.filesTotal = plan.files.size();
-    progress.bytesTotal = plan.totalBytes;
     progress.filesAlreadyPresent = plan.unchanged;
     progress.bytesAlreadyPresent = plan.totalBytes - plan.bytesToWrite;
     progress.filesDone = progress.filesAlreadyPresent;
@@ -1453,6 +1583,9 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             }
         } else {
             ++summary.filesWritten;
+            if (file.repair) {
+                ++summary.filesRepaired;
+            }
             summary.bytesWritten += opened.reader->entries()[file.index].size;
         }
         passFile(file);

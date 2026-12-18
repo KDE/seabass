@@ -61,6 +61,7 @@ QString restorePhaseName(RestoreProgress::Phase phase)
 {
     switch (phase) {
     case RestoreProgress::Phase::Analyzing: return QStringLiteral("analyzing");
+    case RestoreProgress::Phase::Comparing: return QStringLiteral("comparing");
     case RestoreProgress::Phase::Writing: return QStringLiteral("writing");
     case RestoreProgress::Phase::Removing: return QStringLiteral("removing");
     case RestoreProgress::Phase::Checking: return QStringLiteral("checking");
@@ -322,6 +323,7 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
     // already has most of the library opened on a rate of gigabytes a
     // second and an ETA to match.
     qlonglong alreadyPresent = 0;
+    bool phaseChanged = false;
     if (progress.stage == CloneProgress::Stage::Backup) {
         const BackupProgress &b = progress.backup;
         m_phase = backupPhaseName(b.phase);
@@ -333,19 +335,26 @@ void CloneStickController::applyProgress(const CloneProgress &progress)
         determinate = b.phase == BackupProgress::Phase::Reading;
     } else {
         const RestoreProgress &r = progress.restore;
-        m_phase = restorePhaseName(r.phase);
+        const QString phase = restorePhaseName(r.phase);
+        phaseChanged = phase != m_phase;
+        m_phase = phase;
         m_filesDone = static_cast<qlonglong>(r.filesDone);
         m_filesTotal = static_cast<qlonglong>(r.filesTotal);
         m_bytesDone = static_cast<qlonglong>(r.bytesDone);
         m_bytesTotal = static_cast<qlonglong>(r.bytesTotal);
         m_currentFile = QString::fromStdString(r.currentFile);
-        determinate = r.phase == RestoreProgress::Phase::Writing;
+        determinate = r.phase == RestoreProgress::Phase::Comparing || r.phase == RestoreProgress::Phase::Writing;
         alreadyPresent = static_cast<qlonglong>(r.bytesAlreadyPresent);
     }
     // Same sampling as the backup and restore controllers: a one-second
     // window for the rate, no ETA before five seconds into the stage.
     const qlonglong bytesThisStage = m_bytesDone - alreadyPresent;
-    if (now - m_lastProgressMs >= 1000) {
+    if (phaseChanged) {
+        // Reading the target says nothing about how fast it is written.
+        m_bytesPerSecond = 0;
+        m_lastProgressMs = now;
+        m_lastProgressBytes = bytesThisStage;
+    } else if (now - m_lastProgressMs >= 1000) {
         const double seconds = static_cast<double>(now - m_lastProgressMs) / 1000.0;
         m_bytesPerSecond = static_cast<double>(bytesThisStage - m_lastProgressBytes) / seconds;
         m_lastProgressMs = now;
@@ -550,6 +559,7 @@ void CloneStickController::onRunFinished()
         const RestoreSummary &s = o.restore;
         map["filesWritten"] = static_cast<qlonglong>(s.filesWritten);
         map["filesUnchanged"] = static_cast<qlonglong>(s.filesUnchanged);
+        map["filesRepaired"] = static_cast<qlonglong>(s.filesRepaired);
         map["directoriesCreated"] = static_cast<qlonglong>(s.directoriesCreated);
         map["extrasRemoved"] = static_cast<qlonglong>(s.extrasRemoved);
         map["bytesWritten"] = static_cast<qlonglong>(s.bytesWritten);
@@ -568,21 +578,27 @@ void CloneStickController::onRunFinished()
     emit resultChanged();
 
     const QString target = m_targetLabel.isEmpty() ? QStringLiteral("the target") : m_targetLabel;
-    const QString covers =
-        o.restoreStarted ? QString::fromStdString(application::coverLinksSentence(o.restore)) : QString();
-    const QString coversAfter = covers.isEmpty() ? QString() : QLatin1Char(' ') + covers;
+    QString notesAfter;
+    if (o.restoreStarted) {
+        for (const std::string &sentence :
+             {application::repairedSentence(o.restore), application::coverLinksSentence(o.restore)}) {
+            if (!sentence.empty()) {
+                notesAfter += QLatin1Char(' ') + QString::fromStdString(sentence);
+            }
+        }
+    }
     switch (o.status) {
     case CloneStickOutcome::Status::Cloned:
         setStatusMessage(QStringLiteral("%1 now holds %2's library: %3 files written, %4 already up to date.")
                              .arg(target, m_sourceLabel)
                              .arg(o.restore.filesWritten)
                              .arg(o.restore.filesUnchanged)
-                         + coversAfter);
+                         + notesAfter);
         emit actionFeedback(m_statusMessage, false);
         break;
     case CloneStickOutcome::Status::ClonedWithProblems:
         setStatusMessage(QStringLiteral("%1 was written, but with problems; see the report below.").arg(target)
-                         + coversAfter);
+                         + notesAfter);
         emit actionFeedback(m_statusMessage, true);
         break;
     case CloneStickOutcome::Status::Cancelled:

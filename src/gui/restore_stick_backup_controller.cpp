@@ -83,11 +83,18 @@ QString phaseName(RestoreProgress::Phase phase)
 {
     switch (phase) {
     case RestoreProgress::Phase::Analyzing: return QStringLiteral("analyzing");
+    case RestoreProgress::Phase::Comparing: return QStringLiteral("comparing");
     case RestoreProgress::Phase::Writing: return QStringLiteral("writing");
     case RestoreProgress::Phase::Removing: return QStringLiteral("removing");
     case RestoreProgress::Phase::Checking: return QStringLiteral("checking");
     }
     return {};
+}
+
+// The two phases that move the bar.
+bool phaseHasBytes(RestoreProgress::Phase phase)
+{
+    return phase == RestoreProgress::Phase::Comparing || phase == RestoreProgress::Phase::Writing;
 }
 
 QVariantList toVariantList(const std::vector<std::string> &items)
@@ -421,7 +428,9 @@ void RestoreStickBackupController::onAnalyzeFinished(const std::shared_ptr<Analy
 
 void RestoreStickBackupController::applyProgress(const RestoreProgress &progress)
 {
-    m_phase = phaseName(progress.phase);
+    const QString phase = phaseName(progress.phase);
+    const bool phaseChanged = phase != m_phase;
+    m_phase = phase;
     m_filesDone = static_cast<qlonglong>(progress.filesDone);
     m_filesTotal = static_cast<qlonglong>(progress.filesTotal);
     m_bytesDone = static_cast<qlonglong>(progress.bytesDone);
@@ -435,13 +444,18 @@ void RestoreStickBackupController::applyProgress(const RestoreProgress &progress
     // as written in that one second.
     const qint64 now = m_progressClock.elapsed();
     const qlonglong bytesThisRun = m_bytesDone - static_cast<qlonglong>(progress.bytesAlreadyPresent);
-    if (now - m_lastProgressMs >= 1000) {
+    if (phaseChanged) {
+        // Reading the drive says nothing about how fast it is written.
+        m_bytesPerSecond = 0;
+        m_lastProgressMs = now;
+        m_lastProgressBytes = bytesThisRun;
+    } else if (now - m_lastProgressMs >= 1000) {
         const double seconds = static_cast<double>(now - m_lastProgressMs) / 1000.0;
         m_bytesPerSecond = static_cast<double>(bytesThisRun - m_lastProgressBytes) / seconds;
         m_lastProgressMs = now;
         m_lastProgressBytes = bytesThisRun;
     }
-    m_etaSeconds = (progress.phase == RestoreProgress::Phase::Writing && m_bytesPerSecond > 0 && m_bytesTotal > m_bytesDone
+    m_etaSeconds = (phaseHasBytes(progress.phase) && m_bytesPerSecond > 0 && m_bytesTotal > m_bytesDone
                     && now > 5000)
                        ? static_cast<int>(static_cast<double>(m_bytesTotal - m_bytesDone) / m_bytesPerSecond)
                        : -1;
@@ -650,6 +664,7 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     QVariantMap map;
     map["filesWritten"] = static_cast<qlonglong>(s.filesWritten);
     map["filesUnchanged"] = static_cast<qlonglong>(s.filesUnchanged);
+    map["filesRepaired"] = static_cast<qlonglong>(s.filesRepaired);
     map["filesHeldBack"] = static_cast<qlonglong>(s.filesHeldBack);
     map["directoriesCreated"] = static_cast<qlonglong>(s.directoriesCreated);
     map["extrasRemoved"] = static_cast<qlonglong>(s.extrasRemoved);
@@ -681,9 +696,14 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
     m_result = map;
     emit resultChanged();
 
-    // Said after the counts on a restore that got as far as the covers.
-    const QString covers = QString::fromStdString(application::coverLinksSentence(s));
-    const QString coversAfter = covers.isEmpty() ? QString() : QLatin1Char(' ') + covers;
+    // Said after the counts: files that only looked up to date, and the
+    // covers on a restore that got as far as those.
+    QString notesAfter;
+    for (const std::string &sentence : {application::repairedSentence(s), application::coverLinksSentence(s)}) {
+        if (!sentence.empty()) {
+            notesAfter += QLatin1Char(' ') + QString::fromStdString(sentence);
+        }
+    }
     switch (s.status) {
     case RestoreSummary::Status::Restored:
         // "Already up to date" is only said about files that are. A
@@ -701,7 +721,7 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
                                         .arg(written)
                                         .arg(s.filesUnchanged)
                                         .arg(s.filesHeldBack))
-                             + coversAfter);
+                             + notesAfter);
         }
         emit actionFeedback(m_statusMessage, false, QString());
         break;
@@ -721,7 +741,7 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
                                                           : QStringLiteral("%1 files written").arg(s.filesWritten),
                                       s.filesUnchanged == 0 ? QString()
                                                             : QStringLiteral(" (%1 already up to date)").arg(s.filesUnchanged))
-                             + coversAfter);
+                             + notesAfter);
             break;
         }
         if (!s.partial.empty()) {
@@ -735,7 +755,7 @@ void RestoreStickBackupController::applySummary(const RestoreSummary &s)
                                  .arg(s.filesWritten)
                                  .arg(s.partial.size()));
         } else {
-            setStatusMessage(QStringLiteral("Restored %1 files, but with problems.").arg(s.filesWritten) + coversAfter);
+            setStatusMessage(QStringLiteral("Restored %1 files, but with problems.").arg(s.filesWritten) + notesAfter);
         }
         emit actionFeedback(m_statusMessage, true, QString());
         break;

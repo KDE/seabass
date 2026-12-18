@@ -25,6 +25,7 @@ struct RestoreProgress
     enum class Phase
     {
         Analyzing,
+        Comparing,  // reading the files that look unchanged on the target
         Writing,
         Removing,  // exact mode: files not in the backup
         Checking,  // opening the restored database
@@ -35,7 +36,9 @@ struct RestoreProgress
     // backup starts its bar where the last run got to, not at zero.
     // filesDone/bytesDone start at the *AlreadyPresent figures below and
     // advance past every file this run deals with (written, failed, or
-    // deliberately left alone), so they reach the totals.
+    // deliberately left alone), so they reach the totals. In Comparing
+    // they climb from zero to those figures as files are found to hold
+    // the backup's bytes, so the two phases fill one bar.
     std::size_t filesDone = 0;
     std::size_t filesTotal = 0;
     std::uint64_t bytesDone = 0;
@@ -117,8 +120,10 @@ struct RestorePreview
     // See StickBackupDescription::sourceReadOnly: an emergency copy read
     // off a damaged stick. The restore page leads with it.
     bool sourceReadOnly = false;
+    // By size and mtime (and a database's fingerprint) alone, so a preview
+    // stays quick. execute() reads what looks unchanged and may write more.
     std::size_t filesToWrite = 0;   // missing on the target or different size/mtime
-    std::size_t filesUnchanged = 0; // present with the same size and mtime: skipped
+    std::size_t filesUnchanged = 0; // present with the same size and mtime
     std::uint64_t bytesToWrite = 0;
     std::size_t extras = 0;    // on the target, not in the backup (removed only in exact mode)
     std::vector<std::pair<std::string, std::string>> rejected;  // entry name, reason
@@ -214,14 +219,17 @@ struct RestoreSummary
     // the message says, rather than a failure of the restore itself.
     bool driveRemoved = false;
     std::size_t filesWritten = 0;
-    std::size_t filesUnchanged = 0;
+    std::size_t filesUnchanged = 0;  // on the target with the backup's bytes
+    // Of filesWritten: files that had the backup's size and mtime on the
+    // target but not its content, or could not be read there (#373).
+    std::size_t filesRepaired = 0;
     // Files this restore deliberately did not write because their
     // database set was held back: a sibling could only be read in part
     // and the drive's own copy of that sibling is whole, so writing any
     // of the set would assemble one database out of two moments.
     //
     // Its own count because it is not "unchanged". filesUnchanged means
-    // "present with the same size and mtime", and the UI reads it aloud
+    // "present with the backup's content", and the UI reads it aloud
     // as "already up to date" -- which of a database that was withheld
     // is not merely imprecise, it is the reassurance the user must not
     // be given. The warning naming each one carries the detail; this is
@@ -253,6 +261,10 @@ struct RestoreSummary
 // "1361 covers copied into the Engine library, 0 renamed to WS_NEW.",
 // or empty when the restore had no player links to deal with.
 std::string coverLinksSentence(const RestoreSummary &summary);
+
+// "2 files already on the drive did not match the backup and were
+// replaced.", or empty when filesRepaired is 0.
+std::string repairedSentence(const RestoreSummary &summary);
 
 // Streams entries out of the archive onto the target -- one seek and one
 // read per file, never an "extract everything first" step. Each file is

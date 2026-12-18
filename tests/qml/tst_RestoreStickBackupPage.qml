@@ -1280,6 +1280,16 @@ TestCase {
         verify(controllerFixture.finishRestoreWith(controller, "oneFileMissingTracksOnly"));
         compare(controller.statusMessage, "Backup restored. 1 file written.");
     }
+    // #373: a file that had the backup's size and date but not its content
+    // is said, in the line and in the counts.
+    function test_aDamagedFileWrittenOverIsSaid() {
+        const controller = createTemporaryObject(realControllerComponent, testCase);
+        controller.defaultBackupDirectory = "/nonexistent/seabass-restore-test";
+        verify(controllerFixture.finishRestoreWith(controller, "repaired"));
+        compare(controller.statusMessage, "Restored 3 files (7 already up to date). 2 files already on the drive "
+                + "did not match the backup and were replaced.");
+        compare(controller.result.filesRepaired, 2);
+    }
     // "(0 already up to date)" is a count of nothing: the bracket is said
     // only when something was, and the line has no exclamation mark.
     function test_theBracketIsSaidOnlyWhenSomethingWasUpToDate() {

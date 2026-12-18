@@ -314,6 +314,108 @@ int main()
                      "against the whole backup OK\n";
     }
 
+    // ---- #373: damage that keeps a file's size and mtime is found and written over ----
+    // What a bad sector or a stick pulled mid-write leaves. Looked at by
+    // size and mtime alone, a restore called it up to date.
+    {
+        Fixture f("damaged-same-stat");
+        const fs::path anlz = fs::path("PIONEER") / "USBANLZ" / "P001" / "0001" / "ANLZ0000.DAT";
+        writeFile(f.stick / anlz, pseudoRandom(5'000, 7), 1'700'000'006);
+        writeFile(f.stick / "Contents" / "long.mp3", pseudoRandom(3'000'000, 8), 1'700'000'007);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        assert(RestoreStickBackup::execute(f.restore).status == RestoreSummary::Status::Restored);
+        const auto whole = snapshot(f.target);
+        const auto damage = [&f](const fs::path &relative, std::streamoff at) {
+            const fs::path path = f.target / relative;
+            const auto mtime = fs::last_write_time(path);
+            const auto size = fs::file_size(path);
+            {
+                std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+                file.seekg(at);
+                const char was = static_cast<char>(file.get());
+                file.seekp(at);
+                file.put(static_cast<char>(was ^ 0x40));
+                assert(file.good());
+            }
+            fs::last_write_time(path, mtime);
+            assert(fs::file_size(path) == size && fs::last_write_time(path) == mtime);
+        };
+
+        damage(anlz, 4'999);
+        assert(snapshot(f.target) != whole);
+        RestoreSummary summary = RestoreStickBackup::execute(f.restore);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(snapshot(f.target) == whole && "the damaged analysis file is the backup's again");
+        assert(summary.filesRepaired == 1 && summary.filesWritten == 1 && summary.filesUnchanged == 7);
+        assert(repairedSentence(summary) == "1 file already on the drive did not match the backup and was replaced.");
+
+        // The catalog and a file hashed in pieces; the bar is one bar.
+        damage(fs::path("PIONEER") / "rekordbox" / "export.pdb", 0);
+        damage(fs::path("Contents") / "long.mp3", 2'500'000);
+        std::vector<RestoreProgress> comparing;
+        std::vector<RestoreProgress> writing;
+        RestoreOptions options = f.restore;
+        options.onProgress = [&](const RestoreProgress &p) {
+            if (p.phase == RestoreProgress::Phase::Comparing) {
+                assert(writing.empty());
+                comparing.push_back(p);
+            } else if (p.phase == RestoreProgress::Phase::Writing) {
+                writing.push_back(p);
+            }
+        };
+        summary = RestoreStickBackup::execute(options);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(snapshot(f.target) == whole);
+        assert(summary.filesRepaired == 2 && summary.filesWritten == 2 && summary.filesUnchanged == 6);
+        assert(repairedSentence(summary) == "2 files already on the drive did not match the backup and were replaced.");
+        assert(!comparing.empty() && !writing.empty());
+        assert(comparing.front().bytesDone == 0 && comparing.front().bytesTotal == writing.front().bytesTotal);
+        assert(comparing.back().bytesDone == writing.front().bytesDone && comparing.back().filesDone == 6);
+        assert(writing.front().filesAlreadyPresent == 6);
+        assert(writing.back().bytesDone == writing.back().bytesTotal);
+
+        // A page in the middle of a database: its header, and so its
+        // fingerprint, are as they were.
+        const fs::path db = fs::path("Engine Library") / "Database2" / "m.db";
+        damage(db, static_cast<std::streamoff>(fs::file_size(f.target / db)) - 1);
+        summary = RestoreStickBackup::execute(f.restore);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(snapshot(f.target) == whole);
+        assert(summary.filesRepaired == 1 && summary.filesWritten == 1);
+
+        // Cancelled while comparing: nothing is written, and it says so.
+        damage(anlz, 0);
+        const auto damaged = snapshot(f.target);
+        CancellationToken cancel;
+        options = f.restore;
+        options.cancel = cancel;
+        options.onProgress = [&](const RestoreProgress &p) {
+            if (p.phase == RestoreProgress::Phase::Comparing) {
+                cancel.cancel();
+            }
+        };
+        summary = RestoreStickBackup::execute(options);
+        assert(summary.status == RestoreSummary::Status::Cancelled);
+        assert(summary.message == "cancelled; nothing was changed");
+        assert(snapshot(f.target) == damaged);
+
+        // Pulled while comparing: the drive is named, not its files.
+        const fs::path away = f.root / "away";
+        options = f.restore;
+        options.onProgress = [&](const RestoreProgress &p) {
+            if (p.phase == RestoreProgress::Phase::Comparing && p.filesDone == 1 && fs::exists(f.target)) {
+                fs::rename(f.target, away);
+            }
+        };
+        if (std::getenv("SEABASS_LOOPBACK_MOUNT") == nullptr) {
+            summary = RestoreStickBackup::execute(options);
+            assert(summary.status == RestoreSummary::Status::Failed && summary.driveRemoved);
+            assert(summary.filesWritten == 0 && summary.writeErrors.empty());
+            assert(summary.message.find("before anything was written") != std::string::npos);
+        }
+        std::cout << "case damaged-same-stat (damage under an unchanged size and mtime is written over) OK\n";
+    }
+
     // ---- A database that changed within the mtime window and kept its size is still restored ----
     // SQLite reuses pages, FAT keeps 2 s mtimes: size + mtime cannot tell
     // "one commit later" apart. The manifest's DbSetFingerprint can.

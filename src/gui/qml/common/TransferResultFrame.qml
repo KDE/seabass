@@ -117,6 +117,8 @@ Card {
             // this frame is shared with Clone, whose result has no such
             // field -- undefined there, so the term stays off.
             text: resultFrame.result.filesWritten + " written · " + resultFrame.result.filesUnchanged + " unchanged · "
+                + (resultFrame.result.filesRepaired > 0
+                       ? resultFrame.result.filesRepaired + " repaired · " : "")
                 + (resultFrame.result.filesHeldBack > 0
                        ? resultFrame.result.filesHeldBack + " held back · " : "")
                 + resultFrame.result.directoriesCreated + " folders created · " + resultFrame.result.extrasRemoved + " removed"

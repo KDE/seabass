@@ -59,6 +59,7 @@ Page {
         case "writing": return root.controller.stage === "backup" ? "Writing the backup" : "Writing files";
         case "verifying": return "Verifying the backup";
         case "analyzing": return "Comparing with " + root.targetName;
+        case "comparing": return "Checking existing files";
         case "removing": return "Removing extras";
         case "checking": return "Checking the library";
         default: return "Working";
@@ -365,11 +366,12 @@ Page {
                 TransferProgressFrame {
                     Layout.fillWidth: true
                     phases: root.controller.stage === "restore"
-                        ? (exactCheckBox.checked ? ["analyzing", "writing", "removing", "checking"] : ["analyzing", "writing", "checking"])
+                        ? (exactCheckBox.checked ? ["analyzing", "comparing", "writing", "removing", "checking"]
+                                                   : ["analyzing", "comparing", "writing", "checking"])
                         : ["scanning", "reading", "database", "writing", "verifying"]
                     // Reading (backup) and writing (restore) have byte
                     // totals; the other phases sweep.
-                    determinatePhases: root.controller.stage === "restore" ? ["writing"] : ["reading"]
+                    determinatePhases: root.controller.stage === "restore" ? ["comparing", "writing"] : ["reading"]
                     phase: root.controller.phase
                     phaseLabel: root.phaseLabel
                     filesDone: root.controller.filesDone
