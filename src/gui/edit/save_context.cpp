@@ -492,7 +492,12 @@ std::uint64_t SaveContext::BackupPlan::units() const
     for (const auto &entry : absentByLabel) {
         total += entry.second.size();
     }
-    return total;
+    return total + checkUnits();
+}
+
+std::uint64_t SaveContext::BackupPlan::checkUnits() const
+{
+    return files() / UndoCopyFilesCheckedPerUnit;
 }
 
 std::uint64_t SaveContext::countBackupUnits(const std::vector<BackupTarget> &targets) const
@@ -544,6 +549,7 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
         {
             store.setCopyProgress({});
             store.setFileProgress({});
+            store.setCopyingFile({});
         }
     } clearCopyProgress{archiveStore()};
     if (storeTells) {
@@ -552,14 +558,79 @@ void SaveContext::backupAllNow(const std::vector<BackupTarget> &targets, bool ti
             tickTo(unitsBefore + done);
         });
     }
+    // Every file is noted before the first copy, so that one another
+    // program changes while the copy waits for an earlier, held file stops
+    // the save, also when it is not copied yet (stopIfCopiedFilesChanged()):
+    // copied as the other program left it, the save would write over its
+    // change without a word. Noted by size and time only, which the system
+    // answers from what the plan has just asked of every file: the note's
+    // first 100 bytes used to be read here too, one more open of every file
+    // on the stick, thousands for an Analyse again of a whole stick and ten
+    // seconds and more on a USB stick, with the bar standing still. They
+    // are read just before each file is copied, and kept where its size and
+    // time are still the ones noted; a file that moved on by then keeps the
+    // first note, so the change is still seen.
+    //
+    // The bar moves through this pass too, one unit per
+    // UndoCopyFilesCheckedPerUnit files (BackupPlan::checkUnits()), and the
+    // label says so. A file written in the last two seconds has its head
+    // read here too (noteSizeAndTimeBeforeCopying()). Then it says what is being copied: a large file by its
+    // name and how far it is, so a few hundred MB of database do not sit
+    // under one still line, and many small ones by how many are done. At
+    // most ten labels a second, except a file's first and last.
+    const size_t filesToCopy = plan.files();
+    size_t filesBegun = 0;
+    QString lastLabel;
+    auto lastLabelAt = std::chrono::steady_clock::time_point{};
+    const auto say = [&, this](const QString &text, bool always) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!tickProgress || text == lastLabel || (!always && now - lastLabelAt < std::chrono::milliseconds(100))) {
+            return;
+        }
+        lastLabel = text;
+        lastLabelAt = now;
+        status(text);
+    };
+    {
+        size_t checked = 0;
+        for (const auto &entry : plan.byLabel) {
+            const std::vector<std::string> &files = entry.second;
+            for (const std::string &file : files) {
+                noteSizeAndTimeBeforeCopying(file);
+                ++checked;
+                say(QStringLiteral("Saving an undo copy: checking %1 of %2 files").arg(checked).arg(filesToCopy), checked == filesToCopy);
+                if (tickProgress && checked % UndoCopyFilesCheckedPerUnit == 0) {
+                    tickTo(checked / UndoCopyFilesCheckedPerUnit);
+                }
+            }
+        }
+        // The absent ones are not copied, so the store does not tell them.
+        for (const auto &entry : plan.absentByLabel) {
+            const std::vector<std::string> &files = entry.second;
+            std::for_each(files.begin(), files.end(), [this](const std::string &file) { noteBeforeCopying(file); });
+        }
+        unitsBefore = plan.checkUnits();
+    }
+    archiveStore().setCopyingFile([&, this](const std::string &file, std::uint64_t done, std::uint64_t size) {
+        if (done == 0) {
+            noteHeadBeforeCopying(file);
+            ++filesBegun;
+        }
+        if (size >= UndoCopyLargeFileBytes) {
+            constexpr std::uint64_t mb = 1024 * 1024;
+            say(QStringLiteral("Saving an undo copy: %1 (%2 of %3 MB)")
+                    .arg(pathToQString(pathFromUtf8(file).filename()))
+                    .arg(done >= size ? (size + mb / 2) / mb : done / mb)
+                    .arg((size + mb / 2) / mb),
+                done == 0 || done >= size);
+        } else if (done == 0 && filesToCopy > 1) {
+            say(QStringLiteral("Saving an undo copy: %1 of %2 files").arg(filesBegun).arg(filesToCopy),
+                filesBegun == 1 || filesBegun == filesToCopy);
+        }
+    });
 
     std::vector<std::string> madeHere;
     const size_t backupsBefore = m_backups.size();
-    for (const auto *byLabelOf : {&plan.byLabel, &plan.absentByLabel}) {
-        for (const auto &[label, files] : *byLabelOf) {
-            std::for_each(files.begin(), files.end(), [this](const std::string &file) { noteBeforeCopying(file); });
-        }
-    }
     try {
         for (const std::string &label : labelOrder) {
             const std::vector<std::string> &files = byLabel[label];
@@ -730,6 +801,7 @@ bool SaveContext::startUndoCopyInBackground(const std::vector<BackupTarget> &tar
         m_undoCopyNotes.clear();
     }
     store.setFileProgress({});
+    store.setCopyingFile({});
     // Nor in units: the save's own thread ticks those, once per change,
     // and a worker ticking them too would race it.
     store.setCopyProgress({});
@@ -1487,6 +1559,43 @@ void SaveContext::noteBeforeCopying(const std::string &file)
     // One this change may have written already is not compared.
     if (!m_protected.contains(key) && !m_copied.contains(key)) {
         m_copied.emplace(key, Copied{file, infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100)});
+    }
+}
+
+void SaveContext::noteSizeAndTimeBeforeCopying(const std::string &file)
+{
+    const std::string key = application::normalizedPathKey(file);
+    if (!m_protected.contains(key) && !m_copied.contains(key)) {
+        infrastructure::StickDatabaseStamp::File stamp = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 0);
+        if (stamp.present && fs::file_time_type::clock::now() - stamp.modified < std::chrono::seconds(2)) {
+            // Written in the last two seconds: FAT keeps times in steps of
+            // two, so a rewrite of the same size now could keep this time.
+            // Its head is read now as well; there are few such files.
+            stamp = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100);
+        } else {
+            // Not read: the size and the time decide, until the head is
+            // read just before the copy (noteHeadBeforeCopying()).
+            stamp.headRead = false;
+        }
+        m_copied.emplace(key, Copied{file, std::move(stamp)});
+    }
+}
+
+void SaveContext::noteHeadBeforeCopying(const std::string &file)
+{
+    const auto noted = m_copied.find(application::normalizedPathKey(file));
+    if (noted == m_copied.end()) {
+        noteBeforeCopying(file);
+        return;
+    }
+    if (noted->second.before.headRead) {
+        return;
+    }
+    infrastructure::StickDatabaseStamp::File now = infrastructure::StickDatabaseStamp::fileStamp(pathFromUtf8(file), 100);
+    // Only where nothing moved since the first note: a file another program
+    // changed in between keeps the note that tells it.
+    if (now.sameAsFarAsRead(noted->second.before)) {
+        noted->second.before = std::move(now);
     }
 }
 

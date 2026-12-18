@@ -11,6 +11,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
+#include <thread>
+#include <map>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -42,6 +46,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/whole_file.hpp"
 #include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 
 #include "engine_information_fixture.hpp"
@@ -526,9 +531,10 @@ int main()
     }
 
     // 1f. A large database in the undo copy, one file: the bar moves while
-    //     it copies, and the archive is put on the stick as it goes, so the
-    //     copy's stretch of the bar does not fill at memory speed and then
-    //     stand still while the barrier waits for all of it at the stick's.
+    //     it copies, the label names it and how many of its MB are done,
+    //     and the archive is put on the stick as it goes, so the copy's
+    //     stretch of the bar does not fill at memory speed and then stand
+    //     still while the barrier waits for all of it at the stick's.
     {
         Log log;
         CancellationToken token;
@@ -552,8 +558,11 @@ int main()
         }
         // How far the archive was on the stick at each tick of the bar.
         std::uint64_t settled = 0;
+        // And a stick slow enough that the label's limit of ten a second
+        // shows: each wait for it takes 150 ms.
         seabass::infrastructure::stick_backup::archiveSettledHookForTesting() = [&](std::uint64_t to) {
             settled = to;
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
         };
         std::vector<std::uint64_t> settledAtTick;
         struct SettleReporter : RecordingReporter
@@ -566,7 +575,11 @@ int main()
             }
         } settling;
         settling.onTick = [&] { settledAtTick.push_back(settled); };
-        SaveContext ctx(token, settling, [&](const QString &s) { log.statuses << s; }, rb, {});
+        std::vector<std::chrono::steady_clock::time_point> saidAt;
+        SaveContext ctx(token, settling, [&](const QString &s) {
+            log.statuses << s;
+            saidAt.push_back(std::chrono::steady_clock::now());
+        }, rb, {});
         std::vector<std::shared_ptr<PendingChange>> changes = {
             std::make_shared<BacksUpFiles>("a", std::vector<std::string>{pathToUtf8(big)}),
         };
@@ -582,6 +595,28 @@ int main()
             }
         }
         assert(copyTicks.size() >= copyUnits - 1 && "the bar moves with each MB of the one large file");
+        // The label: the file by its name and its MB, from none to the
+        // whole, moving between, and at most ten times a second but for
+        // the first and the last.
+        QStringList copying;
+        std::vector<std::chrono::steady_clock::time_point> copyingAt;
+        for (qsizetype i = 0; i < log.statuses.size(); ++i) {
+            if (log.statuses[i].startsWith(QStringLiteral("Saving an undo copy: large.db ("))) {
+                copying << log.statuses[i];
+                copyingAt.push_back(saidAt[static_cast<size_t>(i)]);
+            }
+        }
+        assert(copying.size() >= 3 && copying.front() == QStringLiteral("Saving an undo copy: large.db (0 of 12 MB)")
+               && copying.back() == QStringLiteral("Saving an undo copy: large.db (12 of 12 MB)")
+               && "the label names the large file and how far it is, and moves with it");
+        for (size_t i = 2; i + 1 < copyingAt.size(); ++i) {
+            assert(copyingAt[i] - copyingAt[i - 1] >= std::chrono::milliseconds(100)
+                   && "at most ten labels a second");
+        }
+        for (const QString &status : copying) {
+            assert(!status.contains(QStringLiteral("--")) && !status.contains(QChar(0x2014))
+                   && !status.contains(QChar(0x2013)) && "calm words, no dashes");
+        }
 #if defined(__linux__)
         // Put on the stick as it goes: by the bar's last MB of the copy,
         // all but the last two stretches of it are on the stick, not none.
@@ -597,9 +632,115 @@ int main()
                    >= bigBytes
                && "the archive goes onto the stick while it is copied, not all at the barrier");
 #endif
+        // A stick that refuses the write while the copy is sent on to it:
+        // the save stops before it writes anything, and says so.
+        {
+            Log refusedLog;
+            RecordingReporter refusedProgress;
+            seabass::infrastructure::stick_backup::archiveSettleFailsForTesting() = [] { return EIO; };
+            SaveContext refusing(token, refusedProgress, [&](const QString &s) { refusedLog.statuses << s; }, rb, {});
+            std::vector<std::shared_ptr<PendingChange>> again = {
+                std::make_shared<BacksUpFiles>("b", std::vector<std::string>{pathToUtf8(big)}),
+            };
+            const auto refused = runSaveLoop(again, refusing);
+            seabass::infrastructure::stick_backup::archiveSettleFailsForTesting() = nullptr;
+            assert(refused.error.contains(QStringLiteral("could not back up before saving"))
+                   && refused.error.contains(QStringLiteral("write failed")) && refused.appliedIds.isEmpty()
+                   && refused.backups.empty() && "an error sending the copy on to the stick stops the save");
+        }
         std::error_code ec;
         fs::remove(big, ec);
-        std::cout << "case 1f (one large file: the bar and the stick move together) OK\n";
+        std::cout << "case 1f (one large file: the bar, the label and the stick move together) OK\n";
+    }
+
+    // 1g. Each file is looked at as it is copied, not all of them first:
+    //     the up-front look at every file the undo copy holds was a pass
+    //     over thousands of analysis files with the bar standing still
+    //     before it first moved. The last of three files is first looked
+    //     at after the bar moved for the first.
+    {
+        Log log;
+        CancellationToken token;
+        RecordingReporter progress;
+        std::vector<std::string> files;
+        for (const char *name : {"one.dat", "two.dat", "three.dat"}) {
+            const fs::path file = pioneer / "rekordbox" / name;
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << "analysis " << name;
+            // Written a while ago, as a stick's analysis files are: a file
+            // written in the last two seconds has its head read up front.
+            fs::last_write_time(file, fs::last_write_time(file) - std::chrono::seconds(10));
+            files.push_back(pathToUtf8(file));
+        }
+        // Asked when a file's head is read for its note and when it is
+        // copied; counted only until the change begins, which notes the
+        // files again for its own rollback.
+        std::optional<size_t> ticksWhenLastLooked;
+        std::map<std::string, int> looks;
+        seabass::infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            if (path == files.back() && !ticksWhenLastLooked) {
+                ticksWhenLastLooked = progress.ticks.size();
+            }
+            if (!log.statuses.contains(QStringLiteral("apply a"))) {
+                ++looks[path];
+            }
+            return false;
+        };
+        SaveContext ctx(token, progress, [&](const QString &s) { log.statuses << s; }, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {std::make_shared<BacksUpFiles>("a", files)};
+        const auto result = runSaveLoop(changes, ctx);
+        seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+        assert(result.error.isEmpty() && result.appliedIds == QStringList{"a"});
+        assert(ticksWhenLastLooked.has_value() && "the precondition: the last file was looked at");
+        assert(*ticksWhenLastLooked > 0 && "the bar moved before the last file was first looked at");
+        for (const std::string &file : files) {
+            assert(looks[file] >= 2 && "each file's head is noted before its copy, and then it is copied");
+        }
+        assert(log.statuses.contains(QStringLiteral("Saving an undo copy: 1 of 3 files"))
+               && "small files are counted in the label");
+        for (const std::string &file : files) {
+            std::error_code ec;
+            fs::remove(pathFromUtf8(file), ec);
+        }
+        std::cout << "case 1g (each file is looked at as it is copied) OK\n";
+    }
+
+    // 1h. Every file is noted before the first copy (so a change another
+    //     program makes to one not copied yet stops the save, see
+    //     open_file_replace_test), and the bar moves through that too: one
+    //     unit per UndoCopyFilesCheckedPerUnit files, under its own label,
+    //     before the copy's.
+    {
+        Log log;
+        CancellationToken token;
+        RecordingReporter progress;
+        constexpr size_t count = 3 * SaveContext::UndoCopyFilesCheckedPerUnit + 8;
+        std::vector<std::string> files;
+        const fs::path folder = pioneer / "rekordbox" / "many";
+        fs::create_directories(folder);
+        for (size_t i = 0; i < count; ++i) {
+            const fs::path file = folder / ("file" + std::to_string(i) + ".dat");
+            std::ofstream(file, std::ios::binary | std::ios::trunc) << "analysis " << i;
+            files.push_back(pathToUtf8(file));
+        }
+        SaveContext ctx(token, progress, [&](const QString &s) { log.statuses << s; }, rb, {});
+        std::vector<std::shared_ptr<PendingChange>> changes = {std::make_shared<BacksUpFiles>("a", files)};
+        const auto result = runSaveLoop(changes, ctx);
+        assert(result.error.isEmpty() && result.appliedIds == QStringList{"a"});
+        const size_t checkUnits = 3;
+        assert(progress.starts.size() == 1 && progress.ticks.size() > checkUnits);
+        for (size_t i = 0; i < checkUnits; ++i) {
+            assert(progress.ticks[i] == i + 1 && "the bar moves while the files are noted");
+        }
+        for (size_t i = 1; i < progress.ticks.size(); ++i) {
+            assert(progress.ticks[i] >= progress.ticks[i - 1] && "and only forward");
+        }
+        assert(progress.ticks.back() == progress.starts[0].second && "to its end");
+        const qsizetype checked = log.statuses.indexOf(QStringLiteral("Saving an undo copy: checking %1 of %1 files").arg(count));
+        const qsizetype copying = log.statuses.indexOf(QStringLiteral("Saving an undo copy: 1 of %1 files").arg(count));
+        assert(checked >= 0 && copying > checked && "the label says the files are checked, then copied");
+        std::error_code ec;
+        fs::remove_all(folder, ec);
+        std::cout << "case 1h (every file noted first, with the bar moving) OK\n";
     }
 
     // 2. Cancel lands between changes: the change that was running when

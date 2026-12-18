@@ -57,9 +57,10 @@ public:
     // the copy is done standing still. Called every few MB, it keeps the
     // copy at most two calls ahead of the stick, so a bar ticked after it
     // moves at the stick's pace and the barrier has little left to wait
-    // for. Throws ArchiveIoError when the medium refuses the write. Only
-    // on Linux; elsewhere it does nothing (Windows writes to a removable
-    // drive through, by its default policy).
+    // for. Throws ArchiveIoError when the medium refuses the write. On
+    // Linux by sync_file_range(), on macOS by fsync(); on Windows it does
+    // nothing (Windows writes to a removable drive through, by its default
+    // policy).
     void settle();
 
 #if !defined(_WIN32)
@@ -88,5 +89,8 @@ private:
 // time it waited; for tests that check a copy is put on the medium as it
 // goes and not only at the end.
 std::function<void(std::uint64_t settledTo)> &archiveSettledHookForTesting();
+// For tests: an errno settle() fails with, as a stick that refuses the
+// write would make it; 0 for none.
+std::function<int()> &archiveSettleFailsForTesting();
 
 }  // namespace seabass::infrastructure::stick_backup

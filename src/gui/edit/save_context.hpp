@@ -105,6 +105,14 @@ public:
     SaveContext(const SaveContext &) = delete;
     SaveContext &operator=(const SaveContext &) = delete;
 
+    // From this size on, the undo copy's label names the file it is
+    // copying and how many of its MB are done (backupAllNow()).
+    static constexpr std::uint64_t UndoCopyLargeFileBytes = 4u << 20;
+    // The files the undo copy notes before its first copy, per unit of the
+    // bar (BackupPlan::checkUnits()): a note is a look at the file's size
+    // and time, far less than a copy.
+    static constexpr std::uint64_t UndoCopyFilesCheckedPerUnit = 64;
+
     const application::CancellationToken &cancel() const { return m_cancel; }
     application::ProgressReporter &progress() { return m_progress; }
     // "What is going on right now", shown next to the progress bar.
@@ -709,6 +717,8 @@ private:
         // rounded up and at least one, and one per file in absentByLabel, the same rule the store
         // ticks with (#345).
         std::uint64_t units() const;
+        // The bar's units for noting every file before the first copy.
+        std::uint64_t checkUnits() const;
         static std::uint64_t unitsOf(const std::vector<std::string> &files);
     };
     BackupPlan planBackup(const std::vector<BackupTarget> &targets) const;
@@ -890,6 +900,10 @@ private:
     std::map<std::string, Copied> m_copied;  // normalizedPathKey
     std::uint64_t m_waitsSeen = infrastructure::openFileWaits();
     void noteBeforeCopying(const std::string &file);
+    // backupAllNow()'s two looks at a file it copies: its size and time
+    // before the first copy, its head just before its own.
+    void noteSizeAndTimeBeforeCopying(const std::string &file);
+    void noteHeadBeforeCopying(const std::string &file);
     // Throws when one of them changed. Looks only after a wait.
     void stopIfCopiedFilesChanged();
     // A scratch copy (a redirectWrites() target) or one of its sidecars.

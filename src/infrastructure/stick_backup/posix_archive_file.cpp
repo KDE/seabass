@@ -176,7 +176,18 @@ void PosixArchiveFile::barrier()
     }
 }
 
-void PosixArchiveFile::settle() {}
+void PosixArchiveFile::settle()
+{
+    if (m_mode == OpenMode::ReadOnly) {
+        return;
+    }
+    if (const auto &fails = archiveSettleFailsForTesting()) {
+        if (const int error = fails()) {
+            errno = error;
+            throwIo("write failed on", m_path);
+        }
+    }
+}
 
 #else
 
@@ -323,10 +334,16 @@ void PosixArchiveFile::barrier()
 
 void PosixArchiveFile::settle()
 {
-#if defined(__linux__)
     if (m_mode == OpenMode::ReadOnly) {
         return;
     }
+    if (const auto &fails = archiveSettleFailsForTesting()) {
+        if (const int error = fails()) {
+            errno = error;
+            throwIo("write failed on", m_path);
+        }
+    }
+#if defined(__linux__)
     // Cut back since: nothing past the end is waited for.
     m_settled = std::min(m_settled, m_size);
     m_sent = std::min(m_sent, m_size);
@@ -353,6 +370,20 @@ void PosixArchiveFile::settle()
         }
         m_sent = m_size;
     }
+#elif defined(__APPLE__)
+    // No range to send on its way there: fsync() takes what was appended to
+    // the drive (not through its cache, which is F_FULLFSYNC's, at the
+    // barrier), and so keeps the copy at the stick's pace, one stretch at a
+    // time.
+    if (m_size > m_settled) {
+        if (::fsync(m_fd) != 0) {
+            throwIo("write failed on", m_path);
+        }
+        m_settled = m_sent = m_size;
+        if (const auto &hook = archiveSettledHookForTesting()) {
+            hook(m_settled);
+        }
+    }
 #endif
 }
 
@@ -361,6 +392,12 @@ void PosixArchiveFile::settle()
 std::function<void(std::uint64_t settledTo)> &archiveSettledHookForTesting()
 {
     static std::function<void(std::uint64_t)> hook;
+    return hook;
+}
+
+std::function<int()> &archiveSettleFailsForTesting()
+{
+    static std::function<int()> hook;
     return hook;
 }
 

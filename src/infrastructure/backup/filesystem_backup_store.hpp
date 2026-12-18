@@ -112,6 +112,14 @@ public:
     // totalled from those units is never filled before the copy is done.
     static constexpr std::uint64_t CopyChunkBytes = 1u << 20;
     void setCopyProgress(std::function<void(std::uint64_t unitsDone)> onUnit) { m_onUnit = std::move(onUnit); }
+    // The file a backup() or addToArchive() is copying, and how far: once
+    // before the file is looked at (doneBytes 0, sizeBytes its size or 0
+    // when it is not there), then after each chunk, on the thread doing
+    // the backup. Before the file is looked at, so a caller can note the
+    // file as it is just then; with the bytes, so a label can say how far
+    // a large one is.
+    using CopyingFile = std::function<void(const std::string &file, std::uint64_t doneBytes, std::uint64_t sizeBytes)>;
+    void setCopyingFile(CopyingFile onCopying) { m_onCopying = std::move(onCopying); }
     // How much of the archive goes into the page cache before it is sent
     // on to the medium and waited for (PosixArchiveFile::settle()).
     static constexpr std::uint64_t SettleBytes = 4u << 20;
@@ -276,6 +284,7 @@ private:
     std::string recordedPathFor(const std::filesystem::path &source) const;
     std::function<void(std::size_t done)> m_onFile;
     std::function<void(std::uint64_t unitsDone)> m_onUnit;
+    CopyingFile m_onCopying;
     std::filesystem::path resolveRecordedPath(const std::string &recorded) const;
 
     std::filesystem::path m_baseDirectory;

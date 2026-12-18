@@ -786,6 +786,11 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             }
             ++begun;
             const fs::path source = pathFromUtf8(filePath);
+            if (m_onCopying) {
+                std::error_code sizeAskedEc;
+                const std::uintmax_t sizeAsked = fs::file_size(longPathSafe(source), sizeAskedEc);
+                m_onCopying(filePath, 0, sizeAskedEc ? 0 : static_cast<std::uint64_t>(sizeAsked));
+            }
             // Absent only when the filesystem says so: a file that is there
             // and cannot be looked at would be missing from the record
             // without a word, and the save would go on (#296). Prefixed,
@@ -877,6 +882,9 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             // finishing it inside the attempt listed the file once per
             // attempt.
             std::optional<stick_backup::Zip64Writer::EntrySink> sink;
+            // The bytes told to m_onCopying: a retry starts the file
+            // again, and a label must not step back with it.
+            std::uint64_t copyingTold = 0;
             std::string why;
             // Why the first attempt failed. Off Windows the read is tried
             // once more, and what stops that one (the stick full of what
@@ -926,6 +934,10 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
                             sink->write(std::as_bytes(std::span<const char>(buffer.data(), static_cast<std::size_t>(got))));
                             ++chunks;
                             settleIfDue();
+                            if (m_onCopying && came > copyingTold) {
+                                copyingTold = came;
+                                m_onCopying(filePath, came, total);
+                            }
                             tell(baseUnits + std::min<std::uint64_t>(allotted, chunks));
                         }
                         if (got < want) {

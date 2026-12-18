@@ -11,6 +11,7 @@
 // On Windows the file is really open. Elsewhere, where an open file can be
 // replaced, the refusal comes from fileIsOpenForTesting().
 
+#include <algorithm>
 #include <QString>
 #include <QStringList>
 
@@ -633,6 +634,67 @@ int main()
         check(!ran && read(stick.db) == "theirs" && read(stick.pdb) == "pdb before", "with nothing written");
         infrastructure::backup::FilesystemBackupStore store(pathToUtf8(stick.root / "Seabass" / "backups"));
         check(store.list().empty(), "and no undo record of two states");
+    }
+    {
+        // The other way round: m.db, copied first, is held, and export.pdb,
+        // not copied yet, is changed by the other program during that
+        // wait. Noted only as it was copied, export.pdb would go into the
+        // undo copy as the other program left it and the save would write
+        // over that without a word: the save notes every file before the
+        // first copy, and stops.
+        const Stick stick("changed_before_its_copy");
+        std::atomic<int> asked{0};
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (path != pathToUtf8(stick.db)) {
+                return false;
+            }
+            if (++asked == 2) {
+                write(stick.pdb, "theirs");
+            }
+            return asked < 4;
+        };
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            return path == pathToUtf8(stick.db) && asked < 4;
+        };
+        bool ran = false;
+        const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+        letGo();
+        check(result.error.contains("export.pdb was changed by another program"),
+              "changed before its copy while the undo copy waited, the save stops: " + result.error.toStdString());
+        check(!ran && read(stick.pdb) == "theirs" && read(stick.db) == stick.dbBefore, "with nothing written");
+    }
+    {
+        // The same, and the other program's export.pdb is as long as the
+        // one it replaced and carries its time, as a rewrite within FAT's
+        // two-second step can: written just now, its head was noted before
+        // the first copy, and the change is still seen.
+        const Stick stick("changed_same_size_and_time");
+        const auto pdbTime = fs::last_write_time(stick.pdb);
+        const std::string pdbWas = read(stick.pdb);
+        std::string theirs = pdbWas;
+        std::reverse(theirs.begin(), theirs.end());
+        std::atomic<int> asked{0};
+        infrastructure::fileIsOpenForTesting() = [&](const std::string &path) {
+            if (path != pathToUtf8(stick.db)) {
+                return false;
+            }
+            if (++asked == 2) {
+                write(stick.pdb, theirs);
+                fs::last_write_time(stick.pdb, pdbTime);
+            }
+            return asked < 4;
+        };
+        infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
+            return path == pathToUtf8(stick.db) && asked < 4;
+        };
+        bool ran = false;
+        const SaveLoopResult result = stick.save(writesBoth(stick, ran));
+        letGo();
+        check(theirs != pdbWas && theirs.size() == pdbWas.size(), "the precondition: another export.pdb of the same size");
+        check(result.error.contains("export.pdb was changed by another program"),
+              "changed with the same size and time while the undo copy waited, the save stops: "
+                  + result.error.toStdString());
+        check(!ran && read(stick.pdb) == theirs, "with nothing written");
     }
     {
         const Stick stick("changed_while_set_aside");
