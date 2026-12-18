@@ -216,6 +216,7 @@ ApplicationWindow {
                  + (EditSessionRegistry.queuedImports > 0 ? " " + window.queuedImportsText() : "")
         saveText: "Save"
         discardText: "Discard Changes"
+        goOnText: "Close Seabass"
         // As in the page's own question about leaving: not while the page
         // works out anew what is staged. That can end with nothing to save.
         saveHeld: StackLeave.hostOf(stackView.currentItem)?.saveHeld ?? false

@@ -26,6 +26,10 @@ SeabassDialog {
     // from under the hand about to press it.
     property bool waited: false
     onAboutToShow: dialog.waited = dialog.saveHeld
+    // The wait ended with nothing staged any more: there is nothing to save
+    // or discard, only to stay or to go on.
+    readonly property bool nothingLeft: dialog.waited && !dialog.saveHeld && !dialog.saveOffered
+    property string goOnText: "Leave"
 
     // A count with its noun in English, singular or plural.
     function plural(n, one, many) {
@@ -38,7 +42,7 @@ SeabassDialog {
     severity: SeabassDialog.Warning
     closePolicy: Popup.NoAutoClose
     title: "Unsaved changes"
-    headline: dialog.message
+    headline: dialog.nothingLeft ? "Nothing is waiting to be saved any more." : dialog.message
     detailText: dialog.saveHeld ? "Seabass is still working out what your last answer changes. You can save in a moment."
         : dialog.pendingCount > 0
         ? dialog.plural(dialog.pendingCount, "change is staged and not on the stick yet.",
@@ -64,7 +68,7 @@ SeabassDialog {
         }
         Button {
             objectName: "discardButton"
-            text: dialog.discardText
+            text: dialog.nothingLeft ? dialog.goOnText : dialog.discardText
             DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
             onClicked: {
                 dialog.close();
@@ -90,6 +94,16 @@ SeabassDialog {
     onSaveHeldChanged: {
         dialog.waited = dialog.waited || dialog.saveHeld;
         Qt.callLater(dialog.focusDefault);
+    }
+    // The wait can end while another window is in use: nothing here has the
+    // focus then, so it is looked at again when this window is back.
+    Connections {
+        target: dialog.footer.Window.window
+        function onActiveChanged() {
+            if (dialog.waited) {
+                Qt.callLater(dialog.focusDefault);
+            }
+        }
     }
     function focusDefault() {
         const button = dialog.footerDefaultButton;

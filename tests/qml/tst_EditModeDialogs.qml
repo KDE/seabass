@@ -201,12 +201,48 @@ TestCase {
         } else {
             tryCompare(data.staged ? save : stay, "activeFocus", true);
             compare((data.staged ? save : stay).highlighted, true);
+            compare(findChild(dialog.footer, "discardButton").text, data.staged ? "Discard Changes" : "Leave");
+            compare(dialog.headline === dialog.message, data.staged, "nothing left is not called changes");
         }
         keyClick(Qt.Key_Return);
         tryCompare(dialog, "visible", false);
         compare(saved.count, data.saved);
         compare(rejected.count, data.rejected);
         compare(discarded.count, 0);
+    }
+
+    // The wait ended while another window was in use: back in this one,
+    // Return answers the question.
+    Component { id: otherWindowComponent; Window { width: 100; height: 100 } }
+    function test_aWaitOverInTheBackgroundGetsTheFocusLater_data() {
+        return [{tag: "save", staged: true, saved: 1, rejected: 0},
+                {tag: "nothing staged", staged: false, saved: 0, rejected: 1}];
+    }
+    function test_aWaitOverInTheBackgroundGetsTheFocusLater(data) {
+        const dialog = createTemporaryObject(unsavedComponent, testCase, {pendingCount: 1, saveHeld: true});
+        const saved = createTemporaryObject(spyComponent, testCase, {target: dialog, signalName: "saveRequested"});
+        const rejected = createTemporaryObject(spyComponent, testCase, {target: dialog, signalName: "rejected"});
+        dialog.open();
+        tryCompare(dialog, "opened", true);
+        const button = findChild(dialog.footer, data.staged ? "saveButton" : "stayButton");
+        const here = testCase.Window.window;
+        const other = createTemporaryObject(otherWindowComponent, null);
+        other.show();
+        other.requestActivate();
+        tryCompare(other, "active", true);
+        tryCompare(here, "active", false);
+        dialog.saveHeld = false;
+        dialog.saveOffered = data.staged;
+        wait(50);
+        compare(button.activeFocus, false, "the window in use keeps the keyboard");
+        other.hide();
+        here.requestActivate();
+        tryCompare(here, "active", true);
+        tryCompare(button, "activeFocus", true);
+        keyClick(Qt.Key_Return);
+        tryCompare(dialog, "visible", false);
+        compare(saved.count, data.saved);
+        compare(rejected.count, data.rejected);
     }
 
     // Another question came up on top during the wait (the window's, when it
