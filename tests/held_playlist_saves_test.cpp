@@ -135,6 +135,12 @@ using infrastructure::rekordbox::PdbRowWriter;
 namespace
 {
 
+// A path a hook is given, by `/` or by `\`: the same file on Windows.
+bool isFile(const std::string &path, const fs::path &file)
+{
+    return fs::path(pathFromUtf8(path)) == file;
+}
+
 const QStringList RekordboxOnly{QStringLiteral("rekordbox")};
 const QStringList All{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
 
@@ -1890,7 +1896,7 @@ int main(int argc, char **argv)
         const auto savesThread = std::this_thread::get_id();
         std::atomic<int> refusedAlongside{0};
         infrastructure::fileIsUnreadableForTesting() = [&](const std::string &path) {
-            if (path != pathToUtf8(pdb) || std::this_thread::get_id() == savesThread) {
+            if (!isFile(path, pdb) || std::this_thread::get_id() == savesThread) {
                 return false;
             }
             if (refusedAlongside++ == 0 && changes) {
@@ -1961,8 +1967,9 @@ int main(int argc, char **argv)
             // Held until the save has found it so twice; only on the save's
             // own thread, not by the undo copy alongside.
             const auto holdUntilTriedTwice = [&](const ThreeStick &s) {
-                return [&, held = pathToUtf8(engineDb(s)), from = infrastructure::openFileWaits()](const std::string &path) {
-                    return waits && path == held && std::this_thread::get_id() == savesThread
+                return [&, held = engineDb(s), from = infrastructure::openFileWaits()](const std::string &path) {
+                    // The same file by `/` or by `\` is the same file on Windows.
+                    return waits && isFile(path, held) && std::this_thread::get_id() == savesThread
                         && infrastructure::openFileWaits() - from < 2;
                 };
             };
@@ -2106,7 +2113,7 @@ int main(int argc, char **argv)
                     ++ownCopyHashed;
                     return copyUnreadable;
                 }
-                if (path != pathToUtf8(held)) {
+                if (!isFile(path, held)) {
                     return false;
                 }
                 if (std::this_thread::get_id() != savesThread) {
@@ -2241,7 +2248,7 @@ int main(int argc, char **argv)
         const Catalogs before = catalogsOf(s);
         const QString p = s.pioneerQ();
         const QString e = s.libraryQ();
-        const std::string pdb = pathToUtf8(s.pioneer / "rekordbox" / "export.pdb");
+        const fs::path pdb = s.pioneer / "rekordbox" / "export.pdb";
         std::string theirs = before.pdb;
         theirs[theirs.size() / 2] = static_cast<char>(theirs[theirs.size() / 2] ^ 0x5a);
         const auto savesThread = std::this_thread::get_id();
@@ -2249,7 +2256,8 @@ int main(int argc, char **argv)
         bool gone = false;
         std::uint64_t waitsBefore = 0;
         const auto isHeld = [&](const std::string &path) {
-            if (path != pdb || std::this_thread::get_id() != savesThread || !landing || gone) {
+            if (!isFile(path, pdb) || std::this_thread::get_id() != savesThread
+                || !landing || gone) {
                 return false;
             }
             if (infrastructure::openFileWaits() - waitsBefore < 3) {
