@@ -708,7 +708,8 @@ int main()
         bool ran = false;
         const SaveLoopResult result = stick.save(writesBoth(stick, ran));
         infrastructure::readStopsAtForTesting() = nullptr;
-        check(result.error.isEmpty() && ran && asked == 2,
+        // Asked twice for the undo record, then once for the copy aside.
+        check(result.error.isEmpty() && ran && asked == 3,
               "a read that stopped once and worked the next time lets the save go on: " + result.error.toStdString());
         // The precondition: the abandoned bytes are in the archive. What it
         // lists is a little over 6 MiB; the first try left most of 5 more.

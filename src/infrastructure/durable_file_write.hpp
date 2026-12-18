@@ -112,6 +112,14 @@ bool retryWhileOpen(const std::string &path, const std::function<bool()> &attemp
 // works on a later try always counts as a wait (openFileWaits()).
 bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt);
 
+// Why the bytes of `path`, a file that is there, do not all come: the disk
+// gives a read error, or stops short of the file's size (#295). Empty when
+// they all come, and whenever it is something else or not known to be
+// this: somebody has the file open, this user may not read it, it changed
+// meanwhile. Reads the whole file, so it is asked only after a read of it
+// failed. A stick taken out reads the same: the caller looks for that.
+std::string damageReading(const std::string &path);
+
 // How many tries have failed for an open file in the functions above and in
 // the durable writes, on this thread: one seen open, or one that worked on a
 // later try. A try that fails for another reason, and fails again, does not

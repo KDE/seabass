@@ -11,6 +11,7 @@
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/unreadable_for_testing.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "infrastructure/work_counters.hpp"
 
 #include <algorithm>
@@ -790,6 +791,63 @@ bool readWhileOpen(const std::string &path, const std::function<bool()> &attempt
     // something was in the way. A plain read error is no wait.
     waits += done && waits == before ? 1 : 0;
     return done;
+}
+
+std::string damageReading(const std::string &path)
+{
+    const auto held = [&path] {
+        return fileIsHeldOpen(path) || unreadableForTesting(path);
+    };
+    const fs::path file = longPathSafe(pathFromUtf8(path));
+    std::error_code ec;
+    if (held() || !fs::is_regular_file(file, ec) || ec) {
+        return {};
+    }
+    const std::uintmax_t size = fs::file_size(file, ec);
+    if (ec) {
+        return {};
+    }
+#if defined(_WIN32)
+    // The stream gives no reason that tells damage from a refusal.
+    HANDLE h =
+        CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD error = GetLastError();
+        const bool damage = error == ERROR_CRC || error == ERROR_SECTOR_NOT_FOUND || error == ERROR_READ_FAULT || error == ERROR_IO_DEVICE
+            || error == ERROR_FILE_CORRUPT || error == ERROR_DISK_CORRUPT;
+        return damage ? "it does not open (" + std::system_category().message(static_cast<int>(error)) + ")" : std::string();
+    }
+    CloseHandle(h);
+#endif
+    errno = 0;
+    std::ifstream in(file, std::ios::binary);
+    if (!in.is_open()) {
+        const int error = errno;
+        bool damage = error == EIO || error == EBADMSG;
+#if defined(EUCLEAN)
+        damage = damage || error == EUCLEAN;
+#endif
+        return damage ? "it does not open (" + std::generic_category().message(error) + ")" : std::string();
+    }
+    std::optional<std::size_t> stopAt;
+    if (const auto &hook = readStopsAtForTesting()) {
+        stopAt = hook(path);
+    }
+    // Counted against the size: a read that stops at a bad sector can leave
+    // the stream as the end of the file does (readWholeFile()).
+    std::string buffer(std::size_t{1} << 20, '\0');
+    std::uintmax_t came = 0;
+    while (came < size && in) {
+        in.read(buffer.data(), static_cast<std::streamsize>(std::min<std::uintmax_t>(buffer.size(), size - came)));
+        came += static_cast<std::uintmax_t>(in.gcount());
+    }
+    if (stopAt) {
+        came = std::min<std::uintmax_t>(came, *stopAt);
+    }
+    if (came == size || fs::file_size(file, ec) != size || ec || held()) {
+        return {};
+    }
+    return std::to_string(came) + " of its " + std::to_string(size) + " bytes came";
 }
 
 namespace

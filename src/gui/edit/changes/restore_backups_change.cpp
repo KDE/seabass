@@ -69,6 +69,13 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
     // Everything the restores are about to overwrite, so a failure part-way
     // is rolled back rather than left half undone.
     std::set<std::string> analysisFilesCovered;
+    // Damaged on the stick, so there is no copy of them: the undo replaces
+    // them all the same, and names them (#295).
+    std::set<std::string> uncopied;
+    const auto protect = [&](const std::string &file) {
+        const std::vector<std::string> damaged = ctx.protectForUndo(file);
+        uncopied.insert(damaged.begin(), damaged.end());
+    };
     for (const UndoableBackup &backup : m_backups) {
         infrastructure::backup::FilesystemBackupStore store(backup.backupDir.toStdString());
         for (const application::BackupRecord &record : store.list()) {
@@ -76,7 +83,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                 continue;
             }
             for (const std::string &file : record.filePaths) {
-                ctx.protectForThisChange(file);
+                protect(file);
                 if (infrastructure::isAnalysisFilePath(file)) {
                     analysisFilesCovered.insert(file);
                 }
@@ -84,7 +91,7 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
             // Files the save created, which the restore removes: a
             // rollback has to bring them back too.
             for (const std::string &file : record.absentPaths) {
-                ctx.protectForThisChange(file);
+                protect(file);
                 if (infrastructure::isAnalysisFilePath(file)) {
                     analysisFilesCovered.insert(file);
                 }
@@ -137,6 +144,9 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                                                            : QStringLiteral(" Nothing it had restored was kept.")));
         }
         restored++;
+        for (const std::string &file : store.lastRestoreUncopied()) {
+            uncopied.insert(file);
+        }
         kept += store.lastRestoreKept().size();
     }
     ctx.log().record("undo: restored " + std::to_string(restored) + " backup(s) of the last save");
@@ -145,6 +155,25 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
                                       : QStringLiteral("%1 analysis files stay").arg(kept))
                            + QStringLiteral(" as the last save made it: the file it replaced is no longer on the stick "
                                             "under the name it was set aside with."));
+    }
+
+    if (!uncopied.empty()) {
+        constexpr std::size_t MostNamed = 5;
+        QStringList names;
+        for (const std::string &file : uncopied) {
+            ctx.log().record("undo: no copy was kept of " + file + ", which was damaged on the stick");
+            if (static_cast<std::size_t>(names.size()) < MostNamed) {
+                names << QString::fromStdString(pathToUtf8(pathFromUtf8(file).filename()));
+            }
+        }
+        if (uncopied.size() > MostNamed) {
+            names << QStringLiteral("%1 more").arg(uncopied.size() - MostNamed);
+        }
+        ctx.addSummaryNote((uncopied.size() == 1 ? QStringLiteral("One file was damaged on the stick")
+                                                 : QStringLiteral("%1 files were damaged on the stick").arg(uncopied.size()))
+                           + QStringLiteral(" (%1), so no copy was kept before the undo replaced or removed %2. Check the "
+                                            "stick for errors.")
+                                 .arg(names.join(QStringLiteral(", ")), uncopied.size() == 1 ? QStringLiteral("it") : QStringLiteral("them")));
     }
 
     // A save stopped mid-write (a pull, a crash) can leave writeFileDurablyAtomic()'s

@@ -665,6 +665,15 @@ BackupRecord FilesystemBackupStore::backup(const std::vector<std::string> &fileP
 BackupRecord FilesystemBackupStore::backup(const std::vector<std::string> &filePaths, const std::string &label,
                                           const std::vector<std::string> &absentPaths, BackupOrigin origin)
 {
+    return makeRecord(filePaths, label, absentPaths, origin, {});
+}
+
+BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &filePaths,
+                                               const std::string &label,
+                                               const std::vector<std::string> &absentPaths,
+                                               BackupOrigin origin,
+                                               const MayLeaveOut &mayLeaveOut)
+{
     // Refused before the record's folder is made: a file that is there
     // after all needs a copy.
     Manifest absentOnly;
@@ -693,7 +702,7 @@ BackupRecord FilesystemBackupStore::backup(const std::vector<std::string> &fileP
     std::vector<std::pair<std::string, std::string>> written;
     std::uint64_t archiveBytes = 0;
     try {
-        std::tie(written, archiveBytes) = writeArchiveEntries(dir, filePaths);
+        std::tie(written, archiveBytes) = writeArchiveEntries(dir, filePaths, mayLeaveOut);
         Manifest manifest;
         manifest.version = ManifestFormatVersion;
         manifest.origin = origin;
@@ -723,9 +732,8 @@ BackupRecord FilesystemBackupStore::backup(const std::vector<std::string> &fileP
     return record;
 }
 
-
 std::pair<std::vector<std::pair<std::string, std::string>>, std::uint64_t>
-FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vector<std::string> &filePaths)
+FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vector<std::string> &filePaths, const MayLeaveOut &mayLeaveOut)
 {
     // Carry whatever the archive already holds, so an append lists the
     // earlier entries in the new central directory too.
@@ -985,14 +993,19 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             }
             if (!copied || !sink) {
                 sink.reset();
+                const std::string note = infrastructure::lastReplaceNote();
+                if (mayLeaveOut && mayLeaveOut(filePath)) {
+                    units += allotted;
+                    tell(units);
+                    continue;
+                }
                 // The first try's reason first: a later one may only be
                 // what the first left behind.
                 std::string reason = firstWhy.empty() ? why : firstWhy;
                 if (!firstWhy.empty() && !why.empty() && why != firstWhy) {
                     reason += ", and on the next try " + why;
                 }
-                throw std::runtime_error("could not read " + pathToUtf8(source) + " to back it up"
-                                         + (reason.empty() ? "" : ": " + reason) + infrastructure::lastReplaceNote());
+                throw std::runtime_error("could not read " + pathToUtf8(source) + " to back it up" + (reason.empty() ? "" : ": " + reason) + note);
             }
             sink->finish();
             sink.reset();
@@ -1488,6 +1501,7 @@ bool FilesystemBackupStore::restore(const std::string &id)
     m_lastRestoreMoves.clear();
     m_lastRestoreLeftMoves = false;
     m_lastRestoreKept.clear();
+    m_lastRestoreUncopied.clear();
     // An answer, never an exception: the callers decide on the bool and
     // say lastRestoreError(). restoreUnguarded() catches what it can put
     // right itself (a move note that cannot be written, below); this is
@@ -1697,8 +1711,25 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         // move it undoes is noted there the other way round, so the
         // restore can itself be undone. None when there is nothing to
         // copy and nothing to move: an empty record nothing removes.
+        //
+        // A file that is damaged on the stick has no copy to keep: it is
+        // left out, named (lastRestoreUncopied()), and replaced all the
+        // same, or it would stop the very restore that mends it (#295).
+        // Any other file that does not read still refuses the restore.
+        const auto damaged = [this, &dir](const std::string &file) {
+            if (damageReading(file).empty() || !recordStillThere(dir)) {
+                return false;
+            }
+            m_lastRestoreUncopied.push_back(file);
+            return true;
+        };
         try {
-            m_lastPreRestoreId = backup(currentPaths, "pre-restore", BackupOrigin::UserRequested).id;
+            const BackupRecord copy = makeRecord(currentPaths, "pre-restore", {}, BackupOrigin::UserRequested, damaged);
+            if (copy.filePaths.empty() && moves.empty()) {
+                remove(copy.id); // every file was left out
+            } else {
+                m_lastPreRestoreId = copy.id;
+            }
         } catch (const std::exception &e) {
             m_lastRestoreError = std::string("could not keep a copy of what the restore would overwrite: ") + e.what();
             return false;

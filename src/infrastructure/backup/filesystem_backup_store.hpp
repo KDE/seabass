@@ -178,6 +178,14 @@ public:
     // Files the record says the save made new, left by the last restore():
     // the one each took the place of is no longer where it was set aside.
     const std::vector<std::string> &lastRestoreKept() const { return m_lastRestoreKept; }
+    // Files the last restore() replaced or removed without a copy of them in
+    // its pre-restore record, as they are damaged on the stick and do not
+    // read (#295): that record does not name them, so undoing the restore
+    // leaves them alone.
+    const std::vector<std::string> &lastRestoreUncopied() const
+    {
+        return m_lastRestoreUncopied;
+    }
     // Set by the last restore() or addToArchive() when the record's
     // archive ended in a torn append (a crash or a pulled stick part-way
     // through an earlier addToArchive()) and was read from the last end
@@ -249,9 +257,18 @@ private:
                             std::string *failure, std::size_t *filesWritten);
     // Appends `filePaths` to the archive in `dir`, returns the entry
     // name / recorded path pairs actually written and the archive's new
-    // size. Shared by backup() and addToArchive().
+    // size. Shared by backup() and addToArchive(). A file that cannot be
+    // read fails the whole call, unless `mayLeaveOut` answers true for it:
+    // then the record goes without it. Only a restore's own copy of what
+    // it replaces gives one (#295).
+    using MayLeaveOut = std::function<bool(const std::string &filePath)>;
     std::pair<std::vector<std::pair<std::string, std::string>>, std::uint64_t>
-    writeArchiveEntries(const std::filesystem::path &dir, const std::vector<std::string> &filePaths);
+    writeArchiveEntries(const std::filesystem::path &dir, const std::vector<std::string> &filePaths, const MayLeaveOut &mayLeaveOut = {});
+    application::BackupRecord makeRecord(const std::vector<std::string> &filePaths,
+                                         const std::string &label,
+                                         const std::vector<std::string> &absentPaths,
+                                         application::BackupOrigin origin,
+                                         const MayLeaveOut &mayLeaveOut);
     std::string recordedPathFor(const std::filesystem::path &source) const;
     std::function<void(std::size_t done)> m_onFile;
     std::function<void(std::uint64_t unitsDone)> m_onUnit;
@@ -265,6 +282,7 @@ private:
     std::vector<Moved> m_lastRestoreMoves;
     bool m_lastRestoreLeftMoves = false;
     std::vector<std::string> m_lastRestoreKept;
+    std::vector<std::string> m_lastRestoreUncopied;
     // restore() without its catch-all; see restore().
     bool restoreUnguarded(const std::string &id);
 

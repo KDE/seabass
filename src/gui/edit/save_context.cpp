@@ -36,6 +36,7 @@
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/logging/file_operation_log.hpp"
+#include "infrastructure/whole_file.hpp"
 
 namespace seabass::gui
 {
@@ -1428,6 +1429,16 @@ void SaveContext::protectForThisChange(const std::string &file)
     }
 }
 
+std::vector<std::string> SaveContext::protectForUndo(const std::string &file)
+{
+    std::vector<std::string> damaged;
+    noteEngineDbWrite(file);
+    if (m_inChange) {
+        protectFiles({file}, &damaged);
+    }
+    return damaged;
+}
+
 void SaveContext::noteBeforeCopying(const std::string &file)
 {
     const std::string key = application::normalizedPathKey(file);
@@ -1459,14 +1470,14 @@ void SaveContext::stopIfCopiedFilesChanged()
     m_waitsSeen = infrastructure::openFileWaits();
 }
 
-void SaveContext::protectFiles(const std::vector<std::string> &files)
+void SaveContext::protectFiles(const std::vector<std::string> &files, std::vector<std::string> *damaged)
 {
     const std::size_t checkpointsBefore = m_checkpoints.size();
     const std::size_t saveCheckpointsBefore = m_saveCheckpoints.size();
     try {
         for (const std::string &file : files) {
             if (!file.empty()) {
-                protectFile(file);
+                protectFile(file, damaged);
             }
         }
         stopIfCopiedFilesChanged();
@@ -1486,7 +1497,7 @@ void SaveContext::protectFiles(const std::vector<std::string> &files)
     }
 }
 
-void SaveContext::protectFile(const std::string &file)
+void SaveContext::protectFile(const std::string &file, std::vector<std::string> *damaged)
 {
     const std::string target = writeTargetFor(file);
     // A SQLite database is its sidecars too. Absent ones are recorded as
@@ -1579,14 +1590,28 @@ void SaveContext::protectFile(const std::string &file)
             const bool copied = infrastructure::readWhileOpen(member, [&] {
                 copyEc.clear();
                 fs::copy_file(memberPath, copy, fs::copy_options::overwrite_existing, copyEc);
+                if (const auto &hook = infrastructure::readStopsAtForTesting(); !copyEc && hook && hook(member)) {
+                    copyEc = std::make_error_code(std::errc::io_error);
+                }
                 return !copyEc;
             });
             if (!copied) {
-                throw std::runtime_error("could not copy " + member + " aside before writing it"
-                                         + (copyEc ? ": " + copyEc.message() : std::string())
-                                         + infrastructure::lastReplaceNote());
+                const std::string note = infrastructure::lastReplaceNote();
+                const std::string damage = damaged ? infrastructure::damageReading(member) : std::string();
+                if (damage.empty() || !settled()) {
+                    throw std::runtime_error("could not copy " + member + " aside before writing it" + (copyEc ? ": " + copyEc.message() : std::string())
+                                             + note);
+                }
+                std::error_code removeEc;
+                fs::remove(copy, removeEc); // what came of it
+                checkpoint.copy.clear();
+                checkpoint.damaged = true;
+                damaged->push_back(member);
+                if (hasStick()) {
+                    log().record("save: " + member + " is damaged and could not be copied aside (" + damage + ")");
+                }
             }
-            checkpoint.asUndoCopyBegan = asItBeganBefore && asItBegan();
+            checkpoint.asUndoCopyBegan = copied && asItBeganBefore && asItBegan();
         }
         if (firstInSave) {
             // Only once the copy exists: a copy that threw above leaves the
@@ -1992,6 +2017,15 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
         try {
             if (!mayWrite) {
                 throw std::runtime_error("could not put back " + it->original + ": the stick is not there");
+            }
+            if (it->damaged) {
+                // Before the branch below, which would remove it.
+                if (!infrastructure::damageReading(it->original).empty()) {
+                    continue; // as it was: nothing has written it
+                }
+                throw std::runtime_error(it->original
+                                         + " was damaged on the stick before this undo, so there is no copy of it to "
+                                           "put back, and it stays as the undo left it");
             }
             std::error_code ec;
             if (it->copy.empty()) {

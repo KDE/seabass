@@ -389,6 +389,15 @@ public:
     // rollback writes it over the other program's change.
     void beginChange(const std::vector<BackupTarget> &declared);
     void protectForThisChange(const std::string &file);
+    // The same for a file an undo replaces or removes, which goes on when
+    // the file is damaged on the stick and cannot be copied (#295): nothing
+    // the undo does can lose what does not read, and it may be what mends
+    // it. Returns the files it has no copy of, the database's sidecars
+    // too. A rollback never removes or empties one of those: still damaged,
+    // it was not written; written since, it stays, and the rollback says
+    // it is not complete. A file that does not read for another reason
+    // (another program has it open) throws as above.
+    std::vector<std::string> protectForUndo(const std::string &file);
     // Writes to `liveFile` land in `writtenFile` for the rest of this save
     // (a scratch copy), so that is the file a failed change must put back.
     void redirectWrites(const std::string &liveFile, const std::string &writtenFile);
@@ -805,11 +814,14 @@ private:
     struct Checkpoint
     {
         std::string original;
-        std::string copy;  // empty when the file did not exist
+        std::string copy; // empty when the file did not exist, or `damaged`
         // The copy is the file as it was before the save, and the save's
         // own (m_saveCheckpoints holds it too, in m_saveCheckpointDir): a
         // change that drops this checkpoint must not delete the copy.
         bool keptForSave = false;
+        // The file was there and could not be copied: damaged on the stick
+        // (protectForUndo()).
+        bool damaged = false;
         // The copy holds the file as it was when the undo copy alongside
         // began (m_undoCopyBefore), as its stamp says right before and right
         // after it was taken: not one another program changed in between.
@@ -860,8 +872,10 @@ private:
     // the next open: its sidecars are renamed out of reach. True when it
     // was one of those.
     bool setAsideMixedSidecars(const std::string &dbPath, const std::set<std::string> &notPutBack);
-    void protectFiles(const std::vector<std::string> &files);
-    void protectFile(const std::string &file);
+    // With `damaged`, a file that is damaged on the stick is added to it
+    // rather than refused.
+    void protectFiles(const std::vector<std::string> &files, std::vector<std::string> *damaged = nullptr);
+    void protectFile(const std::string &file, std::vector<std::string> *damaged);
     // The files copied (into the undo record, or aside for a rollback) that
     // the save has not yet been cleared to write, as they were just before:
     // after a wait for an open file every one must still be like that, or

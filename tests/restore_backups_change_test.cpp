@@ -33,8 +33,11 @@
 #include "gui/qt_path.hpp"
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/unreadable_for_testing.hpp"
+#include "infrastructure/whole_file.hpp"
 #include "scratch_path.hpp"
 
 using namespace seabass;
@@ -119,6 +122,40 @@ SaveLoopResult runUndo(const fs::path &pioneer, const std::vector<UndoableBackup
 SaveLoopResult runUndo(const SavedStick &saved)
 {
     return runUndo(saved.pioneer, saved.backups);
+}
+
+// While it lives, `file` reads as on a bad sector: three bytes come, then
+// none, for as long as it holds `damaged`. Written anew, it reads whole.
+struct DamagedFile {
+    DamagedFile(const fs::path &file, const std::string &damaged)
+    {
+        seabass::infrastructure::readStopsAtForTesting() =
+            [name = seabass::pathToUtf8(file), file, damaged](const std::string &path) -> std::optional<std::size_t> {
+            return path == name && read(file) == damaged ? std::optional<std::size_t>(3) : std::nullopt;
+        };
+    }
+    ~DamagedFile()
+    {
+        seabass::infrastructure::readStopsAtForTesting() = nullptr;
+    }
+    DamagedFile(const DamagedFile &) = delete;
+    DamagedFile &operator=(const DamagedFile &) = delete;
+};
+
+// What an undo copied aside before it wrote: the files of every record it
+// made, by the file names they hold.
+std::vector<std::string> keptBeforeTheUndo(const fs::path &stick)
+{
+    std::vector<std::string> names;
+    FilesystemBackupStore store(seabass::pathToUtf8(stick / "Seabass" / "backups"));
+    for (const auto &record : store.list()) {
+        if (record.label == "pre-restore") {
+            for (const std::string &file : record.filePaths) {
+                names.push_back(seabass::pathToUtf8(seabass::pathFromUtf8(file).filename()));
+            }
+        }
+    }
+    return names;
 }
 
 }  // namespace
@@ -523,6 +560,103 @@ int main()
         }
     }
     std::cout << "case 12 (an undo whose set-aside file is gone keeps the new one and says so) OK\n";
+
+    // 13. A file the undo replaces is damaged on the stick, so it cannot
+    //     be copied aside first (#295). The undo puts both files back all
+    //     the same, names the one it kept no copy of, and no record says
+    //     it holds that file.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged");
+        const SavedStick saved(scratch.path);
+        const DamagedFile damaged(saved.anlz, "anlz-after");
+        const SaveLoopResult result = runUndo(saved);
+        const QString notes = result.notes.join(QLatin1Char(' '));
+        const std::vector<std::string> kept = keptBeforeTheUndo(scratch.path);
+        if (!result.error.isEmpty() || read(saved.anlz) != "anlz-before" || read(saved.pdb) != "pdb-before" || !notes.contains(QStringLiteral("ANLZ0000.EXT"))
+            || !notes.contains(QStringLiteral("damaged")) || kept != std::vector<std::string>{"export.pdb"}) {
+            std::cerr << "FAILED: an undo over a damaged file: \"" << read(saved.anlz) << "\" \"" << read(saved.pdb) << "\" " << result.error.toStdString()
+                      << " notes: " << notes.toStdString() << " kept " << kept.size() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 13 (an undo replaces a damaged file and names it) OK\n";
+
+    // 14. That undo fails at the next file (a folder has the name of the
+    //     temporary it is written to). Going back, the damaged file was
+    //     replaced already and has no copy to go back to: it stays as the
+    //     undo put it, never emptied or removed as one that was not there,
+    //     and the error says so.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_fails");
+        const SavedStick saved(scratch.path);
+        fs::create_directories(pathFromUtf8(seabass::pathToUtf8(saved.pdb) + ".tmp-seabass-write") / "in the way");
+        const DamagedFile damaged(saved.anlz, "anlz-after");
+        const SaveLoopResult result = runUndo(saved);
+        if (result.failedId != "undo:last-save" || !fs::exists(saved.anlz) || read(saved.anlz) != "anlz-before" || read(saved.pdb) != "pdb-after"
+            || result.rolledBack || !result.error.contains(QStringLiteral("ANLZ0000.EXT was damaged"))) {
+            std::cerr << "FAILED: an undo over a damaged file that fails later: \"" << read(saved.anlz) << "\" \"" << read(saved.pdb) << "\" rolled back "
+                      << result.rolledBack << " " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 14 (an undo that fails leaves a replaced damaged file in place) OK\n";
+
+    // 15. It fails before it reaches the damaged file: that one is as it
+    //     was, and the other goes back to what it was before the undo.
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_damaged_untouched");
+        const SavedStick saved(scratch.path);
+        fs::create_directories(pathFromUtf8(seabass::pathToUtf8(saved.pdb) + ".tmp-seabass-write") / "in the way");
+        const DamagedFile damaged(saved.pdb, "pdb-after");
+        const SaveLoopResult result = runUndo(saved);
+        if (result.failedId != "undo:last-save" || read(saved.anlz) != "anlz-after" || read(saved.pdb) != "pdb-after" || !result.rolledBack) {
+            std::cerr << "FAILED: an undo that fails at a damaged file: \"" << read(saved.anlz) << "\" \"" << read(saved.pdb) << "\" rolled back "
+                      << result.rolledBack << " " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 15 (an undo that fails at a damaged file leaves it as it was) OK\n";
+
+    // 16. A file another program has open does not read either, and that is
+    //     not damage: the undo is refused and writes nothing (#271).
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_undo_held");
+        const SavedStick saved(scratch.path);
+        const DamagedFile damaged(saved.anlz, "anlz-after");
+        const seabass::infrastructure::NeverWait noWait;
+        seabass::infrastructure::fileIsUnreadableForTesting() = [name = seabass::pathToUtf8(saved.anlz)](const std::string &path) {
+            return path == name;
+        };
+        const SaveLoopResult result = runUndo(saved);
+        seabass::infrastructure::fileIsUnreadableForTesting() = nullptr;
+        if (result.failedId != "undo:last-save" || read(saved.anlz) != "anlz-after" || read(saved.pdb) != "pdb-after"
+            || !result.error.contains(QStringLiteral("ANLZ0000.EXT aside"))) {
+            std::cerr << "FAILED: an undo over a file another program has open: \"" << read(saved.anlz) << "\" " << result.error.toStdString() << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 16 (an undo is refused for a file another program has open) OK\n";
+
+    // 17. Any other change is refused for a damaged file, as before (#292).
+    {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_change_damaged");
+        const SavedStick saved(scratch.path);
+        const DamagedFile damaged(saved.anlz, "anlz-after");
+        CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), {}, seabass::gui::pathToQString(saved.pioneer), {});
+        ctx.beginChange({});
+        std::string refused;
+        try {
+            ctx.protectForThisChange(seabass::pathToUtf8(saved.anlz));
+        } catch (const std::exception &e) {
+            refused = e.what();
+        }
+        if (refused.find("ANLZ0000.EXT aside") == std::string::npos) {
+            std::cerr << "FAILED: a change over a damaged file was not refused: " << refused << std::endl;
+            return 1;
+        }
+    }
+    std::cout << "case 17 (an ordinary change is refused for a damaged file) OK\n";
 
     std::cout << "restore_backups_change_test: all cases passed\n";
     return 0;
