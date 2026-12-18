@@ -843,6 +843,29 @@ int main(int argc, char **argv)
                   << " does not make the next backup forget the damaged file) OK\n";
     }
 
+    // ---- A first backup that comes to nothing takes a stale list of damaged files with it (review of #299) ----
+    {
+        const fs::path neverMade = damagedDir / "never-made.zip";
+        assert(!fs::exists(neverMade));
+        writeFile(journal::damagedListPathFor(neverMade), "Contents/track.mp3\n");  // left by a backup that is gone
+        auto options = backupOptionsFor(stick, neverMade);
+        seabass::application::CancellationToken cancel;
+        options.cancel = cancel;
+        options.onProgress = [&cancel](const seabass::application::BackupProgress &progress) {
+            if (progress.phase == seabass::application::BackupProgress::Phase::Reading) {
+                cancel.cancel();
+            }
+        };
+        auto outcome = BackupStick::execute(options);
+        std::cout << "first backup cancelled before a file was done: status " << static_cast<int>(outcome.status) << " " << outcome.message << "\n";
+        assert(outcome.pending && "a cancelled run waits to be kept or discarded");
+        outcome.pending->discard();
+        outcome.pending.reset();
+        assert(!fs::exists(neverMade) && "a first backup that came to nothing leaves no archive");
+        assert(!fs::exists(journal::damagedListPathFor(neverMade)) && "and no list of damaged files for the next one of that name");
+        std::cout << "case 12d (a first backup that comes to nothing removes the list of damaged files) OK\n";
+    }
+
     // ---- preLength 0, but the archive does not open: still cut to nothing ----
     {
         const fs::path garbagePath = damagedDir / "garbage.zip";

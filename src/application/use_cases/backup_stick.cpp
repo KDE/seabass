@@ -245,7 +245,8 @@ struct OpenedArchive
                 if (damagedEntries.size() != alreadyWritten
                     && !infrastructure::stick_backup::journal::writeDamagedList(options.archivePath, damagedEntries)) {
                     // Without the list a mending run that stops leaves the next one knowing nothing.
-                    error = "could not write the list of damaged files of this backup beside it, so the backup was not started";
+                    error = "Could not write the list of damaged files beside this backup, so the backup was not started. "
+                            "Check that the backup folder has free space and is not write-protected, then start the backup again.";
                     return false;
                 }
             } else {
@@ -295,6 +296,7 @@ struct OpenedArchive
         // run that only meant to roll itself back.
         existedBefore = readable().size() > 0;
         if (!existedBefore) {
+            damagedEntries.clear();  // a list left beside an archive that is not there is no one's
             return true;
         }
         // All three of these refusals leave the person stuck unless the

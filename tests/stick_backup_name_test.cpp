@@ -709,6 +709,10 @@ int main(int argc, char **argv)
         writeFile(BackupStick::journalPathFor(b), "another archive's");
         stays();
         fs::remove(BackupStick::journalPathFor(b));
+        // Or by a list of damaged files that a kept first backup under that name left (#299).
+        writeFile(seabass::infrastructure::stick_backup::journal::damagedListPathFor(b), "Contents/x.mp3\n");
+        stays();
+        fs::remove(seabass::infrastructure::stick_backup::journal::damagedListPathFor(b));
         // A folder where the journal would be: Linux and Windows alike
         // count it as something there, so the name is not taken over it.
         fs::create_directory(BackupStick::journalPathFor(b));
