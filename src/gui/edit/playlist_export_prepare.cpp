@@ -356,36 +356,6 @@ const domain::CatalogRowRef *rowIn(const domain::Track &track, const std::string
     return nullptr;
 }
 
-// What differs between the same track on both sticks, compared library
-// by library where both have a row: the cues (colours aside) and the
-// tempo. Empty when nothing does.
-std::string differenceOf(const domain::Track &a, const domain::Track &b)
-{
-    std::vector<std::string> what;
-    bool cues = false;
-    bool tempo = false;
-    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
-        const domain::CatalogRowRef *left = rowIn(a, format);
-        const domain::CatalogRowRef *right = rowIn(b, format);
-        if (left == nullptr || right == nullptr) {
-            continue;
-        }
-        if (!cues && !domain::sameCuesForSync(left->cues, right->cues, domain::CueFallbackToleranceMs)) {
-            cues = true;
-            what.push_back("the cues differ in " + domain::catalogDisplayName(format));
-        }
-        if (!tempo && std::abs(left->bpm - right->bpm) > 0.05) {
-            tempo = true;
-            what.push_back("the tempo differs in " + domain::catalogDisplayName(format));
-        }
-    }
-    std::string text;
-    for (const std::string &one : what) {
-        text += (text.empty() ? "" : "; ") + one;
-    }
-    return text;
-}
-
 // What A has of a track besides its file, for ImportTrackChange.
 StickTrackSource stickSourceOf(const domain::Track &track, const QString &pioneerRoot, const QString &enginePath)
 {
@@ -492,6 +462,55 @@ std::string verdictWords(const domain::ImportPlanEntry &entry)
 }
 
 }  // namespace
+
+namespace playlist_export_rules
+{
+
+Difference differenceOf(const domain::Track &a, const domain::Track &b)
+{
+    Difference difference;
+    std::vector<std::string> what;
+    for (const char *format : {"rekordbox", "onelibrary", "engine"}) {
+        const domain::CatalogRowRef *left = rowIn(a, format);
+        const domain::CatalogRowRef *right = rowIn(b, format);
+        if (left == nullptr || right == nullptr) {
+            continue;
+        }
+        if (!difference.cues && !domain::sameCuesForSync(left->cues, right->cues, domain::CueFallbackToleranceMs)) {
+            difference.cues = true;
+            difference.cuesOnA = static_cast<int>(left->cues.size());
+            difference.cuesOnB = static_cast<int>(right->cues.size());
+            what.push_back("the cues differ in " + domain::catalogDisplayName(format)
+                           + (left->cues.size() == right->cues.size() ? " (as many, but not the same ones)" : ""));
+        }
+        if (!difference.tempo && std::abs(left->bpm - right->bpm) > 0.05) {
+            difference.tempo = true;
+            difference.bpmOnA = left->bpm;
+            difference.bpmOnB = right->bpm;
+            what.push_back("the tempo differs in " + domain::catalogDisplayName(format));
+        }
+    }
+    for (const std::string &one : what) {
+        difference.text += (difference.text.empty() ? "" : "; ") + one;
+    }
+    return difference;
+}
+
+void askAboutDifference(PlaylistExportRow &row, const Difference &difference)
+{
+    row.status = PlaylistExportRow::Status::Differs;
+    row.reason = difference.text;
+    if (difference.cues) {
+        row.sourceCueCount = difference.cuesOnA;
+        row.targetCueCount = difference.cuesOnB;
+    }
+    if (difference.tempo) {
+        row.sourceBpm = difference.bpmOnA;
+        row.targetBpm = difference.bpmOnB;
+    }
+}
+
+}  // namespace playlist_export_rules
 
 PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &request,
                                              const application::CancellationToken &cancel)
@@ -840,12 +859,11 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
             row.targetFile = onB.filePath;
             row.targetCueCount = cueCountOf(onB);
             row.targetBpm = onB.bpm;
-            const std::string differs = differenceOf(track, onB);
-            if (differs.empty()) {
+            const auto difference = playlist_export_rules::differenceOf(track, onB);
+            if (difference.text.empty()) {
                 row.status = Row::Status::OnTarget;
             } else {
-                row.status = Row::Status::Differs;
-                row.reason = differs;
+                playlist_export_rules::askAboutDifference(row, difference);
                 const auto chosen = request.choices.differing.find(track.filePath);
                 if (chosen != request.choices.differing.end()) {
                     row.answered = true;
@@ -1078,10 +1096,9 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 if (onB != targetTracks.end() && onA != sourceTrackOf.end()) {
                     row.targetCueCount = cueCountOf(*onB);
                     row.targetBpm = onB->bpm;
-                    const std::string differs = differenceOf(*onA->second, *onB);
-                    if (!differs.empty()) {
-                        row.status = Row::Status::Differs;
-                        row.reason = differs;
+                    const auto difference = playlist_export_rules::differenceOf(*onA->second, *onB);
+                    if (!difference.text.empty()) {
+                        playlist_export_rules::askAboutDifference(row, difference);
                         row.answered = false;
                         row.choice.clear();
                         const auto chosen = request.choices.differing.find(row.sourceFile);

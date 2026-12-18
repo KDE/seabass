@@ -319,6 +319,64 @@ void semicolonsOffered()
     std::cout << "the name offered for a ';' title: no ';', none at either end OK\n";
 }
 
+// Each library's row of the track, with that library's tempo.
+seabass::domain::Track withTempos(const std::vector<std::pair<std::string, double>> &tempos)
+{
+    seabass::domain::Track track;
+    track.bpm = tempos.front().second;
+    for (const auto &[format, bpm] : tempos) {
+        seabass::domain::CatalogRowRef row;
+        row.format = format;
+        row.bpm = bpm;
+        track.catalogRows.push_back(row);
+    }
+    return track;
+}
+
+// The tempo differs in Engine alone, and the track's own (rekordbox's) is
+// the same on both sticks: the page is given Engine's two, not "126.50
+// BPM" twice under "the tempo differs".
+void theTemposThatDiffer()
+{
+    const auto a = withTempos({{"rekordbox", 126.5}, {"engine", 126.5}});
+    const auto b = withTempos({{"rekordbox", 126.5}, {"engine", 126.0}});
+    PlaylistExportRow row;
+    row.sourceBpm = a.bpm;
+    row.targetBpm = b.bpm;
+    askAboutDifference(row, differenceOf(a, b));
+    require(row.status == PlaylistExportRow::Status::Differs && row.reason == "the tempo differs in Engine",
+            "asked about Engine's tempo: " + row.reason);
+    require(row.sourceBpm == 126.5 && row.targetBpm == 126.0, "with Engine's tempos: " + std::to_string(row.targetBpm));
+
+    // The cues the same way: one more in Engine than the other stick has,
+    // where rekordbox has the most on both.
+    auto cuesA = a;
+    auto cuesB = a;
+    const auto cueAt = [](double ms) {
+        seabass::domain::CuePoint cue;
+        cue.positionMs = ms;
+        return cue;
+    };
+    for (auto *track : {&cuesA, &cuesB}) {
+        track->catalogRows[0].cues = {cueAt(1000), cueAt(20000), cueAt(40000)};
+        track->catalogRows[1].cues = {cueAt(1000)};
+    }
+    cuesB.catalogRows[1].cues.push_back(cueAt(20000));
+    PlaylistExportRow cueRow;
+    cueRow.sourceCueCount = cueRow.targetCueCount = 3;
+    askAboutDifference(cueRow, differenceOf(cuesA, cuesB));
+    require(cueRow.reason == "the cues differ in Engine" && cueRow.sourceCueCount == 1 && cueRow.targetCueCount == 2,
+            "Engine's cue counts: " + cueRow.reason + ", " + std::to_string(cueRow.sourceCueCount) + " and "
+                + std::to_string(cueRow.targetCueCount));
+    cuesB.catalogRows[1].cues = {cueAt(5000)};
+    require(differenceOf(cuesA, cuesB).text == "the cues differ in Engine (as many, but not the same ones)",
+            "the same count says so: " + differenceOf(cuesA, cuesB).text);
+
+    require(differenceOf(a, a).text.empty(), "the same tempos everywhere are no question");
+    require(differenceOf(a, withTempos({{"rekordbox", 126.5}})).text.empty(), "a library only one stick has is not compared");
+    std::cout << "a question about a tempo shows the two that differ OK\n";
+}
+
 }  // namespace
 
 int main()
@@ -336,5 +394,6 @@ int main()
     newNameUnreadableSaysWhy();
     librariesAsThePageNamesThem();
     semicolonsOffered();
+    theTemposThatDiffer();
     return 0;
 }

@@ -54,6 +54,13 @@ Item {
         ? internal.session.playlistsEdited : 0
     readonly property string shownSaveLabel: host.saveLabel !== "Save" || host.playlistsEdited === 0 ? host.saveLabel
         : host.playlistsEdited === 1 ? "Save Playlist" : "Save Playlists"
+    // What the page still has to ask before anything can be saved ("1
+    // question left"), said on the button; a click on it then says
+    // saveBlockedClicked().
+    property string saveBlockedText: ""
+    // No save for the moment: see SaveOverlayButton.held.
+    property bool saveHeld: false
+    signal saveBlockedClicked()
     // How much room the floating Save button takes out of the bottom of
     // the page, gap included. A list gives itself this much bottomMargin so
     // its last row can always scroll clear of the button. Measured whether
@@ -410,6 +417,9 @@ Item {
         session: host.session
         label: host.shownSaveLabel
         savesInBackground: host.savesInBackground
+        blockedText: host.saveBlockedText
+        held: host.saveHeld
+        onBlockedClicked: host.saveBlockedClicked()
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 24

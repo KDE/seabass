@@ -115,6 +115,49 @@ TestCase {
         tryCompare(button, "enabled", false);
     }
 
+    // A page that still asks something has the button up, and it saves
+    // nothing: a click leads to the question. Once something is staged it
+    // saves, whatever the page still says.
+    function test_saveOverlayWaitsForAnAnswer() {
+        const session = createTemporaryObject(sessionComponent, testCase);
+        const overlay = createTemporaryObject(saveOverlayComponent, testCase,
+                                              {session: session, label: "Export Playlist", blockedText: "1 question left"});
+        const spy = createTemporaryObject(spyComponent, testCase, {target: overlay, signalName: "blockedClicked"});
+        waitForRendering(overlay);
+        const button = findByObjectName(overlay, "saveButton");
+        const saves = () => session.calls.filter(call => call === "save").length;
+        compare(overlay.visible, true);
+        mouseClick(button);
+        compare(spy.count, 1);
+        keySequence(StandardKey.Save);
+        compare(saves(), 0, "neither a click nor Ctrl+S saves");
+
+        session.dirty = true;
+        session.state = "editing";
+        session.pendingCount = 1;
+        session.pendingDescriptions = ["one"];
+        compare(findByObjectName(overlay, "saveBlockedLabel").visible, false);
+        mouseClick(button);
+        compare(saves(), 1, "staged: it saves");
+        compare(spy.count, 1);
+
+        // While the page works out what is staged anew, no save at all.
+        overlay.held = true;
+        compare(button.enabled, false);
+        keySequence(StandardKey.Save);
+        compare(saves(), 1, "held: Ctrl+S saves nothing");
+        overlay.held = false;
+        keySequence(StandardKey.Save);
+        compare(saves(), 2);
+
+        session.pendingCount = 0;
+        session.dirty = false;
+        session.state = "writing";
+        session.writing = true;
+        compare(overlay.visible, true);
+        compare(button.enabled, false, "nothing to press while it writes");
+    }
+
     function test_unsavedChangesDialogRoutesBothButtons() {
         var dialog = createTemporaryObject(unsavedComponent, testCase, {pendingCount: 2});
         var saveSpy = createTemporaryObject(spyComponent, testCase, {target: dialog, signalName: "saveRequested"});

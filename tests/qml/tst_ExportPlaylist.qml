@@ -417,6 +417,61 @@ TestCase {
         compare(findChild(page, "existingUndoButton").visible, true);
     }
 
+    // While a question is open the export button is there, says what it
+    // waits for and leads to the question; every question says whether it
+    // has its answer, and which.
+    function test_theButtonSaysWhatItWaitsFor() {
+        const made = makeExportPage();
+        const page = made.page;
+        const overlay = findChild(page, "saveOverlay");
+        const button = findChild(overlay, "saveButton");
+        const left = findChild(overlay, "saveBlockedLabel");
+        const scroll = findChild(page, "exportScroll");
+        compare(overlay.visible, true, "there from the start");
+        compare(overlay.canSave, false);
+        compare(findChild(overlay, "saveButtonLabel").text, "Export Playlist");
+        compare(left.visible, true);
+        compare(left.text, "2 questions left");
+        compare(findChild(page, "existingAnswer").text, "Not answered yet");
+        compare(findChild(page, "differsAnswer").text, "Not answered yet");
+
+        mouseClick(findChild(page, "addMissingButton"));
+        compare(findChild(page, "existingAnswer").text, "Chosen: add the missing tracks to it");
+        compare(left.text, "1 question left");
+
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/export_playlist_question_left.png");
+        }
+
+        // A low page: the open question is out of sight, the button leads
+        // to it and saves nothing.
+        page.StackView.view.height = 360;
+        verify(waitForPolish(page.Window.window));
+        scroll.contentY = 0;
+        const calls = made.controller.calls.length;
+        mouseClick(button);
+        compare(made.controller.calls.length, calls, "a click answers and saves nothing");
+        const keep = findChild(page, "keepTargetButton");
+        const y = keep.mapToItem(scroll, 0, 0).y;
+        verify(y >= 0 && y + keep.height <= scroll.height, "the question is in view: " + y + " of " + scroll.height);
+        tryCompare(keep, "activeFocus", true);
+
+        mouseClick(keep);
+        compare(findChild(page, "differsAnswer").text, "Chosen: OTHERSTICK's track");
+        compare(left.visible, false);
+        compare(overlay.visible, false, "nothing is staged by the stand-in");
+    }
+
+    function test_noButtonWhereNothingCanBeExported_data() {
+        return [{tag: "refused", change: {refusal: "This stick cannot be written."}}, {tag: "no room", change: {fits: false}}];
+    }
+    function test_noButtonWhereNothingCanBeExported(data) {
+        const made = makeExportPage();
+        made.controller.overview = Object.assign({}, made.controller.overview, data.change);
+        compare(findChild(made.page, "saveOverlay").visible, false);
+    }
+
     // The other stick has a playlist where a folder of it would go: only
     // a new name is offered. A "/" in that name is part of it, as in any
     // title, and the name goes over trimmed.
@@ -530,9 +585,13 @@ TestCase {
         compare(made.controller.calls.filter(call => call[0] === "dropStaged").length, 0);
         compare(findChild(made.page, "exportState").text,
                 "Ready: Export Playlist saves it to OTHERSTICK as “Peak”, with a backup first.");
-        // Saved by the person, both sticks are read again.
+        // Saved by the person it is done too. Read again, the other stick
+        // has the playlist, and the page would ask about the one just made.
+        made.controller.overview = Object.assign({}, made.controller.overview, {openQuestions: 1, staged: false});
         made.controller.exported(true);
-        compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
+        compare(findChild(made.page, "exportState").text, "Saved to OTHERSTICK as “Peak”.");
+        compare(findChild(made.page, "saveOverlay").visible, false, "no question left after it");
+        compare(made.controller.calls.filter(call => call[0] === "refresh").length, 0);
     }
 
     // An export that makes a new playlist is saved by the page itself,
@@ -564,6 +623,8 @@ TestCase {
         compare(saveCalls(made.controller), 0);
         compare(findChild(made.page, "exportState").text,
                 "Ready: Export Playlist adds the missing tracks to “Peak” on OTHERSTICK, with a backup first.");
+        made.controller.exported(true);
+        compare(findChild(made.page, "exportState").text, "Saved: the missing tracks are in “Peak” on OTHERSTICK.");
     }
 
     // Stopped part way, the page reads the sticks again and leaves the
@@ -850,5 +911,36 @@ TestCase {
         session.saveFinished({undo: true, cancelled: false, error: ""});
         compare(findChild(made.page, "exportState").text, "Undone: “Peak” is off OTHERSTICK again.");
         compare(undo.visible, false);
+    }
+
+    // Tracks added to a playlist the other stick had, saved by the person:
+    // undone, that playlist is still there.
+    function test_addedTracksCanBeUndoneHere() {
+        const made = makeExportPage();
+        const session = createTemporaryObject(fakeSessionComponent, testCase);
+        made.page.writeSession = session;
+        made.controller.overview = Object.assign({}, made.controller.overview, {
+            playlistExists: true, existingChoice: "add", openQuestions: 0, staged: true});
+        session.canUndo = true;
+        made.controller.exported(true);
+        compare(findChild(made.page, "undoExportButton").visible, true);
+        session.saveFinished({undo: true, cancelled: false, error: ""});
+        compare(findChild(made.page, "exportState").text, "Undone: “Peak” on OTHERSTICK is as it was.");
+    }
+
+    // A save that began while a changed answer was still worked out wrote
+    // the answer before it: not done, the sticks are read again.
+    function test_aSaveOfTheOldAnswerIsNotTheEnd() {
+        const made = makeExportPage();
+        const session = createTemporaryObject(fakeSessionComponent, testCase);
+        made.page.writeSession = session;
+        made.controller.busy = true;
+        compare(findChild(made.page, "saveOverlay").held, true, "the button does not save meanwhile");
+        session.writing = true;
+        made.controller.busy = false;
+        session.writing = false;
+        made.controller.exported(true);
+        verify(!findChild(made.page, "exportState").text.startsWith("Saved"));
+        compare(called(made.controller, "refresh"), 1);
     }
 }

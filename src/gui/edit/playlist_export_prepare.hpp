@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "application/ports/cancellation_token.hpp"
+#include "domain/track.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/track_import_staging.hpp"
@@ -111,8 +112,8 @@ struct PlaylistExportRow
     std::vector<std::pair<std::string, std::string>> candidates;
     std::uint64_t bytes = 0;
     // What each stick has of the track, for a page to set side by side:
-    // its cues (the most any library has) and its tempo. B's are 0 where
-    // no track of B is named.
+    // its cues (the most any library has) and its tempo, or those of the
+    // library they differ in. B's are 0 where no track of B is named.
     int sourceCueCount = 0;
     int targetCueCount = 0;
     double sourceBpm = 0.0;
@@ -270,6 +271,27 @@ std::string newNameUnreadable(const std::vector<std::string> &formats);
 // title's own stays. A title of ";" and spaces alone offers "", and the
 // page's field then waits for a name.
 std::string nameWithoutSemicolon(const std::string &title);
+
+// What differs between the same track on both sticks, compared library
+// by library where both have a row: the cues (colours aside) and the
+// tempo. `text` is empty when nothing does. The counts and tempos are
+// those of the library they differ in: the track's own are another
+// library's, and can be the same on both sticks.
+struct Difference
+{
+    std::string text;
+    bool cues = false;
+    int cuesOnA = 0;
+    int cuesOnB = 0;
+    bool tempo = false;
+    double bpmOnA = 0.0;
+    double bpmOnB = 0.0;
+};
+Difference differenceOf(const domain::Track &a, const domain::Track &b);
+
+// Turns the row into the question about that difference, with the cue
+// counts and tempos that differ side by side.
+void askAboutDifference(PlaylistExportRow &row, const Difference &difference);
 
 }  // namespace playlist_export_rules
 

@@ -36,9 +36,21 @@ Item {
         }
     }
 
+    // Why there is nothing to save yet, on a page that asks questions
+    // first: "1 question left". The button then shows, not as one that
+    // saves, and a click says blockedClicked() for the page to show what
+    // it waits for. A page with no button at all looks unfinished.
+    property string blockedText: ""
+    readonly property bool blocked: root.blockedText.length > 0 && root.pendingCount === 0
+        && !(root.hasSession && root.session.state === "writing")
+    signal blockedClicked()
+
     readonly property bool hasSession: root.session !== null && root.session !== undefined
     readonly property int pendingCount: root.hasSession ? root.session.pendingCount : 0
-    readonly property bool canSave: root.hasSession && root.session.dirty === true && root.session.state !== "writing"
+    // Not now: the page is working out anew what is staged, and a save
+    // would write what was staged before.
+    property bool held: false
+    readonly property bool canSave: !root.held && root.hasSession && root.session.dirty === true && root.session.state !== "writing"
 
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
@@ -47,7 +59,7 @@ Item {
     // floating button that does nothing the most prominent thing on a
     // page the user was only reading. Stays up while a save is running,
     // because that is when its progress matters most.
-    visible: root.hasSession && (root.pendingCount > 0 || root.session.state === "writing")
+    visible: root.blocked || (root.hasSession && (root.pendingCount > 0 || root.session.state === "writing"))
 
     // Ctrl+S (Cmd+S on the Mac) saves whenever the button would: a DJ who
     // has just staged an edit should not have to reach for the mouse
@@ -65,21 +77,28 @@ Item {
         id: button
         objectName: "saveButton"
         anchors.fill: parent
-        enabled: root.canSave
+        enabled: root.canSave || root.blocked
+        Accessible.name: root.blocked ? root.label + ", " + root.blockedText : root.label
         hoverEnabled: true
         leftPadding: 28
         rightPadding: 28
         topPadding: 14
         bottomPadding: 14
-        onClicked: root.save()
+        onClicked: {
+            if (root.blocked) {
+                root.blockedClicked();
+            } else {
+                root.save();
+            }
+        }
 
         background: Rectangle {
             radius: height / 2
-            color: !button.enabled ? Theme.surface
+            color: !root.canSave ? (root.blocked && button.hovered ? Qt.lighter(Theme.surface, 1.3) : Theme.surface)
                 : button.down ? Qt.darker(Theme.accent, 1.25)
                 : button.hovered ? Qt.lighter(Theme.accent, 1.1)
                 : Theme.accent
-            border.color: button.enabled ? Qt.darker(Theme.accent, 1.3) : Theme.border
+            border.color: root.canSave ? Qt.darker(Theme.accent, 1.3) : Theme.border
             border.width: 1
         }
         contentItem: RowLayout {
@@ -90,7 +109,14 @@ Item {
                 font.family: Theme.titleFamily
                 font.weight: Font.Bold
                 font.pointSize: Theme.fontLarge
-                color: button.enabled ? "#ffffff" : Theme.textMuted
+                color: root.canSave ? "#ffffff" : Theme.textMuted
+            }
+            Label {
+                objectName: "saveBlockedLabel"
+                visible: root.blocked
+                text: root.blockedText
+                font.pointSize: Theme.fontNormal
+                color: Theme.warnText
             }
             Rectangle {
                 objectName: "pendingBadge"
@@ -119,6 +145,7 @@ Item {
         // less than the count already did. The tooltip's job is "what am
         // I about to save"; the page itself lists the detail.
         ToolTip.text: {
+            if (root.blocked) return "Show what is still to answer";
             if (!root.hasSession) return "";
             if (root.pendingCount === 0) return "No unsaved changes";
             var shown = 3;

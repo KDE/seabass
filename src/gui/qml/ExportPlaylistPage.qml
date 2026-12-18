@@ -95,10 +95,15 @@ Page {
             Qt.callLater(root.saveNewPlaylist);
         }
     }
+    // The save running or last run began while a changed answer was still
+    // worked out (Save in the question about leaving): it wrote the one
+    // before it, and the page is not done.
+    property bool savedWhileReading: false
     readonly property bool targetWriting: root.writeSession?.writing === true
     onTargetWritingChanged: {
         if (root.targetWriting) {
             root.waitsForSave = true;
+            root.savedWhileReading = root.exporter?.busy ?? false;
         }
     }
     // The window says so when the stick this page is for is gone.
@@ -135,6 +140,28 @@ Page {
     function bpmText(bpm) {
         return bpm > 0 ? bpm.toFixed(2) + " BPM" : "no tempo";
     }
+    // The first question without an answer, scrolled to, with the keyboard
+    // on its first button.
+    function showNextQuestion() {
+        const asked = [];
+        if (existingSection.visible && !existingSection.answered) {
+            asked.push(existingSection);
+        }
+        for (const repeater of [differsRepeater, unsureRepeater]) {
+            for (let i = 0; i < repeater.count; ++i) {
+                const item = repeater.itemAt(i);
+                if (item !== null && item.modelData.answered !== true) {
+                    asked.push(item);
+                }
+            }
+        }
+        if (asked.length === 0) {
+            return;
+        }
+        const top = asked[0].mapToItem(scroll.contentItem, 0, 0).y - Theme.rowSpacing;
+        scroll.contentY = Math.max(0, Math.min(top, scroll.contentHeight - scroll.height));
+        asked[0].firstAnswer.forceActiveFocus(Qt.TabFocusReason);
+    }
     function startExport() {
         root.exporter.prepare(root.sourceRekordboxPath, root.sourceEnginePath,
                               root.targetRekordboxPath, root.targetEnginePath, root.playlist, root.targetLibraryId);
@@ -157,6 +184,16 @@ Page {
         rekordboxPath: root.targetRekordboxPath
         enginePath: root.targetEnginePath
         saveLabel: "Export Playlist"
+        // The button is there from the start, so it is clear that one
+        // comes, and what it waits for.
+        saveBlockedText: {
+            const open = root.overview.openQuestions ?? 0;
+            return root.ready && !root.saved && open > 0 && (root.overview.refusal ?? "").length === 0
+                && root.overview.fits !== false ? root.plural(open, "question left", "questions left") : "";
+        }
+        onSaveBlockedClicked: root.showNextQuestion()
+        // An answer just changed: what is staged still has the old one.
+        saveHeld: root.exporter?.busy ?? false
         // The page says itself that its own save landed.
         quietCleanSaves: root.ownSave
         onBackupLocationAccepted: root.exporter.localBackupAccepted = true
@@ -173,10 +210,12 @@ Page {
         function onReadyToSaveItselfChanged() {
             root.saveNewPlaylist();
         }
-        // The page's own save wrote all of it: done, and said so. After any
-        // other, both sticks are read again, so the page says what B has now.
+        // All of it written, by the page's own save or the person's: done,
+        // and said so. Read again, B would have the playlist now, and the
+        // page would ask what to do about it. After any other save both
+        // sticks are read again, so the page says what B has now.
         function onExported(whole) {
-            if (root.ownSave && whole) {
+            if (whole && !root.savedWhileReading) {
                 root.saved = true;
                 return;
             }
@@ -246,6 +285,18 @@ Page {
             Layout.alignment: Qt.AlignBaseline
             label: figure.label
         }
+    }
+
+    // Beside a question's buttons: the answer it has, in words, as the
+    // highlight of a button is not seen in every style; or that it has none.
+    component AnswerMark: Label {
+        property string answer: ""
+        Layout.fillWidth: true
+        text: answer.length > 0 ? "Chosen: " + answer : "Not answered yet"
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        color: answer.length > 0 ? Theme.good : Theme.warnText
+        font.pointSize: Theme.fontSmall
     }
 
     // A track of the playlist, as a line: its name, and under it why.
@@ -372,10 +423,14 @@ Page {
                 color: root.overview.staged === true ? Theme.good : Theme.textMuted
                 text: {
                     if (root.undone) {
-                        return "Undone: “" + (root.overview.targetPlaylist ?? "") + "” is off " + root.targetName + " again.";
+                        return root.addsToExisting
+                            ? "Undone: “" + (root.overview.targetPlaylist ?? "") + "” on " + root.targetName + " is as it was."
+                            : "Undone: “" + (root.overview.targetPlaylist ?? "") + "” is off " + root.targetName + " again.";
                     }
                     if (root.saved) {
-                        return "Saved to " + root.targetName + " as “" + (root.overview.targetPlaylist ?? "") + "”.";
+                        return root.addsToExisting
+                            ? "Saved: the missing tracks are in “" + (root.overview.targetPlaylist ?? "") + "” on " + root.targetName + "."
+                            : "Saved to " + root.targetName + " as “" + (root.overview.targetPlaylist ?? "") + "”.";
                     }
                     if (root.savingItself) {
                         return "Saving to " + root.targetName + " as “" + (root.overview.targetPlaylist ?? "")
@@ -441,6 +496,11 @@ Page {
                 objectName: "existingSection"
                 Layout.fillWidth: true
                 readonly property bool nameNeeded: root.overview.nameNeeded === true
+                readonly property string choice: root.overview.existingChoice ?? "ask"
+                readonly property Item firstAnswer: nameNeeded ? newNameField : addMissingButton
+                // A new name that is refused is no answer.
+                readonly property bool answered: (choice === "add" && !nameNeeded)
+                    || (choice === "rename" && (root.overview.newNameRefused ?? "").length === 0)
                 visible: !root.saved && root.ready && (root.overview.playlistExists === true || nameNeeded)
                 spacing: Theme.tightSpacing
                 Subtitle {
@@ -455,6 +515,7 @@ Page {
                     Layout.fillWidth: true
                     spacing: Theme.tightSpacing
                     Button {
+                        id: addMissingButton
                         objectName: "addMissingButton"
                         visible: !existingSection.nameNeeded
                         text: "Add the Missing Tracks to It"
@@ -488,6 +549,14 @@ Page {
                         onClicked: root.exporter.setExistingPlaylist("ask", "")
                     }
                     Item { Layout.fillWidth: true }
+                }
+                AnswerMark {
+                    objectName: "existingAnswer"
+                    // A refusal says why the answer given does not do.
+                    visible: (root.overview.refusal ?? "").length === 0
+                    answer: !existingSection.answered ? ""
+                        : existingSection.choice === "add" ? "add the missing tracks to it"
+                        : "a new playlist, “" + (root.overview.newName ?? "") + "”"
                 }
                 // Why the new name given does not answer it, under the field;
                 // gone once the field reads another name.
@@ -529,6 +598,7 @@ Page {
                     delegate: ColumnLayout {
                         id: differs
                         required property var modelData
+                        readonly property Item firstAnswer: keepTargetButton
                         objectName: "differsRow"
                         Layout.fillWidth: true
                         spacing: Theme.tightSpacing
@@ -560,6 +630,7 @@ Page {
                             Layout.fillWidth: true
                             spacing: Theme.tightSpacing
                             Button {
+                                id: keepTargetButton
                                 objectName: "keepTargetButton"
                                 text: "Use " + root.targetName + "'s Track"
                                 highlighted: differs.modelData.answered && differs.modelData.choice === "keep"
@@ -582,6 +653,11 @@ Page {
                             }
                             Item { Layout.fillWidth: true }
                         }
+                        AnswerMark {
+                            objectName: "differsAnswer"
+                            answer: !differs.modelData.answered ? ""
+                                : differs.modelData.choice === "keep" ? root.targetName + "'s track" : "leave it out"
+                        }
                     }
                 }
             }
@@ -603,10 +679,18 @@ Page {
                     delegate: ColumnLayout {
                         id: unsure
                         required property var modelData
+                        readonly property Item firstAnswer: copyAnywayButton
                         objectName: "unsureRow"
                         Layout.fillWidth: true
                         spacing: Theme.tightSpacing
                         TrackLine { row: unsure.modelData }
+                        AnswerMark {
+                            objectName: "unsureAnswer"
+                            answer: !unsure.modelData.answered ? ""
+                                : unsure.modelData.choice === "" ? "leave it out"
+                                : unsure.modelData.choice === "copy" ? "copy it"
+                                : root.fileName(unsure.modelData.choice)
+                        }
                         Flow {
                             Layout.fillWidth: true
                             spacing: Theme.tightSpacing
@@ -624,6 +708,7 @@ Page {
                                 }
                             }
                             Button {
+                                id: copyAnywayButton
                                 objectName: "copyAnywayButton"
                                 text: "Copy It"
                                 highlighted: unsure.modelData.answered && unsure.modelData.choice === "copy"
