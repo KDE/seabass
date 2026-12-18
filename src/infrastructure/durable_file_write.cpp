@@ -85,7 +85,7 @@ void noteFileFlush(const fs::path &path)
 // DeferredDurableWrites batch flushes it later, flushWrittenFile()).
 bool writeFileDurably(const fs::path &path, const std::string &data, bool /*closeLaterAllowed*/, bool flush = true)
 {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = CreateFileW(longPathSafe(path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         return false;
     }
@@ -109,7 +109,7 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool /*clos
 bool flushWrittenFile(const fs::path &path, std::error_code &error)
 {
     noteFileFlush(path);
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+    HANDLE h = CreateFileW(longPathSafe(path).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
@@ -138,7 +138,7 @@ bool appendDurably(const fs::path &path, const std::string &data)
     // FIRST entry's (longer) one, with the first entry's own tail left
     // dangling afterwards as a second, truncated "line". The append
     // offset is not automatic here, so it is made explicit instead.
-    HANDLE h = CreateFileW(path.c_str(), FILE_APPEND_DATA | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+    HANDLE h = CreateFileW(longPathSafe(path).c_str(), FILE_APPEND_DATA | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         return false;
@@ -588,8 +588,9 @@ struct FileLook
     {
         std::error_code ec;
         FileLook look;
-        look.size = fs::file_size(file, ec);
-        look.modified = lastWriteTime(file, ec);
+        const fs::path full = longPathSafe(file);
+        look.size = fs::file_size(full, ec);
+        look.modified = lastWriteTime(full, ec);
         return look;
     }
 };
@@ -687,7 +688,9 @@ bool replaceFile(const fs::path &from, const fs::path &target, WhenOpen whenOpen
         {target, from},
         [&] {
             std::error_code ec;
-            fs::rename(from, target, ec);
+            // The prefix only here, at the system call: the names the wait
+            // watches and the test hooks answer to stay as they were given.
+            fs::rename(longPathSafe(from), longPathSafe(target), ec);
             if (error) {
                 *error = ec;
             }
@@ -1035,7 +1038,7 @@ bool appendToFileDurably(const std::string &path, const std::string &data)
 {
     WorkCounters::instance().noteDurableFileWrite();
     const fs::path file = pathFromUtf8(path);
-    const bool existed = fs::exists(file);
+    const bool existed = fs::exists(longPathSafe(file));
     if (!appendDurably(file, data)) {
         return false;
     }
@@ -1070,13 +1073,13 @@ bool writeAtomic(const std::string &path, const std::string &data, DirectorySync
 #endif
     if (!writeFileDurably(tempPath, data, closeLaterAllowed)) {
         std::error_code removeEc;
-        fs::remove(tempPath, removeEc);
+        fs::remove(longPathSafe(tempPath), removeEc);
         return false;
     }
 
     if (!replaceFile(tempPath, target, whenOpen, mayReplace)) {
         std::error_code ec;
-        fs::remove(tempPath, ec);
+        fs::remove(longPathSafe(tempPath), ec);
         return false;
     }
     if (directorySync == DirectorySync::Now) {
@@ -1153,7 +1156,7 @@ void DeferredDurableWrites::keepFirst(std::size_t count)
     // POSIX removes a name with the file open.
     for (std::size_t i = count; i < m_entries.size(); ++i) {
         std::error_code ec;
-        fs::remove(pathFromUtf8(m_entries[i].temp), ec);
+        fs::remove(longPathSafe(pathFromUtf8(m_entries[i].temp)), ec);
     }
     m_entries.resize(count);
 }

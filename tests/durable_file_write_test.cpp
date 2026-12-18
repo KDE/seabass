@@ -3,6 +3,12 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include <cassert>
+#include <chrono>
+#include <thread>
+#include <vector>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -12,6 +18,7 @@
 #include <string>
 
 #include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/long_paths.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -315,6 +322,67 @@ int main()
         std::cout << "case 10 (a failed deferred close is counted) OK\n";
     }
 #endif
+
+    // 11. Names past the 260 characters of Windows' MAX_PATH. The writes
+    //     reach them with the prefix only at the system calls, and the names
+    //     the wait watches and a test hook is asked about stay plain: with
+    //     the prefix in them the save's checkpoint no longer matches.
+    {
+        fs::path deep = fs::absolute(root / "long");
+        for (char c = 'a'; c < 'g'; ++c) {
+            deep /= std::string(40, c);
+        }
+        fs::create_directories(longPathSafe(deep));
+        const fs::path target = deep / "library.db";
+        assert(seabass::pathToUtf8(target).size() > 260);
+        {
+            std::ofstream out(longPathSafe(target), std::ios::binary);
+            out << "old";
+            assert(out.good());
+        }
+
+        std::vector<std::string> asked;
+        fileIsOpenForTesting() = [&asked](const std::string &path) {
+            asked.push_back(path);
+            return false;  // an observer: the real check answers
+        };
+#if defined(_WIN32)
+        // Another program holds it for a moment, as a virus scanner does.
+        HANDLE held = CreateFileW(longPathSafe(target).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        assert(held != INVALID_HANDLE_VALUE);
+        std::thread letGo([held] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            CloseHandle(held);
+        });
+#endif
+        const bool wrote = writeFileDurablyAtomic(seabass::pathToUtf8(target), "new", WhenOpen::Wait);
+#if defined(_WIN32)
+        letGo.join();
+#endif
+        assert(wrote && "a long name written while another program has it open");
+        assert(readFile(longPathSafe(target)) == "new");
+        assert(!fs::exists(longPathSafe(fs::path(target.native() + fs::path(".tmp-seabass-write").native()))));
+        for (const std::string &path : asked) {
+            assert(path.rfind("\\\\?\\", 0) != 0 && "the hook is given the plain name");
+        }
+#if defined(_WIN32)
+        assert(!asked.empty() && "the hold was seen");
+#endif
+        fileIsOpenForTesting() = nullptr;
+
+        const std::string log = seabass::pathToUtf8(deep / "manifest.log");
+        assert(appendToFileDurably(log, "one\n") && appendToFileDurably(log, "two\n"));
+        assert(readFile(longPathSafe(seabass::pathFromUtf8(log))) == "one\ntwo\n");
+
+        const std::string batched = seabass::pathToUtf8(deep / "batched.db");
+        DeferredDurableWrites batch;
+        assert(batch.write(batched, "batched"));
+        std::string error;
+        assert(batch.commit(error) && error.empty());
+        assert(readFile(longPathSafe(seabass::pathFromUtf8(batched))) == "batched");
+        removeTreeDeepestFirst(root / "long");
+        std::cout << "case 11 (long names: the prefix only at the system calls) OK\n";
+    }
 
     fs::remove_all(root);
     std::cout << "all cases passed\n";
