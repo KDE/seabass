@@ -700,9 +700,10 @@ int main()
         const SavedStick saved(scratch.path);
         const fs::path list = seabass::infrastructure::paths::stickPendingDeletions(scratch.path);
         write(list, "a list that does not read");
-        seabass::infrastructure::readStopsAtForTesting() = [list = seabass::pathToUtf8(list),
+        seabass::infrastructure::readStopsAtForTesting() = [list,
                                                             file = saved.anlz](const std::string &path) -> std::optional<std::size_t> {
-            const bool damaged = path == list || (path == seabass::pathToUtf8(file) && read(file) == "anlz-after");
+            // Compared as paths: on Windows the product may name it with a mix of / and \.
+            const bool damaged = pathFromUtf8(path) == list || (path == seabass::pathToUtf8(file) && read(file) == "anlz-after");
             return damaged ? std::optional<std::size_t>(3) : std::nullopt;
         };
         const SaveLoopResult result = runUndo(saved);
