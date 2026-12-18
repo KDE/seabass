@@ -21,6 +21,8 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QStringList>
+#include <QtLogging>
 #include <QElapsedTimer>
 #include <QTemporaryDir>
 
@@ -37,6 +39,20 @@
 #include "infrastructure/audio/qt_decoder_start.hpp"
 #include "infrastructure/audio/qt_multimedia_pcm_source.hpp"
 #include "synth_track/synth_track.hpp"
+
+namespace
+{
+QStringList &loggedMessages()
+{
+    static QStringList messages;
+    return messages;
+}
+
+void captureMessage(QtMsgType, const QMessageLogContext &, const QString &message)
+{
+    loggedMessages() << message;
+}
+}  // namespace
 
 using namespace seabass;
 using infrastructure::audio::QtMultimediaPcmSource;
@@ -245,7 +261,11 @@ std::vector<float> all(QtMultimediaPcmSource &source)
 void opensAgain(const std::string &dir)
 {
     const std::string file = dir + "/L-ref.flac";
+    loggedMessages().clear();
+    const QtMessageHandler beforePlain = qInstallMessageHandler(captureMessage);
     QtMultimediaPcmSource plain(file);
+    qInstallMessageHandler(beforePlain);
+    check(loggedMessages().isEmpty(), "a sound file that opens at the first start logs nothing: " + loggedMessages().join(" | ").toStdString());
     const std::vector<float> expected = all(plain);
     check(plain.error().empty() && plain.openAttempts() == 1 && expected.size() == 937125,
           "a sound file opens at the first attempt: " + std::to_string(plain.openAttempts()) + " " + plain.error());
@@ -258,9 +278,16 @@ void opensAgain(const std::string &dir)
         decoder_start::setSilentAttemptsForTesting(silent, 100);
         QElapsedTimer timer;
         timer.start();
+        loggedMessages().clear();
+        const QtMessageHandler previous = qInstallMessageHandler(captureMessage);
         QtMultimediaPcmSource source(file);
+        qInstallMessageHandler(previous);
         const qint64 opened = timer.elapsed();
         decoder_start::setSilentAttemptsForTesting(0);
+        // The retry is logged, once, with the start it opened at (#153).
+        check(loggedMessages().size() == 1 && loggedMessages().front().contains("gave nothing before its first sample")
+                  && loggedMessages().front().contains("start " + QString::number(silent + 1)),
+              std::to_string(silent) + " silent attempt(s) are logged once: " + loggedMessages().join(" | ").toStdString());
         check(source.error().empty() && source.sampleRate() == 11025,
               std::to_string(silent) + " silent attempt(s): the file is open after them: " + source.error());
         check(source.openAttempts() == silent + 1,
@@ -278,7 +305,12 @@ void opensAgain(const std::string &dir)
     decoder_start::setSilentAttemptsForTesting(3, 100);
     QElapsedTimer timer;
     timer.start();
+    loggedMessages().clear();
+    const QtMessageHandler previous = qInstallMessageHandler(captureMessage);
     QtMultimediaPcmSource never(file, 400);
+    qInstallMessageHandler(previous);
+    check(loggedMessages().size() == 1 && loggedMessages().front().contains("3 starts in all"),
+          "giving up after three is logged once: " + loggedMessages().join(" | ").toStdString());
     const qint64 gaveUp = timer.elapsed();
     decoder_start::setSilentAttemptsForTesting(0);
     std::vector<float> chunk(64);

@@ -10,6 +10,7 @@
 #include <QAudioDecoder>
 #include <QAudioFormat>
 #include <QCoreApplication>
+#include <QDebug>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QString>
@@ -276,6 +277,16 @@ QtMultimediaPcmSource::QtMultimediaPcmSource(const std::string &absoluteFilePath
         return d->gaveNothing;
     });
     d->waitMs = d->stallTimeoutMs;
+    // Said where the fault hit, so a log shows how often it does and whether the retry helped (#153).
+    if (d->attempts > 1) {
+        if (d->error.empty()) {
+            qInfo("Decoding %s: the decoder gave nothing before its first sample, the file opened at start %d.",
+                  qUtf8Printable(QString::fromStdString(absoluteFilePath)), d->attempts);
+        } else {
+            qWarning("Decoding %s: the decoder gave nothing before its first sample, %d starts in all: %s",
+                     qUtf8Printable(QString::fromStdString(absoluteFilePath)), d->attempts, d->error.c_str());
+        }
+    }
 }
 
 int QtMultimediaPcmSource::openAttempts() const
