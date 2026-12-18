@@ -218,8 +218,14 @@ void dropFromCache(const fs::path &root)
         if (entry.is_regular_file()) {
             const int fd = ::open(entry.path().c_str(), O_RDONLY);
             if (fd >= 0) {
+#ifdef __linux__
                 ::fdatasync(fd);
                 ::posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+#else
+                // macOS has no posix_fadvise: the pages stay cached, so
+                // a cold run there measures less than a real stick.
+                ::fsync(fd);
+#endif
                 ::close(fd);
             }
         }
