@@ -177,14 +177,22 @@ ApplicationWindow {
     // that is loaded, going back to the Browse page that has it when
     // another page is over it, but only when that page can show it.
     function showPlayingTrackDetails() {
+        const cannot = qsTr("Open the library this track is from in Browse to see its details.");
         const page = stackView.find(item => item && typeof item.canShowPlayingTrackDetails === "function");
         if (!page || !page.canShowPlayingTrackDetails()) {
-            windowToast.show(qsTr("Open the library this track is from in Browse to see its details."));
+            windowToast.show(cannot);
             return;
         }
         // Every page over it may hold changes that wait for Save, or be
-        // writing: each asks, or waits, in turn as its own Back does.
-        StackLeave.leaveDownTo(stackView, page, () => page.showPlayingTrackDetails());
+        // writing: each asks, or waits for its save, in turn as its own
+        // Back does. A leave that comes late (after a save) may find
+        // another track loaded by then, which Browse cannot show: said
+        // as above, not left at nothing.
+        StackLeave.leaveDownTo(stackView, page, () => {
+            if (!page.showPlayingTrackDetails()) {
+                windowToast.show(cannot);
+            }
+        });
     }
 
     function quitNow() {
