@@ -37,7 +37,7 @@ TestCase {
         ScanPage {}
     }
 
-    // tests/qml/ -> tests/fixtures/anonymized_library (see tst_ScanPage).
+    // tests/qml/ -> tests/fixtures/anonymized_library (see tst_ScanPageTracks).
     readonly property string fixtureRoot: {
         const url = Qt.resolvedUrl("../fixtures/anonymized_library").toString();
         return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));

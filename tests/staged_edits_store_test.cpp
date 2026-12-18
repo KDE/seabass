@@ -6,7 +6,7 @@
 // staged playlist edits written and read back as they were staged, the
 // file gone once nothing is staged, and a track's path re-rooted on the
 // mount point the stick has on the day it is read back. The controller
-// and the page that offer them back are tst_ScanPage's.
+// and the page that offer them back are tst_ScanPageTracks's.
 
 #include <QDir>
 #include <QFile>

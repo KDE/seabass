@@ -67,7 +67,7 @@ private slots:
         QTest::addColumn<QString>("version");
         QTest::addColumn<int>("relation");
         // 3.0.3 (Engine DJ 5.4) is read now; move this up when libdjinterop
-        // learns a newer schema, here, below and in tst_ScanPage.
+        // learns a newer schema, here, below and in tst_ScanPageTracks.
         QTest::newRow("the latest itself, read") << "3.0.3" << int(SchemaRelation::Unknown);
         QTest::newRow("just above the latest") << "3.0.4" << int(SchemaRelation::Newer);
         QTest::newRow("a new major") << "4.0.0" << int(SchemaRelation::Newer);

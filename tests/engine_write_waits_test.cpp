@@ -19,8 +19,8 @@
 // once, after one wait, with no half-read library: every field of every row
 // waited in turn, and the rows came back blank. Pages read through the
 // catalog cache, which hands the error on and keeps nothing (ScanPage's
-// dialog for it: tst_ScanPage, test_aFailedReadIsSaidInADialog). The sample
-// rate audit and the beat grids of many tracks are the same.
+// dialog for it: tst_ScanPageTracks, test_aFailedReadIsSaidInADialog).
+// The sample rate audit and the beat grids of many tracks are the same.
 //
 // A read that meets an ordinary write waits for it too, each of the
 // library read's own connections included: one without a wait failed the

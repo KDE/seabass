@@ -648,9 +648,9 @@ from day one.
   session, shown at once (greyed and italic) and written by Save into
   every library on the stick that has the playlist; a staged batch
   survives a crash (`docs/edit-mode-and-cancel.md`). The QML tests in
-  `tst_ScanPage` run with the setting off. Still owed: nothing in the
-  docs or tests records a player (Pioneer or Denon) loading a playlist
-  Seabass created, renamed, reordered or changed; that check on each.
+  `tst_ScanPage` and `tst_ScanPageTracks` run with the setting off. Still
+  owed: nothing in the docs or tests records a player (Pioneer or Denon)
+  loading a playlist Seabass created, renamed, reordered or changed; that check on each.
 
 - **Anonymize Library** (graduated 2026-11-19, on Sebastian's call) —
   writes a de-identified copy of a stick's rekordbox and Engine libraries

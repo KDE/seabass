@@ -2045,6 +2045,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 tst_RekordboxExportSyncPage=1200
                 tst_ScanLifetime=1200
                 tst_ScanPage=1200
+                tst_ScanPageTracks=1200
                 tst_StagedScanRequests=1200)
             # tst_OwnRecordings: 75 cases, most copying a stick, keeping a
             # recording as FLAC and saving; none dominates (the slowest
@@ -2074,6 +2075,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 tst_RekordboxExportSyncPage
                 tst_ScanLifetime
                 tst_ScanPage
+                tst_ScanPageTracks
                 tst_StagedScanRequests
                 tst_StickProgressBars
                 tst_TrackDetailPanel
@@ -2240,7 +2242,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                     ENVIRONMENT ${_seabass_qml_fluent_env}
                     TIMEOUT ${_seabass_qml_file_timeout}
                     PROCESSORS 1
-                    ONLY tst_DialogPlacement tst_MatchingPage tst_PlayerBar tst_PlaylistPickerCombo tst_ScanPage
+                    ONLY tst_DialogPlacement tst_MatchingPage tst_PlayerBar tst_PlaylistPickerCombo tst_ScanPage tst_ScanPageTracks
                          tst_WaveformZoomPopup)
             else()
                 message(STATUS "FluentWinUI3 not found: the Fluent-style QML lane is not registered.")
