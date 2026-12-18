@@ -102,6 +102,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/RowWaveformUrl.js
     qml/common/HomeModel.js
     qml/common/SaveSummary.js
+    qml/common/StackLeave.js
     qml/common/HomeRail.qml
     qml/common/HeartIcon.qml
     qml/common/SeabassIcon.qml

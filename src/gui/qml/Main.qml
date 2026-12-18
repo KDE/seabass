@@ -8,6 +8,7 @@ import QtQuick.Controls.Material
 import QtQuick.Effects
 import QtQuick.Layouts
 import SeabassGui
+import "common/StackLeave.js" as StackLeave
 
 ApplicationWindow {
     id: window
@@ -181,34 +182,9 @@ ApplicationWindow {
             windowToast.show(qsTr("Open the library this track is from in Browse to see its details."));
             return;
         }
-        if (page === stackView.currentItem) {
-            page.showPlayingTrackDetails();
-            return;
-        }
-        // The page on top may hold changes that wait for Save, or be
-        // writing: it asks, or waits, as its own Back does.
-        const top = window.editHostOf(stackView.currentItem);
-        const leave = () => {
-            stackView.pop(page);
-            page.showPlayingTrackDetails();
-        };
-        if (top !== null) {
-            top.requestLeave(leave);
-        } else {
-            leave();
-        }
-    }
-    // The EditSessionHost a page has, or null (it is a child of the page).
-    function editHostOf(item) {
-        if (!item) {
-            return null;
-        }
-        for (const child of item.contentChildren ?? item.children) {
-            if (typeof child.requestLeave === "function") {
-                return child;
-            }
-        }
-        return null;
+        // Every page over it may hold changes that wait for Save, or be
+        // writing: each asks, or waits, in turn as its own Back does.
+        StackLeave.leaveDownTo(stackView, page, () => page.showPlayingTrackDetails());
     }
 
     function quitNow() {
