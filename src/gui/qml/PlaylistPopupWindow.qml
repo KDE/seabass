@@ -316,12 +316,17 @@ Window {
                     playbackController: root.playbackController
                     playSource: root.host ? ({format: root.host.format, libraryPath: root.host.currentPath(),
                                               sourceId: row.modelData.sourceId}) : ({})
-                    playFilePath: (row.modelData.streamingSource || "").length === 0
+                    // The library's own row for the track (it has the cues);
+                    // none when Browse's library does not hold the track.
+                    readonly property var libraryRow: root.host ? root.host.libraryRow(row.modelData.sourceId) : null
+                    playFilePath: libraryRow !== null && (row.modelData.streamingSource || "").length === 0
                         ? row.modelData.filePath || "" : ""
                     trackFilePath: row.modelData.filePath || ""
-                    unavailableText: qsTr("No audio file for this track on the stick")
+                    unavailableText: libraryRow === null
+                        ? qsTr("This track is not in the library Browse has open")
+                        : qsTr("No audio file for this track on the stick")
                     rowHovered: area.containsMouse
-                    onPlayRequested: root.host.playPopupTrack(row.modelData)
+                    onPlayRequested: root.host.playPopupTrack(row.modelData, root.tracks)
                 }
                 // Compact: title and artist on one line; otherwise two.
                 GridLayout {
@@ -393,6 +398,9 @@ Window {
                 anchors.fill: parent
                 hoverEnabled: true
                 property point pressedAt: Qt.point(0, 0)
+                // Set once the pointer has moved a drag's distance, whether
+                // or not a drag could start, and cleared only by the next
+                // press: the click that follows the release is a drag's end.
                 property bool started: false
                 onPressed: mouse => {
                     area.pressedAt = Qt.point(mouse.x, mouse.y);
@@ -431,8 +439,6 @@ Window {
                         cover.press();
                     }
                 }
-                onReleased: area.started = false
-                onCanceled: area.started = false
             }
         }
     }

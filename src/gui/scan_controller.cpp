@@ -2183,6 +2183,28 @@ QVariantMap ScanController::keyRelation(const QString &keyA, const QString &keyB
     return m;
 }
 
+QVariantMap ScanController::trackBySourceId(const QString &sourceId) const
+{
+    QVariantMap m;
+    const std::string id = sourceId.toStdString();
+    for (const auto &track : m_allTracks) {
+        if (track.sourceId != id) {
+            continue;
+        }
+        m["sourceId"] = sourceId;
+        m["title"] = QString::fromStdString(track.title);
+        m["artist"] = QString::fromStdString(track.artist);
+        m["filePath"] = QString::fromStdString(track.filePath);
+        m["streamingSource"] = QString::fromStdString(track.streamingSource);
+        m["artworkPath"] = m_model.artworkFor(track);
+        m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(track);
+        m["cues"] = cuesToVariant(track);
+        m["unreadable"] = m_model.isUnreadable(track);
+        break;
+    }
+    return m;
+}
+
 QVariantList ScanController::playlistTracks(const QString &playlist) const
 {
     QVariantList result;

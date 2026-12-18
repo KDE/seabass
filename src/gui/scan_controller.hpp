@@ -179,6 +179,12 @@ private:
     std::unordered_map<std::string, RecordingInfo> m_recordingRows;
     std::unordered_map<std::string, QString> m_folderPlaylists;
     QVariantMap m_playlistAliases;
+
+public:
+    bool isUnreadable(const domain::Track &track) const
+    {
+        return m_importNewTracks.count(track.sourceId) > 0 || m_importAwaitingRead.count(track.sourceId) > 0;
+    }
 };
 
 // Result of a background scan task, see ScanController::scan(). Kept
@@ -662,6 +668,12 @@ public:
     // removals are listed, the page marks them. "" or an unknown name gives
     // none.
     Q_INVOKABLE QVariantList playlistTracks(const QString &playlist) const;
+
+    // The whole library row for one track, by sourceId, whether or not
+    // Browse's filter shows it: what a list row carries for playing it
+    // (file, art, cues, unreadable flag). Empty when the library holds no
+    // such track.
+    Q_INVOKABLE QVariantMap trackBySourceId(const QString &sourceId) const;
 
     // Backs Settings' "Hide tracks from streaming services" toggle.
     // Streaming tracks (Engine/TIDAL) still show up in m_allTracks (they

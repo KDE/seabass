@@ -2860,9 +2860,9 @@ TestCase {
 
     // Browse on six held tracks with files, in "Held Playlist" and "Held
     // Reversed", with the stand-in playlist controller.
-    function makeDragPage(withFiles, trackCount) {
+    function makeDragPage(withFiles, trackCount, filesRoot) {
         const rows = trackCount === undefined ? 6 : trackCount;
-        browseFixture.holdCues(rows, true, withFiles !== false);
+        browseFixture.holdCues(rows, true, withFiles !== false, "", "", filesRoot || "");
         realAppSettings.experimentalFeaturesEnabled = false;
         const page = makePage();
         page.playlistEditController = createTemporaryObject(fakePlaylistEditComponent, testCase);
@@ -3596,6 +3596,138 @@ TestCase {
         tryCompare(realPlayback, "currentSourceId", wanted);
         tryCompare(cover, "isCurrentTrack", true, 5000, "and the popup shows it as playing");
         realPlayback.stop();
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // The cover of popup row `index`, with the pointer over it so the key shows.
+    function popupCover(p, index) {
+        tryVerify(() => p.list.itemAtIndex(index) !== null, 5000, "the popup has row " + index);
+        const row = p.list.itemAtIndex(index);
+        const cover = findChild(row, "playlistPopupCover");
+        verify(cover !== null);
+        mouseMove(cover, cover.width / 2, cover.height / 2);
+        tryCompare(findChild(cover, "rowPlayButton"), "visible", true);
+        return {row: row, cover: cover, key: findChild(cover, "rowPlayButton")};
+    }
+
+    // A drag that starts on the cover and ends on it is a drag's end and
+    // plays nothing, whether the drag could start (the system drag is off
+    // here, the payload is made) or was refused (a track the card cannot
+    // carry): the click that follows the release is not a press on the key.
+    function test_aDragFromThePopupCoverPlaysNothing() {
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        const c = popupCover(p, 1);
+        const before = realPlayback.currentSourceId;
+        const area = findChild(c.row, "playlistPopupRowArea");
+        const far = Qt.styleHints.startDragDistance + 6;
+        const x = c.cover.width / 2;
+        const y = c.cover.height / 2;
+        const at = c.cover.mapToItem(area, x, y);
+        // Out and back onto the cover, so the release is on it.
+        mousePress(area, at.x, at.y, Qt.LeftButton);
+        mouseMove(area, at.x + far, at.y, 0, Qt.LeftButton);
+        mouseMove(area, at.x + far, at.y + 1, 0, Qt.LeftButton);
+        mouseMove(area, at.x, at.y, 0, Qt.LeftButton);
+        mouseRelease(area, at.x, at.y, Qt.LeftButton);
+        wait(100);
+        compare(realPlayback.currentSourceId, before, "a drag ended on the cover plays nothing");
+        verify(p.popup.lastDragPayload.length > 0, "and it was a drag that could start");
+
+        // A refused drag: the same row marked unreadable, which the card will not carry.
+        const rows = p.popup.tracks.slice();
+        const refused = Object.assign({}, rows[1], {unreadable: true});
+        rows[1] = refused;
+        p.popup.tracks = rows;
+        const d = popupCover(p, 1);
+        const area2 = findChild(d.row, "playlistPopupRowArea");
+        const at2 = d.cover.mapToItem(area2, x, y);
+        p.popup.lastDragPayload = "";
+        mousePress(area2, at2.x, at2.y, Qt.LeftButton);
+        mouseMove(area2, at2.x + far, at2.y, 0, Qt.LeftButton);
+        mouseMove(area2, at2.x + far, at2.y + 1, 0, Qt.LeftButton);
+        mouseMove(area2, at2.x, at2.y, 0, Qt.LeftButton);
+        mouseRelease(area2, at2.x, at2.y, Qt.LeftButton);
+        wait(100);
+        compare(p.popup.lastDragPayload, "", "the drag was refused");
+        compare(realPlayback.currentSourceId, before, "a refused drag ended on the cover plays nothing");
+        p.popup.tracks = rows.map(r => Object.assign({}, r, {unreadable: false}));
+
+        // And a plain click on the cover still plays.
+        const e = popupCover(p, 1);
+        mouseClick(e.cover);
+        tryCompare(realPlayback, "currentSourceId", e.row.modelData.sourceId);
+        realPlayback.stop();
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // A click beside the cover, on the row's text, is not a press on the key.
+    function test_aClickOffThePopupCoverPlaysNothing() {
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        const c = popupCover(p, 1);
+        const before = realPlayback.currentSourceId;
+        const area = findChild(c.row, "playlistPopupRowArea");
+        mouseClick(area, area.width - 8, area.height / 2);
+        wait(100);
+        compare(realPlayback.currentSourceId, before);
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // A track the popup holds and Browse's filtered list does not: it plays
+    // from the popup's own playlist, as its queue, with the library's row
+    // (its cues), and next goes to the popup's next track.
+    function test_aPopupTrackNotInBrowsePlaysWithThePopupsQueue() {
+        // The player takes only tracks whose files are there.
+        const root = stickFixture.scratchDirectory() + "/popup-queue";
+        verify(stickFixture.makeDirectory(root));
+        for (let i = 0; i < 6; ++i) {
+            verify(stickFixture.writeText(root + "/held-" + (1000 + i) + ".mp3", "x"));
+        }
+        const t = makeDragPage(true, 6, root);
+        const p = openTestPopup(t, "Held Playlist");
+        const first = p.list.itemAtIndex(0).modelData.sourceId;
+        const second = p.list.itemAtIndex(1).modelData.sourceId;
+        const third = p.list.itemAtIndex(2).modelData.sourceId;
+        // Browse shows one other track only.
+        t.controller.search("1005");
+        tryCompare(t.list, "count", 1);
+        compare(t.controller.tracks.indexOfSourceId(second), -1, "Browse does not hold the track");
+        const c = popupCover(p, 1);
+        compare(c.key.enabled, true, "the library has the track");
+        mouseClick(c.cover);
+        tryCompare(realPlayback, "currentSourceId", second);
+        tryVerify(() => realPlayback.hasNext, 3000, "the popup queue goes on");
+        verify(realPlayback.hasPrevious, "and back");
+        realPlayback.next();
+        tryCompare(realPlayback, "currentSourceId", third, 5000, "next is the popup's next track");
+        realPlayback.previous();
+        tryCompare(realPlayback, "currentSourceId", second);
+        realPlayback.previous();
+        tryCompare(realPlayback, "currentSourceId", first);
+        realPlayback.stop();
+        p.popup.close();
+        cleanupExperimental();
+    }
+
+    // A popup track the library has no row for cannot play: the key is
+    // disabled and says why, and pressing the cover does nothing.
+    function test_aPopupTrackWithNoLibraryRowHasADisabledKey() {
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        p.popup.tracks = [{sourceId: "no-such-track", title: "Elsewhere", artist: "Nobody",
+                           filePath: "/nowhere.mp3", streamingSource: "", artworkPath: ""}];
+        tryVerify(() => p.list.count === 1 && p.list.itemAtIndex(0) !== null);
+        const c = popupCover(p, 0);
+        const before = realPlayback.currentSourceId;
+        compare(c.key.enabled, false, "no row, no play");
+        compare(c.cover.unavailableText, "This track is not in the library Browse has open");
+        mouseClick(c.cover);
+        wait(100);
+        compare(realPlayback.currentSourceId, before);
         p.popup.close();
         cleanupExperimental();
     }

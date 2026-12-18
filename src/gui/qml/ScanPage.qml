@@ -3739,7 +3739,8 @@ Page {
             return have;
         }
         const popup = playlistPopupComponent.createObject(root, {
-            playlist: name, host: root, playbackController: root.playbackController, controller: scanController, editController: root.playlistEditController,
+            playlist: name, host: root, playbackController: root.playbackController,
+            controller: scanController, editController: root.playlistEditController,
             dragToken: root.popupDragToken, renamesWhenOpened: root.renamesInvolving(name),
             keyNotation: root.appSettingsController.keyNotation, appSettings: root.appSettingsController,
             transientParent: root.Window.window});
@@ -3764,7 +3765,8 @@ Page {
         }
         const popup = playlistPopupComponent.createObject(root, {
             playlist: key, folder: true, folderName: name, folderPlaylists: playlists,
-            host: root, playbackController: root.playbackController, controller: scanController, editController: root.playlistEditController,
+            host: root, playbackController: root.playbackController,
+            controller: scanController, editController: root.playlistEditController,
             dragToken: root.popupDragToken, renamesWhenOpened: "",
             keyNotation: root.appSettingsController.keyNotation, appSettings: root.appSettingsController,
             transientParent: root.Window.window});
@@ -4270,17 +4272,23 @@ Page {
     Connections {
         target: root.playbackController
         function onAdvanced(previousSourceId) {
-            var row = root.playbackController.currentQueueRow();
+            // A queue of a playlist's window holds no cues: hand them over.
+            root.handThePlayerItsCues();
+            // The queue is Browse's list or a playlist window's: the track
+            // is looked up by its id, which both hold.
+            const nowId = root.playbackController.currentSourceId;
+            const at = scanController.tracks.indexOfSourceId(nowId);
+            const full = at >= 0 ? scanController.tracks.trackAt(at) : root.libraryRow(nowId);
             // Not while a cue is being placed in the pane: following would
             // turn the pane to another track and the placement would be
             // gone without a word.
             var placing = trackDetailPanel.pendingPositionMs >= 0;
-            if (row >= 0 && root.trackPanelOpen && !placing && trackDetailPanel.trackSourceId === previousSourceId
+            if (full !== null && root.trackPanelOpen && !placing && trackDetailPanel.trackSourceId === previousSourceId
                     && trackDetailPanel.trackFormat === root.playbackController.currentFormat
                     && trackDetailPanel.trackLibraryPath === root.playbackController.currentLibraryPath
                     && root.playbackController.currentFormat === root.format
                     && root.playbackController.currentLibraryPath === root.currentPath()) {
-                root.openDetails(scanController.tracks.trackAt(row));
+                root.openDetails(full);
             }
         }
     }
@@ -4297,6 +4305,12 @@ Page {
         if (row >= 0) {
             player.takeCues(root.format, root.currentPath(), player.currentSourceId,
                 scanController.tracks.trackAt(row).cues);
+        } else {
+            // A track from a playlist's window that Browse's list lacks.
+            const full = root.libraryRow(player.currentSourceId);
+            if (full !== null) {
+                player.takeCues(root.format, root.currentPath(), player.currentSourceId, full.cues);
+            }
         }
     }
 
@@ -4317,11 +4331,45 @@ Page {
             row.artist, row.artworkPath, row.cues);
         root.openDetails(row);
     }
-    // A track played from a playlist's window: the row of the list, which
-    // carries the cues, when it is there, else the window's own.
-    function playPopupTrack(track) {
-        const at = scanController.tracks.indexOfSourceId(track.sourceId);
-        root.playRow(at >= 0 ? scanController.tracks.trackAt(at) : track);
+    // The library's row for a track, from the whole library and not only
+    // Browse's filtered list: with the cues and the unreadable flag. Null
+    // when the library holds no such track.
+    function libraryRow(sourceId) {
+        const row = scanController.trackBySourceId(sourceId);
+        return row.sourceId === undefined ? null : row;
+    }
+    Component {
+        id: popupQueueComponent
+        ListModel {}
+    }
+    // The queue of a track played from a playlist's window: that window's
+    // own tracks, in its order. Browse's list may not hold them.
+    property var popupQueue: null
+    // A track played from a playlist's window plays that playlist: the
+    // window's tracks are the queue, and the track's row, with its cues,
+    // comes from the library.
+    function playPopupTrack(track, tracks) {
+        const full = root.libraryRow(track.sourceId);
+        if (full === null || full.unreadable === true) {
+            return;
+        }
+        const queue = popupQueueComponent.createObject(root);
+        for (const t of tracks) {
+            const r = root.libraryRow(t.sourceId);
+            if (r !== null) {
+                queue.append({sourceId: r.sourceId, filePath: r.filePath, streamingSource: r.streamingSource,
+                    title: r.title, artist: r.artist, artworkPath: r.artworkPath,
+                    fallbackArtworkPath: r.fallbackArtworkPath});
+            }
+        }
+        root.playbackController.setQueue(queue, root.format, root.currentPath());
+        if (root.popupQueue !== null) {
+            root.popupQueue.destroy();
+        }
+        root.popupQueue = queue;
+        root.playbackController.load(root.format, root.currentPath(), full.sourceId, full.filePath, full.title,
+            full.artist, full.artworkPath, full.cues);
+        root.openDetails(full);
     }
     // A recording plays as the Recordings page plays one: a file no catalog
     // lists, with no queue (offerQueue()) and no details pane.
