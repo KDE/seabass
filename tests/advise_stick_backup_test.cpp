@@ -676,6 +676,41 @@ int main()
         assert(!advice.diverged);
     }
 
+    // Two look-alike sticks (#294): the same label and size, so the same label-and-size identifier, and
+    // libraries too small (or unreadable) for the fingerprints to tell them apart. The other stick's
+    // backup is newer than this stick's catalog. Nothing may call it this stick's backup: no "the backup
+    // is newer", no update offer. A UUID identifier is certain, so there the backup is this stick's.
+    {
+        const std::vector<Track> otherStick = makeLibrary(3, 7);
+        const StickBackupDescription lookAlike = makeBackup("/lookalike/STICK.zip", "STICK-8000000000", "STICK", 4000000000, otherStick);
+        const std::int64_t stickCatalog = 1000;
+
+        for (const bool readable : {true, false}) {
+            StickBackupAdviceInput input;
+            input.hasLibrary = true;
+            input.stickIdentifier = "STICK-8000000000";
+            input.stickLabel = "STICK";
+            input.catalogModifiedAtUnix = stickCatalog;
+            if (readable) {
+                input.liveFingerprint = fingerprintLibrary(makeLibrary(3, 8));  // under five tracks: Unknown
+            }
+            input.backups = {lookAlike};
+
+            input.identifierIsFallback = false;  // the control: a UUID identifier is this stick's own
+            const StickBackupAdvice certain = adviseStickBackup(input);
+            assert(certain.state == StickBackupAdvice::State::BehindBackup);
+            assert(certain.updateSource.kind == Kind::DiskBackup);
+
+            input.identifierIsFallback = true;
+            const StickBackupAdvice weak = adviseStickBackup(input);
+            std::cout << "look-alike (" << (readable ? "small" : "unreadable") << " library): state "
+                      << static_cast<int>(weak.state) << "\n";
+            assert(weak.state != StickBackupAdvice::State::BehindBackup);
+            assert(weak.updateSource.kind == Kind::None);
+            assert(weak.backupPath.empty());
+        }
+    }
+
     // ---- toString round trips for the new values ----
     assert(toString(StickBackupAdvice::State::BehindBackup) == "behind-backup");
     assert(toString(Kind::None) == "none");

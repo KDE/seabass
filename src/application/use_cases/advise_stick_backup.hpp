@@ -40,6 +40,9 @@ struct StickBackupAdviceInput
     bool hasLibrary = false;
     std::string stickIdentifier;  // infrastructure::system::StickHardwareInfo::stickIdentifier
     std::string legacyStickIdentifier;  // StickHardwareInfo::legacyStickIdentifier; a backup under it is this stick's
+    // StickHardwareInfo::identifierIsFallback: the identifier is only the label and the size, so a look-alike
+    // stick has it too and a backup under it is not certainly this stick's (#243, #294).
+    bool identifierIsFallback = false;
     std::string stickLabel;
     std::optional<domain::LibraryFingerprint> liveFingerprint;  // nullopt: no library, or unreadable
     // Archive-relative main-database path -> the DbSetFingerprint hex the

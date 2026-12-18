@@ -345,6 +345,12 @@ StickBackupAdvice adviseDiskBackup(const StickBackupAdviceInput &input, const St
                 return advice;
             }
         }
+        // The library could not settle it (under five tracks, or unreadable). A label-and-size identifier is
+        // the same on a look-alike stick, so it does not make this backup this stick's: no "the backup is
+        // newer", no update offer (#294). A UUID identifier is certain, as before.
+        if (input.identifierIsFallback) {
+            candidate = {};
+        }
     }
     if (candidate.backup == nullptr) {
         advice.state = StickBackupAdvice::State::BackUpNew;
