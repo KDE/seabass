@@ -33,6 +33,15 @@ namespace seabass::gui
 namespace
 {
 
+std::vector<std::string> toStdTitles(const QStringList &titles)
+{
+    std::vector<std::string> out;
+    for (const QString &title : titles) {
+        out.push_back(title.toStdString());
+    }
+    return out;
+}
+
 // Between the entries of a folder's contents (folderEntries()) where a
 // staged delete-folder is kept over a crash: no entry holds it.
 constexpr QChar FolderEntriesSeparator = u'\x1e';
@@ -2457,21 +2466,41 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                // OneLibrary, in Engine a playlist holding others. Renamed in
                // Engine alone, the playlists inside would be under the new
                // name there and under the old one in the others.
+               // A library where the path is another playlist, of other
+               // titles, has no part in this: it keeps its name there (#324).
+               QStringList others;
+               if (!fromTitles.isEmpty()) {
+                   const std::vector<std::string> wanted = toStdTitles(fromTitles);
+                   for (const auto &[library, theirs] : where.titles) {
+                       if (theirs != wanted) {
+                           others << library;
+                       }
+                   }
+               }
+               const auto foldersHere = [&] {
+                   QStringList here;
+                   for (const QString &library : where.folders) {
+                       if (!others.contains(library)) {
+                           here << library;
+                       }
+                   }
+                   return here;
+               }();
                QStringList holding;
                for (const QString &library : where.holdingOthers) {
-                   if (!where.folders.contains(library)) {
+                   if (!where.folders.contains(library) && !others.contains(library)) {
                        holding << library;
                    }
                }
                // Refused whether or not the folder holds playlists itself:
                // an empty folder left under the old name beside Engine's
                // renamed one is the same split, only less visible.
-               if (!where.folders.isEmpty() && !holding.isEmpty()) {
+               if (!foldersHere.isEmpty() && !holding.isEmpty()) {
                    setErrorMessage(QStringLiteral("\"%1\" is not renamed. In %2 it is a folder, and in %3 a playlist "
                                                   "holding other playlists: renamed in %3 only, it would be "
                                                   "\"%4\" there and still \"%1\" in %2. Rename the folder in "
                                                   "rekordbox and the playlist in Engine DJ instead.")
-                                       .arg(playlist, spokenNames(where.folders), spokenNames(holding), renamed));
+                                       .arg(playlist, spokenNames(foldersHere), spokenNames(holding), renamed));
                    return;
                }
                // A folder of that name (rekordbox, OneLibrary) is not this
@@ -2479,32 +2508,44 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                QStringList libraries;
                QStringList folders;
                for (const QString &library : where.having) {
-                   (where.folders.contains(library) ? folders : libraries) << library;
+                   if (!others.contains(library)) {
+                       (foldersHere.contains(library) ? folders : libraries) << library;
+                   }
                }
-               const QString folderWords =
-                   folders.isEmpty() ? QString()
-                                     : QStringLiteral("In %1 it is a folder, not a playlist, and it keeps its name.")
-                                           .arg(spokenNames(folders));
+               QStringList words;
+               if (!folders.isEmpty()) {
+                   words << QStringLiteral("In %1 it is a folder, not a playlist, and it keeps its name.")
+                                .arg(spokenNames(folders));
+               }
+               if (!others.isEmpty()) {
+                   words << QStringLiteral("In %1 it is another playlist, with other folders and another name that "
+                                           "only read the same, and it keeps its name.")
+                                .arg(spokenNames(others));
+               }
+               const QString folderWords = words.join(QLatin1Char(' '));
                if (libraries.isEmpty()) {
                    setErrorMessage(QStringLiteral("\"%1\" is not renamed. %2").arg(playlist, folderWords));
                    return;
                }
                // Two playlists of one spelling: an edit of either could not
                // say which it means (#324).
-               if (where.reach && !where.reach->taken.isEmpty()) {
+               // What Engine's playlist holds goes along only if it is renamed.
+               const bool reaches = where.reach && !others.contains(QStringLiteral("engine"));
+               if (reaches && !where.reach->taken.isEmpty()) {
                    setErrorMessage(QStringLiteral("\"%1\" is not renamed: a playlist inside it would read as \"%2\", "
                                                   "a name the stick has already. Choose another name.")
                                        .arg(playlist, where.reach->taken.first()));
                    return;
                }
-               const QStringList inside = where.reach ? where.reach->inside : QStringList();
+               const QStringList inside = reaches ? where.reach->inside : QStringList();
                if (const QString refusal = nested(inside); !refusal.isEmpty()) {
                    setErrorMessage(refusal);
                    return;
                }
                auto change = std::make_unique<RenamePlaylistChange>(rekordboxPath, enginePath, from.toStdString(),
-                                                                    name.toStdString(), libraries);
-               change->sayLeftAlone(folders);  // said by the save's summary as well
+                                                                    name.toStdString(), libraries,
+                                                                    toStdTitles(fromTitles));
+               change->sayLeftAlone(folders, others);  // said by the save's summary as well
                if (!m_session->stage(std::move(change))) {
                    return;
                }

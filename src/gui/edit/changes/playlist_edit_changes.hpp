@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -82,6 +83,10 @@ struct PlaylistWhereabouts
     // whatever it holds now). An Engine row holding tracks is a playlist,
     // and one holding tracks and playlists is left as it is.
     QStringList holdingTracks;
+    // The titles, top level first, of the node at that path, by library;
+    // none for a library in `several`. Two libraries may spell one path
+    // with other titles: "A/B" at the top level, and B in the folder A.
+    std::map<QString, std::vector<std::string>> titles;
     // Asked with a file: the libraries on the stick with a row for it,
     // looked up as AddToPlaylistChange looks it up (export.pdb by its path
     // on the stick, OneLibrary's content rows, Engine's tracks by the path
@@ -761,7 +766,9 @@ std::optional<std::vector<Id>> orderWithRunAt(const std::vector<Id> &order, cons
 // whole save goes back, unrelated changes in it included (as a create or
 // delete that refuses does). A rekordbox or OneLibrary library where the
 // node at the old path is a folder is left alone (the save's summary says
-// so); nothing renamed anywhere is a skip. A throw while writing (Engine
+// so), and so is one where the path has other `titles` than the playlist
+// renamed: a top-level "A/B" is not B in the folder A (#324; with none
+// given the path alone decides). Nothing renamed anywhere is a skip. A throw while writing (Engine
 // refusing a child's new spelling, say) fails the change too, and the
 // save loop takes back what was written. A name that is empty
 // (trimmed), or holds "/" or ";", fails.
@@ -769,7 +776,7 @@ class RenamePlaylistChange : public PendingChange
 {
 public:
     RenamePlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist, std::string newName,
-                         QStringList libraries);
+                         QStringList libraries, std::vector<std::string> titles = {});
 
     static QString idFor(const std::string &playlist);
 
@@ -789,8 +796,13 @@ public:
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
     // The libraries the stager left out because the node at the old path
-    // is a folder there: the save's summary says so once the save lands.
-    void sayLeftAlone(QStringList folders) { m_leftOutFolders = std::move(folders); }
+    // is a folder there, or another playlist of the same spelling: the
+    // save's summary says so once the save lands.
+    void sayLeftAlone(QStringList folders, QStringList others)
+    {
+        m_leftOutFolders = std::move(folders);
+        m_leftOutOthers = std::move(others);
+    }
     // Its old name: the new one is the editor's to check, as it stages.
     QStringList playlistNamesRemoved() const override { return {QString::fromStdString(m_playlist)}; }
 
@@ -801,6 +813,8 @@ private:
     std::string m_newName;
     QStringList m_libraries;
     QStringList m_leftOutFolders;
+    QStringList m_leftOutOthers;
+    std::vector<std::string> m_titles;
 };
 
 // Moves a playlist or folder (everything under it goes along) into a

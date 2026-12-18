@@ -2065,6 +2065,32 @@ int main(int argc, char **argv)
         assert(playlistWhereabouts(pioneerQ, libraryQ, "E / F/Kid2").having == engineOnly);
         assert(infrastructure::engine::enginePlaylistCountAtPath(pathToUtf8(library), "E / F/Kid") == 0);
 
+        // Both libraries spell "E / F/Kid2" now, OneLibrary as one title at
+        // the top level. Given the titles of Engine's, the rename is its
+        // alone; given OneLibrary's, that one's alone (#324).
+        oneLibraryExec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) "
+                       "VALUES (9015, 903, 'E / F/Kid2', NULL, 0, 0)");
+        {
+            const auto where = playlistWhereabouts(pioneerQ, libraryQ, "E / F/Kid2");
+            assert(where.having == both);
+            assert((where.titles.at(QStringLiteral("engine")) == std::vector<std::string>{"E / F", "Kid2"}));
+            assert((where.titles.at(QStringLiteral("onelibrary")) == std::vector<std::string>{"E / F/Kid2"}));
+            const auto engines = save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "E / F/Kid2", "Kid3", both,
+                                                                             std::vector<std::string>{"E / F", "Kid2"}));
+            assert(engines.appliedIds.size() == 1 && engines.skippedIds.isEmpty());
+            assert(playlistWhereabouts(pioneerQ, libraryQ, "E / F/Kid3").having == engineOnly);
+            assert(playlistWhereabouts(pioneerQ, libraryQ, "E / F/Kid2").having == oneOnly && "OneLibrary's keeps its name");
+            assert(playlistWhereabouts(pioneerQ, libraryQ, "Kid3").having.isEmpty());
+            const auto back = save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "E / F/Kid3", "Kid2", both,
+                                                                          std::vector<std::string>{"E / F", "Kid3"}));
+            assert(back.appliedIds.size() == 1 && back.skippedIds.isEmpty());
+            const auto ones = save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "E / F/Kid2", "Solo", both,
+                                                                          std::vector<std::string>{"E / F/Kid2"}));
+            assert(ones.appliedIds.size() == 1 && ones.skippedIds.isEmpty());
+            assert(playlistWhereabouts(pioneerQ, libraryQ, "Solo").having == oneOnly);
+            assert(playlistWhereabouts(pioneerQ, libraryQ, "E / F/Kid2").having == engineOnly && "Engine's keeps its name");
+        }
+
         // Two rows naming each other as parent: a path the guarded walk
         // spells (64 parents up) is the one asked for; the walk up the
         // parents must end, not loop for ever. Nothing can be renamed by

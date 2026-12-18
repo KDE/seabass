@@ -151,6 +151,18 @@ std::string renamedPathOf(const std::vector<Node> &tree, const std::string &path
     return {};
 }
 
+// The titles of the first node spelling `path`; none when there is none.
+template<typename Node>
+std::vector<std::string> titlesAt(const std::vector<Node> &tree, const std::string &path)
+{
+    for (const auto &[node, titles] : titleChains(tree)) {
+        if (joinedTitles(titles) == path) {
+            return titles;
+        }
+    }
+    return {};
+}
+
 // export.pdb's playlists (and folders) spelling a full path, by walking
 // its tree. Two when a folder holds two of one name, or a name holds a
 // "/" that reads as a folder.
@@ -1142,6 +1154,9 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 const int count = static_cast<int>(pdbPlaylistIds(rows, playlist).size());
                 note("rekordbox", count, count > 0 && folderAt(rows.playlistTree(), playlist),
                      count > 0 && nodesBelow(rows.playlistTree(), playlist));
+                if (count == 1) {
+                    where.titles[QStringLiteral("rekordbox")] = titlesAt(rows.playlistTree(), playlist);
+                }
             } catch (const std::exception &) {
                 unreadable("rekordbox");
             }
@@ -1156,6 +1171,9 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 const int count = writer.playlistCountAtPath(playlist);
                 note("onelibrary", count, count > 0 && folderAt(writer.playlistTree(), playlist),
                      count > 0 && nodesBelow(writer.playlistTree(), playlist));
+                if (count == 1) {
+                    where.titles[QStringLiteral("onelibrary")] = titlesAt(writer.playlistTree(), playlist);
+                }
             } catch (const std::exception &) {
                 unreadable("onelibrary");
             }
@@ -1171,6 +1189,13 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 const int count = infrastructure::engine::enginePlaylistCountAtPath(engine, playlist,
                                                                                     infrastructure::ReadFor::Reading);
                 note("engine", count, false, count > 0 && enginePlaylistsBelow(engine, playlist));
+                if (count == 1) {
+                    for (const auto &info : infrastructure::engine::listEnginePlaylistsInPlayerOrder(engine)) {
+                        if (info.path == playlist) {
+                            where.titles[QStringLiteral("engine")] = info.titles;
+                        }
+                    }
+                }
                 if (count > 0
                     && infrastructure::engine::enginePlaylistTracksAtPath(engine, playlist,
                                                                           infrastructure::ReadFor::Reading)
@@ -2743,9 +2768,9 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
 }
 
 RenamePlaylistChange::RenamePlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist, std::string newName,
-                                           QStringList libraries)
+                                           QStringList libraries, std::vector<std::string> titles)
     : m_pioneerRoot(std::move(pioneerRoot)), m_enginePath(std::move(enginePath)), m_playlist(std::move(playlist)),
-      m_newName(std::move(newName)), m_libraries(std::move(libraries))
+      m_newName(std::move(newName)), m_libraries(std::move(libraries)), m_titles(std::move(titles))
 {
 }
 
@@ -2843,10 +2868,17 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
     QStringList folders;
     // Whether a library with `atOld` playlists at the old path and `atNew`
     // at `renamed` has anything to do (refusals and nothing-to-do said).
-    const auto check = [&](const std::string &library, const std::string &renamed, int atOld, int atNew,
-                           bool isFolder, bool newIsFolder) {
+    // Nor those where it is another playlist that only reads the same.
+    QStringList others;
+    const auto check = [&](const std::string &library, const char *id, const std::vector<std::string> &titles,
+                           const std::string &renamed, int atOld, int atNew, bool isFolder, bool newIsFolder) {
         if (atOld == 0) {
             leftAlone.push_back(library + " has no such playlist");
+            return false;
+        }
+        if (atOld == 1 && !m_titles.empty() && titles != m_titles) {
+            leftAlone.push_back(library + "'s \"" + m_playlist + "\" is another playlist, of other folders and name");
+            others << QString::fromLatin1(id);
             return false;
         }
         if (renamed == m_playlist) {
@@ -2879,11 +2911,11 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             const auto ids = pdbPlaylistIds(rows, m_playlist);
             pdbPlan.renamed = renamedPathOf(rows.playlistTree(), m_playlist, m_newName);
             const bool isFolder = folderAt(rows.playlistTree(), m_playlist);
-            pdbPlan.write = check("rekordbox", pdbPlan.renamed, static_cast<int>(ids.size()),
+            pdbPlan.write = check("rekordbox", "rekordbox", titlesAt(rows.playlistTree(), m_playlist), pdbPlan.renamed, static_cast<int>(ids.size()),
                                   static_cast<int>(pdbPlaylistIds(rows, pdbPlan.renamed).size()), isFolder,
                                   folderAt(rows.playlistTree(), pdbPlan.renamed));
             pdbPlan.pdbId = ids.empty() ? 0 : ids.front();
-            if (isFolder && ids.size() == 1 && pdbPlan.renamed != m_playlist) {
+            if (isFolder && ids.size() == 1 && pdbPlan.renamed != m_playlist && !others.contains(QStringLiteral("rekordbox"))) {
                 folders << QStringLiteral("rekordbox");
             }
         }
@@ -2893,10 +2925,10 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             const int atOld = writer.playlistCountAtPath(m_playlist);
             oneLibraryPlan.renamed = renamedPathOf(writer.playlistTree(), m_playlist, m_newName);
             const bool isFolder = folderAt(writer.playlistTree(), m_playlist);
-            oneLibraryPlan.write = check("OneLibrary", oneLibraryPlan.renamed, atOld,
+            oneLibraryPlan.write = check("OneLibrary", "onelibrary", titlesAt(writer.playlistTree(), m_playlist), oneLibraryPlan.renamed, atOld,
                                          writer.playlistCountAtPath(oneLibraryPlan.renamed), isFolder,
                                          folderAt(writer.playlistTree(), oneLibraryPlan.renamed));
-            if (isFolder && atOld == 1 && oneLibraryPlan.renamed != m_playlist) {
+            if (isFolder && atOld == 1 && oneLibraryPlan.renamed != m_playlist && !others.contains(QStringLiteral("onelibrary"))) {
                 folders << QStringLiteral("onelibrary");
             }
         }
@@ -2909,11 +2941,13 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             // from cutting the spelled path at a "/" (#324).
             const auto engineIds = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
             const int atOld = static_cast<int>(engineIds.size());
+            std::vector<std::string> engineTitles;
             if (atOld == 0) {
                 // Nothing is there: check() says so, and no new path is
                 // guessed from the string (#324).
             } else if (atOld == 1) {
-                enginePlan.renamedTitles = infrastructure::engine::enginePlaylistTitlesOfId(root, engineIds.front());
+                engineTitles = infrastructure::engine::enginePlaylistTitlesOfId(root, engineIds.front());
+                enginePlan.renamedTitles = engineTitles;
                 enginePlan.renamedTitles.back() = m_newName;
                 enginePlan.id = engineIds.front();
                 for (size_t i = 0; i < enginePlan.renamedTitles.size(); ++i) {
@@ -2923,7 +2957,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                 // Several spell it: check() refuses, and the leaf is not
                 // known, so no spelling of the new path is guessed.
             }
-            enginePlan.write = check("Engine DJ", enginePlan.renamed, atOld,
+            enginePlan.write = check("Engine DJ", "engine", engineTitles, enginePlan.renamed, atOld,
                                      infrastructure::engine::enginePlaylistCountAtPath(root, enginePlan.renamed), false,
                                      false);
             if (enginePlan.write) {
@@ -2999,6 +3033,13 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                       QStringLiteral("\"%1\" was not renamed in %2: there it is a folder, not a playlist, and it "
                                      "keeps its name.")
                           .arg(QString::fromStdString(m_playlist), spokenLibraries(folders)));
+    }
+    others = leftAloneIn(others, m_leftOutOthers);
+    if (!others.isEmpty()) {
+        noteLeftAlone(ctx, id(),
+                      QStringLiteral("\"%1\" was not renamed in %2: there it is another playlist, with other folders "
+                                     "and another name that only read the same, and it keeps its name.")
+                          .arg(QString::fromStdString(m_playlist), spokenLibraries(others)));
     }
     if (done == 0) {
         ctx.log().record("playlist-rename: \"" + m_playlist + "\" renamed nowhere, skipped");

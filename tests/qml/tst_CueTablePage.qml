@@ -805,6 +805,42 @@ TestCase {
         browse.discardLeftOverEdits(pioneer, engine);
     }
 
+    // Engine has Inside in the folder Slash, OneLibrary a top-level
+    // playlist titled "Slash/Inside": two playlists of one spelling.
+    // Renamed by the titles of one, the other keeps its name, and the
+    // person is told, when asked for and after the save (#324).
+    function test_aRenameLeavesAnotherPlaylistOfTheSameSpellingAlone() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantFolder(stick, "Slash", "engine"), "Engine's Slash holds Slash/Inside");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 002", "Slash/Inside"));
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        const notes = createTemporaryObject(noteSpyComponent, testCase, {target: browse});
+        browse.discardLeftOverEdits(pioneer, engine);
+        const named = library => {
+            const scan = createTemporaryObject(scanControllerComponent, testCase);
+            scan.scan(library, library === "engine" ? engine : pioneer);
+            tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, library + " scanned");
+            return scan.playlistNames.filter(n => n === "Slash/Inside" || n === "Slash/Inner" || n === "Inner").join(", ");
+        };
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Slash/Inside", "Inner", ["Slash", "Inside"])),
+               browse.errorMessage);
+        compare(notes.count, 1, "told what stays");
+        compare(notes.signalArguments[0][0], "\"Slash/Inside\" is renamed \"Slash/Inner\" in Engine when you Save. In "
+                + "OneLibrary it is another playlist, with other folders and another name that only read the same, and "
+                + "it keeps its name.");
+        const summary = saveAndWait(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        compare(summary.notes, "\"Slash/Inside\" was not renamed in OneLibrary: there it is another playlist, with "
+                + "other folders and another name that only read the same, and it keeps its name.");
+        compare(named("onelibrary"), "Slash/Inside", "OneLibrary's keeps its name");
+        compare(named("engine"), "Slash/Inner");
+        browse.discardLeftOverEdits(pioneer, engine);
+    }
+
     // Renamed "Dash", Engine's "Slash/Inside" would read as "Dash/Inside",
     // which OneLibrary's own playlist is named already: no edit could tell
     // the two apart, so the rename is refused when asked for (#324).
