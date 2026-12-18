@@ -283,7 +283,7 @@ Two things are numbered, in `include/musicanalyze/version.hpp`:
 - The library's **version** (0.12.0) is about its interface. Before 1.0
   every minor version may change it; a patch version never does. The
   same holds for the binary interface: before 1.0 the SOVERSION follows
-  the minor version. Nothing
+  the minor version (0.12), from 1.0 on the major version (1). Nothing
   under `experimental` (the header directory `musicanalyze/experimental/`
   and the namespace `musicanalyze::experimental`) is covered: any
   version may change it.

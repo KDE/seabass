@@ -43,6 +43,13 @@ target_include_directories(musicanalyze PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
+# The SOVERSION: MAJOR.MINOR before 1.0 (0.12.x is libmusicanalyze.so.0.12),
+# MAJOR from 1.0 on (1.4.x is libmusicanalyze.so.1).
+if(PROJECT_VERSION_MAJOR EQUAL 0)
+    set(MUSICANALYZE_SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
+else()
+    set(MUSICANALYZE_SOVERSION ${PROJECT_VERSION_MAJOR})
+endif()
 # C++20 and no more, whatever the project around it builds with: the
 # library is compiled as strict C++20 everywhere, so it stays usable from
 # one that is at C++20. Its headers ask a caller for C++20 at the least.
@@ -56,12 +63,11 @@ set_target_properties(musicanalyze PROPERTIES
     # hidden either way, so the interface is what the headers mark.
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
-    # Before 1.0 the SOVERSION follows the minor version: 0.12.x is
-    # libmusicanalyze.so.0.12, and every minor version may break the binary
-    # interface (docs/binary-compatibility.md). From 1.0 on it is the major
-    # version. A static build ignores both.
+    # MUSICANALYZE_SOVERSION above: every minor version before 1.0, and
+    # every major one after, may break the binary interface
+    # (docs/binary-compatibility.md). A static build ignores both.
     VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+    SOVERSION ${MUSICANALYZE_SOVERSION}
 )
 target_compile_definitions(musicanalyze PRIVATE MUSICANALYZE_BUILDING)
 target_compile_features(musicanalyze PUBLIC cxx_std_20)

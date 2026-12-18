@@ -15,7 +15,7 @@
 /// Binary compatibility (docs/binary-compatibility.md in the library's
 /// source tree): before 1.0 the SOVERSION follows the minor version, so
 /// every minor version may break the binary interface and a patch version
-/// never does. The result structs (Analysis, BeatGridAnalysis, KeyAnalysis,
+/// never does; from 1.0 on it is the major version. The result structs (Analysis, BeatGridAnalysis, KeyAnalysis,
 /// Waveform and the others) are plain value structs: adding, removing or
 /// reordering a member, or changing its type, breaks the binary interface
 /// and raises SOVERSION. Enums may grow at the end, flag enums by the next

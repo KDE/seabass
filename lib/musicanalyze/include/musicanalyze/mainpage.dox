@@ -66,9 +66,11 @@ Every example runs as a test, so what they show keeps working.
 
 The library follows KDE's binary compatibility policy, and
 docs/binary-compatibility.md in its source tree lists what a change may
-and may not do. Before 1.0 the SOVERSION follows the minor version. Analyzer
+and may not do. Before 1.0 the SOVERSION follows the minor version, from 1.0 on the
+major version. Analyzer
 is one pointer to a private part; the other analyzers and meters keep a
-fixed layout (a pointer to their state and a cancel flag). Every class
+fixed layout (a pointer to their state and a cancel flag, and BeatGridAnalyzer its
+cache policy). Every class
 has its destructor and moves out of line. The results are plain value structs: adding,
 removing or reordering a member breaks the binary interface and raises
 SOVERSION. Every enum says its underlying type and may grow at the end,
