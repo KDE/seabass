@@ -286,8 +286,50 @@ bool belongsToAnotherUser([[maybe_unused]] const fs::path &path) noexcept
 #endif
 }
 
-std::uintmax_t removeTreeDeepestFirst(const fs::path &path)
+namespace
 {
+
+// Removes one name: a file, an empty folder, or a link as the name it is.
+// On Windows the system is asked directly and std::filesystem is not: on
+// MinGW its stat follows a link, so a dangling junction looks absent and
+// remove() would not take it, and it cannot clear a read-only attribute.
+// True when the name is gone afterwards and was there before.
+bool removeOneName(const fs::path &full, std::error_code &ec) noexcept
+{
+    ec.clear();
+#if defined(_WIN32)
+    DWORD attributes = ::GetFileAttributesW(full.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const DWORD error = ::GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+            ec = std::error_code(static_cast<int>(error), std::system_category());
+        }
+        return false;
+    }
+    if ((attributes & FILE_ATTRIBUTE_READONLY) != 0) {
+        // DeleteFileW and RemoveDirectoryW refuse a read-only name.
+        ::SetFileAttributesW(full.c_str(), attributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY));
+    }
+    const BOOL done = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ? ::RemoveDirectoryW(full.c_str())
+                                                                    : ::DeleteFileW(full.c_str());
+    if (!done) {
+        ec = std::error_code(static_cast<int>(::GetLastError()), std::system_category());
+        return false;
+    }
+    return true;
+#else
+    return fs::remove(full, ec);
+#endif
+}
+
+void removeTreeInto(const fs::path &path, TreeRemoval &result)
+{
+    const auto fail = [&result](const std::error_code &ec, const fs::path &at) {
+        if (!result.error) {
+            result.error = ec;
+            result.failedAt = at;
+        }
+    };
     std::error_code ec;
     const fs::path full = longPathSafe(path);
     // Asked of the system (folderKind), not of std::filesystem: MinGW's
@@ -295,28 +337,51 @@ std::uintmax_t removeTreeDeepestFirst(const fs::path &path)
     // into the folder it leads to. A link is removed as the name it is.
     const FolderKind kind = folderKind(full, ec);
     if (ec) {
-        return 0;
+        fail(ec, path);
+        return;
     }
-    const fs::file_status status = fs::symlink_status(full, ec);
-    if (ec || !fs::exists(status)) {
-        return 0;
-    }
-    std::uintmax_t removed = 0;
     if (kind == FolderKind::RealFolder) {
         DirectoryReader reader(full, ec);
-        if (!ec) {
+        if (ec) {
+            fail(ec, path);
+        } else {
             fs::path child;
             std::error_code readEc;
             while (reader.next(child, readEc)) {
-                removed += removeTreeDeepestFirst(child);
+                removeTreeInto(child, result);
+            }
+            if (readEc) {
+                fail(readEc, path);
             }
         }
     }
     std::error_code removeEc;
-    if (fs::remove(full, removeEc)) {
-        ++removed;
+    if (removeOneName(full, removeEc)) {
+        ++result.removed;
+    } else if (removeEc) {
+        fail(removeEc, path);
     }
-    return removed;
+}
+
+} // namespace
+
+TreeRemoval removeTree(const fs::path &path)
+{
+    TreeRemoval result;
+    try {
+        removeTreeInto(path, result);
+    } catch (...) {
+        if (!result.error) {
+            result.error = std::make_error_code(std::errc::not_enough_memory);
+            result.failedAt = path;
+        }
+    }
+    return result;
+}
+
+std::uintmax_t removeTreeDeepestFirst(const fs::path &path)
+{
+    return removeTree(path).removed;
 }
 
 std::uintmax_t directoryTreeSizeBytes(const fs::path &path)

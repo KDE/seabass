@@ -318,6 +318,57 @@ int main()
         std::cout << "case 6 (removeTreeDeepestFirst removes links as names, never what they lead to) OK\n";
     }
 
+    // ---- removeTree: the link as the top path, a read-only file, the error result (#186) ----
+    {
+        fs::path root = freshRoot("remove_tree");
+        const fs::path outside = root / "outside";
+        fs::create_directories(outside);
+        writeThrough(outside / "kept.mp3", "the user's own file");
+        // The path handed in is itself a link: the name goes, the target stays.
+        makeLink(outside, root / "top-link");
+        const auto linkResult = removeTree(root / "top-link");
+        std::error_code ec;
+        assert(linkResult.ok());
+        assert(linkResult.removed == 1);
+        assert(!fs::exists(fs::symlink_status(root / "top-link", ec)));
+        assert(bytesOf(outside / "kept.mp3") == "the user's own file");
+
+        // A read-only file does not stop the removal.
+        const fs::path tree = root / "tree";
+        fs::create_directories(tree / "inner");
+        writeThrough(tree / "inner" / "locked.txt", "read-only");
+        fs::permissions(tree / "inner" / "locked.txt", fs::perms::owner_read, fs::perm_options::replace, ec);
+        const auto readOnly = removeTree(tree);
+        assert(readOnly.ok());
+        assert(readOnly.removed == 3);
+        assert(!fs::exists(fs::symlink_status(tree, ec)));
+
+        // Nothing there is nothing to remove, not an error.
+        const auto none = removeTree(root / "never-was");
+        assert(none.ok() && none.removed == 0);
+
+#if defined(_WIN32)
+        // A file another program holds open cannot be deleted: that is
+        // told, with the entry, and the rest of the tree still goes.
+        const fs::path stuck = root / "stuck";
+        fs::create_directories(stuck);
+        writeThrough(stuck / "free.txt", "free");
+        writeThrough(stuck / "held.txt", "held");
+        {
+            std::ifstream holder(stuck / "held.txt", std::ios::binary);
+            assert(holder.is_open());
+            const auto held = removeTree(stuck);
+            assert(!held.ok());
+            assert(held.failedAt.filename() == "held.txt");
+            assert(!fs::exists(stuck / "free.txt", ec));
+        }
+        assert(removeTree(stuck).ok());
+        assert(!fs::exists(fs::symlink_status(stuck, ec)));
+#endif
+        removeTreeDeepestFirst(root);
+        std::cout << "case 7 (removeTree: link as top path, read-only file, nothing there, a held file is told) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

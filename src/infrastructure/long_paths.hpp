@@ -147,10 +147,32 @@ bool belongsToAnotherUser(const std::filesystem::path &path) noexcept;
 // own root argument is already prefixed, because directory_iterator
 // wanders off to the working directory as described above.
 //
-// Directory symlinks are removed, never descended into, which is the rule
-// remove_all follows and the reason this cannot simply delete everything
-// it manages to list.
+// A link (junction, directory or file symlink, dangling or not) is removed
+// as the name it is and never descended into, also when it is `path`
+// itself; what it leads to is left alone. That is asked of the system, not
+// of std::filesystem, which on MinGW follows a junction. Failures are not
+// reported here (see removeTree()); this is the best-effort form.
 std::uintmax_t removeTreeDeepestFirst(const std::filesystem::path &path);
+
+// What removeTree() did: how many names it removed, and the first thing
+// that went wrong, if anything. A tree that is not wholly gone has
+// `error` set and `failedAt` naming the entry; the rest was still tried.
+struct TreeRemoval
+{
+    std::uintmax_t removed = 0;
+    std::error_code error;
+    std::filesystem::path failedAt;
+    bool ok() const { return !error; }
+};
+
+// removeTreeDeepestFirst() with its failures told, for a caller that must
+// know the tree is gone (a delete the user asked for must not be reported
+// as done when part of it stayed). A link, to a file or a folder, dangling
+// or not, is removed as the name it is, also as `path` itself; what it
+// leads to is not touched. A read-only name is made writable first. The
+// walk asks the system once per entry, and does not guard against another
+// program swapping a folder for a link while it runs.
+[[nodiscard]] TreeRemoval removeTree(const std::filesystem::path &path);
 
 // Total size of every regular file at or under `path`, listing through
 // DirectoryReader for the same reason removeTreeDeepestFirst does:
