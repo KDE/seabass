@@ -472,7 +472,8 @@ int main(int argc, char **argv)
         {
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
             const auto targets = move(A03, 0)->filesToBackup(ctx);
-            assert(targets.size() == 4 && "every library it writes is backed up, the marks store with them");
+            assert(targets.size() == 3 && "every library it writes is backed up; a move within a playlist "
+                                          "writes no folder marks, so not their store (#360 review, SHOULD 3)");
 #if defined(_WIN32)
             // One spelling per target: a root handed over with '/' and joined with
             // fs::path's '\' read C:/x/PIONEER\rekordbox\export.pdb.
@@ -484,8 +485,8 @@ int main(int argc, char **argv)
             assert(targets[0].file == pdbPath && targets[0].label == "playlist-move");
             assert(targets[1].file == infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer)));
             assert(targets[2].file == pathToUtf8(library / "Database2" / "m.db") && targets[2].label == "playlist-move");
-            assert(targets[3].file == marksFile && targets[3].removeOnRestoreIfAbsent
-                   && "the marks store is backed up, removable when the save created it");
+            assert(std::none_of(targets.begin(), targets.end(), [&](const auto &t) { return t.file == marksFile; })
+                   && "a move within a playlist leaves the marks store alone");
             assert(move(A03, 0)->id() == QStringLiteral("addcue:move-in-playlist:Q1") + PlaylistFileSeparator + QString::fromStdString(file(A03)));
             assert(move(A03, 0)->id() == move(A03, 3)->id() && "a second move of the file replaces the first");
         }
@@ -559,9 +560,9 @@ int main(int argc, char **argv)
         assert(placedAdd(A03, 2)->unit() == QStringLiteral("playlist entries") && placedAdd(A03, 2)->verb() == "added");
         {
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
-            assert(placedAdd(A03, 2)->filesToBackup(ctx).size() == 4
-                   && "every library it writes is backed up, the marks store with them; Q1 is no folder anywhere, "
-                      "so no pairing file (#361)");
+            assert(placedAdd(A03, 2)->filesToBackup(ctx).size() == 3
+                   && "every library it writes is backed up, not the marks store (an add writes no folder marks, "
+                      "#360 review SHOULD 3); Q1 is no folder anywhere, so no pairing file (#361)");
         }
 
         takeOut(A03);

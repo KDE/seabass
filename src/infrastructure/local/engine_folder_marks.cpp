@@ -188,7 +188,9 @@ std::set<EngineFolderMark> readEngineFolderMarks(const fs::path &stickRoot, cons
         }
         if (first) {
             first = false;
-            if (line.rfind(FormatHeader, 0) != 0) {
+            // The header and a tab, then the version: "seabass-engine-folder-marks"
+            // alone (or with anything but a tab after it) is no header.
+            if (line.rfind(std::string(FormatHeader) + '\t', 0) != 0) {
                 throw EngineFolderMarksError(pathToUtf8(file) + " is not a folder-marks file this build writes "
                                               "(no format header); it holds \"" + line + "\"");
             }
@@ -203,8 +205,8 @@ std::set<EngineFolderMark> readEngineFolderMarks(const fs::path &stickRoot, cons
             if (version > FormatVersion) {
                 throw EngineFolderMarksError(pathToUtf8(file) + " is folder-marks version " + std::to_string(version)
                                               + ", newer than this build reads (" + std::to_string(FormatVersion)
-                                              + "). Update Seabass, or remove the file to let it be written again; "
-                                                "the folders it marked read as playlists until then");
+                                              + "). Update Seabass, or move the file off the stick to let it be "
+                                                "written again; the folders it marked read as playlists after that");
             }
         } else if (!line.empty()) {
             marks.insert(parseMarkLine(line, file));
@@ -221,7 +223,10 @@ std::set<EngineFolderMark> readEngineFolderMarksOrEmpty(const fs::path &stickRoo
 {
     try {
         return readEngineFolderMarks(stickRoot, libraryUuid);
-    } catch (const EngineFolderMarksError &) {
+    } catch (const std::exception &) {
+        // Whatever the read throws (a filesystem_error, a bad_alloc on a
+        // huge file as well as EngineFolderMarksError): no marks, so every
+        // folder reads as a playlist, which is what Engine shows anyway.
         return {};
     }
 }

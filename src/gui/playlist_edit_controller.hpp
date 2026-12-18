@@ -445,10 +445,13 @@ private:
     bool tracksDeletable(const QString &playlist, const PlaylistWhereabouts &where);
     // The same for two paths read in one turn, a move's or a rename's old
     // and new; `withReach` reads what a rename takes along as well
-    // (PlaylistWhereabouts::reach).
+    // (PlaylistWhereabouts::reach). `refused`, when given, runs with the
+    // reason wherever the lookup ends without calling `then` (the stick
+    // unreadable, a worker that threw, a session no longer attachable): a
+    // caller that staged something ahead of it takes that back there.
     void lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
                 const std::string &also, std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
-                bool withReach = false);
+                bool withReach = false, std::function<void(const QString &)> refused = {});
     // The same for a folder: what it holds (PlaylistWhereabouts::folder).
     void lookUpFolder(const QString &rekordboxPath, const QString &enginePath, const std::vector<std::string> &titles,
                       std::function<void(const PlaylistWhereabouts &)> then);
@@ -610,6 +613,7 @@ private:
         bool withTracks = false;  // read the first path's tracks too (PlaylistWhereabouts::tracks)
         bool withReach = false;  // read what a rename to `also` takes along (PlaylistWhereabouts::reach)
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
+        std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)
     };
     std::deque<Lookup> m_lookups;
     QFutureWatcher<std::pair<PlaylistWhereabouts, PlaylistWhereabouts>> m_lookupWatcher;

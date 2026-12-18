@@ -202,8 +202,9 @@ fs::path stickKeptEngineAnalysisDir(const fs::path &stickRoot);
 // can put them back. One file per track, beside the Engine ones.
 fs::path stickKeptRekordboxAnalysisDir(const fs::path &stickRoot);
 // <stick>/Seabass/engine-folders -- one file per Engine library (its
-// Information.uuid), the playlists Seabass made as folders there, one
-// playlist entity UUID per line (local/engine_folder_marks.hpp). Engine
+// Information.uuid), the playlists Seabass made as folders there: a
+// format header, then one "<libraryUuid>:<playlistId>:<parentListId>:<title>"
+// line per folder (local/engine_folder_marks.hpp). Engine
 // keeps no folder flag, so an empty folder Seabass made reads back as an
 // empty playlist; this is Seabass's own side store, never the Engine
 // database (#360).

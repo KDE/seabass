@@ -1008,6 +1008,45 @@ TestCase {
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
+    // The move's own look at the stick fails (the library cannot be read
+    // any more by then): the new folder staged ahead of it is unstaged
+    // again, so nothing is left waiting (#365 review, SHOULD 1). The
+    // stick is damaged the moment the folder stages, before the move
+    // reads it, as another program could.
+    function test_anUnreadableStickForTheMoveUnstagesTheDroppedFolder() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        for (const library of all) {
+            verify(stickFixture.plantFolder(stick, "Box", library), "Box planted in " + library);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        let damaged = false;
+        const damage = () => {
+            if (!damaged && session.pendingCount === 1) {
+                damaged = true;
+                verify(stickFixture.writeText(pioneer + "/rekordbox/export.pdb", "not a database"));
+                stickFixture.forgetCatalogs(stick);
+            }
+        };
+        session.pendingChanged.connect(damage);
+        edits.createFolderHolding(pioneer, engine, "Fresh", [], ["Box"]);
+        const said = settledEdits(edits);
+        session.pendingChanged.disconnect(damage);
+        verify(damaged, "the folder staged first");
+        verify(said.indexOf("Seabass could not read the playlists of") === 0, said);
+        verify(said.indexOf("The new folder \"Fresh\" is not staged either") > 0, said);
+        compare(session.pendingCount, 0, "neither edit is staged");
+        compare(edits.stagedTreeEdits().length, 0);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     // ---- #360: an empty Engine folder Seabass made stays a folder ----
 
     // A folder created and saved on a stick: on Engine the row is marked

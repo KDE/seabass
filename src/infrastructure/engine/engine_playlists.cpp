@@ -1089,7 +1089,6 @@ std::vector<std::string> splitPlaylistPath(const std::string &path)
     }
 }
 
-
 std::string joinPlaylistPath(const std::vector<std::string> &parts, size_t count)
 {
     std::string out;

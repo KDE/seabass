@@ -621,8 +621,12 @@ std::optional<EngineMarksLocation> engineMarksLocation(const QString &enginePath
     return loc;
 }
 
+// `writesMarks`: the change may write the folder-marks side store (it
+// makes, renames or moves Engine playlist rows). The others leave it
+// alone and skip it: declaring it reads the Engine library's uuid, which
+// opens m.db on the stick, once per change (#360 review, SHOULD 3).
 std::vector<BackupTarget> backupsFor(const QStringList &libraries, const QString &pioneerRoot, const QString &enginePath,
-                                     const char *label)
+                                     const char *label, bool writesMarks)
 {
     std::vector<BackupTarget> targets;
     for (const auto &library : libraries) {
@@ -634,7 +638,7 @@ std::vector<BackupTarget> backupsFor(const QStringList &libraries, const QString
             targets.push_back({engineDbOf(enginePath.toStdString()), label});
         }
     }
-    if (libraries.contains(QLatin1String("engine"))) {
+    if (writesMarks && libraries.contains(QLatin1String("engine"))) {
         // The folder-marks side store on the stick, which a save that
         // writes Engine playlist rows also writes: backed up with them,
         // and an absent file noted absent, so Undo Last Save removes what
@@ -1240,10 +1244,20 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
             unreadable("engine");
         } else if (*there) {
             try {
-                // Only a look at the stick, not a save's: its read copy (#110).
-                const int count = infrastructure::engine::enginePlaylistCountAtPath(engine, playlist,
-                                                                                    infrastructure::ReadFor::Reading);
-                const bool holding = count > 0 && enginePlaylistsBelow(engine, playlist);
+                // Only a look at the stick, not a save's: one read-only walk
+                // (or its read copy, #110) gives the count, the children and
+                // the folder marks together; nothing here opens m.db for
+                // writing (#360 review).
+                int count = 0;
+                bool holding = false;
+                bool marked = false;
+                for (const auto &info : infrastructure::engine::listEnginePlaylists(engine)) {
+                    if (info.path == playlist) {
+                        ++count;
+                        holding = holding || info.hasChildren;
+                        marked = marked || (info.folder && !info.hasChildren);
+                    }
+                }
                 const bool tracks = count > 0
                     && infrastructure::engine::enginePlaylistTracksAtPath(engine, playlist,
                                                                           infrastructure::ReadFor::Reading)
@@ -1251,13 +1265,7 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
                 // A folder Seabass made and that holds neither child nor
                 // track yet reads as a folder through its mark (#360): it
                 // takes no tracks, like a folder in any other library.
-                bool markedFolder = false;
-                if (count == 1 && !holding && !tracks) {
-                    const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(engine, playlist);
-                    if (ids.size() == 1) {
-                        markedFolder = infrastructure::engine::engineMarkedFolderIds(engine).count(ids.front()) > 0;
-                    }
-                }
+                const bool markedFolder = count == 1 && !holding && !tracks && marked;
                 note("engine", count, markedFolder, holding);
                 if (count == 1) {
                     for (const auto &info : infrastructure::engine::listEnginePlaylistsInPlayerOrder(engine)) {
@@ -1567,8 +1575,8 @@ std::set<infrastructure::local::EngineFolderMark> readMarksStrict(const EngineMa
         throw std::runtime_error(std::string(whatFor) + " was refused because the folder-marks file "
                                  + pathToUtf8(loc.file) + " on the stick could not be read (" + e.what()
                                  + "). Nothing was written. If a newer Seabass wrote that file, update Seabass to a "
-                                   "build that reads it; otherwise move the file away, and empty folders will "
-                                   "then read as playlists until then. Then save again.");
+                                   "build that reads it; otherwise move the file off the stick, and the empty "
+                                   "folders it marked read as playlists after that. Then save again.");
     }
 }
 
@@ -1832,7 +1840,7 @@ QStringList CreatePlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> CreatePlaylistChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, CreateLabel);
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, CreateLabel, /*writesMarks=*/true);
 }
 
 ChangeOutcome CreatePlaylistChange::apply(SaveContext &ctx)
@@ -1909,7 +1917,7 @@ QStringList DeletePlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> DeletePlaylistChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, m_label.c_str());
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, m_label.c_str(), /*writesMarks=*/false);
 }
 
 void DeletePlaylistChange::beforeSave(SaveContext &ctx)
@@ -2142,7 +2150,7 @@ bool addMayPair(SaveContext &ctx, const QStringList &libraries, const QString &p
 
 std::vector<BackupTarget> AddToPlaylistChange::filesToBackup(SaveContext &ctx) const
 {
-    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, AddLabel);
+    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, AddLabel, /*writesMarks=*/false);
     // #361: the pairing file, which this add may write first: Undo
     // removes it again.
     if (addMayPair(ctx, m_libraries, m_pioneerRoot, m_playlist, m_titles)) {
@@ -2526,7 +2534,7 @@ QStringList RemoveFromPlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> RemoveFromPlaylistChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, RemoveLabel);
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, RemoveLabel, /*writesMarks=*/false);
 }
 
 ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
@@ -2704,7 +2712,7 @@ QStringList MoveInPlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> MoveInPlaylistChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, MoveLabel);
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, MoveLabel, /*writesMarks=*/false);
 }
 
 ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
@@ -2883,7 +2891,7 @@ QStringList PlaceInPlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> PlaceInPlaylistChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, MoveLabel);
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, MoveLabel, /*writesMarks=*/false);
 }
 
 ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
@@ -3066,7 +3074,7 @@ QStringList RenamePlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> RenamePlaylistChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, RenameLabel);
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, RenameLabel, /*writesMarks=*/true);
 }
 
 ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
@@ -3439,7 +3447,7 @@ QStringList MovePlaylistChange::formatsTouched() const
 
 std::vector<BackupTarget> MovePlaylistChange::filesToBackup(SaveContext &) const
 {
-    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, TreeMoveLabel);
+    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, TreeMoveLabel, /*writesMarks=*/true);
     // #361: a Pioneer folder's pairing with its "<name> tracks" playlist
     // follows the folder, or goes with it.
     // Moved in Engine only, a pairing's Engine path follows: the file is
@@ -3924,7 +3932,7 @@ QStringList CreateFolderChange::formatsTouched() const
 
 std::vector<BackupTarget> CreateFolderChange::filesToBackup(SaveContext &) const
 {
-    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderLabel);
+    return backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderLabel, /*writesMarks=*/true);
 }
 
 ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
@@ -4184,7 +4192,7 @@ QStringList DeleteFolderChange::formatsTouched() const
 
 std::vector<BackupTarget> DeleteFolderChange::filesToBackup(SaveContext &) const
 {
-    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderDeleteLabel);
+    auto targets = backupsFor(m_libraries, m_pioneerRoot, m_enginePath, FolderDeleteLabel, /*writesMarks=*/true);
     // #361: a Pioneer folder's pairing with its "<name> tracks" playlist
     // follows the folder, or goes with it.
     if (m_libraries.contains(QStringLiteral("rekordbox")) || m_libraries.contains(QStringLiteral("onelibrary"))) {

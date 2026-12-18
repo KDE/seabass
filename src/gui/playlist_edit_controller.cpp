@@ -571,6 +571,9 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                    QString next;
                    if (m_session->writing()) {
                        why = m_session->writeRefusalText();
+                   } else if (m_session->editsBrowsedBackup()) {
+                       why = QStringLiteral("this is a backup being browsed, and a backup is never changed");
+                       next = QStringLiteral("Make the move on the stick itself. ");
                    } else if (const QString libraryId = libraryIdFor(rekordboxPath, enginePath);
                               EditSessionRegistry::instance()->isLockedByOther(libraryId)) {
                        why = QStringLiteral("another Seabass has the stick locked");
@@ -591,7 +594,8 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                            parentTitles.join(PlaylistFileSeparator), -1, beforeSibling});
                ++m_pendingRevision;
                emit pendingChanged();
-           });
+           },
+           /*withReach=*/false, refuse);
     return true;
 }
 
@@ -834,7 +838,7 @@ bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, cons
                    // stagedIn by value: attachSession inside the move may have
                    // moved on from the session the folder staged in, and the
                    // unstage has to reach that one.
-                   LibraryEditSession *stagedIn = m_session;
+                   QPointer<LibraryEditSession> stagedIn = m_session;
                    movePlaylistWithRefusal(rekordboxPath, enginePath, moveTitles, into, QString(),
                                            [this, id, folder, stagedIn](const QString &why) {
                                                unstageIn(stagedIn, id);
@@ -2921,10 +2925,12 @@ void PlaylistEditController::lookUp(const QString &rekordboxPath, const QString 
 void PlaylistEditController::lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
                                     const std::string &also,
                                     std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
-                                    bool withReach)
+                                    bool withReach, std::function<void(const QString &)> refused)
 {
-    m_lookups.push_back({rekordboxPath, enginePath, playlist, also, std::string(), std::move(then)});
-    m_lookups.back().withReach = withReach;
+    Lookup lookup{rekordboxPath, enginePath, playlist, also, std::string(), std::move(then)};
+    lookup.withReach = withReach;
+    lookup.refused = std::move(refused);
+    m_lookups.push_back(std::move(lookup));
     runNextLookup();
 }
 
@@ -3015,19 +3021,31 @@ void PlaylistEditController::onLookupFinished()
             unreadable << library;
         }
     }
+    // Wherever `then` does not run, the caller hears why through
+    // `refused` too, so what it staged ahead (createFolderHolding's new
+    // folder) does not stay behind (#365 review).
+    const auto refuse = [this, &done](const QString &why) {
+        setErrorMessage(why);
+        if (done.refused) {
+            done.refused(why);
+        }
+    };
     if (!thrown.isEmpty()) {
-        setErrorMessage(QStringLiteral("Could not read the stick's playlists: %1").arg(thrown));
+        refuse(QStringLiteral("Could not read the stick's playlists: %1").arg(thrown));
     } else if (!unreadable.isEmpty()) {
         // Not known to lack the playlist: left out, or given it a second
         // time, that library would no longer agree with the others.
-        setErrorMessage(QStringLiteral("Seabass could not read the playlists of %1 on this stick, so nothing is "
-                                       "staged. Check the stick (Library Health), then try again.")
-                            .arg(spokenNames(unreadable)));
+        refuse(QStringLiteral("Seabass could not read the playlists of %1 on this stick, so nothing is "
+                              "staged. Check the stick (Library Health), then try again.")
+                   .arg(spokenNames(unreadable)));
     } else {
         if (attachSession(done.rekordboxPath, done.enginePath)) {
             // The stick may have started a save meanwhile; nothing is
             // staged into a save that is writing.
             done.then(where, also);
+        } else {
+            // attachSession said why.
+            refuse(errorMessage());
         }
     }
     runNextLookup();

@@ -1975,7 +1975,11 @@ private:
                 // (#360) -- where rekordbox has a playlist: a folder takes
                 // no tracks, so nothing is planned into it and nothing of
                 // the playlist is dropped silently either; the DJ decides.
-                if (!r.folder && eFolderAt[r.path]) {
+                // A node that already holds tracks (Engine's playlist with
+                // child playlists, which reads as a folder, #361) takes them.
+                const auto holding = eMembers.find(r.path);
+                const bool holdsTracks = holding != eMembers.end() && !holding->second.empty();
+                if (!r.folder && eFolderAt[r.path] && !holdsTracks) {
                     claimedEnginePaths.insert(r.path);
                     EngineUpdateConflict conflict;
                     conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,

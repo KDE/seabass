@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -50,6 +51,7 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
 #include "infrastructure/rekordbox/pdb_row_writer.hpp"
+#include "nothing_else_running.hpp"
 #include "scratch_path.hpp"
 
 // After the project's headers: sqlcipher_dyn.hpp (through the OneLibrary
@@ -747,6 +749,7 @@ void expectRefused(const Stick &k, const std::string &what, std::vector<std::sha
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
         std::cerr << "usage: playlist_move_test <pdb_playlist_tree dir> <onelibrary_playlist_tree dir>\n";
         return 2;
@@ -1730,9 +1733,9 @@ int main(int argc, char **argv)
               "marks-garbage: the error says where that file is (got \"" + r.error.toStdString() + "\")");
         check(r.error.contains(QStringLiteral("not a folder-marks file")),
               "marks-garbage: the error says what is wrong with it (got \"" + r.error.toStdString() + "\")");
-        check(r.error.contains(QStringLiteral("move the file away")),
+        check(r.error.contains(QStringLiteral("move the file off the stick")),
               "marks-garbage: the error says what to do (got \"" + r.error.toStdString() + "\")");
-        check(r.error.contains(QStringLiteral("empty folders will then read as playlists")),
+        check(r.error.contains(QStringLiteral("the empty folders it marked read as playlists after that")),
               "marks-garbage: the error says what that means (got \"" + r.error.toStdString() + "\")");
         check(r.error.contains(QStringLiteral("update Seabass")),
               "marks-garbage: the error says to update Seabass for a newer file (got \"" + r.error.toStdString()
@@ -1757,6 +1760,33 @@ int main(int argc, char **argv)
         check(readWhole(file) == "seabass-engine-folder-marks\t99\n",
               "marks-garbage: the newer-version store is not overwritten");
         check(enginePlaylistId(k, "Fresh") == -1, "marks-garbage: still no folder was created");
+        // The header alone, without the tab and version: no header either
+        // (#360 review SHOULD 2: it once threw std::out_of_range, past the
+        // reader's own error and past the read paths' "no marks").
+        {
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            out << "seabass-engine-folder-marks\n";
+        }
+        bool clean = false;
+        try {
+            (void)infrastructure::local::readEngineFolderMarks(k.root, infrastructure::engine::engineLibraryUuid(pathToUtf8(k.library)));
+        } catch (const infrastructure::local::EngineFolderMarksError &) {
+            clean = true;
+        } catch (const std::exception &) {
+        }
+        check(clean, "marks-garbage: a bare header is the reader's own error");
+        bool listed = false;
+        try {
+            listed = infrastructure::local::readEngineFolderMarksOrEmpty(
+                         k.root, infrastructure::engine::engineLibraryUuid(pathToUtf8(k.library)))
+                         .empty()
+                && infrastructure::engine::engineMarkedFolderIds(pathToUtf8(k.library)).empty();
+        } catch (const std::exception &) {
+        }
+        check(listed, "marks-garbage: a bare header reads as no marks on the read paths");
+        const SaveLoopResult rBare = save(k, {folder(k, "Fresh")});
+        check(rBare.error.contains(QStringLiteral("folder-marks file")),
+              "marks-garbage: a bare header fails the save, naming the file (got \"" + rBare.error.toStdString() + "\")");
         std::cout << "case 30 (a garbage or newer store fails the save, says which file and what to do, and is left alone) done\n";
     }
 
@@ -1874,6 +1904,46 @@ int main(int argc, char **argv)
         check(found != infos.end() && !found->folder && found->id == reusedId,
               "marks-reuse-same-name: the new playlist with the reused id reads as a playlist, not a folder");
         std::cout << "case 32 (a same-title same-parent reused id is not a folder: pruned before the create) done\n";
+    }
+
+    // 33. Asking where a playlist is (playlistWhereabouts, the stager's
+    //     look before a drop) only reads: with m.db in WAL mode and another
+    //     connection holding uncheckpointed frames, m.db, -wal and -shm are
+    //     byte for byte what they were, and the empty marked folder still
+    //     reads as Engine's folder (#360 review MUST: the look once opened
+    //     m.db read-write, with BEGIN IMMEDIATE, for the id of an empty
+    //     playlist).
+    {
+        const Stick k = stick("whereabouts-reads-only");
+        made.push_back(k.root);
+        const SaveLoopResult r = save(k, {folder(k, "Fresh")});
+        check(r.error.isEmpty(), "whereabouts-reads-only: the folder save goes through (got \""
+                                      + r.error.toStdString() + "\")");
+        infrastructure::StickReadSnapshots::instance().forget();
+        const fs::path dbDir = k.library / "Database2";
+        const std::string mdb = pathToUtf8(dbDir / "m.db");
+        sqlite3 *other = nullptr;
+        check(sqlite3_open_v2(mdb.c_str(), &other, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK,
+              "whereabouts-reads-only: the other program opens m.db");
+        check(sqlite3_exec(other,
+                           "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;"
+                           " CREATE TABLE seabass_probe(x); INSERT INTO seabass_probe VALUES(1);",
+                           nullptr, nullptr, nullptr)
+                  == SQLITE_OK,
+              "whereabouts-reads-only: WAL with frames not yet checkpointed");
+        const auto bytes = [&](const char *name) {
+            std::ifstream in(dbDir / name, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        const std::string db0 = bytes("m.db"), wal0 = bytes("m.db-wal"), shm0 = bytes("m.db-shm");
+        check(!wal0.empty() && !shm0.empty(), "whereabouts-reads-only: -wal and -shm are there");
+        const auto where = playlistWhereabouts(k.pioneerQ, k.libraryQ, "Fresh");
+        check(where.folders.contains(QStringLiteral("engine")), "whereabouts-reads-only: the marked folder reads as one");
+        check(bytes("m.db") == db0, "whereabouts-reads-only: m.db unchanged");
+        check(bytes("m.db-wal") == wal0, "whereabouts-reads-only: m.db-wal unchanged");
+        check(bytes("m.db-shm") == shm0, "whereabouts-reads-only: m.db-shm unchanged");
+        sqlite3_close(other);
+        std::cout << "case 33 (where a playlist is: a read that leaves m.db, -wal and -shm as they were) done\n";
     }
 
     if (g_failures != 0) {
