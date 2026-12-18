@@ -814,6 +814,7 @@ craft_appimage_qt6_x86_64:
       qt6-shadertools-dev qt6-tools-dev qt6-l10n-tools libqt6qml6
       xvfb unzip 7zip libxkbcommon-dev
       dosfstools mtools
+      pipewire pipewire-pulse wireplumber pulseaudio-utils dbus dbus-daemon
       qt6-base-private-dev qt6-declarative-private-dev
       ccache
       fonts-noto-core
@@ -1098,6 +1099,7 @@ linux:qt68:
         libxcb-randr0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xinput0 libxcb-xkb1
         xvfb unzip 7zip
         dosfstools mtools
+        pipewire pipewire-pulse wireplumber pulseaudio-utils dbus dbus-daemon
         ccache
         fonts-noto-core
     - fc-cache -f
