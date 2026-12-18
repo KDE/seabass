@@ -451,8 +451,8 @@ void aGridThatDoesNotFitIsRefused()
         const MixMeasures m = measureMix(track.samples, track.rate, shifted(track.beats, ms));
         check(m.error == AnalysisError::GridDoesNotFit && !m.kickLagMs && !m.groove,
               "grid " + number(ms) + " ms from the attacks: refused (" + std::string(errorString(m.error)) + ")");
-        check(hasAnyRefusal(m.gridFit.refusals) && !hasRefusal(m.gridFit.refusals, GridRefusal::OnBeatRatio)
-                  && (hasRefusal(m.gridFit.refusals, GridRefusal::AtReachEdge) || hasRefusal(m.gridFit.refusals, GridRefusal::KicksFurtherOut)),
+        check(m.gridFit.refusals && !m.gridFit.refusals.testFlag(GridRefusal::OnBeatRatio)
+                  && m.gridFit.refusals.testAnyFlags(GridRefusal::AtReachEdge | GridRefusal::KicksFurtherOut),
               "grid " + number(ms) + " ms from the attacks: refused by the attacks' reach or the lookout, not by the ratio");
     }
     // Half a beat out: the clicks of the hats are where the grid is, and
@@ -466,15 +466,15 @@ void aGridThatDoesNotFitIsRefused()
 // The refusals are flags: any of them in one value, each found again.
 void refusalsAreFlags()
 {
-    GridRefusal both = GridRefusal::AtReachEdge | GridRefusal::OnBeatRatio;
-    check(hasRefusal(both, GridRefusal::AtReachEdge) && hasRefusal(both, GridRefusal::OnBeatRatio)
-              && !hasRefusal(both, GridRefusal::KicksFurtherOut) && !hasRefusal(both, GridRefusal::LowEndHalfBeatOut),
+    GridRefusals both = GridRefusal::AtReachEdge | GridRefusal::OnBeatRatio;
+    check(both.testFlag(GridRefusal::AtReachEdge) && both.testFlag(GridRefusal::OnBeatRatio)
+              && !both.testFlag(GridRefusal::KicksFurtherOut) && !both.testFlag(GridRefusal::LowEndHalfBeatOut),
           "two refusals together: each is found, the others are not");
-    check(hasAnyRefusal(both) && !hasAnyRefusal(GridRefusal::None), "hasAnyRefusal() asks whether there is any");
-    check(!hasRefusal(both, GridRefusal::None) && !hasRefusal(GridRefusal::None, GridRefusal::None),
-          "None is no refusal: no set holds it");
+    check(static_cast<bool>(both) && !GridRefusals(GridRefusal::None), "a set says whether it holds any");
+    check(!both.testFlag(GridRefusal::None) && GridRefusals().testFlag(GridRefusal::None),
+          "None is the empty set: only the empty set holds it");
     both |= GridRefusal::LowEndHalfBeatOut;
-    check(hasRefusal(both, GridRefusal::LowEndHalfBeatOut) && (both & GridRefusal::KicksFurtherOut) == GridRefusal::None,
+    check(both.testFlag(GridRefusal::LowEndHalfBeatOut) && (both & GridRefusal::KicksFurtherOut) == GridRefusal::None,
           "a refusal added is there, one not added is not");
 }
 
@@ -494,10 +494,10 @@ std::string gridFitText(const MixMeasures &m)
     const MixGridFit &f = m.gridFit;
     return "ratio " + number(m.gridOnBeatRatio.value_or(-1.0)) + ", lookout " + number(f.kicksWithinReach.value_or(-1.0))
            + ", low end " + number(f.lowOnTheBeat.value_or(-1.0)) + " of " + number(f.lowInBothPlaces.value_or(-1.0))
-           + ", refused by edge/lookout/low/ratio " + std::to_string(hasRefusal(f.refusals, GridRefusal::AtReachEdge))
-           + std::to_string(hasRefusal(f.refusals, GridRefusal::KicksFurtherOut))
-           + std::to_string(hasRefusal(f.refusals, GridRefusal::LowEndHalfBeatOut))
-           + std::to_string(hasRefusal(f.refusals, GridRefusal::OnBeatRatio)) + "; " + std::string(errorString(m.error));
+           + ", refused by edge/lookout/low/ratio " + std::to_string(f.refusals.testFlag(GridRefusal::AtReachEdge))
+           + std::to_string(f.refusals.testFlag(GridRefusal::KicksFurtherOut))
+           + std::to_string(f.refusals.testFlag(GridRefusal::LowEndHalfBeatOut))
+           + std::to_string(f.refusals.testFlag(GridRefusal::OnBeatRatio)) + "; " + std::string(errorString(m.error));
 }
 
 // Four on the floor with a hat AND a bass note on every off-beat, the

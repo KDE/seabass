@@ -141,7 +141,7 @@ int main(int argc, char **argv)
         for (const auto &[refusal, name] : {std::pair{GridRefusal::AtReachEdge, "reach"}, std::pair{GridRefusal::KicksFurtherOut, "lookout"},
                                             std::pair{GridRefusal::LowEndHalfBeatOut, "low_end"},
                                             std::pair{GridRefusal::OnBeatRatio, "on_beat"}}) {
-            if (musicanalyze::experimental::hasRefusal(f.refusals, refusal)) {
+            if (f.refusals.testFlag(refusal)) {
                 by += std::string(by.empty() ? "" : ",") + "\"" + name + "\"";
             }
         }

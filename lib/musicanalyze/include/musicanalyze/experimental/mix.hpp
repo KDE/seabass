@@ -86,6 +86,7 @@
 #include "musicanalyze/beat.hpp"
 #include "musicanalyze/error.hpp"
 #include "musicanalyze/export.hpp"
+#include "musicanalyze/flags.hpp"
 
 namespace musicanalyze::experimental
 {
@@ -155,9 +156,12 @@ inline constexpr int GrooveSteps = 96;
 using GrooveProfile = std::array<std::array<float, GrooveSteps>, GrooveBands>;
 
 /// The rules that refuse a grid as GridDoesNotFit, as flags: any of them
-/// may refuse one grid. Combine and test them with `|`, `&`,
-/// hasRefusal() and hasAnyRefusal().
-/// \since 0.9 (four bools in MixGridFit before)
+/// may refuse one grid, so a result holds a set of them, GridRefusals.
+/// Combine and test them as Flags says (`|`, `&`, testFlag()). Flags may
+/// grow: a later version may add a rule as the next bit, which is no
+/// break of the binary interface; a caller ignores a bit it does not know.
+/// \since 0.9 (four bools in MixGridFit before; on Flags since 0.12, with
+/// hand-written operators, hasRefusal() and hasAnyRefusal() before)
 enum class GridRefusal : unsigned {
     /// None refused the grid.
     None = 0,
@@ -172,57 +176,10 @@ enum class GridRefusal : unsigned {
     /// (MixMeasures::gridOnBeatRatio).
     OnBeatRatio = 8,
 };
-
-/// \brief Both sets of refusals.
-/// \param a One set.
-/// \param b The other.
-/// \return Every refusal in either.
-/// \since 0.9
-constexpr GridRefusal operator|(GridRefusal a, GridRefusal b)
-{
-    return static_cast<GridRefusal>(static_cast<unsigned>(a) | static_cast<unsigned>(b));
-}
-
-/// \brief The refusals two sets share.
-/// \param a One set.
-/// \param b The other.
-/// \return Every refusal in both.
-/// \since 0.9
-constexpr GridRefusal operator&(GridRefusal a, GridRefusal b)
-{
-    return static_cast<GridRefusal>(static_cast<unsigned>(a) & static_cast<unsigned>(b));
-}
-
-/// \brief Adds refusals to a set.
-/// \param a The set, changed.
-/// \param b The refusals to add.
-/// \return `a`.
-/// \since 0.9
-constexpr GridRefusal &operator|=(GridRefusal &a, GridRefusal b)
-{
-    return a = a | b;
-}
-
-/// \brief Whether a set holds a refusal.
-/// \param refusals The set, a result's MixGridFit::refusals say.
-/// \param refusal The refusal to look for, or several combined with `|`.
-/// \return True where `refusals` holds every refusal in `refusal`. False
-/// for GridRefusal::None, which is no refusal: whether a set holds any is
-/// hasAnyRefusal().
-/// \since 0.9
-constexpr bool hasRefusal(GridRefusal refusals, GridRefusal refusal)
-{
-    return refusal != GridRefusal::None && (refusals & refusal) == refusal;
-}
-
-/// \brief Whether a set holds any refusal at all.
-/// \param refusals The set, a result's MixGridFit::refusals say.
-/// \return True where `refusals` is not GridRefusal::None.
-/// \since 0.9
-constexpr bool hasAnyRefusal(GridRefusal refusals)
-{
-    return refusals != GridRefusal::None;
-}
+MUSICANALYZE_DECLARE_FLAG_OPERATORS(GridRefusal);
+/// A set of GridRefusal flags: MixGridFit::refusals.
+/// \since 0.12
+using GridRefusals = Flags<GridRefusal>;
 
 /// What the rules that refuse a grid as GridDoesNotFit measured: kept
 /// on a measured result and on one refused so, so that refusals can be
@@ -250,10 +207,10 @@ struct MUSICANALYZE_EXPORT MixGridFit
     /// The two bands' 2 the low end's comparison divides by; see
     /// `lowOnTheBeat`.
     std::optional<double> lowInBothPlaces;
-    /// Which rules refused the grid, any of them; GridRefusal::None where
-    /// it was measured.
-    /// \since 0.9
-    GridRefusal refusals = GridRefusal::None;
+    /// Which rules refused the grid, any of them; empty (GridRefusal::None)
+    /// where it was measured.
+    /// \since 0.9 (a GridRefusal before 0.12)
+    GridRefusals refusals;
 };
 
 /// What measureMix() or MixMeter::finish() made of a track and its grid:

@@ -212,6 +212,15 @@ if(MUSICANALYZE_TESTS)
     endif()
     add_test(NAME musicanalyze_abi_test COMMAND musicanalyze_abi_test)
 
+    # Flags and MUSICANALYZE_DECLARE_FLAG_OPERATORS(): static_asserts and the same at run time.
+    add_executable(musicanalyze_flags_test tests/flags_test.cpp)
+    target_link_libraries(musicanalyze_flags_test PRIVATE musicanalyze)
+    set_target_properties(musicanalyze_flags_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(musicanalyze_flags_test PRIVATE -Wall -Wextra)
+    endif()
+    add_test(NAME musicanalyze_flags_test COMMAND musicanalyze_flags_test)
+
     # Every example runs: what the documentation points to keeps working.
     if(MUSICANALYZE_EXAMPLES)
         foreach(_musicanalyze_target IN LISTS _musicanalyze_example_targets)
