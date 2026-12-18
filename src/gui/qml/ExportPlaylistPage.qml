@@ -54,14 +54,11 @@ Page {
     // The export adds to a playlist B has, rather than making a new one.
     readonly property bool addsToExisting: root.overview.playlistExists === true
         && root.overview.existingChoice === "add"
-    // A new playlist saves by itself once its export is staged: once for
-    // the page, so a save that failed or was cancelled waits for Save. Not
-    // before B's free space is measured, and where the backup would go to
-    // this computer not before that is accepted: the session is asked, as
-    // the host's own properties may not have followed it yet.
+    // A new playlist saves by itself as soon as the exporter says it may
+    // (readyToSaveItself has the whole rule): once for the page, so a save
+    // that failed or was cancelled waits for Save.
     property bool ownSaveTried: false
     property bool ownSave: false
-    property bool localBackupAccepted: false
     // That save wrote the whole export; and Undo took it back.
     property bool saved: false
     property bool undone: false
@@ -70,9 +67,7 @@ Page {
     readonly property bool savingItself: root.ownSave && !root.saved && root.writeSession?.writing === true
         && root.writeSession.writingPassively === true
     function saveNewPlaylist() {
-        if (root.ownSaveTried || root.overview.staged !== true || root.addsToExisting
-            || root.writeSession?.stickSpaceMeasured !== true
-            || (root.writeSession.backupGoesLocal && !root.localBackupAccepted)) {
+        if (root.ownSaveTried || root.exporter.readyToSaveItself !== true) {
             return;
         }
         root.ownSaveTried = true;
@@ -129,16 +124,13 @@ Page {
         saveLabel: "Export Playlist"
         // The page says itself that its own save landed.
         quietCleanSaves: root.ownSave
-        onBackupLocationAccepted: {
-            root.localBackupAccepted = true;
-            root.saveNewPlaylist();
-        }
+        onBackupLocationAccepted: root.exporter.localBackupAccepted = true
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
     }
 
     Connections {
         target: root.exporter
-        function onOverviewChanged() {
+        function onReadyToSaveItselfChanged() {
             root.saveNewPlaylist();
         }
         // The page's own save wrote all of it: done, and said so. After any
@@ -155,9 +147,6 @@ Page {
 
     Connections {
         target: root.writeSession
-        function onStickSpaceChanged() {
-            root.saveNewPlaylist();
-        }
         function onSaveFinished(summary) {
             if (root.saved && summary.undo === true && summary.cancelled !== true
                 && (summary.error ?? "").length === 0) {

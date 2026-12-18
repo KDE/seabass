@@ -74,7 +74,6 @@ TestCase {
         realAppSettings.experimentalFeaturesEnabled = false;
         realAppSettings.lastPlaylistName = "";
         browseFixture.restore();
-        stickSpaceHooks.release();
         stickSpaceHooks.setNoRoom(false);
     }
 
@@ -303,6 +302,8 @@ TestCase {
                      reason: "other cues", targetFile: "/b/Contents/two.mp3", candidates: [], sourceCueCount: 5,
                      targetCueCount: 2, sourceBpm: 126, targetBpm: 126, choice: "", answered: false}]
             })
+            property bool readyToSaveItself: false
+            property bool localBackupAccepted: false
             // What saveStaged() answers: whether the save started.
             property bool saveStarts: false
             signal exported(bool whole)
@@ -347,8 +348,7 @@ TestCase {
         }
     }
 
-    // `measured`: waited until the other stick's free space is measured.
-    function makeExportPage(measured = true) {
+    function makeExportPage() {
         const controller = createTemporaryObject(fakeControllerComponent, testCase);
         const stack = createTemporaryObject(exportPageComponent, testCase, {width: 1000, height: 800});
         verify(stack !== null);
@@ -358,9 +358,6 @@ TestCase {
         // yet there: ask again, as a page shown would.
         page.startExport();
         waitForRendering(page);
-        if (measured) {
-            tryCompare(page.writeSession, "stickSpaceMeasured", true);
-        }
         return {page: page, controller: controller};
     }
 
@@ -525,9 +522,8 @@ TestCase {
         made.controller.stagedCount = 3;
         made.controller.overview = Object.assign({}, made.controller.overview, {
             playlistName: "Peak", targetPlaylist: "Sets/Peak", playlistExists: false, openQuestions: 0, staged: true});
-        compare(saveCalls(made.controller), 1);
-        // The end of a save says the overview again: not saved again.
-        made.controller.overview = Object.assign({}, made.controller.overview);
+        compare(saveCalls(made.controller), 0, "staged is not enough: the exporter says when");
+        made.controller.readyToSaveItself = true;
         compare(saveCalls(made.controller), 1);
         made.controller.stagedCount = 0;
         made.controller.exported(true);
@@ -535,15 +531,6 @@ TestCase {
         compare(findChild(page, "exportFigures").visible, false);
         compare(findChild(page, "differsSection").visible, false);
         compare(made.controller.calls.filter(call => call[0] === "refresh").length, 0, "nothing is asked again");
-    }
-
-    // The same with a new name, where the other stick has the playlist.
-    function test_aNewNameSavesByItself() {
-        const made = makeExportPage();
-        made.controller.overview = Object.assign({}, made.controller.overview, {
-            playlistExists: true, existingChoice: "rename", newName: "Late", targetPlaylist: "Late",
-            openQuestions: 0, staged: true});
-        compare(saveCalls(made.controller), 1);
     }
 
     // Adding to a playlist the other stick has waits for Save.
@@ -564,11 +551,14 @@ TestCase {
         made.controller.stagedCount = 3;
         const staged = Object.assign({}, made.controller.overview, {playlistExists: false, openQuestions: 0, staged: true});
         made.controller.overview = staged;
+        made.controller.readyToSaveItself = true;
         compare(saveCalls(made.controller), 1);
         made.controller.stagedCount = 1;
         made.controller.exported(false);
         compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
         made.controller.overview = Object.assign({}, staged);
+        made.controller.readyToSaveItself = false;
+        made.controller.readyToSaveItself = true;
         compare(saveCalls(made.controller), 1);
         verify(findChild(made.page, "exportState").text.startsWith("Ready: "));
     }
@@ -577,6 +567,7 @@ TestCase {
     function stageNewPlaylist(controller) {
         controller.overview = Object.assign({}, controller.overview, {
             playlistExists: false, targetPlaylist: "Peak", openQuestions: 0, staged: true});
+        controller.readyToSaveItself = true;
     }
 
     // A save that skipped something left nothing waiting, and is still not
@@ -592,52 +583,25 @@ TestCase {
         compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
     }
 
-    // Until the free space is measured nobody knows where the backup goes:
-    // the save waits for it.
-    function test_theSaveWaitsForTheFreeSpace() {
-        stickSpaceHooks.hold();
-        const made = makeExportPage(false);
-        stageNewPlaylist(made.controller);
-        compare(made.page.writeSession.stickSpaceMeasured, false);
-        compare(saveCalls(made.controller), 0, "not before it is measured");
-        stickSpaceHooks.release();
-        tryVerify(() => saveCalls(made.controller) === 1);
-    }
-
-    // No room for the backup on the stick: the save starts once the backup
-    // may go to this computer, and never when that is declined, whichever
-    // came first, the question or the export.
+    // No room for the backup on the stick: the exporter hears of the yes to
+    // a backup on this computer, which its save by itself waits for, and
+    // of nothing when that is declined.
     function test_aBackupOnThisComputerIsAskedFirst_data() {
-        return [
-            {tag: "question first, accepted", measuredFirst: true, accept: true},
-            {tag: "question first, declined", measuredFirst: true, accept: false},
-            {tag: "export first, accepted", measuredFirst: false, accept: true},
-            {tag: "export first, declined", measuredFirst: false, accept: false},
-        ];
+        return [{tag: "accepted", accept: true}, {tag: "declined", accept: false}];
     }
     function test_aBackupOnThisComputerIsAskedFirst(data) {
         stickSpaceHooks.setNoRoom(true);
-        stickSpaceHooks.hold();
-        const made = makeExportPage(false);
+        const made = makeExportPage();
         const dialog = findChild(made.page, "lowSpaceDialog");
-        if (data.measuredFirst) {
-            stickSpaceHooks.release();
-            tryCompare(dialog, "opened", true);
-            stageNewPlaylist(made.controller);
-        } else {
-            stageNewPlaylist(made.controller);
-            stickSpaceHooks.release();
-            tryCompare(dialog, "opened", true);
-        }
-        compare(saveCalls(made.controller), 0, "not while it is asked");
+        tryCompare(dialog, "opened", true);
+        compare(made.controller.localBackupAccepted, false);
         if (data.accept) {
             dialog.accept();
         } else {
             dialog.reject();
         }
         tryCompare(dialog, "visible", false);
-        made.controller.overview = Object.assign({}, made.controller.overview);
-        compare(saveCalls(made.controller), data.accept ? 1 : 0);
+        compare(made.controller.localBackupAccepted, data.accept);
     }
 
     // What the page reads of the other stick's edit session.
@@ -646,11 +610,8 @@ TestCase {
         QtObject {
             property bool writing: false
             property bool writingPassively: false
-            property bool stickSpaceMeasured: true
-            property bool backupGoesLocal: false
             property bool canUndo: false
             property int undone: 0
-            signal stickSpaceChanged()
             signal saveFinished(var summary)
             function undoLastSave() { undone += 1; }
         }

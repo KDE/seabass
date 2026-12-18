@@ -95,8 +95,8 @@ class LibraryEditSession : public QObject
     // thread now (it is thousands of stats on a real stick) and lands
     // after the page is already up, so a binding has to be told.
     Q_PROPERTY(bool backupGoesLocal READ backupGoesLocal NOTIFY stickSpaceChanged)
-    // Whether that measurement has come in once: until then backupGoesLocal
-    // is false because nothing is known, not because there is room.
+    // Whether that measurement has come in: until then backupGoesLocal says
+    // what an earlier one found, or false because nothing is known yet.
     Q_PROPERTY(bool stickSpaceMeasured READ stickSpaceMeasured NOTIFY stickSpaceChanged)
     Q_PROPERTY(double stickBytesFree READ stickBytesFree NOTIFY stickSpaceChanged)
     Q_PROPERTY(double stickBytesCapacity READ stickBytesCapacity NOTIFY stickSpaceChanged)

@@ -295,6 +295,7 @@ void LibraryEditSession::setLibraryPaths(const QString &rekordboxPath, const QSt
         if (!measure) {
             measure = &infrastructure::backup::measureStickSpace;
         }
+        m_stickSpaceMeasured = false;
         m_stickSpaceWatcher.setFuture(runRead([root, measure] { return measure(root); }));
     }
 }
