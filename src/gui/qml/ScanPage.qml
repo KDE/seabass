@@ -4354,13 +4354,12 @@ Page {
             return;
         }
         const queue = popupQueueComponent.createObject(root);
+        const ids = [];
         for (const t of tracks) {
-            const r = root.libraryRow(t.sourceId);
-            if (r !== null) {
-                queue.append({sourceId: r.sourceId, filePath: r.filePath, streamingSource: r.streamingSource,
-                    title: r.title, artist: r.artist, artworkPath: r.artworkPath,
-                    fallbackArtworkPath: r.fallbackArtworkPath});
-            }
+            ids.push(t.sourceId);
+        }
+        for (const r of scanController.queueRowsBySourceIds(ids)) {
+            queue.append(r);
         }
         root.playbackController.setQueue(queue, root.format, root.currentPath());
         if (root.popupQueue !== null) {

@@ -167,6 +167,12 @@ public:
     // scan, as URLs, for the lists that are built outside the model.
     QString artworkFor(const domain::Track &track) const;
     QString fallbackArtworkFor(const domain::Track &track) const;
+    // Whether the track is an import's row the player cannot play yet:
+    // new from the import, or still waiting for its read.
+    bool isUnreadable(const domain::Track &track) const
+    {
+        return m_importNewTracks.count(track.sourceId) > 0 || m_importAwaitingRead.count(track.sourceId) > 0;
+    }
 
 private:
     std::vector<domain::Track> m_tracks;
@@ -179,12 +185,6 @@ private:
     std::unordered_map<std::string, RecordingInfo> m_recordingRows;
     std::unordered_map<std::string, QString> m_folderPlaylists;
     QVariantMap m_playlistAliases;
-
-public:
-    bool isUnreadable(const domain::Track &track) const
-    {
-        return m_importNewTracks.count(track.sourceId) > 0 || m_importAwaitingRead.count(track.sourceId) > 0;
-    }
 };
 
 // Result of a background scan task, see ScanController::scan(). Kept
@@ -674,6 +674,12 @@ public:
     // (file, art, cues, unreadable flag). Empty when the library holds no
     // such track.
     Q_INVOKABLE QVariantMap trackBySourceId(const QString &sourceId) const;
+    // The same tracks as light rows, in the order asked, for a queue:
+    // what the player lists (file, title, artist, art), without the cues
+    // and not the unreadable ones. Tracks the library does not hold are
+    // left out. One call and one index lookup per id, however large the
+    // library is.
+    Q_INVOKABLE QVariantList queueRowsBySourceIds(const QStringList &sourceIds) const;
 
     // Backs Settings' "Hide tracks from streaming services" toggle.
     // Streaming tracks (Engine/TIDAL) still show up in m_allTracks (they
@@ -745,6 +751,11 @@ private:
     application::CancellationToken m_scanCancel;  // fresh per scan(), so a stale cancel never hits a new scan
     std::uint64_t m_scanGeneration = 0;
     std::vector<domain::Track> m_allTracks;
+    // The position in m_allTracks by sourceId: made on first use, dropped
+    // when m_allTracks is replaced (dropImportPathKeys()).
+    mutable std::unordered_map<std::string, std::size_t> m_indexBySourceId;
+    mutable bool m_indexBySourceIdMade = false;
+    const domain::Track *trackWithSourceId(const std::string &sourceId) const;
     QStringList m_playlistNames;
     QVariantMap m_playlistTrackCounts;
     // The names and counts as scanned, before the aliases.

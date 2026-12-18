@@ -3713,6 +3713,41 @@ TestCase {
         cleanupExperimental();
     }
 
+    // A big playlist in a big library plays at once: the queue is made with
+    // one index lookup per track, not a scan of the library for each. The
+    // old per-track scan took seconds at this size.
+    function test_aBigPopupQueueIsMadeAtOnce() {
+        const t = makeDragPage(true, 20000);
+        const tracks = [];
+        for (let i = 0; i < 4000; ++i) {
+            tracks.push(t.controller.tracks.trackAt(i));
+        }
+        compare(tracks[3999].sourceId !== undefined, true, "the library has the rows");
+        const started = Date.now();
+        t.page.playPopupTrack(tracks[3999], tracks);
+        const took = Date.now() - started;
+        console.log("popup queue of 4000 tracks in a library of 20000: " + took + " ms");
+        verify(took < 50, "the queue took " + took + " ms");
+        realPlayback.stop();
+        cleanupExperimental();
+    }
+
+    // The key says why it is off. A popup track the library holds but the
+    // stick has no audio file for (a streaming track) says so.
+    function test_aStreamingPopupTrackSaysThereIsNoAudioFile() {
+        const t = makeDragPage();
+        const p = openTestPopup(t, "Held Playlist");
+        const known = p.list.itemAtIndex(0).modelData;
+        p.popup.tracks = [{sourceId: known.sourceId, title: known.title, artist: known.artist,
+                           filePath: known.filePath, streamingSource: "tidal", artworkPath: ""}];
+        tryVerify(() => p.list.count === 1 && p.list.itemAtIndex(0) !== null);
+        const c = popupCover(p, 0);
+        compare(c.key.enabled, false, "no file, no play");
+        compare(c.cover.unavailableText, "No audio file for this track on the stick");
+        p.popup.close();
+        cleanupExperimental();
+    }
+
     // A popup track the library has no row for cannot play: the key is
     // disabled and says why, and pressing the cover does nothing.
     function test_aPopupTrackWithNoLibraryRowHasADisabledKey() {

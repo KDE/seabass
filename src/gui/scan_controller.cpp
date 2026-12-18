@@ -1415,6 +1415,9 @@ void ScanController::makeImportPathKeys()
 
 void ScanController::dropImportPathKeys()
 {
+    // Every replacement of m_allTracks comes through here.
+    m_indexBySourceId = {};
+    m_indexBySourceIdMade = false;
     if (!m_importPathKeysMade) {
         return;
     }
@@ -2183,26 +2186,59 @@ QVariantMap ScanController::keyRelation(const QString &keyA, const QString &keyB
     return m;
 }
 
+const domain::Track *ScanController::trackWithSourceId(const std::string &sourceId) const
+{
+    if (!m_indexBySourceIdMade) {
+        m_indexBySourceId.reserve(m_allTracks.size());
+        for (std::size_t i = 0; i < m_allTracks.size(); ++i) {
+            m_indexBySourceId.emplace(m_allTracks[i].sourceId, i);
+        }
+        m_indexBySourceIdMade = true;
+    }
+    const auto it = m_indexBySourceId.find(sourceId);
+    return it == m_indexBySourceId.end() ? nullptr : &m_allTracks[it->second];
+}
+
 QVariantMap ScanController::trackBySourceId(const QString &sourceId) const
 {
     QVariantMap m;
-    const std::string id = sourceId.toStdString();
-    for (const auto &track : m_allTracks) {
-        if (track.sourceId != id) {
+    const domain::Track *found = trackWithSourceId(sourceId.toStdString());
+    if (found == nullptr) {
+        return m;
+    }
+    const domain::Track &track = *found;
+    m["sourceId"] = sourceId;
+    m["title"] = QString::fromStdString(track.title);
+    m["artist"] = QString::fromStdString(track.artist);
+    m["filePath"] = QString::fromStdString(track.filePath);
+    m["streamingSource"] = QString::fromStdString(track.streamingSource);
+    m["artworkPath"] = m_model.artworkFor(track);
+    m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(track);
+    m["cues"] = cuesToVariant(track);
+    m["unreadable"] = m_model.isUnreadable(track);
+    return m;
+}
+
+QVariantList ScanController::queueRowsBySourceIds(const QStringList &sourceIds) const
+{
+    QVariantList rows;
+    rows.reserve(sourceIds.size());
+    for (const QString &sourceId : sourceIds) {
+        const domain::Track *track = trackWithSourceId(sourceId.toStdString());
+        if (track == nullptr || m_model.isUnreadable(*track)) {
             continue;
         }
+        QVariantMap m;
         m["sourceId"] = sourceId;
-        m["title"] = QString::fromStdString(track.title);
-        m["artist"] = QString::fromStdString(track.artist);
-        m["filePath"] = QString::fromStdString(track.filePath);
-        m["streamingSource"] = QString::fromStdString(track.streamingSource);
-        m["artworkPath"] = m_model.artworkFor(track);
-        m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(track);
-        m["cues"] = cuesToVariant(track);
-        m["unreadable"] = m_model.isUnreadable(track);
-        break;
+        m["title"] = QString::fromStdString(track->title);
+        m["artist"] = QString::fromStdString(track->artist);
+        m["filePath"] = QString::fromStdString(track->filePath);
+        m["streamingSource"] = QString::fromStdString(track->streamingSource);
+        m["artworkPath"] = m_model.artworkFor(*track);
+        m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(*track);
+        rows.append(m);
     }
-    return m;
+    return rows;
 }
 
 QVariantList ScanController::playlistTracks(const QString &playlist) const
