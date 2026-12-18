@@ -405,11 +405,11 @@ Page {
 
         TabListView {
             // Room to scroll the last row clear of the Save overlay (bottom right).
-            bottomMargin: 80
+            bottomMargin: 80 + PlayerBarSpace.height
             id: junkCueListView
             objectName: "junkCueListView"
             // Not draggable when everything already fits.
-            interactive: contentHeight > height
+            interactive: contentHeight + bottomMargin > height
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

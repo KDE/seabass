@@ -35,7 +35,10 @@ Flickable {
     // for the same "content that just barely fits shouldn't still drag"
     // check -- without it, a page sized to the exact pixel flickers
     // between interactive and not.
-    interactive: contentHeight > height + 1
+    interactive: contentHeight + bottomMargin > height + 1
+    // Room under the last item for the player bar, so a page's last
+    // button scrolls up above the bar (PlayerBarSpace.qml).
+    bottomMargin: PlayerBarSpace.height
     clip: true
     ScrollBar.vertical: BigScrollBar {}
 

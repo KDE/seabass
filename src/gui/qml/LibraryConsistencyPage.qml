@@ -352,10 +352,10 @@ HealthCheckPage {
     // ListView+BigScrollBar pairing every other page in this app uses.
     ListView {
         // Room to scroll the last row clear of the Save overlay (bottom right).
-        bottomMargin: root.saveClearance
+        bottomMargin: root.saveClearance + PlayerBarSpace.height
         id: issueListView
         // Not draggable when everything already fits.
-        interactive: contentHeight > height
+        interactive: contentHeight + bottomMargin > height
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true

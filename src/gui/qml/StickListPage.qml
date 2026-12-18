@@ -777,11 +777,12 @@ Page {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
+                bottomMargin: PlayerBarSpace.height
                 contentWidth: width
                 // Room inside the clip for a card's focus frame (Theme.focusRoom).
                 contentHeight: paneColumn.implicitHeight + 2 * Theme.focusRoom
                 // Not draggable when everything already fits.
-                interactive: contentHeight > height
+                interactive: contentHeight + bottomMargin > height
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar {
                     policy: pane.interactive ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff

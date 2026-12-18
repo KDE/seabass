@@ -33,6 +33,11 @@ import SeabassGui
 ListView {
     id: list
 
+    // Room under the last row for the player bar, so a page's last row
+    // (and the Save button floating over it) scrolls up above the bar.
+    // A page that keeps its own margin adds PlayerBarSpace.height to it.
+    bottomMargin: PlayerBarSpace.height
+
     // The box of a row, by its index. The default reads the delegate's
     // `tabBoxes`; set this when a row's boxes are not a plain property
     // of the delegate root.

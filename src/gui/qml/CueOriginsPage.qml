@@ -212,7 +212,7 @@ Page {
             Layout.fillHeight: true
             clip: true
             // Room to scroll the last row clear of the Save overlay.
-            bottomMargin: 80
+            bottomMargin: 80 + PlayerBarSpace.height
             model: root.controller.tracks
             spacing: 2
             ScrollBar.vertical: ScrollBar {}

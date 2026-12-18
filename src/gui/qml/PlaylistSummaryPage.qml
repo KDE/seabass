@@ -180,8 +180,9 @@ Item {
         contentWidth: width
         contentHeight: content.implicitHeight + 2 * page.inset
         clip: true
+        bottomMargin: PlayerBarSpace.height
         boundsBehavior: Flickable.StopAtBounds
-        interactive: contentHeight > height
+        interactive: contentHeight + bottomMargin > height
         ScrollBar.vertical: ScrollBar {}
 
         ColumnLayout {

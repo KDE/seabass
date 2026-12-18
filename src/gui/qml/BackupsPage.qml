@@ -280,7 +280,8 @@ Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             // Not draggable when everything already fits.
-            interactive: contentHeight > height
+            interactive: contentHeight + bottomMargin > height
+            bottomMargin: PlayerBarSpace.height
             clip: true
             ScrollBar.vertical: BigScrollBar {}
             spacing: 8

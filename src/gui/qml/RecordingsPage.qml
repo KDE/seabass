@@ -357,7 +357,7 @@ Page {
             objectName: "recordingsList"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            interactive: contentHeight > height
+            interactive: contentHeight + bottomMargin > height
             clip: true
             model: root.controller.recordings
             spacing: Theme.tightSpacing

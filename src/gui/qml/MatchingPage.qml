@@ -949,9 +949,9 @@ ColumnLayout {
         objectName: "candidatesList"
         // Two rows of room past the last one: the edit mode's Save button
         // floats over this corner of the page.
-        bottomMargin: 80
+        bottomMargin: 80 + PlayerBarSpace.height
         // Not draggable when everything already fits.
-        interactive: contentHeight > height
+        interactive: contentHeight + bottomMargin > height
         Layout.fillWidth: true
         Layout.fillHeight: true
         clip: true

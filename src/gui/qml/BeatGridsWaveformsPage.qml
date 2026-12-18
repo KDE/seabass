@@ -746,9 +746,9 @@ Page {
             visible: root.usable
             clip: true
             model: root.controller.tracks
-            bottomMargin: editHost.saveClearance
+            bottomMargin: editHost.saveClearance + PlayerBarSpace.height
             spacing: 0
-            interactive: contentHeight > height
+            interactive: contentHeight + bottomMargin > height
             ScrollBar.vertical: BigScrollBar {}
 
             delegate: MetadataTrackDelegate {
