@@ -269,6 +269,11 @@ Item {
             }
         }
 
+        function dropPendingLeave() {
+            internal.pendingLeave = null;
+            internal.leaveAfterSave = false;
+        }
+
         function runPendingLeave() {
             var fn = internal.pendingLeave;
             internal.pendingLeave = null;
@@ -328,8 +333,10 @@ Item {
     // Leave the page via leaveFn unless there is something to decide
     // first. While writing (the breadcrumb is disabled then, but the
     // player bar's details button is not) the leave waits for the save:
-    // it goes once everything has landed, and a save that fails or is
-    // cancelled keeps the page, its summary saying why.
+    // it goes once nothing is left staged. A save that leaves changes
+    // staged (cancelled, or failed part way) keeps the page, its summary
+    // saying why; one that leaves nothing staged (a failed Undo Last
+    // Save, say) still goes, as nothing would be lost.
     function requestLeave(leaveFn) {
         if (host.writing) {
             internal.pendingLeave = leaveFn;
@@ -605,9 +612,14 @@ Item {
         function onSaveFinished(summary) {
             // On quit the window shows its own summary (see Main.qml).
             if (host.registry && host.registry.quitAfterSave === true) {
+                internal.dropPendingLeave();
                 return;
             }
             if (internal.anotherPageSaysIt()) {
+                // A page was pushed over this one meanwhile (a background
+                // save does not block that): the leave asked for is stale,
+                // and must not walk the stack on a later save.
+                internal.dropPendingLeave();
                 return;
             }
             if (host.landsQuietly(summary)) {

@@ -571,6 +571,39 @@ TestCase {
         compare(left, 1, "left once the save landed");
     }
 
+    // A page pushed over the asking one during a background save: the
+    // save is said by the page in front, and the leave asked for before
+    // is dropped, so a later save does not walk the stack on its own.
+    function test_aLeaveIsDroppedWhenAPageIsPushedOverMeanwhile() {
+        const session = createTemporaryObject(sessionComponent, testCase);
+        const registry = createTemporaryObject(registryComponent, testCase, {session: session});
+        const view = createTemporaryObject(stackComponent, testCase);
+        const asking = view.push(pageComponent, {registry: registry}, StackView.Immediate);
+        const toast = createTemporaryObject(toastSinkComponent, testCase);
+        findByObjectName(asking.host, "summaryDialog").toastSink = toast;
+        session.writing = true;
+        session.writingPassively = true;
+        session.state = "writing";
+        let left = 0;
+        asking.host.requestLeave(function() { left++; });
+        const over = view.push(pageComponent, {registry: registry}, StackView.Immediate);
+        findByObjectName(over.host, "summaryDialog").toastSink = toast;
+        tryCompare(asking, "visible", false);
+        session.writing = false;
+        session.writingPassively = false;
+        session.state = "idle";
+        session.saveFinished({passive: true, written: 2, total: 2, unit: "changes", verb: "written",
+                              cancelled: false, error: ""});
+        compare(left, 0, "not left while another page is in front");
+        view.pop(StackView.Immediate);
+        tryCompare(asking, "visible", true);
+        const said = toast.count;
+        session.saveFinished({written: 1, total: 1, unit: "tracks", verb: "written", cancelled: false, error: ""});
+        tryVerify(() => toast.count > said, 2000, "the later save is said");
+        wait(50);
+        compare(left, 0, "a later save does not run the stale leave");
+    }
+
     // A save that does not land keeps the page; its summary says why.
     function test_writingStaysWhenTheSaveDoesNotLand() {
         var t = makeHost();
