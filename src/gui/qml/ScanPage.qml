@@ -4348,11 +4348,9 @@ Page {
     // A track played from a playlist's window plays that playlist: the
     // window's tracks are the queue, and the track's row, with its cues,
     // comes from the library.
-    function playPopupTrack(track, tracks) {
-        const full = root.libraryRow(track.sourceId);
-        if (full === null || full.unreadable === true) {
-            return;
-        }
+    // The queue of a window's tracks: one lookup per track, no scan of the
+    // library for each.
+    function popupQueueFor(tracks) {
         const queue = popupQueueComponent.createObject(root);
         const ids = [];
         for (const t of tracks) {
@@ -4361,6 +4359,14 @@ Page {
         for (const r of scanController.queueRowsBySourceIds(ids)) {
             queue.append(r);
         }
+        return queue;
+    }
+    function playPopupTrack(track, tracks) {
+        const full = root.libraryRow(track.sourceId);
+        if (full === null || full.unreadable === true) {
+            return;
+        }
+        const queue = root.popupQueueFor(tracks);
         root.playbackController.setQueue(queue, root.format, root.currentPath());
         if (root.popupQueue !== null) {
             root.popupQueue.destroy();

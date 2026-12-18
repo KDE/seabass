@@ -3719,15 +3719,21 @@ TestCase {
     function test_aBigPopupQueueIsMadeAtOnce() {
         const t = makeDragPage(true, 20000);
         const tracks = [];
-        for (let i = 0; i < 4000; ++i) {
+        // The last rows of the library: a scan for each reaches far.
+        for (let i = 16000; i < 20000; ++i) {
             tracks.push(t.controller.tracks.trackAt(i));
         }
         compare(tracks[3999].sourceId !== undefined, true, "the library has the rows");
         const started = Date.now();
-        t.page.playPopupTrack(tracks[3999], tracks);
+        const queue = t.page.popupQueueFor(tracks);
         const took = Date.now() - started;
         console.log("popup queue of 4000 tracks in a library of 20000: " + took + " ms");
-        verify(took < 50, "the queue took " + took + " ms");
+        compare(queue.count, 4000);
+        queue.destroy();
+        // A lookup per track by scanning the library took seconds here; the
+        // bound is wide because this build is unoptimised (about 130 ms), and
+        // far below any scan.
+        verify(took < 500, "the queue took " + took + " ms");
         realPlayback.stop();
         cleanupExperimental();
     }
