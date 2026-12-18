@@ -15,8 +15,11 @@ namespace musicanalyze
 /// Why a part of the analysis gave no result: one scheme for the grid,
 /// the key, the waveform and the mix measures, each result's `error`.
 /// A caller compares these, never the text errorString() gives for them.
-/// \since 0.8
-enum class AnalysisError {
+/// May grow: a later version may add a value at the end, which is no
+/// break of the binary interface, so a caller handles a value it does not
+/// know (a default branch in a switch over it).
+/// \since 0.8 (explicitly int since 0.12)
+enum class AnalysisError : int {
     /// There is a result. It may still be empty where that is the
     /// music's doing: no beats in speech, no key without a pitch.
     None,

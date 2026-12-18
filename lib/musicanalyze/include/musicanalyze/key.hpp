@@ -24,9 +24,10 @@ namespace musicanalyze
 
 /// A pitch class: a note whatever its octave, C to B in semitones, spelled
 /// as keyName() spells keys (flats, but Gb is spelled F#). The values are
-/// 0 to 11 in order, so a caller may count with them.
-/// \since 0.9
-enum class PitchClass {
+/// 0 to 11 in order, so a caller may count with them. The twelve are all
+/// there are: this one never grows.
+/// \since 0.9 (explicitly int since 0.12)
+enum class PitchClass : int {
     C, ///< C
     Db, ///< D flat, C sharp
     D, ///< D
@@ -42,8 +43,11 @@ enum class PitchClass {
 };
 
 /// The mode of a key.
-/// \since 0.9
-enum class Mode {
+/// May grow: a later version may add a value at the end, which is no
+/// break of the binary interface, so a caller handles a value it does not
+/// know (a default branch in a switch over it).
+/// \since 0.9 (explicitly int since 0.12)
+enum class Mode : int {
     Major, ///< Major
     Minor, ///< Minor
 };

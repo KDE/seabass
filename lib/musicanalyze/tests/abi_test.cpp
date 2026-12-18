@@ -44,6 +44,14 @@ static_assert(isMoveOnly<KeyAnalyzer>(), "KeyAnalyzer is move-only");
 static_assert(isMoveOnly<WaveformMeter>(), "WaveformMeter is move-only");
 static_assert(isMoveOnly<MixMeter>(), "MixMeter is move-only");
 
+// The plain enums keep the size they always had (int: the default of an
+// enum class, now written out), so no struct that holds one moves.
+static_assert(std::is_same_v<std::underlying_type_t<AnalysisError>, int>);
+static_assert(std::is_same_v<std::underlying_type_t<CachePolicy>, int>);
+static_assert(std::is_same_v<std::underlying_type_t<GridShape>, int>);
+static_assert(std::is_same_v<std::underlying_type_t<PitchClass>, int>);
+static_assert(std::is_same_v<std::underlying_type_t<Mode>, int>);
+
 int failures = 0;
 
 void check(bool ok, const char *what)

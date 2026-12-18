@@ -20,7 +20,9 @@
 //     the caller, so it can never change), and a member declared
 //     `= default` there (the same, written shorter); templates excepted;
 //   - a data member in the public part of a `class` (a `struct` is a
-//     plain value struct, whose members are its interface).
+//     plain value struct, whose members are its interface);
+//   - an enum without an explicit underlying type (its size is part of
+//     every struct that holds it, and of every function that takes it).
 //
 // A guard on the source, as Seabass's no_* tests are. It reads C++ only
 // as far as these headers write it: comments, preprocessor lines and
@@ -260,6 +262,9 @@ void lint(const std::string &file, const std::string &source)
                 stack.push_back({Scope::Namespace});
                 statement.clear();
             } else if (hasWord(s, "enum")) {
+                if (s.find(':') == std::string::npos) {
+                    fail(file, statementLine, "enum without an explicit underlying type", s);
+                }
                 stack.push_back({Scope::Enum});
             } else if ((startsWith(s, "class ") || startsWith(s, "struct ") || startsWith(s, "template")) && s.find('(') == std::string::npos
                        && (hasWord(s, "class") || hasWord(s, "struct"))) {

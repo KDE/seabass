@@ -28,7 +28,10 @@ namespace
 // Why the analysis gave no grid, in the words this page has always shown.
 // Every error listed and no default, so a new one does not build here
 // until it is placed (an error, not a warning: the project builds without
-// -Wall).
+// -Wall). The library may add errors at the end; Seabass builds it in the
+// same tree and words what it shows itself (errorString() is for a log),
+// so a build error here is wanted. A value no case knows falls through to
+// the library's own words below.
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic error "-Wswitch"

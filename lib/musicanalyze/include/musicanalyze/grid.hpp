@@ -70,8 +70,13 @@ struct MUSICANALYZE_EXPORT TempoRange
 /// measured StraightOnly, and a straight one at the whole BPM that the
 /// preference for one chose StraightWholeBpm; a result is never
 /// PreferWholeBpm.
-/// \since 0.9
-enum class GridShape {
+/// A choice of one, not flags (StraightWholeBpm is named for what it does,
+/// not built from the two before it).
+/// May grow: a later version may add a value at the end, which is no
+/// break of the binary interface, so a caller handles a value it does not
+/// know (a default branch in a switch over it).
+/// \since 0.9 (explicitly int since 0.12)
+enum class GridShape : int {
     /// The default: a straight grid where one tempo holds the track, a
     /// followed one where the tempo moves.
     FollowTempo,

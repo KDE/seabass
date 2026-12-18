@@ -26,9 +26,13 @@ namespace musicanalyze
 /// milliseconds a track (some 12 million instructions, under a
 /// thousandth of an analysis). Built with MUSICANALYZE_SMALL_CACHE, nothing
 /// is kept even within a track: every transform builds its tables again,
-/// which costs some 5 percent more work an analysis.
-/// \since 0.11
-enum class CachePolicy {
+/// which costs some 5 percent more work an analysis. A choice of one, not
+/// flags: the two cannot be combined.
+/// May grow: a later version may add a value at the end, which is no
+/// break of the binary interface, so a caller handles a value it does not
+/// know (a default branch in a switch over it).
+/// \since 0.11 (explicitly int since 0.12)
+enum class CachePolicy : int {
     /// The cache stays with the thread for the next track, until
     /// releaseThreadCache() or the thread's end. The default.
     KeepForThread,

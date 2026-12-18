@@ -96,6 +96,12 @@ constexpr std::pair<musicanalyze::AnalysisError, const char *> StoredErrors[] = 
 // The file's word for an error: empty for none. A switch with no default,
 // so a new AnalysisError does not build here until it has a word of its
 // own (an error, not a warning, since the project builds without -Wall).
+// The library may add errors at the end (lib/musicanalyze/docs/
+// binary-compatibility.md), and Seabass builds it in the same tree, so the
+// build error is the wanted answer: a new error must not be written as
+// empty, which reads back as measured. A value no case knows (only a cast
+// could make one) gets a word the table does not hold, so it reads back as
+// not trusted rather than as measured.
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic error "-Wswitch"
@@ -130,7 +136,7 @@ constexpr std::string_view storedWord(musicanalyze::AnalysisError error)
     case musicanalyze::AnalysisError::Cancelled:
         return {};
     }
-    return {};
+    return "unknown error";
 }
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
