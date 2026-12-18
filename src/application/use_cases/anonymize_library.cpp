@@ -516,6 +516,18 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
         summary.manifestText = manifestContent.str();
     }
 
+    // A failed library's staging folder that could not be removed is
+    // checked FIRST, before anything below: it still holds raw,
+    // never-scrubbed copies, so no zip may be written at all (#298), and
+    // running the verifier would only add the misleading "this export
+    // still held real data" message after an ordinary copy error. The
+    // copy failure is reported, and so is the output folder if it cannot
+    // be removed now either.
+    if (failedStagingLeftBehind) {
+        removeRefusedOutput();
+        return summary;
+    }
+
     // outputDir was only ever a staging area -- the actual deliverable
     // is one zip file, not a directory tree the user has to remember to
     // zip themselves before emailing it. fs::path's own manipulation
@@ -536,18 +548,6 @@ AnonymizationSummary AnonymizeLibrary::execute(const std::optional<std::string> 
     // describing the problem afterwards would leave a leaking export on
     // disk with a manifest inside it saying otherwise, which is exactly
     // the thing to avoid.
-    // A failed library's staging folder that could not be removed is
-    // checked FIRST, before anything below: it still holds raw,
-    // never-scrubbed copies, so no zip may be written at all (#298), and
-    // running the verifier would only add the misleading "this export
-    // still held real data" message after an ordinary copy error. The
-    // copy failure is reported, and so is the output folder if it cannot
-    // be removed now either.
-    if (failedStagingLeftBehind) {
-        removeRefusedOutput();
-        return summary;
-    }
-
     // A file the anonymizer meant to remove and could not is the same
     // situation as a failed verification, and is refused the same way:
     // the tree goes, and no zip is written. The verifier below catches
