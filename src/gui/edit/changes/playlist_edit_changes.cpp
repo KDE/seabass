@@ -703,6 +703,65 @@ bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, cons
     return false;
 }
 
+RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to)
+{
+    RenameReach reach;
+    const auto read = [&](const char *library, const std::string &catalogFile, const std::string &root) {
+        std::error_code ec;
+        const bool there = std::filesystem::exists(pathFromUtf8(catalogFile), ec);
+        if (!ec && !there) {
+            return std::vector<PlaylistPathsRead::Node>{};
+        }
+        PlaylistPathsRead paths;
+        if (!ec) {
+            paths = playlistPathsIn(library, root);
+        }
+        if (ec || !paths.error.empty()) {
+            reach.unreadable << QString::fromLatin1(library);
+            return std::vector<PlaylistPathsRead::Node>{};
+        }
+        return paths.nodes;
+    };
+    const std::string engine = enginePath.toStdString();
+    if (engine.empty()) {
+        return reach;
+    }
+    const auto nodes = read("engine", engineDbOf(engine), engine);
+    const auto isInside = [&](const PlaylistPathsRead::Node &node) {
+        return std::any_of(nodes.begin(), nodes.end(), [&](const PlaylistPathsRead::Node &folder) {
+            return folder.path == from && node.titles.size() > folder.titles.size()
+                && std::equal(folder.titles.begin(), folder.titles.end(), node.titles.begin());
+        });
+    };
+    std::set<std::string> spelled;
+    for (const auto &node : nodes) {
+        if (isInside(node)) {
+            reach.inside << QString::fromStdString(node.path);
+        } else {
+            spelled.insert(node.path);
+        }
+    }
+    if (reach.inside.isEmpty()) {
+        return reach;
+    }
+    const std::string pioneer = pioneerRoot.toStdString();
+    if (!pioneer.empty()) {
+        for (const auto &node : read("rekordbox", exportPdbOf(pioneer), pioneer)) {
+            spelled.insert(node.path);
+        }
+        for (const auto &node : read("onelibrary", infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), pioneer)) {
+            spelled.insert(node.path);
+        }
+    }
+    for (const QString &path : reach.inside) {
+        const std::string shown = to + path.toStdString().substr(from.size());
+        if (spelled.count(shown) > 0) {
+            reach.taken << QString::fromStdString(shown);
+        }
+    }
+    return reach;
+}
+
 std::uint32_t pdbMakeFolders(infrastructure::rekordbox::PdbRowWriter &rows, const std::vector<std::string> &titles)
 {
     std::uint32_t parentId = 0;

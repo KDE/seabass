@@ -52,6 +52,7 @@ struct PlaylistTracksRead
 // "onelibrary", "engine". Slow on a stick (each catalog is read whole), so
 // Browse asks it off the GUI thread.
 struct FolderContents;
+struct RenameReach;
 struct PlaylistWhereabouts
 {
     // The libraries the stick has at all: where a new playlist goes.
@@ -96,6 +97,9 @@ struct PlaylistWhereabouts
     // the edit while any is here, saying so, rather than leave such a
     // library out or make the playlist there a second time.
     QStringList unreadable;
+    // Set by the asker that read it (a rename): what it takes along
+    // (renameReach); null from playlistWhereabouts() itself.
+    std::shared_ptr<const RenameReach> reach;
     // Set by the asker that read them (a folder's delete): what the
     // folder holds (folderContents), `onStick` and `unreadable` copied
     // from it; null from playlistWhereabouts() itself.
@@ -175,6 +179,21 @@ struct PlaylistPathsRead
     std::string error;
 };
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path);
+
+// What a rename of Engine's playlist at path `from` to `to` takes along
+// (#324). Engine only: in export.pdb and OneLibrary a playlist holds no
+// others, and a folder is not renamed.
+struct RenameReach {
+    // The paths, as the stick has them, of the playlists the tree holds
+    // in it: by their titles, never because a path starts with `from`.
+    QStringList inside;
+    // The paths those would read as under `to` that another playlist or
+    // folder of any library on the stick is spelled as already.
+    QStringList taken;
+    // The libraries that could not be read.
+    QStringList unreadable;
+};
+RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to);
 
 // #361: a "<name> tracks" playlist Seabass made on the Pioneer side holds
 // the own tracks of the Engine playlist "<name>". Moves the memberships of

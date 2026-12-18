@@ -777,6 +777,53 @@ TestCase {
         browse.discardLeftOverEdits(pioneer, engine);
     }
 
+    // "Slash" renamed "Dash" takes along what the tree holds in it, not
+    // what is spelled like it: OneLibrary's own playlist "Dash/001" is
+    // beside the renamed one. An add to it goes to it, and stays when the
+    // rename is taken back; "Dash/Inside" is still Engine's "Slash/Inside"
+    // (#324).
+    function test_aPlaylistSpelledInsideARenamedOneIsNotInIt() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantFolder(stick, "Slash", "engine"), "Engine's Slash holds Slash/Inside");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        const file = playlistFilesOf(stick, "engine", "Playlist 001")[0];
+        verify(file !== undefined && file.length > 0);
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 002", "Dash/001"));
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Slash", "Dash")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Dash/001", file, "Added")), browse.errorMessage);
+        verify(edited(browse, browse.addToPlaylist(pioneer, engine, "Dash/Inside", file, "Added")), browse.errorMessage);
+        compare(session.pendingCount, 3, JSON.stringify(session.pendingDescriptions));
+
+        browse.keepPlaylistName("Dash");
+        compare(session.pendingCount, 1, "the rename and the add inside it are taken back, the one beside it stays");
+        verify(browse.isAdditionStaged("Dash/001", file));
+        browse.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // Renamed "Dash", Engine's "Slash/Inside" would read as "Dash/Inside",
+    // which OneLibrary's own playlist is named already: no edit could tell
+    // the two apart, so the rename is refused when asked for (#324).
+    function test_aRenameGivingAPlaylistInsideItATakenNameIsRefused() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantFolder(stick, "Slash", "engine"), "Engine's Slash holds Slash/Inside");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 002", "Dash/Inside"));
+        const browse = createTemporaryObject(playlistEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        verify(!edited(browse, browse.renamePlaylist(pioneer, engine, "Slash", "Dash")), "nothing staged");
+        compare(session.pendingCount, 0, JSON.stringify(session.pendingDescriptions));
+        verify(browse.errorMessage.indexOf("would read as \"Dash/Inside\"") >= 0, browse.errorMessage);
+        browse.discardLeftOverEdits(pioneer, engine);
+    }
+
     // Browse's rename with the real controllers on a stick copy. Staged,
     // the list names the playlist anew and shows its tracks under the new
     // name; a track then added to it is looked up by the old name (the

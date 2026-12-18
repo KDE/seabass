@@ -230,7 +230,8 @@ public:
     // refusal. Refuses a name that is empty or holds "/" or ";", one the
     // stick has at the new path, a new playlist's or another rename's name, a
     // playlist inside a folder being renamed or a folder holding one, and
-    // a second rename of a playlist edited under its new name since.
+    // a second rename of a playlist edited under its new name since. So is
+    // one after which a playlist inside it would read as one the stick has.
     //
     // How the edits after a rename find the playlist. Browse shows the new
     // name at once, so every later edit is asked for under it, while the
@@ -239,7 +240,9 @@ public:
     // edit asked for after it, and those edits must address the playlist
     // by its new name. Each edit is therefore looked up on the stick by
     // the path it has there now (stickPathOf: the new name mapped back to
-    // the old, a renamed folder's children too), and staged under the name
+    // the old, for the playlists inside it too, which the stick's tree
+    // names: one only spelled as if inside keeps its own), and staged under
+    // the name
     // shown, which is the one the stick has by its turn. An edit staged
     // before the rename keeps the old name, and is written before it. The
     // queries take either name (namesOf). Taking the rename back
@@ -473,8 +476,9 @@ private:
     // that is not.
     void forgetUnstagedNewPlaylists();
     // The path a playlist shown as `shown` has on the stick now: a staged
-    // rename's new path mapped back to its old one, a renamed folder's
-    // children too.
+    // rename's new path mapped back to its old one, for the playlists the
+    // stick's tree holds in it too (Rename::inside), never for one only
+    // spelled as if inside (#324).
     QString stickPathOf(const QString &shown) const;
     struct Rename;
     // The staged rename stickPathOf maps `shown` through, or none.
@@ -674,6 +678,9 @@ private:
         QString id;
         QString from;
         QString to;
+        // The stick's paths of the playlists its tree holds in it
+        // (RenameReach::inside): the ones shown under the new name too.
+        QStringList inside;
     };
     std::vector<Rename> m_renames;
     // How each staged new playlist's create is made again under another
