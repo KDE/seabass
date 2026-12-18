@@ -66,7 +66,7 @@ bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength)
     return preLength == 0 && readManifestState(archive).manifestReadable;
 }
 
-RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile)
+RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bool clearJournalWhenKept)
 {
     RecoveryOutcome outcome;
     JournalState state = journal::read(journalFile);
@@ -101,8 +101,11 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile)
         return outcome;
     }
     if (finishedFirstBackup(archive, record.preLength)) {
-        journal::clear(journalFile);
+        if (clearJournalWhenKept) {
+            journal::clear(journalFile);
+        }
         outcome.action = RecoveryOutcome::Action::KeptWithDamagedEntries;
+        outcome.damagedEntries = damagedEntries;
         if (!damagedEntries.empty()) {
             outcome.detail += "; damaged entries:";
             for (const std::string &name : damagedEntries) {

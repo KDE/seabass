@@ -187,6 +187,10 @@ struct OpenedArchive
     std::optional<BackupManifest> manifest;
     std::unordered_map<std::string, const ManifestRow *> rowsByPath;
     std::unordered_map<std::string, const CentralEntry *> entriesByName;
+    // A first backup kept whole with damaged entries (recoverOnOpen): their
+    // names. Their rows are left out of `manifest`, so the stat diff takes
+    // them for new and they are read from the stick again, not carried.
+    std::vector<std::string> damagedEntries;
     std::string error;
 
     const ArchiveFile &readable() const { return settled ? static_cast<const ArchiveFile &>(*settled) : *archive; }
@@ -223,7 +227,7 @@ struct OpenedArchive
                 archive = std::make_unique<PosixArchiveFile>(options.archivePath, PosixArchiveFile::OpenMode::ReadWrite);
                 journal = std::make_unique<PosixArchiveFile>(BackupStick::journalPathFor(options.archivePath),
                                                              PosixArchiveFile::OpenMode::ReadWrite);
-                recoverOnOpen(*archive, *journal);
+                damagedEntries = recoverOnOpen(*archive, *journal, false).damagedEntries;
             } else {
                 // Reading only, so read-only: a backup that is write
                 // protected (a reference copy, a read-only share) can
@@ -319,11 +323,22 @@ struct OpenedArchive
             error = "the existing backup archive's manifest is damaged: " + manifestError + wayOut;
             return false;
         }
-        for (const ManifestRow &row : manifest->rows) {
-            rowsByPath.emplace(row.path, &row);
-        }
         for (const CentralEntry &entry : reader->entries()) {
             entriesByName.emplace(entry.name, &entry);
+        }
+        if (!damagedEntries.empty()) {
+            // Also a row without an entry, or an entry without a row:
+            // whatever the archive does not hold whole is read again. A
+            // database goes as a whole set (the capture takes the set
+            // whenever one of its rows is not carried).
+            const auto isDamaged = [&](const ManifestRow &row) {
+                return std::find(damagedEntries.begin(), damagedEntries.end(), row.path) != damagedEntries.end()
+                    || (row.kind != ManifestRow::Kind::Directory && entriesByName.count(row.path) == 0);
+            };
+            std::erase_if(manifest->rows, isDamaged);
+        }
+        for (const ManifestRow &row : manifest->rows) {
+            rowsByPath.emplace(row.path, &row);
         }
         return true;
     }
@@ -802,7 +817,7 @@ struct PendingBackup::Impl
                 removeFirstBackup();
             }
         } catch (const std::exception &) {
-            // The journal stays, and the next open rolls back.
+            // The journal stays: the next open rolls back, or keeps a first backup that still opens and reads its damaged entries again.
         }
         return outcome;
     }
@@ -1307,6 +1322,15 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
         return outcome;
     }
     outcome.warnings = plan.walk.skipped;
+    if (!opened.damagedEntries.empty()) {
+        // The first backup was kept whole with damaged files (a leftover journal and a damaged byte): said here,
+        // where they are read from the stick again.
+        std::string names;
+        for (const std::string &name : opened.damagedEntries) {
+            names += (names.empty() ? "" : ", ") + name;
+        }
+        outcome.warnings.push_back("The earlier backup held damaged files, read from the stick again: " + names);
+    }
     // Deliberate skips (symlinks, excluded folders) are warnings the
     // walk explains; anything added after this line is a file the
     // backup meant to capture and could not.
@@ -1408,6 +1432,11 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
                                                      options.chunkSize);
     ArchiveUpdater &updater = *impl->updater;
     try {
+        if (!opened.damagedEntries.empty()) {
+            // Kept until here: a run that ended before this point (the stick not read, cancelled) leaves it for
+            // the next. The update's own journal takes its place now, and the damaged files are in this run's plan.
+            infrastructure::stick_backup::journal::clear(*opened.journal);
+        }
         updater.begin();
     } catch (const std::exception &e) {
         outcome.message = e.what();
@@ -1727,7 +1756,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
                 updater.abort();
             }
         } catch (const std::exception &) {
-            // The journal stays, and the next open rolls back.
+            // The journal stays: the next open rolls back, or keeps a first backup that still opens and reads its damaged entries again.
             kept = false;
         }
         if (!kept) {
@@ -1852,7 +1881,8 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
     } catch (const std::exception &e) {
         reporter.finish();
         outcome.status = BackupOutcomeStatus::Failed;
-        outcome.message = std::string("the backup did not verify after writing and was left for recovery: ") + e.what();
+        outcome.message = std::string("the backup did not verify after writing: ") + e.what()
+                          + ". The next backup of this stick mends it: a first backup is kept and what did not verify is read from the stick again, an update is rolled back.";
         return outcome;
     }
     reporter.finish();

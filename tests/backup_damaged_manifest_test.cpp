@@ -712,6 +712,63 @@ int main(int argc, char **argv)
         std::cout << "case 12 (finished first backup with leftover journal and one damaged byte: kept, damaged file reported) OK\n";
     }
 
+    // ---- The next backup of the same stick mends the kept first backup (review of #299) ----
+    // The kept first backup's damaged entry is not carried over as a good one: the stick is unchanged, the
+    // damaged file is read from it again, and every entry of the archive verifies afterwards. Also when a
+    // restore opened the backup first, which must not use up what says which entries are damaged.
+    for (const bool restoreFirst : {false, true}) {
+        const fs::path againPath = damagedDir / (restoreFirst ? "first-restored-then-backed-up.zip" : "first-backed-up-again.zip");
+        writeFile(againPath, pristine);
+        std::size_t victimIndex = pristineReader->entries().size();
+        for (std::size_t i = 0; i < pristineReader->entries().size(); ++i) {
+            if (!pristineReader->entries()[i].isDirectory && pristineReader->entries()[i].name == "Contents/track.mp3") {
+                victimIndex = i;
+            }
+        }
+        assert(victimIndex != pristineReader->entries().size());
+        writeFile(againPath, withDataByteFlipped(readFile(againPath), *pristineReader, victimIndex, 10));
+        JournalRecord record;  // a first backup begins from nothing
+        record.preLength = 0;
+        record.preEocdOffset = 0;
+        {
+            PosixArchiveFile journalFile(journal::journalPathFor(againPath), PosixArchiveFile::OpenMode::ReadWrite);
+            journal::write(journalFile, record);
+        }
+        if (restoreFirst) {
+            const fs::path target = scratch / "target-first-then-backup";
+            fs::create_directories(target);
+            seabass::application::RestoreOptions ro;
+            ro.archivePath = againPath;
+            ro.targetRoot = target;
+            ro.exact = false;
+            ro.freeSpaceMarginBytes = 0;
+            const auto summary = RestoreStickBackup::execute(ro);
+            assert(summary.status == seabass::application::RestoreSummary::Status::RestoredWithProblems);
+        }
+        const auto outcome = BackupStick::execute(backupOptionsFor(stick, againPath));
+        if (outcome.status == seabass::application::BackupOutcomeStatus::Failed) {
+            std::cerr << "backup of the kept first backup failed: " << outcome.message << "\n";
+        }
+        assert(outcome.status != seabass::application::BackupOutcomeStatus::Failed);
+        bool said = false;
+        for (const std::string &warning : outcome.warnings) {
+            said = said || warning.find("Contents/track.mp3") != std::string::npos;
+        }
+        assert(said && "the result says which damaged file was read from the stick again");
+        PosixArchiveFile file(againPath, PosixArchiveFile::OpenMode::ReadOnly);
+        Zip64Reader reader = Zip64Reader::open(file);
+        std::size_t unverified = 0;
+        for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+            if (!reader.entries()[i].isDirectory && !reader.verifyCrc(i)) {
+                std::cerr << "still damaged after the next backup: " << reader.entries()[i].name << "\n";
+                ++unverified;
+            }
+        }
+        assert(unverified == 0 && "the next backup read the damaged file from the stick again");
+        assert(readFile(journal::journalPathFor(againPath)).empty() && "and the journal is gone after it");
+        std::cout << "case 12b (" << (restoreFirst ? "a restore, then " : "") << "the next backup mends the kept first backup) OK\n";
+    }
+
     // ---- preLength 0, but the archive does not open: still cut to nothing ----
     {
         const fs::path garbagePath = damagedDir / "garbage.zip";

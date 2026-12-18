@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "infrastructure/stick_backup/archive_file.hpp"
 
@@ -37,6 +38,10 @@ struct RecoveryOutcome
     std::uint64_t truncatedFrom = 0;
     std::uint64_t truncatedTo = 0;
     std::string detail;
+    // KeptWithDamagedEntries: the names of the entries whose bytes do not
+    // match their checksum. A backup that goes on from this archive reads
+    // these files from the stick again instead of carrying them over.
+    std::vector<std::string> damagedEntries;
 };
 
 // Run before anything else touches an archive. Applies the rule from
@@ -62,7 +67,13 @@ struct RecoveryOutcome
 // ArchiveFormatError if neither state can be reached, which means the
 // bytes before the journaled length were damaged too and the backup
 // needs a human.
-RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile);
+//
+// `clearJournalWhenKept`: for KeptWithDamagedEntries, whether the journal
+// is cleared. Only a caller that goes on to read the damaged entries
+// from the stick again (BackupStick) clears it; anyone else leaves it,
+// so that the knowledge of which entries are damaged is still there for
+// the next backup.
+RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bool clearJournalWhenKept = true);
 
 // The rule for a journal that outlived a finished first backup, in one
 // helper so every reader of a journaled archive applies the same one:

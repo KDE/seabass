@@ -304,7 +304,7 @@ struct Opened
                     journal = std::move(writableJournal);
                     // One pass: rolls an unfinished update back, or clears a
                     // journal that outlived a finished one (or a corrupt one).
-                    recoverOnOpen(*archive, *journal);
+                    recoverOnOpen(*archive, *journal, false);
                     recovered = true;
                 }
             }

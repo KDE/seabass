@@ -152,7 +152,8 @@ ArchiveUpdater::CommitResult ArchiveUpdater::commit(const BackupManifest &manife
     const bool verified = verifyArchiveTail(m_archive, m_record.preLength, &error);
     benchAdd(&BackupStepTimes::commitVerify, step);
     if (!verified) {
-        // Journal stays: the next open rolls this generation back.
+        // Journal stays: the next open rolls this generation back, or, for a first backup that still opens, keeps it
+        // and names its damaged entries (recoverOnOpen), which the next backup reads from the stick again.
         throw ArchiveFormatError("archive did not verify after commit: " + error);
     }
     journal::clear(m_journal);

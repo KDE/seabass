@@ -38,7 +38,7 @@ bool OpenedForRewrite::open(const fs::path &archivePath, bool recover, const cha
         if (recover) {
             journal = std::make_unique<PosixArchiveFile>(infrastructure::stick_backup::journal::journalPathFor(archivePath),
                                                          PosixArchiveFile::OpenMode::ReadWrite);
-            infrastructure::stick_backup::recoverOnOpen(*archive, *journal);
+            infrastructure::stick_backup::recoverOnOpen(*archive, *journal, false);
         }
     } catch (const std::exception &e) {
         error = std::string("could not open the backup archive: ") + e.what();
