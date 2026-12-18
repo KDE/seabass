@@ -6,6 +6,9 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
 
 #include "infrastructure/stick_backup/archive_file.hpp"
 
@@ -69,6 +72,53 @@ JournalState read(const ArchiveFile &journalFile);
 
 // Truncates to empty and issues a barrier.
 void clear(ArchiveFile &journalFile);
+
+// `<archive>.damaged`: the names of the entries of a first backup that was
+// kept over damaged bytes (recoverOnOpen), one per line, until a backup
+// that read them from the stick again has been committed. It outlives the
+// journal on purpose: a mending run that is cancelled or crashes leaves
+// the backup as it was, and the next run still has to know.
+inline std::filesystem::path damagedListPathFor(const std::filesystem::path &archivePath)
+{
+    std::filesystem::path path = archivePath;
+    path += ".damaged";
+    return path;
+}
+
+inline std::vector<std::string> readDamagedList(const std::filesystem::path &archivePath)
+{
+    std::vector<std::string> names;
+    std::ifstream in(damagedListPathFor(archivePath), std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty()) {
+            names.push_back(line);
+        }
+    }
+    return names;
+}
+
+// An empty list removes the file. Written beside and renamed over, so a
+// crash leaves the old list or the new, never half of one.
+inline void writeDamagedList(const std::filesystem::path &archivePath, const std::vector<std::string> &names)
+{
+    const std::filesystem::path path = damagedListPathFor(archivePath);
+    std::error_code ec;
+    if (names.empty()) {
+        std::filesystem::remove(path, ec);
+        return;
+    }
+    std::filesystem::path temporary = path;
+    temporary += ".new";
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        for (const std::string &name : names) {
+            if (name.find('\n') == std::string::npos) {
+                out << name << '\n';
+            }
+        }
+    }
+    std::filesystem::rename(temporary, path, ec);
+}
 
 }  // namespace journal
 

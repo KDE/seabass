@@ -191,6 +191,10 @@ struct OpenedArchive
     // names. Their rows are left out of `manifest`, so the stat diff takes
     // them for new and they are read from the stick again, not carried.
     std::vector<std::string> damagedEntries;
+    // The archive was kept whole as a finished first backup (recoverOnOpen),
+    // with or without damaged entries found: the manifest and the entries
+    // are then made to agree before anything is carried.
+    bool keptFirstBackup = false;
     std::string error;
 
     const ArchiveFile &readable() const { return settled ? static_cast<const ArchiveFile &>(*settled) : *archive; }
@@ -227,7 +231,19 @@ struct OpenedArchive
                 archive = std::make_unique<PosixArchiveFile>(options.archivePath, PosixArchiveFile::OpenMode::ReadWrite);
                 journal = std::make_unique<PosixArchiveFile>(BackupStick::journalPathFor(options.archivePath),
                                                              PosixArchiveFile::OpenMode::ReadWrite);
-                damagedEntries = recoverOnOpen(*archive, *journal, false).damagedEntries;
+                const RecoveryOutcome recovered = recoverOnOpen(*archive, *journal, false);
+                keptFirstBackup = recovered.action == RecoveryOutcome::Action::KeptWithDamagedEntries;
+                // What an earlier run that did not finish mending left, and what this open found. Written down
+                // again, since only a committed backup of those files settles it.
+                damagedEntries = infrastructure::stick_backup::journal::readDamagedList(options.archivePath);
+                for (const std::string &name : recovered.damagedEntries) {
+                    if (std::find(damagedEntries.begin(), damagedEntries.end(), name) == damagedEntries.end()) {
+                        damagedEntries.push_back(name);
+                    }
+                }
+                if (!damagedEntries.empty()) {
+                    infrastructure::stick_backup::journal::writeDamagedList(options.archivePath, damagedEntries);
+                }
             } else {
                 // Reading only, so read-only: a backup that is write
                 // protected (a reference copy, a read-only share) can
@@ -326,7 +342,7 @@ struct OpenedArchive
         for (const CentralEntry &entry : reader->entries()) {
             entriesByName.emplace(entry.name, &entry);
         }
-        if (!damagedEntries.empty()) {
+        if (!damagedEntries.empty() || keptFirstBackup) {
             // Also a row without an entry, or an entry without a row:
             // whatever the archive does not hold whole is read again. A
             // database goes as a whole set (the capture takes the set
@@ -1889,6 +1905,10 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
 
     if (outcome.status == BackupOutcomeStatus::Failed) {  // nothing above set a partial status
         outcome.status = BackupOutcomeStatus::Complete;
+    }
+    if (outcome.status == BackupOutcomeStatus::Complete) {
+        // Only a whole run settles the damaged files of a kept first backup: a partial one may not have read them.
+        infrastructure::stick_backup::journal::writeDamagedList(options.archivePath, {});
     }
     outcome.archiveBytes = opened.archive->size();
     if (std::optional<Zip64Reader> reader = Zip64Reader::tryOpen(*opened.archive)) {

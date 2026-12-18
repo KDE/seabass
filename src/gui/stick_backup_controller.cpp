@@ -1297,6 +1297,9 @@ bool StickBackupController::renameArchiveTo(const QString &target)
     std::error_code journalEc;
     fs::rename(pathFromQString(m_archivePath + QStringLiteral(".journal")),
                 pathFromQString(target + QStringLiteral(".journal")), journalEc);
+    // And the list of damaged files a kept first backup still has to have read again.
+    fs::rename(pathFromQString(m_archivePath + QStringLiteral(".damaged")),
+                pathFromQString(target + QStringLiteral(".damaged")), journalEc);
     m_archivePath = target;
     emit configuredChanged();
     return true;

@@ -112,6 +112,8 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
     // here meanwhile, and the journal may be its own.
     if (gone && fs::status(archivePath, ec).type() == fs::file_type::not_found) {
         fs::remove(journalPath, ec);
+        std::error_code damagedEc;
+        fs::remove(infrastructure::stick_backup::journal::damagedListPathFor(archivePath), damagedEc);
         result.status = ec ? DeleteStickBackupResult::Status::Failed : DeleteStickBackupResult::Status::Gone;
         result.message = goneMessage;
         if (ec) {
@@ -136,6 +138,7 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
     // and a .vacuum-work folder from a run that stopped part-way.
     std::error_code ignored;
     fs::remove(journalPath, ignored);
+    fs::remove(infrastructure::stick_backup::journal::damagedListPathFor(archivePath), ignored);  // its list of damaged files too
     fs::remove(VacuumStickBackup::temporaryPathFor(archivePath), ignored);
     fs::remove_all(VacuumStickBackup::workingPathFor(archivePath), ignored);
     // The lock file stays. Removing a lock file is how two writers end up

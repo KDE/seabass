@@ -769,6 +769,73 @@ int main(int argc, char **argv)
         std::cout << "case 12b (" << (restoreFirst ? "a restore, then " : "") << "the next backup mends the kept first backup) OK\n";
     }
 
+    // ---- A mending run that does not finish leaves the next one knowing (review of #299) ----
+    // The damaged files of a kept first backup are known from the journal and from nothing else, and the
+    // mending run replaces the journal with its own. Cancelled and discarded, or stopped by a crash after
+    // its first write, it leaves the backup as it was: the next run must still read the damaged file again.
+    for (const bool crash : {false, true}) {
+        const fs::path unfinishedPath = damagedDir / (crash ? "first-mend-crashed.zip" : "first-mend-cancelled.zip");
+        writeFile(unfinishedPath, pristine);
+        std::size_t victimIndex = pristineReader->entries().size();
+        for (std::size_t i = 0; i < pristineReader->entries().size(); ++i) {
+            if (!pristineReader->entries()[i].isDirectory && pristineReader->entries()[i].name == "Contents/track.mp3") {
+                victimIndex = i;
+            }
+        }
+        assert(victimIndex != pristineReader->entries().size());
+        writeFile(unfinishedPath, withDataByteFlipped(readFile(unfinishedPath), *pristineReader, victimIndex, 10));
+        JournalRecord record;
+        record.preLength = 0;
+        record.preEocdOffset = 0;
+        {
+            PosixArchiveFile journalFile(journal::journalPathFor(unfinishedPath), PosixArchiveFile::OpenMode::ReadWrite);
+            journal::write(journalFile, record);
+        }
+
+        auto options = backupOptionsFor(stick, unfinishedPath);
+        seabass::application::CancellationToken cancel;
+        int writes = 0;
+        if (crash) {
+            seabass::application::archiveWriteForTesting = [&writes] {
+                if (++writes == 1) {
+                    throw std::runtime_error("the process died here");
+                }
+            };
+        } else {
+            options.cancel = cancel;
+            options.onProgress = [&cancel](const seabass::application::BackupProgress &progress) {
+                if (progress.phase == seabass::application::BackupProgress::Phase::Reading) {
+                    cancel.cancel();
+                }
+            };
+        }
+        try {
+            const auto stopped = BackupStick::execute(options);
+            std::cout << (crash ? "crashed" : "cancelled") << " mending run: status " << static_cast<int>(stopped.status) << " "
+                      << stopped.message << "\n";
+            assert(stopped.status != seabass::application::BackupOutcomeStatus::Complete);
+        } catch (const std::exception &e) {
+            std::cout << "the mending run ended with: " << e.what() << "\n";  // a crash as far as the files go
+        }
+        seabass::application::archiveWriteForTesting = {};
+
+        const auto again = BackupStick::execute(backupOptionsFor(stick, unfinishedPath));
+        assert(again.status != seabass::application::BackupOutcomeStatus::Failed);
+        PosixArchiveFile file(unfinishedPath, PosixArchiveFile::OpenMode::ReadOnly);
+        Zip64Reader reader = Zip64Reader::open(file);
+        std::size_t unverified = 0;
+        for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+            if (!reader.entries()[i].isDirectory && !reader.verifyCrc(i)) {
+                std::cerr << "still damaged after the second run: " << reader.entries()[i].name << "\n";
+                ++unverified;
+            }
+        }
+        assert(unverified == 0 && "a run that did not finish did not make the next one forget the damaged file");
+        assert(!fs::exists(journal::damagedListPathFor(unfinishedPath)) && "and the list of damaged files is gone once it is mended");
+        std::cout << "case 12c (" << (crash ? "a crash after the first write" : "a cancelled and discarded run")
+                  << " does not make the next backup forget the damaged file) OK\n";
+    }
+
     // ---- preLength 0, but the archive does not open: still cut to nothing ----
     {
         const fs::path garbagePath = damagedDir / "garbage.zip";
