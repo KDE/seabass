@@ -11,6 +11,7 @@
 #include "gui/main_thread_shared.hpp"
 
 #include <QPointer>
+#include <QUrl>
 #include <QtConcurrent>
 
 #include <filesystem>
@@ -1586,6 +1587,12 @@ void LibraryEditSession::onSaveFinished()
     m_savingHalf = SaveHalf::None;
     m_barFrom = 0;
     m_barTo = 0;
+    // Where a note that says "the log" points: the stick's own, which the
+    // summary dialog opens.
+    if (const QString root = stickRoot(); !root.isEmpty()) {
+        const std::string log = infrastructure::backup::operationLogForStickRoot(root.toStdString());
+        summary[QStringLiteral("logUrl")] = QUrl::fromLocalFile(QString::fromStdString(log)).toString(QUrl::FullyEncoded);
+    }
     m_lastSummary = summary;
 
     // Cleared before writing turns false, so nothing sees a passive save

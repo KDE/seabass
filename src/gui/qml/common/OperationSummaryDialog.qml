@@ -49,6 +49,16 @@ SeabassDialog {
     // Informational sentences (what a Cover Art repair also tidied away):
     // said when the dialog opens for another reason.
     readonly property string info: dialog.summary.info !== undefined ? dialog.summary.info : ""
+    // The stick's log, offered as a link when what is said points at it.
+    readonly property string logUrl: dialog.summary.logUrl !== undefined ? dialog.summary.logUrl : ""
+    readonly property bool pointsAtLog: dialog.logUrl.length > 0 && /\b(the|stick's) log\b/.test(detailLabel.text)
+    // It could not be opened (no program for it, the stick is gone): its
+    // place is said instead.
+    property bool logNotOpened: false
+    property var openUrl: url => Qt.openUrlExternally(url)
+    function openLog() {
+        dialog.logNotOpened = !dialog.openUrl(dialog.logUrl);
+    }
     readonly property string headline: dialog.summary.headline !== undefined ? dialog.summary.headline : ""
     readonly property string guidance: dialog.summary.guidance !== undefined ? dialog.summary.guidance : ""
     // Reached by the save and gone by then: a track deleted, or an image
@@ -138,6 +148,7 @@ SeabassDialog {
 
     function show(newSummary) {
         dialog.summary = newSummary;
+        dialog.logNotOpened = false;
         // A result with nothing to read -- no error, no warning, no
         // cancel, no rollback, nothing skipped or failed, no note or detail, and
         // everything staged written -- is said as a toast over the
@@ -233,6 +244,7 @@ SeabassDialog {
         // Selectable, because when this carries an error it is the text
         // someone will be asked to paste into a bug report.
         SelectableText {
+            id: detailLabel
             objectName: "detailLabel"
             visible: text.length > 0
             color: dialog.error.length > 0 ? Theme.danger : Theme.textMuted
@@ -249,6 +261,33 @@ SeabassDialog {
                    : dialog.cancelled ? "Stopped at your request. Everything up to here is complete; the rest was not touched."
                    : ""].filter(part => part.length > 0).join(" "),
                    dialog.notes, dialog.info].filter(part => part.length > 0).join("\n")
+        }
+        Label {
+            id: logLink
+            objectName: "openLogLink"
+            visible: dialog.pointsAtLog
+            text: qsTr("Open the stick's log")
+            color: Theme.accent
+            font.underline: logHover.hovered || logLink.activeFocus
+            activeFocusOnTab: true
+            Accessible.role: Accessible.Link
+            Accessible.focusable: true
+            Accessible.name: text
+            Accessible.onPressAction: dialog.openLog()
+            Keys.onReturnPressed: event => { dialog.openLog(); event.accepted = true; }
+            Keys.onEnterPressed: event => { dialog.openLog(); event.accepted = true; }
+            Keys.onSpacePressed: event => { dialog.openLog(); event.accepted = true; }
+            HoverHandler { id: logHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: dialog.openLog() }
+        }
+        SelectableText {
+            objectName: "logPlaceLabel"
+            visible: dialog.pointsAtLog && dialog.logNotOpened
+            color: Theme.textMuted
+            Layout.fillWidth: true
+            wrapMode: TextEdit.WordWrap
+            text: qsTr("The log could not be opened. It is the file seabass.log in the folder Seabass on the stick; "
+                       + "any text editor shows it.")
         }
     }
 }

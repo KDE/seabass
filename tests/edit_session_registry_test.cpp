@@ -1012,6 +1012,9 @@ int main(int argc, char **argv)
         std::cout << "  written " << summary.value("written").toInt() << ", skipped "
                   << summary.value("skipped").toInt() << ", left alone " << summary.value("leftAlone").toInt() << "\n";
         assert(summary.value("written").toInt() == 1 && summary.value("total").toInt() == 3);
+        // The log its notes point at: the stick's own, as a URL.
+        assert(summary.value("logUrl").toString().startsWith("file:")
+               && summary.value("logUrl").toString().endsWith("/Seabass/seabass.log"));
         assert(summary.value("skipped").toInt() == 2 && "a left-alone change is still a skip");
         assert(summary.value("leftAlone").toInt() == 1 && "and is counted apart");
         registry.closeSession(id);

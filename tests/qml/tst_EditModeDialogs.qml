@@ -537,6 +537,44 @@ TestCase {
         dialog.close();
     }
 
+    // "The log says which, and why" comes with a link that opens it; a
+    // summary that does not mention the log has none.
+    function test_summaryDialogOpensTheLogItPointsAt() {
+        const dialog = createTemporaryObject(summaryComponent, testCase);
+        const opened = [];
+        let opens = true;
+        dialog.openUrl = url => { opened.push(url); return opens; };
+        const url = "file:///media/A%233/Seabass/seabass.log";
+        const said = {written: 114, total: 114, unit: "tracks", verb: "analysed again", cancelled: false, error: "",
+                      logUrl: url};
+        dialog.show(Object.assign({notes: "On 2 tracks analysed again a library was left as it was "
+                                          + "(the log says which, and why)."}, said));
+        tryCompare(dialog, "opened", true);
+        const link = findByObjectName(dialog, "openLogLink");
+        const place = findByObjectName(dialog, "logPlaceLabel");
+        compare(link.visible, true);
+        verify(waitForPolish(dialog.contentItem.Window.window));
+        mouseClick(link);
+        compare(opened.length, 1);
+        compare(opened[0], url);
+        compare(place.visible, false);
+        compare(dialog.opened, true, "the dialog stays, to read on");
+        opens = false;
+        link.forceActiveFocus();
+        keyClick(Qt.Key_Return);
+        compare(opened.length, 2, "by the keyboard too");
+        compare(place.visible, true, "not opened: where it is");
+        compare(dialog.opened, true);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+
+        dialog.show(Object.assign({notes: "4 beat grids copied."}, said));
+        tryCompare(dialog, "opened", true);
+        compare(link.visible, false, "nothing said about a log");
+        compare(place.visible, false);
+        dialog.close();
+    }
+
     function test_lockedLibraryDialogDefaultsToStayingSafe() {
         var dialog = createTemporaryObject(lockedComponent, testCase);
         var spy = createTemporaryObject(spyComponent, testCase, {target: dialog, signalName: "removeLockRequested"});
