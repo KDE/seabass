@@ -555,14 +555,44 @@ TestCase {
         compare(t.registry.calls[t.registry.calls.length - 1], "removeLock:EB9F-F032");
     }
 
-    function test_writingIgnoresLeaveRequests() {
+    // While writing, a leave waits for the save rather than being
+    // dropped without a word: it goes once everything has landed.
+    function test_writingLeavesOnceTheSaveLands() {
         var t = makeHost();
         t.session.writing = true;
         t.session.state = "writing";
         var left = 0;
         t.host.requestLeave(function() { left++; });
-        compare(left, 0);
+        compare(left, 0, "not while writing");
         compare(findByObjectName(t.host, "unsavedDialog").opened, false);
+        t.session.writing = false;
+        t.session.state = "idle";
+        t.session.saveFinished({written: 2, total: 2, unit: "tracks", verb: "written", cancelled: false, error: ""});
+        compare(left, 1, "left once the save landed");
+    }
+
+    // A save that does not land keeps the page; its summary says why.
+    function test_writingStaysWhenTheSaveDoesNotLand() {
+        var t = makeHost();
+        t.session.dirty = true;
+        t.session.pendingCount = 3;
+        t.session.writing = true;
+        t.session.state = "writing";
+        var left = 0;
+        t.host.requestLeave(function() { left++; });
+        t.session.writing = false;
+        t.session.state = "editing";
+        t.session.saveFinished({written: 2, total: 5, unit: "tracks", cancelled: true, error: ""});
+        var summary = findByObjectName(t.host, "summaryDialog");
+        tryCompare(summary, "opened", true);
+        findByObjectName(summary, "okButton").clicked();
+        tryCompare(summary, "opened", false);
+        compare(left, 0, "the page stays");
+        // A later save does not leave on its own: that leave is gone.
+        t.session.dirty = false;
+        t.session.pendingCount = 0;
+        t.session.saveFinished({written: 3, total: 3, unit: "tracks", verb: "written", cancelled: false, error: ""});
+        compare(left, 0);
     }
 
     // The last save to the stick did not finish (#48): the notice is on the

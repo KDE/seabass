@@ -326,9 +326,14 @@ Item {
     }
 
     // Leave the page via leaveFn unless there is something to decide
-    // first. Ignored while writing (the breadcrumb is disabled then too).
+    // first. While writing (the breadcrumb is disabled then, but the
+    // player bar's details button is not) the leave waits for the save:
+    // it goes once everything has landed, and a save that fails or is
+    // cancelled keeps the page, its summary saying why.
     function requestLeave(leaveFn) {
         if (host.writing) {
+            internal.pendingLeave = leaveFn;
+            internal.leaveAfterSave = true;
             return;
         }
         // Not when leaving because the low-space question was declined:
