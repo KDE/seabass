@@ -48,6 +48,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <iterator>
 #include <chrono>
 #include <map>
@@ -3137,8 +3138,62 @@ int main(int argc, char **argv)
         assert(pastColumns.size() > 300 && std::abs(pastColumns.size() * columnMs - pastSpan) < columnMs);
         assert(pastStrip.value("oldCueMs").toDouble() >= 0.0 && pastStrip.value("oldCueMs").toDouble() <= pastSpan);
         assert(pastStrip.value("newCueMs").toDouble() >= 0.0 && pastStrip.value("newCueMs").toDouble() <= pastSpan);
+
+        // A loop over the whole track: both its ends are in the strip.
+        application::CueGridMove whole = review.plan.moves[0];
+        whole.oldMs = 0.0;
+        whole.newMs = offset;
+        whole.oldEndMs = 10000.0;
+        whole.newEndMs = 10000.0 + offset;
+        const QVariantMap wholeStrip = change.reviewStrip(whole);
+        assert(wholeStrip.value("oldCueMs").toDouble() >= 0.0
+               && wholeStrip.value("newEndMs").toDouble() <= wholeStrip.value("spanMs").toDouble());
+
+        // A loop end no track has (a damaged row): the strip is no longer
+        // than the audio and two beats either side, with the loop's start
+        // in it. 100 s past the end
+        // first, so a strip without a bound fails here and not by using
+        // up the memory.
+        for (const double end : {110000.0, 1e12, -1e12, std::numeric_limits<double>::infinity(),
+                                 std::numeric_limits<double>::quiet_NaN()}) {
+            application::CueGridMove far = review.plan.moves[0];
+            far.oldEndMs = end;
+            far.newEndMs = end;
+            const QVariantMap farStrip = change.reviewStrip(far);
+            const double farSpan = farStrip.value("spanMs").toDouble();
+            const qsizetype farColumns = farStrip.value("columns").toList().size();
+            std::cerr << "  strip of the loop ending at " << end << ": span " << farSpan << " ms, " << farColumns
+                      << " columns, cue at " << farStrip.value("oldCueMs").toDouble() << std::endl;
+            assert(farColumns > 0 && farColumns <= 1500 + 4 + 2 * 150 + 2);  // audio, offset, beats
+            assert(std::abs(farColumns * columnMs - farSpan) < columnMs);
+            for (const char *key : {"oldCueMs", "newCueMs"}) {
+                const double at = farStrip.value(key).toDouble();
+                assert(at >= 0.0 && at <= farSpan && key);
+            }
+        }
+        // Nor has a track a cue there: no strip.
+        for (const double place : {1e300, std::numeric_limits<double>::quiet_NaN()}) {
+            application::CueGridMove nowhere;
+            nowhere.oldMs = place;
+            nowhere.newMs = place;
+            assert(change.reviewStrip(nowhere).isEmpty());
+        }
+
+        // A track without a waveform: no columns, so the view draws none,
+        // and not a row of empty ones. The markers keep their places.
+        auto unseen = std::make_shared<ImportAnalysis>(*analysis);
+        unseen->waveform = {};
+        ReanalyseTrackChange withoutWaveform(pathToUtf8(stick.root / "Contents" / "x.mp3"), "/Contents/x.mp3",
+                                             pathToQString(stick.root), pioneer, QString(), {}, unseen, {},
+                                             QStringLiteral("x"), QString(), 1);
+        withoutWaveform.setCueReview(review);
+        const QVariantMap bare = withoutWaveform.reviewStrip(review.plan.moves[0]);
+        std::cerr << "  strip without a waveform: " << bare.value("columns").toList().size() << " columns" << std::endl;
+        assert(bare.value("columns").toList().isEmpty());
+        assert(bare.value("oldCueMs").toDouble() > 900.0
+               && bare.value("oldEndMs").toDouble() < bare.value("spanMs").toDouble());
         std::cout << "case 17b (the strip past the end of the audio: the window spanned, the waveform's columns and the "
-                     "markers at their places) OK\n";
+                     "markers at their places; no longer than the audio; no columns without a waveform) OK\n";
     }
 
     // 18. The analysis ledger (<stick>/Seabass/analysis.tsv.gz). An import
