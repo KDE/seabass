@@ -2423,12 +2423,29 @@ int main(int argc, char **argv)
                 assert(prepared.refusal.empty() && prepared.analysed == 0);
                 assert(session->stageAll(prepared.staged.changes));
                 assert(saveNow().value("error").toString().isEmpty());
+                {
+                    // The Pioneer rows of the track went onto the stick naming no analysis file (#153).
+                    const auto before = rowsOf("n unanalysed.wav");
+                    assert(before[0].analysisFile.empty() && before[1].analysisFile.empty());
+                }
                 const std::string id = rowsOf("n unanalysed.wav")[2].sourceId;
                 const std::string mdb = pathToUtf8(stick.engine / "Database2" / "m.db");
                 assert(testing::sqlScalar(mdb, "SELECT isAnalyzed FROM Track WHERE id = " + id) == 0);
                 const std::int64_t column = testing::sqlScalar(mdb, "SELECT key FROM Track WHERE id = " + id);
                 assert(column > 0);
                 analyseAgainOn(QStringLiteral("Unanalysed"));
+                {
+                    // Analyse again gives Engine's row its analysis and cannot give the Pioneer rows files
+                    // (none is named to write): said, not left unsaid (#153).
+                    const QVariantMap again = controller.lastReanalysis();
+                    assert(again.value("analysed").toInt() == 1);
+                    const QVariantList bare = again.value("pioneerWithoutFiles").toList();
+                    if (bare.size() != 1) {
+                        std::cerr << "  Analyse again named " << bare.size() << " track(s) whose Pioneer rows have no analysis file, not 1\n";
+                    }
+                    assert(bare.size() == 1 && "the track whose Pioneer rows name no analysis file is named");
+                    assert(bare.at(0).toMap().value("name").toString() == "n unanalysed.wav");
+                }
                 assert(saveNow().value("written").toInt() == 1);
                 assert(testing::sqlScalar(mdb, "SELECT isAnalyzed FROM Track WHERE id = " + id) == 1);
                 const auto rows = testing::sqlRows(mdb, "SELECT trackData FROM PerformanceData WHERE trackId = " + id);

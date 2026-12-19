@@ -1308,6 +1308,9 @@ Page {
         readonly property int askedCues: outcome.askedCues ?? 0
         readonly property int thresholdMs: outcome.cueFollowThresholdMs ?? 0
         readonly property int gridChangedTooMuch: outcome.gridChangedTooMuch ?? 0
+        // Tracks analysed again whose rekordbox rows name no analysis file (an import whose decode gave
+        // nothing put them on the stick so): Engine's row takes the analysis, and theirs stay as they are.
+        readonly property int pioneerWithoutFiles: (outcome.pioneerWithoutFiles ?? []).length
         severity: analysed > 0 ? SeabassDialog.Info : SeabassDialog.Warning
         title: qsTr("Analyse again")
         headline: analysed > 0
@@ -1344,6 +1347,14 @@ Page {
                         : qsTr("On %n tracks cue points or loops sat on a beat of the old grid, which the new one has "
                                + "elsewhere. They stay where they are unless you choose to move them (cue points: %1).",
                                "", askedCueTracks).arg(askedCues)))
+                : "")
+            + (pioneerWithoutFiles > 0
+                ? "\n\n" + (pioneerWithoutFiles === 1
+                    ? qsTr("1 track has no analysis file in rekordbox's libraries: its rows name none, and Analyse "
+                           + "again makes none, so they stay as they are. Import the track again to give it files.")
+                    : qsTr("%n tracks have no analysis file in rekordbox's libraries: their rows name none, and "
+                           + "Analyse again makes none, so they stay as they are. Import the tracks again to give "
+                           + "them files.", "", pioneerWithoutFiles))
                 : "")
             + (gridChangedTooMuch > 0
                 ? "\n\n" + (gridChangedTooMuch === 1

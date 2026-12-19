@@ -51,6 +51,9 @@ struct PlaylistFile
     // The analysis files its rows name, by library.
     std::vector<ReanalyseTrackChange::AnalysisFileOf> analysisFiles;
     bool inEngine = false;
+    // A row of rekordbox's or OneLibrary's names no analysis file (an import whose decode gave nothing put
+    // it on the stick so, #153): there is none for Analyse again to replace, and it makes none.
+    bool pioneerNamesNoFile = false;
     std::string engineId;
     // Engine's rows of the file, each with the cues it holds now.
     std::vector<ReanalyseTrackChange::CueReview::EngineRowCues> engineRows;
@@ -481,6 +484,8 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 }
             } else if (!row.analysisFile.empty()) {
                 file->second.analysisFiles.push_back({QString::fromLatin1(library), row.analysisFile});
+            } else {
+                file->second.pioneerNamesNoFile = true;
             }
             if (!file->second.cues) {
                 file->second.cues = row.cues;
@@ -540,7 +545,11 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
             anyDat = anyDat || !datNotToBeMade(analysisFile.datPath, root);
         }
         if (!anyDat && !file.inEngine) {
-            prepared.leftAlone.push_back({file.filePath, "has no analysis in any library on the stick to replace"});
+            prepared.leftAlone.push_back(
+                {file.filePath, file.pioneerNamesNoFile
+                                    ? "has no analysis file in rekordbox's libraries: its rows name none, and Analyse again "
+                                      "makes none. Import the track again to give it files"
+                                    : "has no analysis in any library on the stick to replace"});
             continue;
         }
         // A row of another audio file naming one of its analysis files: that
@@ -731,6 +740,14 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         change->setCueReview(std::move(review));
         change->setMoveCuesByThreshold(onTheirOwn, request.cueFollowThresholdMs);
         prepared.changes.push_back(std::move(change));
+    }
+    // The tracks analysed again whose rekordbox rows name no analysis file: Engine's row takes the new
+    // analysis and theirs stay as they are, which the result says (#153).
+    for (const auto &change : prepared.changes) {
+        const auto found = files.find(application::normalizedPathKey(change->audioFile()));
+        if (found != files.end() && found->second.pioneerNamesNoFile) {
+            prepared.pioneerWithoutFiles.push_back(change->audioFile());
+        }
     }
     return prepared;
 }

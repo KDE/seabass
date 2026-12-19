@@ -1823,7 +1823,12 @@ void TrackImportController::onReanalysed()
                                        {QStringLiteral("unreadable"), m_unreadable.contains(left.sourceFile)},
                                        {QStringLiteral("exportAgain"), left.exportAgain}};
     }
+    QVariantList pioneerWithoutFiles;
+    for (const std::string &file : prepared.pioneerWithoutFiles) {
+        pioneerWithoutFiles << QVariantMap{{QStringLiteral("name"), pathToQString(pathFromUtf8(file).filename())}};
+    }
     m_lastReanalysis = QVariantMap{
+        {QStringLiteral("pioneerWithoutFiles"), pioneerWithoutFiles},
         {QStringLiteral("unreadableTracks"), static_cast<int>(m_unreadable.size())},
         {QStringLiteral("playlist"), playlist},
         {QStringLiteral("track"),

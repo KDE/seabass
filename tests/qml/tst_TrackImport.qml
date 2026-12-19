@@ -2086,6 +2086,35 @@ TestCase {
         menu.close();
     }
 
+    // Tracks analysed again whose rekordbox rows name no analysis file: Engine's row takes the analysis and
+    // theirs stay as they are, which the result says, with what to do (#153).
+    function test_theAnalyseAgainResultSaysWhereTheAnalysisFilesAreMissing() {
+        const page = makePage(true);
+        const fake = page.trackImportController;
+        const dialog = findChild(page, "reanalysisResultDialog");
+        fake.lastReanalysis = {playlist: "Peak", analysed: 1, leftAlone: 0, leftAloneTracks: [],
+                               pioneerWithoutFiles: [{name: "a.wav"}]};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.indexOf("1 track has no analysis file in rekordbox's libraries") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("Import the track again to give it files.") >= 0, dialog.detailText);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        fake.lastReanalysis = {playlist: "Peak", analysed: 2, leftAlone: 0, leftAloneTracks: [],
+                               pioneerWithoutFiles: [{name: "a.wav"}, {name: "b.wav"}]};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        verify(dialog.detailText.indexOf("2 tracks have no analysis file in rekordbox's libraries") >= 0, dialog.detailText);
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+        fake.lastReanalysis = {playlist: "Peak", analysed: 1, leftAlone: 0, leftAloneTracks: []};
+        fake.reanalysisReady();
+        tryCompare(dialog, "opened", true);
+        compare(dialog.detailText, "Nothing is written until you save.");
+        dialog.close();
+        tryCompare(dialog, "visible", false);
+    }
+
     // The tracks left as they are, with their reasons (#176): counted beside
     // a toggle, listed on request, hidden again; none, no list.
     function test_theAnalyseAgainResultNamesTheTracksLeftAlone() {
