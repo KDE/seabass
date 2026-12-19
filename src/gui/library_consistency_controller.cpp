@@ -141,7 +141,7 @@ QVariantMap brokenTrackToMap(const domain::Track &track)
     // Which playlists this track is in, so the detail view can say where
     // the hole is. "Track X is gone" is not the question a DJ has; "which
     // set am I about to play with a gap in it" is, and the answer was
-    // being read off the same track list already (tallyPlaylists() builds
+    // being read off the same track list already (PlaylistNames counts
     // the picker from it) and then dropped at this boundary.
     //
     // Best-effort by contract: Track::playlists is populated where the
@@ -493,28 +493,6 @@ ScanChainPlan planChain(const QStringList &formats, const QString &rekordboxPath
     return plan;
 }
 
-// This format's own playlist membership tally, unfiltered -- called on
-// the full track list before any TrackScope filtering below, so picking
-// a playlist in JunkCuePage.qml's picker never shrinks its own list of
-// choices. Mirrors the tally half of SyncController's own
-// collectPlaylistSummary(), just for one format at a time (see
-// LibraryConsistencyController::mergePlaylistSummary() for how each
-// format's contribution gets folded into the cross-catalog union).
-void tallyPlaylists(const std::vector<domain::Track> &tracks, LibraryConsistencyScanResult &result)
-{
-    std::map<std::string, int> countByName;
-    for (const auto &track : tracks) {
-        for (const auto &playlist : track.playlists) {
-            countByName[playlist.name]++;
-        }
-    }
-    for (const auto &[name, count] : countByName) {
-        QString qName = QString::fromStdString(name);
-        result.playlistNames << qName;
-        result.playlistTrackCounts[qName] = count;
-    }
-}
-
 }  // namespace
 
 size_t ScanChainPlan::total() const
@@ -612,7 +590,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
         auto tracks = scanTracks(format, path, progress, cancel);
         cancel.throwIfCancelled();
 
-        tallyPlaylists(tracks, result);
+        result.playlists.count(tracks);
         if (!playlistName.isEmpty()) {
             if (!scope) {
                 scope = domain::TrackScope::playlist(playlistName.toStdString());
@@ -1598,8 +1576,8 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
         m_pendingScanFormats.clear();
         m_model.clear();
         m_junkCueModel.clear();
-        mergePlaylistSummary(result.playlistNames, result.playlistTrackCounts);
-        setErrorMessage(ambiguousPlaylistText(m_currentPlaylistName));
+        mergePlaylists(result.playlists);
+        setErrorMessage(ambiguousPlaylistText(m_currentPlaylistName, *result.scope));
         emit issuesChanged();
     } else {
         m_chainScope = std::move(result.scope);
@@ -1678,28 +1656,16 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
                 m_junkCueModel.setStaged(index, true);
             }
         }
-        mergePlaylistSummary(result.playlistNames, result.playlistTrackCounts);
+        mergePlaylists(result.playlists);
         emit issuesChanged();
     }
     scanNextPendingFormat(false);
 }
 
-void LibraryConsistencyController::mergePlaylistSummary(const QStringList &names, const QVariantMap &counts)
+void LibraryConsistencyController::mergePlaylists(const domain::PlaylistNames &playlists)
 {
-    for (const auto &name : names) {
-        int count = counts.value(name).toInt();
-        if (m_playlistTrackCounts.contains(name)) {
-            m_playlistTrackCounts[name] = std::max(m_playlistTrackCounts.value(name).toInt(), count);
-        } else {
-            m_playlistNames << name;
-            m_playlistTrackCounts[name] = count;
-        }
-    }
-    // Formats scan (and complete) one at a time, each contributing its
-    // own already-sorted slice -- re-sorting the whole list after every
-    // merge keeps the picker's overall order stable/alphabetical rather
-    // than however the per-format slices happened to interleave.
-    m_playlistNames.sort();
+    m_playlists.merge(playlists);
+    listPlaylists(m_playlists, m_playlistNames, m_playlistTrackCounts);
 }
 
 int LibraryConsistencyIssueListModel::repairableUnstaged() const

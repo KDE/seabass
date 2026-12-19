@@ -8,6 +8,7 @@
 
 #include <algorithm>
 
+#include "domain/playlist_choice.hpp"
 #include "domain/junk_cue.hpp"
 #include "gui/local_file_url.hpp"
 #include "gui/metadata_row_text.hpp"
@@ -421,10 +422,10 @@ bool BackupProposalListModel::inPlaylist(const MetadataBackupProposal &proposal)
     if (m_playlist.isEmpty()) {
         return true;
     }
-    const std::string wanted = m_playlist.toStdString();
+    const domain::PlaylistChoice wanted(m_playlist.toStdString(), {});
     const auto &playlists = proposal.stickTrack.playlists;
     return std::any_of(playlists.begin(), playlists.end(),
-                       [&wanted](const domain::PlaylistMembership &member) { return member.name == wanted; });
+                       [&wanted](const domain::PlaylistMembership &member) { return wanted.holds(member); });
 }
 
 bool BackupProposalListModel::matchesFilter(const MetadataBackupProposal &proposal) const

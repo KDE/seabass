@@ -54,9 +54,9 @@ struct SyncTaskResult
     // choices. Same shape as ScanController's own playlistNames/
     // playlistTrackCounts.
     QStringList playlistNames;
-    // The playlist picked may be either of two (ambiguousPlaylistText()):
-    // nothing compared, but the names are whole.
-    bool playlistAmbiguous = false;
+    // The playlist picked may be either of two, as ambiguousPlaylistText()
+    // has it: nothing compared, but the names are whole.
+    QString playlistRefusal;
     QVariantMap playlistTrackCounts;
     QString errorMessage;  // empty on success
     bool cancelled = false;  // stopped via cancelScan(); nothing else is set
@@ -121,6 +121,9 @@ class SyncController : public StagedCueEditController
     // ["All tracks"] + these is the "no filter" choice; see
     // PlaylistListView.qml).
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY analysisChanged)
+    // The error on show is that the playlist asked for may be either of two
+    // (ambiguousPlaylistText()): the page stays on it, it is not missing.
+    Q_PROPERTY(bool playlistRefused READ playlistRefused NOTIFY analysisChanged)
     Q_PROPERTY(QVariantMap playlistTrackCounts READ playlistTrackCounts NOTIFY analysisChanged)
     // The list's own numbers, straight from SyncPlanListModel. A "plan" is
     // a track ready to sync and a "conflict" one waiting for a decision;
@@ -191,6 +194,7 @@ public:
     int engineTrackCount() const { return m_engineTrackCount; }
     int oneLibraryTrackCount() const { return m_oneLibraryTrackCount; }
     QStringList playlistNames() const { return m_playlistNames; }
+    bool playlistRefused() const { return !m_playlistRefusal.isEmpty() && errorMessage() == m_playlistRefusal; }
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     int planCount() const { return m_model.planCount(); }
     int conflictCount() const { return m_model.conflictCount(); }
@@ -352,6 +356,7 @@ private:
     int m_engineTrackCount = 0;
     int m_oneLibraryTrackCount = 0;
     QStringList m_playlistNames;
+    QString m_playlistRefusal;
     QVariantMap m_playlistTrackCounts;
     // The tracks of the last cuesLeftOutNoticed(), for "not again for these".
     QStringList m_lastLeftOutKeys;

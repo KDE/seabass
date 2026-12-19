@@ -73,13 +73,18 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     // here -- and that disagreement is divergence for synchronization to
     // settle, not something to average.
     // A collapsed row's playlistId may come from any format and is not comparable across formats.
+    // Two playlists that read the same stay two (#324).
     for (const auto &membership : from.playlists) {
-        bool known = std::any_of(into.playlists.begin(), into.playlists.end(),
-                                  [&membership](const domain::PlaylistMembership &existing) {
-                                      return existing.name == membership.name;
-                                  });
-        if (!known) {
+        const auto known = std::find_if(into.playlists.begin(), into.playlists.end(),
+                                        [&membership](const domain::PlaylistMembership &existing) {
+                                            return existing.name == membership.name
+                                                && (existing.titles == membership.titles || existing.titles.empty()
+                                                    || membership.titles.empty());
+                                        });
+        if (known == into.playlists.end()) {
             into.playlists.push_back(membership);
+        } else if (known->titles.empty()) {
+            known->titles = membership.titles;
         }
     }
 }

@@ -400,5 +400,20 @@ int main()
         std::cout << "case 17 (a rating only OneLibrary holds for the survivor does not release a group) OK\n";
     }
 
+    // Kid in the folder Odd and a top-level "Odd/Kid" read the same (#324):
+    // a file in one in rekordbox and in the other in Engine is in both. The
+    // same playlist in two libraries stays one, its titles known from either.
+    {
+        Track rb = row("rekordbox", "rb1", "/stick/Contents/a.mp3", "Sorry", 200.0, 320);
+        Track en = row("engine", "e1", "/stick/Contents/a.mp3", "Sorry", 200.0, 320);
+        rb.playlists = {{"Odd/Kid", 0, 0, {"Odd", "Kid"}}, {"Same", 0, 0, {}}};
+        en.playlists = {{"Odd/Kid", 0, 0, {"Odd/Kid"}}, {"Same", 0, 0, {"Same"}}};
+        const auto files = application::collapseCatalogRows({rb, en});
+        assert(files.size() == 1 && files[0].playlists.size() == 3);
+        assert(files[0].playlists[1].titles == std::vector<std::string>{"Same"});
+        assert((files[0].playlists[2].titles == std::vector<std::string>{"Odd/Kid"}));
+        std::cout << "case 18 (two playlists that read the same stay two) OK\n";
+    }
+
     return 0;
 }

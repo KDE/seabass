@@ -113,31 +113,13 @@ void collectPlaylistSummary(const std::vector<domain::Track> &rekordboxTracks,
                              const std::vector<domain::Track> &engineTracks,
                              const std::vector<domain::Track> &oneLibraryTracks, SyncTaskResult &result)
 {
-    // std::map (ordered), not unordered_map -- iterating it directly below
-    // gives sorted names for free, no separate std::set pass just to get
-    // an ordering.
-    std::map<std::string, int> maxCountByName;
-    auto tally = [&](const std::vector<domain::Track> &tracks) {
-        std::unordered_map<std::string, int> countThisCatalog;
-        for (const auto &track : tracks) {
-            for (const auto &playlist : track.playlists) {
-                countThisCatalog[playlist.name]++;
-            }
-        }
-        for (const auto &[name, count] : countThisCatalog) {
-            int &best = maxCountByName[name];
-            best = std::max(best, count);
-        }
-    };
-    tally(rekordboxTracks);
-    tally(engineTracks);
-    tally(oneLibraryTracks);
-
-    for (const auto &[name, count] : maxCountByName) {
-        QString qName = QString::fromStdString(name);
-        result.playlistNames << qName;
-        result.playlistTrackCounts[qName] = count;
+    domain::PlaylistNames playlists;
+    for (const auto *tracks : {&rekordboxTracks, &engineTracks, &oneLibraryTracks}) {
+        domain::PlaylistNames ofThisCatalog;
+        ofThisCatalog.count(*tracks);
+        playlists.merge(ofThisCatalog);
     }
+    listPlaylists(playlists, result.playlistNames, result.playlistTrackCounts);
 }
 
 // What copying rekordbox's analysis would do, previewed for the tracks in
@@ -676,7 +658,7 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
             scope.see(engineTracks);
             scope.see(oneLibraryTracks);
             if (scope.ambiguous()) {
-                result.playlistAmbiguous = true;
+                result.playlistRefusal = ambiguousPlaylistText(playlistName, scope);
                 return result;
             }
             rekordboxTracks = domain::filterByScope(rekordboxTracks, scope);
@@ -964,8 +946,9 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
             m_model.setStaged(index, true, info.description);
         }
     }
-    if (result.playlistAmbiguous) {
-        setErrorMessage(ambiguousPlaylistText(m_currentPlaylistName));
+    m_playlistRefusal = result.playlistRefusal;
+    if (!result.playlistRefusal.isEmpty()) {
+        setErrorMessage(result.playlistRefusal);
     }
     emit analysisChanged();
 }

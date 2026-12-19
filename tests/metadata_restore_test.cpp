@@ -498,6 +498,23 @@ int main()
         assert(all.size() == 2);
         assert(all.at("Warm Up") == 3 && "counted once per proposal, whichever side lists it");
         assert(all.at("Closing") == 2 && "a track both sides list there is one track");
+        {
+            // #324: Kid in the folder Odd and a top-level "Odd/Kid" on the
+            // stick. The backup keeps the path alone, so the third, in
+            // neither on the stick, is under neither.
+            std::vector<MetadataRestoreProposal> twins = {
+                proposal("In the folder", "uuid-1", {"Odd/Kid"}, {}),
+                proposal("At the top", "uuid-1", {"Odd/Kid"}, {}),
+                proposal("In the backup", "uuid-1", {"Odd/Kid"}, {}),
+            };
+            twins[0].stickTrack.playlists = {{"Odd/Kid", 0, 0, {"Odd", "Kid"}}};
+            twins[1].stickTrack.playlists = {{"Odd/Kid", 0, 0, {"Odd/Kid"}}};
+            const auto counts = restorePlaylistCounts(twins, "");
+            assert((counts == std::map<std::string, int>{{"Odd/Kid (Kid in Odd)", 1}, {"Odd/Kid (top level)", 1}}));
+            const MetadataRestoreScope inFolder{{}, "Odd/Kid (Kid in Odd)"};
+            assert(proposalInRestoreScope(twins[0], inFolder) && !proposalInRestoreScope(twins[1], inFolder)
+                   && !proposalInRestoreScope(twins[2], inFolder));
+        }
         const auto second = restorePlaylistCounts(proposals, "id:uuid-2");
         assert(second.at("Warm Up") == 1 && second.at("Closing") == 2 && "counted within the picked stick");
         std::cout << "case 16 (a restore scoped to one playlist, as the backup or the stick lists it) OK\n";

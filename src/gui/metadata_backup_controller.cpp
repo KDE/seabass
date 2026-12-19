@@ -4,6 +4,7 @@
 
 #include "metadata_backup_controller.hpp"
 
+#include "gui/playlist_scope.hpp"
 #include "gui/stick_path.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "gui/future_result.hpp"
@@ -143,16 +144,9 @@ MetadataBackupScanResult runScanTask(QString libraryPath, std::shared_ptr<QtProg
         // playlist once, not three times. Sorted, because a std::map is,
         // and a picker whose order changed between scans of the same
         // stick would be its own small bug.
-        std::map<std::string, int> playlistCounts;
-        for (const auto &track : stickTracks) {
-            for (const auto &member : track.playlists) {
-                playlistCounts[member.name]++;
-            }
-        }
-        for (const auto &[name, count] : playlistCounts) {
-            result.playlistNames << QString::fromStdString(name);
-            result.playlistTrackCounts.insert(QString::fromStdString(name), count);
-        }
+        domain::PlaylistNames playlists;
+        playlists.count(stickTracks);
+        listPlaylists(playlists, result.playlistNames, result.playlistTrackCounts);
 
         progress.start("Reading the metadata store", 0);
         MetadataStore store;
@@ -598,9 +592,9 @@ bool MetadataBackupController::inPickedPlaylist(const domain::Track &track) cons
     if (m_playlist.isEmpty()) {
         return true;
     }
-    const std::string wanted = m_playlist.toStdString();
+    const domain::PlaylistChoice wanted(m_playlist.toStdString(), {});
     return std::any_of(track.playlists.begin(), track.playlists.end(),
-                       [&wanted](const domain::PlaylistMembership &member) { return member.name == wanted; });
+                       [&wanted](const domain::PlaylistMembership &member) { return wanted.holds(member); });
 }
 
 std::vector<domain::Track> MetadataBackupController::stickTracksInScope() const

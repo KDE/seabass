@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "domain/playlist_names.hpp"
 #include "domain/metadata_restore.hpp"
 
 #include <algorithm>
@@ -829,8 +830,12 @@ bool proposalInRestoreScope(const MetadataRestoreProposal &proposal, const Metad
         return false;
     }
     if (!scope.playlist.empty()) {
-        const auto names = restorePlaylistsOf(proposal);
-        if (std::find(names.begin(), names.end(), scope.playlist) == names.end()) {
+        const PlaylistChoice picked(scope.playlist, {});
+        const auto &stored = proposal.storedPlaylists;
+        const auto &onStick = proposal.stickTrack.playlists;
+        if (std::find(stored.begin(), stored.end(), scope.playlist) == stored.end()
+            && std::none_of(onStick.begin(), onStick.end(),
+                            [&](const PlaylistMembership &member) { return picked.holds(member); })) {
             return false;
         }
     }
@@ -865,13 +870,32 @@ std::vector<MetadataRestoreSource> restoreSources(const std::vector<MetadataRest
 std::map<std::string, int> restorePlaylistCounts(const std::vector<MetadataRestoreProposal> &proposals,
                                                  const std::string &sourceKey)
 {
-    std::map<std::string, int> counts;
     const MetadataRestoreScope scope{sourceKey, {}};
+    PlaylistNames playlists;
+    for (const auto &proposal : proposals) {
+        if (proposalInRestoreScope(proposal, scope)) {
+            playlists.count({proposal.stickTrack});
+        }
+    }
+    std::map<std::string, int> counts;
     for (const auto &proposal : proposals) {
         if (!proposalInRestoreScope(proposal, scope)) {
             continue;
         }
-        for (const auto &name : restorePlaylistsOf(proposal)) {
+        std::set<std::string> names;
+        for (const auto &member : proposal.stickTrack.playlists) {
+            if (!playlists.shared(member.name) || !member.titles.empty()) {
+                names.insert(playlists.of(member));
+            }
+        }
+        // The backup keeps the path alone: of two on the stick that read so
+        // it is not known which, and the track is under neither by it.
+        for (const auto &name : proposal.storedPlaylists) {
+            if (!playlists.shared(name)) {
+                names.insert(name);
+            }
+        }
+        for (const auto &name : names) {
             counts[name]++;
         }
     }

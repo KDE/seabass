@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "domain/playlist_names.hpp"
 #include "gui/cue_origins_controller.hpp"
 
 #include <QDateTime>
@@ -438,9 +439,10 @@ bool CueOriginsController::listed(const CueOriginsTrack &track) const
     if (m_playlistName.isEmpty()) {
         return true;
     }
+    const domain::PlaylistChoice picked(m_playlistName.toStdString(), {});
     for (const CueOriginsRow &row : track.rows) {
         for (const domain::PlaylistMembership &playlist : row.track.playlists) {
-            if (QString::fromStdString(playlist.name) == m_playlistName) {
+            if (picked.holds(playlist)) {
                 return true;
             }
         }
@@ -578,6 +580,16 @@ void CueOriginsController::scan(const QString &rekordboxPath, const QString &eng
         m_result = std::move(result);
         // A new read: what was chosen of the last one is gone with it.
         clearSelection();
+        domain::PlaylistNames playlists;
+        for (const CueOriginsTrack &track : m_result->tracks) {
+            if (track.away() > 0) {
+                for (const CueOriginsRow &row : track.rows) {
+                    for (const domain::PlaylistMembership &playlist : row.track.playlists) {
+                        playlists.count(playlist);
+                    }
+                }
+            }
+        }
         std::map<QString, int> counts;
         for (const CueOriginsTrack &track : m_result->tracks) {
             if (track.away() == 0) {
@@ -586,7 +598,7 @@ void CueOriginsController::scan(const QString &rekordboxPath, const QString &eng
             std::set<QString> names;
             for (const CueOriginsRow &row : track.rows) {
                 for (const domain::PlaylistMembership &playlist : row.track.playlists) {
-                    names.insert(QString::fromStdString(playlist.name));
+                    names.insert(QString::fromStdString(playlists.of(playlist)));
                 }
             }
             for (const QString &name : names) {

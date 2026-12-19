@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 // Kid in the folder Odd and a top-level "Odd/Kid" have one path (#324).
-// Duplicates, Sync and the stray cues page limited to that path would work
-// on the tracks of both; they say so instead, list nothing, and keep every
-// playlist in their picker. A playlist of which there is one works as ever.
+// Duplicates, Sync, the stray cues page and Beat Grids & Waveforms list the
+// two apart and take the one that is picked. Limited to the path alone (one
+// remembered from another page) they would work on the tracks of both: they
+// say which two there are instead, and list nothing.
 
 #include "engine_change_fixture.hpp"
+#include "gui/beat_grids_controller.hpp"
 #include "gui/cleanup_controller.hpp"
 #include "gui/library_consistency_controller.hpp"
 #include "gui/sync_controller.hpp"
@@ -57,13 +59,29 @@ void settle(Controller &controller, const std::string &what)
     QCoreApplication::processEvents();
 }
 
+QString inFolder(const QString &path)
+{
+    return path + QStringLiteral(" (Kid in %1)").arg(path.section(QLatin1Char('/'), 0, 0));
+}
+
+QString atTop(const QString &path)
+{
+    return path + QStringLiteral(" (top level)");
+}
+
 template <typename Controller>
 void refused(Controller &controller, const QString &playlist, const std::string &what)
 {
-    check(controller.errorMessage().contains(QStringLiteral("different playlists that read \"%1\"").arg(playlist)),
-          what + ": says why, not: " + controller.errorMessage().toStdString());
-    check(controller.playlistNames().contains(playlist) && controller.playlistNames().contains(QStringLiteral("Only")),
-          what + ": the picker keeps every playlist");
+    const QString folder = playlist.section(QLatin1Char('/'), 0, 0);
+    const QString says = controller.errorMessage();
+    check(says.contains(QStringLiteral("\"Kid\" in the folder \"%1\"").arg(folder))
+              && says.contains(QStringLiteral("\"%1\" at the top level").arg(playlist))
+              && says.contains(QStringLiteral("rename one in rekordbox or Engine")),
+          what + ": says which two, not: " + says.toStdString());
+    check(controller.playlistNames().contains(inFolder(playlist)) && controller.playlistNames().contains(atTop(playlist))
+              && !controller.playlistNames().contains(playlist)
+              && controller.playlistNames().contains(QStringLiteral("Only")),
+          what + ": the picker lists both, and the others");
 }
 
 }  // namespace
@@ -115,7 +133,12 @@ int main(int argc, char **argv)
         check(cleanup.errorMessage().isEmpty(), "duplicates: the whole library is read");
         scan(inOne);
         refused(cleanup, inOne, "duplicates");
+        check(cleanup.playlistRefused(), "duplicates: the page is told to stay on it");
         check(cleanup.plansModel()->rowCount() == 0, "duplicates: nothing is listed");
+        for (const QString &one : {inFolder(inOne), atTop(inOne)}) {
+            scan(one);
+            check(cleanup.errorMessage().isEmpty(), "duplicates: one of the two is looked through");
+        }
         scan(only);
         check(cleanup.errorMessage().isEmpty(), "duplicates: one playlist is looked through");
     }
@@ -128,9 +151,18 @@ int main(int argc, char **argv)
         for (const QString &playlist : {inOne, across}) {
             analyze(playlist);
             refused(sync, playlist, "sync");
+            check(sync.playlistRefused(), "sync: the page is told to stay on it");
             check(sync.planCount() == 0 && sync.rekordboxTrackCount() == 0 && sync.engineTrackCount() == 0,
                   "sync: nothing is compared");
         }
+        for (const QString &one : {inFolder(inOne), atTop(inOne), inFolder(across)}) {
+            analyze(one);
+            check(sync.errorMessage().isEmpty() && sync.rekordboxTrackCount() == 1,
+                  "sync: only the track of " + one.toStdString());
+        }
+        analyze(atTop(across));
+        check(sync.errorMessage().isEmpty() && sync.rekordboxTrackCount() == 0 && sync.engineTrackCount() == 1,
+              "sync: only Engine's track of its own");
         analyze(only);
         check(sync.errorMessage().isEmpty() && sync.rekordboxTrackCount() == 1, "sync: one playlist is compared");
     }
@@ -148,11 +180,27 @@ int main(int argc, char **argv)
             refused(health, playlist, "stray cues");
             check(health.junkCuesModel()->rowCount() == 0, "stray cues: nothing is listed");
         }
+        for (const QString &one : {inFolder(inOne), atTop(inOne), inFolder(across), atTop(across)}) {
+            scan(one);
+            check(health.errorMessage().isEmpty(), "stray cues: one of the two is looked through");
+        }
         scan(only);
         check(health.errorMessage().isEmpty(), "stray cues: one playlist is looked through");
     }
+    {
+        BeatGridsController grids;
+        grids.load(pioneer, engine);
+        require(QTest::qWaitFor([&] { return !grids.loading(); }, 120000), "beat grids: the library is read");
+        QCoreApplication::processEvents();
+        const QStringList names = grids.playlistNames();
+        check(names.contains(inFolder(inOne)) && names.contains(atTop(inOne)) && !names.contains(inOne),
+              "beat grids: lists both");
+        for (const QString &one : {inFolder(inOne), atTop(inOne)}) {
+            check(grids.playlistTrackCounts().value(one).toInt() == 1, "beat grids: each has its own track");
+        }
+    }
     if (failed == 0) {
-        std::cout << "a page limited to one of two playlists that read the same refuses (#324) OK\n";
+        std::cout << "a page takes the one picked of two playlists that read the same, or refuses (#324) OK\n";
     }
     return failed == 0 ? 0 : 1;
 }

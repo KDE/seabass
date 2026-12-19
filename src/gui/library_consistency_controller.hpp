@@ -30,6 +30,7 @@
 #include "domain/onelibrary_cue_table.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/library_consistency.hpp"
+#include "domain/playlist_names.hpp"
 #include "domain/track_scope.hpp"
 #include "domain/moved_files.hpp"
 #include <set>
@@ -278,12 +279,11 @@ struct LibraryConsistencyScanResult
     // format's worth only; LibraryConsistencyController::onScanFinished()
     // merges each format's contribution into the running cross-catalog
     // union as the progressive per-format scan completes.
-    QStringList playlistNames;
+    domain::PlaylistNames playlists;
     // The playlist the scan is limited to, with what this leg and the ones
     // before it saw of it: the next leg goes on from here, so a playlist of
     // another library that only reads the same is found out too.
     std::optional<domain::TrackScope> scope;
-    QVariantMap playlistTrackCounts;
     // Engine only: which tracks' cover art a player can actually find.
     // Engine's own "import rekordbox library" leaves art pointing at a
     // path on the importing computer, which no player has.
@@ -932,12 +932,12 @@ private:
     QString pathForFormat(const QString &format) const;
     std::shared_ptr<QtProgressReporter> makeReporter();
     // Folds one format's own playlist tally (LibraryConsistencyScanResult
-    // ::playlistNames/playlistTrackCounts) into the running cross-catalog
+    // ::playlists) into the running cross-catalog
     // union, max count per name across whichever catalogs have it -- same
     // semantics as SyncController's own collectPlaylistSummary(), just
     // applied incrementally as each format's progressive scan completes
     // instead of all at once.
-    void mergePlaylistSummary(const QStringList &names, const QVariantMap &counts);
+    void mergePlaylists(const domain::PlaylistNames &playlists);
 
     LibraryConsistencyIssueListModel m_model;
     JunkCueIssueListModel m_junkCueModel;
@@ -1068,6 +1068,7 @@ private:
     // Carried from leg to leg (LibraryConsistencyScanResult::scope).
     std::optional<domain::TrackScope> m_chainScope;
     QVariantMap m_playlistTrackCounts;
+    domain::PlaylistNames m_playlists;  // what the two above are made of
     std::vector<QString> m_pendingScanFormats;
     // The chain's one bar: counted by its first leg, carried to the rest.
     ScanChainPlan m_chainPlan;

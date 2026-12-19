@@ -276,6 +276,7 @@ Page {
     property bool cancellingScan: false
     function dropMissingPlaylist() {
         if (root.cancellingScan || syncController.busy || root.selectedPlaylistName.length === 0
+            || syncController.playlistRefused
             || syncController.playlistNames.indexOf(root.selectedPlaylistName) >= 0) {
             return;
         }

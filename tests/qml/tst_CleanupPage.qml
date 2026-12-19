@@ -730,6 +730,7 @@ TestCase {
             property string errorMessage: ""
             property string statusMessage: ""
             property var playlistNames: []
+            property bool playlistRefused: false
             property var plans: ListModel {}
             signal scanCancelled()
             function rowTabbablePlan(i) {
@@ -771,6 +772,26 @@ TestCase {
                 included: false, staged: staged, stagedDescription: "", survivorReason: "",
                 hasCuesOnUnalignedCopy: false, cuesLeftOut: 0, mixedFormats: false,
                 mixedFormatsNote: "", alignmentNote: ""};
+    }
+
+    // A playlist that is not on the stick falls back to all tracks. One
+    // that reads like another is refused, and stays (#324): the page must
+    // not run over the whole library in its place, taking the reason away.
+    function test_aRefusedPlaylistStays() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake,
+                                                                      width: 960, height: 660});
+        verify(page !== null, "the page must instantiate");
+        page.selectedPlaylistName = "Odd/Kid";
+        fake.playlistNames = ["Odd/Kid (Kid in Odd)", "Odd/Kid (top level)"];
+        fake.errorMessage = "Two playlists on this stick read \"Odd/Kid\"";
+        fake.playlistRefused = true;
+        page.dropMissingPlaylist();
+        compare(page.selectedPlaylistName, "Odd/Kid");
+        fake.errorMessage = "The library could not be read";
+        fake.playlistRefused = false;
+        page.dropMissingPlaylist();
+        compare(page.selectedPlaylistName, "");
     }
 
     // Tab and Shift+Tab reach every row of a list longer than the page,

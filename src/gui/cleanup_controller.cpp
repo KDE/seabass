@@ -1040,15 +1040,10 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
         // Every playlist the unscoped library knows about, so the
         // picker still offers the others after one is chosen.
         {
-            std::set<QString> names;
-            for (const auto &track : tracks) {
-                for (const auto &membership : track.playlists) {
-                    names.insert(QString::fromStdString(membership.name));
-                }
-            }
-            for (const auto &name : names) {
-                result.playlistNames << name;
-            }
+            domain::PlaylistNames playlists;
+            playlists.count(tracks);
+            QVariantMap counts;
+            listPlaylists(playlists, result.playlistNames, counts);
         }
 
         // Scope last, once the stray files are in: a playlist or a
@@ -1062,7 +1057,7 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
             domain::TrackScope scope = domain::TrackScope::playlist(playlistName.toStdString());
             scope.see(tracks);
             if (scope.ambiguous()) {
-                result.playlistAmbiguous = true;
+                result.playlistRefusal = ambiguousPlaylistText(playlistName, scope);
                 return result;
             }
             tracks = domain::filterByScope(tracks, scope);
@@ -1552,8 +1547,9 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
             m_model.setStaged(static_cast<size_t>(index), true, info.description);
         }
     }
-    if (result.playlistAmbiguous) {
-        setErrorMessage(ambiguousPlaylistText(m_playlistName));
+    m_playlistRefusal = result.playlistRefusal;
+    if (!result.playlistRefusal.isEmpty()) {
+        setErrorMessage(result.playlistRefusal);
     }
     emit plansChanged();
     emit includedChanged();

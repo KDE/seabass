@@ -239,9 +239,9 @@ struct CleanupTaskResult
     // SyncController's playlistNames.
     QStringList playlistNames;
     QString errorMessage;
-    // The playlist picked may be either of two (ambiguousPlaylistText()):
-    // no plans, but playlistNames is whole, so another can be picked.
-    bool playlistAmbiguous = false;
+    // The playlist picked may be either of two, as ambiguousPlaylistText()
+    // has it: no plans, but playlistNames is whole, so one can be picked.
+    QString playlistRefusal;
     bool cancelled = false;  // stopped via cancelScan(); nothing else is set
 
     // Groups the scan found and deliberately did not offer, because
@@ -385,6 +385,9 @@ class CleanupController : public QObject
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY canUndoChanged)
     Q_PROPERTY(QString totalWastedBytesHuman READ totalWastedBytesHuman NOTIFY plansChanged)
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY plansChanged)
+    // The error on show is that the playlist asked for may be either of two
+    // (ambiguousPlaylistText()): the page stays on it, it is not missing.
+    Q_PROPERTY(bool playlistRefused READ playlistRefused NOTIFY plansChanged)
     // Raw byte counts, for the space diagram on the Clean Up page. The
     // *Human strings above stay because they are what the prose reads
     // from; a bar drawn to scale needs the numbers themselves, and
@@ -444,6 +447,7 @@ public:
     bool canUndo() const;
     QString totalWastedBytesHuman() const;
     QStringList playlistNames() const { return m_playlistNames; }
+    bool playlistRefused() const { return !m_playlistRefusal.isEmpty() && errorMessage() == m_playlistRefusal; }
     qlonglong totalWastedBytes() const;
     qlonglong includedWastedBytes() const;
     qlonglong stickTotalBytes() const;
@@ -646,6 +650,7 @@ private:
     QString m_format;
     QString m_playlistName;
     QStringList m_playlistNames;
+    QString m_playlistRefusal;
     QString m_searchQuery;
     QString m_path;
     QString m_pathStrongId;  // strongStickIdentityAt(m_path's stick) when it was read

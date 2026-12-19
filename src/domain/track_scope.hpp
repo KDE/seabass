@@ -32,7 +32,8 @@ public:
     static TrackScope all();
     // By its path, and by its titles (PlaylistMembership::titles) where the
     // caller has them: B in the folder A and a top-level "A/B" have one
-    // path. Without titles the path may mean either: show it the
+    // path. playlistPathAndPlace() in place of the path says which too.
+    // Without either the path may mean either: show it the
     // stick's libraries with see(), then ask ambiguous().
     static TrackScope playlist(std::string path, std::vector<std::string> titles = {});
     // Case-insensitive substring match against title or artist. ASCII-only
@@ -60,6 +61,8 @@ public:
     // playlist could be. An operation must then refuse: matches() would
     // take the tracks of them all. Never for the other kinds of scope.
     bool ambiguous() const { return m_kind == Kind::Playlist && m_playlist.unsure(); }
+    // The playlist, for saying what it could be (ambiguous()).
+    const PlaylistChoice &playlistChoice() const { return m_playlist; }
 
 private:
     enum class Kind

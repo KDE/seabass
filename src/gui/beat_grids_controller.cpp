@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
+#include "domain/playlist_names.hpp"
 #include "gui/beat_grids_controller.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "gui/track_analysis_cache.hpp"
@@ -397,6 +398,11 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
             }
             engineById[t.sourceId] = &t;
         }
+        // Every playlist goes by the name the picker has for it, two that
+        // read the same by two (#324).
+        domain::PlaylistNames playlistNames;
+        playlistNames.count(rekordboxTracks);
+        playlistNames.count(oneLibraryTracks);
         // A file's playlists in each catalog, by its path on the stick.
         // Where only one catalog lists a file in a playlist, that row is in
         // conflict there.
@@ -415,7 +421,7 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
                 }
                 auto &names = pdbListsOf[key];
                 for (const auto &membership : t.playlists) {
-                    names.insert(membership.name);
+                    names.insert(playlistNames.of(membership));
                 }
             }
             for (const domain::Track &t : oneLibraryTracks) {
@@ -425,7 +431,7 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
                 }
                 auto &names = oneLibraryListsOf[key];
                 for (const auto &membership : t.playlists) {
-                    names.insert(membership.name);
+                    names.insert(playlistNames.of(membership));
                 }
             }
             const std::set<std::string> none;
@@ -474,7 +480,7 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
             }
             out->trackIndex[t.sourceId] = out->tracks.size();
             for (const auto &membership : t.playlists) {
-                members[membership.name].emplace_back(membership.position, t.sourceId);
+                members[playlistNames.of(membership)].emplace_back(membership.position, t.sourceId);
             }
             out->tracks.push_back(std::move(track));
         }
@@ -490,10 +496,10 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
                     pdbRowsOf[key].push_back(&t);
                 }
             }
-            const auto pdbRowIn = [](const std::vector<const domain::Track *> &rows, const std::string &playlist) {
+            const auto pdbRowIn = [&playlistNames](const std::vector<const domain::Track *> &rows, const std::string &playlist) {
                 for (const domain::Track *row : rows) {
                     for (const auto &membership : row->playlists) {
-                        if (membership.name == playlist) {
+                        if (playlistNames.of(membership) == playlist) {
                             return row->sourceId;
                         }
                     }
@@ -527,8 +533,8 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
                     }
                 }
                 for (const auto &membership : t.playlists) {
-                    listed[membership.name].emplace_back(membership.position,
-                                                         inPdb ? pdbRowIn(pdb->second, membership.name) : ownId);
+                    listed[playlistNames.of(membership)].emplace_back(membership.position,
+                                                         inPdb ? pdbRowIn(pdb->second, playlistNames.of(membership)) : ownId);
                 }
             }
             // Then, after them, what only export.pdb lists in each.

@@ -3447,6 +3447,14 @@ add_executable(track_scope_test
 target_include_directories(track_scope_test PRIVATE src)
 add_test(NAME track_scope_test COMMAND track_scope_test)
 
+# The names pickers have for playlists, two that read the same included.
+add_executable(playlist_names_test
+    src/domain/track_scope.cpp
+    tests/playlist_names_test.cpp
+)
+target_include_directories(playlist_names_test PRIVATE src)
+add_test(NAME playlist_names_test COMMAND playlist_names_test)
+
 # library_catalog_cache.cpp lives in src/gui/ (it's the format-string ->
 # concrete-reader dispatch every controller's own scan-task function
 # already did, just consolidated) but needs no Qt itself -- realScan()/
@@ -5138,11 +5146,16 @@ if(TARGET seabass_edit)
             src/gui/backup_changelog_text.cpp
             src/gui/app_color_scheme.cpp
             src/gui/style_color_scheme.cpp
+            src/gui/beat_grids_controller.cpp
+            src/gui/beat_grid_display.cpp
+            src/gui/cover_cache.cpp
+            src/gui/track_analysis_cache.cpp
+            src/gui/playlist_thumbnail_provider.cpp
             tests/playlist_scope_twins_test.cpp
         )
         target_include_directories(playlist_scope_twins_test PRIVATE src tests)
         target_link_libraries(playlist_scope_twins_test PRIVATE seabass_gui_edit_session_testing seabass_edit
-            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test DjInterop SQLite::SQLite3)
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Quick Qt6::Test DjInterop SQLite::SQLite3)
         add_test(NAME playlist_scope_twins_test COMMAND playlist_scope_twins_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
         set_tests_properties(playlist_scope_twins_test PROPERTIES LABELS "integration"
