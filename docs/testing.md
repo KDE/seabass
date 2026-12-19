@@ -23,10 +23,10 @@ which takes `-DSEABASS_STORM_TESTS=ON` (see "The storm").
 
 ### Between changes: the quick lane and the affected tests
 
-The QML suite runs again under `org.kde.desktop` and (a few files) under
-FluentWinUI3, and the storm has a desktop-style lane; those lanes carry the
-extra label `extra_style` besides their own. They are 134 of 971 tests and about a third of the
-test time (4,700 of 13,200 s on mekka).
+The QML suite runs again under `org.kde.desktop`, under `org.kde.breeze` and
+(a few files) under FluentWinUI3, and the storm has a desktop-style lane; those lanes carry the
+extra label `extra_style` besides their own. They are 287 of 1,170 tests (19 Dec
+2026). Before the Breeze lane they were about a third of the test time (4,700 of 13,200 s on mekka).
 
 ```
 tools/test-quick.sh <build-dir> [ctest arguments]     # ctest -LE extra_style
@@ -184,8 +184,15 @@ the shipped app inherits the desktop's style. So there is a second lane
 under `org.kde.desktop`, with the same xvfb lock as the others so three
 X servers cannot race. It registers only where `org/kde/desktop/qmldir`
 is found, and says so rather than failing where it is not -- a container
-without `kf6-qqc2-desktop-style` skips it. `ctest` reports three QML
-lanes: pinned, desktop-style, shader.
+without `kf6-qqc2-desktop-style` skips it.
+
+On a Plasma desktop the app gets neither of the two but `org.kde.breeze`:
+Plasma's platform theme gives `org.kde.desktop` to a `QApplication` only,
+and Seabass is a `QGuiApplication`. So a third lane
+(`seabass_qml_breeze_style_tests`, #303) runs the suite under that style,
+with the platform theme on and a `kdeglobals` of its own that names Breeze.
+It registers only where `org/kde/breeze/qmldir` is found, and
+`tst_BreezeLane` fails if the lane gets another style than it asked for.
 
 The two answers have already differed, which is the whole argument for
 the second lane. Under `org.kde.desktop` the playlist picker's popup
@@ -288,12 +295,13 @@ and one moment. It is not a fact about a commit, and it must never be
 used as a tripwire for "did everything build".
 
 Most `add_test` calls sit under `SEABASS_TESTS` and `TARGET
-Qt6::Core`, which is not the interesting part. Ten are gated on
+Qt6::Core`, which is not the interesting part. Eleven are gated on
 something that varies by **machine or by configure**:
 
 | Test | Gate |
 |---|---|
 | `seabass_qml_desktop_style_tests.<file>` | `SEABASS_KDE_STYLE_QMLDIR` (kf6-qqc2-desktop-style) |
+| `seabass_qml_breeze_style_tests.<file>` | `SEABASS_BREEZE_STYLE_QMLDIR` (qqc2-breeze-style) |
 | `seabass_qml_shader_tests.<file>` | `SEABASS_XVFB_RUN AND Qt6ShaderTools_FOUND` |
 | `seabass_qml_tests.<file>` | `SEABASS_XVFB_RUN` (falls back to an offscreen registration) |
 | `silence_probe_test` | `TARGET seabass_audio_qt` |

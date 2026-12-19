@@ -5634,6 +5634,12 @@ void seedMetadataStoreForTests()
         // from the platform palette: true only under KDE's own style.
         engine->rootContext()->setContextProperty(QStringLiteral("kdeDesktopStyle"),
                                                   QQuickStyle::name() == QStringLiteral("org.kde.desktop"));
+        // Whether this is the Breeze lane (SEABASS_BREEZE_LANE=1, only set
+        // where the style is installed), and the style it really got:
+        // tst_BreezeLane compares the two.
+        engine->rootContext()->setContextProperty(QStringLiteral("breezeLaneRequested"),
+                                                  qEnvironmentVariable("SEABASS_BREEZE_LANE") == QStringLiteral("1"));
+        engine->rootContext()->setContextProperty(QStringLiteral("controlsStyleName"), QQuickStyle::name());
         // Whether unstyled text takes its ink from Material's theme, the
         // style macOS runs (gui/controls_style.hpp): the ink then follows
         // whichever Material.theme the nearest item up the tree sets.

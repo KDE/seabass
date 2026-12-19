@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #
 # The quick lane: ctest without the extra style lanes (the QML suite under
-# org.kde.desktop and under FluentWinUI3, and the storm under
+# org.kde.desktop, org.kde.breeze and FluentWinUI3, and the storm under
 # org.kde.desktop), which carry the ctest label extra_style. Meant for the
 # runs between changes. The gate runs the whole suite and does not use this.
 #

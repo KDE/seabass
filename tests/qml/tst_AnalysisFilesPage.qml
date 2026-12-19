@@ -94,6 +94,10 @@ TestCase {
         compare(controller.asked, ["/nonexistent/TESTSTICK/PIONEER"]);
         compare(button.text, "Stop");
         verify(findChild(page, "analysisFilesProgress").visible);
+        // A bar that draws the style's own parts threw a TypeError for each
+        // of them under Breeze, Plasma's style (#303).
+        failOnWarning(/TypeError/);
+        waitForRendering(page);
         button.clicked();
         compare(controller.asked[1], "stop");
 

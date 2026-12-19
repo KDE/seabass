@@ -2049,7 +2049,10 @@ if(SEABASS_GUI AND Qt6_FOUND)
         # other tests under ctest -j8. Split in two by topic on 2026-12-19
         # (123 s and 157 s there); both keep the bound. Windows sets its
         # own below, and the last entry for a file wins.
-        set(_seabass_qml_slow_files tst_CoverArtPage=1200 tst_OwnRecordings=1200 tst_OwnRecordingsEdits=1200)
+        # tst_PlaylistFolderEditing: 350 and 557 s in the Breeze lane under
+        # ctest -j6 on miro with its disk busy (2026-12-19).
+        set(_seabass_qml_slow_files tst_CoverArtPage=1200 tst_OwnRecordings=1200 tst_OwnRecordingsEdits=1200
+            tst_PlaylistFolderEditing=1200)
         set(_seabass_qml_serial_files)
         if(WIN32)
             # Seven files scan a fixture library and are slow in an MSVC
@@ -2261,6 +2264,41 @@ if(SEABASS_GUI AND Qt6_FOUND)
             else()
                 message(STATUS "org.kde.desktop not found: the desktop-style QML lane is not registered. "
                     "Install kf6-qqc2-desktop-style to run the suite under the style the Linux build ships.")
+            endif()
+        endif()
+
+        # The same suite under org.kde.breeze, the style Seabass runs in on
+        # a Plasma desktop: Plasma's platform theme picks it for a program
+        # that is no QApplication, and org.kde.desktop for one that is. Its
+        # controls are other files with other sizes than org.kde.desktop's,
+        # and four files of the suite failed under it while both lanes
+        # above were green (#303).
+        #
+        # The platform theme is on, as on a Plasma desktop, with a
+        # kdeglobals of the lane's own that names Breeze: without one it
+        # depended on the machine whether Breeze's widget style was used
+        # at all (#168). tst_BreezeLane checks that the lane runs in the
+        # style it is named after.
+        #
+        # Registered only where the style is installed, as above.
+        if(SEABASS_XVFB_RUN)
+            find_path(SEABASS_BREEZE_STYLE_QMLDIR "org/kde/breeze/qmldir"
+                HINTS ${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML} /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/qt6/qml
+                      /usr/lib/qt6/qml
+                NO_CACHE)
+            if(SEABASS_BREEZE_STYLE_QMLDIR)
+                set(_seabass_breeze_config "${CMAKE_CURRENT_BINARY_DIR}/qml-breeze-style-config")
+                file(MAKE_DIRECTORY "${_seabass_breeze_config}")
+                file(WRITE "${_seabass_breeze_config}/kdeglobals" "[KDE]\nwidgetStyle=Breeze\n")
+                file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/screenshots-breeze-style")
+                seabass_add_qml_test_files(seabass_qml_breeze_style_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/qml"
+                    LABELS qml extra_style
+                    ENVIRONMENT "QT_QPA_PLATFORM=xcb;QSG_RHI_BACKEND=opengl;LIBGL_ALWAYS_SOFTWARE=1;QT_QUICK_CONTROLS_STYLE=org.kde.breeze;QT_QPA_PLATFORMTHEME=kde;SEABASS_BREEZE_LANE=1;SEABASS_SHADER_EXPECTED=1;XDG_CONFIG_HOME=${_seabass_breeze_config};SEABASS_SCREENSHOT_DIR=${CMAKE_CURRENT_BINARY_DIR}/screenshots-breeze-style;SEABASS_IGNORE_REMOVABLE_MEDIA=1"
+                    TIMEOUT ${_seabass_qml_file_timeout}
+                    PROCESSORS 1)
+            else()
+                message(STATUS "org.kde.breeze not found: the Breeze-style QML lane is not registered. "
+                    "Install qqc2-breeze-style to run the suite in the style Seabass has on a Plasma desktop.")
             endif()
         endif()
 
@@ -2533,6 +2571,10 @@ add_test(NAME no_em_dashes_test COMMAND no_em_dashes_test)
 add_executable(no_plain_checkboxes_test tests/no_plain_checkboxes_test.cpp)
 target_compile_definitions(no_plain_checkboxes_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_plain_checkboxes_test COMMAND no_plain_checkboxes_test)
+
+add_executable(no_plain_progressbars_test tests/no_plain_progressbars_test.cpp)
+target_compile_definitions(no_plain_progressbars_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_plain_progressbars_test COMMAND no_plain_progressbars_test)
 
 add_executable(no_silent_toggles_test tests/no_silent_toggles_test.cpp)
 target_compile_definitions(no_silent_toggles_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -8315,7 +8357,7 @@ foreach(_lint_test
         no_em_dashes_test no_file_clock_conversions_test
         no_float_charconv_test no_large_temp_files_test
         no_manual_file_urls_test no_narrow_path_conversions_test
-        no_plain_checkboxes_test no_plain_dialogs_test
+        no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test
         no_playlist_path_split_test no_raw_future_reads_test
         no_raw_icon_toolbuttons_test no_silent_toggles_test
         nothing_else_running_test onelibrary_writer_readback_handled_test

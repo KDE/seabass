@@ -201,8 +201,9 @@ Page {
             ExperimentalBadge {
                 visible: root.canRepair
             }
-            ProgressBar {
+            ProgressTrack {
                 objectName: "analysisFilesProgress"
+                barHeight: 8
                 visible: root.busy || root.repairing
                 Layout.preferredWidth: 240
                 indeterminate: root.busy && (root.controller?.scanTotal ?? 0) === 0

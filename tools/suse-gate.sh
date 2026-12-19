@@ -17,7 +17,7 @@
 #   SUSE_CORES=6     cores for building and testing, and the -j of both
 #   SUSE_TURN=900    seconds of building before another waiter gets the lock
 #   SUSE_KEEP=1      keep the build tree (about 3 GB) also when all is green
-#   SUSE_ALL_STYLES=1  also run the lanes labelled extra_style (QML under org.kde.desktop and FluentWinUI3);
+#   SUSE_ALL_STYLES=1  also run the lanes labelled extra_style (QML under org.kde.desktop, org.kde.breeze and FluentWinUI3);
 #                    by default they are left out here, mekka's gate.sh runs them (tools/test-quick.sh)
 # Runs on mekka, from ~/Seabass/builds; this copy in tools/ is the one to change.
 B=/home/sebas/Seabass/builds
