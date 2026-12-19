@@ -239,6 +239,9 @@ struct CleanupTaskResult
     // SyncController's playlistNames.
     QStringList playlistNames;
     QString errorMessage;
+    // The playlist picked may be either of two (ambiguousPlaylistText()):
+    // no plans, but playlistNames is whole, so another can be picked.
+    bool playlistAmbiguous = false;
     bool cancelled = false;  // stopped via cancelScan(); nothing else is set
 
     // Groups the scan found and deliberately did not offer, because

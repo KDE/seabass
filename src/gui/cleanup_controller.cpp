@@ -74,6 +74,7 @@
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/playlist_scope.hpp"
 #include "gui/qt_path.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
 
@@ -1058,7 +1059,13 @@ CleanupTaskResult runRescanTask(QString format, QString path, QString playlistNa
         // collapseCatalogRows()'s header for why narrowing before the
         // parts of a file are together is the one order that breaks.
         if (!playlistName.isEmpty()) {
-            tracks = domain::filterByScope(tracks, domain::TrackScope::playlist(playlistName.toStdString()));
+            domain::TrackScope scope = domain::TrackScope::playlist(playlistName.toStdString());
+            scope.see(tracks);
+            if (scope.ambiguous()) {
+                result.playlistAmbiguous = true;
+                return result;
+            }
+            tracks = domain::filterByScope(tracks, scope);
         }
         if (!searchQuery.isEmpty()) {
             tracks = domain::filterByScope(tracks, domain::TrackScope::search(searchQuery.toStdString()));
@@ -1544,6 +1551,9 @@ void CleanupController::onRescanFinished(CleanupTaskResult &&result)
         if (index >= 0) {
             m_model.setStaged(static_cast<size_t>(index), true, info.description);
         }
+    }
+    if (result.playlistAmbiguous) {
+        setErrorMessage(ambiguousPlaylistText(m_playlistName));
     }
     emit plansChanged();
     emit includedChanged();

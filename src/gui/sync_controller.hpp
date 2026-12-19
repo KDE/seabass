@@ -54,6 +54,9 @@ struct SyncTaskResult
     // choices. Same shape as ScanController's own playlistNames/
     // playlistTrackCounts.
     QStringList playlistNames;
+    // The playlist picked may be either of two (ambiguousPlaylistText()):
+    // nothing compared, but the names are whole.
+    bool playlistAmbiguous = false;
     QVariantMap playlistTrackCounts;
     QString errorMessage;  // empty on success
     bool cancelled = false;  // stopped via cancelScan(); nothing else is set

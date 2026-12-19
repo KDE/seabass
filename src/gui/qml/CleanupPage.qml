@@ -1053,6 +1053,7 @@ Page {
 
             EmptyState {
                 visible: plansListView.count === 0 && !cleanupController.busy
+                    && cleanupController.errorMessage.length === 0
                 tone: "good"
                 iconName: "checkmark"
                 text: "No duplicate tracks with a removable copy found."

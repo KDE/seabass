@@ -116,6 +116,45 @@ int main()
         std::cout << "case 7 (isAll() true only for all()) OK\n";
     }
 
+    // #324: B in the folder A and a top-level "A/B" read the same. By its
+    // titles a scope takes only its own playlist's tracks; by the path
+    // alone it says that either could be meant.
+    {
+        const auto in = [](const std::string &id, std::vector<std::string> titles) {
+            Track track = makeTrack("rekordbox", id, "Song", "Artist");
+            track.playlists.push_back(PlaylistMembership{"A/B", 0, 0, std::move(titles)});
+            return track;
+        };
+        const std::vector<Track> nested = {in("1", {"A", "B"})};
+        const std::vector<Track> topLevel = {in("2", {"A/B"})};
+        const std::vector<Track> both = {nested[0], topLevel[0]};
+
+        const auto taken = filterByScope(both, TrackScope::playlist("A/B", {"A/B"}));
+        assert(taken.size() == 1 && taken[0].sourceId == "2");
+        TrackScope known = TrackScope::playlist("A/B", {"A", "B"});
+        known.see(both);
+        assert(!known.ambiguous());
+
+        TrackScope inOneLibrary = TrackScope::playlist("A/B");
+        inOneLibrary.see(both);
+        assert(inOneLibrary.ambiguous());
+        TrackScope acrossLibraries = TrackScope::playlist("A/B");
+        acrossLibraries.see(nested);
+        assert(!acrossLibraries.ambiguous());
+        acrossLibraries.see(topLevel);
+        assert(acrossLibraries.ambiguous());
+
+        // The same playlist in two libraries, and another name: clear.
+        TrackScope same = TrackScope::playlist("A/B");
+        same.see(nested);
+        same.see(nested);
+        assert(!same.ambiguous());
+        TrackScope search = TrackScope::search("A/B");
+        search.see(both);
+        assert(!search.ambiguous());
+        std::cout << "case 8 (two playlists that read the same) OK\n";
+    }
+
     std::cout << "All track_scope tests passed.\n";
     return 0;
 }

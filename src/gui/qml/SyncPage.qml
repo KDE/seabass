@@ -1251,6 +1251,7 @@ Page {
                 // No rows at all: a track that gets only rekordbox's
                 // analysis is a row, so it is never "nothing to sync".
                 visible: plansListView.count === 0 && !syncController.busy
+                    && syncController.errorMessage.length === 0
                 // Not the green check while beat grids and waveforms were
                 // not all checked: the cues are in step, the rest unsure.
                 readonly property bool unsure: syncController.analysisUncheckedText.length > 0

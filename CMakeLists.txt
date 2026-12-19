@@ -5115,6 +5115,31 @@ if(TARGET seabass_edit)
         set_tests_properties(playlist_twins_analysis_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+        # Duplicates, Sync and the stray cues page limited to one of two
+        # playlists that read the same.
+        add_executable(playlist_scope_twins_test
+            src/gui/cleanup_controller.cpp
+            src/gui/stick_catalogs.cpp
+            src/gui/staged_cue_edit_controller.cpp
+            src/gui/sync_plan_list_model.cpp
+            src/gui/cue_offset_list_model.cpp
+            src/gui/sync_controller.cpp
+            src/gui/library_consistency_controller.cpp
+            src/gui/artwork_rescue_sources.cpp
+            src/gui/app_settings_controller.cpp
+            src/gui/backup_changelog_text.cpp
+            src/gui/app_color_scheme.cpp
+            src/gui/style_color_scheme.cpp
+            tests/playlist_scope_twins_test.cpp
+        )
+        target_include_directories(playlist_scope_twins_test PRIVATE src tests)
+        target_link_libraries(playlist_scope_twins_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Qml Qt6::Test DjInterop SQLite::SQLite3)
+        add_test(NAME playlist_scope_twins_test COMMAND playlist_scope_twins_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(playlist_scope_twins_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # Analyse again keeps the analysis rekordbox and the player made, and
         # Restore original analysis and Free Up Space's kept originals, on a
         # copy of the fixture stick with the real edit session.

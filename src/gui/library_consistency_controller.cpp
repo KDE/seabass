@@ -74,6 +74,7 @@
 #include "gui/app_settings_controller.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/edit/changes/repair_issue_change.hpp"
+#include "gui/playlist_scope.hpp"
 #include "gui/qt_path.hpp"
 
 namespace seabass::gui
@@ -580,7 +581,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                                           infrastructure::engine::ArtworkSourceByTrackFile artSources,
                                           QString backupDirectory, ScanChainPlan chain, QStringList chainFormats,
                                           QString rekordboxPath, QString enginePath,
-                                          std::vector<domain::Track> priorMissing)
+                                          std::vector<domain::Track> priorMissing,
+                                          std::optional<domain::TrackScope> scope)
 {
     runningScanTasks().fetch_add(1);
     struct Running
@@ -611,6 +613,16 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
         cancel.throwIfCancelled();
 
         tallyPlaylists(tracks, result);
+        if (!playlistName.isEmpty()) {
+            if (!scope) {
+                scope = domain::TrackScope::playlist(playlistName.toStdString());
+            }
+            scope->see(tracks);
+            result.scope = scope;
+            if (scope->ambiguous()) {
+                return result;
+            }
+        }
         const bool full = depth == LibraryConsistencyController::Full;
 
         if (full && lastLeg) {
@@ -914,8 +926,8 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
             cancel.throwIfCancelled();
         }
 
-        if (!playlistName.isEmpty()) {
-            tracks = domain::filterByScope(tracks, domain::TrackScope::playlist(playlistName.toStdString()));
+        if (scope) {
+            tracks = domain::filterByScope(tracks, *scope);
         }
 
         // Junk-cue detection doesn't care about file existence at all,
@@ -1477,6 +1489,7 @@ void LibraryConsistencyController::startScanChain(const QString &rekordboxPath, 
     }
     // The chain's bar is counted by its first leg (see runScanTask).
     m_chainPlan = {};
+    m_chainScope.reset();
     m_chainFormats.clear();
     for (const QString &format : m_pendingScanFormats) {
         m_chainFormats << format;
@@ -1526,9 +1539,9 @@ void LibraryConsistencyController::scanNextPendingFormat(bool restart)
     }
     AsyncRequest<LibraryConsistencyScanResult>::Work work =
         [format, path, playlist, depth, reporter, artSources, backupDirectory, chain, chainFormats, rekordboxPath,
-         enginePath, priorMissing](application::CancellationToken cancel) {
+         enginePath, priorMissing, scope = m_chainScope](application::CancellationToken cancel) {
             return runScanTask(format, path, playlist, depth, reporter, cancel, artSources, backupDirectory, chain,
-                               chainFormats, rekordboxPath, enginePath, priorMissing);
+                               chainFormats, rekordboxPath, enginePath, priorMissing, scope);
         };
     AsyncRequest<LibraryConsistencyScanResult>::Ending ending{
         [this](LibraryConsistencyScanResult &&result) { onScanFinished(std::move(result)); },
@@ -1579,7 +1592,17 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
     }
     if (!result.errorMessage.isEmpty()) {
         setErrorMessage(result.errorMessage);
+    } else if (result.scope && result.scope->ambiguous()) {
+        // What an earlier leg listed is of one of them, and not known to be
+        // the one that was meant. The picker keeps every name read so far.
+        m_pendingScanFormats.clear();
+        m_model.clear();
+        m_junkCueModel.clear();
+        mergePlaylistSummary(result.playlistNames, result.playlistTrackCounts);
+        setErrorMessage(ambiguousPlaylistText(m_currentPlaylistName));
+        emit issuesChanged();
     } else {
+        m_chainScope = std::move(result.scope);
         m_model.appendIssues(std::move(result.issues));
         m_junkCueModel.appendIssues(std::move(result.junkCues));
         if (!result.artSources.empty()) {

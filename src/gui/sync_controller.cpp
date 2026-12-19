@@ -55,6 +55,7 @@
 #include "gui/edit/changes/cue_offset_repair_change.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "gui/playlist_scope.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "infrastructure/local/analysis_file_facts.hpp"
@@ -671,6 +672,13 @@ SyncTaskResult runAnalyzeTask(QString rekordboxPath, QString enginePath, QString
 
         if (!playlistName.isEmpty()) {
             domain::TrackScope scope = domain::TrackScope::playlist(playlistName.toStdString());
+            scope.see(rekordboxTracks);
+            scope.see(engineTracks);
+            scope.see(oneLibraryTracks);
+            if (scope.ambiguous()) {
+                result.playlistAmbiguous = true;
+                return result;
+            }
             rekordboxTracks = domain::filterByScope(rekordboxTracks, scope);
             engineTracks = domain::filterByScope(engineTracks, scope);
             oneLibraryTracks = domain::filterByScope(oneLibraryTracks, scope);
@@ -955,6 +963,9 @@ void SyncController::onAnalyzeFinished(SyncTaskResult &&result)
         if (index >= 0) {
             m_model.setStaged(index, true, info.description);
         }
+    }
+    if (result.playlistAmbiguous) {
+        setErrorMessage(ambiguousPlaylistText(m_currentPlaylistName));
     }
     emit analysisChanged();
 }

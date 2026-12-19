@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "domain/playlist_choice.hpp"
 #include "domain/track.hpp"
 
 namespace seabass::domain
@@ -29,7 +30,11 @@ class TrackScope
 {
 public:
     static TrackScope all();
-    static TrackScope playlist(std::string name);
+    // By its path, and by its titles (PlaylistMembership::titles) where the
+    // caller has them: B in the folder A and a top-level "A/B" have one
+    // path. Without titles the path may mean either: show it the
+    // stick's libraries with see(), then ask ambiguous().
+    static TrackScope playlist(std::string path, std::vector<std::string> titles = {});
     // Case-insensitive substring match against title or artist. ASCII-only
     // case folding (std::tolower per byte) -- fine for the tests and any
     // ASCII-only caller, but NOT a drop-in for a user-facing search box:
@@ -48,6 +53,14 @@ public:
     bool isAll() const { return m_kind == Kind::All; }
     bool matches(const Track &track) const;
 
+    // Looks through a library, whole, before it is filtered. Each library
+    // of the stick, one call each.
+    void see(const std::vector<Track> &library);
+    // Whether what see() was shown has different playlists this scope's
+    // playlist could be. An operation must then refuse: matches() would
+    // take the tracks of them all. Never for the other kinds of scope.
+    bool ambiguous() const { return m_kind == Kind::Playlist && m_playlist.unsure(); }
+
 private:
     enum class Kind
     {
@@ -58,7 +71,8 @@ private:
     };
 
     Kind m_kind = Kind::All;
-    std::string m_value;     // playlist name / search query
+    std::string m_value;     // search query
+    PlaylistChoice m_playlist{{}, {}};
     std::set<TrackId> m_ids;  // Arbitrary only
 
     TrackScope() = default;

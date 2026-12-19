@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "domain/onelibrary_cue_table.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/library_consistency.hpp"
+#include "domain/track_scope.hpp"
 #include "domain/moved_files.hpp"
 #include <set>
 
@@ -277,6 +279,10 @@ struct LibraryConsistencyScanResult
     // merges each format's contribution into the running cross-catalog
     // union as the progressive per-format scan completes.
     QStringList playlistNames;
+    // The playlist the scan is limited to, with what this leg and the ones
+    // before it saw of it: the next leg goes on from here, so a playlist of
+    // another library that only reads the same is found out too.
+    std::optional<domain::TrackScope> scope;
     QVariantMap playlistTrackCounts;
     // Engine only: which tracks' cover art a player can actually find.
     // Engine's own "import rekordbox library" leaves art pointing at a
@@ -1059,6 +1065,8 @@ private:
     // reverting to "All tracks".
     QString m_currentPlaylistName;
     QStringList m_playlistNames;
+    // Carried from leg to leg (LibraryConsistencyScanResult::scope).
+    std::optional<domain::TrackScope> m_chainScope;
     QVariantMap m_playlistTrackCounts;
     std::vector<QString> m_pendingScanFormats;
     // The chain's one bar: counted by its first leg, carried to the rest.

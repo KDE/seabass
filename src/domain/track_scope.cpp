@@ -21,10 +21,10 @@ std::string toLowerAscii(const std::string &s)
     return result;
 }
 
-bool inPlaylist(const Track &track, const std::string &playlistName)
+bool inPlaylist(const Track &track, const PlaylistChoice &playlist)
 {
     for (const auto &membership : track.playlists) {
-        if (membership.name == playlistName) {
+        if (playlist.holds(membership)) {
             return true;
         }
     }
@@ -40,11 +40,11 @@ TrackScope TrackScope::all()
     return scope;
 }
 
-TrackScope TrackScope::playlist(std::string name)
+TrackScope TrackScope::playlist(std::string path, std::vector<std::string> titles)
 {
     TrackScope scope;
     scope.m_kind = Kind::Playlist;
-    scope.m_value = std::move(name);
+    scope.m_playlist = PlaylistChoice(std::move(path), std::move(titles));
     return scope;
 }
 
@@ -73,7 +73,7 @@ bool TrackScope::matches(const Track &track) const
         case Kind::All:
             return true;
         case Kind::Playlist:
-            return inPlaylist(track, m_value);
+            return inPlaylist(track, m_playlist);
         case Kind::Search:
             // m_value is already lowercased -- see TrackScope::search().
             return toLowerAscii(track.title).find(m_value) != std::string::npos
@@ -103,6 +103,18 @@ bool TrackScope::matches(const Track &track) const
         }
     }
     return false;
+}
+
+void TrackScope::see(const std::vector<Track> &library)
+{
+    if (m_kind != Kind::Playlist) {
+        return;
+    }
+    for (const Track &track : library) {
+        for (const auto &membership : track.playlists) {
+            m_playlist.see(membership);
+        }
+    }
 }
 
 std::vector<Track> filterByScope(const std::vector<Track> &tracks, const TrackScope &scope)
