@@ -4,6 +4,8 @@
 
 #include "infrastructure/local/local_keep_recording_files.hpp"
 
+#include "infrastructure/whole_file.hpp"
+
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
@@ -222,12 +224,10 @@ std::optional<std::string> LocalKeepRecordingFiles::readFile(const std::string &
     if (!size || *size > maxBytes) {
         return std::nullopt;
     }
-    std::ifstream in(local(path), std::ios::binary);
-    if (!in) {
-        return std::nullopt;
-    }
-    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad() || bytes.size() > maxBytes) {
+    // All of it or nothing: a read that stops early looks like the end of the file, and a prefix of a
+    // cover picture would be embedded as the picture (#296).
+    std::optional<std::string> bytes = readWholeFile(local(path));
+    if (!bytes || bytes->size() > maxBytes) {
         return std::nullopt;
     }
     return bytes;

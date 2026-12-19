@@ -22,6 +22,7 @@
 #include "infrastructure/audio/recording_temp_names.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "read_stops.hpp"
 #include "scratch_path.hpp"
 
 #include <chrono>
@@ -253,6 +254,24 @@ void deviceRule()
     check(!withinByDevice(plainFolder), "a root that is not a mount point: nothing by device");
 }
 
+// A cover picture that is read only in part is not the picture (#296): a stream that stops early
+// looks like the end of the file, and the prefix would be embedded as the whole cover.
+void coverRead(const fs::path &root)
+{
+    const fs::path cover = root / "cover.jpg";
+    const std::string bytes(4096, 'J');
+    writeFile(cover, bytes, std::chrono::hours(0));
+    LocalKeepRecordingFiles files;
+    const auto whole = files.readFile(seabass::pathToUtf8(cover), 1 << 20);
+    check(whole && *whole == bytes, "a cover that reads whole is handed on whole");
+    {
+        const seabass::testing::ReadStops stops(cover, 1000);
+        check(!files.readFile(seabass::pathToUtf8(cover), 1 << 20), "a cover whose read stops after 1000 of 4096 bytes is refused");
+    }
+    check(!files.readFile(seabass::pathToUtf8(root / "absent.jpg"), 1 << 20), "a cover that is not there is refused");
+    check(!files.readFile(seabass::pathToUtf8(cover), 100), "a cover over the limit is refused");
+}
+
 }  // namespace
 
 int main()
@@ -263,6 +282,7 @@ int main()
     sweep(root);
     within(root);
     deviceRule();
+    coverRead(root);
     fs::remove_all(root);
     if (failures > 0) {
         std::cout << "local_keep_recording_files_test: " << failures << " FAILED\n";
