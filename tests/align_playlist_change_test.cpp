@@ -648,7 +648,7 @@ int main(int argc, char **argv)
             toPdb.add = {catalogRow("rekordbox", "3", file(A03))};
             const auto result = run({std::make_shared<AlignPlaylistChange>(
                 pioneerQ, engineQ, "G/K", "engine", std::vector<domain::PlaylistAlignment>{toPdb}, 1)});
-            assert(result.appliedIds.isEmpty() && result.error == calm("Engine", "G/K"));
+            assert(result.appliedIds.isEmpty() && result.error == calm("Engine DJ", "G/K"));
             assert(infrastructure::rekordbox::PdbRowWriter(pdbFile).playlistTrackIds(gk).empty()
                    && "rekordbox's G/K untouched");
         }
@@ -688,7 +688,7 @@ int main(int argc, char **argv)
                                      std::make_shared<AlignPlaylistChange>(
                                          QString(), engineQ, "H/L", "rekordbox",
                                          std::vector<domain::PlaylistAlignment>{toEngine}, 1)});
-            assert(result.appliedIds.isEmpty() && result.error == calm("Engine", "H/L"));
+            assert(result.appliedIds.isEmpty() && result.error == calm("Engine DJ", "H/L"));
             assert(engineCount("H/L") == 1 && "the earlier change is rolled back");
         }
         std::cout << "case 6e (a twin made earlier in the same save is counted where the save writes) OK\n";
@@ -710,7 +710,7 @@ int main(int argc, char **argv)
                                      std::make_shared<AlignPlaylistChange>(
                                          pioneerQ, engineQ, "G/K", "engine", std::vector<domain::PlaylistAlignment>{toPdb},
                                          1, atScan.at("G/K"))});
-            assert(result.appliedIds.isEmpty() && result.error == calm("Engine", "G/K"));
+            assert(result.appliedIds.isEmpty() && result.error == calm("Engine DJ", "G/K"));
             assert(infrastructure::rekordbox::PdbRowWriter(pdbFile).playlistTrackIds(gk).empty()
                    && "rekordbox's G/K untouched");
             assert(engineCount("G/K") == 2 && engineCount("G2/K") == 0 && "the rename is rolled back");
@@ -734,10 +734,10 @@ int main(int argc, char **argv)
                    == QStringLiteral("rekordbox has 2 playlists named \"Twin\" and OneLibrary has 2, so nothing was "
                                      "changed. Rename the extra ones first."));
             assert(refusal("Solo", {{"rekordbox", 2}, {"onelibrary", 3}, {"engine", 2}})
-                   == QStringLiteral("rekordbox has 2 playlists named \"Solo\", OneLibrary has 3 and Engine has 2, "
+                   == QStringLiteral("rekordbox has 2 playlists named \"Solo\", OneLibrary has 3 and Engine DJ has 2, "
                                      "so nothing was changed. Rename the extra ones first."));
             assert(refusal("Solo", {{"engine", 3}})
-                   == QStringLiteral("Engine has 3 playlists named \"Solo\", so nothing was changed. "
+                   == QStringLiteral("Engine DJ has 3 playlists named \"Solo\", so nothing was changed. "
                                      "Rename all but one of them first."));
             assert(pdbMembers(pioneer, "Solo") == soloBefore && "rekordbox's Solo untouched");
         }
@@ -801,7 +801,7 @@ int main(int argc, char **argv)
             toPdb.add = {catalogRow("rekordbox", "3", file(A03))};
             const auto refused = run({std::make_shared<AlignPlaylistChange>(
                 pioneerQ, engineQ, "G/K", "engine", std::vector<domain::PlaylistAlignment>{toPdb}, 1)});
-            assert(refused.appliedIds.isEmpty() && refused.error == calm("Engine", "G/K"));
+            assert(refused.appliedIds.isEmpty() && refused.error == calm("Engine DJ", "G/K"));
             assert(!sidecars() && "the refused save made no -shm or -wal");
             assert(listing(pioneer) == pioneerBefore && "the refused save left rekordbox's folder as it was");
             assert(listing(engine) == engineBefore && "the refused save left Engine's folder as it was");

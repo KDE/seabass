@@ -1147,13 +1147,13 @@ ApplicationWindow {
                 stickLabel: stickLabel,
                 rekordboxPath: rekordboxPath,
                 enginePath: enginePath,
-                hubLabel: "Sync after Rekordbox Export",
+                hubLabel: "Sync after " + FormatLabels.rekordbox + " Export",
             })
             onCuesAtZeroRequested: (stickLabel, rekordboxPath, enginePath) => stackView.push(cuesAtZeroPageComponent, {
                 stickLabel: stickLabel,
                 rekordboxPath: rekordboxPath,
                 enginePath: enginePath,
-                hubLabel: "Sync after Rekordbox Export",
+                hubLabel: "Sync after " + FormatLabels.rekordbox + " Export",
             })
         }
     }

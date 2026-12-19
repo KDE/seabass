@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "domain/product_names.hpp"
 #include "application/use_cases/archive_refusal.hpp"
 
 #include "application/prefetch_registry.hpp"
@@ -1106,10 +1107,10 @@ std::string coverLinksSentence(const RestoreSummary &summary)
             return {};
         }
         // A stick without a label: nothing could be renamed.
-        return std::to_string(summary.coversCopied) + " covers copied into the Engine library, "
+        return std::to_string(summary.coversCopied) + " covers copied into the " + std::string(domain::product_names::kEngineDjLibrary) + ", "
                + std::to_string(summary.coverLinksLeft) + " left naming another drive.";
     }
-    return std::to_string(summary.coversCopied) + " covers copied into the Engine library, "
+    return std::to_string(summary.coversCopied) + " covers copied into the " + std::string(domain::product_names::kEngineDjLibrary) + ", "
            + std::to_string(summary.coverLinksRenamed) + " renamed to " + summary.coverLinksLabel + ".";
 }
 
@@ -1930,7 +1931,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             // Not recorded below: the next run writes the database again
             // and tries again, rather than taking this for its result.
             coverStepFailed = true;
-            summary.warnings.push_back("the Engine library's covers still depend on another drive's name: "
+            summary.warnings.push_back("the " + std::string(domain::product_names::kEngineDjLibrary) + "'s covers still depend on another drive's name: "
                                        + proof.error);
         } else if (proof.linkedTracks > 0) {
             // The database keeps the backup's mtime, as everything a
@@ -1954,17 +1955,17 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             if (proof.noRoom && options.targetLabel.empty()) {
                 summary.warnings.push_back(
                     "not enough room on this drive to copy " + std::to_string(proof.linkedTracks)
-                    + " covers (" + std::to_string(proof.bytesNeeded) + " bytes) into the Engine library, and the "
+                    + " covers (" + std::to_string(proof.bytesNeeded) + " bytes) into the " + std::string(domain::product_names::kEngineDjLibrary) + ", and the "
                     "drive has no name their links could be renamed to: a player will not show them");
             } else if (proof.noRoom) {
                 summary.warnings.push_back(
                     "not enough room on this drive to copy " + std::to_string(proof.linkedTracks)
-                    + " covers (" + std::to_string(proof.bytesNeeded) + " bytes) into the Engine library; their "
+                    + " covers (" + std::to_string(proof.bytesNeeded) + " bytes) into the " + std::string(domain::product_names::kEngineDjLibrary) + "; their "
                     "links were renamed to " + options.targetLabel + " instead, so a player shows them only while "
                     "the drive keeps that name");
             } else if (proof.left > 0) {
                 summary.warnings.push_back(
-                    std::to_string(proof.left) + " covers could not be copied into the Engine library and still "
+                    std::to_string(proof.left) + " covers could not be copied into the " + std::string(domain::product_names::kEngineDjLibrary) + " and still "
                     "name another drive; this drive has no name their links could be renamed to, so a player "
                     "will not show them");
             }
@@ -2022,7 +2023,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         const bool rewrite = record != before || (record.empty() && recordFileThere);
         if (rewrite && !infrastructure::stick_backup::writeRestoredDatabases(options.targetRoot, record)) {
             summary.warnings.push_back(
-                "could not note on this drive what the restore wrote into its Engine library, so it may read as "
+                "could not note on this drive what the restore wrote into its " + std::string(domain::product_names::kEngineDjLibrary) + ", so it may read as "
                 "behind its backup and be offered the same update again");
         }
         // A record taken away leaves no empty folder of its own behind:

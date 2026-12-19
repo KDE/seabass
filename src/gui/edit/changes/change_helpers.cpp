@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/change_helpers.hpp"
+#include "gui/product_names.hpp"
 
 #include <QStringList>
 
@@ -143,11 +144,12 @@ std::vector<std::string> deviceLibraryCueFiles(SaveContext &ctx, const QString &
     return analyzePath ? infrastructure::rekordbox::rekordboxCueFilesFor(root, *analyzePath) : std::vector<std::string>{};
 }
 
+// A library as the pages name it (FormatLabels.label).
 QString formatLabel(const std::string &format)
 {
-    if (format == "engine") return QStringLiteral("Engine");
+    if (format == "engine") return productName(domain::product_names::kEngineDj);
     if (format == "onelibrary") return QStringLiteral("OneLibrary");
-    return QStringLiteral("Rekordbox");
+    return QStringLiteral("DeviceLibrary");
 }
 
 bool cueFilesDamaged(SaveContext &ctx, const std::string &format, const QString &root, const std::string &sourceId)

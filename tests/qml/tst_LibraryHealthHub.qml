@@ -1278,10 +1278,10 @@ TestCase {
         verify(row !== undefined, "listed");
         const follow = row.references.find((r) => r.format === "rekordbox");
         compare(follow.creates.length, 0, JSON.stringify(follow));
-        compare(JSON.stringify(follow.leavesAlone), JSON.stringify(["Engine"]));
+        compare(JSON.stringify(follow.leavesAlone), JSON.stringify(["Engine DJ"]));
         compare(follow.adds, 1, "OneLibrary's one, none for Engine");
         controller.alignPlaylist("Crate/Own", "rekordbox");
-        verify(controller.statusMessage.indexOf("In Engine it is another playlist, with other folders and another name "
+        verify(controller.statusMessage.indexOf("In Engine DJ it is another playlist, with other folders and another name "
                                                 + "that only read the same, and it stays.") >= 0, controller.statusMessage);
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
         verify(session !== null && session.pendingCount === 1);
@@ -1595,7 +1595,7 @@ TestCase {
         const find = (name) => controller.playlistDifferences.find((d) => d.name === name);
         verify(find("Crate/Own") !== undefined, "listed: they hold other tracks");
         deleteEverywhere(controller, "Crate/Own");
-        compare(controller.errorMessage, "\"Crate/Own\" is not deleted: the playlists of that name in rekordbox, Engine "
+        compare(controller.errorMessage, "\"Crate/Own\" is not deleted: the playlists of that name in rekordbox, Engine DJ "
                 + "and OneLibrary are not all the same one, they only read the same. Delete the one you mean in Browse.");
         compare(find("Crate/Own").staged, "");
         compare(session.pendingCount, 0, "nothing staged");
@@ -1656,7 +1656,7 @@ TestCase {
 
         verify(find("Box") !== undefined, "listed: only Engine has it");
         deleteEverywhere(controller, "Box");
-        compare(controller.errorMessage, "\"Box\" is not deleted. In Engine it holds other playlists, and it "
+        compare(controller.errorMessage, "\"Box\" is not deleted. In Engine DJ it holds other playlists, and it "
                 + "stays with them. To delete it there, delete or move those and Save first.");
         verify(find("Box").staged !== "delete", "nothing staged for Box");
 
@@ -1664,7 +1664,7 @@ TestCase {
         compare(controller.errorMessage, "");
         compare(find("Holder").staged, "delete");
         compare(controller.statusMessage, "Staged deleting \"Holder\" from rekordbox. Press Save to write it. In "
-                + "Engine it holds other playlists, and it stays with them. To delete it there, delete or move those "
+                + "Engine DJ it holds other playlists, and it stays with them. To delete it there, delete or move those "
                 + "and Save first.");
         compare(session.pendingCount, 1, "Holder's delete alone");
         let summary = null;
@@ -1674,7 +1674,7 @@ TestCase {
         tryVerify(() => summary !== null, 120000, "the save finishes");
         session.saveFinished.disconnect(done);
         compare(summary.error, "", JSON.stringify(summary));
-        compare(summary.notes, "\"Holder\" was not deleted in Engine: there it holds other playlists, which a "
+        compare(summary.notes, "\"Holder\" was not deleted in Engine DJ: there it holds other playlists, which a "
                 + "delete would take with it. Delete or move those, Save, then delete it again.");
         verify(stickFixture.playlistsIn(stick, "rekordbox").indexOf("Holder") < 0, "deleted from rekordbox");
         const engine = stickFixture.playlistsIn(stick, "engine");
@@ -1712,7 +1712,7 @@ TestCase {
         deleteEverywhere(controller, "Crate");
         compare(controller.errorMessage, "");
         compare(find("Crate").staged, "delete");
-        compare(controller.statusMessage, "Staged deleting \"Crate\" from rekordbox and Engine. Press Save to write "
+        compare(controller.statusMessage, "Staged deleting \"Crate\" from rekordbox and Engine DJ. Press Save to write "
                 + "it. In OneLibrary it is a folder, not a playlist, and it stays with everything in it.");
         compare(session.pendingCount, 1);
         let summary = null;

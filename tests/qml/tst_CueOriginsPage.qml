@@ -145,9 +145,9 @@ TestCase {
         compare(o.c.awayCount, 3, JSON.stringify(rows(o.c)));
         compare(o.c.movedSinceCount, 0);
         compare(o.c.awayTrackCount, o.c.tracks.count);
-        const at = rowWith(o.c, "Engine OS", "Pad 1");
+        const at = rowWith(o.c, "Engine DJ", "Pad 1");
         verify(at >= 0, "Engine's pad 1 is listed");
-        const engineLine = o.c.tracks.get(at).lines.find(line => line.library === "Engine OS");
+        const engineLine = o.c.tracks.get(at).lines.find(line => line.library === "Engine DJ");
         compare(engineLine.standing, "away");
         compare(Math.round(engineLine.firstMs), Math.round(s.before.e107[0].positionMs));
         compare(Math.round(engineLine.nowMs), Math.round(s.after.e107[0].positionMs));
@@ -162,7 +162,7 @@ TestCase {
         const line = findChild(row, "cueLine_" + engineLine.id);
         verify(line !== null, "the cue's line is shown");
         const where = findChild(line, "cueWhere").text;
-        verify(where.indexOf("Engine OS, Pad 1") === 0 && where.indexOf(": first at ") > 0, where);
+        verify(where.indexOf("Engine DJ, Pad 1") === 0 && where.indexOf(": first at ") > 0, where);
         verify(where.indexOf(" ms later)") > 0 || where.indexOf(" ms earlier)") > 0, where);
         verify(where.indexOf("--") < 0 && where.indexOf(String.fromCharCode(0x2014)) < 0, "no dashes on screen: " + where);
         compare(line.opacity, 1);
@@ -285,8 +285,8 @@ TestCase {
             o.c.selectAll(true);
             compare(o.c.selectedCount, 3, "Select All takes the place");
             o.c.selectAll(false);
-            const at = rowWith(o.c, "Engine OS", "Pad 1");
-            const id = o.c.tracks.get(at).lines.find(one => one.library === "Engine OS").id;
+            const at = rowWith(o.c, "Engine DJ", "Pad 1");
+            const id = o.c.tracks.get(at).lines.find(one => one.library === "Engine DJ").id;
             const line = () => o.c.tracks.get(at).lines.find(one => one.id === id);
             compare(line().name, "<i>My</i> drop");
             o.c.setTrackSelected(at, true);
@@ -329,8 +329,8 @@ TestCase {
         tryVerify(() => stickFixture.nameEngineCue(s.stick, "107", 0, "My drop", "#12AB34"), 30000);
         stickFixture.forgetCatalogs(s.stick);
         const o = openOn(s);
-        const at = rowWith(o.c, "Engine OS", "Pad 1");
-        const id = o.c.tracks.get(at).lines.find(one => one.library === "Engine OS").id;
+        const at = rowWith(o.c, "Engine DJ", "Pad 1");
+        const id = o.c.tracks.get(at).lines.find(one => one.library === "Engine DJ").id;
         const line = () => o.c.tracks.get(at).lines.find(one => one.id === id);
         const row = findChild(o.page, "cueOriginsRow_" + at);
         mouseClick(findChild(row, "expandButton"));
@@ -362,8 +362,8 @@ TestCase {
         stickFixture.forgetCatalogs(s.stick);
         o.page.destroy();
         const again = openOn(s);
-        const at = rowWith(again.c, "Engine OS", "Pad 1");
-        const id = again.c.tracks.get(at).lines.find(one => one.library === "Engine OS").id;
+        const at = rowWith(again.c, "Engine DJ", "Pad 1");
+        const id = again.c.tracks.get(at).lines.find(one => one.library === "Engine DJ").id;
         const line = () => again.c.tracks.get(at).lines.find(one => one.id === id);
         verify(!line().sure, "the place is right already");
         const row = findChild(again.page, "cueOriginsRow_" + at);
@@ -434,7 +434,7 @@ TestCase {
         verify(section.visible);
         // DeviceLibrary's hot cue B, and Engine's pad 1 of the same file.
         compare(JSON.stringify(section.track.lines.map(line => line.library + " " + line.cue).sort()),
-                JSON.stringify(["DeviceLibrary Hot cue B", "Engine OS Pad 1"]));
+                JSON.stringify(["DeviceLibrary Hot cue B", "Engine DJ Pad 1"]));
         compare(findChild(section, "cueOriginsLine") !== null, true, "the lines are shown");
         const button = findChild(section, "putBackButton");
         verify(button.enabled);
@@ -520,7 +520,7 @@ TestCase {
     }
 
     function fakeLine(id, alsoName, alsoColour) {
-        return {id: id, library: "Engine OS", cue: "HOT CUE A", hot: true, colour: "#ff0000",
+        return {id: id, library: "Engine DJ", cue: "HOT CUE A", hot: true, colour: "#ff0000",
                 name: "", sure: true, alsoName: alsoName, alsoNameOn: false,
                 alsoColour: alsoColour, alsoColourOn: false, colourNow: "#00ff00",
                 colourFirst: "#ff0000", firstMs: 1000, nowMs: 1200, offMs: 200,

@@ -230,7 +230,7 @@ TestCase {
                     foldersForNextAdd = [];
                     calls.push(["asked", playlist, filePath, moveFrom || ""]);
                     additionNeedsLibraries(playlist, filePath, title, missing, toIndex === undefined ? -1 : toIndex,
-                                           ["rekordbox", "OneLibrary", "Engine"].filter(
+                                           ["rekordbox", "OneLibrary", "Engine DJ"].filter(
                                                n => missing.indexOf(n) < 0 && folders.indexOf(n) < 0), folders);
                     return true;
                 }
@@ -288,7 +288,7 @@ TestCase {
             // "Delete playlist and its tracks": the plan the next ask
             // answers with, as the real one reads it from the stick, and
             // the files a staged one takes.
-            property var nextTracksPlan: ({libraries: ["rekordbox", "OneLibrary", "Engine"], going: 12, staying: 3,
+            property var nextTracksPlan: ({libraries: ["rekordbox", "OneLibrary", "Engine DJ"], going: 12, staying: 3,
                                            withoutFile: 0, megabytes: 340})
             property var tracksGoing: []
             signal deleteWithTracksPlanned(var plan)
@@ -1134,7 +1134,7 @@ TestCase {
     // playlist has no row for): the page's dialog names the libraries left
     // out, the ones reached and the player that would not see it, and each
     // button answers as it says; Escape is "Don't add"; Open Sync drops the
-    // add and asks for Sync after Rekordbox Export.
+    // add and asks for Sync after rekordbox Export.
     Component { id: openSyncSpyComponent; SignalSpy { signalName: "openRekordboxExportSyncRequested" } }
 
     // A library with a folder of the playlist's name is left out of an
@@ -1149,20 +1149,20 @@ TestCase {
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1);
         tryCompare(dialog, "opened", true);
         compare(text.text, "In rekordbox, \"Peak\" is a folder, not a playlist, so \"A Track\" would be added to the "
-                + "playlist \"Peak\" in OneLibrary and Engine only, and a Pioneer player would not see it there.");
+                + "playlist \"Peak\" in OneLibrary and Engine DJ only, and a Pioneer player would not see it there.");
         compare(findChild(page, "openSyncButton").visible, false, "nothing to sync");
         findChild(page, "addAnywayButton").clicked();
         tryCompare(dialog, "visible", false);
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["addAnyway", "Peak", "/nonexistent/a.mp3"]]));
 
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.foldersForNextAdd = ["rekordbox"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/b.mp3", "B Track", -1);
         tryCompare(dialog, "opened", true);
-        compare(text.text, "\"B Track\" is not in the Engine library on this stick, so it would be added to \"Peak\" "
+        compare(text.text, "\"B Track\" is not in the Engine DJ library on this stick, so it would be added to \"Peak\" "
                 + "in OneLibrary only, and Denon and Pioneer players would not see it there. In rekordbox, \"Peak\" is "
-                + "a folder, not a playlist, so it is not added there either. Run Sync after Rekordbox Export first to "
-                + "bring the track into Engine.");
+                + "a folder, not a playlist, so it is not added there either. Run Sync after rekordbox Export first to "
+                + "bring the track into the Engine DJ library.");
         verify(text.text.indexOf("\u2014") < 0 && text.text.indexOf("--") < 0, "no dashes on screen");
         findChild(page, "dontAddButton").clicked();
         tryCompare(dialog, "visible", false);
@@ -1176,9 +1176,9 @@ TestCase {
         const fake = page.playlistEditController;
         const dialog = findChild(page, "missingLibrariesDialog");
         const text = findChild(page, "missingLibrariesText");
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1);
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/b.mp3", "B Track", -1);
         tryCompare(dialog, "opened", true);
         verify(text.text.indexOf("\"A Track\"") === 0, "the first ask first: " + text.text);
@@ -1201,9 +1201,9 @@ TestCase {
         const fake = page.playlistEditController;
         const dialog = findChild(page, "missingLibrariesDialog");
         const spy = createTemporaryObject(openSyncSpyComponent, testCase, {target: page});
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1);
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/b.mp3", "B Track", -1);
         tryCompare(dialog, "opened", true);
         findChild(page, "openSyncButton").clicked();
@@ -1224,9 +1224,9 @@ TestCase {
         const page = makeEditingPage();
         const fake = page.playlistEditController;
         const dialog = findChild(page, "missingLibrariesDialog");
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1);
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/b.mp3", "B Track", -1);
         tryCompare(dialog, "opened", true);
         fake.waitingAdditionsDropped();
@@ -1241,13 +1241,13 @@ TestCase {
     // it and tells the controller to drop its asks as well, so the same
     // track dragged onto the same playlist later is asked again.
     function test_aStickChangeDropsTheControllersAsks_data() {
-        return [{tag: "rekordbox path", property: "rekordboxPath"}, {tag: "Engine path", property: "enginePath"}];
+        return [{tag: "rekordbox path", property: "rekordboxPath"}, {tag: "Engine DJ path", property: "enginePath"}];
     }
     function test_aStickChangeDropsTheControllersAsks(data) {
         const page = makeEditingPage();
         const fake = page.playlistEditController;
         const dialog = findChild(page, "missingLibrariesDialog");
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1);
         tryCompare(dialog, "opened", true);
         compare(fake.calls.filter(c => c[0] === "dropWaiting").length, 0, "precondition");
@@ -1265,13 +1265,13 @@ TestCase {
         const text = findChild(page, "missingLibrariesText");
         const spy = createTemporaryObject(openSyncSpyComponent, testCase, {target: page});
 
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/a.mp3", "A Track", -1);
         tryCompare(dialog, "opened", true);
         compare(dialog.title, "Not in every library");
-        compare(text.text, "\"A Track\" is not in the Engine library on this stick, so it would be added to \"Peak\" in "
-                + "rekordbox and OneLibrary only, and a Denon player would not see it there. Run Sync after Rekordbox "
-                + "Export first to bring the track into Engine.");
+        compare(text.text, "\"A Track\" is not in the Engine DJ library on this stick, so it would be added to \"Peak\" in "
+                + "rekordbox and OneLibrary only, and a Denon player would not see it there. Run Sync after rekordbox "
+                + "Export first to bring the track into the Engine DJ library.");
         verify(text.text.indexOf("\u2014") < 0 && text.text.indexOf("--") < 0, "no dashes on screen");
         compare(findChild(page, "openSyncButton").visible, true);
         waitForRendering(page);
@@ -1280,14 +1280,14 @@ TestCase {
         tryCompare(dialog, "visible", false);
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["addAnyway", "Peak", "/nonexistent/a.mp3"]]));
 
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/b.mp3", "B Track", -1);
         tryCompare(dialog, "opened", true);
         findChild(page, "dontAddButton").clicked();
         tryCompare(dialog, "visible", false);
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["dropAddition", "Peak", "/nonexistent/b.mp3"]]));
 
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/c.mp3", "C Track", -1);
         tryCompare(dialog, "opened", true);
         keyClick(Qt.Key_Escape);
@@ -1295,12 +1295,12 @@ TestCase {
         compare(JSON.stringify(fake.calls.slice(-1)), JSON.stringify([["dropAddition", "Peak", "/nonexistent/c.mp3"]]),
                 "Escape is Don't add");
 
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/d.mp3", "D Track", -1);
         tryCompare(dialog, "opened", true);
         findChild(page, "openSyncButton").clicked();
         tryCompare(dialog, "visible", false);
-        compare(spy.count, 1, "Sync after Rekordbox Export asked for");
+        compare(spy.count, 1, "Sync after rekordbox Export asked for");
         compare(JSON.stringify(fake.calls.slice(-2)),
                 JSON.stringify([["dropAddition", "Peak", "/nonexistent/d.mp3"], ["dropWaiting"]]),
                 "and the add dropped, with any still waiting");
@@ -1308,12 +1308,12 @@ TestCase {
 
         // Two left out, of both makers: both named, both players, and no
         // Open Sync when Engine has the track.
-        fake.missingForNextAdd = ["rekordbox", "Engine"];
+        fake.missingForNextAdd = ["rekordbox", "Engine DJ"];
         fake.addToPlaylist(page.rekordboxPath, page.enginePath, "Peak", "/nonexistent/e.mp3", "E Track", -1);
         tryCompare(dialog, "opened", true);
-        compare(text.text, "\"E Track\" is not in the rekordbox and Engine libraries on this stick, so it would be added "
+        compare(text.text, "\"E Track\" is not in the rekordbox and Engine DJ libraries on this stick, so it would be added "
                 + "to \"Peak\" in OneLibrary only, and Denon and Pioneer players would not see it there. Run Sync after "
-                + "Rekordbox Export first to bring the track into Engine. Export the track to this stick from rekordbox "
+                + "rekordbox Export first to bring the track into the Engine DJ library. Export the track to this stick from rekordbox "
                 + "first to bring it into rekordbox.");
         findChild(page, "dontAddButton").clicked();
         tryCompare(dialog, "visible", false);
@@ -1329,7 +1329,7 @@ TestCase {
 
         // The drag card's Move hands its source to the add, so the removal
         // waits with it rather than being staged on its own.
-        fake.missingForNextAdd = ["Engine"];
+        fake.missingForNextAdd = ["Engine DJ"];
         const count = fake.calls.length;
         page.addDraggedTrack("Peak", "Warmup");
         tryCompare(dialog, "opened", true);
@@ -1422,7 +1422,7 @@ TestCase {
         tryCompare(dialog, "opened", true);
         compare(findChild(dialog, "deleteWithTracksHeadline").text, "Delete \"Peak\" and 12 of its 15 tracks from this stick?");
         compare(findChild(dialog, "deleteWithTracksDetail").text,
-                "The playlist is deleted from rekordbox, OneLibrary and Engine. "
+                "The playlist is deleted from rekordbox, OneLibrary and Engine DJ. "
                 + "12 tracks are taken out of every library on the stick, and their files (340 MB) are listed for "
                 + "Free Up Space to delete. 3 tracks stay on the stick: other playlists hold them. "
                 + "Nothing changes until you Save.");
@@ -1470,9 +1470,9 @@ TestCase {
     function test_theDeleteWithTracksQuestionSaysWhatGoes_data() {
         return [
             {tag: "one track, one library",
-             plan: {libraries: ["Engine"], going: 1, staying: 0, withoutFile: 0, megabytes: 9},
+             plan: {libraries: ["Engine DJ"], going: 1, staying: 0, withoutFile: 0, megabytes: 9},
              headline: "Delete \"Peak\" and its track from this stick?",
-             detail: "The playlist is deleted from Engine. Its track is taken out of every library on the stick, and "
+             detail: "The playlist is deleted from Engine DJ. Its track is taken out of every library on the stick, and "
                      + "the file (9 MB) is listed for Free Up Space to delete. Nothing changes until you Save."},
             {tag: "all of them, no size",
              plan: {libraries: ["rekordbox", "OneLibrary"], going: 7, staying: 0, withoutFile: 0, megabytes: 0},
@@ -1480,15 +1480,15 @@ TestCase {
              detail: "The playlist is deleted from rekordbox and OneLibrary. 7 tracks are taken out of every library on "
                      + "the stick, and their files are listed for Free Up Space to delete. Nothing changes until you Save."},
             {tag: "none can go",
-             plan: {libraries: ["rekordbox", "OneLibrary", "Engine"], going: 0, staying: 1, withoutFile: 2, megabytes: 0},
+             plan: {libraries: ["rekordbox", "OneLibrary", "Engine DJ"], going: 0, staying: 1, withoutFile: 2, megabytes: 0},
              headline: "Delete \"Peak\"? None of its tracks would go with it.",
-             detail: "The playlist is deleted from rekordbox, OneLibrary and Engine. 1 track stays on the stick: another "
+             detail: "The playlist is deleted from rekordbox, OneLibrary and Engine DJ. 1 track stays on the stick: another "
                      + "playlist holds it. 2 streaming tracks have no file here to delete. Nothing changes until you Save."},
             {tag: "a library left alone",
-             plan: {libraries: ["Engine"], going: 2, staying: 0, withoutFile: 0, megabytes: 0,
+             plan: {libraries: ["Engine DJ"], going: 2, staying: 0, withoutFile: 0, megabytes: 0,
                     leftAlone: "In rekordbox it is a folder, not a playlist, and it stays with everything in it."},
              headline: "Delete \"Peak\" and its 2 tracks from this stick?",
-             detail: "The playlist is deleted from Engine. In rekordbox it is a folder, not a playlist, and it stays "
+             detail: "The playlist is deleted from Engine DJ. In rekordbox it is a folder, not a playlist, and it stays "
                      + "with everything in it. 2 tracks are taken out of every library on the stick, and their files "
                      + "are listed for Free Up Space to delete. Nothing changes until you Save."},
         ];

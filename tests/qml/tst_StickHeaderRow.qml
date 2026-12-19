@@ -95,9 +95,9 @@ TestCase {
             {engineUpdate: "", syncNeeded: false, visible: false},
             {engineUpdate: "", syncNeeded: true, visible: true, label: "Sync Needed", signalName: "syncRequested"},
             {engineUpdate: "cues", syncNeeded: false, visible: true, label: "Sync Needed", signalName: "syncRequested"},
-            {engineUpdate: "library", syncNeeded: false, visible: true, label: "Engine needs syncing",
+            {engineUpdate: "library", syncNeeded: false, visible: true, label: "Engine DJ needs syncing",
              signalName: "rekordboxExportSyncRequested"},
-            {engineUpdate: "library", syncNeeded: true, visible: true, label: "Engine needs syncing",
+            {engineUpdate: "library", syncNeeded: true, visible: true, label: "Engine DJ needs syncing",
              signalName: "rekordboxExportSyncRequested"},
         ];
         for (const c of cases) {
@@ -330,7 +330,7 @@ TestCase {
         compare(label.text, "No library");
         const line = named(row, "noKnownLibraryLabel");
         compare(line.visible, true);
-        compare(line.text, "No DeviceLibrary or Engine library detected on this stick. "
+        compare(line.text, "No DeviceLibrary or Engine DJ library detected on this stick. "
                            + "Restore a backup onto it, or format it.");
         // Before the next row is built: it would be drawn over this one.
         saveScreenshot(row, "stick-header-no-library");
@@ -347,7 +347,7 @@ TestCase {
                             {advice: advice, adviceState: "restore",
                              cloneSource: {detail: "Copy MAIN's library onto this stick."}});
         compare(named(row, "noKnownLibraryLabel").text,
-                "No DeviceLibrary or Engine library detected on this stick. Copy MAIN's library onto this stick. "
+                "No DeviceLibrary or Engine DJ library detected on this stick. Copy MAIN's library onto this stick. "
                 + "The newest backup can be restored onto this empty stick. (MAIN)");
     }
 

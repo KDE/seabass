@@ -93,7 +93,7 @@ TestCase {
         compare(findChild(dialog, "headlineLabel").text, "Engine library created.");
         compare(findChild(dialog, "guidanceLabel").text,
                 "Denon players can use this stick as it is, no export from Engine DJ needed. "
-                + "After you change cues or playlists in rekordbox, run Sync after Rekordbox Export to carry them over.");
+                + "After you change cues or playlists in rekordbox, run Sync after rekordbox Export to carry them over.");
         verify(/^\d+( of \d+)? tracks? created\.$/.test(findChild(dialog, "countLabel").text),
                "the counts stay, underneath: " + findChild(dialog, "countLabel").text);
         // The dialog already said "Engine library created."; the status

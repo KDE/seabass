@@ -522,7 +522,7 @@ int main(int argc, char **argv)
         const std::string noop = logSince(mark);
         assert(result.skippedIds.size() == 1 && "already there: a skip");
         assertOrder({A02, A04, A01, A03, A05}, "a move to where it is");
-        for (const char *library : {"rekordbox", "OneLibrary", "Engine"}) {
+        for (const char *library : {"rekordbox", "OneLibrary", "Engine DJ"}) {
             assert(noop.find("not moved in \"Q1\" there: " + std::string(library) + " has it there already") != std::string::npos);
         }
         assert(noop.find("playlist-move: \"" + file(A01) + "\" moved in \"Q1\" nowhere, skipped") != std::string::npos);
@@ -532,7 +532,7 @@ int main(int argc, char **argv)
         assert(result.skippedIds.size() == 1 && "not in the playlist: a skip");
         assertOrder({A02, A04, A01, A03, A05}, "a file Q1 does not hold");
         const std::string absent = logSince(mark);
-        for (const char *library : {"rekordbox", "OneLibrary", "Engine"}) {
+        for (const char *library : {"rekordbox", "OneLibrary", "Engine DJ"}) {
             assert(absent.find("\"" + file(B01) + "\" not moved in \"Q1\" there: " + std::string(library)
                                + "'s playlist does not hold the file")
                    != std::string::npos);
@@ -1103,7 +1103,7 @@ int main(int argc, char **argv)
         }
         assert(notes.contains(QStringLiteral("In rekordbox the playlist that held the tracks of \"Holder\" is gone")));
         assert(notes.contains(QStringLiteral("In OneLibrary the playlist that held the tracks of \"Holder\" is gone")));
-        assert(notes.contains(QStringLiteral("added in Engine only")) && "says what happened to the track");
+        assert(notes.contains(QStringLiteral("added in Engine DJ only")) && "says what happened to the track");
         assert(!notes.contains(QStringLiteral("there it is a folder")) && "said once, not twice");
         assert(pairsText() == afterFirst && "the pairing stays: the delete is Sync's to ask about");
         std::cout << "case 13d (the child deleted on the Pioneer side is not made again; the summary says so) OK\n";
@@ -1498,11 +1498,11 @@ int main(int argc, char **argv)
                 "\"Tone %1\" was added in Engine and rekordbox, not in OneLibrary: there \"Split\" is a folder, while "
                 "in rekordbox it was a playlist when the save began. Add the track to a playlist inside that folder in "
                 "OneLibrary, or rename one of the two.").arg(QString::fromUtf8(A01.relative));
-            if (!notes.contains(said) || notes.contains(QStringLiteral("Sync after Rekordbox Export"))) {
+            if (!notes.contains(said) || notes.contains(QStringLiteral("Sync after rekordbox Export"))) {
                 std::cerr << "case 13p notes: " << notes.toStdString() << "\n";
             }
             assert(notes.contains(said));
-            assert(!notes.contains(QStringLiteral("Sync after Rekordbox Export")) && "no Sync is promised");
+            assert(!notes.contains(QStringLiteral("Sync after rekordbox Export")) && "no Sync is promised");
             assert((oneLibraryChildrenOf("Split") == OneLibraryChildren{{"Sub", 0}, {"(folder's own)", 0}})
                    && "no child made in OneLibrary");
             assert(pairsText() == before && "nothing paired");
@@ -1867,7 +1867,7 @@ int main(int argc, char **argv)
                             QStringLiteral("OneLibrary no longer lists \"%1\""));
         failsBeforeRemoving(entryFor("x98.mp3", QStringList{QStringLiteral("onelibrary")}),
                             QStringLiteral("rekordbox no longer lists \"%1\""));
-        failsBeforeRemoving(entryFor("x99.mp3", standIns), QStringLiteral("Engine no longer lists \"%1\""));
+        failsBeforeRemoving(entryFor("x99.mp3", standIns), QStringLiteral("Engine DJ no longer lists \"%1\""));
         {
             // OneLibrary gains x97 in two spellings, neither the file's
             // own, one of them in a playlist: every row of the key is the

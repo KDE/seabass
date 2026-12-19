@@ -1793,7 +1793,7 @@ int main(int argc, char **argv)
         }
         assert(session->lastSummary().value("written").toInt() == 2);
         assert(controller.cueReview().isEmpty());
-        const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine"};
+        const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine DJ"};
         for (const char *name : {"r on.wav", "r off.wav"}) {
             const bool moved = std::string(name) == "r on.wav";
             const std::vector<domain::Track> rows = rowsOf(name);
@@ -1935,7 +1935,7 @@ int main(int argc, char **argv)
                     assert(saveNow().value("written").toInt() == 3);
                     LibraryCatalogCache::setInstanceForTesting(nullptr);
                 }
-                const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine"};
+                const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine DJ"};
                 const std::vector<domain::Track> after = rowsOf("s same.wav");
                 for (std::size_t i = 0; i < after.size(); ++i) {
                     std::cerr << "  s same " << libraries[i] << ": hot " << cueAt(after[i], true) << " (was " << hotAt
@@ -2740,7 +2740,7 @@ int main(int argc, char **argv)
 
                 const std::size_t logFrom = logSize();
                 assert(saveNow().value("written").toInt() == 2);
-                const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine"};
+                const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine DJ"};
                 for (const auto &[name, firstBeat] : tracks) {
                     (void)firstBeat;
                     const bool nearOne = name == "q near.wav";
@@ -2893,7 +2893,7 @@ int main(int argc, char **argv)
                 assert(tried && refused);
                 assert(!controller.saveWriting());
                 assert(saved.value("written").toInt() == 2);
-                const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine"};
+                const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine DJ"};
                 const std::vector<domain::Track> after = rowsOf("x near.wav");
                 assert(after.size() == 3);
                 for (std::size_t i = 0; i < after.size(); ++i) {
@@ -3012,7 +3012,7 @@ int main(int argc, char **argv)
                        && "no library is taken for holding other cues");
                 assert(!summary.value("notes").toString().contains(QLatin1String("were left where they are")));
                 const std::vector<domain::Track> after = rowsOf("z start.wav");
-                const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine"};
+                const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine DJ"};
                 for (std::size_t i = 0; i < after.size(); ++i) {
                     const domain::CuePoint loopWas = padOf(before[i], 1);
                     const domain::CuePoint loopNow = padOf(after[i], 1);

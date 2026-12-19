@@ -4,6 +4,8 @@
 
 #include "domain/cue_offset_repair.hpp"
 
+#include "domain/product_names.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -283,18 +285,18 @@ std::string CueOffsetFinding::reason() const
         // `shiftMs` before it.
         const double playerMs = *playerShiftSamples * 1000.0 / sampleRate;
         const double off = shiftMs - playerMs;  // positive: Engine's is late
-        parts.push_back("A Denon player moved " + count(byPlayer) + " on Engine when it first loaded this track: "
-                        + millis(off) + (off > 0 ? " late" : " early") + " there; Engine's go back to where "
+        parts.push_back("A Denon player moved " + count(byPlayer) + " on " + std::string(product_names::kEngineDj) + " when it first loaded this track: "
+                        + millis(off) + (off > 0 ? " late" : " early") + " there; " + std::string(product_names::kEngineDj) + "'s go back to where "
                         + rekordboxName + "'s say.");
     }
     const std::string when = loggedCopy ? " on " + dateOf(loggedCopy->when) : std::string();
     if (toEngine > 0) {
-        parts.push_back(count(toEngine) + " copied from " + rekordboxName + " to Engine" + when
-                        + " by a Seabass build that did not move cues for this MP3's start: Engine's are "
+        parts.push_back(count(toEngine) + " copied from " + rekordboxName + " to " + std::string(product_names::kEngineDj) + when
+                        + " by a Seabass build that did not move cues for this MP3's start: " + std::string(product_names::kEngineDj) + "'s are "
                         + millis(shiftMs) + " late and move.");
     }
     if (toRekordbox > 0) {
-        parts.push_back(count(toRekordbox) + " copied from Engine to " + rekordboxName + when
+        parts.push_back(count(toRekordbox) + " copied from " + std::string(product_names::kEngineDj) + " to " + rekordboxName + when
                         + " by a Seabass build that did not move cues for this MP3's start: " + rekordboxName
                         + "'s are " + millis(shiftMs) + " early and move.");
     }
@@ -303,7 +305,7 @@ std::string CueOffsetFinding::reason() const
         // for every cue at the same number.
         parts.push_back(count(unknown) + " hold the same number on both sides, but this file's sound sits "
                         + millis(shiftMs) + " apart on " + rekordboxName
-                        + " and Engine. No copy of this track is logged on the stick: pick the side that is right.");
+                        + " and " + std::string(product_names::kEngineDj) + ". No copy of this track is logged on the stick: pick the side that is right.");
     }
     std::string text;
     for (const std::string &part : parts) {

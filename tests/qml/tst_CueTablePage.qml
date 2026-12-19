@@ -464,7 +464,7 @@ TestCase {
         verify(log.indexOf("not added to \"Fresh Picks\" there: rekordbox has no row for the file") >= 0, log);
         verify(log.indexOf("not added to \"Fresh Picks\" there: Engine has no row for the file") >= 0, log);
         verify(!edited(browse, browse.createPlaylist(t.pioneer, engine, "Fresh Picks")), "the stick has it now");
-        compare(browse.errorMessage, "There is already a playlist \"Fresh Picks\" (in rekordbox, OneLibrary, Engine).");
+        compare(browse.errorMessage, "There is already a playlist \"Fresh Picks\" (in rekordbox, OneLibrary, Engine DJ).");
 
         // Browse lists both in every library, the empty one too.
         for (const [format, path] of [["rekordbox", t.pioneer], ["onelibrary", t.pioneer], ["engine", engine]]) {
@@ -578,7 +578,7 @@ TestCase {
         const log = stickFixture.readText(t.stick + "/Seabass/seabass.log");
         verify(log.indexOf("playlist-move: moved \"" + moving + "\" to position 3 in \"" + playlist + "\" in 1 libraries")
                >= 0, log);
-        for (const library of ["rekordbox", "Engine"]) {
+        for (const library of ["rekordbox", "Engine DJ"]) {
             verify(log.indexOf("not moved in \"" + playlist + "\" there: " + library + "'s playlist does not hold the file")
                    >= 0, log);
         }
@@ -933,7 +933,7 @@ TestCase {
         compare(args[0], "Playlist 000");
         compare(args[1], file);
         compare(args[2], "A Track");
-        compare(JSON.stringify(args[3]), JSON.stringify(["rekordbox", "Engine"]), "the libraries left out");
+        compare(JSON.stringify(args[3]), JSON.stringify(["rekordbox", "Engine DJ"]), "the libraries left out");
         compare(args[4], 3, "the place asked for");
         compare(JSON.stringify(args[5]), JSON.stringify(["OneLibrary"]), "the one it would reach");
         compare(t.session.pendingCount, 0, "nothing staged while the page asks");

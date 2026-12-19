@@ -2521,11 +2521,11 @@ Page {
         // The libraries with a folder of the playlist's name, which takes
         // no tracks: left out as well.
         property var folders: []
-        readonly property bool engineMissing: missing.indexOf("Engine") >= 0
+        readonly property bool engineMissing: missing.indexOf(FormatLabels.label("engine")) >= 0
         readonly property bool pioneerMissing: missing.indexOf("rekordbox") >= 0 || missing.indexOf("OneLibrary") >= 0
         readonly property bool pioneerLeftOut: pioneerMissing || folders.indexOf("rekordbox") >= 0
             || folders.indexOf("OneLibrary") >= 0
-        readonly property bool engineLeftOut: engineMissing || folders.indexOf("Engine") >= 0
+        readonly property bool engineLeftOut: engineMissing || folders.indexOf(FormatLabels.label("engine")) >= 0
         severity: SeabassDialog.Warning
         title: qsTr("Not in every library")
         headline: missingLibrariesDialog.text
@@ -2553,11 +2553,12 @@ Page {
                           .arg(names(folders)).arg(playlist).arg(trackTitle).arg(names(added)).arg(players));
             }
             if (engineMissing) {
-                lines.push(qsTr("Run Sync after Rekordbox Export first to bring the track into Engine."));
+                lines.push(qsTr("Run Sync after %1 Export first to bring the track into the %2.")
+                    .arg(FormatLabels.rekordbox, FormatLabels.engineDjLibrary));
             }
             if (pioneerMissing) {
                 lines.push(qsTr("Export the track to this stick from rekordbox first to bring it into %1.")
-                           .arg(names(missing.filter(n => n !== "Engine"))));
+                           .arg(names(missing.filter(n => n !== FormatLabels.label("engine")))));
             }
             return lines.join(" ");
         }

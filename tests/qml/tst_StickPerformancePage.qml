@@ -54,13 +54,13 @@ TestCase {
                        setWaitText: "About 7.2 s of waiting across a two-hour set; a current stick on the same port would wait 3.5 s.",
                        browseVerdict: "fine", trackLoadVerdict: "fine", mountVerdict: "fine", streamingVerdict: "fine"};
             c.advisories = [
-                {group: "Device Library players", players: "CDJ-2000 · NXS · NXS2 · XDJ-1000MK2 · XDJ-XZ · XDJ-RX3 · CDJ-3000",
+                {group: "DeviceLibrary players", players: "CDJ-2000 · NXS · NXS2 · XDJ-1000MK2 · XDJ-XZ · XDJ-RX3 · CDJ-3000",
                  verdict: "fine", verdictLabel: "FINE",
                  summary: "Reads the database in 4 KiB pages straight off the stick as you browse, the same size as the small random read, and one analysis file per track load. 1.1 ms a page keeps up with the jog wheel."},
                 {group: "OneLibrary players", players: "CDJ-3000X · OPUS-QUAD · OMNIS-DUO · XDJ-AZ · rekordbox 7",
                  verdict: "fine", verdictLabel: "FINE",
                  summary: "Runs every list, sort and search as a SQLite query on the stick. Small random reads decide how snappy that feels; this stick answers in 1.1 ms."},
-                {group: "Engine OS players", players: "SC5000 · SC6000 · Prime 4 / 4+ · Prime 2 · Prime GO · SC Live",
+                {group: "Engine DJ OS players", players: "SC5000 · SC6000 · Prime 4 / 4+ · Prime 2 · Prime GO · SC Live",
                  verdict: "slower", verdictLabel: "SLOWER",
                  summary: "Same SQLite-on-the-stick model. Browsing at 1.1 ms per read is noticeably behind a current stick."},
             ];

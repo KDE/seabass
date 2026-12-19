@@ -177,7 +177,7 @@ TestCase {
         edits.discardLeftOverEdits(t.pioneer, t.engine);
         const asked = signalSpy.createObject(testCase, {target: edits, signalName: "additionNeedsLibraries"});
         compare(edited(edits, edits.addToPlaylist(t.pioneer, t.engine, "Own Recordings", files[0], "First")), "");
-        compare(asked.count, 1, "Engine has no row for it: asked");
+        compare(asked.count, 1, "Engine DJ has no row for it: asked");
         compare(edited(edits, edits.addToPlaylistMakingItWhereMissing(t.pioneer, t.engine, "Own Recordings", files[1],
                                                                        "Second")), "");
         compare(asked.count, 2);
@@ -188,7 +188,7 @@ TestCase {
         edits.addAnyway("Own Recordings", files[0]);
         compare(edits.errorMessage, "\"Own Recordings\" waits to be made by Save in the libraries that lack it now. "
                 + "Add \"First\" to it again.");
-        compare(t.session.pendingCount, 2, "the first add is not staged into OneLibrary and Engine alone");
+        compare(t.session.pendingCount, 2, "the first add is not staged into OneLibrary and Engine DJ alone");
         compare(edited(edits, edits.addToPlaylist(t.pioneer, t.engine, "Own Recordings", files[0], "First")), "");
         compare(asked.count, 3);
         edits.addAnyway("Own Recordings", files[0]);
@@ -328,7 +328,7 @@ TestCase {
         edits.discardLeftOverEdits(t.pioneer, t.engine);
         const asked = signalSpy.createObject(testCase, {target: edits, signalName: "additionNeedsLibraries"});
         compare(edited(edits, edits.addToPlaylist(t.pioneer, t.engine, "Own Recordings", t.file, "Picked")), "");
-        compare(asked.count, 1, "Engine has no row for it: asked");
+        compare(asked.count, 1, "Engine DJ has no row for it: asked");
         compare(edited(edits, edits.addToPlaylist(t.pioneer, t.engine, "Own Recordings", t.file, "Picked")), "");
         compare(asked.count, 1, "asked again while the first waits: not a second ask");
         edits.dropAddition("Own Recordings", t.file);
@@ -434,7 +434,7 @@ TestCase {
         const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
         kept.destroy();
         compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([0, 3]), JSON.stringify(refusals));
-        compare(t.session.pendingCount, 0, "nothing into Engine alone: " + JSON.stringify(t.session.pendingDescriptions));
+        compare(t.session.pendingCount, 0, "nothing into Engine DJ alone: " + JSON.stringify(t.session.pendingDescriptions));
         edits.discardLeftOverEdits(t.pioneer, t.engine);
     }
 
@@ -519,9 +519,9 @@ TestCase {
         drag.addChosen("Own Recordings");
         const dialog = findChild(page, "missingLibrariesDialog");
         tryCompare(dialog, "opened", true, 30000);
-        compare(findChild(page, "missingLibrariesText").text, "\"Picked\" is not in the Engine library on this stick, "
+        compare(findChild(page, "missingLibrariesText").text, "\"Picked\" is not in the Engine DJ library on this stick, "
                 + "so it would be added to \"Own Recordings\" in rekordbox and OneLibrary only, and a Denon player "
-                + "would not see it there. Run Sync after Rekordbox Export first to bring the track into Engine.");
+                + "would not see it there. Run Sync after rekordbox Export first to bring the track into the Engine DJ library.");
         compare(t.session.pendingCount, 0, "nothing staged while it asks");
         findChild(page, data.button).clicked();
         tryCompare(dialog, "visible", false);
@@ -552,7 +552,7 @@ TestCase {
         tryCompare(dialog, "opened", true);
         dialog.close();
         tryCompare(dialog, "visible", false);
-        compare(importer.stagedPlaylistIsNew, true, "made in Engine by the import");
+        compare(importer.stagedPlaylistIsNew, true, "made in Engine DJ by the import");
         const waiting = t.session.pendingCount;
 
         const edits = page.playlistEditController;
@@ -990,9 +990,9 @@ TestCase {
     // (Engine keeps no folder flag); the page remembers what it made.
     function test_aNewFolderAndANewPlaylistKeepTheirLooks_data() {
         return [
-            {tag: "Engine only", engineOnly: true, format: "engine"},
+            {tag: "Engine DJ only", engineOnly: true, format: "engine"},
             {tag: "every library, rekordbox shown", engineOnly: false, format: "rekordbox"},
-            {tag: "every library, Engine shown", engineOnly: false, format: "engine"},
+            {tag: "every library, Engine DJ shown", engineOnly: false, format: "engine"},
         ];
     }
     function lookOf(page, name) {
@@ -1082,7 +1082,7 @@ TestCase {
         compare(stickFixture.fillEnginePlaylist(stick, "Full", 1), 1);
         compare(stickFixture.plantPlaylist(stick, "Empty", ["engine"], 0).length, 0);
         compare(stickFixture.plantPlaylist(stick, "Mover", ["engine"], 0).length, 0);
-        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Mover") >= 0, "precondition: planted in Engine");
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Mover") >= 0, "precondition: planted in Engine DJ");
         for (const name of ["export.pdb", "exportLibrary.db"]) {
             for (const suffix of ["", "-wal", "-shm"]) {
                 const file = stick + "/PIONEER/rekordbox/" + name + suffix;
@@ -1104,7 +1104,7 @@ TestCase {
                 "There is already a playlist \"Full\" with tracks in Engine at the top level. Rename it, or choose "
                 + "another name for the folder.");
         compare(edited(edits, edits.createFolder(pioneer, engine, "Empty")),
-                "Engine already has \"Empty\" at the top level. Choose another name for the folder.");
+                "Engine DJ already has \"Empty\" at the top level. Choose another name for the folder.");
         compare(session.pendingCount, 0, JSON.stringify(session.pendingDescriptions));
         compare(edited(edits, edits.movePlaylist(pioneer, engine, ["Mover"], ["Empty"], "")), "");
         compare(session.pendingCount, 1);
@@ -1144,7 +1144,7 @@ TestCase {
         compare(edited(edits, edits.createFolder(t.pioneer, t.engine, "Box")), "");
         compare(saveStick(t.stick).error, "");
         compare(edited(edits, edits.renamePlaylist(t.pioneer, t.engine, "Box", "Crate")),
-                "\"Box\" is not renamed. In Engine it is a folder, not a playlist, and it keeps its name.");
+                "\"Box\" is not renamed. In Engine DJ it is a folder, not a playlist, and it keeps its name.");
         compare(edits.addToPlaylist(t.pioneer, t.engine, "Box", t.stick + "/Contents/any.mp3", "Any track"), false);
         compare(edits.errorMessage, "\"Box\" was made as a folder, and a folder takes only playlists and folders, "
                                     + "no tracks. Choose a playlist to add the track to.");
@@ -1165,7 +1165,7 @@ TestCase {
         verify(plan !== null, edits.errorMessage);
         compare(edited(edits, edits.deleteFolder(t.pioneer, t.engine, ["X"], plan.contents)), "");
         compare(saveStick(t.stick).error, "");
-        verify(stickFixture.playlistsIn(t.stick, "engine").indexOf("X") < 0, "precondition: deleted in Engine");
+        verify(stickFixture.playlistsIn(t.stick, "engine").indexOf("X") < 0, "precondition: deleted in Engine DJ");
         compare(edited(edits, edits.createPlaylist(t.pioneer, t.engine, "X")), "");
         compare(saveStick(t.stick).error, "");
         compare(edited(edits, edits.movePlaylist(t.pioneer, t.engine, ["Mover"], ["X"], "")),

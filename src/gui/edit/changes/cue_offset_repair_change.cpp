@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/cue_offset_repair_change.hpp"
+#include "gui/product_names.hpp"
 
 #include <cstdio>
 
@@ -60,7 +61,7 @@ QString CueOffsetRepairChange::id() const
 QString CueOffsetRepairChange::description() const
 {
     const QString side = m_side == CueOffsetSide::Engine
-        ? QStringLiteral("Engine")
+        ? productName(domain::product_names::kEngineDj)
         : QString::fromStdString(domain::catalogDisplayName(target().format));
     const domain::Track &track = target();
     return QStringLiteral("Move %1 %2 on %3 \"%4\" to where the sound puts them")

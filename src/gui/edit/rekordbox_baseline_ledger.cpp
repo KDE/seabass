@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/rekordbox_baseline_ledger.hpp"
+#include "gui/product_names.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -80,12 +81,12 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     }
     const QString failed = QStringLiteral(
         "This save's cue, rating and comment writes onto rekordbox could not be recorded in the stick's rekordbox baseline "
-        "(%1). Sync after Rekordbox Export will not know Seabass wrote them, and asks rather than restores.");
+        "(%1). Sync after %2 Export will not know Seabass wrote them, and asks rather than restores.");
     const std::string stickRoot = ctx.stickRoot();
     std::string error;
     auto baseline = infrastructure::local::readRekordboxBaseline(pathFromUtf8(stickRoot), &error);
     if (!error.empty()) {
-        return failed.arg(QString::fromStdString(error));
+        return failed.arg(QString::fromStdString(error), productName(domain::product_names::kRekordbox));
     }
     if (!baseline) {
         return {};  // gone since the save started; nothing to merge into
@@ -98,7 +99,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     if (current) {
         const auto now = infrastructure::engine::readRekordboxImportState({}, ctx.rekordboxPath().toStdString());
         if (!now.hasRekordboxLibrary) {
-            return failed.arg(QStringLiteral("export.pdb could not be read after the save"));
+            return failed.arg(QStringLiteral("export.pdb could not be read after the save"), productName(domain::product_names::kRekordbox));
         }
         baseline->pdbSequence = now.librarySequence;
         sequenceNote = "sequence now " + std::to_string(now.librarySequence);
@@ -109,7 +110,7 @@ QString recordOriginLedger(SaveContext &ctx, const BaselineAtSaveStart &start, c
     if (!infrastructure::local::writeRekordboxBaseline(
             pathFromUtf8(stickRoot), *baseline, [&](const std::string &path) { ctx.backupOnce(path, label); },
             &error)) {
-        return failed.arg(QString::fromStdString(error));
+        return failed.arg(QString::fromStdString(error), productName(domain::product_names::kRekordbox));
     }
     ctx.log().record("rekordbox baseline: recorded " + std::to_string(writes.size() - unlisted.size())
                      + " of Seabass's own write(s), " + std::to_string(unlisted.size()) + " for tracks it does not list; "

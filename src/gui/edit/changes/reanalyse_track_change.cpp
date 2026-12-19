@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/reanalyse_track_change.hpp"
+#include "gui/product_names.hpp"
 
 #include <QVariantList>
 #include <QVariantMap>
@@ -1515,7 +1516,7 @@ ChangeOutcome ReanalyseTrackChange::apply(SaveContext &ctx)
                 mendedFromEngine += (mendedFromEngine.empty() ? "" : ", ") + m.datPath;
             }
             if (rescued.leftInPlace || rescued.leftInEngine) {
-                const QString where = rescued.leftInEngine          ? QStringLiteral("Engine")
+                const QString where = rescued.leftInEngine          ? productName(domain::product_names::kEngineDj)
                     : *rescued.leftInPlace < analysisFiles ? QStringLiteral("another analysis file of the track")
                                                            : QStringLiteral("Device Library Plus");
                 mendedNotTaken.emplace_back(m.datPath, where);

@@ -721,7 +721,7 @@ int main(int argc, char **argv)
                 assert(pdb.removeTrack(static_cast<uint32_t>(std::stoul(copies.at("rekordbox").sourceId))));
                 assert(pdb.commit());
             }
-            const std::string name = lost == "onelibrary" ? "OneLibrary" : lost == "engine" ? "Engine" : "export.pdb";
+            const std::string name = lost == "onelibrary" ? "OneLibrary" : lost == "engine" ? "Engine DJ" : "export.pdb";
             const auto result = saveChanges({staged}, s.pioneerQ(), s.engineQ());
             if (!result.error.contains(QString::fromStdString(name + " no longer lists"))) {
                 std::cerr << lost << ": " << result.error.toStdString() << "\n";

@@ -2221,7 +2221,7 @@ void syncEmptyDatNamesLibrary()
     check(!leftAloneNote.isEmpty(),
           "sync empty dat names library: the summary has the left-alone note: "
               + result.notes.join(QLatin1Char('|')).toStdString());
-    check(leftAloneNote.contains(QStringLiteral("Rekordbox")),
+    check(leftAloneNote.contains(QStringLiteral("DeviceLibrary")),
           "sync empty dat names library: the note names the library left alone: " + leftAloneNote.toStdString());
     check(!leftAloneNote.contains(QStringLiteral("Engine")),
           "sync empty dat names library: the note names only that library: " + leftAloneNote.toStdString());

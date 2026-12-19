@@ -127,7 +127,7 @@ Page {
     // "" when nothing does: the box then says what it shows.
     function boxOffReason(tickable, writing, otherPage, staged, readOnly) {
         if (tickable === 0) {
-            return "Nothing here to copy: only tracks in the Engine library can be ticked";
+            return "Nothing here to copy: only tracks in the " + FormatLabels.engineDjLibrary + " can be ticked";
         }
         if (writing) {
             return "Saving changes: wait until it is done";
@@ -774,7 +774,7 @@ Page {
                 selected: trackRow.model.ticked
                 selectTooltip: trackRow.conflict ? "rekordbox export and OneLibrary disagree about this track in this playlist"
                     : trackRow.matched ? "Copy this track's beat grid and waveform"
-                    : "Not in the Engine library yet: sync the libraries first"
+                    : "Not in the " + FormatLabels.engineDjLibrary + " yet: sync the libraries first"
                 onSelectionToggled: selected => root.controller.setTicked(trackRow.rekordboxId, selected)
 
                 // The cover plays rekordbox's copy of the track (#133),
@@ -967,7 +967,7 @@ Page {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: "Engine" + root.gridFactsText(trackRow.engineSide)
+                            text: FormatLabels.label("engine") + root.gridFactsText(trackRow.engineSide)
                             color: Theme.textMuted
                             font.pointSize: Theme.fontSmall
                         }
@@ -990,7 +990,7 @@ Page {
                                 ? root.controller.engineBeatTicks(trackRow.engineAskedFor, engineLane.width) : []
                             missingText: !engineLane.ready ? "Reading..."
                                 : trackRow.engineSide.readFailed === true ? "Engine's analysis could not be read"
-                                : trackRow.engineSide.hasEngineTrack !== true ? "Not in the Engine library"
+                                : trackRow.engineSide.hasEngineTrack !== true ? "Not in the " + FormatLabels.engineDjLibrary
                                 : "Engine has no waveform for this track"
                             // Where Engine's own copy of the track is
                             // damaged (#197): its file in the Engine library.
@@ -1179,7 +1179,7 @@ Page {
     // another beat of the bar is said separately.
     function comparisonText(matched, rekordbox, engine) {
         if (!matched) {
-            return "Not in the Engine library yet: there is nothing to compare with.";
+            return "Not in the " + FormatLabels.engineDjLibrary + " yet: there is nothing to compare with.";
         }
         if (!rekordbox || rekordbox.ready !== true || !engine || engine.ready !== true) {
             return "Reading both analyses...";
@@ -1188,7 +1188,7 @@ Page {
             return "Engine's analysis of this track could not be read. Is the stick still there?";
         }
         if (engine.hasEngineTrack !== true) {
-            return "Not in the Engine library yet: there is nothing to compare with.";
+            return "Not in the " + FormatLabels.engineDjLibrary + " yet: there is nothing to compare with.";
         }
         if (rekordbox.hasGrid !== true && engine.hasGrid !== true) {
             return "Neither library has a beat grid for this track.";

@@ -65,7 +65,7 @@ PreferencesCategory {
                     + "recording when their stored lengths are this close."
                 explanationText:
                     "## Why it is not zero\n\n"
-                    + "Rekordbox and Engine DJ record slightly different lengths for one and the same "
+                    + FormatLabels.rekordbox + " and " + FormatLabels.engineDj + " record slightly different lengths for one and the same "
                     + "file, and a length read from a file's tags differs again from one its DJ "
                     + "software computed. Two seconds absorbs that without letting a radio edit pass "
                     + "for an extended mix.\n\n"
@@ -268,9 +268,11 @@ PreferencesCategory {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: Theme.textMuted
-            text: "Sync after Rekordbox Export then also gives the tracks it adds to Engine or updates there "
-                + "rekordbox's analysis, Sync Cue Points the tracks whose cues it copies to Engine, and Create "
-                + "Engine Library every track it creates. Engine's own analysis of a track is kept on the stick "
+            text: "Sync after " + FormatLabels.rekordbox + " Export then also gives the tracks it adds to "
+                + FormatLabels.label("engine") + " or updates there "
+                + "rekordbox's analysis, Sync Cue Points the tracks whose cues it copies to " + FormatLabels.label("engine")
+                + ", and Create " + FormatLabels.engineDjLibrary + " every track it creates. "
+                + FormatLabels.label("engine") + "'s own analysis of a track is kept on the stick "
                 + "first and can be put back on the Beat Grids & Waveforms page. A beat grid locked or moved "
                 + "on the player is left alone, and a track the player has not analysed yet, a new one "
                 + "included, is only completed with both on."

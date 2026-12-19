@@ -179,7 +179,7 @@ std::string formatCuePosition(double positionMs);
 bool sameCuesAsRead(const std::vector<CuePoint> &asRead, const std::vector<CuePoint> &now, double withinMs,
                     bool positions = true);
 
-// "rekordbox", "Engine", "OneLibrary": a Track::format the way reasons
+// "rekordbox", "Engine DJ", "OneLibrary": a Track::format the way reasons
 // name it.
 std::string catalogDisplayName(const std::string &format);
 

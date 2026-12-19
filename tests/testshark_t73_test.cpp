@@ -304,7 +304,7 @@ std::string describe(const Row &row)
         }
         std::string operator()(const d::MetadataEdit &e) const
         {
-            const std::string to = e.direction == d::MetadataEdit::Direction::ToEngine ? "Engine" : "rekordbox";
+            const std::string to = e.direction == d::MetadataEdit::Direction::ToEngine ? "Engine DJ" : "rekordbox";
             if (e.field == d::MetadataEdit::Field::Rating) {
                 return "rating to " + to + " " + e.pathKey + ": "
                     + (e.rating ? std::to_string(*e.rating) : std::string("none"));

@@ -79,11 +79,7 @@ Page {
         scanDepth: root.ownScanDepth
     }
 
-    function formatLabel(format) {
-        if (format === "engine") return "Engine OS";
-        if (format === "onelibrary") return "OneLibrary";
-        return "DeviceLibrary";
-    }
+    function formatLabel(format) { return FormatLabels.label(format); }
     function pathForFormat(format) {
         return format === "engine" ? root.enginePath : root.rekordboxPath;
     }

@@ -1082,7 +1082,7 @@ TestCase {
         // After a restart (a fresh read): Engine reads "Fresh" as a folder,
         // not a playlist.
         verify(stickFixture.playlistsIn(stick, "engine").indexOf("Fresh") < 0,
-               "Fresh is no playlist in Engine: " + JSON.stringify(stickFixture.playlistsIn(stick, "engine")));
+               "Fresh is no playlist in Engine DJ: " + JSON.stringify(stickFixture.playlistsIn(stick, "engine")));
         // No track goes into it: asked of a fresh controller, so the
         // refusal comes from the mark on the stick, not this session's
         // memory of making the folder.
@@ -1090,7 +1090,7 @@ TestCase {
         edits2.discardLeftOverEdits(pioneer, engine);
         edits2.addToPlaylist(pioneer, engine, "Fresh", picked[0], "Picked's", -1);
         const said = settledEdits(edits2);
-        verify(said.indexOf("\"Fresh\" is a folder in rekordbox, OneLibrary and Engine, not a playlist, so it takes no tracks") === 0, said);
+        verify(said.indexOf("\"Fresh\" is a folder in rekordbox, OneLibrary and Engine DJ, not a playlist, so it takes no tracks") === 0, said);
         compare(session.pendingCount, 0, "nothing staged");
         edits2.destroy();
         wait(50);
@@ -1101,8 +1101,8 @@ TestCase {
         saved(session);
         const enginePlaylists = stickFixture.playlistsIn(stick, "engine");
         verify(enginePlaylists.indexOf("Fresh/Picked") >= 0,
-               "Fresh/Picked is a playlist in Engine: " + JSON.stringify(enginePlaylists));
-        verify(enginePlaylists.indexOf("Fresh") < 0, "Fresh is still no playlist (a folder) in Engine");
+               "Fresh/Picked is a playlist in Engine DJ: " + JSON.stringify(enginePlaylists));
+        verify(enginePlaylists.indexOf("Fresh") < 0, "Fresh is still no playlist (a folder) in Engine DJ");
         compare(stickFixture.engineFolderMarks(stick).length, 2, "the marks survived the move");
         // The player puts tracks into the other marked folder, which holds
         // no child: a playlist now. A read never writes the store, so the
@@ -1120,7 +1120,7 @@ TestCase {
         const enginePlaylists2 = stickFixture.playlistsIn(stick, "engine");
         verify(enginePlaylists2.indexOf("Picked") >= 0 && enginePlaylists2.indexOf("Fresh/Picked") < 0,
                "Picked is back at the top level: " + JSON.stringify(enginePlaylists2));
-        verify(enginePlaylists2.indexOf("Fresh") < 0, "Fresh is still a folder in Engine");
+        verify(enginePlaylists2.indexOf("Fresh") < 0, "Fresh is still a folder in Engine DJ");
         compare(stickFixture.engineFolderMarks(stick).length, 1,
                 "the save dropped the mark of the row that gained tracks; the folder's own stays");
         edits.discardLeftOverEdits(pioneer, engine);
@@ -1145,7 +1145,7 @@ TestCase {
         saved(session);
         compare(stickFixture.engineFolderMarks(stick).length, 1, "the save wrote one mark");
         verify(stickFixture.playlistsIn(stick, "engine").indexOf("Fresh") < 0,
-               "Fresh is no playlist in Engine (a folder through its mark)");
+               "Fresh is no playlist in Engine DJ (a folder through its mark)");
         // Undo Last Save takes the folder and its mark back.
         verify(session.canUndo);
         undone(session);
@@ -1161,7 +1161,7 @@ TestCase {
         saved(session);
         compare(stickFixture.engineFolderMarks(stick).length, 0, "no mark for the reused id");
         verify(stickFixture.playlistsIn(stick, "engine").indexOf("Reused") >= 0,
-               "the reused id is a playlist in Engine: " + JSON.stringify(stickFixture.playlistsIn(stick, "engine")));
+               "the reused id is a playlist in Engine DJ: " + JSON.stringify(stickFixture.playlistsIn(stick, "engine")));
         edits.discardLeftOverEdits(pioneer, engine);
     }
 
@@ -1248,7 +1248,7 @@ TestCase {
         const refused = (titles, parent) => {
             edits.movePlaylist(pioneer, engine, titles, parent, "");
             tryCompare(edits, "busy", false, 60000);
-            verify(edits.errorMessage.indexOf("More than one playlist is called \"AC/DC\" (in Engine)") === 0,
+            verify(edits.errorMessage.indexOf("More than one playlist is called \"AC/DC\" (in Engine DJ)") === 0,
                    edits.errorMessage);
             compare(session.pendingCount, 0);
         };
@@ -1645,9 +1645,9 @@ TestCase {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");
         verify(stickFixture.plantFolder(stick, "Grown", "rekordbox"));
-        verify(stickFixture.fillEnginePlaylist(stick, "Grown", 2) > 0, "Engine's Grown lists tracks");
+        verify(stickFixture.fillEnginePlaylist(stick, "Grown", 2) > 0, "Engine DJ's Grown lists tracks");
         verify(stickFixture.plantFolder(stick, "Both Ways", "engine"));
-        verify(stickFixture.fillEnginePlaylist(stick, "Both Ways", 2) > 0, "Engine's Both Ways lists tracks");
+        verify(stickFixture.fillEnginePlaylist(stick, "Both Ways", 2) > 0, "Engine DJ's Both Ways lists tracks");
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
@@ -1833,7 +1833,7 @@ TestCase {
         edits.createFolder(pioneer, engine, "Inner", ["Only Here"]);
         const said = settledEdits(edits);
         verify(said.indexOf("\"Only Here\" is a folder in rekordbox but there is no \"Only Here\" in OneLibrary and "
-                            + "Engine") === 0, said);
+                            + "Engine DJ") === 0, said);
         compare(session.pendingCount, 0, "nothing is staged");
         compare(edits.stagedTreeEdits().length, 0);
         edits.discardLeftOverEdits(pioneer, engine);

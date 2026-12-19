@@ -268,8 +268,8 @@ void testAcrossCatalogs(const fs::path &pioneer, const fs::path &engineLibrary)
         }
     }
     assert(!chip.isEmpty());
-    assert(chip.value("label") == QStringLiteral("Engine: Playlist 010"));
-    assert(chip.value("catalog") == QStringLiteral("Engine"));
+    assert(chip.value("label") == QStringLiteral("Engine DJ: Playlist 010"));
+    assert(chip.value("catalog") == QStringLiteral("Engine DJ"));
     assert(chip.value("shared").toInt() == 46);
     // Most alike first: Engine's 010 and OneLibrary's own copy of the
     // list (its playlists were named on their own as well) share 46 each
@@ -292,7 +292,7 @@ void testAcrossCatalogs(const fs::path &pioneer, const fs::path &engineLibrary)
     assert(controller.onlyACount() == 3);
     assert(controller.onlyBCount() == 4);
     assert(controller.verdict().startsWith(QStringLiteral("46 shared. Playlist 000 (DeviceLibrary) has 3 the other lacks, "
-                                                          "Playlist 010 (Engine) has 4")));
+                                                          "Playlist 010 (Engine DJ) has 4")));
     // Each side's row is that side's track: positions in its own list.
     int sameRows = 0;
     controller.setFoldIdentical(false);

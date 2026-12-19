@@ -238,8 +238,9 @@ Page {
             Label {
                 objectName: "aboutIntro"
                 text: "Confidently move between Pioneer and Denon DJ ecosystems. Seabass works on the "
-                    + "library that is already on your USB stick, keeping the Rekordbox and Engine DJ "
-                    + "copies of it in step. Seabass provides the tools that others forgot to hand to you."
+                    + "library that is already on your USB stick, keeping the " + FormatLabels.rekordbox + " and "
+                    + FormatLabels.engineDj + " copies of it in step. Seabass provides the tools that others "
+                    + "forgot to hand to you."
                 wrapMode: Text.WordWrap
                 font.italic: true
                 font.pointSize: Theme.baseFontPointSize * 1.1
@@ -380,7 +381,8 @@ Page {
             }
 
             Label {
-                text: "Rekordbox is a trademark of AlphaTheta Corporation. Engine DJ is a trademark of "
+                text: FormatLabels.rekordbox + " is a trademark of AlphaTheta Corporation. "
+                    + FormatLabels.engineDj + " is a trademark of "
                     + "inMusic Brands, Inc. TIDAL is a trademark of TIDAL Music AS. Seabass is an "
                     + "independent, unofficial tool and is not affiliated with, endorsed by, or "
                     + "sponsored by any of them."

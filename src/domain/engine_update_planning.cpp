@@ -1147,7 +1147,7 @@ private:
         EngineUpdateConflict conflict;
         conflict.header = makeHeader(playlistItemKey(id), false, true, EngineUpdateReason::EnginePathAmbiguous,
                                      engineName + " has " + std::to_string(countAt(enginePath)) + " playlists at "
-                                         + quoted(enginePath) + ": rename one in " + engineName + " DJ first",
+                                         + quoted(enginePath) + ": rename one in " + engineName + " first",
                                      state);
         // A refusal: no buttons, the reason says what to do.
         out.conflicts.push_back(std::move(conflict));
@@ -1171,7 +1171,7 @@ private:
                 + quoted(own.back()) + ", and " + engineName + " has one " + placeOf(twin.titles) + " as "
                 + quoted(twin.titles.back()) + ". Both are spelled " + quoted(r.path) + ", which is how "
                 + engineName + "'s changes find a playlist, so Seabass does not write this one: rename one of them "
-                  "in rekordbox or " + engineName + " DJ, then sync again",
+                  "in rekordbox or " + engineName + ", then sync again",
             state, parentDeps);
         // A refusal: no buttons, the reason says what to do.
         out.conflicts.push_back(std::move(conflict));
@@ -1205,7 +1205,7 @@ private:
                   "not delete the folder yet: save with those ticked, then sync again";
         } else if (!plainDelete(b, rekordboxPaths)) {
             why = engineName + "'s " + quoted(b.path) + " is not as Seabass last recorded it, so Seabass does not "
-                  "delete it: delete or rename it in " + engineName + " DJ, then sync again";
+                  "delete it: delete or rename it in " + engineName + ", then sync again";
         } else if (!parent.empty() && countAt(parent) == 0 && parentMadeHere) {
             why = "its folder " + quoted(parent) + " is not in " + engineName
                 + " yet, so Seabass does not replace the one with the other in this save: save the rest, then sync "
@@ -1218,7 +1218,7 @@ private:
             return;
         } else if (!parent.empty() && countAt(parent) > 1) {
             why = engineName + " has " + std::to_string(countAt(parent)) + " playlists at " + quoted(parent)
-                + ": rename one in " + engineName + " DJ first";
+                + ": rename one in " + engineName + " first";
         } else {
             why = "some of its tracks cannot be put into " + engineName
                 + ", so Seabass does not make it yet: their own rows say why";
@@ -2445,7 +2445,7 @@ private:
                             + engineName + "'s copy holds " + names
                             + ", which this sync does not delete or move out of it; deleting it would take "
                             + (leftInside.size() == 1 ? "that" : "them") + " along. Delete or move "
-                            + (leftInside.size() == 1 ? "it" : "them") + " in " + engineName + " DJ first",
+                            + (leftInside.size() == 1 ? "it" : "them") + " in " + engineName + " first",
                         state);
                     // A refusal: no buttons, the reason says what to do.
                     out.conflicts.push_back(std::move(conflict));

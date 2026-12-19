@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/rekordbox_export_sync_list_model.hpp"
+#include "gui/product_names.hpp"
 
 #include <algorithm>
 #include <array>
@@ -874,7 +875,8 @@ void RekordboxExportSyncListModel::appendImportedRowGroup(const domain::EngineUp
             }
         }
     }
-    header.reasonText = gone ? "Rekordbox no longer has this playlist. " + engineName + " imported these " + count
+    header.reasonText = gone ? std::string(domain::product_names::kRekordbox) + " no longer has this playlist. "
+            + engineName + " imported these " + count
             + " tracks from rekordbox, which no longer lists them; no earlier record says whether they were "
               "removed there"
                              : engineName + "'s copy of this playlist holds " + count
@@ -1591,7 +1593,8 @@ QStringList RekordboxExportSyncListModel::detailsOf(const Row &row) const
         lines << row.groupRekordboxLabel + QStringLiteral(" (rekordbox's side):");
         lines << QStringLiteral("  removes each track from Engine's library and from every Engine playlist; "
                                 "the files stay on the stick");
-        lines << row.groupEngineLabel + QStringLiteral(" (Engine's side):");
+        lines << row.groupEngineLabel + QStringLiteral(" (") + productName(domain::product_names::kEngineDj)
+            + QStringLiteral("'s side):");
         lines << QStringLiteral("  writes nothing; Engine keeps what it has");
         lines << QStringLiteral("Tracks:");
         for (const auto &member : row.group) {
@@ -1644,7 +1647,7 @@ QStringList RekordboxExportSyncListModel::detailsOf(const Row &row) const
             return lines;
         }
         side(QStringLiteral("rekordbox's side"), c.rekordboxSide, c.rekordboxChoice);
-        side(QStringLiteral("Engine's side"), c.engineSide, c.engineChoice);
+        side(productName(domain::product_names::kEngineDj) + QStringLiteral("'s side"), c.engineSide, c.engineChoice);
         return lines;
     }
     if (row.section == Section::EngineOnlyPlaylists) {
@@ -1662,7 +1665,7 @@ QStringList RekordboxExportSyncListModel::detailsOf(const Row &row) const
     if (row.section == Section::NotAdded) {
         lines << QStringLiteral("Not added; nothing is written");
         lines << QStringLiteral("Why: ") + why;
-        lines << QStringLiteral("Rekordbox expects: ") + row.detail;
+        lines << productName(domain::product_names::kRekordbox) + QStringLiteral(" expects: ") + row.detail;
         return lines;
     }
     if (!row.edit) {

@@ -96,7 +96,7 @@ DjWorkloadScore scoreDjWorkload(const StickPerformanceMeasurement &measurement, 
 // the sources are listed in the design note under docs/design.
 struct PlayerAdvisory
 {
-    std::string group;    // "Device Library players"
+    std::string group;    // "DeviceLibrary players"
     std::string players;  // "CDJ-2000 · NXS · NXS2 · XDJ-1000MK2 · XDJ-XZ · XDJ-RX3 · CDJ-3000"
     Verdict verdict = Verdict::Unknown;
     std::string summary;  // one or two sentences, complete, ending in a full stop

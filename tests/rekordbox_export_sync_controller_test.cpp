@@ -255,9 +255,9 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
     assert(!controller.hasBaseline());
     assert(controller.currentSequence() == 15132);
     assert(controller.introText()
-           == QStringLiteral("No earlier record of this stick. What rekordbox has and Engine lacks is taken as added in "
-                             "rekordbox and is selected; what Engine has and rekordbox lacks is left for you to "
-                             "decide. Anything you leave undecided counts as Engine's own from now on and is not "
+           == QStringLiteral("No earlier record of this stick. What rekordbox has and Engine DJ lacks is taken as added in "
+                             "rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to "
+                             "decide. Anything you leave undecided counts as Engine DJ's own from now on and is not "
                              "asked again."));
     assert(count(controller, "playlists") == FixtureCreates);
     assert(firstRow(controller, Section::Playlists, QStringLiteral("createPlaylist")) >= 0);
@@ -395,17 +395,17 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
             }
         }
         // An imported row rekordbox no longer lists, on a row of its own.
-        assert(pairs.count({QStringLiteral("Remove this track from Engine"), QStringLiteral("Keep it in Engine")}));
+        assert(pairs.count({QStringLiteral("Remove this track from Engine DJ"), QStringLiteral("Keep it in Engine DJ")}));
         // A member only Engine's playlist holds.
-        assert(pairs.count({QStringLiteral("Take it out of \"Playlist 007\" in Engine"),
+        assert(pairs.count({QStringLiteral("Take it out of \"Playlist 007\" in Engine DJ"),
                             QStringLiteral("Keep it in \"Playlist 007\"")}));
         // Three rekordbox playlists spelled alike at one path.
-        assert(pairs.count({QStringLiteral("Create one Engine playlist \"Playlist\" holding all 3 of them"),
-                            QStringLiteral("Leave Engine without \"Playlist\"")}));
+        assert(pairs.count({QStringLiteral("Create one Engine DJ playlist \"Playlist\" holding all 3 of them"),
+                            QStringLiteral("Leave Engine DJ without \"Playlist\"")}));
         assert(imported >= 0);
         const QStringList lines = controller.rows()->details(imported);
-        assert(lines.contains(QStringLiteral("Remove this track from Engine (rekordbox's side):")));
-        assert(lines.contains(QStringLiteral("Keep it in Engine (Engine's side):")));
+        assert(lines.contains(QStringLiteral("Remove this track from Engine DJ (rekordbox's side):")));
+        assert(lines.contains(QStringLiteral("Keep it in Engine DJ (Engine DJ's side):")));
     }
     std::cout << "case 1 (the fixture's proposal: 1 create, 925 members, 1245 conflicts on 959 rows, 1160 kept, 17 Engine-only playlists, 953 ticked) OK\n";
 
@@ -515,8 +515,8 @@ void testProposalTicksAndAnswers(const fs::path &fixture)
         const QModelIndex at = controller.rows()->index(groupRow);
         assert(at.data(RekordboxExportSyncListModel::IsConflictRole).toBool());
         assert(at.data(RekordboxExportSyncListModel::RekordboxChoiceLabelRole).toString()
-               == QStringLiteral("Remove these %1 tracks from Engine").arg(memberKeys.size()));
-        assert(at.data(RekordboxExportSyncListModel::EngineChoiceLabelRole).toString() == QStringLiteral("Keep them in Engine"));
+               == QStringLiteral("Remove these %1 tracks from Engine DJ").arg(memberKeys.size()));
+        assert(at.data(RekordboxExportSyncListModel::EngineChoiceLabelRole).toString() == QStringLiteral("Keep them in Engine DJ"));
         const QStringList lines = at.data(RekordboxExportSyncListModel::DetailsRole).toStringList();
         assert(lines.front().startsWith(QStringLiteral("Why: ")));
         assert(lines.contains(QStringLiteral("Tracks:")));
@@ -1026,7 +1026,7 @@ void testOrderAndDetails()
     expect(0, {QStringLiteral("Why: test"), QStringLiteral("Take it out (rekordbox's side):"),
                QStringLiteral("  Takes Second Song out of \"Warm Up\" on Engine"), QStringLiteral("  Position on Engine: #2"),
                QStringLiteral("  The track stays in the library"), QStringLiteral("  File: Contents/second.mp3"),
-               QStringLiteral("Keep it (Engine's side):"), QStringLiteral("  writes nothing; Engine keeps what it has")});
+               QStringLiteral("Keep it (Engine DJ's side):"), QStringLiteral("  writes nothing; Engine keeps what it has")});
     // Not in the bar until answered; answered toward rekordbox it is a
     // membership remove, and removed.
     assert(model.categoryCounts().value("removed").toInt() == 0);
@@ -1117,7 +1117,7 @@ void testOrderOnFirstRun(const fs::path &fixture)
         }
         assert(row.header.key == seabass::domain::orderItemKey(pdbId));
         assert(row.included && row.header.checkedByDefault && !row.header.conflict);
-        assert(row.header.reasonText == "The two orders differ (2 tracks move); Engine takes rekordbox's order");
+        assert(row.header.reasonText == "The two orders differ (2 tracks move); Engine DJ takes rekordbox's order");
         const auto &edit = std::get<seabass::domain::MembershipEdit>(*row.edit);
         assert(edit.playlistPath == playlistPath);
         (edit.kind == seabass::domain::MembershipEdit::Kind::Remove ? takes : puts) += 1;
@@ -1146,7 +1146,7 @@ void testOrderOnFirstRun(const fs::path &fixture)
         keptAsEngines = keptAsEngines
             || (row.section == Section::EngineOwnKept
                 && row.header.reasonText
-                    == "Engine changed the order of \"" + playlistPath + "\" after Seabass last recorded the stick");
+                    == "Engine DJ changed the order of \"" + playlistPath + "\" after Seabass last recorded the stick");
     }
     assert(keptAsEngines);
     std::cout << "case 8 (an order without a record: rekordbox's, checked; left unticked, recorded as rekordbox "
@@ -2081,7 +2081,7 @@ void testWaitingAnswers()
     d::EngineUpdateConflict c;
     c.header = header("playlist:2", {"playlist:1"}, true);
     c.rekordboxSide = "Create \"F/G\"";
-    c.engineSide = "Leave Engine without \"F/G\"";
+    c.engineSide = "Leave Engine DJ without \"F/G\"";
     c.rekordboxChoice.emplace_back(create("playlist:2", 2, "F/G", {"playlist:1"}));
     proposal.conflicts.push_back(c);
     proposal.playlistsToCreate.push_back(create("playlist:3", 3, "F/H", {"playlist:1"}));

@@ -197,14 +197,14 @@ TestCase {
         const note = findChild(decision, "rowNote");
         verify(note !== null, "the decision row has no reason line");
         verify(note.visible, "the reason line is hidden");
-        compare(note.text, "Pad 2: rekordbox 2:00.000, Engine 2:30.000; Pad 4: rekordbox 4:20.000, Engine 5:00.000; "
-                + "Pad 5: rekordbox 5:30.000, Engine empty");
+        compare(note.text, "Pad 2: rekordbox 2:00.000, Engine DJ 2:30.000; Pad 4: rekordbox 4:20.000, Engine DJ 5:00.000; "
+                + "Pad 5: rekordbox 5:30.000, Engine DJ empty");
         compare(note.font.pointSize, Theme.fontSmall);
         compare(note.maximumLineCount, 2);
         const title = findChild(decision, "rowTitle");
         verify(note.mapToItem(page, 0, 0).y > title.mapToItem(page, 0, 0).y, "the reason sits under the title");
         compare(xIn(page, note), xIn(page, title), "and on the title's line");
-        compare(findChild(list.itemAtIndex(1), "rowNote").text, "Pad 2: Engine 2:20.000, rekordbox 2:12.000",
+        compare(findChild(list.itemAtIndex(1), "rowNote").text, "Pad 2: Engine DJ 2:20.000, rekordbox 2:12.000",
                 "named in the pair's own order, as the row lists the two sides");
         compare(findChild(list.itemAtIndex(2), "rowNote").visible, false, "a ready track has no reason line");
     }
@@ -216,7 +216,7 @@ TestCase {
         row.expanded = true;
         waitForRendering(page);
         compare(findChild(row, "panelSentence").text,
-                "Adds 3 hot cues from Engine and keeps the 1 cue DeviceLibrary already has. "
+                "Adds 3 hot cues from Engine DJ and keeps the 1 cue DeviceLibrary already has. "
                 + "Nothing is written until Save.");
     }
 
@@ -242,7 +242,7 @@ TestCase {
         tryCompare(controller, "stagedCount", 1, 2000);
         compare(controller.selectedCount, 5, "the hidden ticked tracks stay ticked and unstaged");
         var notice = findChild(page, "cuesLeftOutDialog");
-        verify(!notice.opened, "the shown track fits on Engine's pads, so nothing to say");
+        verify(!notice.opened, "the shown track fits on Engine DJ's pads, so nothing to say");
         controller.unstage(0);
     }
 
@@ -639,7 +639,7 @@ TestCase {
             verify(row !== null, "row " + r + " was not built");
             compare(row.title, "Analysis Only " + (r + 1));
             verify(row.analysisOnly);
-            compare(row.directionText, "DeviceLibrary → Engine");
+            compare(row.directionText, "DeviceLibrary → Engine DJ");
             compare(row.cueSummary, "cues in step", "no cue counts invented");
             compare(findChild(row, "rowNote").text, notes[r]);
             compare(findChild(row, "rowNote").visible, true);
@@ -994,7 +994,7 @@ TestCase {
         verify(top !== null && String(top).indexOf("CuesAtZeroPage") >= 0,
                "the pushed page is Cues at 0:00, found: " + top);
         compare(top.stickLabel, "TESTSTICK", "for this stick");
-        compare(top.hubLabel, "Sync after Rekordbox Export", "the breadcrumb's way back is this page");
+        compare(top.hubLabel, "Sync after rekordbox Export", "the breadcrumb's way back is this page");
     }
 
     // With staged changes the leave guard asks first: the unsaved-changes

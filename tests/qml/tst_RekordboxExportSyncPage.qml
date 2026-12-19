@@ -195,9 +195,9 @@ TestCase {
         listOf(page).positionViewAtBeginning();
         const intro = findChild(page.header, "introLabel");
         tryVerify(() => intro.visible, 2000, "the header unfolds at the top");
-        compare(intro.text, "No earlier record of this stick. What rekordbox has and Engine lacks is taken as added "
-                + "in rekordbox and is selected; what Engine has and rekordbox lacks is left for you to decide. "
-                + "Anything you leave undecided counts as Engine's own from now on and is not asked again.");
+        compare(intro.text, "No earlier record of this stick. What rekordbox has and Engine DJ lacks is taken as added "
+                + "in rekordbox and is selected; what Engine DJ has and rekordbox lacks is left for you to decide. "
+                + "Anything you leave undecided counts as Engine DJ's own from now on and is not asked again.");
         verify(intro.visible);
         compare(findChild(page.header, "conflictFigure").value, "959");
         compare(findChild(page.header, "checkedFigure").value, "952");
@@ -306,7 +306,7 @@ TestCase {
         compare(rowData(page, answered, "resolvedSide"), "rekordbox");
         item = rowItem(page, answered);
         compare(findChild(item, "chosenSideLabel").visible, true);
-        compare(findChild(item, "chosenSideLabel").text, "Rekordbox's side chosen");
+        compare(findChild(item, "chosenSideLabel").text, "rekordbox's side chosen");
         compare(findChild(item, "rekordboxChoiceButton").highlighted, true);
         const removal = firstRowWhere(page, (i) => rowData(page, i, "section") === "tracksToRemove"
             && rowData(page, i, "fromConflict"));
@@ -328,8 +328,8 @@ TestCase {
         const page = openOnAFreshCopy();
         const explanation = findChild(page.header, "explanationLabel");
         verify(explanation.visible);
-        compare(explanation.text, "Rekordbox has changed the library on this stick. This page brings everything back "
-                + "in step with Engine.");
+        compare(explanation.text, "rekordbox has changed the library on this stick. This page brings everything back "
+                + "in step with Engine DJ.");
         compare(explanation.color, Theme.text);
         verify(explanation.mapToItem(page, 0, 0).y < findChild(page.header, "introLabel").mapToItem(page, 0, 0).y,
                "it comes before the intro");
@@ -388,8 +388,8 @@ TestCase {
         const engineAll = findChild(header, "engineSideForAllButton");
         const clearAll = findChild(header, "clearAllChoicesButton");
         verify(rekordboxAll.visible && engineAll.visible && clearAll.visible);
-        compare(rekordboxAll.text, "Rekordbox's side for all");
-        compare(engineAll.text, "Engine's side for all");
+        compare(rekordboxAll.text, "rekordbox's side for all");
+        compare(engineAll.text, "Engine DJ's side for all");
         compare(clearAll.text, "Clear all choices");
         compare(clearAll.enabled, false, "nothing to clear yet");
         compare(findChild(sectionHeader(page, "membership"), "rekordboxSideForAllButton").visible, false,
@@ -445,7 +445,7 @@ TestCase {
         const conflictLines = rowData(page, 0, "details");
         verify(conflictLines.indexOf(rowData(page, 0, "rekordboxChoiceLabel") + " (rekordbox's side):") >= 0,
                JSON.stringify(conflictLines));
-        verify(conflictLines.indexOf(rowData(page, 0, "engineChoiceLabel") + " (Engine's side):") >= 0,
+        verify(conflictLines.indexOf(rowData(page, 0, "engineChoiceLabel") + " (Engine DJ's side):") >= 0,
                JSON.stringify(conflictLines));
         if (screenshotDir && screenshotDir.length > 0) {
             mouseClick(findChild(rowItem(page, member), "rowTitle"));
@@ -519,7 +519,7 @@ TestCase {
         verify(note !== null);
         compare(note.visible, false, "nothing staged, nothing said");
         page.controller.setSectionIncluded("cuesToEngine", true);
-        verify(page.controller.checkedCount > 0, "the fixture has cues for Engine");
+        verify(page.controller.checkedCount > 0, "the fixture has cues for Engine DJ");
         mouseClick(findChild(page.header, "stageButton"));
         compare(page.controller.errorMessage, "");
         // The fixture's cue rows onto Engine are 17 tracks rekordbox analysed.
@@ -1069,7 +1069,7 @@ TestCase {
         compare(shownBySection(page)["playlists"], 4, "Playlists opens to its four rows");
         mouseClick(findChild(sectionHeader(page, "cuesToEngine"), "sectionTitle"));
         mouseClick(findChild(sectionHeader(page, "cuesToEngine"), "sectionTitle"));
-        compare(shownBySection(page)["cuesToEngine"], 3, "Cues to Engine opens to its three rows");
+        compare(shownBySection(page)["cuesToEngine"], 3, "Cues to Engine DJ opens to its three rows");
         // Every section folded through its header, then each opened again.
         for (const name of page.sectionOrder) {
             if ((fake.sectionCounts[name] || 0) > 0 && !page.isCollapsed(name)) {
@@ -1236,12 +1236,12 @@ TestCase {
     function test_aCueRowShowsBothCopiesCuesWhenOpened() {
         const page = openOnAFreshCopy();
         const cueRow = firstRowWhere(page, (i) => rowData(page, i, "section") === "cuesToEngine");
-        verify(cueRow >= 0, "the fixture has cues to Engine");
+        verify(cueRow >= 0, "the fixture has cues to Engine DJ");
         const sides = rowData(page, cueRow, "cueSides");
         compare(sides.length, 2);
         compare(sides[0].side, "rekordbox");
         compare(sides[1].side, "engine");
-        compare(sides[1].written, true, "cues to Engine write Engine's copy");
+        compare(sides[1].written, true, "cues to Engine DJ write Engine DJ's copy");
         let item = rowItem(page, cueRow);
         compare(findChild(item, "cueStrips").visible, false, "closed: no strips");
         mouseClick(findChild(item, "rowTitle"));
@@ -1293,13 +1293,13 @@ TestCase {
         compare(findChild(sectionHeader(page, "engineOwnKept"), "sectionChevron").iconName, "arrow-right");
         // What the two never-written sections are, beside their counts.
         const keptNote = findChild(sectionHeader(page, "engineOwnKept"), "sectionNote");
-        compare(keptNote.text, "Engine's own changes. Nothing here is written; Sync Cue Points syncs them back to "
+        compare(keptNote.text, "Engine DJ's own changes. Nothing here is written; Sync Cue Points syncs them back to "
                 + "rekordbox.");
         verify(Qt.colorEqual(String(keptNote.color), String(Theme.textMuted)));
         const onlyHeader = sectionHeader(page, "engineOnlyPlaylists");
-        compare(findChild(onlyHeader, "sectionTitle").text, "Playlists only Engine has");
+        compare(findChild(onlyHeader, "sectionTitle").text, "Playlists only Engine DJ has");
         compare(findChild(onlyHeader, "sectionNote").text,
-                "Rekordbox has no playlist of this name; nothing is written, and nothing is removed");
+                "rekordbox has no playlist of this name; nothing is written, and nothing is removed");
         const countLabel = findChild(onlyHeader, "sectionCount");
         verify(findChild(onlyHeader, "sectionNote").mapToItem(onlyHeader, 0, 0).x
                < countLabel.mapToItem(onlyHeader, 0, 0).x + countLabel.width + 3 * Theme.rowSpacing, "beside the count");
@@ -1381,10 +1381,10 @@ TestCase {
         verify(line.mapToItem(header, 0, 0).y > title.mapToItem(header, 0, 0).y + title.height - 1,
                "under the header's title");
         compare(page.conflictExplanation,
-                "Rekordbox's side makes Engine match what rekordbox has now, for example by removing a track "
-                + "rekordbox no longer lists. Engine's side keeps what Engine has, and for some cues and ratings "
-                + "puts Engine's version back onto rekordbox, or for a playlist rekordbox may have renamed adds "
-                + "rekordbox's beside Engine's.");
+                "rekordbox's side makes Engine DJ match what rekordbox has now, for example by removing a track "
+                + "rekordbox no longer lists. Engine DJ's side keeps what Engine DJ has, and for some cues and ratings "
+                + "puts Engine DJ's version back onto rekordbox, or for a playlist rekordbox may have renamed adds "
+                + "rekordbox's beside Engine DJ's.");
         const info = findChild(header, "conflictInfoButton");
         verify(info.visible);
         compare(info.summaryText, page.conflictExplanation);
@@ -1395,14 +1395,14 @@ TestCase {
         // A row's buttons are its own concrete answer: a track's, and a
         // playlist's worth of them in one row.
         const single = firstRowWhere(page, (i) => rowData(page, i, "kind") === "conflict"
-            && rowData(page, i, "rekordboxChoiceLabel") === "Remove this track from Engine");
+            && rowData(page, i, "rekordboxChoiceLabel") === "Remove this track from Engine DJ");
         verify(single >= 0);
-        compare(findChild(rowItem(page, single), "engineChoiceButton").text, "Keep it in Engine");
+        compare(findChild(rowItem(page, single), "engineChoiceButton").text, "Keep it in Engine DJ");
         const group = firstRowWhere(page, (i) => rowData(page, i, "kind") === "conflictGroup");
         verify(group >= 0);
         const groupItem = rowItem(page, group);
-        verify(/^Remove these \d+ tracks from Engine$/.test(findChild(groupItem, "rekordboxChoiceButton").text));
-        compare(findChild(groupItem, "engineChoiceButton").text, "Keep them in Engine");
+        verify(/^Remove these \d+ tracks from Engine DJ$/.test(findChild(groupItem, "rekordboxChoiceButton").text));
+        compare(findChild(groupItem, "engineChoiceButton").text, "Keep them in Engine DJ");
     }
 
     // The tracks Engine imported that rekordbox no longer lists, asked

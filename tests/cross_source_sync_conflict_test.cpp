@@ -112,7 +112,7 @@ int main()
         assert(!conflict.sourceBHasJunkCue);
         // And says why.
         assert(conflict.reason == SyncPlan::Reason::SourcesDisagree);
-        assert(conflict.reasonText == "rekordbox and Engine would write different cues onto OneLibrary");
+        assert(conflict.reasonText == "rekordbox and Engine DJ would write different cues onto OneLibrary");
         std::cout << "case b (genuine disagreement becomes a conflict, correct assignment) OK\n";
     }
 
@@ -211,7 +211,7 @@ int main()
         choice.match.trackB.format = "engine";
         choice.match.trackB.sourceId = "e1";
         choice.reason = seabass::domain::SyncPlan::Reason::PadsDiffer;
-        choice.reasonText = "Pad 1: rekordbox 0:01.000, Engine 0:05.000";
+        choice.reasonText = "Pad 1: rekordbox 0:01.000, Engine DJ 0:05.000";
         choice.cuesIfAWins = {seabass::domain::CuePoint{seabass::domain::CuePoint::Kind::Hot, 1, 1000.0, "", ""}};
         choice.cuesIfBWins = {seabass::domain::CuePoint{seabass::domain::CuePoint::Kind::Hot, 1, 5000.0, "", ""}};
 
@@ -229,7 +229,7 @@ int main()
         assert(choices[0].cuesFromA.front().positionMs == 1000.0 && "choosing A writes A's hot cues onto B");
         assert(choices[0].cuesFromB.front().positionMs == 5000.0 && "choosing B writes B's hot cues onto A");
         assert(choices[0].reason == seabass::domain::SyncPlan::Reason::PadsDiffer
-               && choices[0].reasonText == "Pad 1: rekordbox 0:01.000, Engine 0:05.000" && "the reason travels");
+               && choices[0].reasonText == "Pad 1: rekordbox 0:01.000, Engine DJ 0:05.000" && "the reason travels");
         std::cout << "case hot-cue-choice (a same-pair hot cue conflict becomes a choice, not a plan) OK\n";
     }
 
@@ -353,7 +353,7 @@ int main()
                 plans, seabass::application::normalizedPathKey);
             assert(choices.size() == 1);
             assert(plans.size() == 1 && plans[0].match.trackA.sourceId == "e2"
-                   && "the Engine->OneLibrary plan for the undecided file waits, whatever its path spelling");
+                   && "the Engine DJ->OneLibrary plan for the undecided file waits, whatever its path spelling");
 
             // Both pairs ask: still one card, the rekordbox one.
             std::vector<SyncPlan> both = {choiceBetween(en, ol), choiceBetween(rb, en)};
@@ -377,7 +377,7 @@ int main()
                                                     plainBetween(en, track("onelibrary", "o9", "/media/C/x.mp3"))};
             seabass::domain::CrossSourceConflictDetector::takeHotCueChoices(enginePathOnly,
                                                                              seabass::application::normalizedPathKey);
-            assert(enginePathOnly.empty() && "a plan sharing only the Engine side's path still waits");
+            assert(enginePathOnly.empty() && "a plan sharing only the Engine DJ side's path still waits");
 
             std::vector<SyncPlan> plans = {choiceBetween(rb, en), plainBetween(en, ol)};
             const auto choices = seabass::domain::CrossSourceConflictDetector::takeHotCueChoices(
@@ -401,7 +401,7 @@ int main()
                                            plainBetween(track("engine", "e7", "/media/D/x.mp3"), ol)};
             const auto choices = seabass::domain::CrossSourceConflictDetector::takeHotCueChoices(
                 plans, seabass::application::normalizedPathKey);
-            assert(choices.size() == 1 && "two choices linked through Engine's path are one track");
+            assert(choices.size() == 1 && "two choices linked through Engine DJ's path are one track");
             assert(choices[0].sourceA.format == "rekordbox");
             assert(plans.empty() && "a plan naming a path of an open choice waits");
         }
@@ -456,7 +456,7 @@ int main()
         const auto conflicts = CrossSourceConflictDetector::takeSourceConflicts(plans);
         assert(conflicts.size() == 1);
         assert(conflicts[0].reason == SyncPlan::Reason::SourcesDisagree);
-        assert(conflicts[0].reasonText == "rekordbox and OneLibrary would write different cues onto Engine");
+        assert(conflicts[0].reasonText == "rekordbox and OneLibrary would write different cues onto Engine DJ");
         assert(plans.size() == 2 && "the two proposals left; the other plans stay");
         assert(plans[0].match.trackA.sourceId == "r2" && plans[1].match.trackB.sourceId == "r1"
                && "in the order the pairs planned them");

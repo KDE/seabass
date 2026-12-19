@@ -65,18 +65,18 @@ T.ComboBox {
     readonly property var entries: [
         {
             value: "engine",
-            label: "Engine OS",
+            label: FormatLabels.label("engine"),
             selectable: root.hasEngine,
             tooltip: "Denon's own library, read directly by Engine DJ hardware "
                 + "(SC5000, Prime series, ...)."
         },
         {
             value: "rekordbox",
-            label: "DeviceLibrary",
+            label: FormatLabels.label("rekordbox"),
             selectable: root.hasRekordbox,
             tooltip: "Pioneer's classic per-stick export, read directly by CDJs "
-                + "and XDJs. The older of the two Rekordbox catalogs, and every "
-                + "Rekordbox export has it."
+                + "and XDJs. The older of the two " + FormatLabels.rekordbox + " catalogs, and every "
+                + FormatLabels.rekordbox + " export has it."
         },
         {
             value: "onelibrary",
@@ -95,12 +95,12 @@ T.ComboBox {
     function oneLibraryTooltip() {
         if (!root.hasOneLibrary) {
             return "Not present on this export: OneLibrary only exists on "
-                + "newer Rekordbox exports.";
+                + "newer " + FormatLabels.rekordbox + " exports.";
         }
         if (!root.oneLibrarySupported && root.oneLibraryUnsupportedReason.length > 0) {
             return root.oneLibraryUnsupportedReason;
         }
-        return "Pioneer's newer catalog, written by Rekordbox 7. Mirrors "
+        return "Pioneer's newer catalog, written by " + FormatLabels.rekordbox + " 7. Mirrors "
             + "DeviceLibrary's tracks in a richer schema, and you can add "
             + "cues to it directly.";
     }

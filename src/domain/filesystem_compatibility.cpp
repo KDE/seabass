@@ -4,6 +4,8 @@
 
 #include "domain/filesystem_compatibility.hpp"
 
+#include "domain/product_names.hpp"
+
 #include <algorithm>
 #include <cctype>
 
@@ -27,8 +29,10 @@ FilesystemCompatibilityInfo FilesystemCompatibility::lookup(const std::string &f
         return {
             "FAT32",
             "4 GiB minus 1 byte per file",
-            "The most universally supported filesystem across CDJ/XDJ/Engine OS hardware: this is what "
-            "Rekordbox and Engine DJ both format a new USB device library to by default. Its one real "
+            std::string("The most universally supported filesystem across CDJ/XDJ/") + std::string(product_names::kEngineDjOs)
+            + " hardware: this is what " + std::string(product_names::kRekordbox) + " and "
+            + std::string(product_names::kEngineDj)
+            + " both format a new USB device library to by default. Its one real "
             "practical limitation is the per-file size cap: a single long, lossless (WAV/AIFF/FLAC) file or "
             "a long recorded mix can exceed 4 GiB and simply won't copy. Splitting long files or using a "
             "compressed format avoids it.",
@@ -51,7 +55,8 @@ FilesystemCompatibilityInfo FilesystemCompatibility::lookup(const std::string &f
             "NTFS",
             "16 EiB (no practical limit)",
             "Not natively supported for direct playback by CDJ/XDJ hardware as far as this project is aware. "
-            "If a stick reports NTFS, it likely isn't set up as a proper Rekordbox/Engine device library and "
+            + std::string("If a stick reports NTFS, it likely isn't set up as a proper ") + std::string(product_names::kRekordbox)
+            + "/" + std::string(product_names::kEngineDj) + " device library and "
             "won't be recognized by a player even though this app can still read/write its own data on it "
             "from a computer.",
             false,
@@ -61,8 +66,9 @@ FilesystemCompatibilityInfo FilesystemCompatibility::lookup(const std::string &f
         return {
             fs == "apfs" ? "APFS" : "HFS+",
             "16 EiB (no practical limit)",
-            "A macOS-native filesystem. Not supported for direct playback by CDJ/XDJ hardware: Rekordbox and "
-            "Engine DJ both format device libraries to FAT32/exFAT specifically so players can read them.",
+            std::string("A macOS-native filesystem. Not supported for direct playback by CDJ/XDJ hardware: ")
+            + std::string(product_names::kRekordbox) + " and " + std::string(product_names::kEngineDj)
+            + " both format device libraries to FAT32/exFAT specifically so players can read them.",
             false,
         };
     }

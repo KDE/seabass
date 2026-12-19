@@ -688,7 +688,7 @@ QtObject {
     // Sans Bold.
     // tst_StickListPage holds every card's title against this one, so a
     // longer title added later fails there.
-    readonly property string homeCardWidestTitle: "Sync after Rekordbox Export"
+    readonly property string homeCardWidestTitle: "Sync after " + FormatLabels.rekordbox + " Export"
     readonly property real homeCardTitleSize: cardTitleSize * 1.1
     readonly property TextMetrics homeCardTitleMetrics: TextMetrics {
         text: root.homeCardWidestTitle

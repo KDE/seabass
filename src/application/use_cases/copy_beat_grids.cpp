@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "application/use_cases/copy_beat_grids.hpp"
+#include "domain/product_names.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -421,7 +422,9 @@ EngineAnalysisRestoreCounts restoreEngineAnalysis(const BeatGridCopyPlan &plan, 
 {
     using Outcome = EngineAnalysisRestoreResult::Outcome;
     EngineAnalysisRestoreCounts counts;
-    progress.start(options.previewOnly ? "Checking Engine's analysis" : "Restoring Engine's analysis", plan.items.size());
+    progress.start(options.previewOnly ? std::string("Checking ") + std::string(domain::product_names::kEngineDj) + "'s analysis"
+                                        : std::string("Restoring ") + std::string(domain::product_names::kEngineDj) + "'s analysis",
+                   plan.items.size());
     std::size_t done = 0;
     for (const BeatGridCopyItem &item : plan.items) {
         if (cancel.cancelled()) {
@@ -473,7 +476,7 @@ EngineAnalysisRestoreCounts restoreEngineAnalysis(const BeatGridCopyPlan &plan, 
     }
     progress.finish();
     if (counts.total() != static_cast<int>(plan.items.size())) {
-        throw std::logic_error("restore Engine's analysis: " + std::to_string(counts.total()) + " outcomes counted for "
+        throw std::logic_error("restore " + std::string(domain::product_names::kEngineDj) + "'s analysis: " + std::to_string(counts.total()) + " outcomes counted for "
                                + std::to_string(plan.items.size()) + " rows");
     }
     return counts;

@@ -71,7 +71,9 @@ Page {
     readonly property int selectedCount: root.controller.selectedCount
 
     function sourceLabel(source) {
-        if (source === "engine") return "Engine OS";
+        // A recording is made by the player that made it: the engine
+        // source is the players' system, not the library on the stick.
+        if (source === "engine") return FormatLabels.engineDjOs;
         if (source === "pioneer") return "Pioneer";
         if (source === "alphatheta") return "AlphaTheta";
         return source;

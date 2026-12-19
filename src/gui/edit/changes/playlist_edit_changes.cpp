@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "gui/product_names.hpp"
 
 #include <algorithm>
 #include <cassert>
@@ -237,8 +238,8 @@ QString spokenLibraries(const QStringList &libraries)
     QStringList names;
     for (const QString &l : libraries) {
         names << (l == QLatin1String("onelibrary") ? QStringLiteral("OneLibrary")
-                  : l == QLatin1String("engine")   ? QStringLiteral("Engine")
-                                                   : QStringLiteral("rekordbox"));
+                  : l == QLatin1String("engine")   ? productName(domain::product_names::kEngineDj)
+                                                   : productName(domain::product_names::kRekordbox));
     }
     if (names.size() <= 1) {
         return names.join(QString());
@@ -553,9 +554,12 @@ std::optional<std::int64_t> tracksChildIn(TracksChildren &children, bool &change
         return childId;
     }
     case PairedChild::Gone:
-        why = QStringLiteral("In %1 the playlist that held the tracks of \"%2\" is gone from the folder \"%3\": it "
+        why = (QStringLiteral("In %1 the playlist that held the tracks of \"%2\" is gone from the folder \"%3\": it "
                              "was deleted or moved there. Seabass does not make it again by itself, so the track was "
-                             "added in Engine only. Sync after Rekordbox Export asks what to do with these tracks.")
+                             "added in ")
+               + productName(domain::product_names::kEngineDj)
+               + QStringLiteral(" only. Sync after ") + productName(domain::product_names::kRekordbox)
+               + QStringLiteral(" Export asks what to do with these tracks."))
                   .arg(library, QString::fromStdString(enginePath), folderName);
         return std::nullopt;
     case PairedChild::Stale:
@@ -1529,7 +1533,7 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
             sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), itemCountHint, label);
         const auto there = infrastructure::engine::enginePlaylistIdsByTitles(session.writeRoot(), titles);
         if (there.size() > 1) {
-            throw twice("Engine");
+            throw twice(productName(domain::product_names::kEngineDj).toUtf8().constData());
         }
         if (there.empty()) {
             createEnginePlaylistMarkingFolders(ctx, enginePath.toStdString(), session.writeRoot(), titles,
@@ -2623,7 +2627,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                     const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
                     std::string why;
                     if (const auto wanted =
-                            movedOrder(order, std::set<std::int64_t>{ids.front()}, *m_toIndex, "Engine", why)) {
+                            movedOrder(order, std::set<std::int64_t>{ids.front()}, *m_toIndex, std::string(domain::product_names::kEngineDj), why)) {
                         const auto at = std::find(wanted->begin(), wanted->end(), ids.front());
                         const std::optional<std::int64_t> after =
                             at == wanted->begin() ? std::nullopt : std::optional<std::int64_t>(*(at - 1));
@@ -2985,7 +2989,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                 const auto order = infrastructure::engine::engineTrackIdsInPlaylistById(session.writeRoot(), *listId);
                 std::string why;
                 if (const auto wanted =
-                        movedOrder(order, std::set<std::int64_t>(ids.begin(), ids.end()), m_toIndex, "Engine", why)) {
+                        movedOrder(order, std::set<std::int64_t>(ids.begin(), ids.end()), m_toIndex, std::string(domain::product_names::kEngineDj), why)) {
                     // Engine orders by links, not numbers: the entry goes
                     // after the one before its new place, or first.
                     const auto at = std::find_if(wanted->begin(), wanted->end(), [&](std::int64_t id) {
@@ -2997,7 +3001,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                         session.noteItemApplied();
                         ++moved;
                     } else {
-                        leftAlone.push_back("Engine has it there already");
+                        leftAlone.push_back(productName(domain::product_names::kEngineDj).toStdString() + " has it there already");
                     }
                 } else {
                     leftAlone.push_back(why);
@@ -3201,10 +3205,10 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
                         session.noteItemApplied();
                         ++moved;
                     } else {
-                        leftAlone.push_back("Engine has them there already");
+                        leftAlone.push_back(productName(domain::product_names::kEngineDj).toStdString() + " has them there already");
                     }
                 } else {
-                    leftAlone.push_back("Engine's" + notAll);
+                    leftAlone.push_back(productName(domain::product_names::kEngineDj).toStdString() + "'s" + notAll);
                 }
             }
         }

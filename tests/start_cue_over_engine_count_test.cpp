@@ -235,7 +235,7 @@ void testExportControllerCount()
     RekordboxExportSyncController controller;
     controller.rows()->setProposal(proposal, kStickRoot);
     assert(controller.startCueOverEngineCount() == 2
-           && "both rows' writes put Engine's cue over a 0:00 cue, whatever the reason says");
+           && "both rows' writes put Engine DJ's cue over a 0:00 cue, whatever the reason says");
     assert(controller.property("startCueOverEngineCount").toInt() == 2 && "the page reads it as a property");
     std::cout << "case (export page: a restore riding with a 0:00 pad is counted too) OK\n";
 

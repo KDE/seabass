@@ -4,6 +4,8 @@
 
 #include "domain/sync_planning.hpp"
 
+#include "domain/product_names.hpp"
+
 #include "domain/engine_cue_translation.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/track_matching.hpp"
@@ -566,7 +568,7 @@ std::pair<SyncPlan::Reason, std::string> describeHotDifference(const HotDifferen
 std::string describeUncertainPads(const std::vector<CuesFromEngine::Uncertain> &uncertain, const std::string &label)
 {
     if (uncertain.size() == 1) {
-        return "Engine pad " + std::to_string(uncertain.front().pad.hotCueNumber) + " sits where " + label
+        return std::string(product_names::kEngineDj) + " pad " + std::to_string(uncertain.front().pad.hotCueNumber) + " sits where " + label
             + " has a memory cue (" + formatCuePosition(uncertain.front().memory.positionMs)
             + "); a translated memory cue or a new hot cue?";
     }
@@ -581,7 +583,7 @@ std::string describeUncertainPads(const std::vector<CuesFromEngine::Uncertain> &
     if (uncertain.size() > shown) {
         pads += " and " + std::to_string(uncertain.size() - shown) + " more";
     }
-    return "Engine pads " + pads + " sit where " + label + " has memory cues (" + places
+    return std::string(product_names::kEngineDj) + " pads " + pads + " sit where " + label + " has memory cues (" + places
         + "); translated memory cues or new hot cues?";
 }
 
@@ -1136,7 +1138,7 @@ std::vector<CuePoint> keepExistingPlaces(std::vector<CuePoint> cues, const std::
 std::string catalogDisplayName(const std::string &format)
 {
     if (format == "engine") {
-        return "Engine";
+        return std::string(product_names::kEngineDj);
     }
     if (format == "onelibrary") {
         return "OneLibrary";
@@ -1213,11 +1215,13 @@ std::string describeStartCuesOverEngine(const std::vector<StartCueOverEngine> &o
         places += joint + formatCuePosition(over[i].engineCue.positionMs);
     }
     if (over.size() == 1) {
-        return "rekordbox's export put a cue at 0:00 on pad " + pads + " over the cue Engine has at " + places
-            + "; Engine's goes back";
+        return "rekordbox's export put a cue at 0:00 on pad " + pads + " over the cue "
+            + std::string(product_names::kEngineDj) + " has at " + places
+            + "; " + std::string(product_names::kEngineDj) + "'s goes back";
     }
-    return "rekordbox's export put cues at 0:00 on pads " + pads + " over the cues Engine has at " + places
-        + "; Engine's go back";
+    return "rekordbox's export put cues at 0:00 on pads " + pads + " over the cues "
+        + std::string(product_names::kEngineDj) + " has at " + places
+        + "; " + std::string(product_names::kEngineDj) + "'s go back";
 }
 
 std::string describeEngineCuesOverEmptyPads(const std::vector<EngineCuesOverEmptyPad> &over,
@@ -1240,7 +1244,7 @@ std::string describeEngineCuesOverEmptyPads(const std::vector<EngineCuesOverEmpt
         }
         text += (i == 0 ? "" : "; ") + label + " has "
             + (o.rekordboxEmpty ? "nothing" : loops ? "no loop" : cues ? "no cue" : "no cue and no loop") + " on pad "
-            + pad + "; Engine's " + engine + (o.engineCues.size() == 1 ? " goes back" : " go back");
+            + pad + "; " + std::string(product_names::kEngineDj) + "'s " + engine + (o.engineCues.size() == 1 ? " goes back" : " go back");
     }
     if (over.size() > shown) {
         const std::size_t more = over.size() - shown;
@@ -1262,7 +1266,7 @@ std::string describeCuesLeftOut(const std::vector<CuePoint> &cuesLeftOut, const 
     }
     const std::size_t count = cuesLeftOut.size();
     return std::to_string(count) + (count == 1 ? " cue stays" : " cues stay")
-        + " off Engine: its eight pads are full (" + places + ")";
+        + " off " + std::string(product_names::kEngineDj) + ": its eight pads are full (" + places + ")";
 }
 
 std::vector<CuePoint> copiedCuesOf(const SyncPlan &plan)
@@ -1386,7 +1390,7 @@ std::string describeNoPadLeft(const std::vector<CuePoint> &noPad, const std::vec
     }
     std::string stays;
     if (!pads.empty()) {
-        stays = std::string("Engine ") + (pads.size() == 1 ? "pad " + named + " stays" : "pads " + named + " stay");
+        stays = std::string(product_names::kEngineDj) + " " + (pads.size() == 1 ? "pad " + named + " stays" : "pads " + named + " stay");
     }
     std::string what;
     if (noPad.size() == 1) {

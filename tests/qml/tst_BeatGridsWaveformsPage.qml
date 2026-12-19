@@ -1031,12 +1031,12 @@ TestCase {
         compare(o.c.notInEngineShown, 2);
         const label = findChild(o.page, "notInEngineLabel");
         compare(label.visible, true);
-        compare(label.text, "2 tracks here are not in the Engine library yet, so nothing can be copied to them. "
-                + "Sync the libraries first with <a href=\"sync\">Sync after Rekordbox Export</a>, which also copies "
+        compare(label.text, "2 tracks here are not in the Engine DJ library yet, so nothing can be copied to them. "
+                + "Sync the libraries first with <a href=\"sync\">Sync after rekordbox Export</a>, which also copies "
                 + "their beat grids and waveforms as it adds them when both are switched on in Preferences, or come "
                 + "back here once the libraries are in step.");
         compare(row(o.c, b07).matched, false);
-        compare(row(o.c, b07).note, "Not in the Engine library yet: sync the libraries first");
+        compare(row(o.c, b07).note, "Not in the Engine DJ library yet: sync the libraries first");
         o.c.setTicked(b07, true);
         compare(o.c.tickedCount, 0, "it cannot be ticked");
         let asked = null;
@@ -1589,7 +1589,7 @@ TestCase {
     function test_aPlaylistBoxSaysWhyItIsOff() {
         const o = openOn(t73());
         waitSettled(o.c);
-        const nothing = "Nothing here to copy: only tracks in the Engine library can be ticked";
+        const nothing = "Nothing here to copy: only tracks in the Engine DJ library can be ticked";
         compare(o.page.boxOffReason(0, false, "", false, false), nothing);
         compare(o.page.boxOffReason(0, false, "", true, false), nothing, "staged, still nothing here");
         compare(o.page.boxOffReason(0, true, "Sync Cue Points", true, true), nothing);
@@ -2124,7 +2124,7 @@ TestCase {
         compare(realPlayback.currentLibraryPath, engineTrack.libraryPath);
         compare(realPlayback.currentSourceId, engineTrack.sourceId);
         verify(realPlayback.currentLibraryPath.endsWith("/Engine Library"),
-               "from the Engine library: " + realPlayback.currentLibraryPath);
+               "from the Engine DJ library: " + realPlayback.currentLibraryPath);
         verify(engineTrack.sourceId.length > 0, "Engine's own id");
         compare(findChild(popup, "zoomTitle").text, row(o.c, b04).title);
         popup.close();
@@ -2211,9 +2211,9 @@ TestCase {
         compare(p.comparisonText(true, {ready: true, hasGrid: false}, engine(128, 100)),
                 "rekordbox has no beat grid for this track; Engine has one.");
         compare(p.comparisonText(true, grid(128, 100), {ready: true, hasEngineTrack: false}),
-                "Not in the Engine library yet: there is nothing to compare with.");
+                "Not in the Engine DJ library yet: there is nothing to compare with.");
         compare(p.comparisonText(false, grid(128, 100), {ready: false}),
-                "Not in the Engine library yet: there is nothing to compare with.");
+                "Not in the Engine DJ library yet: there is nothing to compare with.");
         compare(p.comparisonText(true, grid(128, 100), {ready: false}), "Reading both analyses...");
         compare(p.comparisonText(true, grid(128, 100), {ready: true, readFailed: true}),
                 "Engine's analysis of this track could not be read. Is the stick still there?");
@@ -2353,7 +2353,7 @@ TestCase {
         compare(realPlayback.currentFormat, "engine");
         compare(popup.look, "engine", "opened from Engine's lane: Engine's look");
         compare(box.visible, true, "both sides of the track: the box is shown");
-        compare(box.currentText, "Engine");
+        compare(box.currentText, "Engine DJ");
         tryVerify(() => popup.sides.length === 2 && popup.sides[0].available && popup.sides[1].available,
                   30000, "both sides have something to show");
         tryVerify(() => popup.lengthKnown, 10000, "the Engine copy's length");

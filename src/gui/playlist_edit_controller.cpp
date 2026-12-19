@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "playlist_edit_controller.hpp"
+#include "gui/product_names.hpp"
 
 #include <QCursor>
 #include <QDateTime>
@@ -51,8 +52,8 @@ QString displayNames(const QStringList &libraries)
     QStringList names;
     for (const QString &l : libraries) {
         names << (l == QLatin1String("onelibrary") ? QStringLiteral("OneLibrary")
-                  : l == QLatin1String("engine")   ? QStringLiteral("Engine")
-                                                   : QStringLiteral("rekordbox"));
+                  : l == QLatin1String("engine")   ? productName(domain::product_names::kEngineDj)
+                                                   : productName(domain::product_names::kRekordbox));
     }
     return names.join(QStringLiteral(", "));
 }
@@ -847,8 +848,9 @@ bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, cons
                        return;
                    }
                    if (!where.holdingOthers.contains(QLatin1String("engine")) && where.folders.isEmpty()) {
-                       setErrorMessage(QStringLiteral("Engine already has \"%1\" %2. Choose another name for the "
-                                                      "folder.")
+                       setErrorMessage(productName(domain::product_names::kEngineDj)
+                                       + QStringLiteral(" already has \"%1\" %2. Choose another name for the "
+                                                         "folder.")
                                            .arg(folder, level));
                        return;
                    }

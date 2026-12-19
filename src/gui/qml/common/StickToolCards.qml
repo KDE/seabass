@@ -346,7 +346,7 @@ Item {
     onGroupChanged: Qt.callLater(root.refreshMaintain)
     Component.onCompleted: root.refreshMaintain()
     onRowChanged: Qt.callLater(root.refreshMaintain)
-    // "3 recordings, 5.8 GiB, from Engine OS and a Pioneer deck"
+    // "3 recordings, 5.8 GiB, from Engine DJ OS and a Pioneer deck"
     readonly property string recordingsSubtitle: {
         const count = root.recordingCount;
         if (count <= 0) {
@@ -354,7 +354,7 @@ Item {
                 ? "Could not read the recording folders on this stick"
                 : "No recordings on this stick";
         }
-        const names = {engine: "Engine OS", pioneer: "a Pioneer deck", alphatheta: "an AlphaTheta deck"};
+        const names = {engine: FormatLabels.engineDjOs, pioneer: "a Pioneer deck", alphatheta: "an AlphaTheta deck"};
         const from = (root.recordingsSummary.sources || []).map(key => names[key] || key);
         const fromText = from.length === 0 ? ""
             : ", from " + (from.length === 1 ? from[0]
@@ -492,7 +492,7 @@ Item {
                 cardTitle: "Device Profile"
                 readOnly: root.lockedByOther
                 onReadOnlyClicked: root.explainLockRequested(root.libraryId)
-                cardSubtitle: "View this stick's saved Rekordbox player settings"
+                cardSubtitle: "View this stick's saved " + FormatLabels.rekordbox + " player settings"
                 cardIcon: "view-media-equalizer"
                 visible: root.group === "explore" && root.showDeviceProfile
                 enabled: root.hasRekordbox
@@ -548,12 +548,13 @@ Item {
                 Layout.preferredWidth: grid.cellWidth
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
-                cardTitle: "Sync after Rekordbox Export"
+                cardTitle: "Sync after " + FormatLabels.rekordbox + " Export"
                 readOnly: root.lockedByOther || root.stickNotWritable
                 readOnlyReason: root.writeBlockNote
                 readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
-                cardSubtitle: "Bring the Engine library in line with the latest changes after a Rekordbox export"
+                cardSubtitle: "Bring the " + FormatLabels.engineDjLibrary + " in line with the latest changes after a "
+                    + FormatLabels.rekordbox + " export"
                 cardIcon: "document-import"
                 visible: root.group === "sync" && root.showRekordboxExportSync
                 onClicked: root.rekordboxExportSyncRequested(root.label, root.rekordboxPath, root.enginePath)
@@ -629,7 +630,7 @@ Item {
                 readOnlyReason: root.writeBlockNote
                 readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
-                cardSubtitle: "Build a new Engine Library from this stick's DeviceLibrary export"
+                cardSubtitle: "Build a new " + FormatLabels.engineDjLibrary + " from this stick's DeviceLibrary export"
                 cardIcon: "server-database"
                 // Graduated 2026-11-19 (docs/experimental-features.md).
                 visible: root.group === "sync" && root.showCreateEngine

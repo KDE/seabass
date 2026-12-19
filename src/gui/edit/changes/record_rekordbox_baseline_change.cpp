@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/record_rekordbox_baseline_change.hpp"
+#include "gui/product_names.hpp"
 
 #include <chrono>
 #include <set>
@@ -28,8 +29,9 @@ namespace
 std::runtime_error notRecorded(const std::string &why)
 {
     return std::runtime_error("Your changes are saved, but Seabass could not record how this save left the "
-                              "rekordbox side (" + why + "), so Sync after Rekordbox Export may list some of them "
-                              "again.");
+                              "rekordbox side (" + why + "), so Sync after "
+                              + std::string(domain::product_names::kRekordbox)
+                              + " Export may list some of them again.");
 }
 
 }  // namespace

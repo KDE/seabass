@@ -70,7 +70,7 @@ Item {
             startMs: facts.ready === true ? facts.shiftMs || 0 : 0,
             ticksAt: (durationMs, widthPx) => c.comparisonBeatTicks(id, widthPx),
         }, {
-            label: "Engine",
+            label: FormatLabels.label("engine"),
             look: "engine",
             track: engineTrack,
             available: engine.ready === true && engine.hasEngineTrack === true && engine.playable === true

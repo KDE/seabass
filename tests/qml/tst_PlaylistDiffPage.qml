@@ -253,7 +253,7 @@ TestCase {
         compare(comboB.count, controller.playlistNamesB.length);
         verify(comboB.count !== 30, "B lists DeviceLibrary's playlists: " + comboB.count);
         verify(controller.playlistNamesB.indexOf(comboB.currentText) >= 0);
-        compare(findChild(page, "headerACatalog").text, "Engine");
+        compare(findChild(page, "headerACatalog").text, "Engine DJ");
         compare(findChild(page, "headerBCatalog").text, "DeviceLibrary");
         verify(findChild(page, "headerBCatalog").visible);
 

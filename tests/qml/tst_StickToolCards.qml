@@ -195,7 +195,7 @@ TestCase {
              expected: ["Browse Library", "Compare Playlists", "Library Statistics", "Device Profile",
                         "USB Stick Performance"]},
             {tag: "sync", group: "sync", stick: {},
-             expected: ["Sync Cue Points", "Sync after Rekordbox Export", "Beat Grids & Waveforms", "Metadata", "Restore Metadata"]},
+             expected: ["Sync Cue Points", "Sync after rekordbox Export", "Beat Grids & Waveforms", "Metadata", "Restore Metadata"]},
             {tag: "sync without Engine", group: "sync", stick: {hasEngine: false, enginePath: ""},
              expected: ["Sync Cue Points", "Metadata", "Restore Metadata", "Create Engine Library"]},
             {tag: "backup", group: "backup", stick: {},
@@ -292,7 +292,7 @@ TestCase {
             {tag: "USB Stick Performance", group: "explore", signalName: "stickPerformanceRequested",
              args: main.concat(["/media/MAIN"])},
             {tag: "Sync Cue Points", group: "sync", signalName: "syncRequested", args: main},
-            {tag: "Sync after Rekordbox Export", group: "sync", signalName: "rekordboxExportSyncRequested", args: main},
+            {tag: "Sync after rekordbox Export", group: "sync", signalName: "rekordboxExportSyncRequested", args: main},
             {tag: "Beat Grids & Waveforms", group: "sync", signalName: "beatGridsWaveformsRequested", args: main},
             {tag: "Create Engine Library", group: "sync", noEngine: true, signalName: "engineLibraryCreatorRequested",
              args: ["MAIN", "/media/MAIN/PIONEER"]},
@@ -329,7 +329,7 @@ TestCase {
         const registry = fakeEditRegistry(["lib-main"]);
         const locked = {
             "explore": ["Device Profile"],
-            "sync": ["Sync Cue Points", "Sync after Rekordbox Export", "Beat Grids & Waveforms", "Restore Metadata"],
+            "sync": ["Sync Cue Points", "Sync after rekordbox Export", "Beat Grids & Waveforms", "Restore Metadata"],
             "backup": ["Full Stick Backup", "Update Stick", "Restore Backup", "Manage Backups"],
             "maintain": ["Clean Up Duplicates", "Cues on Duplicate Copies", "Clean Up Stray Cues", "Align Cue Points", "Clean Up Recordings",
                  "Free Up Space", "Library Health"],
@@ -402,7 +402,7 @@ TestCase {
         }
         // The two that need both catalogs, on a stick that has them.
         const bothCatalogs = makeCards(makeStick({readOnly: false, readOnlyKnown: false}), "sync", {});
-        for (const title of ["Sync after Rekordbox Export", "Beat Grids & Waveforms"]) {
+        for (const title of ["Sync after rekordbox Export", "Beat Grids & Waveforms"]) {
             const c = card(bothCatalogs, title);
             verify(c !== null && c.visible, title + " missing");
             compare(c.readOnly, true, title + " must not open while the stick is not known to be writable");
@@ -448,7 +448,7 @@ TestCase {
         // Sync after Rekordbox Export needs both catalogs, so it is asked
         // of a stick that has them.
         const bothCatalogs = makeCards(makeStick({readOnly: true}), "sync", {});
-        const exportSync = card(bothCatalogs, "Sync after Rekordbox Export");
+        const exportSync = card(bothCatalogs, "Sync after rekordbox Export");
         verify(exportSync !== null && exportSync.visible, "Sync after Rekordbox Export missing");
         compare(exportSync.readOnly, true);
         verify(exportSync.readOnlyReason.indexOf("Library Health") >= 0);
@@ -560,15 +560,15 @@ TestCase {
 
         // Sync after Rekordbox Export: both catalogs, whatever the setting.
         const bothOff = makeCards(makeStick({}), "sync", {}, {appSettingsController: settings});
-        verify(card(bothOff, "Sync after Rekordbox Export").visible, "not behind the setting");
-        compare(card(bothOff, "Sync after Rekordbox Export").experimental, false);
+        verify(card(bothOff, "Sync after rekordbox Export").visible, "not behind the setting");
+        compare(card(bothOff, "Sync after rekordbox Export").experimental, false);
         compare(JSON.stringify(shownTitles(bothOff)),
-                JSON.stringify(["Sync Cue Points", "Sync after Rekordbox Export", "Metadata", "Restore Metadata"]));
-        compare(card(withEngine, "Sync after Rekordbox Export").visible, true);
-        compare(card(withEngine, "Sync after Rekordbox Export").experimental, false);
-        compare(card(on, "Sync after Rekordbox Export").visible, false, "not without an Engine library");
+                JSON.stringify(["Sync Cue Points", "Sync after rekordbox Export", "Metadata", "Restore Metadata"]));
+        compare(card(withEngine, "Sync after rekordbox Export").visible, true);
+        compare(card(withEngine, "Sync after rekordbox Export").experimental, false);
+        compare(card(on, "Sync after rekordbox Export").visible, false, "not without an Engine library");
         const engineOnly = makeCards(makeStick({hasRekordbox: false, rekordboxPath: ""}), "sync", {});
-        compare(card(engineOnly, "Sync after Rekordbox Export").visible, false, "not without a rekordbox export");
+        compare(card(engineOnly, "Sync after rekordbox Export").visible, false, "not without a rekordbox export");
         // Beat Grids & Waveforms: experimental, and then the same rule, from
         // one catalog to the other.
         compare(card(bothOff, "Beat Grids & Waveforms").visible, false, "behind the setting");
@@ -576,7 +576,7 @@ TestCase {
         compare(card(withEngine, "Beat Grids & Waveforms").visible, true, "shown with the setting on");
         compare(card(withEngine, "Beat Grids & Waveforms").experimental, true);
         compare(JSON.stringify(shownTitles(withEngine)),
-                JSON.stringify(["Sync Cue Points", "Sync after Rekordbox Export", "Beat Grids & Waveforms", "Metadata",
+                JSON.stringify(["Sync Cue Points", "Sync after rekordbox Export", "Beat Grids & Waveforms", "Metadata",
                                 "Restore Metadata"]));
         compare(card(on, "Beat Grids & Waveforms").visible, false, "not without an Engine library");
         compare(card(engineOnly, "Beat Grids & Waveforms").visible, false, "not without a rekordbox export");
@@ -949,7 +949,7 @@ TestCase {
         cards.row = makeStick({});
         compare(cards.empty, false);
         compare(JSON.stringify(shownTitles(cards)),
-                JSON.stringify(["Sync Cue Points", "Sync after Rekordbox Export", "Beat Grids & Waveforms", "Metadata", "Restore Metadata"]));
+                JSON.stringify(["Sync Cue Points", "Sync after rekordbox Export", "Beat Grids & Waveforms", "Metadata", "Restore Metadata"]));
     }
 
     // Format is the one card the app-wide busy flag disables: erasing a
@@ -1065,12 +1065,12 @@ TestCase {
         const g = 1024 * 1024 * 1024;
         return [
             {tag: "engine and pioneer", summary: {count: 3, bytes: 6.2 * g, sources: ["engine", "pioneer"]},
-             subtitle: "3 recordings, " + Theme.humanBytes(6.2 * g) + ", from Engine OS and a Pioneer deck", enabled: true},
+             subtitle: "3 recordings, " + Theme.humanBytes(6.2 * g) + ", from Engine DJ OS and a Pioneer deck", enabled: true},
             {tag: "one alphatheta", summary: {count: 1, bytes: 0.5 * g, sources: ["alphatheta"]},
              subtitle: "1 recording, " + Theme.humanBytes(0.5 * g) + ", from an AlphaTheta deck", enabled: true},
             {tag: "all three", summary: {count: 4, bytes: 2 * g, sources: ["engine", "pioneer", "alphatheta"]},
              subtitle: "4 recordings, " + Theme.humanBytes(2 * g)
-                       + ", from Engine OS, a Pioneer deck and an AlphaTheta deck", enabled: true},
+                       + ", from Engine DJ OS, a Pioneer deck and an AlphaTheta deck", enabled: true},
             {tag: "none", summary: {count: 0, bytes: 0, sources: []},
              subtitle: "No recordings on this stick", enabled: false},
             {tag: "unreadable", summary: {count: 0, bytes: 0, sources: [], unreadable: true},

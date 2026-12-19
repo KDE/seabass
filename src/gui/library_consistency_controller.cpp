@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "library_consistency_controller.hpp"
+#include "gui/product_names.hpp"
 
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -2581,10 +2582,10 @@ QString libraryNameOf(const std::string &format)
     if (format == "onelibrary") {
         return QStringLiteral("OneLibrary");
     }
-    return QStringLiteral("Engine");
+    return productName(domain::product_names::kEngineDj);
 }
 
-// "rekordbox", "rekordbox and Engine", "rekordbox, OneLibrary and Engine".
+// "rekordbox", "rekordbox and Engine DJ", "rekordbox, OneLibrary and Engine DJ".
 QString spokenList(const QStringList &items)
 {
     if (items.size() < 2) {

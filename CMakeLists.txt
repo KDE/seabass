@@ -2572,6 +2572,14 @@ add_executable(no_em_dashes_test tests/no_em_dashes_test.cpp)
 target_compile_definitions(no_em_dashes_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_em_dashes_test COMMAND no_em_dashes_test)
 
+add_executable(no_product_name_spelling_test tests/no_product_name_spelling_test.cpp)
+target_compile_definitions(no_product_name_spelling_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_product_name_spelling_test COMMAND no_product_name_spelling_test)
+
+add_executable(product_names_test tests/product_names_test.cpp)
+target_include_directories(product_names_test PRIVATE src)
+add_test(NAME product_names_test COMMAND product_names_test)
+
 add_executable(no_plain_checkboxes_test tests/no_plain_checkboxes_test.cpp)
 target_compile_definitions(no_plain_checkboxes_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_plain_checkboxes_test COMMAND no_plain_checkboxes_test)
@@ -8487,6 +8495,7 @@ foreach(_lint_test
         analysis_file_writers_test edit_session_decline_wiring_test
         kaitai_spec_matches_parser_test no_claude_trailers_test
         no_em_dashes_test no_file_clock_conversions_test
+        no_product_name_spelling_test
         no_float_charconv_test no_large_temp_files_test
         no_manual_file_urls_test no_narrow_path_conversions_test
         no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test

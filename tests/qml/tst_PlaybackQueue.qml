@@ -63,14 +63,14 @@ TestCase {
     function test_aPlainFilePlaysWithoutACatalog(data) {
         load("a");
         verify(player.hasNext, "a queue is in place before");
-        player.loadFile(data.format, data.library, aFile, "Session-0001.wav", "Sessions (Engine OS)");
+        player.loadFile(data.format, data.library, aFile, "Session-0001.wav", "Sessions (Engine DJ OS)");
         compare(player.hasTrack, true);
         compare(player.errorMessage, "", "the file is there, so no error");
         compare(player.currentFormat, data.format);
         compare(player.currentLibraryPath, data.library);
         compare(player.currentSourceId, "recording:" + aFile);
         compare(player.title, "Session-0001.wav");
-        compare(player.artist, "Sessions (Engine OS)");
+        compare(player.artist, "Sessions (Engine DJ OS)");
         compare(player.artworkPath, "");
         compare(player.waveform.length, 0);
         compare(player.cues.length, 0);
@@ -86,7 +86,7 @@ TestCase {
     }
 
     function test_aPlainFileThatIsNotThereSaysSo() {
-        player.loadFile("engine", "/stick/Engine Library", "/nonexistent/Session-0009.wav", "Session-0009.wav", "Sessions (Engine OS)");
+        player.loadFile("engine", "/stick/Engine Library", "/nonexistent/Session-0009.wav", "Session-0009.wav", "Sessions (Engine DJ OS)");
         verify(player.errorMessage.indexOf("audio file not found") === 0, player.errorMessage);
         compare(player.currentSourceId, "recording:/nonexistent/Session-0009.wav");
     }

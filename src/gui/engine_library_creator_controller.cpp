@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "engine_library_creator_controller.hpp"
+#include "gui/product_names.hpp"
 
 #include "gui/stick_path.hpp"
 #include "gui/detached_write.hpp"
@@ -237,9 +238,10 @@ void EngineLibraryCreatorController::onCreateFinished()
     emit writeFinished(QVariantMap{
         // What the user can do now, ahead of the counts (#91).
         {"headline", created ? QStringLiteral("Engine library created.") : QString()},
-        {"guidance", created ? QStringLiteral("Denon players can use this stick as it is, no export from Engine DJ "
-                                              "needed. After you change cues or playlists in rekordbox, run Sync "
-                                              "after Rekordbox Export to carry them over.")
+        {"guidance", created ? QStringLiteral("Denon players can use this stick as it is, no export from %1 "
+                                              "needed. After you change cues or playlists in %2, run Sync "
+                                              "after %2 Export to carry them over.")
+                             .arg(productName(domain::product_names::kEngineDj), productName(domain::product_names::kRekordbox))
                              : QString()},
         {"written", result.cancelled ? 0 : result.tracksCreated},
         {"total", result.tracksTotal},

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/moved_file_changes.hpp"
+#include "gui/product_names.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -740,7 +741,7 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
                     0, infrastructure::engine::setEngineTrackPath(session.writeRoot(), session.realRoot(), spelling,
                                                                   newPath)));
                 if (found < listed) {
-                    return vanished(QStringLiteral("Engine"), spelling, found, listed);
+                    return vanished(productName(domain::product_names::kEngineDj), spelling, found, listed);
                 }
                 pointed += found;
             }

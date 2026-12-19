@@ -355,7 +355,7 @@ TestCase {
         const first = row(page, 0);
         compare(findChild(first, "fileNameLabel").text, "Milkshaken.wav");
         const details = findChild(first, "detailsLabel").text;
-        verify(details.indexOf("Sessions (Engine OS)") === 0, details);
+        verify(details.indexOf("Sessions (Engine DJ OS)") === 0, details);
         // 12693.5 seconds: cut to whole seconds as a clock shows them, as
         // the C++ texts count, never rounded up.
         verify(details.indexOf("3:31:33") > 0, "the length, h:mm:ss, cut to whole seconds: " + details);
@@ -491,11 +491,11 @@ TestCase {
         const player = page.playbackController;
         mouseClick(findChild(row(page, 0), "playButton"));
         compare(player.loads.length, 1);
-        compare(player.loads[0].format, "engine", "Sessions/ is Engine OS's");
+        compare(player.loads[0].format, "engine", "Sessions/ is Engine DJ OS's");
         compare(player.loads[0].libraryPath, "/media/u/TESTSTICK/Engine Library");
         compare(player.loads[0].filePath, "/media/u/TESTSTICK/Sessions/Milkshaken.wav");
         compare(player.loads[0].title, "Milkshaken.wav");
-        compare(player.loads[0].artist, "Sessions (Engine OS)");
+        compare(player.loads[0].artist, "Sessions (Engine DJ OS)");
 
         mouseClick(findChild(row(page, 2), "playButton"));
         compare(player.loads[1].format, "rekordbox", "a REC folder is a Pioneer or AlphaTheta deck's");
@@ -1480,10 +1480,10 @@ TestCase {
         const stamp = (date) => date.toLocaleString(Qt.locale(), Locale.ShortFormat);
         let page = makePage(states, null, false);
         compare(findChild(row(page, 0), "detailsLabel").text,
-                "Sessions (Engine OS) · " + stamp(new Date(2026, 4, 7, 20, 6)) + " · 3:31:34",
+                "Sessions (Engine DJ OS) · " + stamp(new Date(2026, 4, 7, 20, 6)) + " · 3:31:34",
                 "12693.5 seconds, rounded as the released page rounds it");
         compare(findChild(row(page, 1), "detailsLabel").text,
-                "Sessions (Engine OS) · " + stamp(new Date(2026, 6, 12, 2, 30)) + " · 10:31",
+                "Sessions (Engine DJ OS) · " + stamp(new Date(2026, 6, 12, 2, 30)) + " · 10:31",
                 "an unfinished header says nothing: the length the listing gave");
         compare(findChild(row(page, 2), "detailsLabel").text,
                 "PIONEER REC (Pioneer) · " + stamp(new Date(2017, 0, 1, 1, 0)),

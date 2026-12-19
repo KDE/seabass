@@ -72,7 +72,7 @@ TestCase {
         verify(notice.text.indexOf("8.1 GB") >= 0);
         // Named the way a DJ sees them everywhere else, not by the
         // internal format strings.
-        verify(notice.text.indexOf("DeviceLibrary, Engine, OneLibrary") >= 0);
+        verify(notice.text.indexOf("DeviceLibrary, Engine DJ, OneLibrary") >= 0);
         verify(notice.text.indexOf("onelibrary") < 0);
         // And says the deletion still happens elsewhere.
         verify(notice.text.indexOf("Free Up Space") >= 0);

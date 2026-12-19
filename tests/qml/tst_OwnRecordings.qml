@@ -1439,12 +1439,12 @@ TestCase {
         const page = makePage(makeStick([]), false, "");
         const edits = createTemporaryObject(fakePlaylistEditComponent, testCase);
         page.playlistEditController = edits;
-        edits.stagedWithNote("\"Mixed\" is deleted from Engine when you Save.");
+        edits.stagedWithNote("\"Mixed\" is deleted from Engine DJ when you Save.");
         const message = findChild(page, "playlistEditMessage");
         tryCompare(message, "visible", true);
         compare(message.title, "Not in every library");
         compare(message.severity, SeabassDialog.Info, "news, not a refusal");
-        compare(closeMessage(page), "\"Mixed\" is deleted from Engine when you Save.");
+        compare(closeMessage(page), "\"Mixed\" is deleted from Engine DJ when you Save.");
     }
 
     // The row's summary is its playlist's, once the stick has it; the
@@ -1995,7 +1995,7 @@ TestCase {
     function test_addedRecordingsMakeThePlaylistWhereMissing_data() {
         return [
             {tag: "the library browsed has it", planted: ["rekordbox", "onelibrary"]},
-            {tag: "only Engine has it", planted: ["engine"]},
+            {tag: "only Engine DJ has it", planted: ["engine"]},
         ];
     }
     function test_addedRecordingsMakeThePlaylistWhereMissing(data) {
@@ -2094,7 +2094,7 @@ TestCase {
     function test_aDraggedTrackMakesThePlaylistWhereMissing_data() {
         return [
             {tag: "the library browsed has it", planted: ["rekordbox", "onelibrary"]},
-            {tag: "only Engine has it", planted: ["engine"]},
+            {tag: "only Engine DJ has it", planted: ["engine"]},
         ];
     }
     function test_aDraggedTrackMakesThePlaylistWhereMissing(data) {
@@ -2129,7 +2129,7 @@ TestCase {
         let summary = saveStick(stick);
         compare(summary.error, "", JSON.stringify(summary));
         const file = playlistFiles(stick, "engine", "").find(f => f.endsWith("dragged set.wav"));
-        verify(file !== undefined, "Engine lists the imported track");
+        verify(file !== undefined, "Engine DJ lists the imported track");
         for (const format of ["rekordbox", "onelibrary"]) {
             verify(playlistFiles(stick, format, "").indexOf(file) >= 0, format + " lists it");
         }
@@ -2196,8 +2196,8 @@ TestCase {
     // an ordinary edit on a stick without it is staged, not refused.
     function test_anAbsentLibraryIsNoUnreadableOne_data() {
         return [
-            {tag: "Engine only, an empty PIONEER folder", gone: ["export.pdb", "exportLibrary.db"], pioneer: true},
-            {tag: "Engine only, no rekordbox path", gone: ["export.pdb", "exportLibrary.db"], pioneer: false},
+            {tag: "Engine DJ only, an empty PIONEER folder", gone: ["export.pdb", "exportLibrary.db"], pioneer: true},
+            {tag: "Engine DJ only, no rekordbox path", gone: ["export.pdb", "exportLibrary.db"], pioneer: false},
             {tag: "no OneLibrary", gone: ["exportLibrary.db"], pioneer: true},
         ];
     }
@@ -2305,7 +2305,7 @@ TestCase {
         const asked = signalSpy.createObject(testCase, {target: edits, signalName: "additionNeedsLibraries"});
         compare(edited(edits, edits.addToPlaylistMakingItWhereMissing(t.pioneer, t.engine, "Own Recordings", t.file,
                                                                        "Picked")), "");
-        compare(asked.count, 1, "Engine has no row for the track: asked");
+        compare(asked.count, 1, "Engine DJ has no row for the track: asked");
         asked.destroy();
         compare(t.session.pendingCount, 0, "neither the add nor the create");
         compare(edits.isNewPlaylistStaged("Own Recordings"), false);
@@ -2438,8 +2438,8 @@ TestCase {
              why: "\"Own Recordings\" is a folder in rekordbox, not a playlist, so it takes no tracks. Rename the "
                   + "folder first."},
             // Engine's only folder: a playlist holding others.
-            {tag: "a folder in Engine", planted: ["rekordbox", "onelibrary"], folder: "engine",
-             why: "\"Own Recordings\" holds other playlists in Engine, so it cannot be the playlist of your "
+            {tag: "a folder in Engine DJ", planted: ["rekordbox", "onelibrary"], folder: "engine",
+             why: "\"Own Recordings\" holds other playlists in Engine DJ, so it cannot be the playlist of your "
                   + "recordings. Move those playlists out of it, or rename it, in Engine DJ first."},
         ];
     }
@@ -2643,7 +2643,7 @@ TestCase {
             verify(files.indexOf(removed) < 0, format);
             verify(playlistFiles(stick, format, "").indexOf(removed) >= 0, format + " still lists the track");
         }
-        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Own Recordings") >= 0, "Engine keeps the playlist");
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Own Recordings") >= 0, "Engine DJ keeps the playlist");
     }
 
     // Browse follows the Recordings page's rule: no Save as FLAC while

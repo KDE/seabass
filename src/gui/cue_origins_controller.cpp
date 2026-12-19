@@ -4,6 +4,7 @@
 
 #include "domain/playlist_names.hpp"
 #include "gui/cue_origins_controller.hpp"
+#include "gui/product_names.hpp"
 
 #include <QDateTime>
 
@@ -44,11 +45,11 @@ using domain::CueOriginStanding;
 namespace
 {
 
-// A library as the page names it (as Align Cue Points does).
+// A library as the page names it (FormatLabels.label, as Align Cue Points does).
 QString libraryLabel(const std::string &library)
 {
     if (library == "engine") {
-        return QStringLiteral("Engine OS");
+        return productName(domain::product_names::kEngineDj);
     }
     return library.rfind("onelibrary", 0) == 0 ? QStringLiteral("OneLibrary") : QStringLiteral("DeviceLibrary");
 }

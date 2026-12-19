@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/track_field_edit_change.hpp"
+#include "gui/product_names.hpp"
 
 #include <algorithm>
 #include <filesystem>
@@ -181,6 +182,8 @@ bool hasEngine1x(const std::string &pioneer, const std::string &engine)
 
 QString catalogName(const char *catalog)
 {
+    if (std::string_view(catalog) == "engine" || std::string_view(catalog) == "Engine")
+        return productName(domain::product_names::kEngineDj);
     return QString::fromLatin1(catalog);
 }
 
@@ -248,7 +251,7 @@ std::string TrackRows::refusal() const
                                      std::pair<const char *, const CatalogRows *>{"OneLibrary", &oneLibrary},
                                      std::pair<const char *, const CatalogRows *>{"Engine", &engine}}) {
         if (rows->state == State::Unwritable) {
-            return std::string(name) + " is on the stick in a form Seabass does not write (an Engine 1.x library), "
+            return catalogName(name).toStdString() + " is on the stick in a form Seabass does not write (an Engine 1.x library), "
                    + "so editing here would leave it saying something else";
         }
         if (rows->state == State::Ambiguous) {
@@ -256,7 +259,7 @@ std::string TrackRows::refusal() const
             for (const auto &s : rows->spellings) {
                 spelled += (spelled.empty() ? "\"" : ", \"") + s + "\"";
             }
-            return std::string(name) + " lists this file under more than one spelling of its path (" + spelled
+            return catalogName(name).toStdString() + " lists this file under more than one spelling of its path (" + spelled
                    + "), so Seabass cannot tell which row is the track and does not edit it";
         }
     }
@@ -658,7 +661,7 @@ ChangeOutcome TrackFieldEditChange::apply(SaveContext &ctx)
                 }
             }
             session.noteItemApplied();
-            written << QStringLiteral("Engine");
+            written << productName(domain::product_names::kEngineDj);
         } else if (hasEngine(engine)) {
             // Engine untouched by this save so far is read once for the
             // whole save, as OneLibrary is above: a WAL-mode m.db is copied

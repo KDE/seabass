@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "playlist_diff_controller.hpp"
+#include "gui/product_names.hpp"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -196,7 +197,7 @@ QString PlaylistDiffController::catalogLabel(const QString &format)
         return QStringLiteral("OneLibrary");
     }
     if (format == QLatin1String("engine")) {
-        return QStringLiteral("Engine");
+        return productName(domain::product_names::kEngineDj);
     }
     return QString();
 }

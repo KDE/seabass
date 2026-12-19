@@ -171,7 +171,7 @@ TestCase {
     // the cards that only read, stay ordinary.
     function test_readOnlyStickGreysOutEveryWritingCard() {
         var page = makePage([makeStick({readOnly: true})], {});
-        const writers = ["Clean Up Duplicates", "Restore Metadata", "Sync Cue Points", "Sync after Rekordbox Export",
+        const writers = ["Clean Up Duplicates", "Restore Metadata", "Sync Cue Points", "Sync after rekordbox Export",
                        "Beat Grids & Waveforms", "USB Stick Performance"];
         for (var i = 0; i < writers.length; ++i) {
             var card = findCard(page, "/media/MAIN", writers[i]);
@@ -376,7 +376,7 @@ TestCase {
     // The stick card's badge follows the model's engineUpdate role as the
     // request's answer lands (a dataChanged on the row), and its click
     // leaves the page by the signal for what moved, with the stick's
-    // paths: "library" to Sync after Rekordbox Export, "cues" to Sync Cue
+    // paths: "library" to Sync after rekordbox Export, "cues" to Sync Cue
     // Points.
     function test_theEngineUpdateBadgeLeavesThePageWithTheSticksPaths() {
         const model = makeModel([makeStick({engineUpdate: "", syncNeeded: false})]);
@@ -386,7 +386,7 @@ TestCase {
         compare(badge().visible, false, "no answer yet: no badge");
 
         const routes = [
-            {engineUpdate: "library", label: "Engine needs syncing", signalName: "rekordboxExportSyncRequested",
+            {engineUpdate: "library", label: "Engine DJ needs syncing", signalName: "rekordboxExportSyncRequested",
              other: "syncRequested"},
             {engineUpdate: "cues", label: "Sync Needed", signalName: "syncRequested",
              other: "rekordboxExportSyncRequested"},
@@ -926,7 +926,7 @@ TestCase {
             compare(card.visible, true, reads[i] + " should stay");
         }
         var writes = ["Full Stick Backup", "Update Stick", "Restore Backup", "Manage Backups", "Clean Up Duplicates", "Library Health", "Restore Metadata",
-                      "Create Engine Library", "Sync Cue Points", "Sync after Rekordbox Export", "Beat Grids & Waveforms",
+                      "Create Engine Library", "Sync Cue Points", "Sync after rekordbox Export", "Beat Grids & Waveforms",
                       "Device Profile",
                       "Format USB Stick"];
         for (var j = 0; j < writes.length; ++j) {
@@ -1223,7 +1223,7 @@ TestCase {
                               {width: Math.ceil(Theme.homeWideWidth) + 10});
         const cards = largeCardsUnder(page, []);
         const titles = cards.map((card) => card.cardTitle);
-        for (const expected of ["Sync after Rekordbox Export", "Create Backup USB Stick",
+        for (const expected of ["Sync after rekordbox Export", "Create Backup USB Stick",
                                 "Cues on Duplicate Copies", "Browse a Full Stick Backup"]) {
             verify(titles.indexOf(expected) >= 0, expected + " is among the cards looked at: " + titles.join(", "));
         }

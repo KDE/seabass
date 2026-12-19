@@ -224,7 +224,7 @@ int main(int argc, char **argv)
                 pads.push_back(cue.positionMs);
             } else {
                 mains++;
-                assert(cue.positionMs == 2000.0 && "Engine's own main cue is kept");
+                assert(cue.positionMs == 2000.0 && "Engine DJ's own main cue is kept");
             }
         }
         assert(mains == 1);
@@ -232,7 +232,7 @@ int main(int argc, char **argv)
         e.cues = plan.cuesToApply;
         auto after = SyncPlanner::plan(SyncMatch{r, e}, now - hours(1), now);
         assert(after.kind == SyncPlan::Kind::AlreadyConsistent && "one sync settles it");
-        std::cout << "case 8 (rekordbox's memory cues become Engine hot cues, and the pair then agrees) OK\n";
+        std::cout << "case 8 (rekordbox's memory cues become Engine DJ hot cues, and the pair then agrees) OK\n";
     }
 
     // A genuine hot cue conflict with Engine newer still goes to rekordbox
@@ -263,7 +263,7 @@ int main(int argc, char **argv)
         }
         assert(hot == 1);
         assert(memory == 3);  // none of rekordbox's memory cues is taken away
-        std::cout << "case 9 (picking Engine's hot cues keeps every memory cue) OK\n";
+        std::cout << "case 9 (picking Engine DJ's hot cues keeps every memory cue) OK\n";
     }
 
     // Nor by each track's own edit time. The stick's clocks are not to be
@@ -284,7 +284,7 @@ int main(int argc, char **argv)
             assert(plan.kind == SyncPlan::Kind::Conflict);
             assert(plan.needsChoice && plan.direction == SyncPlan::Direction::None && plan.cuesToApply.empty());
             assert(plan.reason == SyncPlan::Reason::PadsDiffer);
-            assert(plan.reasonText == "Pad 1: rekordbox 0:01.000, Engine 0:05.000");
+            assert(plan.reasonText == "Pad 1: rekordbox 0:01.000, Engine DJ 0:05.000");
         }
     }
     std::cout << "case 10/11 (edit times decide nothing, whatever they say) OK\n";
@@ -319,8 +319,8 @@ int main(int argc, char **argv)
             }
         }
         assert((pads == std::vector<double>{1000.0, 10000.0, 20000.0}) && "rekordbox's hot cue, then its memory cues on pads");
-        assert(memory.size() == 1 && memory[0] == 15000.0 && "Engine keeps its own memory cue");
-        std::cout << "case 12 (picking rekordbox's hot cues keeps Engine's only memory cue) OK\n";
+        assert(memory.size() == 1 && memory[0] == 15000.0 && "Engine DJ keeps its own memory cue");
+        std::cout << "case 12 (picking rekordbox's hot cues keeps Engine DJ's only memory cue) OK\n";
     }
 
     // ...and the next sync carries it across. Hot cues now agree, Engine's
@@ -345,15 +345,15 @@ int main(int argc, char **argv)
         e.metadataModifiedAt = 1'800'000'000;
         auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
         assert(plan.kind == SyncPlan::Kind::Conflict);
-        assert(plan.direction == SyncPlan::Direction::ToB && "Engine gains the pads; rekordbox never gets the cue point");
+        assert(plan.direction == SyncPlan::Direction::ToB && "Engine DJ gains the pads; rekordbox never gets the cue point");
         std::vector<double> pads;
         std::vector<double> mains;
         for (const auto &cue : plan.cuesToApply) {
             (cue.kind == CuePoint::Kind::Hot ? pads : mains).push_back(cue.positionMs);
         }
         assert((pads == std::vector<double>{1000.0, 10000.0, 20000.0}) && "rekordbox's memory cues take pads");
-        assert((mains == std::vector<double>{15000.0}) && "Engine's own cue point stays");
-        std::cout << "case 13 (a memory-only difference writes Engine, and the cue point is not a memory cue) OK\n";
+        assert((mains == std::vector<double>{15000.0}) && "Engine DJ's own cue point stays");
+        std::cout << "case 13 (a memory-only difference writes Engine DJ, and the cue point is not a memory cue) OK\n";
 
         // One sync settles it: rekordbox keeps its two, Engine its cue point.
         e.cues = plan.cuesToApply;
@@ -375,7 +375,7 @@ int main(int argc, char **argv)
                              CuePoint{CuePoint::Kind::Memory, 0, 1512.76, "", ""}});
         e.format = "engine";
         auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
-        assert(plan.kind == SyncPlan::Kind::AlreadyConsistent && "rekordbox lacking Engine's cue point is no difference");
+        assert(plan.kind == SyncPlan::Kind::AlreadyConsistent && "rekordbox lacking Engine DJ's cue point is no difference");
 
         Track bare = makeTrack("r2", "song.mp3", 200.0, {});
         bare.format = "rekordbox";
@@ -385,7 +385,7 @@ int main(int argc, char **argv)
         pointOnly.format = "engine";
         auto nothing = SyncPlanner::plan(SyncMatch{bare, pointOnly}, now, now);
         assert(nothing.kind == SyncPlan::Kind::AlreadyConsistent && "a cue point alone is nothing rekordbox takes");
-        std::cout << "case 13c (Engine's cue point is Engine's own: never written onto rekordbox) OK\n";
+        std::cout << "case 13c (Engine DJ's cue point is Engine DJ's own: never written onto rekordbox) OK\n";
     }
 
     // The third review's finding: an Engine track with no memory cue at all
@@ -405,8 +405,8 @@ int main(int argc, char **argv)
         e.metadataModifiedAt = 1'700'000'000;
         auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
         assert(plan.kind == SyncPlan::Kind::Conflict);
-        assert(plan.direction == SyncPlan::Direction::ToB && "an Engine side with no memory cue is the one written");
-        std::cout << "case 14 (an Engine track with no memory cue is given one) OK\n";
+        assert(plan.direction == SyncPlan::Direction::ToB && "an Engine DJ side with no memory cue is the one written");
+        std::cout << "case 14 (an Engine DJ track with no memory cue is given one) OK\n";
 
         // Engine's writer keeps the earliest memory cue it is given. After
         // that write the pair agrees: nothing left to rewrite next time.
@@ -424,7 +424,7 @@ int main(int argc, char **argv)
         e.cues = engineAfter;
         auto after = SyncPlanner::plan(SyncMatch{r, e}, now, now);
         assert(after.kind == SyncPlan::Kind::AlreadyConsistent && "one sync settles it; no endless conflict");
-        std::cout << "case 14b (the empty Engine side settles in one sync) OK\n";
+        std::cout << "case 14b (the empty Engine DJ side settles in one sync) OK\n";
     }
 
     // Your decision after the third review: a real hot cue conflict is asked,
@@ -543,7 +543,7 @@ int main(int argc, char **argv)
         // Whichever way the user goes, a colour the target holds survives.
         for (const CuePoint &cue : plan.cuesIfBWins) {
             if (cue.kind == CuePoint::Kind::Hot && cue.hotCueNumber == 1) {
-                assert(cue.color == "#FF0000" && "writing Engine's colourless cue onto rekordbox keeps the red");
+                assert(cue.color == "#FF0000" && "writing Engine DJ's colourless cue onto rekordbox keeps the red");
             }
         }
         std::cout << "case (a colour is carried onto the side being written) OK\n";
@@ -620,7 +620,7 @@ int main(int argc, char **argv)
         assert(mains == 0 && "a cue at 0:00 is never written as the main cue");
         e.cues = plan.cuesToApply;
         assert(SyncPlanner::plan(SyncMatch{r, e}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
-        std::cout << "case (a cue at 0:00 that counts becomes an Engine pad, never the main cue) OK\n";
+        std::cout << "case (a cue at 0:00 that counts becomes an Engine DJ pad, never the main cue) OK\n";
 
         // One at 0:00 and one at 1:00: both take pads, the main cue is
         // the one at 1:00, and one sync settles it.
@@ -639,11 +639,11 @@ int main(int argc, char **argv)
             (cue.kind == CuePoint::Kind::Memory ? memory : pads).push_back(cue.positionMs);
         }
         assert((pads == std::vector<double>{30000.0, 0.0, 60000.0}));
-        assert(memory.size() == 1 && memory[0] == 60000.0 && "the main cue is the earliest Engine can hold");
+        assert(memory.size() == 1 && memory[0] == 60000.0 && "the main cue is the earliest Engine DJ can hold");
         e2.cues = onto.cuesToApply;
         auto after = SyncPlanner::plan(SyncMatch{r2, e2}, now, now);
         assert(after.kind == SyncPlan::Kind::AlreadyConsistent && "one sync settles it");
-        std::cout << "case (the main cue is the earliest memory cue Engine can hold) OK\n";
+        std::cout << "case (the main cue is the earliest memory cue Engine DJ can hold) OK\n";
 
         // The reverse direction keeps rekordbox's own cue at 0:00: a sync
         // onto rekordbox (Engine alone has hot cues, so Engine wins) writes
@@ -656,7 +656,7 @@ int main(int argc, char **argv)
                               CuePoint{CuePoint::Kind::Memory, 0, 90000.0, "", ""}});
         e3.format = "engine";
         auto back = SyncPlanner::plan(SyncMatch{r3, e3}, now, now);
-        assert(back.direction == SyncPlan::Direction::ToA && "rekordbox lacks Engine's hot cue");
+        assert(back.direction == SyncPlan::Direction::ToA && "rekordbox lacks Engine DJ's hot cue");
         int atStart = 0;
         int cuePoints = 0;
         for (const auto &cue : back.cuesToApply) {
@@ -668,8 +668,8 @@ int main(int argc, char **argv)
             }
         }
         assert(atStart == 1 && "rekordbox keeps its cue at 0:00 when the preference says it counts");
-        assert(cuePoints == 0 && back.cuesToApply.size() == 2 && "Engine's cue point does not come along");
-        std::cout << "case (a sync onto rekordbox keeps its cue at 0:00, without Engine's cue point) OK\n";
+        assert(cuePoints == 0 && back.cuesToApply.size() == 2 && "Engine DJ's cue point does not come along");
+        std::cout << "case (a sync onto rekordbox keeps its cue at 0:00, without Engine DJ's cue point) OK\n";
         MatchingPolicy::reset();
     }
 
@@ -863,13 +863,13 @@ int main(int argc, char **argv)
                                        now, now);
         assert(apart.needsChoice && apart.reason == SyncPlan::Reason::SamePadApart);
         assert(apart.reasonText
-               == "Pad 1 is 240 ms apart (more than half a beat at 128 BPM): rekordbox 0:30.000, Engine 0:30.240");
+               == "Pad 1 is 240 ms apart (more than half a beat at 128 BPM): rekordbox 0:30.000, Engine DJ 0:30.240");
         // The brief's own example, at 124 BPM.
         auto example = SyncPlanner::plan(SyncMatch{side("rekordbox", 124.0, {hot(1, 30765.0)}),
                                                    side("engine", 124.0, {hot(1, 30251.0)})},
                                          now, now);
         assert(example.reasonText
-               == "Pad 1 is 514 ms apart (more than half a beat at 124 BPM): rekordbox 0:30.765, Engine 0:30.251");
+               == "Pad 1 is 514 ms apart (more than half a beat at 124 BPM): rekordbox 0:30.765, Engine DJ 0:30.251");
         std::cout << "case (230 ms at 128 BPM is the same cue, 240 ms is a choice that shows the offset) OK\n";
     }
 
@@ -893,7 +893,7 @@ int main(int argc, char **argv)
         assert(sixty.reason == SyncPlan::Reason::TempoUnsure);
         // The pad and the distance stay in front of the tempo's reason.
         assert(sixty.reasonText
-               == "Pad 1 is 60 ms apart: rekordbox 0:30.000, Engine 0:30.060. Tempos differ (128.0 vs 126.0), so cues "
+               == "Pad 1 is 60 ms apart: rekordbox 0:30.000, Engine DJ 0:30.060. Tempos differ (128.0 vs 126.0), so cues "
                   "within half a beat cannot be matched; 60 ms was used");
         assert(sixty.direction == SyncPlan::Direction::None && !sixty.cuesIfAWins.empty() && !sixty.cuesIfBWins.empty());
 
@@ -902,13 +902,13 @@ int main(int argc, char **argv)
                                          now, now);
         assert(noTempo.reason == SyncPlan::Reason::TempoUnsure);
         assert(noTempo.reasonText
-               == "Pad 1 is 100 ms apart: rekordbox 0:30.000, Engine 0:30.100. rekordbox has no tempo for this track, "
+               == "Pad 1 is 100 ms apart: rekordbox 0:30.000, Engine DJ 0:30.100. rekordbox has no tempo for this track, "
                   "so cues within half a beat cannot be matched; 60 ms was used");
         auto neither = SyncPlanner::plan(SyncMatch{side("rekordbox", 0.0, {hot(1, 30000.0)}),
                                                    side("engine", 0.0, {hot(1, 30100.0)})},
                                          now, now);
         assert(neither.reasonText
-               == "Pad 1 is 100 ms apart: rekordbox 0:30.000, Engine 0:30.100. Neither side has a tempo for this "
+               == "Pad 1 is 100 ms apart: rekordbox 0:30.000, Engine DJ 0:30.100. Neither side has a tempo for this "
                   "track, so cues within half a beat cannot be matched; 60 ms was used");
         // A tempo no track has is no tempo: two sides "agreeing" on 1 BPM
         // would make half a beat 30 seconds.
@@ -921,8 +921,8 @@ int main(int argc, char **argv)
                                                 side("engine", 0.0, {hot(1, 30100.0)})},
                                       now, now);
         assert(fast.reasonText
-               == "Pad 1 is 100 ms apart: rekordbox 0:30.000, Engine 0:30.100. rekordbox's tempo (320.0) is out of "
-                  "range and Engine has no tempo for this track, so cues within half a beat cannot be matched; 60 ms "
+               == "Pad 1 is 100 ms apart: rekordbox 0:30.000, Engine DJ 0:30.100. rekordbox's tempo (320.0) is out of "
+                  "range and Engine DJ has no tempo for this track, so cues within half a beat cannot be matched; 60 ms "
                   "was used");
 
         // Where no half beat could have mattered the reason is the
@@ -932,7 +932,7 @@ int main(int argc, char **argv)
                                                side("engine", 0.0, {hot(1, 30700.0)})},
                                      now, now);
         assert(farOne.reason == SyncPlan::Reason::SamePadApart);
-        assert(farOne.reasonText == "Pad 1 is 700 ms apart: rekordbox 0:30.000, Engine 0:30.700");
+        assert(farOne.reasonText == "Pad 1 is 700 ms apart: rekordbox 0:30.000, Engine DJ 0:30.700");
         auto other = SyncPlanner::plan(SyncMatch{side("rekordbox", 128.0, {hot(1, 30000.0)}),
                                                  side("engine", 126.0, {hot(1, 34000.0)})},
                                        now, now);
@@ -951,12 +951,12 @@ int main(int argc, char **argv)
             now, now);
         assert(plan.reason == SyncPlan::Reason::PadsDiffer);
         assert(plan.reasonText
-               == "Pad 1: rekordbox 0:10.000, Engine 0:15.000; Pad 2: rekordbox 0:20.000, Engine empty; "
-                  "Pad 3: rekordbox 1:07.751, Engine 0:30.251; and 2 more pads differ");
+               == "Pad 1: rekordbox 0:10.000, Engine DJ 0:15.000; Pad 2: rekordbox 0:20.000, Engine DJ empty; "
+                  "Pad 3: rekordbox 1:07.751, Engine DJ 0:30.251; and 2 more pads differ");
         auto one = SyncPlanner::plan(SyncMatch{side("rekordbox", 124.0, {hot(3, 67751.0)}),
                                                side("engine", 124.0, {hot(3, 30251.0)})},
                                      now, now);
-        assert(one.reasonText == "Pad 3: rekordbox 1:07.751, Engine 0:30.251");
+        assert(one.reasonText == "Pad 3: rekordbox 1:07.751, Engine DJ 0:30.251");
         std::cout << "case (pads that differ are named, with both positions) OK\n";
     }
 
@@ -970,7 +970,7 @@ int main(int argc, char **argv)
                                                 side("engine", 124.0, {hot(1, 1000.0), loop})},
                                       now, now);
         assert(plan.needsChoice && plan.reason == SyncPlan::Reason::LoopVsCue);
-        assert(plan.reasonText == "Pad 2 is a loop on Engine and a cue on rekordbox (0:30.000)");
+        assert(plan.reasonText == "Pad 2 is a loop on Engine DJ and a cue on rekordbox (0:30.000)");
 
         // WHALESHARK2, "Roam Zwei": Engine's pad 1 holds a cue and a loop,
         // OneLibrary's only the cue, 52 ms off. The cue is the same cue;
@@ -987,7 +987,7 @@ int main(int argc, char **argv)
         // (engineCuesOverEmptyPads).
         assert(!roam.needsChoice && roam.reason == SyncPlan::Reason::EngineOverEmptyPad);
         assert(roam.direction == SyncPlan::Direction::ToB);
-        assert(roam.reasonText == "OneLibrary has no loop on pad 1; Engine's loop at 0:23.051 goes back");
+        assert(roam.reasonText == "OneLibrary has no loop on pad 1; Engine DJ's loop at 0:23.051 goes back");
 
         // A loop and a cue at different starts name both.
         CuePoint lateLoop = hot(2, 30040.0);
@@ -995,7 +995,7 @@ int main(int argc, char **argv)
         auto both = SyncPlanner::plan(SyncMatch{side("rekordbox", 124.0, {hot(2, 30000.0)}),
                                                 side("engine", 124.0, {lateLoop})},
                                       now, now);
-        assert(both.reasonText == "Pad 2 is a loop on Engine and a cue on rekordbox (rekordbox 0:30.000, Engine 0:30.040)");
+        assert(both.reasonText == "Pad 2 is a loop on Engine DJ and a cue on rekordbox (rekordbox 0:30.000, Engine DJ 0:30.040)");
 
         // A second cue on a pad is compared too, not hidden behind the
         // first: two cues on pad 1 against one is a difference.
@@ -1131,7 +1131,7 @@ int main(int argc, char **argv)
                                       now, now);
         assert(plan.kind == SyncPlan::Kind::Conflict && plan.needsChoice);
         assert(plan.reason == SyncPlan::Reason::LoopEndsDiffer);
-        assert(plan.reasonText == "Pad 2 loop ends differ: rekordbox 0:23.265, Engine 0:24.000");
+        assert(plan.reasonText == "Pad 2 loop ends differ: rekordbox 0:23.265, Engine DJ 0:24.000");
         assert(plan.direction == SyncPlan::Direction::None && plan.cuesToApply.empty());
 
         // In the pair's own order, Engine first, and between two catalogs
@@ -1139,7 +1139,7 @@ int main(int argc, char **argv)
         auto engineFirst = SyncPlanner::plan(SyncMatch{side("engine", 124.0, {loopOn(2, 15000.0, 24000.0)}),
                                                        side("rekordbox", 124.0, {loopOn(2, 15000.0, 23265.0)})},
                                              now, now);
-        assert(engineFirst.reasonText == "Pad 2 loop ends differ: Engine 0:24.000, rekordbox 0:23.265");
+        assert(engineFirst.reasonText == "Pad 2 loop ends differ: Engine DJ 0:24.000, rekordbox 0:23.265");
         auto twoCatalogs = SyncPlanner::plan(SyncMatch{side("rekordbox", 124.0, {loopOn(2, 15000.0, 23265.0)}),
                                                        side("onelibrary", 124.0, {loopOn(2, 15000.0, 24000.0)})},
                                              now, now);
@@ -1194,7 +1194,7 @@ int main(int argc, char **argv)
                                                       side("engine", 124.0, {loopOn(1, 10000.0, 18000.0)})},
                                             now, now);
         assert(enginePlan.needsChoice && enginePlan.reason == SyncPlan::Reason::LoopEndsDiffer);
-        assert(enginePlan.reasonText == "Pad 1 loop ends differ: rekordbox 0:14.000, Engine 0:18.000");
+        assert(enginePlan.reasonText == "Pad 1 loop ends differ: rekordbox 0:14.000, Engine DJ 0:18.000");
         const auto endOf = [](const std::vector<CuePoint> &cues) {
             for (const CuePoint &cue : cues) {
                 if (cue.isLoop) {
@@ -1203,8 +1203,8 @@ int main(int argc, char **argv)
             }
             return -1.0;
         };
-        assert(endOf(enginePlan.cuesIfAWins) == 14000.0 && "rekordbox's way writes its end onto Engine's pad");
-        assert(endOf(enginePlan.cuesIfBWins) == 18000.0 && "Engine's way gives rekordbox's memory loop Engine's end");
+        assert(endOf(enginePlan.cuesIfAWins) == 14000.0 && "rekordbox's way writes its end onto Engine DJ's pad");
+        assert(endOf(enginePlan.cuesIfBWins) == 18000.0 && "Engine DJ's way gives rekordbox's memory loop Engine DJ's end");
         // On a pad the import would not have given it (pad 5, where the
         // import uses pad 2), it is still a loop whose end moved, asked
         // about as such rather than as "memory cue or hot cue".
@@ -1213,7 +1213,7 @@ int main(int argc, char **argv)
                       side("engine", 124.0, {hot(1, 1000.0), loopOn(5, 10000.0, 18000.0)})},
             now, now);
         assert(uncertainPad.needsChoice && uncertainPad.reason == SyncPlan::Reason::LoopEndsDiffer);
-        assert(uncertainPad.reasonText == "Pad 5 loop ends differ: rekordbox 0:14.000, Engine 0:18.000, and 1 more pad differs");
+        assert(uncertainPad.reasonText == "Pad 5 loop ends differ: rekordbox 0:14.000, Engine DJ 0:18.000, and 1 more pad differs");
         // No string literal of a reason holds a dash (the UI's rule).
         for (const auto *text : {&plan.reasonText, &memoryPlan.reasonText, &enginePlan.reasonText}) {
             assert(text->find(std::string(2, '-')) == std::string::npos && text->find("\xE2\x80\x94") == std::string::npos);
@@ -1259,7 +1259,7 @@ int main(int argc, char **argv)
         auto asked = SyncPlanner::plan(SyncMatch{r, swapped}, now, now);
         assert(asked.needsChoice && asked.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
         assert(asked.reasonText
-               == "Engine pads 4 and 3 sit where rekordbox has memory cues (1:00.000, 1:30.000); "
+               == "Engine DJ pads 4 and 3 sit where rekordbox has memory cues (1:00.000, 1:30.000); "
                   "translated memory cues or new hot cues?");
 
         // An Engine pad at a memory cue on a pad rekordbox's own hot cue
@@ -1271,8 +1271,8 @@ int main(int argc, char **argv)
         // Engine's answer takes rekordbox's pad 2 (2:20) off, and says so
         // (#333).
         assert(pad2.reasonText
-               == "Engine pad 2 sits where rekordbox has a memory cue (0:09.904); a translated memory cue or a new "
-                  "hot cue? If Engine wins, rekordbox's pad 2 (2:20.000) goes.");
+               == "Engine DJ pad 2 sits where rekordbox has a memory cue (0:09.904); a translated memory cue or a new "
+                  "hot cue? If Engine DJ wins, rekordbox's pad 2 (2:20.000) goes.");
         // Either answer settles it: rekordbox's puts the memory cue on the
         // import's pad and pad 2 back; Engine's makes pad 2 a hot cue on
         // rekordbox too, and the next sync is a plain copy.
@@ -1302,7 +1302,7 @@ int main(int argc, char **argv)
         Track voicesE = side("engine", 124.0, {hot(3, 52583.0), hot(6, 52583.0), memory(52583.0)});
         auto voices = SyncPlanner::plan(SyncMatch{voicesR, voicesE}, now, now);
         assert(voices.needsChoice && voices.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
-        std::cout << "case (Engine pads at memory cues: the import's shape is in sync, any other is asked) OK\n";
+        std::cout << "case (Engine DJ pads at memory cues: the import's shape is in sync, any other is asked) OK\n";
     }
 
     // rekordbox's export puts a cue at 0:00 on almost every track
@@ -1315,16 +1315,16 @@ int main(int argc, char **argv)
         const Track e = side("engine", 124.0, {hot(1, 10000.0), hot(3, 67751.0)});
         auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
         assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToA
-               && "a 0:00 pad over Engine's cue is a write onto rekordbox, not a choice");
+               && "a 0:00 pad over Engine DJ's cue is a write onto rekordbox, not a choice");
         assert(plan.kind == SyncPlan::Kind::Conflict);
         assert(plan.reason == SyncPlan::Reason::StartCueOverEngine);
         assert(plan.reasonText
-               == "rekordbox's export put a cue at 0:00 on pad 3 over the cue Engine has at 1:07.751; Engine's goes "
+               == "rekordbox's export put a cue at 0:00 on pad 3 over the cue Engine DJ has at 1:07.751; Engine DJ's goes "
                   "back");
         assert(plan.cuesToApply.size() == 2);
         for (const CuePoint &cue : plan.cuesToApply) {
             assert(cue.kind == CuePoint::Kind::Hot);
-            assert(cue.positionMs == (cue.hotCueNumber == 1 ? 10000.0 : 67751.0) && "Engine's cue replaces 0:00");
+            assert(cue.positionMs == (cue.hotCueNumber == 1 ? 10000.0 : 67751.0) && "Engine DJ's cue replaces 0:00");
         }
         // Applied, the pair is in sync: the next plan writes nothing.
         Track written = r;
@@ -1335,7 +1335,7 @@ int main(int argc, char **argv)
         const auto reversed = SyncPlanner::plan(SyncMatch{e, r}, now, now);
         assert(!reversed.needsChoice && reversed.direction == SyncPlan::Direction::ToB);
         assert(reversed.reason == SyncPlan::Reason::StartCueOverEngine);
-        std::cout << "case (rekordbox's 0:00 pad over Engine's cue: Engine's goes back) OK\n";
+        std::cout << "case (rekordbox's 0:00 pad over Engine DJ's cue: Engine DJ's goes back) OK\n";
 
         // Two pads, and rekordbox's 0:00 cues its only pads: the plain plan
         // already writes Engine's pads onto rekordbox, and says why.
@@ -1344,12 +1344,12 @@ int main(int argc, char **argv)
         const auto two = SyncPlanner::plan(SyncMatch{bare, pads}, now, now);
         assert(!two.needsChoice && two.direction == SyncPlan::Direction::ToA);
         assert(two.reasonText
-               == "rekordbox's export put cues at 0:00 on pads 2 and 3 over the cues Engine has at 0:30.000 and "
-                  "1:07.751; Engine's go back");
+               == "rekordbox's export put cues at 0:00 on pads 2 and 3 over the cues Engine DJ has at 0:30.000 and "
+                  "1:07.751; Engine DJ's go back");
         Track bareWritten = bare;
         bareWritten.cues = two.cuesToApply;
         assert(SyncPlanner::plan(SyncMatch{bareWritten, pads}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
-        std::cout << "case (several 0:00 pads over Engine's cues) OK\n";
+        std::cout << "case (several 0:00 pads over Engine DJ's cues) OK\n";
 
         // A real difference on another pad stays a choice; neither of its
         // writes takes Engine's cue off pad 3.
@@ -1357,14 +1357,14 @@ int main(int argc, char **argv)
         const auto choice = SyncPlanner::plan(SyncMatch{moved, e}, now, now);
         assert(choice.needsChoice && choice.reason == SyncPlan::Reason::PadsDiffer);
         assert(choice.reasonText
-                   == "Pad 1: rekordbox 0:20.000, Engine 0:10.000. Choosing Engine also replaces rekordbox's cue at "
+                   == "Pad 1: rekordbox 0:20.000, Engine DJ 0:10.000. Choosing Engine DJ also replaces rekordbox's cue at "
                       "0:00.000 on pad 3"
-               && "pad 3 is no choice, and what Engine's side does there is said");
+               && "pad 3 is no choice, and what Engine DJ's side does there is said");
         for (const auto *cues : {&choice.cuesIfAWins, &choice.cuesIfBWins}) {
             const bool keepsPad3 = std::any_of(cues->begin(), cues->end(), [](const CuePoint &cue) {
                 return cue.hotCueNumber == 3 && cue.positionMs == 67751.0;
             });
-            assert(keepsPad3 && "either choice keeps Engine's pad 3");
+            assert(keepsPad3 && "either choice keeps Engine DJ's pad 3");
         }
         std::cout << "case (a 0:00 pad is never part of a choice) OK\n";
 
@@ -1376,7 +1376,7 @@ int main(int argc, char **argv)
         // Nor when Engine's own cue on it is junk too.
         const Track junkPad = side("engine", 124.0, {hot(1, 10000.0), hot(3, 400.0)});
         assert(SyncPlanner::plan(SyncMatch{r, junkPad}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
-        std::cout << "case (a 0:00 pad where Engine has none stays ignored) OK\n";
+        std::cout << "case (a 0:00 pad where Engine DJ has none stays ignored) OK\n";
 
         // A memory cue at 0:00 has no pad: junk under the policy, ignored
         // as before, never written over or copied. Pad 3 is empty on
@@ -1387,11 +1387,11 @@ int main(int argc, char **argv)
         const auto mem = SyncPlanner::plan(SyncMatch{memoryAtStart, e}, now, now);
         assert(!mem.needsChoice && mem.direction == SyncPlan::Direction::ToA);
         assert(mem.reason == SyncPlan::Reason::EngineOverEmptyPad);
-        assert(mem.reasonText == "rekordbox has nothing on pad 3; Engine's cue at 1:07.751 goes back");
+        assert(mem.reasonText == "rekordbox has nothing on pad 3; Engine DJ's cue at 1:07.751 goes back");
         Track memWritten = memoryAtStart;
         memWritten.cues = mem.cuesToApply;
         assert(SyncPlanner::plan(SyncMatch{memWritten, e}, now, now).kind == SyncPlan::Kind::AlreadyConsistent);
-        std::cout << "case (a memory cue at 0:00 is not a pad over Engine's) OK\n";
+        std::cout << "case (a memory cue at 0:00 is not a pad over Engine DJ's) OK\n";
 
         // With the preference off the 0:00 cue is a cue: the pad differs,
         // the DJ chooses, as before.
@@ -1399,7 +1399,7 @@ int main(int argc, char **argv)
                             false);
         const auto off = SyncPlanner::plan(SyncMatch{r, e}, now, now);
         assert(off.needsChoice && off.reason == SyncPlan::Reason::PadsDiffer);
-        assert(off.reasonText == "Pad 3: rekordbox 0:00.000, Engine 1:07.751");
+        assert(off.reasonText == "Pad 3: rekordbox 0:00.000, Engine DJ 1:07.751");
         assert(startCuesOverEngine(r.cues, e.cues).empty());
         MatchingPolicy::reset();
         std::cout << "case (with the preference off a 0:00 pad is a cue, as before) OK\n";
@@ -1468,7 +1468,7 @@ int main(int argc, char **argv)
             const Track r = side("rekordbox", 122.0, {bar, hot(6, 100000.0)});
             const Track e = side("engine", 122.0, {other, hot(6, 120000.0)});
             const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
-            assert(plan.needsChoice && plan.reasonText == "Pad 6: rekordbox 1:40.000, Engine 2:00.000");
+            assert(plan.needsChoice && plan.reasonText == "Pad 6: rekordbox 1:40.000, Engine DJ 2:00.000");
             assert(has(plan.cuesIfAWins, other) && has(plan.cuesIfBWins, bar));
             Track written = e;
             written.cues = plan.cuesIfAWins;
@@ -1484,7 +1484,7 @@ int main(int argc, char **argv)
             const Track r = side("rekordbox", 122.0, {hot(1, 30000.0)});
             const Track e = side("engine", 122.0, {bar});
             const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
-            assert(plan.needsChoice && plan.reasonText == "Pad 1: rekordbox 0:30.000, Engine 0:00.173");
+            assert(plan.needsChoice && plan.reasonText == "Pad 1: rekordbox 0:30.000, Engine DJ 0:00.173");
             assert(plan.cuesIfAWins.size() == 1 && plan.cuesIfAWins[0].positionMs == 30000.0);
             assert(plan.cuesIfBWins.size() == 1 && plan.cuesIfBWins[0].positionMs == 173.0);
             Track written = e;
@@ -1500,7 +1500,7 @@ int main(int argc, char **argv)
             const auto straddling = SyncPlanner::plan(
                 SyncMatch{side("rekordbox", 120.0, {hot(1, 1024.0), hot(2, 2026.0)}), side("engine", 120.0, {hot(1, 972.0)})},
                 now, now);
-            assert(straddling.needsChoice && straddling.reasonText == "Pad 2: rekordbox 0:02.026, Engine empty");
+            assert(straddling.needsChoice && straddling.reasonText == "Pad 2: rekordbox 0:02.026, Engine DJ empty");
         }
         // A rekordbox loop on that pad goes beside Engine's early cue.
         {
@@ -1611,7 +1611,7 @@ int main(int argc, char **argv)
             const Track e = side("engine", 120.0, {hot(3, 173.0), hot(6, 20000.0)});
             const auto plan = SyncPlanner::plan(SyncMatch{r, e}, now, now);
             assert(plan.needsChoice && plan.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
-            assert(plan.reasonText.ends_with("? Choosing rekordbox also replaces Engine's cue at 0:00.173 on pad 3"));
+            assert(plan.reasonText.ends_with("? Choosing rekordbox also replaces Engine DJ's cue at 0:00.173 on pad 3"));
         }
         // An Engine MP3 whose positions move on the write: a cue point
         // nearer to 0 than that stays, as near to 0 as Engine holds one.
@@ -1790,13 +1790,13 @@ int main(int argc, char **argv)
         };
         const std::vector<Case> cases = {
             {{hot(1, 10000.0)}, {hot(1, 10000.0), hot(3, 67751.0)},
-             "rekordbox has nothing on pad 3; Engine's cue at 1:07.751 goes back"},
+             "rekordbox has nothing on pad 3; Engine DJ's cue at 1:07.751 goes back"},
             {{hot(1, 10000.0)}, {hot(1, 10000.0), loopAt(3, 67751.0, 69686.0)},
-             "rekordbox has nothing on pad 3; Engine's loop at 1:07.751 goes back"},
+             "rekordbox has nothing on pad 3; Engine DJ's loop at 1:07.751 goes back"},
             {{hot(1, 10000.0), loopAt(3, 67751.0, 69686.0)}, {hot(1, 10000.0), hot(3, 67751.0), loopAt(3, 67751.0, 69686.0)},
-             "rekordbox has no cue on pad 3; Engine's cue at 1:07.751 goes back"},
+             "rekordbox has no cue on pad 3; Engine DJ's cue at 1:07.751 goes back"},
             {{hot(1, 10000.0), hot(3, 67751.0)}, {hot(1, 10000.0), hot(3, 67751.0), loopAt(3, 67751.0, 69686.0)},
-             "rekordbox has no loop on pad 3; Engine's loop at 1:07.751 goes back"},
+             "rekordbox has no loop on pad 3; Engine DJ's loop at 1:07.751 goes back"},
         };
         for (const Case &c : cases) {
             const Track r = side("rekordbox", 124.0, c.rekordbox);
@@ -1820,7 +1820,7 @@ int main(int argc, char **argv)
         const Track e = side("engine", 124.0, {hot(1, 10000.0), hot(3, 67751.0)});
         const auto choice = SyncPlanner::plan(SyncMatch{moved, e}, now, now);
         assert(choice.needsChoice && choice.reason == SyncPlan::Reason::PadsDiffer);
-        assert(choice.reasonText == "Pad 1: rekordbox 0:20.000, Engine 0:10.000");
+        assert(choice.reasonText == "Pad 1: rekordbox 0:20.000, Engine DJ 0:10.000");
         for (const auto *cues : {&choice.cuesIfAWins, &choice.cuesIfBWins}) {
             assert(std::any_of(cues->begin(), cues->end(),
                                [](const CuePoint &cue) { return cue.hotCueNumber == 3 && cue.positionMs == 67751.0; }));
@@ -1837,7 +1837,7 @@ int main(int argc, char **argv)
         // not an empty pad: rekordbox holds a cue there.
         assert(engineCuesOverEmptyPads({hot(1, 10000.0)}, {hot(1, 10000.0), hot(1, 40000.0)}, 250.0).empty());
         assert(describeEngineCuesOverEmptyPads({}).empty());
-        std::cout << "case (an empty rekordbox pad never beats an Engine cue) OK\n";
+        std::cout << "case (an empty rekordbox pad never beats an Engine DJ cue) OK\n";
     }
 
     // Cues Engine has no pad for are said, not silent.
@@ -1851,9 +1851,9 @@ int main(int argc, char **argv)
         auto plan = SyncPlanner::plan(SyncMatch{side("rekordbox", 124.0, cues), side("engine", 124.0, {})}, now, now);
         assert(plan.cuesLeftOut.size() == 2);
         assert(describeCuesLeftOut(plan.cuesLeftOut)
-               == "2 cues stay off Engine: its eight pads are full (1:40.000, 2:10.500)");
+               == "2 cues stay off Engine DJ: its eight pads are full (1:40.000, 2:10.500)");
         assert(describeCuesLeftOut({}).empty());
-        std::cout << "case (cues left off Engine are described) OK\n";
+        std::cout << "case (cues left off Engine DJ are described) OK\n";
     }
 
     // #267, case 1: rekordbox has a memory loop at the place of a hot
@@ -2429,7 +2429,7 @@ int main(int argc, char **argv)
             Track r3 = side("rekordbox", 0.0, {memory(10000.0), memory(10400.0)});
             Track e3 = side("engine", 0.0, {memory(10100.0), hot(1, 10500.0)});
             settlesEitherWay("(i two)", r3, e3, true);
-            std::cout << "case (a TempoUnsure write against Engine settles) OK\n";
+            std::cout << "case (a TempoUnsure write against Engine DJ settles) OK\n";
         }
         // (j) Review of #267: two memory cues 300 ms apart against Engine's
         // pad at the first. Both match the pad; the nearer takes it and the
@@ -2442,7 +2442,7 @@ int main(int argc, char **argv)
             const SyncPlan pj = settlesEitherWay("(j)", r, e, false);
             assert(!pj.needsChoice && pj.direction == SyncPlan::Direction::ToB
                    && hasCueAt(pj.cuesToApply, CuePoint::Kind::Hot, 2, 10300.0)
-                   && "Engine gains a pad for the second memory cue");
+                   && "Engine DJ gains a pad for the second memory cue");
             assert(pj.reasonText.find("both kept") != std::string::npos
                    && "the write says why: without a tempo both cues are kept");
             settlesEitherWay("(j reversed)", e, r, false);
@@ -2458,7 +2458,7 @@ int main(int argc, char **argv)
             const SyncPlan plan = settlesEitherWay("(k)", r, e, false);
             assert(!plan.needsChoice && plan.direction == SyncPlan::Direction::ToB
                    && hasCueAt(plan.cuesToApply, CuePoint::Kind::Hot, 2, 10300.0)
-                   && "Engine gains a pad for the memory cue only rekordbox holds");
+                   && "Engine DJ gains a pad for the memory cue only rekordbox holds");
             settlesEitherWay("(k reversed)", e, r, false);
             std::cout << "case (a TempoUnsure write keeps a cue the winner never held) OK\n";
         }
@@ -2483,7 +2483,7 @@ int main(int argc, char **argv)
             Track e = side("engine", 0.0, {loop(hot(2, 10000.0), 14000.0), memory(10300.0)});
             const SyncPlan plan = settlesEitherWay("(m)", r, e, true, 2);
             assert(memoryPositions(plan.cuesIfAWins) == std::vector<double>{10300.0}
-                   && "Engine's cue point keeps its place: the memory loop is not held by pad 2");
+                   && "Engine DJ's cue point keeps its place: the memory loop is not held by pad 2");
             std::cout << "case (a memory loop is held only by a hot loop on the catalog's own pad, no tempo) OK\n";
         }
         // (n) Found by the enumeration below: rekordbox's pad 1 with a memory
@@ -2509,15 +2509,15 @@ int main(int argc, char **argv)
             Track e = side("engine", 0.0, {memory(10000.0), loop(hot(4, 10000.0), 14000.0), hot(2, 10300.0)});
             const SyncPlan plan = settlesEitherWay("(o)", r, e, true, 2);
             for (const auto *onto : {&plan.cuesIfAWins, &plan.cuesIfBWins}) {
-                assert(hasCueAt(*onto, CuePoint::Kind::Hot, 2, 10300.0) && "Engine's pad 2 stays");
+                assert(hasCueAt(*onto, CuePoint::Kind::Hot, 2, 10300.0) && "Engine DJ's pad 2 stays");
                 assert(std::any_of(onto->begin(), onto->end(),
                                    [](const CuePoint &c) {
                                        return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == 4 && c.isLoop
                                            && c.positionMs == 10000.0 && c.loopEndMs == 14000.0;
                                    })
-                       && "Engine's hot loop on pad 4 stays");
+                       && "Engine DJ's hot loop on pad 4 stays");
             }
-            std::cout << "case (Engine's pads stay where rekordbox holds none, whoever wins, no tempo) OK\n";
+            std::cout << "case (Engine DJ's pads stay where rekordbox holds none, whoever wins, no tempo) OK\n";
         }
         // (p) #332 review: rekordbox holds a memory cue and a memory loop
         // at one place; Engine holds the cue (cue point and pad 1) and pad
@@ -2529,7 +2529,7 @@ int main(int argc, char **argv)
             Track e = side("engine", 0.0, {memory(10000.0), hot(1, 10000.0), hot(2, 10300.0)});
             const SyncPlan plan = settlesEitherWay("(p)", r, e, true, 2);
             for (const auto *onto : {&plan.cuesIfAWins, &plan.cuesIfBWins}) {
-                assert(hasCueAt(*onto, CuePoint::Kind::Hot, 2, 10300.0) && "Engine's pad 2 stays");
+                assert(hasCueAt(*onto, CuePoint::Kind::Hot, 2, 10300.0) && "Engine DJ's pad 2 stays");
             }
             assert(std::any_of(plan.cuesIfAWins.begin(), plan.cuesIfAWins.end(),
                                [](const CuePoint &c) {
@@ -2537,7 +2537,7 @@ int main(int argc, char **argv)
                                        && c.positionMs == 10000.0 && c.loopEndMs == 14000.0;
                                })
                    && "rekordbox's memory loop goes onto a free pad");
-            std::cout << "case (an imported memory loop takes a free pad, not Engine's, no tempo) OK\n";
+            std::cout << "case (an imported memory loop takes a free pad, not Engine DJ's, no tempo) OK\n";
         }
         // (q) As (p), with pads 3 to 8 on both sides, 200 ms apart: no pad is
         // left for rekordbox's memory loop. Engine's pad 2 still stays; the
@@ -2553,13 +2553,13 @@ int main(int argc, char **argv)
             const SyncPlan plan = SyncPlanner::plan(SyncMatch{side("rekordbox", 0.0, rc), side("engine", 0.0, ec)},
                                                     std::chrono::system_clock::now(), std::chrono::system_clock::now());
             assert(plan.needsChoice && "the DJ is asked");
-            assert(hasCueAt(plan.cuesIfAWins, CuePoint::Kind::Hot, 2, 10300.0) && "Engine's pad 2 stays");
+            assert(hasCueAt(plan.cuesIfAWins, CuePoint::Kind::Hot, 2, 10300.0) && "Engine DJ's pad 2 stays");
             assert(std::none_of(plan.cuesIfAWins.begin(), plan.cuesIfAWins.end(),
                                 [](const CuePoint &c) { return c.kind == CuePoint::Kind::Hot && c.isLoop; })
-                   && "no pad is taken from Engine for the loop");
+                   && "no pad is taken from Engine DJ for the loop");
             assert(plan.reasonText.find("no pad is left for rekordbox's memory loop at 0:10.000") != std::string::npos
-                   && "the question names the loop that stays off Engine");
-            assert(plan.reasonText.find("If rekordbox wins, Engine pad 2 stays, and no pad is left") != std::string::npos);
+                   && "the question names the loop that stays off Engine DJ");
+            assert(plan.reasonText.find("If rekordbox wins, Engine DJ pad 2 stays, and no pad is left") != std::string::npos);
             // What the page shows, once: the page adds the left-out cues only
             // where the question does not name them.
             assert(describeCuesLeftOut(plan.cuesLeftOut, plan.reasonText).empty()
@@ -2575,9 +2575,9 @@ int main(int argc, char **argv)
             Track e = side("engine", 0.0, {hot(1, 10300.0), loop(hot(4, 10300.0), 14300.0)});
             const SyncPlan plan = settlesEitherWay("(r)", r, e, true, 2);
             assert(plan.reason == SyncPlan::Reason::TempoUnsure);
-            assert(plan.reasonText.find("If Engine wins, rekordbox's pad 2 (0:10.000) goes.") != std::string::npos
-                   && "the question names the pad Engine's answer takes off");
-            std::cout << "case (the pad Engine's answer takes off rekordbox: said, no tempo) OK\n";
+            assert(plan.reasonText.find("If Engine DJ wins, rekordbox's pad 2 (0:10.000) goes.") != std::string::npos
+                   && "the question names the pad Engine DJ's answer takes off");
+            std::cout << "case (the pad Engine DJ's answer takes off rekordbox: said, no tempo) OK\n";
         }
         // (s) The no-free-pad path of keeping Engine's pads: Engine holds all
         // eight pads, rekordbox holds a memory cue, a memory loop and pads 1 to 6
@@ -2598,14 +2598,14 @@ int main(int argc, char **argv)
             assert(plan.needsChoice && plan.reason == SyncPlan::Reason::TempoUnsure);
             for (const int pad : {7, 8}) {
                 assert(hasCueAt(plan.cuesIfAWins, CuePoint::Kind::Hot, pad, 20200.0 + 1000.0 * pad)
-                       && "Engine's pad stays over the empty one");
+                       && "Engine DJ's pad stays over the empty one");
             }
             assert(plan.cuesLeftOut.size() == 2 && "the memory cue and the memory loop have no pad");
-            assert(plan.reasonText.find("If rekordbox wins, Engine pads 7 and 8 stay, and no pad is left for "
+            assert(plan.reasonText.find("If rekordbox wins, Engine DJ pads 7 and 8 stay, and no pad is left for "
                                         "2 of rekordbox's memory cues and loops.")
                        != std::string::npos
                    && "said with its pads");
-            std::cout << "case (all eight Engine pads taken: no pad left, said, no tempo) OK\n";
+            std::cout << "case (all eight Engine DJ pads taken: no pad left, said, no tempo) OK\n";
         }
         // Every shape of up to three cues a side (a memory cue, pads 1 and 2
         // and a loop, at 10000 and 10300 ms; Engine with at most its
@@ -2686,7 +2686,7 @@ int main(int argc, char **argv)
                         unsettled += failure.find("still planned") != std::string::npos;
                         if (failures <= 20) {
                             std::cerr << "enumerated rekordbox{" << describe(rc) << "} engine{" << describe(ec) << "} "
-                                      << (aWins ? "rekordbox" : "Engine") << " wins: " << failure << "\n";
+                                      << (aWins ? "rekordbox" : "Engine DJ") << " wins: " << failure << "\n";
                         }
                     }
                 }

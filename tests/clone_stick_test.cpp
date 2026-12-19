@@ -231,7 +231,7 @@ int main()
         assert(outcome.restore.coversCopied == 3);
         assert(outcome.restore.coverLinksRenamed == 1);
         assert(outcome.restore.coverLinksLabel == "C");
-        assert(coverLinksSentence(outcome.restore) == "3 covers copied into the Engine library, 1 renamed to C.");
+        assert(coverLinksSentence(outcome.restore) == "3 covers copied into the Engine DJ library, 1 renamed to C.");
         for (int i = 0; i < 3; ++i) {
             assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[i])) && "a stored cover, file present");
         }
@@ -287,7 +287,7 @@ int main()
         assert(outcome.restore.coversCopied == 3);
         assert(outcome.restore.coverLinksRenamed == 1);
         assert(outcome.restore.coverLinksLeft == 0);
-        assert(coverLinksSentence(outcome.restore) == "3 covers copied into the Engine library, 1 renamed to C.");
+        assert(coverLinksSentence(outcome.restore) == "3 covers copied into the Engine DJ library, 1 renamed to C.");
         for (int i = 0; i < 3; ++i) {
             assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[i])) && "a stored cover, file present");
         }
@@ -301,7 +301,7 @@ int main()
     //
     // Nothing was done at all for a target without a label, so every
     // link went on naming the source. The images that are on the stick
-    // are copied into the Engine library as for any other target; the
+    // are copied into the Engine DJ library as for any other target; the
     // link without an image has no name to be renamed to, stays as it
     // was, and the clone says so.
     {
@@ -314,7 +314,7 @@ int main()
         assert(outcome.restore.coverLinksLeft == 1);
         assert(outcome.restore.coverLinksLabel.empty());
         assert(coverLinksSentence(outcome.restore)
-               == "3 covers copied into the Engine library, 1 left naming another drive.");
+               == "3 covers copied into the Engine DJ library, 1 left naming another drive.");
         for (int i = 0; i < 3; ++i) {
             assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[i])) && "a stored cover, file present");
         }

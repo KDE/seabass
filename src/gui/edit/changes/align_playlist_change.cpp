@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/align_playlist_change.hpp"
+#include "gui/product_names.hpp"
 
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -29,12 +30,12 @@ constexpr const char *Label = "playlist-sync";
 QString libraryName(const std::string &format)
 {
     if (format == "rekordbox") {
-        return QStringLiteral("rekordbox");
+        return productName(domain::product_names::kRekordbox);
     }
     if (format == "onelibrary") {
         return QStringLiteral("OneLibrary");
     }
-    return QStringLiteral("Engine");
+    return productName(domain::product_names::kEngineDj);
 }
 
 // The refusal for a path several playlists spell, naming every library

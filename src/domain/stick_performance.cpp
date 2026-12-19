@@ -4,6 +4,8 @@
 
 #include "domain/stick_performance.hpp"
 
+#include "domain/product_names.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -136,7 +138,7 @@ std::vector<PlayerAdvisory> advisePlayers(const StickPerformanceMeasurement &m, 
         rows.push_back(row);
     };
 
-    rekordboxRow("Device Library players", "CDJ-2000 · NXS · NXS2 · XDJ-1000MK2 · XDJ-XZ · XDJ-RX3 · CDJ-3000",
+    rekordboxRow("DeviceLibrary players", "CDJ-2000 · NXS · NXS2 · XDJ-1000MK2 · XDJ-XZ · XDJ-RX3 · CDJ-3000",
                  "Reads the database in 4 KiB pages straight off the stick as you browse, the same size as the small "
                  "random read, and one analysis file per track load. " + pageMs + " a page keeps up with the jog wheel.",
                  "Every database page is a " + pageMs + " wait and a folder of thousands of tracks is hundreds of pages. "
@@ -157,7 +159,7 @@ std::vector<PlayerAdvisory> advisePlayers(const StickPerformanceMeasurement &m, 
     // only quotes the number that was measured.
     {
         PlayerAdvisory row;
-        row.group = "Engine OS players";
+        row.group = std::string(product_names::kEngineDjOs) + " players";
         row.players = "SC5000 · SC6000 · Prime 4 / 4+ · Prime 2 · Prime GO · SC Live";
         row.verdict = worst(s.browseVerdict, s.streamingVerdict);
         const std::string browsePart = !haveRandom ? std::string()
@@ -168,7 +170,8 @@ std::vector<PlayerAdvisory> advisePlayers(const StickPerformanceMeasurement &m, 
             : s.streamingVerdict == Verdict::Fine
                 ? "Denon asks for at least 20 MB/s and this stick streams at " + streamingMBps + " MB/s."
             : s.streamingVerdict == Verdict::Slower
-                ? "Streaming at " + streamingMBps + " MB/s is under Denon's 20 MB/s minimum for Engine OS media, so the "
+                ? "Streaming at " + streamingMBps + " MB/s is under Denon's 20 MB/s minimum for "
+                  + std::string(product_names::kEngineDjOs) + " media, so the "
                   "one-time migration of an older library and every export take longer."
                 : "Streaming at " + streamingMBps + " MB/s is far under Denon's 20 MB/s minimum.";
         switch (row.verdict) {

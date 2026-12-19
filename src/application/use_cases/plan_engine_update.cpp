@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "application/use_cases/plan_engine_update.hpp"
+#include "domain/product_names.hpp"
 
 #include <filesystem>
 #include <system_error>
@@ -101,9 +102,10 @@ std::string engineUpdateIntroText(const domain::EngineUpdateProposal &proposal)
         return "Compared with how this stick looked when Seabass last saved it, export "
                + std::to_string(proposal.baselineSequence) + ".";
     }
-    return "No earlier record of this stick. What rekordbox has and Engine lacks is taken as added in rekordbox "
-           "and is selected; what Engine has and rekordbox lacks is left for you to decide. Anything you leave "
-           "undecided counts as Engine's own from now on and is not asked again.";
+    return "No earlier record of this stick. What rekordbox has and " + std::string(domain::product_names::kEngineDj)
+           + " lacks is taken as added in rekordbox "
+           "and is selected; what " + std::string(domain::product_names::kEngineDj) + " has and rekordbox lacks is left for you to decide. Anything you leave "
+           "undecided counts as " + std::string(domain::product_names::kEngineDj) + "'s own from now on and is not asked again.";
 }
 
 }  // namespace seabass::application

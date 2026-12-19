@@ -191,8 +191,8 @@ TestCase {
     function test_theRealControllerDeletesFilesOnlySomeLibrariesList() {
         const checked = checkedStick();
         const controller = checked.controller;
-        const engineOnly = controller.noPlaylistTracks.find((t) => t.libraries === "Engine");
-        const pioneerOnly = controller.noPlaylistTracks.find((t) => t.libraries.indexOf("Engine") < 0);
+        const engineOnly = controller.noPlaylistTracks.find((t) => t.libraries === "Engine DJ");
+        const pioneerOnly = controller.noPlaylistTracks.find((t) => t.libraries.indexOf("Engine DJ") < 0);
         verify(engineOnly !== undefined && pioneerOnly !== undefined, "precondition: a file of each kind in no playlist");
         const paths = [String(engineOnly.filePath), String(pioneerOnly.filePath)];
         const before = controller.noPlaylistTrackCount;
@@ -333,7 +333,7 @@ TestCase {
         const engineOnlyNow = new Set();
         for (const t of controller.noPlaylistTracks) {
             inNoPlaylistNow.add(String(t.filePath));
-            if (t.libraries === "Engine") {
+            if (t.libraries === "Engine DJ") {
                 engineOnlyNow.add(String(t.filePath));
             }
         }

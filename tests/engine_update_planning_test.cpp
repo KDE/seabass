@@ -662,7 +662,7 @@ int main()
         const auto &edit = p.membership[0];
         assert(edit.playlistPath == "A/B");
         assert((edit.engineTitles == std::vector<std::string>{"A/B"}));
-        std::cout << "membership edit carries Engine's titles OK\n";
+        std::cout << "membership edit carries Engine DJ's titles OK\n";
     }
 
     // #324: no titles for a playlist rekordbox made in this sync (Engine has
@@ -683,7 +683,7 @@ int main()
         for (const auto &edit : p.membership) {
             assert(edit.engineTitles.empty());
         }
-        std::cout << "created playlist: no Engine titles OK\n";
+        std::cout << "created playlist: no Engine DJ titles OK\n";
     }
 
     // #324: no titles for a playlist renamed in this sync, nor for one
@@ -707,7 +707,7 @@ int main()
         for (const auto &edit : p.membership) {
             assert(edit.engineTitles.empty());
         }
-        std::cout << "renamed or moved playlist: no Engine titles OK\n";
+        std::cout << "renamed or moved playlist: no Engine DJ titles OK\n";
     }
 
     // #324: rekordbox renames folder X to A, so its B spells "A/B", which
@@ -733,7 +733,7 @@ int main()
         for (const auto &edit : p.membership) {
             assert(edit.engineTitles.empty());
         }
-        std::cout << "rename onto a twin's path: no Engine titles OK\n";
+        std::cout << "rename onto a twin's path: no Engine DJ titles OK\n";
     }
 
     // B equals E, rekordbox added a track: add, checked.
@@ -792,21 +792,21 @@ int main()
         assert(c.header.key == "track:music/b.mp3" && c.header.conflict && !c.header.checkedByDefault);
         assert(c.header.reason == EngineUpdateReason::NoBaselineImportedRow);
         assert(c.header.reasonText
-               == "Engine imported this track from rekordbox, which no longer lists it; no earlier record says "
+               == "Engine DJ imported this track from rekordbox, which no longer lists it; no earlier record says "
                   "whether it was removed there");
         assert(c.rekordboxChoice.size() == 1 && c.engineChoice.empty());
-        assert(c.rekordboxSide == "Remove this track from Engine" && c.engineSide == "Keep it in Engine");
+        assert(c.rekordboxSide == "Remove this track from Engine DJ" && c.engineSide == "Keep it in Engine DJ");
         assert(std::get<TrackToRemove>(c.rekordboxChoice[0]).engine.sourceId == "e2");
         assert(p.engineOwnKept.size() == 1);
         assert(p.engineOwnKept[0].header.key == "track:music/c.mp3");
         assert(p.engineOwnKept[0].header.reason == EngineUpdateReason::NoBaselineEngineOnly);
-        assert(p.engineOwnKept[0].header.reasonText == "Engine's own track: no rekordbox import put it there");
+        assert(p.engineOwnKept[0].header.reasonText == "Engine DJ's own track: no rekordbox import put it there");
         assert(p.tracksToAdd.size() == 1 && p.tracksToAdd[0].header.key == "track:music/d.mp3");
         assert(p.tracksToAdd[0].header.checkedByDefault);
         assert(p.tracksToAdd[0].header.reason == EngineUpdateReason::NoBaselineAddition);
         assert(p.tracksToAdd[0].header.reasonText
-               == "No earlier record of this stick: rekordbox lists this track and Engine does not");
-        std::cout << "no baseline: removal conflict, Engine's own kept, addition checked OK\n";
+               == "No earlier record of this stick: rekordbox lists this track and Engine DJ does not");
+        std::cout << "no baseline: removal conflict, Engine DJ's own kept, addition checked OK\n";
     }
 
     // B equals R, E differs: Engine's own, kept, nothing to write.
@@ -822,9 +822,9 @@ int main()
         assert(p.engineOwnKept.size() == 1);
         assert(p.engineOwnKept[0].header.key == "track:music/e.mp3");
         assert(p.engineOwnKept[0].header.reason == EngineUpdateReason::EngineOwn);
-        assert(p.engineOwnKept[0].header.reasonText == "Engine added this track after Seabass last recorded the stick");
+        assert(p.engineOwnKept[0].header.reasonText == "Engine DJ added this track after Seabass last recorded the stick");
         assert(p.engineOwnKept[0].engine.sourceId == "e9");
-        std::cout << "Engine's own kept OK\n";
+        std::cout << "Engine DJ's own kept OK\n";
     }
 
     // A playlist renamed in rekordbox, by its id; a renamed folder takes
@@ -990,11 +990,11 @@ int main()
         renamed.rekordboxPlaylists = {{"T73 New2", false, 2}};
         const auto later = plan(renamed, record);
         assert(later.playlistsToRename.empty() && "never a rename of the old playlist");
-        assert(later.playlistsToDelete.empty() && "the old playlist is Engine's own now");
+        assert(later.playlistsToDelete.empty() && "the old playlist is Engine DJ's own now");
         assert(later.playlistsToCreate.size() == 1 && later.playlistsToCreate[0].path == "T73 New2");
         assert(later.playlistsToCreate[0].header.checkedByDefault);
         assert(later.playlistsToCreate[0].header.reason == EngineUpdateReason::RekordboxAdded);
-        std::cout << "a declined delete and create: Engine keeps the old playlist as its own, the record neither "
+        std::cout << "a declined delete and create: Engine DJ keeps the old playlist as its own, the record neither "
                      "(#99) OK\n";
     }
 
@@ -1042,7 +1042,7 @@ int main()
             World after = w;
             apply(after, tickedOnly(p, v.unticked));
             if (hasPlaylist(after, "T73 Delete Me") == v.oldDeleted || hasPlaylist(after, "T73 New") != v.newCreated) {
-                std::cerr << "FAIL (" << v.what << "): Engine has \"T73 Delete Me\" "
+                std::cerr << "FAIL (" << v.what << "): Engine DJ has \"T73 Delete Me\" "
                           << hasPlaylist(after, "T73 Delete Me") << ", \"T73 New\" " << hasPlaylist(after, "T73 New")
                           << "\n";
             }
@@ -1073,7 +1073,7 @@ int main()
             const bool oldListed = std::any_of(next.engineOwnKept.begin(), next.engineOwnKept.end(), [](const auto &k) {
                 return k.engineOnlyPlaylist && k.playlistPath == "T73 Delete Me";
             });
-            assert(oldListed == !v.oldDeleted && "left on Engine, the old playlist is Engine's own");
+            assert(oldListed == !v.oldDeleted && "left on Engine DJ, the old playlist is Engine DJ's own");
 
             // rekordbox puts A into "T73 New" (when Engine has it).
             if (!v.newCreated) {
@@ -1092,7 +1092,7 @@ int main()
                 if (k.header.key == "member:2:music/a.mp3") {
                     std::cerr << "FAIL (" << v.what << "): \"" << k.header.reasonText << "\"\n";
                 }
-                assert(k.header.key != "member:2:music/a.mp3" && "nothing says Engine took A out");
+                assert(k.header.key != "member:2:music/a.mp3" && "nothing says Engine DJ took A out");
             }
             assert(offered && "the add of A is offered, ticked");
         }
@@ -1235,8 +1235,8 @@ int main()
         assert(q.membership[0].header.checkedByDefault);
         assert(q.conflicts.size() == 1 && q.conflicts[0].header.key == "member:9:music/b.mp3");
         assert(q.conflicts[0].header.reason == EngineUpdateReason::NoBaselineEngineMember);
-        assert(q.engineOwnKept.empty() && "Engine's leftover is rekordbox's playlist again, not Engine's own");
-        std::cout << "a playlist at the old path again takes Engine's leftover: rekordbox's tracks added, Engine's "
+        assert(q.engineOwnKept.empty() && "Engine DJ's leftover is rekordbox's playlist again, not Engine DJ's own");
+        std::cout << "a playlist at the old path again takes Engine DJ's leftover: rekordbox's tracks added, Engine DJ's "
                      "own a conflict (#99) OK\n";
     }
 
@@ -1295,8 +1295,8 @@ int main()
         assert(next.conflicts.empty() && next.membership.empty() && next.playlistsToCreate.empty()
                && next.playlistsToRename.empty() && next.playlistsToDelete.empty());
         assert(next.engineOwnKept.size() == 1 && next.engineOwnKept[0].header.key == "member:2:music/e.mp3"
-               && "E is Engine's own, nothing to write");
-        std::cout << "a reused id whose old playlist Engine changed: no question, one rename that keeps E (#125) OK\n";
+               && "E is Engine DJ's own, nothing to write");
+        std::cout << "a reused id whose old playlist Engine DJ changed: no question, one rename that keeps E (#125) OK\n";
     }
 
     // #99: the old path is two playlists in Engine: as before, a refusal
@@ -1356,7 +1356,7 @@ int main()
         assert(del.header.dependsOn.empty() && "the delete does not need the folder's rename");
         assert(del.path == "G/X");
         if (del.pathNow != "F/X") {
-            std::cerr << "FAIL: the delete of \"F/X\" names Engine's path before the save as \"" << del.pathNow
+            std::cerr << "FAIL: the delete of \"F/X\" names Engine DJ's path before the save as \"" << del.pathNow
                       << "\"\n";
         }
         assert(del.pathNow == "F/X");
@@ -1367,7 +1367,7 @@ int main()
         assert(pathAfterRenames("FX", rename, {3}) == "FX" && pathAfterRenames("F", rename, {3}) == "G");
         // #324: a top-level "F/X" (id 9) is not inside folder F, so F's rename leaves it.
         assert(pathAfterRenames("F/X", rename, {9}) == "F/X");
-        std::cout << "a delete under a renamed folder names Engine's path before the save (#112) OK\n";
+        std::cout << "a delete under a renamed folder names Engine DJ's path before the save (#112) OK\n";
     }
 
     // #324: rekordbox deleted the empty folder A; the top-level playlist
@@ -1835,7 +1835,7 @@ int main()
         const bool inX = kindPlan.conflicts.size() == 1
             && kindPlan.conflicts[0].header.reasonText
                 == "rekordbox gave the id of the playlist \"Old\" to the new folder \"X/Y\", so it is no rename; its "
-                   "folder \"X\" is not in Engine, so creating it makes the folder too";
+                   "folder \"X\" is not in Engine DJ, so creating it makes the folder too";
         if (!inX) {
             for (const auto &c : kindPlan.conflicts) {
                 std::cerr << "FAIL: " << c.header.key << ": " << c.header.reasonText << "\n";
@@ -2131,13 +2131,13 @@ int main()
         assert(c.header.reasonText.find("40 tracks") != std::string::npos
                && c.header.reasonText.find("3 of them") != std::string::npos
                && c.header.reasonText.find("lost 37 tracks") != std::string::npos);
-        assert(c.rekordboxSide == "Delete \"House\" and create \"Warmup\" in Engine");
+        assert(c.rekordboxSide == "Delete \"House\" and create \"Warmup\" in Engine DJ");
         assert(c.engineSide == "Rename \"House\" to \"Warmup\" and give it rekordbox's tracks");
         assert(std::holds_alternative<PlaylistCreate>(c.rekordboxChoice.front()));
         assert(std::holds_alternative<PlaylistDelete>(c.rekordboxChoice.back()));
         assert(std::holds_alternative<PlaylistRename>(c.engineChoice.front()));
         assert(c.rekordboxChoice.size() == 1 + 6 + 1 && c.engineChoice.size() == 1 + 37 + 3);
-        assert(p.engineOwnKept.empty() && "Engine's House is the conflict's");
+        assert(p.engineOwnKept.empty() && "Engine DJ's House is the conflict's");
 
         // Unanswered: the record keeps House whole, and asks again.
         const auto open = recordAfterSave(base, w, p);
@@ -2166,7 +2166,7 @@ int main()
             // Exactly what was applied: rekordbox's Warmup, never House's
             // tracks under Warmup's id.
             if (recorded(record, 7)->members != warmup) {
-                std::cerr << "FAIL (" << (rekordboxSide ? "rekordbox's" : "Engine's") << " side): the record holds "
+                std::cerr << "FAIL (" << (rekordboxSide ? "rekordbox's" : "Engine DJ's") << " side): the record holds "
                           << recorded(record, 7)->members.size() << " tracks under Warmup, not its 6\n";
             }
             assert(recorded(record, 7)->members == warmup);
@@ -2256,11 +2256,11 @@ int main()
         const std::string tookOutText =
             engineTookA ? "; the 1 track taken out on the player (\"Music/A.mp3\") stays out" : "";
         assert(text
-               == "rekordbox gave \"House\"'s id to \"Warmup\", which keeps 1 of its 3 tracks: Engine's \"House\" "
+               == "rekordbox gave \"House\"'s id to \"Warmup\", which keeps 1 of its 3 tracks: Engine DJ's \"House\" "
                   "becomes \"Warmup\" with rekordbox's tracks, each after the track before it in rekordbox's list; "
                   "the 1 track added on the player (\"Music/X.mp3\") stays where it is"
                    + tookOutText
-                   + ". \"House\" is not deleted, and this is not asked: a delete would lose what only Engine's "
+                   + ". \"House\" is not deleted, and this is not asked: a delete would lose what only Engine DJ's "
                      "copy holds, so either reading comes to this");
         const Deps want = engineTookA ? Deps{key("D"), key("X")} : Deps{key("A"), key("D"), key("X")};
         {
@@ -2294,10 +2294,10 @@ int main()
             if (engineTookA) {
                 wantOwn.insert("member:7:" + key("A"));
             }
-            assert(owns == wantOwn && "Engine's own, nothing to write");
+            assert(owns == wantOwn && "Engine DJ's own, nothing to write");
         }
     }
-    std::cout << "a reused id with the DJ's edits on Engine's copy: no question, one rename that keeps what was "
+    std::cout << "a reused id with the DJ's edits on Engine DJ's copy: no question, one rename that keeps what was "
                  "added on the player and leaves out what was taken out (#125) OK\n";
 
     // #125 and what the plan cannot see in Engine's "House": (a) a file
@@ -2363,12 +2363,12 @@ int main()
                && p.playlistsToRename[0].header.checkedByDefault);
         const std::string &text = p.playlistsToRename[0].header.reasonText;
         std::cout << "  #125 (" << shape << "): " << text << "\n";
-        assert(text.find("; the 1 track Seabass cannot match (a file with two Engine rows, a streaming track, or a "
+        assert(text.find("; the 1 track Seabass cannot match (a file with two Engine DJ rows, a streaming track, or a "
                          "file not on the stick: \"" + name + "\") stays where it is")
                != std::string::npos);
         assert(text.find("added on the player") == std::string::npos && "nothing counted as the DJ's");
     }
-    std::cout << "a reused id: what the plan cannot see keeps Engine's playlist from being deleted, and is named "
+    std::cout << "a reused id: what the plan cannot see keeps Engine DJ's playlist from being deleted, and is named "
                  "(#125) OK\n";
 
     // #125 and order: the record's House holds A, B and C; rekordbox gives
@@ -2509,20 +2509,20 @@ int main()
         std::cout << "  #128 then #125: " << c->header.reasonText << "\n    [" << c->rekordboxSide << "] ["
                   << c->engineSide << "]\n";
         if (c->header.reasonText.find("cannot tell") != std::string::npos) {
-            std::cerr << "FAIL: #125's question, though Warmup's folder is one Engine deleted\n";
+            std::cerr << "FAIL: #125's question, though Warmup's folder is one Engine DJ deleted\n";
         }
         assert(c->header.reasonText
-               == "rekordbox moved this playlist from \"House\" to \"Old/Warmup\", into \"Old\", which Engine deleted "
+               == "rekordbox moved this playlist from \"House\" to \"Old/Warmup\", into \"Old\", which Engine DJ deleted "
                   "since Seabass last recorded the stick; moving it there makes the folder again");
         assert(c->rekordboxSide == "Make \"Old\" again and move \"House\" into it as \"Warmup\"");
-        assert(c->engineSide == "Leave \"House\" where it is in Engine");
+        assert(c->engineSide == "Leave \"House\" where it is in Engine DJ");
         assert(c->rekordboxChoice.size() == 2 && c->engineChoice.empty());
         const auto *make = std::get_if<PlaylistCreate>(&c->rekordboxChoice[0]);
         const auto *move = std::get_if<PlaylistRename>(&c->rekordboxChoice[1]);
         assert(make && make->path == "Old" && make->folder);
         assert(move && move->fromPath == "House" && move->toPath == "Old/Warmup");
     }
-    std::cout << "a reused id moved into a folder Engine deleted: #128's question, which says the folder is made "
+    std::cout << "a reused id moved into a folder Engine DJ deleted: #128's question, which says the folder is made "
                  "again (#125, #128) OK\n";
 
     // #99: an id rekordbox gave to an item of the other kind. A playlist's
@@ -2668,9 +2668,9 @@ int main()
             assert(c.header.reason == EngineUpdateReason::BothChanged);
             assert(c.header.reasonText
                    == "rekordbox gave the id of the playlist \"OldP\" to the new folder \"NewF\", so it is no rename; "
-                      "Engine's \"OldP\" is not as Seabass last recorded it, so Seabass does not delete it: delete "
+                      "Engine DJ's \"OldP\" is not as Seabass last recorded it, so Seabass does not delete it: delete "
                       "or rename it in Engine DJ, then sync again");
-            assert(q.engineOwnKept.empty() && "Engine's OldP is accounted for by the refusal");
+            assert(q.engineOwnKept.empty() && "Engine DJ's OldP is accounted for by the refusal");
             // The record keeps the old playlist under the id: the refusal
             // comes back until Engine's copy is out of the way.
             const auto record = recordAfterSave(vbase, v, q);
@@ -2722,7 +2722,7 @@ int main()
             std::cout << "  #124 d: " << q.conflicts[0].header.reasonText << "\n";
             assert(q.conflicts[0].header.reasonText
                    == "rekordbox gave the id of the folder \"OldF\" to the new playlist \"NewP\", so it is no rename; "
-                      "Engine's \"OldF\" is not as Seabass last recorded it, so Seabass does not delete it: delete "
+                      "Engine DJ's \"OldF\" is not as Seabass last recorded it, so Seabass does not delete it: delete "
                       "or rename it in Engine DJ, then sync again");
             // Engine's own playlist inside is still listed as Engine's own.
             assert(q.engineOwnKept.size() == 1 && q.engineOwnKept[0].playlistPath == "OldF/Own");
@@ -2756,7 +2756,7 @@ int main()
             std::cout << "  #124 e: " << q.conflicts[0].header.reasonText << "\n";
             assert(q.conflicts[0].header.reasonText
                    == "rekordbox gave the id of the playlist \"OldP\" to the new folder \"P/NewF\", so it is no "
-                      "rename; its folder \"P\" is not in Engine yet, so Seabass does not replace the one with the "
+                      "rename; its folder \"P\" is not in Engine DJ yet, so Seabass does not replace the one with the "
                       "other in this save: save the rest, then sync again");
             assert(q.conflicts[0].header.dependsOn == Deps{"playlist:20"} && "the new parent's create, kept");
             World after = v;
@@ -2833,7 +2833,7 @@ int main()
             std::cout << "  #124 g: " << q.conflicts[0].header.reasonText << "\n";
             assert(q.conflicts[0].header.reasonText
                    == "rekordbox gave the id of the folder \"OldF\" to the new playlist \"NewP\", so it is no "
-                      "rename; Engine's \"OldF\" still holds what rekordbox moved out of it or deleted from it, "
+                      "rename; Engine DJ's \"OldF\" still holds what rekordbox moved out of it or deleted from it, "
                       "offered here, so Seabass does not delete the folder yet: save with those ticked, then sync "
                       "again");
             World after = v;
@@ -2876,7 +2876,7 @@ int main()
                                    [](const auto &k) { return k.engineOnlyPlaylist && k.playlistPath == "P"; });
             };
             if (listedAsOwn(q)) {
-                std::cerr << "FAIL (h): Engine's \"P\" is listed as Engine's own while its move is refused\n";
+                std::cerr << "FAIL (h): Engine DJ's \"P\" is listed as Engine DJ's own while its move is refused\n";
             }
             assert(!listedAsOwn(q));
             const auto record = recordAfterSave(vbase, v, q);
@@ -2943,7 +2943,7 @@ int main()
             std::cout << "  #124 i: " << q.conflicts[0].header.reasonText << "\n";
             assert(q.conflicts[0].header.reasonText
                    == "rekordbox gave the id of the folder \"OldF\" to the new playlist \"NewP\", so it is no "
-                      "rename; Engine's \"OldF\" still holds what rekordbox moved out of it or deleted from it, "
+                      "rename; Engine DJ's \"OldF\" still holds what rekordbox moved out of it or deleted from it, "
                       "offered here, so Seabass does not delete the folder yet: save with those ticked, then sync "
                       "again");
             World after = v;
@@ -2997,7 +2997,7 @@ int main()
             assert(make && make->path == "P/NewF" && make->folder);
             assert(c->header.reasonText
                    == "rekordbox gave the id of the playlist \"OldP\" to the new folder \"P/NewF\", so it is no "
-                      "rename; its folder \"P\" is not in Engine, so creating it makes the folder too");
+                      "rename; its folder \"P\" is not in Engine DJ, so creating it makes the folder too");
             // Unanswered: the record keeps OldP, and it is asked again.
             const auto open = recordAfterSave(vbase, v, q);
             assert(recorded(open, 8) && recorded(open, 8)->path == "OldP" && !recorded(open, 8)->folder);
@@ -3024,7 +3024,7 @@ int main()
                 assert(recorded(record, 8) && recorded(record, 8)->path == "P/NewF");
                 const auto next = plan(after, record);
                 for (const auto &n : next.conflicts) {
-                    std::cerr << "FAIL (j): after Engine's side, \"" << n.header.reasonText << "\"\n";
+                    std::cerr << "FAIL (j): after Engine DJ's side, \"" << n.header.reasonText << "\"\n";
                 }
                 assert(next.conflicts.empty() && next.playlistsToDelete.empty() && next.playlistsToCreate.empty());
             }
@@ -3065,8 +3065,8 @@ int main()
                 assert(row->header.reasonText
                        == "this " + what
                            + " waits on the row about \"P/NewF\": answered rekordbox's way, \"P/NewF\" is made by "
-                             "that save and this comes at the next sync; answered Engine's way, it does not come "
-                             "until \"P/NewF\" is in Engine");
+                             "that save and this comes at the next sync; answered Engine DJ's way, it does not come "
+                             "until \"P/NewF\" is in Engine DJ");
             }
             const auto a = answered(q, "playlist:8", true);
             World after = v;
@@ -3100,7 +3100,7 @@ int main()
             w.enginePlaylists.push_back({"T73 New", false, 1});
             const auto p = plan(w, base);
             for (const auto &k : p.engineOwnKept) {
-                std::cout << "  #126 a: Engine's own " << k.playlistPath << " " << k.header.key << "\n";
+                std::cout << "  #126 a: Engine DJ's own " << k.playlistPath << " " << k.header.key << "\n";
             }
             if (p.playlistsToDelete.empty()) {
                 std::cerr << "FAIL (a): \"T73 Delete Me\" is not offered for deletion\n";
@@ -3147,7 +3147,7 @@ int main()
             const auto record = recordAfterSave(base, w, p);
             assert(keysOfTheFileGrammar(record));
         }
-        std::cout << "a reused id whose new path Engine already has, or rekordbox spells twice: the old playlist "
+        std::cout << "a reused id whose new path Engine DJ already has, or rekordbox spells twice: the old playlist "
                      "offered for deletion (#126) OK\n";
     }
 
@@ -3165,7 +3165,7 @@ int main()
         assert(p.conflicts.size() == 1);
         const auto &c = p.conflicts[0];
         assert(c.header.key == "playlist:3" && c.header.reason == EngineUpdateReason::NoBaselineRenameGuess);
-        assert(c.rekordboxSide == "Rename \"Old\" to \"New\" in Engine");
+        assert(c.rekordboxSide == "Rename \"Old\" to \"New\" in Engine DJ");
         assert(c.engineSide == "Keep \"Old\" and create \"New\"");
         assert(std::get<PlaylistRename>(c.rekordboxChoice.at(0)).toPath == "New");
         assert(std::get<PlaylistCreate>(c.engineChoice.at(0)).path == "New");
@@ -3184,12 +3184,12 @@ int main()
         const auto &c = p.conflicts[0];
         assert(c.header.key == "playlist:7" && c.header.conflict);
         assert(c.header.reason == EngineUpdateReason::EnginePathAmbiguous);
-        assert(c.header.reasonText == "Engine has 2 playlists at \"Dup\": rename one in Engine DJ first");
+        assert(c.header.reasonText == "Engine DJ has 2 playlists at \"Dup\": rename one in Engine DJ first");
         assert(c.rekordboxChoice.empty() && c.engineChoice.empty());
         // A refusal has no buttons: its reason says what to do.
         assert(c.rekordboxSide.empty() && c.engineSide.empty());
         assert(p.membership.empty() && p.playlistsToCreate.empty() && p.engineOwnKept.empty());
-        std::cout << "ambiguous Engine path conflict OK\n";
+        std::cout << "ambiguous Engine DJ path conflict OK\n";
     }
 
     // Two rekordbox playlists spelled "Playlist" at the top level (ids 4
@@ -3208,7 +3208,7 @@ int main()
         return w;
     };
     const std::string sharedText =
-        "rekordbox has 2 playlists spelled \"Playlist\" here; Engine can hold one at this path";
+        "rekordbox has 2 playlists spelled \"Playlist\" here; Engine DJ can hold one at this path";
     {
         const World w = sharedWorld();
         const auto p = plan(w, std::nullopt);
@@ -3217,8 +3217,8 @@ int main()
         assert(c.header.key == "playlist:4" && c.header.conflict && !c.header.checkedByDefault);
         assert(c.header.reason == EngineUpdateReason::RekordboxPathShared);
         assert(c.header.reasonText == sharedText);
-        assert(c.rekordboxSide == "Create one Engine playlist \"Playlist\" holding all 2 of them");
-        assert(c.engineSide == "Leave Engine without \"Playlist\"");
+        assert(c.rekordboxSide == "Create one Engine DJ playlist \"Playlist\" holding all 2 of them");
+        assert(c.engineSide == "Leave Engine DJ without \"Playlist\"");
         assert(c.engineChoice.empty());
         assert(c.rekordboxChoice.size() == 5);
         const auto &create = std::get<PlaylistCreate>(c.rekordboxChoice[0]);
@@ -3253,8 +3253,8 @@ int main()
         const auto &c = p.conflicts[0];
         assert(c.header.key == "playlist:4" && c.header.reason == EngineUpdateReason::RekordboxPathShared);
         assert(c.header.reasonText == sharedText);
-        assert(c.rekordboxSide == "Add the tracks of all 2 of them to Engine's \"Playlist\"");
-        assert(c.engineSide == "Leave Engine's \"Playlist\" as it is");
+        assert(c.rekordboxSide == "Add the tracks of all 2 of them to Engine DJ's \"Playlist\"");
+        assert(c.engineSide == "Leave Engine DJ's \"Playlist\" as it is");
         assert(c.rekordboxChoice.size() == 3);
         const auto &a = std::get<MembershipEdit>(c.rekordboxChoice[0]);
         const auto &cc = std::get<MembershipEdit>(c.rekordboxChoice[1]);
@@ -3267,7 +3267,7 @@ int main()
         apply(after, p, true);
         assert((engineOrder(after, "Playlist")
                 == Deps{"music/a.mp3", "music/e.mp3", "music/b.mp3", "music/c.mp3", "music/d.mp3"}));
-        std::cout << "two rekordbox playlists at one Engine path, one conflict OK\n";
+        std::cout << "two rekordbox playlists at one Engine DJ path, one conflict OK\n";
     }
 
     // A baseline that knows id 4 as Engine's "Playlist": id 4 is planned
@@ -3452,7 +3452,7 @@ int main()
             assert(m.header.key == "order:1" && m.header.checkedByDefault && !m.header.conflict);
             assert(m.header.reason == EngineUpdateReason::NoBaselineOrder);
             assert(m.header.reasonText
-                   == "1 track sits at the top in rekordbox and at the bottom in Engine; Engine takes rekordbox's "
+                   == "1 track sits at the top in rekordbox and at the bottom in Engine DJ; Engine DJ takes rekordbox's "
                       "order");
         }
         World afterQ = w;
@@ -3509,11 +3509,11 @@ int main()
             assert(plan(after, std::nullopt).empty());
         };
         check({"A", "B", "X", "Y", "C", "D", "E", "F"}, {"A", "B", "C", "D", "E", "X", "Y", "F"}, 2,
-              "2 tracks sit at positions 3 to 4 in rekordbox and 6 to 7 in Engine; Engine takes rekordbox's order");
+              "2 tracks sit at positions 3 to 4 in rekordbox and 6 to 7 in Engine DJ; Engine DJ takes rekordbox's order");
         check({"A", "X", "B", "C", "D"}, {"A", "B", "C", "D", "X"}, 1,
-              "1 track sits at position 2 in rekordbox and at the bottom in Engine; Engine takes rekordbox's order");
+              "1 track sits at position 2 in rekordbox and at the bottom in Engine DJ; Engine DJ takes rekordbox's order");
         check({"A", "B", "C", "D", "E", "F"}, {"B", "A", "C", "D", "F", "E"}, 2,
-              "The two orders differ (2 tracks move); Engine takes rekordbox's order");
+              "The two orders differ (2 tracks move); Engine DJ takes rekordbox's order");
         std::cout << "a whole order without a record: where the moves sit OK\n";
     }
 
@@ -3548,7 +3548,7 @@ int main()
             assert(m.header.checkedByDefault && !m.header.conflict);
             assert(m.header.reason == EngineUpdateReason::NoBaselineOrder);
             assert(m.header.reasonText
-                   == "2 tracks sit at the top in rekordbox and at the bottom in Engine; Engine takes rekordbox's "
+                   == "2 tracks sit at the top in rekordbox and at the bottom in Engine DJ; Engine DJ takes rekordbox's "
                       "order");
             assert(m.header.dependsOn.empty());
         }
@@ -3583,7 +3583,7 @@ int main()
         assert(own.conflicts.empty() && own.membership.empty() && own.engineOwnKept.size() == 1);
         assert(own.engineOwnKept[0].header.key == "order:1");
         assert(own.engineOwnKept[0].header.reasonText
-               == "Engine changed the order of \"P\" after Seabass last recorded the stick");
+               == "Engine DJ changed the order of \"P\" after Seabass last recorded the stick");
 
         w.rekordbox[0].playlists = {{"P", 1}};  // rekordbox: B A C D
         w.rekordbox[1].playlists = {{"P", 0}};
@@ -3592,7 +3592,7 @@ int main()
         for (const auto &m : p.membership) {
             assert(m.header.key == "order:1" && m.header.checkedByDefault && !m.header.conflict);
             assert(m.header.reason == EngineUpdateReason::BothChanged);
-            assert(m.header.reasonText == "The two orders differ (2 tracks move); Engine takes rekordbox's order");
+            assert(m.header.reasonText == "The two orders differ (2 tracks move); Engine DJ takes rekordbox's order");
             assert(m.header.rekordboxState == p.membership[0].header.rekordboxState);
         }
         World after = w;
@@ -3629,12 +3629,12 @@ int main()
         assert(p.playlistsToCreate.size() == 1);
         assert(p.playlistsToCreate[0].header.key == "playlist:2" && p.playlistsToCreate[0].path == "Q");
         assert(p.playlistsToCreate[0].header.reasonText
-               == "No earlier record of this stick: rekordbox has this playlist and Engine does not");
+               == "No earlier record of this stick: rekordbox has this playlist and Engine DJ does not");
         assert(p.membership.size() == 2);
         assert(p.membership[0].playlistPath == "P" && p.membership[0].afterPathKey == "music/a.mp3");
         assert((p.membership[0].header.dependsOn == Deps{"track:music/n.mp3"}));
         assert(p.membership[0].header.reasonText
-               == "No earlier record of this playlist: rekordbox's \"P\" holds this track and Engine's does not");
+               == "No earlier record of this playlist: rekordbox's \"P\" holds this track and Engine DJ's does not");
         assert(p.membership[1].playlistPath == "Q" && p.membership[1].afterPathKey.empty());
         assert((p.membership[1].header.dependsOn == Deps{"playlist:2", "track:music/n.mp3"}));
         World after = w;
@@ -3664,19 +3664,19 @@ int main()
         assert(m.header.reasonText == "rekordbox changed the rating from 3 stars to 5 stars" + Since);
         assert(p.engineOwnKept.size() == 1 && p.engineOwnKept[0].header.key == "rating:music/b.mp3");
         assert(p.engineOwnKept[0].header.reasonText
-               == "Engine changed the rating from 3 stars to 4 stars after Seabass last recorded the stick");
+               == "Engine DJ changed the rating from 3 stars to 4 stars after Seabass last recorded the stick");
         assert(p.conflicts.size() == 1 && p.conflicts[0].header.key == "rating:music/c.mp3");
         assert(p.conflicts[0].header.reason == EngineUpdateReason::BothChanged);
         assert(p.conflicts[0].header.reasonText
-               == "Both sides changed the rating since Seabass last recorded the stick (rekordbox 5 stars, Engine "
+               == "Both sides changed the rating since Seabass last recorded the stick (rekordbox 5 stars, Engine DJ "
                   "2 stars, recorded 3 stars)");
-        assert(p.conflicts[0].rekordboxSide == "Set the rating in Engine to 5 stars (rekordbox's)");
-        assert(p.conflicts[0].engineSide == "Keep Engine's 2 stars");
+        assert(p.conflicts[0].rekordboxSide == "Set the rating in Engine DJ to 5 stars (rekordbox's)");
+        assert(p.conflicts[0].engineSide == "Keep Engine DJ's 2 stars");
         World after = w;
         apply(after, p, true);
         assert(after.engine[0].rating == 5 && after.engine[2].rating == 5 && after.engine[1].rating == 4);
         assert(plan(after, base).empty());
-        std::cout << "rating change to Engine, Engine's own, both changed OK\n";
+        std::cout << "rating change to Engine DJ, Engine DJ's own, both changed OK\n";
     }
 
     // No baseline: differing ratings are a conflict.
@@ -3690,8 +3690,8 @@ int main()
         assert(c.header.key == "rating:music/a.mp3" && c.header.conflict && !c.header.checkedByDefault);
         assert(c.header.reason == EngineUpdateReason::NoBaselineValuesDiffer);
         assert(c.header.reasonText
-               == "Ratings differ (rekordbox 5 stars, Engine 3 stars) and no earlier record says which side changed");
-        assert(c.rekordboxSide == "Set the rating in Engine to 5 stars (rekordbox's)" && c.engineSide == "Keep Engine's 3 stars");
+               == "Ratings differ (rekordbox 5 stars, Engine DJ 3 stars) and no earlier record says which side changed");
+        assert(c.rekordboxSide == "Set the rating in Engine DJ to 5 stars (rekordbox's)" && c.engineSide == "Keep Engine DJ's 3 stars");
         assert(std::get<MetadataEdit>(c.rekordboxChoice[0]).rating == 5 && c.engineChoice.empty());
         std::cout << "rating conflict without a baseline OK\n";
     }
@@ -3722,11 +3722,11 @@ int main()
         assert(p.metadataToEngine[0].header.reasonText == "rekordbox cleared the rating (4 stars)" + Since);
         assert(p.conflicts.size() == 1 && p.conflicts[0].header.key == "rating:music/c.mp3");
         assert(p.conflicts[0].header.reason == EngineUpdateReason::OriginUnknown);
-        assert(p.conflicts[0].rekordboxSide == "Clear the rating in Engine (rekordbox has none)");
-        assert(p.conflicts[0].engineSide == "Keep Engine's 4 stars and write the rating back onto rekordbox");
+        assert(p.conflicts[0].rekordboxSide == "Clear the rating in Engine DJ (rekordbox has none)");
+        assert(p.conflicts[0].engineSide == "Keep Engine DJ's 4 stars and write the rating back onto rekordbox");
         const auto &back = std::get<MetadataEdit>(p.conflicts[0].engineChoice[0]);
         assert(back.direction == MetadataEdit::Direction::ToRekordbox && back.rating == 4);
-        assert(!back.restoresSeabassWrite && "nothing recorded Seabass wrote it: Engine's value over rekordbox's");
+        assert(!back.restoresSeabassWrite && "nothing recorded Seabass wrote it: Engine DJ's value over rekordbox's");
         World after = w;
         apply(after, p);
         assert(after.rekordbox[0].rating == 4 && !after.engine[1].rating);
@@ -3757,10 +3757,10 @@ int main()
         assert(c.header.key == "rating:music/a.mp3" && c.header.conflict && !c.header.checkedByDefault);
         assert(c.header.reason == EngineUpdateReason::OriginUnknown);
         assert(c.header.reasonText
-               == "rekordbox has 2 stars where Seabass wrote 4 stars, which Engine still has: nothing recorded "
+               == "rekordbox has 2 stars where Seabass wrote 4 stars, which Engine DJ still has: nothing recorded "
                   "whether rekordbox changed it or an export brought back an older one");
         assert(std::get<MetadataEdit>(c.rekordboxChoice[0]).rating == 2);
-        assert(c.engineSide == "Keep Engine's 4 stars and write the rating back onto rekordbox");
+        assert(c.engineSide == "Keep Engine DJ's 4 stars and write the rating back onto rekordbox");
         const auto &back = std::get<MetadataEdit>(c.engineChoice[0]);
         assert(back.direction == MetadataEdit::Direction::ToRekordbox && back.rating == 4);
         assert(back.restoresSeabassWrite && "the record says Seabass wrote it");
@@ -3792,9 +3792,9 @@ int main()
         base.declined["comment:music/e.mp3"] = seabass::domain::seabassCommentMarker("long gone");
         w.rekordbox[0].comment = "rekordbox's old one";  // the export brought it back
         w.rekordbox[1].comment = "new in rekordbox";      // none recorded, rekordbox has one now
-        w.engine[2].comment = "Engine's";                 // Engine changed C
+        w.engine[2].comment = "Engine DJ's";                 // Engine changed C
         w.rekordbox[3].comment = "rekordbox's";           // both changed D
-        w.engine[3].comment = "Engine's";
+        w.engine[3].comment = "Engine DJ's";
         w.rekordbox[4].comment = "rekordbox's newer";     // rekordbox changed E
         const auto p = plan(w, base);
         assert(p.metadataToEngine.size() == 2);
@@ -3807,12 +3807,12 @@ int main()
         const auto &a = p.conflicts[0];
         assert(a.header.key == "comment:music/a.mp3" && a.header.reason == EngineUpdateReason::OriginUnknown);
         assert(a.header.reasonText
-               == "rekordbox's comment is not the one Seabass wrote, which Engine still has: rekordbox may have "
+               == "rekordbox's comment is not the one Seabass wrote, which Engine DJ still has: rekordbox may have "
                   "changed it, or an export brought back the old one");
-        assert(a.rekordboxSide == "Set the comment in Engine to \"rekordbox's old one\" (rekordbox's)");
-        assert(a.engineSide == "Keep Engine's comment \"edited in Seabass\"; rekordbox keeps its own");
+        assert(a.rekordboxSide == "Set the comment in Engine DJ to \"rekordbox's old one\" (rekordbox's)");
+        assert(a.engineSide == "Keep Engine DJ's comment \"edited in Seabass\"; rekordbox keeps its own");
         assert(std::get<MetadataEdit>(a.rekordboxChoice[0]).comment == "rekordbox's old one");
-        assert(a.engineChoice.empty() && "keeping Engine's writes nothing");
+        assert(a.engineChoice.empty() && "keeping Engine DJ's writes nothing");
         assert(p.conflicts[1].header.key == "comment:music/d.mp3"
                && p.conflicts[1].header.reason == EngineUpdateReason::BothChanged);
         // Without the mark, A's goes to Engine like any rekordbox change.
@@ -3831,9 +3831,9 @@ int main()
         const auto c = plan(cleared, clearedBase);
         assert(c.conflicts.size() == 1 && c.metadataToEngine.empty());
         assert(c.conflicts[0].header.reasonText
-               == "rekordbox has a comment where Seabass cleared it, and Engine has none: rekordbox may have a "
+               == "rekordbox has a comment where Seabass cleared it, and Engine DJ has none: rekordbox may have a "
                   "new one, or an export brought back the old one");
-        assert(c.conflicts[0].engineSide == "Leave Engine without a comment; rekordbox keeps its own");
+        assert(c.conflicts[0].engineSide == "Leave Engine DJ without a comment; rekordbox keeps its own");
         std::cout << "comments with a record ask where rekordbox's differs (#108) OK\n";
     }
 
@@ -3864,14 +3864,14 @@ int main()
         assert(r.header.reason == EngineUpdateReason::ExportDropped && r.restoresSeabassWrite);
         assert(r.rememberAs == back.rememberAs && "saved again, it stays remembered");
         assert(r.header.reasonText
-               == "rekordbox's export brought back 2 stars again; Engine's 4 stars was kept when Sync last asked, "
+               == "rekordbox's export brought back 2 stars again; Engine DJ's 4 stars was kept when Sync last asked, "
                   "so it goes back");
         assert(again.declinedSuppressed.empty() && "the remembered answer is not a decline");
 
         w.rekordbox[0].rating = 3;  // rekordbox has another rating now
         const auto changed = plan(w, base);
         assert(changed.restoresToRekordbox.empty() && changed.conflicts.size() == 1);
-        std::cout << "a rating kept as Engine's is remembered until rekordbox has another OK\n";
+        std::cout << "a rating kept as Engine DJ's is remembered until rekordbox has another OK\n";
     }
 
     // A declined item stays out while rekordbox's state of it is the one
@@ -3923,11 +3923,11 @@ int main()
         assert(p.conflicts.size() == 1);
         const auto &c = p.conflicts[0];
         assert(c.header.key == "track:music/a.mp3" && c.header.reason == EngineUpdateReason::DuplicateEngineRows);
-        assert(c.header.reasonText == "Engine lists this file 2 times: Clean Up first");
+        assert(c.header.reasonText == "Engine DJ lists this file 2 times: Clean Up first");
         assert(c.rekordboxChoice.empty() && c.engineChoice.empty());
         assert(c.rekordboxSide.empty() && c.engineSide.empty());
         assert(p.tracksToAdd.empty() && p.metadataToEngine.empty() && p.tracksToRemove.empty());
-        std::cout << "two Engine rows for one file OK\n";
+        std::cout << "two Engine DJ rows for one file OK\n";
     }
 
     // A file rekordbox lists that is not on the stick: refused, said so,
@@ -3969,9 +3969,9 @@ int main()
         assert(p.conflicts[0].header.key == "member:1:music/b.mp3");
         assert(p.conflicts[0].header.reason == EngineUpdateReason::NoBaselineEngineMember);
         assert(p.conflicts[0].header.reasonText
-               == "Engine's \"P\" holds this track and rekordbox's does not; no earlier record says which side "
+               == "Engine DJ's \"P\" holds this track and rekordbox's does not; no earlier record says which side "
                   "changed it");
-        assert(p.conflicts[0].rekordboxSide == "Take it out of \"P\" in Engine");
+        assert(p.conflicts[0].rekordboxSide == "Take it out of \"P\" in Engine DJ");
         assert(p.conflicts[0].engineSide == "Keep it in \"P\"");
         assert(p.membership.size() == 2);
         assert(p.membership[0].kind == MembershipEdit::Kind::Remove && p.membership[0].pathKey == "music/s1.mp3");
@@ -3983,7 +3983,7 @@ int main()
         apply(after, p, true);
         assert((engineOrder(after, "P") == Deps{"music/a.mp3", "music/s2.mp3"}));
         assert(plan(after, std::nullopt).empty());
-        std::cout << "Engine-only member conflict and same-song copy swap OK\n";
+        std::cout << "Engine DJ-only member conflict and same-song copy swap OK\n";
     }
 
     // Idempotence over every section at once: plan, apply, plan again.
@@ -4030,7 +4030,7 @@ int main()
         w.rekordbox = {rb("1", "Music/A.mp3"), rb("2", "Music/B.mp3"), rb("3", "Music/C.mp3", {}, 5)};
         w.engine = {en("e1", "Music/A.mp3"), en("e2", "Music/B.mp3", {}, 4), en("e3", "Music/C.mp3")};
         w.rekordbox[1].comment = "rekordbox note";
-        w.engine[0].comment = "Engine note";
+        w.engine[0].comment = "Engine DJ note";
         w.engine[1].comment = "another note";
         const auto p = plan(w, std::nullopt);
         // B: two comments, both set: the one conflict.
@@ -4038,30 +4038,30 @@ int main()
         assert(p.conflicts[0].header.key == "comment:music/b.mp3");
         assert(p.conflicts[0].header.reason == EngineUpdateReason::NoBaselineValuesDiffer);
         assert(p.conflicts[0].header.reasonText == "Comments differ and no earlier record says which side changed");
-        assert(p.conflicts[0].rekordboxSide == "Set the comment in Engine to \"rekordbox note\" (rekordbox's)");
-        assert(p.conflicts[0].engineSide == "Keep Engine's comment \"another note\"");
+        assert(p.conflicts[0].rekordboxSide == "Set the comment in Engine DJ to \"rekordbox note\" (rekordbox's)");
+        assert(p.conflicts[0].engineSide == "Keep Engine DJ's comment \"another note\"");
         // A's comment and B's rating: Engine's own, kept.
         assert(p.engineOwnKept.size() == 2);
         assert(p.engineOwnKept[0].header.key == "comment:music/a.mp3");
         assert(p.engineOwnKept[0].header.reason == EngineUpdateReason::NoBaselineEngineValue);
         assert(p.engineOwnKept[0].header.reasonText
-               == "Engine's own comment: rekordbox has none, and with no earlier record nothing is removed");
+               == "Engine DJ's own comment: rekordbox has none, and with no earlier record nothing is removed");
         assert(p.engineOwnKept[1].header.key == "rating:music/b.mp3");
         assert(p.engineOwnKept[1].header.reason == EngineUpdateReason::NoBaselineEngineValue);
         assert(p.engineOwnKept[1].header.reasonText
-               == "Engine's own rating (4 stars): rekordbox has none, and with no earlier record nothing is removed");
+               == "Engine DJ's own rating (4 stars): rekordbox has none, and with no earlier record nothing is removed");
         // C's rating: only rekordbox has one, it goes to Engine.
         assert(p.metadataToEngine.size() == 1);
         const auto &m = p.metadataToEngine[0];
         assert(m.header.key == "rating:music/c.mp3" && m.header.checkedByDefault && m.rating == 5);
         assert(m.header.reason == EngineUpdateReason::NoBaselineAddition);
         assert(m.header.reasonText
-               == "No earlier record of this stick: rekordbox has a rating (5 stars) and Engine has none");
+               == "No earlier record of this stick: rekordbox has a rating (5 stars) and Engine DJ has none");
         World after = w;
         apply(after, p);
         const auto again = plan(after, std::nullopt);
         assert(again.conflicts.size() == 1 && again.metadataToEngine.empty() && again.engineOwnKept.size() == 2);
-        std::cout << "no baseline: a value only Engine has is kept, two values a conflict OK\n";
+        std::cout << "no baseline: a value only Engine DJ has is kept, two values a conflict OK\n";
     }
 
     // Cues, rule A: a cue rekordbox added goes to Engine, one row per
@@ -4088,7 +4088,7 @@ int main()
         World after = w;
         apply(after, p);
         assert(plan(after, base).empty());
-        std::cout << "cue added in rekordbox goes to Engine OK\n";
+        std::cout << "cue added in rekordbox goes to Engine DJ OK\n";
     }
 
     // Rule A: a pad moved within half a beat is nothing; beyond it, it goes.
@@ -4120,10 +4120,10 @@ int main()
         assert(c.header.key == "cue:hot:1:music/a.mp3" && c.header.conflict && !c.header.checkedByDefault);
         assert(c.header.reason == EngineUpdateReason::BothChanged);
         assert(c.header.reasonText
-               == "Pad 1: rekordbox 0:20.000, Engine 0:30.000; both sides changed it since Seabass last recorded the "
+               == "Pad 1: rekordbox 0:20.000, Engine DJ 0:30.000; both sides changed it since Seabass last recorded the "
                   "stick (recorded 0:10.000)");
-        assert(c.rekordboxSide == "Set pad 1 in Engine to 0:20.000, rekordbox's position");
-        assert(c.engineSide == "Keep pad 1 in Engine at 0:30.000");
+        assert(c.rekordboxSide == "Set pad 1 in Engine DJ to 0:20.000, rekordbox's position");
+        assert(c.engineSide == "Keep pad 1 in Engine DJ at 0:30.000");
         assert(c.rekordboxChoice.size() == 1 && c.engineChoice.empty());
         const auto &choice = std::get<CueEdit>(c.rekordboxChoice[0]);
         assert(choice.plan.direction == SyncPlan::Direction::ToB);
@@ -4150,7 +4150,7 @@ int main()
         assert(c.header.key == "cue:hot:1:music/a.mp3" && c.header.checkedByDefault);
         assert((itemKeys(c.header) == Deps{"cue:hot:1:music/a.mp3", "cue:memory:30000:music/a.mp3"}));
         assert(c.header.reason == EngineUpdateReason::ExportDropped);
-        assert(c.header.reasonText == "rekordbox's export dropped 2 cues Seabass had synced from Engine; they go back");
+        assert(c.header.reasonText == "rekordbox's export dropped 2 cues Seabass had synced from Engine DJ; they go back");
         assert(c.plan.direction == SyncPlan::Direction::ToA);
         assert(sameCueList(c.plan.cuesToApply, {hot(3, 40000), hot(1, 10000), mem(30000)}));
         assert(p.onlyCues());
@@ -4173,9 +4173,9 @@ int main()
         w.rekordbox[0].cues = {hot(1, 10000)};
         const auto p = plan(w, base);
         assert(p.cuesToEngine.empty() && p.conflicts.empty() && p.engineOwnKept.empty());
-        assert(p.cuesToRekordbox.empty() && "Engine's cue point is not a memory cue to put back");
+        assert(p.cuesToRekordbox.empty() && "Engine DJ's cue point is not a memory cue to put back");
         assert(p.empty());
-        std::cout << "a memory cue that was Engine's cue point stays dropped OK\n";
+        std::cout << "a memory cue that was Engine DJ's cue point stays dropped OK\n";
     }
 
     // Rule B: rekordbox's own cue the DJ deleted there: removed from Engine.
@@ -4194,7 +4194,7 @@ int main()
         World after = w;
         apply(after, p);
         assert(plan(after, base).empty());
-        std::cout << "rekordbox's own dropped cue removed from Engine OK\n";
+        std::cout << "rekordbox's own dropped cue removed from Engine DJ OK\n";
     }
 
     // Rule B: nobody recorded who wrote it. A conflict until 2026-10-10;
@@ -4210,7 +4210,7 @@ int main()
         const auto &c = p.cuesToRekordbox[0];
         assert(c.header.key == "cue:hot:2:music/a.mp3" && c.header.checkedByDefault && !c.header.conflict);
         assert(c.header.reason == EngineUpdateReason::EngineOverEmptyPad);
-        assert(c.header.reasonText == "rekordbox has nothing on pad 2; Engine's cue at 0:20.000 goes back");
+        assert(c.header.reasonText == "rekordbox has nothing on pad 2; Engine DJ's cue at 0:20.000 goes back");
         assert(c.plan.direction == SyncPlan::Direction::ToA && c.plan.reason == SyncPlan::Reason::EngineOverEmptyPad);
         assert(sameCueList(c.plan.cuesToApply, {hot(1, 10000), hot(2, 20000)}));
         World after = w;
@@ -4233,7 +4233,7 @@ int main()
         const auto &k = p.engineOwnKept[0];
         assert(k.header.key == "cue:hot:1:music/a.mp3" && k.header.reason == EngineUpdateReason::EngineOwn);
         assert(k.header.reasonText
-               == "Engine set pad 1 to 0:12.000 (was 0:10.000) after Seabass last recorded the stick");
+               == "Engine DJ set pad 1 to 0:12.000 (was 0:10.000) after Seabass last recorded the stick");
         assert(k.engine.sourceId == "e1");
 
         World set = cuePair({hot(1, 10000)}, {hot(1, 10000)});
@@ -4242,9 +4242,9 @@ int main()
         assert(q.engineOwnKept.empty() && q.conflicts.empty() && q.cuesToRekordbox.size() == 1);
         assert(q.cuesToRekordbox[0].header.reason == EngineUpdateReason::EngineOverEmptyPad);
         assert(q.cuesToRekordbox[0].header.reasonText
-               == "rekordbox has nothing on pad 4; Engine's cue at 0:50.000 goes back");
+               == "rekordbox has nothing on pad 4; Engine DJ's cue at 0:50.000 goes back");
         assert(sameCueList(q.cuesToRekordbox[0].plan.cuesToApply, {hot(1, 10000), hot(4, 50000)}));
-        std::cout << "Engine's own cue kept, Engine's new pad goes back OK\n";
+        std::cout << "Engine DJ's own cue kept, Engine DJ's new pad goes back OK\n";
     }
 
     // Junk: a cue in the first second is not a cue under "Ignore cues at
@@ -4277,11 +4277,11 @@ int main()
         assert(c.header.key == "cue:memory:30000:music/a.mp3");
         assert(c.header.reason == EngineUpdateReason::EngineMemoryOrHotCue);
         assert(c.header.reasonText
-               == "Engine pad 5 sits where rekordbox had the memory cue at 0:30.000, which it no longer has: that cue "
-                  "on Engine, or a hot cue of Engine's own?");
+               == "Engine DJ pad 5 sits where rekordbox had the memory cue at 0:30.000, which it no longer has: that cue "
+                  "on Engine DJ, or a hot cue of Engine DJ's own?");
         assert(c.engineChoice.empty());
-        assert(c.rekordboxSide == "Remove pad 5 from Engine (rekordbox no longer has the memory cue at 0:30.000)");
-        assert(c.engineSide == "Keep pad 5 in Engine as a hot cue of its own");
+        assert(c.rekordboxSide == "Remove pad 5 from Engine DJ (rekordbox no longer has the memory cue at 0:30.000)");
+        assert(c.engineSide == "Keep pad 5 in Engine DJ as a hot cue of its own");
         const auto &choice = std::get<CueEdit>(c.rekordboxChoice[0]);
         assert(choice.plan.reason == SyncPlan::Reason::EngineMemoryOrHotCue);
         assert(sameCueList(choice.plan.cuesToApply, {hot(1, 10000)}));
@@ -4323,14 +4323,14 @@ int main()
         assert((itemKeys(c.header) == Deps{"cue:hot:1:music/a.mp3", "cue:hot:2:music/a.mp3"}));
         assert(c.header.reason == EngineUpdateReason::NoBaselineCues);
         assert(c.header.reasonText
-               == "No earlier record of this stick: rekordbox's cues go to Engine, as Sync Cue Points decides");
+               == "No earlier record of this stick: rekordbox's cues go to Engine DJ, as Sync Cue Points decides");
         assert(sameCueList(c.plan.cuesToApply, a.cuesToApply));
         assert(sameCueList(c.plan.cuesToApply, {hot(1, 10000), hot(2, 20000)}));
         const auto &k = p.conflicts[0];
         assert(k.header.key == "cue:hot:1:music/b.mp3" && k.header.reason == EngineUpdateReason::NoBaselineCues);
         assert(k.header.reasonText == b.reasonText);
-        assert(k.header.reasonText == "Pad 1: rekordbox 0:10.000, Engine 0:20.000");
-        assert(k.rekordboxSide == "Use rekordbox's cues in Engine" && k.engineSide == "Copy Engine's cues to rekordbox");
+        assert(k.header.reasonText == "Pad 1: rekordbox 0:10.000, Engine DJ 0:20.000");
+        assert(k.rekordboxSide == "Use rekordbox's cues in Engine DJ" && k.engineSide == "Copy Engine DJ's cues to rekordbox");
         assert(sameCueList(std::get<CueEdit>(k.rekordboxChoice[0]).plan.cuesToApply, {hot(1, 10000)}));
         const auto &theirs = std::get<CueEdit>(k.engineChoice[0]);
         assert(theirs.plan.direction == SyncPlan::Direction::ToA);
@@ -4413,7 +4413,7 @@ int main()
         const auto at = [&](int pad) {
             return std::find_if(cues.begin(), cues.end(), [&](const CuePoint &c) { return c.hotCueNumber == pad; });
         };
-        assert(at(1) != cues.end() && at(1)->positionMs == 173 && "Engine's pad 1 stays");
+        assert(at(1) != cues.end() && at(1)->positionMs == 173 && "Engine DJ's pad 1 stays");
         assert(at(3) != cues.end() && at(3)->positionMs == 30000 && at(5) != cues.end());
         World after = w;
         apply(after, p);
@@ -4483,7 +4483,7 @@ int main()
             assert(proposal.conflicts.size() == 1 && padOne(proposal) == 900);
             assert(!proposal.conflicts[0].header.reasonText.contains("empty"));
         }
-        std::cout << "Engine's cue in the first second stays OK\n";
+        std::cout << "Engine DJ's cue in the first second stays OK\n";
     }
 
     // rekordbox's export put a cue at 0:00 on pad 3, where Engine holds
@@ -4494,7 +4494,7 @@ int main()
     // took Engine's cue off (RekordboxRemoved), and Seabass's restored it.
     {
         const std::string text =
-            "rekordbox's export put a cue at 0:00 on pad 3 over the cue Engine has at 1:07.751; Engine's goes back";
+            "rekordbox's export put a cue at 0:00 on pad 3 over the cue Engine DJ has at 1:07.751; Engine DJ's goes back";
         for (const ValueOrigin origin : {ValueOrigin::Unknown, ValueOrigin::Rekordbox, ValueOrigin::Seabass}) {
             World w = cuePair({hot(1, 10000), hot(3, 67751)}, {hot(1, 10000), hot(3, 67751)});
             auto base = baselineOf(w);
@@ -4533,7 +4533,7 @@ int main()
         World ownAfter = own;
         apply(ownAfter, q);
         assert(plan(ownAfter, ownBase).empty());
-        std::cout << "rekordbox's 0:00 pad over Engine's cue: Engine's goes back OK\n";
+        std::cout << "rekordbox's 0:00 pad over Engine DJ's cue: Engine DJ's goes back OK\n";
     }
 
     // Where Engine holds no cue on the pad, the 0:00 cue stays ignored: not
@@ -4545,7 +4545,7 @@ int main()
         const auto p = plan(w, base);
         assert(p.empty() && p.engineOwnKept.empty());
         assert(plan(w, std::nullopt).empty());
-        std::cout << "0:00 pad over an empty Engine pad stays ignored OK\n";
+        std::cout << "0:00 pad over an empty Engine DJ pad stays ignored OK\n";
     }
 
     // A memory cue at 0:00 has no pad: junk under the policy, left out as
@@ -4564,7 +4564,7 @@ int main()
         const auto q = plan(w, base);
         assert(q.cuesToRekordbox.empty() && q.conflicts.empty() && q.cuesToEngine.size() == 1);
         assert(q.cuesToEngine[0].header.reason == EngineUpdateReason::RekordboxRemoved);
-        std::cout << "memory cue at 0:00 is not a pad over Engine's OK\n";
+        std::cout << "memory cue at 0:00 is not a pad over Engine DJ's OK\n";
     }
 
     // With "Ignore cues at 0:00" off the cue at 0:00 is a cue: rekordbox
@@ -4598,8 +4598,8 @@ int main()
         assert((itemKeys(c.header) == Deps{"cue:hot:2:music/a.mp3", "cue:hot:3:music/a.mp3"}));
         assert(c.header.reason == EngineUpdateReason::ExportDropped);
         assert(c.header.reasonText
-               == "rekordbox's export dropped 1 cue Seabass had synced from Engine; it goes back; rekordbox's export "
-                  "put a cue at 0:00 on pad 3 over the cue Engine has at 1:07.751; Engine's goes back");
+               == "rekordbox's export dropped 1 cue Seabass had synced from Engine DJ; it goes back; rekordbox's export "
+                  "put a cue at 0:00 on pad 3 over the cue Engine DJ has at 1:07.751; Engine DJ's goes back");
         assert(sameCueList(c.plan.cuesToApply, {hot(1, 10000), hot(3, 67751), hot(2, 20000)}));
         World after = w;
         apply(after, p);
@@ -4638,7 +4638,7 @@ int main()
         assert(c.header.checkedByDefault && c.header.reason == EngineUpdateReason::StartCueOverEngine);
         assert(c.header.reasonText == sync.reasonText);
         assert(c.header.reasonText
-               == "rekordbox's export put a cue at 0:00 on pad 3 over the cue Engine has at 1:07.751; Engine's goes "
+               == "rekordbox's export put a cue at 0:00 on pad 3 over the cue Engine DJ has at 1:07.751; Engine DJ's goes "
                   "back");
         assert((itemKeys(c.header) == Deps{"cue:hot:1:music/a.mp3", "cue:hot:3:music/a.mp3"}));
         assert(sameCueList(c.plan.cuesToApply, sync.cuesToApply));
@@ -4672,15 +4672,15 @@ int main()
         };
         const std::vector<Case> cases = {
             {{}, {hot(1, 30251)},
-             "rekordbox has nothing on pad 1; Engine's cue at 0:30.251 goes back"},
+             "rekordbox has nothing on pad 1; Engine DJ's cue at 0:30.251 goes back"},
             {{}, {hotLoop(1, 30251, 32251)},
-             "rekordbox has nothing on pad 1; Engine's loop at 0:30.251 goes back"},
+             "rekordbox has nothing on pad 1; Engine DJ's loop at 0:30.251 goes back"},
             {{hotLoop(1, 30251, 32251)},
              {hot(1, 30251), hotLoop(1, 30251, 32251)},
-             "rekordbox has no cue on pad 1; Engine's cue at 0:30.251 goes back"},
+             "rekordbox has no cue on pad 1; Engine DJ's cue at 0:30.251 goes back"},
             {{hot(1, 30251)},
              {hot(1, 30251), hotLoop(1, 30251, 32251)},
-             "rekordbox has no loop on pad 1; Engine's loop at 0:30.251 goes back"},
+             "rekordbox has no loop on pad 1; Engine DJ's loop at 0:30.251 goes back"},
         };
         for (const Case &c : cases) {
             for (const ValueOrigin origin : {ValueOrigin::Unknown, ValueOrigin::Seabass}) {
@@ -4750,9 +4750,9 @@ int main()
         assert(p.cuesToRekordbox.empty() && p.cuesToEngine.empty() && p.conflicts.size() == 1);
         assert(p.conflicts[0].header.reason == EngineUpdateReason::BothChanged);
         assert(p.conflicts[0].header.reasonText
-               == "Pad 6 is a loop on rekordbox and a cue on Engine (0:30.251); both sides changed it since Seabass "
+               == "Pad 6 is a loop on rekordbox and a cue on Engine DJ (0:30.251); both sides changed it since Seabass "
                   "last recorded the stick (recorded empty)");
-        std::cout << "an empty rekordbox pad never beats an Engine cue OK\n";
+        std::cout << "an empty rekordbox pad never beats an Engine DJ cue OK\n";
     }
 
     // Idempotence with cues: a pad moved, a memory cue added (a free pad
@@ -4806,7 +4806,7 @@ int main()
         const auto p = plan(w, base);
         for (const auto &r : p.playlistsToRename) {
             std::cerr << "FAIL: a ticked rename of \"" << r.fromPath << "\" into \"" << r.toPath
-                      << "\", a folder Engine does not have\n";
+                      << "\", a folder Engine DJ does not have\n";
         }
         assert(p.playlistsToRename.empty() && p.playlistsToCreate.empty() && p.membership.empty());
         const EngineUpdateConflict *c = nullptr;
@@ -4841,7 +4841,7 @@ int main()
             assert(next.conflicts.empty() && next.playlistsToRename.empty() && next.playlistsToCreate.empty()
                    && next.playlistsToDelete.empty() && next.membership.empty());
         }
-        std::cout << "a playlist moved into a folder Engine deleted: a conflict, never a rename that fails the save "
+        std::cout << "a playlist moved into a folder Engine DJ deleted: a conflict, never a rename that fails the save "
                      "(#128) OK\n";
     }
 
@@ -5109,7 +5109,7 @@ int main()
             assert(moved.name == "X" && moved.titles == std::vector<std::string>{"X"});
             assert(tracks[2].playlists[0].titles == (std::vector<std::string>{"X", "Sub"}));
         }
-        std::cout << "a tracks child folds back into Engine's playlist; one gone is asked, never removed (#361) OK\n";
+        std::cout << "a tracks child folds back into Engine DJ's playlist; one gone is asked, never removed (#361) OK\n";
     }
 
     // #360 review SHOULD 5: an empty folder Seabass made in Engine (its mark

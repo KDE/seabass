@@ -393,6 +393,8 @@ set(SEABASS_GUI_SOURCES
     beat_grid_display.cpp
     beat_grid_ticks.hpp
     beat_grid_ticks.cpp
+    product_names.hpp
+    product_names_qml.hpp
     playback_controller.hpp
     playback_controller.cpp
     cover_cache.hpp

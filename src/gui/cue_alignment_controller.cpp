@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/cue_alignment_controller.hpp"
+#include "gui/product_names.hpp"
 
 #include <QSettings>
 
@@ -219,11 +220,11 @@ std::optional<std::vector<domain::CuePoint>> stagedCues(const MeasuredTrack &mea
     return cues;
 }
 
-// A library as the page names it, for the bar's steps.
+// A library as the page names it (FormatLabels.label), for the bar's steps.
 std::string libraryName(const std::string &format)
 {
     if (format == "engine") {
-        return "Engine OS";
+        return std::string(domain::product_names::kEngineDj);
     }
     return format == "onelibrary" ? "OneLibrary" : "DeviceLibrary";
 }
@@ -301,7 +302,7 @@ std::shared_ptr<const CueAlignmentScan> scanCueAlignment(const QString &rekordbo
                     ids.push_back(track.sourceId);
                 }
             }
-            progress.start("Reading Engine OS beat grids", 0);
+            progress.start("Reading " + libraryName("engine") + " beat grids", 0);
             // A library that is locked is not one without grids.
             std::string error;
             engineGrids = infrastructure::engine::readBeatGrids(

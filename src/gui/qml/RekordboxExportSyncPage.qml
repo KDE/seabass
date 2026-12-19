@@ -137,29 +137,32 @@ Page {
     readonly property var sectionTitles: ({
         conflicts: "Conflicts",
         playlists: "Playlists to create, rename or delete",
-        tracksToAdd: "Tracks to add to Engine",
-        tracksToRemove: "Tracks to remove from Engine",
+        tracksToAdd: "Tracks to add to " + FormatLabels.label("engine"),
+        tracksToRemove: "Tracks to remove from " + FormatLabels.label("engine"),
         membership: "Playlist membership",
-        metadataToEngine: "Ratings and comments to Engine",
-        cuesToEngine: "Cues to Engine",
+        metadataToEngine: "Ratings and comments to " + FormatLabels.label("engine"),
+        cuesToEngine: "Cues to " + FormatLabels.label("engine"),
         restoresToRekordbox: "Cues and ratings back onto rekordbox",
-        engineOwnKept: "Engine's own, kept",
-        engineOnlyPlaylists: "Playlists only Engine has",
+        engineOwnKept: FormatLabels.label("engine") + "'s own, kept",
+        engineOnlyPlaylists: "Playlists only " + FormatLabels.label("engine") + " has",
         notAdded: "Not added",
     })
     readonly property var sectionNotes: ({
         restoresToRekordbox: "What the export dropped that Seabass had written",
-        engineOwnKept: "Engine's own changes. Nothing here is written; Sync Cue Points syncs them back to rekordbox.",
-        engineOnlyPlaylists: "Rekordbox has no playlist of this name; nothing is written, and nothing is removed",
-        notAdded: "Rekordbox lists these, but they cannot be added; nothing is written",
+        engineOwnKept: FormatLabels.label("engine") + "'s own changes. Nothing here is written; Sync Cue Points syncs them back to rekordbox.",
+        engineOnlyPlaylists: FormatLabels.rekordbox + " has no playlist of this name; nothing is written, and nothing is removed",
+        notAdded: FormatLabels.rekordbox + " lists these, but they cannot be added; nothing is written",
     })
     // What picking a side means, in two sentences: the conflicts' help
     // and the buttons that answer all of them. Each row's buttons say
     // what that answer writes (EngineUpdateConflict's labels).
-    readonly property string conflictExplanation: "Rekordbox's side makes Engine match what rekordbox has now, "
-        + "for example by removing a track rekordbox no longer lists. Engine's side keeps what Engine has, and "
-        + "for some cues and ratings puts Engine's version back onto rekordbox, or for a playlist rekordbox may "
-        + "have renamed adds rekordbox's beside Engine's."
+    readonly property string conflictExplanation: FormatLabels.rekordbox + "'s side makes "
+        + FormatLabels.label("engine") + " match what " + FormatLabels.rekordbox + " has now, "
+        + "for example by removing a track " + FormatLabels.rekordbox + " no longer lists. "
+        + FormatLabels.label("engine") + "'s side keeps what " + FormatLabels.label("engine") + " has, and "
+        + "for some cues and ratings puts " + FormatLabels.label("engine") + "'s version back onto "
+        + FormatLabels.rekordbox + ", or for a playlist " + FormatLabels.rekordbox + " may "
+        + "have renamed adds " + FormatLabels.rekordbox + "'s beside " + FormatLabels.label("engine") + "'s."
 
     // The sections folded shut, by name, so a fold holds while the list is
     // analysed again after a save; for this page only, never stored. Its
@@ -431,7 +434,7 @@ Page {
                     objectName: "breadcrumb"
                     stack: root.StackView.view
                     stickLabel: root.stickLabel
-                    title: "Sync after Rekordbox Export"
+                    title: "Sync after " + FormatLabels.rekordbox + " Export"
                     backEnabled: !root.controller.writing
                     onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                     onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
@@ -470,8 +473,8 @@ Page {
                             ? "This stick is in sync: Engine already matches its rekordbox library."
                             : root.controller.proposalEmpty
                             ? "Engine already matches this stick's rekordbox library."
-                            : "Rekordbox has changed the library on this stick. This page brings everything back "
-                              + "in step with Engine."
+                            : FormatLabels.rekordbox + " has changed the library on this stick. This page brings everything back "
+                              + "in step with " + FormatLabels.label("engine") + "."
                     }
 
                     Label {
@@ -980,7 +983,7 @@ Page {
                             visible: sectionHeader.conflicts
                             Layout.leftMargin: Theme.rowSpacing
                             Layout.alignment: Qt.AlignVCenter
-                            text: "Rekordbox's side for all"
+                            text: FormatLabels.rekordbox + "'s side for all"
                             enabled: root.idle
                             ToolTip.visible: hovered
                             // Named, so a test can read what the tip says.
@@ -994,10 +997,10 @@ Page {
                             visible: sectionHeader.conflicts
                             Layout.leftMargin: Theme.tightSpacing
                             Layout.alignment: Qt.AlignVCenter
-                            text: "Engine's side for all"
+                            text: FormatLabels.label("engine") + "'s side for all"
                             enabled: root.idle
                             ToolTip.visible: hovered
-                            readonly property string toolTipText: "Answer every conflict with Engine's side. "
+                            readonly property string toolTipText: "Answer every conflict with " + FormatLabels.label("engine") + "'s side. "
                                 + root.conflictExplanation
                             ToolTip.text: toolTipText
                             onClicked: root.controller.resolveAllConflicts(false)
@@ -1309,7 +1312,7 @@ Page {
                                         highlighted: row.resolvedSide === "engine"
                                         enabled: root.idle
                                         ToolTip.visible: hovered
-                                        ToolTip.text: "Keep Engine's side"
+                                        ToolTip.text: "Keep " + FormatLabels.label("engine") + "'s side"
                                         onClicked: root.controller.resolveConflict(row.modelRow, false)
                                     }
                                     Label {
@@ -1318,7 +1321,7 @@ Page {
                                         Layout.leftMargin: Theme.rowSpacing
                                         color: Theme.good
                                         font.pointSize: Theme.fontSmall
-                                        text: row.resolvedSide === "rekordbox" ? "Rekordbox's side chosen" : "Engine's side chosen"
+                                        text: row.resolvedSide === "rekordbox" ? FormatLabels.rekordbox + "'s side chosen" : FormatLabels.label("engine") + "'s side chosen"
                                     }
                                     ToolButton {
                                         objectName: "undoChoiceButton"

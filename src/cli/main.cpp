@@ -33,6 +33,7 @@
 #include "application/use_cases/anonymize_library.hpp"
 #include "application/use_cases/export_rekordbox_xml.hpp"
 #include "application/use_cases/consolidate_duplicate_cues.hpp"
+#include "domain/product_names.hpp"
 #include "domain/unread_cues.hpp"
 #include "application/use_cases/copy_beat_grids.hpp"
 #include "application/use_cases/scan_library.hpp"
@@ -167,7 +168,9 @@ void printUsage()
     Console::info("           yet) without touching anything; only then does it ask you to");
     Console::info("           confirm (unless --auto or --dry-run) before writing anything.");
     Console::info("  sync-after-export  Compares one stick's rekordbox export with its Engine");
-    Console::info("           library and prints what Sync after Rekordbox Export would bring");
+    Console::info(("           library and prints what Sync after "
+                  + std::string(seabass::domain::product_names::kRekordbox)
+                  + " Export would bring").c_str());
     Console::info("           into Engine: playlists, tracks, membership, ratings and comments,");
     Console::info("           cues, what goes back onto rekordbox, the choices only you can make,");
     Console::info("           and what Engine keeps as its own. Each row says why, and [x] marks");

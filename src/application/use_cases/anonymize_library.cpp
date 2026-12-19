@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "application/use_cases/anonymize_library.hpp"
+#include "domain/product_names.hpp"
 
 #include "application/stick_path_match.hpp"
 #include <algorithm>
@@ -157,7 +158,7 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
         m << "\n";
     }
     if (summary.engineAttempted) {
-        m << "Engine:\n";
+        m << std::string(domain::product_names::kEngineDj) + ":\n";
         if (summary.engineError.empty()) {
             m << "Tracks anonymized: " << summary.engineTracksAnonymized << "\n";
             m << "Playlists/folders renamed: " << summary.enginePlaylistsRenamed << "\n";
@@ -181,7 +182,7 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
         for (const std::string &name : summary.unanonymizableFilesDropped) {
             m << "  " << name << "\n";
         }
-        m << "They are missing from this export on purpose. Engine's play history\n"
+        m << "They are missing from this export on purpose. " + std::string(domain::product_names::kEngineDj) + "'s play history\n"
              "(hm.db) is one of them: real titles, artists and paths, plus which\n"
              "set each track was played in.\n\n";
     }
@@ -214,7 +215,7 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
              ? "  ALSO KEPT as-is, because this export was asked to keep the\n"
                "    waveforms: every waveform section of rekordbox's analysis\n"
                "    files (the colour and three-band previews and the\n"
-               "    scrolling waveforms of the .EXT and .2EX files), Engine's\n"
+               "    scrolling waveforms of the .EXT and .2EX files), " + std::string(domain::product_names::kEngineDj) + "'s\n"
                "    overview waveform, beat data, key and loudness, and the\n"
                "    .rgb overview files in OverviewData. They are numbers\n"
                "    derived from the audio and hold no text.\n"
@@ -222,7 +223,7 @@ void writeManifest(const fs::path &manifestPath, const AnonymizationSummary &sum
       + "  REPLACED with placeholder text (e.g. \"Track 014\"): title,\n"
          "    artist, comment, cue comments, filename/file path,\n"
          "    playlist/folder names.\n"
-         "  REPLACED in Engine's links too: the service's id for a\n"
+         "  REPLACED in " + std::string(domain::product_names::kEngineDj) + "'s links too: the service's id for a\n"
          "    streaming track, and the stick's name or a computer's\n"
          "    folders in a link to a cover.\n"
          "  REPLACED inside the analysis files too: the file path each\n"
@@ -351,7 +352,7 @@ std::string AnonymizationSummary::refusalReason() const
     if (engineTracksRefused > 0) {
         reason += (reason.empty() ? "" : "\n");
         reason += "The export was not written, because " + std::to_string(engineTracksRefused)
-            + " track(s) in the Engine library could not be anonymized. The first reason:\n  " + engineFirstRefusalReason
+            + " track(s) in the " + std::string(domain::product_names::kEngineDjLibrary) + " could not be anonymized. The first reason:\n  " + engineFirstRefusalReason
             + "\nPlease report this with the lines above.";
     }
     if (!unanonymizableFilesLeftBehind.empty()) {

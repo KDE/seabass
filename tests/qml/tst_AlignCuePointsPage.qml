@@ -426,13 +426,13 @@ TestCase {
         verify(total > 0, "a total must have been announced: " + JSON.stringify(log));
         compare(last, total, "the count ends on the total");
         for (const label of ["Measuring DeviceLibrary cue points", "Measuring OneLibrary cue points",
-                             "Measuring Engine OS cue points"]) {
+                             "Measuring Engine DJ cue points"]) {
             verify(labels.indexOf(label) >= 0, "the bar must name \"" + label + "\"; it named " + JSON.stringify(labels));
         }
         const measuring = [
             {label: "Measuring DeviceLibrary cue points", format: "rekordbox", path: again + "/PIONEER"},
             {label: "Measuring OneLibrary cue points", format: "onelibrary", path: again + "/PIONEER"},
-            {label: "Measuring Engine OS cue points", format: "engine", path: again + "/Engine Library"},
+            {label: "Measuring Engine DJ cue points", format: "engine", path: again + "/Engine Library"},
         ];
         for (const step of measuring) {
             const rowCount = stickFixture.catalogTrackCount(step.format, step.path);

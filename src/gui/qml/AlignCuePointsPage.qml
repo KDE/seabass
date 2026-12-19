@@ -65,11 +65,7 @@ Page {
         enginePath: root.enginePath
     }
 
-    function formatLabel(format) {
-        if (format === "engine") return "Engine OS";
-        if (format === "onelibrary") return "OneLibrary";
-        return "DeviceLibrary";
-    }
+    function formatLabel(format) { return FormatLabels.label(format); }
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;
     }

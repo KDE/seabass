@@ -113,12 +113,12 @@ void disagreement()
     std::vector<std::string> five = four;
     five.push_back("/s/Contents/5.mp3");
     const std::string more = libraryDisagreement({{"rekordbox", four}, {"onelibrary", five}, {"engine", four}}, "rekordbox");
-    require(more == "This stick's libraries hold other tracks in the playlist (rekordbox 4, OneLibrary 5, Engine 4). "
+    require(more == "This stick's libraries hold other tracks in the playlist (rekordbox 4, OneLibrary 5, Engine DJ 4). "
                     "The export follows rekordbox.",
             "one more track in a library: each library's count and the one followed: " + more);
 
     const std::string empty = libraryDisagreement({{"rekordbox", four}, {"engine", {}}}, "rekordbox");
-    require(empty.find("Engine 0") != std::string::npos, "a library with the playlist empty holds other tracks too");
+    require(empty.find("Engine DJ 0") != std::string::npos, "a library with the playlist empty holds other tracks too");
 
     std::vector<std::string> other = four;
     other.back() = "/s/Contents/6.mp3";
@@ -286,7 +286,7 @@ void entriesOfOnePosition()
 void newNameUnreadableSaysWhy()
 {
     require(newNameUnreadable({"engine"})
-                == "The other stick's playlists could not be read in Engine, so whether that name is free cannot be "
+                == "The other stick's playlists could not be read in Engine DJ, so whether that name is free cannot be "
                    "told. Check the stick and try again.",
             "one library, named as the page names it");
     const std::string two = newNameUnreadable({"rekordbox", "onelibrary"});
@@ -297,8 +297,8 @@ void newNameUnreadableSaysWhy()
 
 void librariesAsThePageNamesThem()
 {
-    require(librariesNamed({"engine"}) == "Engine", "Engine, not its id");
-    require(librariesNamed({"rekordbox", "onelibrary", "engine"}) == "rekordbox, OneLibrary, Engine",
+    require(librariesNamed({"engine"}) == "Engine DJ", "Engine DJ, not its id");
+    require(librariesNamed({"rekordbox", "onelibrary", "engine"}) == "rekordbox, OneLibrary, Engine DJ",
             "three libraries: " + librariesNamed({"rekordbox", "onelibrary", "engine"}));
     std::cout << "libraries named as the page names them OK\n";
 }
@@ -344,7 +344,7 @@ void theTemposThatDiffer()
     row.sourceBpm = a.bpm;
     row.targetBpm = b.bpm;
     askAboutDifference(row, differenceOf(a, b));
-    require(row.status == PlaylistExportRow::Status::Differs && row.reason == "the tempo differs in Engine",
+    require(row.status == PlaylistExportRow::Status::Differs && row.reason == "the tempo differs in Engine DJ",
             "asked about Engine's tempo: " + row.reason);
     require(row.sourceBpm == 126.5 && row.targetBpm == 126.0, "with Engine's tempos: " + std::to_string(row.targetBpm));
 
@@ -367,7 +367,7 @@ void theTemposThatDiffer()
     PlaylistExportRow tempoRow;
     tempoRow.sourceCueCount = tempoRow.targetCueCount = 3;
     askAboutDifference(tempoRow, differenceOf(cuesA, tempoB));
-    require(tempoRow.reason == "the tempo differs in Engine" && tempoRow.sourceCueCount == 1 && tempoRow.targetCueCount == 1
+    require(tempoRow.reason == "the tempo differs in Engine DJ" && tempoRow.sourceCueCount == 1 && tempoRow.targetCueCount == 1
                 && tempoRow.sourceBpm == 126.5 && tempoRow.targetBpm == 126.0,
             "one library's cues and tempo on a line: " + std::to_string(tempoRow.sourceCueCount));
     for (auto *track : {&cuesA, &cuesB}) {
@@ -377,12 +377,12 @@ void theTemposThatDiffer()
     PlaylistExportRow cueRow;
     cueRow.sourceCueCount = cueRow.targetCueCount = 3;
     askAboutDifference(cueRow, differenceOf(cuesA, cuesB));
-    require(cueRow.reason == "the cues differ in Engine" && cueRow.sourceCueCount == 1 && cueRow.targetCueCount == 2
+    require(cueRow.reason == "the cues differ in Engine DJ" && cueRow.sourceCueCount == 1 && cueRow.targetCueCount == 2
                 && cueRow.sourceBpm == 127.0 && cueRow.targetBpm == 127.0,
             "Engine's cue counts: " + cueRow.reason + ", " + std::to_string(cueRow.sourceCueCount) + " and "
                 + std::to_string(cueRow.targetCueCount));
     cuesB.catalogRows[1].cues = {cueAt(5000)};
-    require(differenceOf(cuesA, cuesB).text == "the cues differ in Engine (as many, but not the same ones)",
+    require(differenceOf(cuesA, cuesB).text == "the cues differ in Engine DJ (as many, but not the same ones)",
             "the same count says so: " + differenceOf(cuesA, cuesB).text);
 
     require(differenceOf(a, a).text.empty(), "the same tempos everywhere are no question");

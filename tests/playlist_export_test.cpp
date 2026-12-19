@@ -604,7 +604,7 @@ int main(int argc, char **argv)
     const std::pair<const std::vector<domain::Track> *, const std::vector<domain::Track> *> pairs[] = {
         {&onABefore.rekordbox, &onB.rekordbox}, {&onABefore.rekordbox, &onB.oneLibrary}, {&onABefore.rekordbox, &onB.engine}};
     const std::vector<domain::Track> *before[] = {&onBBefore.rekordbox, &onBBefore.oneLibrary, &onBBefore.engine};
-    const char *names[] = {"export.pdb", "OneLibrary", "Engine"};
+    const char *names[] = {"export.pdb", "OneLibrary", "Engine DJ"};
     for (int library = 0; library < 3; ++library) {
         const auto rowsOfA = byPlace(*pairs[library].first, a.root);
         const auto rowsOfB = byPlace(*pairs[library].second, b.root);
@@ -1263,7 +1263,7 @@ int main(int argc, char **argv)
         request.choices.newName = "Semi;other";
         asked = prepare(request, b);
         require(!asked.staged && asked.openQuestions >= 1, "a new name holding a \";\" does not answer it");
-        require(asked.newNameRefused == "Engine takes no \";\" in a name. Pick a name without one.",
+        require(asked.newNameRefused == "Engine DJ takes no \";\" in a name. Pick a name without one.",
                 "and the page says why: " + asked.newNameRefused);
         request.choices.newName = seed;
         asked = prepare(request, b);
@@ -1413,7 +1413,7 @@ int main(int argc, char **argv)
         fs::last_write_time(db, stamp);
         const PreparedPlaylistExport unread = preparePlaylistExport(request, application::CancellationToken::none());
         require(unread.refusal
-                    == "The other stick's playlists could not be read in Engine, so nothing is exported. Check the "
+                    == "The other stick's playlists could not be read in Engine DJ, so nothing is exported. Check the "
                        "stick and try again.",
                 "refused, Engine named as the page names it: " + unread.refusal);
     }

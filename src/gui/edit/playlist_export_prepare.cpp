@@ -4,6 +4,8 @@
 
 #include "gui/edit/playlist_export_prepare.hpp"
 
+#include "gui/product_names.hpp"
+
 #include <QStorageInfo>
 
 #include <algorithm>
@@ -18,6 +20,7 @@
 #include "application/ports/track_tag_reader.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/cue_tolerance.hpp"
+#include "domain/product_names.hpp"
 #include "domain/stick_track_matching.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track_import_plan.hpp"
@@ -806,7 +809,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 break;
             }
             if (engineRefuses({name})) {
-                prepared.newNameRefused = "Engine takes no \";\" in a name. Pick a name without one.";
+                prepared.newNameRefused = productName(domain::product_names::kEngineDj).toStdString()
+                                          + " takes no \";\" in a name. Pick a name without one.";
                 playlistAnswered = false;
                 break;
             }

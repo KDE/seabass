@@ -96,11 +96,7 @@ Page {
         consistencyController.playlistNames.map((n) =>
             ({name: n, count: consistencyController.playlistTrackCounts[n] ?? 0})))
 
-    function formatLabel(format) {
-        if (format === "engine") return "Engine OS";
-        if (format === "onelibrary") return "OneLibrary";
-        return "DeviceLibrary";
-    }
+    function formatLabel(format) { return FormatLabels.label(format); }
     // A count with its noun in English, singular or plural.
     function plural(n, one, many) {
         return n === 1 ? "1 " + one : n + " " + many;

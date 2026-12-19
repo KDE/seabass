@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "media_controller.hpp"
+#include "gui/product_names.hpp"
 #include "infrastructure/database_read_copy.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "library_access.hpp"
@@ -1056,8 +1057,8 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
                 m_catalogStamps[mountPoint] = **stamp;
             }
             if (!reading.error.isEmpty()) {
-                qInfo("Sync after Rekordbox Export: no badge answer for %s: %s", mountPoint.c_str(),
-                      qUtf8Printable(reading.error));
+                qInfo("Sync after %s Export: no badge answer for %s: %s", productName(domain::product_names::kRekordbox).toUtf8().constData(),
+                      mountPoint.c_str(), qUtf8Printable(reading.error));
             }
             m_model.setEngineUpdateStatus(mountPoint, {reading.engineUpdate, reading.syncNeeded});
         },
@@ -1069,8 +1070,8 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
             }
             // A stick pulled mid-read lands here too; its status is
             // forgotten by detect().
-            qInfo("Sync after Rekordbox Export: no badge answer for %s: %s", mountPoint.c_str(),
-                  qUtf8Printable(error));
+            qInfo("Sync after %s Export: no badge answer for %s: %s", productName(domain::product_names::kRekordbox).toUtf8().constData(),
+                  mountPoint.c_str(), qUtf8Printable(error));
         },
         {}};
     if (restart) {

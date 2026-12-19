@@ -4,6 +4,7 @@
 
 #include "domain/playlist_names.hpp"
 #include "gui/beat_grids_controller.hpp"
+#include "gui/product_names.hpp"
 #include "gui/unsupported_schema.hpp"
 #include "gui/track_analysis_cache.hpp"
 #include "infrastructure/database_read_copy.hpp"
@@ -321,8 +322,8 @@ std::shared_ptr<BeatGridLibrary> runLoad(const QString &rekordboxPath, const QSt
         // from that stick's root.
         const std::string stickRoot = paths::normalStickRootForCatalogPath(rekordbox);
         if (stickRoot != paths::normalStickRootForCatalogPath(engine)) {
-            out->error = QStringLiteral("The rekordbox export and the Engine library are on different sticks, so "
-                                        "nothing is copied between them here.");
+            out->error = QStringLiteral("The rekordbox export and the ") + productName(domain::product_names::kEngineDjLibrary)
+                + QStringLiteral(" are on different sticks, so nothing is copied between them here.");
             return out;
         }
         out->stickRoot = stickRoot;
@@ -772,8 +773,8 @@ QString cannotKeepTip(const BeatGridTrackState &s)
 
 QString unreadableTip()
 {
-    return QStringLiteral("Whether the player has analysed this track cannot be read from the Engine library, so "
-                          "it is left alone.");
+    return QStringLiteral("Whether the player has analysed this track cannot be read from the ")
+        + productName(domain::product_names::kEngineDjLibrary) + QStringLiteral(", so it is left alone.");
 }
 
 // A row Engine marked analysed but stored no beat grid or waveform for.
@@ -1640,11 +1641,13 @@ QString BeatGridsController::notInEngineText() const
     // switches are experimental, as this page is, so a reader here sees
     // them.
     return plural(m_notInEngineShown, QStringLiteral("One track here is"), QStringLiteral("tracks here are"))
-        + QStringLiteral(" not in the Engine library yet, so nothing can be copied to ")
+        + QStringLiteral(" not in the ") + productName(domain::product_names::kEngineDjLibrary)
+        + QStringLiteral(" yet, so nothing can be copied to ")
         + (m_notInEngineShown == 1 ? QStringLiteral("it") : QStringLiteral("them"))
-        + QStringLiteral(". Sync the libraries first with <a href=\"sync\">Sync after Rekordbox Export</a>, which "
+        + QStringLiteral(". Sync the libraries first with <a href=\"sync\">Sync after %1 Export</a>, which "
                          "also copies their beat grids and waveforms as it adds them when both are switched on in "
-                         "Preferences, or come back here once the libraries are in step.");
+                         "Preferences, or come back here once the libraries are in step.")
+            .arg(productName(domain::product_names::kRekordbox));
 }
 
 void BeatGridsController::load(const QString &rekordboxPath, const QString &enginePath)
@@ -1886,7 +1889,8 @@ void BeatGridsController::describe(BeatGridTrackListModel::Row &row) const
         return;
     }
     if (!row.matched) {
-        row.note = QStringLiteral("Not in the Engine library yet: sync the libraries first");
+        row.note = QStringLiteral("Not in the ") + productName(domain::product_names::kEngineDjLibrary)
+            + QStringLiteral(" yet: sync the libraries first");
         row.noteTone = QStringLiteral("muted");
         return;
     }

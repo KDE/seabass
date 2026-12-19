@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import SeabassGui
 
 // Rekordbox/Engine mode switch shared by ScanPage and DuplicatesPage --
 // bound to AppSettingsController.preferredFormat, so the last-chosen
@@ -59,7 +60,7 @@ RowLayout {
 
     FormatButton {
         glyph: "◎"
-        label: "DeviceLibrary"
+        label: FormatLabels.label("rekordbox")
         checked: root.appSettingsController.preferredFormat === "rekordbox"
         enabled: root.hasRekordbox
         ButtonGroup.group: group
@@ -67,7 +68,7 @@ RowLayout {
     }
     FormatButton {
         glyph: "⬡"
-        label: "Engine"
+        label: FormatLabels.label("engine")
         checked: root.appSettingsController.preferredFormat === "engine"
         enabled: root.hasEngine
         ButtonGroup.group: group

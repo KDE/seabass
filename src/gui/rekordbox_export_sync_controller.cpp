@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/rekordbox_export_sync_controller.hpp"
+#include "gui/product_names.hpp"
 #include "gui/unsupported_schema.hpp"
 
 #include "domain/unread_cues.hpp"
@@ -360,8 +361,9 @@ void raiseAnalysisConflicts(domain::EngineUpdateProposal &proposal, const QStrin
             // This track alone, named on the page; the save leaves its
             // analysis alone (the rider skips it), so nothing is said to
             // differ that was not compared.
-            qWarning("Sync after Rekordbox Export: the analysis of \"%s\" (Engine track %s) was not compared: %s",
-                     pair.rekordbox.title.c_str(), item.engineTrackId.c_str(), e.what());
+            qWarning("Sync after %s Export: the analysis of \"%s\" (%s track %s) was not compared: %s",
+                     productName(domain::product_names::kRekordbox).toUtf8().constData(), pair.rekordbox.title.c_str(),
+                     productName(domain::product_names::kEngineDj).toUtf8().constData(), item.engineTrackId.c_str(), e.what());
             uncompared[pair.rekordbox.sourceId] =
                 pair.rekordbox.title.empty() ? pair.rekordbox.filename : pair.rekordbox.title;
             continue;
@@ -474,8 +476,9 @@ RekordboxExportSyncAnalysis runAnalysis(const QString &rekordboxPath, const QStr
     RekordboxExportSyncAnalysis result;
     try {
         if (rekordboxPath.isEmpty() || enginePath.isEmpty()) {
-            throw std::runtime_error("Sync after Rekordbox Export needs a stick with both a rekordbox export and an "
-                                     "Engine library.");
+            throw std::runtime_error("Sync after " + std::string(domain::product_names::kRekordbox)
+                                     + " Export needs a stick with both a " + std::string(domain::product_names::kRekordbox)
+                                     + " export and an " + std::string(domain::product_names::kEngineDjLibrary) + ".");
         }
         // The cache is keyed by the path as the session names it, so a
         // save's invalidation reaches these entries.

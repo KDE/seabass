@@ -332,7 +332,7 @@ TestCase {
         const engine = {format: "engine", libraryPath: "/fixture/Engine Library", sourceId: "9", filePath: "/x.mp3"};
         const rekordbox = {format: "rekordbox", libraryPath: "/fixture/PIONEER", sourceId: "7", filePath: "/x.mp3"};
         popup.sides = [{label: "rekordbox", available: true, track: rekordbox, look: "rekordbox-3band"},
-                       {label: "Engine", available: true, track: engine, look: "engine"}];
+                       {label: "Engine DJ", available: true, track: engine, look: "engine"}];
         popup.wantBoth = true;
         tryCompare(popup, "showingBoth", true);
         const mm = findChild(popup.contentItem, "waveformMinimap");

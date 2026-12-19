@@ -475,14 +475,14 @@ int main(int argc, char **argv)
         assert(made && (made->formatsTouched() == QStringList{QStringLiteral("engine")}));
         const StagedImport plain = stage({"Two Have", false, std::nullopt});
         assert(plain.changes.empty() && plain.createdIn.isEmpty()
-               && plain.refusal.find("is not in every library on the stick (not in Engine)") != std::string::npos);
+               && plain.refusal.find("is not in every library on the stick (not in Engine DJ)") != std::string::npos);
         // A folder in rekordbox, a name Engine holds twice: nothing.
         const StagedImport foldered = stage(whereMissing("Foldered"));
         assert(foldered.changes.empty() && foldered.createdIn.isEmpty()
                && foldered.refusal.find("is a folder in rekordbox") != std::string::npos);
         const StagedImport twice = stage(whereMissing("Odd/Twice"));
         assert(twice.changes.empty() && twice.createdIn.isEmpty()
-               && twice.refusal.find("More than one playlist is called \"Odd/Twice\" in Engine,") != std::string::npos);
+               && twice.refusal.find("More than one playlist is called \"Odd/Twice\" in Engine DJ,") != std::string::npos);
         // Saved: the playlist once in every library, the track in it.
         const SaveLoopResult saved = testing::saveChanges(two.changes, pioneerQ, engineQ);
         assert(saved.error.isEmpty() && saved.skippedIds.isEmpty());
@@ -505,7 +505,7 @@ int main(int argc, char **argv)
         fs::create_directory(engineDb);
         const StagedImport unread = stage(whereMissing("Nowhere"));
         assert(unread.changes.empty() && unread.createdIn.isEmpty()
-               && unread.refusal.find("The playlists of Engine on the stick could not be read") != std::string::npos);
+               && unread.refusal.find("The playlists of Engine DJ on the stick could not be read") != std::string::npos);
         fs::remove(engineDb);
         fs::rename(aside, engineDb);
     }
@@ -550,7 +550,7 @@ int main(int argc, char **argv)
         told.wanted = domain::PlaylistPath::of({"Odd", "Kid"});
         const StagedImport toldInto = stage(told);
         assert(toldInto.changes.empty()
-               && toldInto.refusal.find("in Engine it is another playlist that reads the same") != std::string::npos);
+               && toldInto.refusal.find("in Engine DJ it is another playlist that reads the same") != std::string::npos);
         // One playlist in all three: the first at its end, the second at
         // its top.
         std::vector<std::string> inIt;

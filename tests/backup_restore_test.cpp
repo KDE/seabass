@@ -1543,7 +1543,7 @@ int main()
         assert(summary.status == RestoreSummary::Status::Restored);
         assert(summary.coversCopied == 2);
         assert(summary.coverLinksRenamed == 1);
-        assert(coverLinksSentence(summary) == "2 covers copied into the Engine library, 1 renamed to C.");
+        assert(coverLinksSentence(summary) == "2 covers copied into the Engine DJ library, 1 renamed to C.");
         assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[0])));
         assert(isStoredCoverFile(f.target, coverOf(f.target, tracks[1])));
         assert(coverOf(f.target, tracks[2]).hash == "image://fileart//media/C/PIONEER/Artwork/00001/cover2.jpg");
@@ -1563,7 +1563,7 @@ int main()
         assert(summary.status == RestoreSummary::Status::Restored);
         assert(summary.filesWritten == 0);
         assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0);
-        assert(coverLinksSentence(summary) == "2 covers copied into the Engine library, 0 renamed to C.");
+        assert(coverLinksSentence(summary) == "2 covers copied into the Engine DJ library, 0 renamed to C.");
         assert(isStoredCoverFile(g.target, coverOf(g.target, again[0])));
 
         // No room for the images: nothing is copied, every link is renamed,
@@ -1620,7 +1620,7 @@ int main()
         summary = RestoreStickBackup::execute(options);
         assert(summary.status == RestoreSummary::Status::RestoredWithProblems);
         assert(summary.coversCopied == 2 && summary.coverLinksRenamed == 0 && summary.coverLinksLeft == 1);
-        assert(coverLinksSentence(summary) == "2 covers copied into the Engine library, 1 left naming another drive.");
+        assert(coverLinksSentence(summary) == "2 covers copied into the Engine DJ library, 1 left naming another drive.");
         assert(isStoredCoverFile(g.target, coverOf(g.target, unnamed[0])));
         assert(coverOf(g.target, unnamed[2]).hash
                == "image://fileart//media/ELSEWHERE/PIONEER/Artwork/00001/cover2.jpg");

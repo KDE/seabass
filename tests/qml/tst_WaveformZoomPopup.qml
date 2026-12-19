@@ -316,14 +316,14 @@ TestCase {
         panel.libraryPath = "/fixture/PIONEER";
         waitForPolish(testCase.Window.window);
         const engine = "engine|/fixture/Engine Library|786";
-        verify(asked.length > 0 && asked.every((key) => key === engine), "the pane reads Engine's 786: " + asked);
+        verify(asked.length > 0 && asked.every((key) => key === engine), "the pane reads Engine DJ's 786: " + asked);
         verify(cueAsks.length > 0 && cueAsks.every((key) => key === engine), "its staged cues: " + cueAsks);
         const view = findChild(panel, "trackDetailPanelWaveform");
         mouseClick(view, view.width / 2, view.height / 2);
         const popup = findChild(panel, "waveformZoomPopup");
         tryCompare(popup, "opened", true);
         compare(player.loads.length, 1);
-        compare(player.loads[0].format, "engine", "Engine's 786, not export.pdb's");
+        compare(player.loads[0].format, "engine", "Engine DJ's 786, not export.pdb's");
         compare(player.loads[0].libraryPath, "/fixture/Engine Library");
         compare(player.loads[0].sourceId, "786");
         verify(panel.isLoadedTrack, "and the pane knows it is the track loaded");
@@ -2099,7 +2099,7 @@ TestCase {
              ticksAt: (durationMs, widthPx) => BeatGridTicks.layout(testCase.grid(0, durationMs), durationMs, widthPx).ticks,
              track: {format: "rekordbox", libraryPath: "/fixture/PIONEER", sourceId: "7",
                      filePath: "/fixture/Contents/major-tom.mp3", title: "Major Tom", artist: "DJ Amador"}},
-            {label: "Engine", available: engineAvailable, look: "engine",
+            {label: "Engine DJ", available: engineAvailable, look: "engine",
              columns: columnsOf(120, 90, 60).columns, msPerColumn: 1000 / 150, startMs: 0,
              ticksAt: (durationMs, widthPx) => BeatGridTicks.layout(testCase.grid(10, durationMs), durationMs, widthPx).ticks,
              track: {format: "engine", libraryPath: "/fixture/Engine Library", sourceId: "e7",
@@ -2146,7 +2146,7 @@ TestCase {
         tryVerify(() => popup.pxPerMs > 0, 2000, "laid out");
         const box = findChild(popup.contentItem, "zoomSideBox");
         compare(box.visible, true, "both sides: the box is shown");
-        compare(box.count, 3, "rekordbox, Engine and Both");
+        compare(box.count, 3, "rekordbox, Engine DJ and Both");
         compare(box.currentIndex, 0, "rekordbox's copy is loaded");
         compare(box.currentText, "rekordbox");
         compare(popup.look, "rekordbox-3band", "in rekordbox's look");
@@ -2158,12 +2158,12 @@ TestCase {
         const at = popup.manualMs;
 
         box.activated(1);
-        compare(player.loads.length, 1, "Engine's copy is loaded");
+        compare(player.loads.length, 1, "Engine DJ's copy is loaded");
         compare(player.loads[0].sourceId, "e7");
         compare(player.currentFormat, "engine");
         tryCompare(player, "position", 60000, 2000, "the player goes back to where it was");
         compare(box.currentIndex, 1);
-        compare(popup.look, "engine", "in Engine's look");
+        compare(popup.look, "engine", "in Engine DJ's look");
         compare(popup.shownSpanMs, span, "at the same zoom");
         compare(popup.attached, false, "still held where it was scrolled to");
         compare(popup.manualMs, at, "at the same place");
@@ -2190,8 +2190,8 @@ TestCase {
         box.popup.open();
         tryCompare(box.popup, "opened", true);
         const entry = findChild(box.popup.contentItem, "zoomSideEntry_1");
-        verify(entry !== null, "Engine's entry");
-        compare(entry.enabled, false, "Engine has nothing: its entry is off");
+        verify(entry !== null, "Engine DJ's entry");
+        compare(entry.enabled, false, "Engine DJ has nothing: its entry is off");
         compare(findChild(box.popup.contentItem, "zoomSideEntry_0").enabled, true);
         compare(findChild(box.popup.contentItem, "zoomSideEntry_2").enabled, false, "nor Both");
         box.popup.close();
@@ -2245,10 +2245,10 @@ TestCase {
             compare(tile.look, "rekordbox-3band", "rekordbox's half in rekordbox's look");
         }
         for (const tile of tilesOf(lanes[1])) {
-            compare(tile.look, "engine", "Engine's half in Engine's look");
+            compare(tile.look, "engine", "Engine DJ's half in Engine DJ's look");
         }
         verify(tilesOf(lanes[0]).every((t) => t.byteColumns > 0), "rekordbox's columns drawn");
-        verify(tilesOf(lanes[1]).every((t) => t.byteColumns > 0), "Engine's columns drawn");
+        verify(tilesOf(lanes[1]).every((t) => t.byteColumns > 0), "Engine DJ's columns drawn");
         const inStep = (why) => {
             compare(findChild(lanes[0], "waveformStrip").x, findChild(lanes[1], "waveformStrip").x, why);
             const top = tilesOf(lanes[0]);
@@ -2261,7 +2261,7 @@ TestCase {
                 compare(twin.viewSpanMs, t.viewSpanMs, why);
                 compare(twin.x, t.x, why);
             }
-            tryVerify(() => tilesOf(lanes[1]).some((b) => b.beatTicks.length > 0), 2000, why + ": Engine's grid");
+            tryVerify(() => tilesOf(lanes[1]).some((b) => b.beatTicks.length > 0), 2000, why + ": Engine DJ's grid");
             // The same moment under the playhead line in both.
             for (const lane of lanes) {
                 const s = findChild(lane, "waveformStrip");
@@ -2992,7 +2992,7 @@ TestCase {
     // and opens on the library the pane is showing.
     function test_browseOffersBothLibrariesWhenTheStickHasTheTrack_data() {
         return [{tag: "rekordbox", format: "rekordbox", sourceId: "42", shown: "rekordbox", loaded: "42"},
-                {tag: "engine", format: "engine", sourceId: "e42", shown: "Engine", loaded: "e42"}];
+                {tag: "engine", format: "engine", sourceId: "e42", shown: "Engine DJ", loaded: "e42"}];
     }
     function test_browseOffersBothLibrariesWhenTheStickHasTheTrack(data) {
         const stick = createTemporaryObject(fakeStick, testCase, {pairs: {"rekordbox|42": "42", "engine|e42": "42"}});
@@ -3002,9 +3002,9 @@ TestCase {
         compare(stick.loads[0][1], "/fixture/Engine Library");
         const box = findChild(open.popup.contentItem, "zoomSideBox");
         tryCompare(box, "visible", true, 2000, "the box is offered");
-        compare(box.count, 3, "rekordbox, Engine and Both");
+        compare(box.count, 3, "rekordbox, Engine DJ and Both");
         compare(open.popup.sides[0].label, "rekordbox");
-        compare(open.popup.sides[1].label, "Engine");
+        compare(open.popup.sides[1].label, "Engine DJ");
         compare(box.currentText, data.shown, "on the copy the pane shows");
         compare(open.player.currentSourceId, data.loaded);
 
@@ -3085,9 +3085,9 @@ TestCase {
         compare(view.requests.length, 1, "the original asked for");
         const box = findChild(open.popup.contentItem, "zoomSideBox");
         tryCompare(box, "visible", true, 2000);
-        compare(box.count, 4, "rekordbox, Engine, the original and Both");
+        compare(box.count, 4, "rekordbox, Engine DJ, the original and Both");
         compare(open.popup.sides[0].label, "rekordbox");
-        compare(open.popup.sides[1].label, "Engine");
+        compare(open.popup.sides[1].label, "Engine DJ");
         compare(open.popup.sides[2].label, "Original (rekordbox)");
         compare(open.popup.sides[2].viewOnly, true);
         box.activated(2);
@@ -3128,7 +3128,7 @@ TestCase {
         const open = openPaneOnStick(stick, "rekordbox", "42", {appSettingsController: settings, originalAnalysisView: view});
         const box = findChild(open.popup.contentItem, "zoomSideBox");
         tryCompare(box, "visible", true, 2000);
-        compare(open.popup.sides.length, 3, "rekordbox, Engine and the original");
+        compare(open.popup.sides.length, 3, "rekordbox, Engine DJ and the original");
         compare(open.popup.bothAvailable, true, "Both is on offer");
         open.popup.chooseSide(open.popup.sides.length);
         compare(open.popup.showingBoth, true);
@@ -3149,7 +3149,7 @@ TestCase {
         compare(open.popup.viewingSide, 2, "the original is viewed on its own copy");
         box.activated(1);
         compare(open.player.currentFormat, "engine");
-        compare(open.popup.sides.length, 2, "the original is not offered over the Engine copy");
+        compare(open.popup.sides.length, 2, "the original is not offered over the Engine DJ copy");
         compare(open.popup.viewingSide, -1, "and no longer viewed");
         box.activated(0);
         compare(open.player.currentFormat, "rekordbox");
