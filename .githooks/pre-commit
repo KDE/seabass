@@ -65,9 +65,11 @@ while IFS= read -r file; do
     [ -n "$file" ] || continue
     [ -f "$root/$file" ] || continue
     # REUSE's own conventions: LICENSES/ holds the licence texts, and
-    # .reuse/ holds dep5 itself. `reuse lint` asks neither for a header.
+    # .reuse/ holds dep5 itself. `reuse lint` asks neither for a header,
+    # and skips a LICENSES/ directory at any depth (lib/musicanalyze has
+    # its own, so a copy of that directory alone is complete).
     case "$file" in
-        LICENSES/*|.reuse/*) continue ;;
+        LICENSES/*|*/LICENSES/*|.reuse/*) continue ;;
     esac
     is_exempt "$file" && continue
     # REUSE's sidecar: <file>.license carries the header for a file that
