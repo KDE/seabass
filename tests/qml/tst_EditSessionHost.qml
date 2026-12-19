@@ -250,10 +250,20 @@ TestCase {
         tryCompare(summary, "opened", false);
     }
 
+    // Ctrl+S is a window shortcut (SaveOverlayButton's Shortcut): it fires only while
+    // the window is the active one, and on a bare X server (no window manager) a
+    // window that was just shown is not active at once. A test that sends the key
+    // waits for the activation it depends on and does not assume the order (#375).
+    function activateTheWindow() {
+        testCase.Window.window.requestActivate();
+        tryCompare(testCase.Window.window, "active", true);
+    }
+
     // Ctrl+S saves whenever the floating button would, and not otherwise
     // (Sebastian 2026-10-17: a staged edit should not need the mouse).
     function test_ctrlSSavesWhenTheButtonIsUp() {
         const t = makeHost();
+        activateTheWindow();
         t.host.forceActiveFocus();
         const before = t.session.calls.length;
         keySequence(StandardKey.Save);
@@ -262,6 +272,8 @@ TestCase {
         t.session.state = "editing";
         t.session.pendingCount = 1;
         tryCompare(findByObjectName(t.host, "saveButton"), "enabled", true);
+        // The key is the shortcut's, whose own enabled follows the same state.
+        tryCompare(findByObjectName(t.host, "saveShortcut"), "enabled", true);
         keySequence(StandardKey.Save);
         compare(t.session.calls[t.session.calls.length - 1], "save");
         t.session.state = "writing";
@@ -282,7 +294,9 @@ TestCase {
         t.session.pendingCount = 3;
         findByObjectName(t.host, "saveButton").clicked();
         compare(t.session.calls[t.session.calls.length - 1], "saveInBackground");
+        activateTheWindow();
         t.host.forceActiveFocus();
+        tryCompare(findByObjectName(t.host, "saveShortcut"), "enabled", true);
         keySequence(StandardKey.Save);
         compare(t.session.calls[t.session.calls.length - 1], "saveInBackground", "Ctrl+S too");
         t.session.writingPassively = true;
