@@ -12,6 +12,7 @@
 #include "application/use_cases/archive_rewrite.hpp"
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/stick_backup/archive_compactor.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "infrastructure/stick_backup/archive_updater.hpp"
@@ -131,7 +132,7 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
     const fs::path workDir = workingPathFor(options.archivePath);
     std::error_code ec;
     fs::remove(tempPath, ec);      // a previous attempt that never finished
-    fs::remove_all(workDir, ec);   // one that crashed mid-unpack
+    (void) infrastructure::removeTreeBestEffort(workDir);   // one that crashed mid-unpack
 
     OpenedForRewrite opened;
     if (!opened.open(options.archivePath, true, "vacuum")) {
@@ -187,12 +188,12 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
         }
         if (outcome.status == VacuumOutcome::Status::Cancelled) {
             fs::remove(tempPath, ec);
-            fs::remove_all(workDir, ec);
+            (void) infrastructure::removeTreeBestEffort(workDir);
             return outcome;
         }
     } catch (const std::exception &e) {
         fs::remove(tempPath, ec);
-        fs::remove_all(workDir, ec);
+        (void) infrastructure::removeTreeBestEffort(workDir);
         outcome.message = e.what();
         return outcome;
     }
@@ -206,7 +207,7 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
     outcome.message = refusalFor(options.archivePath, ArchiveAction::Vacuum);
     if (!outcome.message.empty()) {
         fs::remove(tempPath, ec);
-        fs::remove_all(workDir, ec);
+        (void) infrastructure::removeTreeBestEffort(workDir);
         outcome.status = VacuumOutcome::Status::Refused;
         outcome.bytesAfter = report.archiveBytes;
         return outcome;
@@ -214,11 +215,11 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
     std::string replaceError;
     if (!replaceArchive(tempPath, options.archivePath, replaceError)) {
         fs::remove(tempPath, ec);
-        fs::remove_all(workDir, ec);
+        (void) infrastructure::removeTreeBestEffort(workDir);
         outcome.message = replaceError;
         return outcome;
     }
-    fs::remove_all(workDir, ec);
+    (void) infrastructure::removeTreeBestEffort(workDir);
     // A -wal folded into the main file can make the archive bigger; that
     // is nothing reclaimed, not a huge negative number.
     outcome.reclaimedBytes = outcome.bytesBefore > outcome.bytesAfter ? outcome.bytesBefore - outcome.bytesAfter : 0;
