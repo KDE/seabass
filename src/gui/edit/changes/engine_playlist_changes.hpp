@@ -109,6 +109,9 @@ private:
 // refuses (fails the save) while Engine still has anything below the path:
 // the page stages what it takes out from below first, so whatever is left
 // there no row of the save deletes or moves, and must not go with it (#137).
-std::unique_ptr<PendingChange> deleteEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint);
+// `engineId`: the playlist's id in Engine as the stick was read; another
+// one at the path by then is refused (#324). 0: by the path alone.
+std::unique_ptr<PendingChange> deleteEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint,
+                                                          std::int64_t engineId = 0);
 
 }  // namespace seabass::gui

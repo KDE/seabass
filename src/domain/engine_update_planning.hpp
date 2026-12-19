@@ -253,6 +253,9 @@ struct PlaylistDelete
     // only a rename of one of these moves it. A top-level "A/B" is not
     // inside folder A, so A's rename leaves it where it is (#324).
     std::vector<std::uint32_t> movedBy;
+    // Engine's Playlist.id of it, which no rename changes: the writer
+    // deletes that one and no other at the path (#324). 0: not known.
+    std::int64_t engineId = 0;
     bool folder = false;
     int engineMembers = 0;
 };

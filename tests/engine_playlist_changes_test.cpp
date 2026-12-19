@@ -248,6 +248,23 @@ int main(int argc, char **argv)
         assert(refused.failedId == holding->id() && refused.error.contains(QStringLiteral("\"Hold/Inner\"")));
         assert(enginePlaylistCountAtPath(library, "Hold/Inner") == 1);
         assert(enginePlaylistCountAtPath(library, "Hold") == 1 && "the refused delete wrote nothing");
+
+        // Read as one playlist, another by the save: B inside A, made on
+        // the player once the top-level "A/B" was gone. It stays.
+        const auto read = infrastructure::engine::createEnginePlaylist(library, Titles{"Swap/Kid"});
+        assert(infrastructure::engine::enginePlaylistIdsAtPath(library, "Swap/Kid") == std::vector<std::int64_t>{read});
+        assert(testing::saveChanges({std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Swap/Kid", 1))},
+                                    stick.pioneerPath(), stick.enginePath())
+                   .error.isEmpty());
+        const auto kid = infrastructure::engine::createEnginePlaylist(library, Titles{"Swap", "Kid"});
+        assert(kid != read);
+        auto swapped = std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Swap/Kid", 1, read));
+        const SaveLoopResult other = testing::saveChanges({swapped}, stick.pioneerPath(), stick.enginePath());
+        assert(enginePlaylistCountAtPath(library, "Swap/Kid") == 1 && "another playlist is not deleted for it");
+        assert(other.failedId == swapped->id() && other.error.contains(QStringLiteral("Engine has another playlist there")));
+        auto meant = std::shared_ptr<PendingChange>(deleteEnginePlaylistChange(stick.enginePath(), "Swap/Kid", 1, kid));
+        assert(testing::saveChanges({meant}, stick.pioneerPath(), stick.enginePath()).error.isEmpty());
+        assert(enginePlaylistCountAtPath(library, "Swap/Kid") == 0 && "the one read is");
         std::cout << "case 4b (delete: what is below goes by the parent chain, not by path prefix) OK\n";
     }
 

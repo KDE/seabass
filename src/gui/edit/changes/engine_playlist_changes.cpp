@@ -283,7 +283,7 @@ namespace
 class EmptiedFirstEngineDelete : public OwnedChange
 {
 public:
-    EmptiedFirstEngineDelete(QString enginePath, std::string path, int itemCountHint)
+    EmptiedFirstEngineDelete(QString enginePath, std::string path, int itemCountHint, std::int64_t engineId)
         : OwnedChange(rekordboxExportSyncOwner(),
                       std::make_unique<DeletePlaylistChange>(QString(), enginePath, path,
                                                              QStringList{QStringLiteral("engine")},
@@ -292,6 +292,7 @@ public:
         , m_enginePath(std::move(enginePath))
         , m_path(std::move(path))
         , m_itemCountHint(itemCountHint)
+        , m_engineId(engineId)
     {
     }
 
@@ -310,6 +311,12 @@ public:
             // another playlist. Several spelling the path are left to the
             // delete below, which refuses them.
             const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(session.writeRoot(), m_path);
+            if (ids.size() == 1 && m_engineId != 0 && ids.front() != m_engineId) {
+                return ChangeOutcome::failure(
+                    QStringLiteral("Seabass did not delete %1: Engine has another playlist there than when the stick was "
+                                   "read. Scan the stick again, then sync again.")
+                        .arg(quotedPath(m_path)));
+            }
             if (ids.size() == 1) {
                 for (const auto &path : infrastructure::engine::enginePlaylistPathsBelowId(session.writeRoot(), ids.front())) {
                     const QString quoted = quotedPath(path);
@@ -334,13 +341,15 @@ private:
     QString m_enginePath;
     std::string m_path;
     int m_itemCountHint = 1;
+    std::int64_t m_engineId = 0;
 };
 
 }  // namespace
 
-std::unique_ptr<PendingChange> deleteEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint)
+std::unique_ptr<PendingChange> deleteEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint,
+                                                          std::int64_t engineId)
 {
-    return std::make_unique<EmptiedFirstEngineDelete>(std::move(enginePath), std::move(path), itemCountHint);
+    return std::make_unique<EmptiedFirstEngineDelete>(std::move(enginePath), std::move(path), itemCountHint, engineId);
 }
 
 }  // namespace seabass::gui

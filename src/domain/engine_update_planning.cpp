@@ -572,6 +572,45 @@ private:
         return nullptr;
     }
 
+    // Engine's one node at the path `b` was recorded at, when its titles
+    // are not the recorded ones (#324): another playlist the DJ made, or
+    // `b` itself as Seabass 1.0.0 to 1.0.5 wrote it.
+    const EnginePlaylistInfo *titledOtherThanRecorded(const BaselinePlaylist &b) const
+    {
+        const auto was = recordedTitles(b);
+        if (was.empty() || countAt(b.path) != 1) {
+            return nullptr;
+        }
+        for (const auto &playlist : in.enginePlaylists) {
+            if (playlist.path == b.path && !playlist.titles.empty()
+                && joined(playlist.titles, playlist.titles.size()) == b.path && playlist.titles != was) {
+                return &playlist;
+            }
+        }
+        return nullptr;
+    }
+
+    // How many playlists Engine has at the path `b` was recorded at that
+    // may be `b`: none when its one there is recorded as another item, by
+    // its titles (#324), since then Engine has lost `b`.
+    int countOf(const BaselinePlaylist &b) const
+    {
+        const EnginePlaylistInfo *other = titledOtherThanRecorded(b);
+        const BaselinePlaylist *its = other ? recordedAs(*other) : nullptr;
+        return its && its != &b ? 0 : countAt(b.path);
+    }
+
+    // Engine's playlist at a path it has once; 0 when its id is not known.
+    std::int64_t engineIdAt(const std::string &path) const
+    {
+        if (countAt(path) != 1) {
+            return 0;
+        }
+        const auto at = std::find_if(in.enginePlaylists.begin(), in.enginePlaylists.end(),
+                                     [&](const EnginePlaylistInfo &playlist) { return playlist.path == path; });
+        return at == in.enginePlaylists.end() ? 0 : at->id;
+    }
+
     // The record's item that Engine's `playlist` is: by its titles where
     // Engine gave them, so of two recorded items spelling one path the
     // right one (#324); by the path where either side lacks titles.
@@ -1225,6 +1264,7 @@ private:
         del.pdbId = b.id;
         del.path = b.path;
         del.pathNow = b.path;
+        del.engineId = engineIdAt(b.path);
         del.movedBy = movedBy(b);
         del.folder = b.folder;
         if (const auto members = eMembers.find(b.path); members != eMembers.end()) {
@@ -1566,6 +1606,7 @@ private:
             del.pdbId = b.id;
             del.path = from;
             del.pathNow = b.path;
+            del.engineId = engineIdAt(b.path);
             del.movedBy = movedBy(b);
             del.folder = false;
             del.engineMembers = static_cast<int>(em.size());
@@ -1680,7 +1721,7 @@ private:
         if (base) {
             for (const BaselinePlaylist *p : rest) {
                 const BaselinePlaylist *b = base->findPlaylist(p->id);
-                if (b && b->path != path && countAt(b->path) == 1 && !idsReused.count(p->id)) {
+                if (b && b->path != path && countOf(*b) == 1 && !idsReused.count(p->id)) {
                     claimedEnginePaths.insert(b->path);
                 }
             }
@@ -1888,7 +1929,7 @@ private:
             // recorded path is accounted for by the refusal.
             if (r.parentId != 0 && refusedIds.count(r.parentId)) {
                 if (b && b->path != r.path) {
-                    if (countAt(b->path) > 0) {
+                    if (countOf(*b) > 0) {
                         claimedEnginePaths.insert(b->path);
                     }
                     for (const auto &member : b->members) {
@@ -2023,10 +2064,10 @@ private:
             // path it alone holds, which cannot go plainly with the new
             // one's create, is a refusal that says why.
             if (b && b->path != r.path && b->folder != r.folder) {
-                if (countAt(b->path) == 0 || rekordboxPaths.count(b->path)) {
+                if (countOf(*b) == 0 || rekordboxPaths.count(b->path)) {
                     idsReused.insert(r.id);
                     b = nullptr;
-                } else if (countAt(b->path) == 1) {
+                } else if (countOf(*b) == 1) {
                     kindChanged(*b, r, rekordboxPaths, rekordboxIds, state, parentDeps);
                     refusedIds.insert(r.id);
                     st.deps.push_back(key);
@@ -2034,7 +2075,7 @@ private:
                     continue;
                 }
             }
-            if (b && b->path != r.path && countAt(b->path) > 1) {
+            if (b && b->path != r.path && countOf(*b) > 1) {
                 claimedEnginePaths.insert(b->path);
                 ambiguous(r.id, b->path, state);
                 status[r.id] = st;
@@ -2053,7 +2094,7 @@ private:
             // a reused id, Engine cannot hold the playlist at its new path
             // until the folder exists again, so that is what is asked.
             if (const auto parentSt = r.parentId != 0 ? status.find(r.parentId) : status.end();
-                b && b->path != r.path && countAt(b->path) == 1 && parentSt != status.end()
+                b && b->path != r.path && countOf(*b) == 1 && parentSt != status.end()
                 && parentSt->second.engineLacks && countAt(parentOf(r)) == 0
                 && std::find(parentSt->second.deps.begin(), parentSt->second.deps.end(), playlistItemKey(r.parentId))
                        == parentSt->second.deps.end()) {
@@ -2114,7 +2155,7 @@ private:
             // only where the readings write differently, Engine's copy
             // exactly as recorded; otherwise the rename below, its reason
             // saying why nothing is asked.
-            const bool unsureWhich = b && b->path != r.path && countAt(b->path) == 1 && !b->folder && !r.folder
+            const bool unsureWhich = b && b->path != r.path && countOf(*b) == 1 && !b->folder && !r.folder
                 && (recordedLeaf(*b) != ownLeaf(r) || b->parentId != r.parentId) && membersUnsure(*b, r);
             if (unsureWhich && engineCopyOf(*b).exactlyRecorded) {
                 unsureReuse(*b, r, state, parentDeps);
@@ -2122,7 +2163,7 @@ private:
                 status[r.id] = st;
                 continue;
             }
-            if (b && b->path != r.path && countAt(b->path) == 1) {
+            if (b && b->path != r.path && countOf(*b) == 1) {
                 claimedEnginePaths.insert(b->path);
                 st.planMembers = true;
                 st.engineNow = b->path;
@@ -2140,6 +2181,37 @@ private:
                                                            : "rekordbox renamed this playlist from " + quoted(b->path)
                                                        + " to " + quoted(r.path) + since(),
                                                state, parentDeps);
+                    // Engine's has other titles and no record (#324): the
+                    // DJ's own, or this one as 1.0.5 wrote it. Asked, and
+                    // its tracks and their order wait for the answer.
+                    if (const EnginePlaylistInfo *other = titledOtherThanRecorded(*b)) {
+                        const std::string what = r.folder ? "folder" : "playlist";
+                        const std::string from = rename.fromPath;
+                        EngineUpdateConflict conflict;
+                        conflict.header = makeHeader(
+                            key, false, true, EngineUpdateReason::BothChanged,
+                            "rekordbox renamed its " + what + " " + quoted(recordedLeaf(*b)) + " " + placeOf(recordedTitles(*b))
+                                + " to " + quoted(r.path) + ", and " + engineName + " has a " + what + " "
+                                + quoted(other->titles.back()) + " " + placeOf(other->titles)
+                                + " that reads the same; Seabass cannot tell whether it is the renamed one or one of "
+                                  "your own",
+                            state, parentDeps);
+                        conflict.rekordboxSide = "Rename " + quoted(from) + " to " + quoted(r.path) + " in "
+                            + engineName;
+                        conflict.engineSide = "Keep " + quoted(from) + " as it is in " + engineName;
+                        conflict.rekordboxChoice.emplace_back(std::move(rename));
+                        out.conflicts.push_back(std::move(conflict));
+                        for (const auto *members : {&b->members, &r.members}) {
+                            for (const auto &member : *members) {
+                                heldBack.insert(memberItemKey(r.id, member));
+                            }
+                        }
+                        heldBack.insert(orderItemKey(r.id));
+                        st.planMembers = false;
+                        st.deps.push_back(key);
+                        status[r.id] = st;
+                        continue;
+                    }
                     renamesInOrder.push_back({r.id, rename.fromPath, rename.toPath});
                     out.playlistsToRename.push_back(std::move(rename));
                     st.deps.push_back(key);
@@ -2286,7 +2358,7 @@ private:
             std::vector<const BaselinePlaylist *> gone;
             for (const auto &b : base->playlists) {
                 if ((!rekordboxIds.count(b.id) || idsReused.count(b.id)) && !rekordboxPaths.count(b.path)
-                    && countAt(b.path) > 0) {
+                    && countOf(b) > 0) {
                     gone.push_back(&b);
                 }
             }
@@ -2309,7 +2381,7 @@ private:
                 if (bp && !idsReused.count(p.id) && bp->path != p.path && st != status.end()
                     && std::find(st->second.deps.begin(), st->second.deps.end(), playlistItemKey(p.id))
                         != st->second.deps.end()
-                    && countAt(bp->path) == 1) {
+                    && countOf(*bp) == 1) {
                     takenOutAt[bp->path] = st->second.deps;
                 }
             }
@@ -2320,11 +2392,14 @@ private:
                                                                : playlistItemKey(b->id);
                 const std::string state = playlistState(nullptr);
                 claimedEnginePaths.insert(b->path);
-                if (countAt(b->path) > 1) {
+                if (countOf(*b) > 1) {
                     ambiguous(b->id, b->path, state);
                     takenOutAt[b->path] = {playlistItemKey(b->id)};
                     continue;
                 }
+                // Engine's one there has other titles and no record (#324):
+                // the DJ is asked, below.
+                const EnginePlaylistInfo *other = titledOtherThanRecorded(*b);
                 // Everything Engine has below it must go first, by a row of
                 // this plan the delete then depends on: unticking that row
                 // takes the delete with it, and a row waiting on a conflict
@@ -2376,6 +2451,7 @@ private:
                 del.pdbId = b->id;
                 del.path = pathAfterRenames(*b);
                 del.pathNow = b->path;
+                del.engineId = engineIdAt(b->path);
                 del.movedBy = movedBy(*b);
                 del.folder = b->folder;
                 const auto members = eMembers.find(b->path);
@@ -2384,13 +2460,20 @@ private:
                     ? std::set<std::string>()
                     : std::set<std::string>(members->second.begin(), members->second.end());
                 const std::set<std::string> baseSet(b->members.begin(), b->members.end());
-                if (!b->folder && engineSet != baseSet) {
+                if (other || (!b->folder && engineSet != baseSet)) {
                     del.header = makeHeader(key, true, false, EngineUpdateReason::BothChanged,
                                             "Delete " + quoted(b->path) + " from " + engineName, state, deleteDeps);
                     EngineUpdateConflict conflict;
+                    const std::string what = b->folder ? "folder" : "playlist";
                     conflict.header = makeHeader(key, false, true, EngineUpdateReason::BothChanged,
-                                                 "rekordbox deleted this playlist and " + engineName
-                                                     + "'s copy changed since Seabass last recorded the stick",
+                                                 other ? "rekordbox deleted its " + what + " " + quoted(recordedLeaf(*b)) + " "
+                                                             + placeOf(recordedTitles(*b)) + ", and " + engineName + " has a "
+                                                             + what + " " + quoted(other->titles.back()) + " "
+                                                             + placeOf(other->titles)
+                                                             + " that reads the same; Seabass cannot tell whether it is the "
+                                                               "deleted one or one of your own"
+                                                       : "rekordbox deleted this playlist and " + engineName
+                                                             + "'s copy changed since Seabass last recorded the stick",
                                                  state, deleteDeps);
                     conflict.rekordboxSide = "Delete " + quoted(b->path) + " from " + engineName;
                     conflict.engineSide = "Keep " + quoted(b->path) + " in " + engineName;

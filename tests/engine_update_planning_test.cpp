@@ -1568,6 +1568,109 @@ int main()
         std::cout << "a top-level \"A/B\" written by 1.0.5 as B inside A still syncs (#324) OK\n";
     }
 
+    // rekordbox deleted its top-level "A/B", and the one playlist Engine
+    // has at that path is B inside a folder A (#324): never deleted for it
+    // without being asked, the same tracks in it or not.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordboxPlaylists = {{"A/B", false, 3, 0, "A/B", 0, {"A/B"}}};
+        w.enginePlaylists = {{"A", true, 0, {"A"}}, {"A/B", false, 1, {"A", "B"}, 12}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {})};
+        w.rekordboxPlaylists.clear();
+        const auto p = plan(w, base);
+        if (!p.playlistsToDelete.empty()) {
+            std::cerr << "FAIL: Engine's B inside A deleted for rekordbox's top-level \"A/B\"\n";
+        }
+        assert(p.playlistsToDelete.empty() && p.conflicts.size() == 1);
+        assert(!p.conflicts[0].engineSide.empty() && p.conflicts[0].rekordboxChoice.size() == 1);
+        // Engine's own "A/B" at the top level: deleted as ever.
+        w.enginePlaylists = {{"A/B", false, 1, {"A/B"}, 12}};
+        const auto own = plan(w, base);
+        assert(own.conflicts.empty() && own.playlistsToDelete.size() == 1 && own.playlistsToDelete[0].engineId == 12);
+        std::cout << "a deleted \"A/B\" does not take Engine's B inside A along unasked (#324) OK\n";
+    }
+    // rekordbox had both and deleted both; Engine has B inside A alone:
+    // one delete, under that one's key.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordboxPlaylists = {{"A/B", false, 3, 0, "A/B", 0, {"A/B"}},
+                                {"A", true, 4, 0, "A", 1, {"A"}},
+                                {"A/B", false, 5, 4, "B", 0, {"A", "B"}}};
+        w.rekordbox[0].playlists[0].playlistId = 5;
+        w.enginePlaylists = {{"A", true, 1, {"A"}, 11}, {"A/B", false, 1, {"A", "B"}, 12}};
+        const auto base = baselineOf(w);
+        w.rekordbox = {rb("1", "Music/A.mp3", {})};
+        w.rekordboxPlaylists = {{"A", true, 4, 0, "A", 1, {"A"}}};
+        const auto p = plan(w, base);
+        for (const auto &c : p.conflicts) {
+            std::cerr << "FAIL: " << c.header.key << ": " << c.header.reasonText << "\n";
+        }
+        if (p.playlistsToDelete.size() != 1) {
+            std::cerr << "FAIL: " << p.playlistsToDelete.size() << " deletes, not 1\n";
+        }
+        assert(p.conflicts.empty() && p.playlistsToDelete.size() == 1 && p.playlistsToDelete[0].pdbId == 5);
+        std::cout << "two deleted items of one spelling, one in Engine: deleted once, as its own (#324) OK\n";
+    }
+
+    // rekordbox renamed its top-level "A/B", which the DJ deleted on the
+    // player: Engine's B inside A, recorded as its own, is not renamed
+    // for it. Asked as for any playlist Engine lost.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
+        w.importKey = {{"e1", 14204}};
+        w.rekordbox[0].playlists[0].playlistId = 5;
+        w.rekordboxPlaylists = {{"A/B", false, 3, 0, "A/B", 0, {"A/B"}},
+                                {"A", true, 4, 0, "A", 1, {"A"}},
+                                {"A/B", false, 5, 4, "B", 0, {"A", "B"}}};
+        w.enginePlaylists = {{"A", true, 1, {"A"}, 11}, {"A/B", false, 1, {"A", "B"}, 12}};
+        const auto base = baselineOf(w);
+        w.rekordboxPlaylists[0] = {"C", false, 3, 0, "C", 0, {"C"}};
+        const auto p = plan(w, base);
+        for (const auto &r : p.playlistsToRename) {
+            std::cerr << "FAIL: renames " << r.fromPath << " to " << r.toPath << " for " << r.pdbId << "\n";
+        }
+        assert(p.playlistsToRename.empty() && p.playlistsToDelete.empty() && p.membership.empty());
+        assert(p.conflicts.size() == 1 && p.conflicts[0].header.key == playlistItemKey(3));
+        std::cout << "a renamed \"A/B\" does not rename Engine's B inside A (#324) OK\n";
+    }
+
+    // The same without a record of B inside A: the DJ's own, or "A/B" as
+    // 1.0.5 wrote it. Renamed only when the DJ says so, and its tracks
+    // wait for the answer.
+    {
+        World w;
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}}), rb("2", "Music/B.mp3", {})};
+        w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}}), en("e2", "Music/B.mp3", {})};
+        w.importKey = {{"e1", 14204}, {"e2", 14204}};
+        w.rekordboxPlaylists = {{"A/B", false, 3, 0, "A/B", 0, {"A/B"}}};
+        w.enginePlaylists = {{"A", true, 0, {"A"}, 11}, {"A/B", false, 1, {"A", "B"}, 12}};
+        const auto base = baselineOf(w);
+        w.rekordboxPlaylists = {{"C", false, 3, 0, "C", 0, {"C"}}};
+        w.rekordbox = {rb("1", "Music/A.mp3", {{"C", 0}}), rb("2", "Music/B.mp3", {{"C", 1}})};
+        const auto p = plan(w, base);
+        for (const auto &r : p.playlistsToRename) {
+            std::cerr << "FAIL: renames " << r.fromPath << " to " << r.toPath << " unasked\n";
+        }
+        assert(p.playlistsToRename.empty() && p.playlistsToDelete.empty() && p.membership.empty());
+        assert(p.conflicts.size() == 1 && !p.conflicts[0].engineSide.empty() && p.conflicts[0].rekordboxChoice.size() == 1);
+        const auto *rename = std::get_if<PlaylistRename>(&p.conflicts[0].rekordboxChoice[0]);
+        assert(rename && rename->fromPath == "A/B" && rename->toPath == "C");
+        // Engine's own "A/B": renamed as ever, the new track with it.
+        w.enginePlaylists = {{"A/B", false, 1, {"A/B"}, 12}};
+        const auto own = plan(w, base);
+        assert(own.conflicts.empty() && own.playlistsToRename.size() == 1 && own.membership.size() == 1);
+        std::cout << "an unrecorded B inside A is renamed for \"A/B\" only when asked (#324) OK\n";
+    }
+
     // The same, one level down: rekordbox's top-level folder "A/B" with C
     // inside it, written by 1.0.5 as A > B > C. A track added to C syncs
     // (#324).
