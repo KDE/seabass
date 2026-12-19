@@ -928,11 +928,11 @@ int main(int argc, char **argv)
         // Where no half beat could have mattered the reason is the
         // difference itself, not the tempo: 700 ms is more than half a
         // beat at the one tempo named, and a pad 4 s away is another cue.
-        auto far = SyncPlanner::plan(SyncMatch{side("rekordbox", 128.0, {hot(1, 30000.0)}),
+        auto farOne = SyncPlanner::plan(SyncMatch{side("rekordbox", 128.0, {hot(1, 30000.0)}),
                                                side("engine", 0.0, {hot(1, 30700.0)})},
                                      now, now);
-        assert(far.reason == SyncPlan::Reason::SamePadApart);
-        assert(far.reasonText == "Pad 1 is 700 ms apart: rekordbox 0:30.000, Engine 0:30.700");
+        assert(farOne.reason == SyncPlan::Reason::SamePadApart);
+        assert(farOne.reasonText == "Pad 1 is 700 ms apart: rekordbox 0:30.000, Engine 0:30.700");
         auto other = SyncPlanner::plan(SyncMatch{side("rekordbox", 128.0, {hot(1, 30000.0)}),
                                                  side("engine", 126.0, {hot(1, 34000.0)})},
                                        now, now);
@@ -2194,7 +2194,7 @@ int main(int argc, char **argv)
                     }
                 }
             }
-            const auto near = [&](const CuePoint &x, const CuePoint &y) {
+            const auto nearOne = [&](const CuePoint &x, const CuePoint &y) {
                 return std::abs(x.positionMs - y.positionMs) < withinMs
                     && (!x.isLoop || std::abs(x.loopEndMs - y.loopEndMs) < withinMs);
             };
@@ -2202,7 +2202,7 @@ int main(int argc, char **argv)
             // winner cue a kept loser cue owns stays its own.
             std::function<bool(std::size_t, std::vector<bool> &)> assign = [&](std::size_t i, std::vector<bool> &seen) {
                 for (std::size_t j = 0; j < winner.size(); ++j) {
-                    if (seen[j] || !pairs(loser[i], winner[j]) || !near(loser[i], winner[j])) {
+                    if (seen[j] || !pairs(loser[i], winner[j]) || !nearOne(loser[i], winner[j])) {
                         continue;
                     }
                     seen[j] = true;
@@ -2234,7 +2234,7 @@ int main(int argc, char **argv)
                 const bool replaced = holdsPad(winnerSide, pad)
                     || std::any_of(written.begin(), written.end(), [&](const CuePoint &c) {
                            return c.kind == CuePoint::Kind::Hot && c.hotCueNumber == pad && c.isLoop == loser[i].isLoop
-                               && near(loser[i], c);
+                               && nearOne(loser[i], c);
                        });
                 if (chosen && loser[i].kind == CuePoint::Kind::Hot && (loserEngine ? replaced : padNamed(said, pad))) {
                     continue;

@@ -17,7 +17,7 @@ using namespace seabass::domain;
 namespace
 {
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::abs(a - b) < 0.01;
 }
@@ -69,8 +69,8 @@ int main()
         assert(classify(l) == Mp3Case::B);
         assert(samplesBeforeAudio(l, Rb) == 1152);
         assert(samplesBeforeAudio(l, En) == 0);
-        assert(near(engineToRekordboxOffsetMs(l), 1152 * 1000.0 / 44100));
-        assert(near(engineToRekordboxOffsetMs(l), 26.12));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 1152 * 1000.0 / 44100));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 26.12));
 
         // Modes differ: rekordbox skips it too, and nothing is apart.
         l.infoFrameModeMatchesAudio = false;
@@ -87,7 +87,7 @@ int main()
         l.infoFrameModeMatchesAudio = true;
         assert(classify(l) == Mp3Case::B);
         assert(samplesBeforeAudio(l, En) == 0);
-        assert(near(engineToRekordboxOffsetMs(l), 26.12));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 26.12));
     }
 
     // B: FFmpeg's own encode (Lavc), a stereo Info frame over joint
@@ -102,7 +102,7 @@ int main()
         assert(classify(l) == Mp3Case::B);
         assert(samplesBeforeAudio(l, Rb) == 0);
         assert(samplesBeforeAudio(l, En) == -1105);
-        assert(near(engineToRekordboxOffsetMs(l), 25.06));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 25.06));
     }
 
     // D: LAME with a valid CRC. rekordbox 1152 before the audio, Engine
@@ -112,8 +112,8 @@ int main()
         assert(classify(l) == Mp3Case::D);
         assert(samplesBeforeAudio(l, Rb) == 1152);
         assert(samplesBeforeAudio(l, En) == -1105);
-        assert(near(engineToRekordboxOffsetMs(l), 2257 * 1000.0 / 44100));
-        assert(near(engineToRekordboxOffsetMs(l), 51.18));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 2257 * 1000.0 / 44100));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 51.18));
     }
 
     // C: the same with a wrong CRC. Neither decoder checks it, so the
@@ -121,7 +121,7 @@ int main()
     {
         const Mp3LeadIn l = lame(false);
         assert(classify(l) == Mp3Case::C);
-        assert(near(engineToRekordboxOffsetMs(l), 51.18));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 51.18));
     }
 
     // D: a VBRI frame. FFmpeg recognises VBRI, skips the frame and trims
@@ -137,14 +137,14 @@ int main()
         assert(classify(l) == Mp3Case::D);
         assert(samplesBeforeAudio(l, Rb) == 1152);
         assert(samplesBeforeAudio(l, En) == 0);
-        assert(near(engineToRekordboxOffsetMs(l), 26.12));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 26.12));
     }
 
     // 48 kHz: the same samples are fewer milliseconds.
     {
         const Mp3LeadIn l = lame(true, 48000);
-        assert(near(engineToRekordboxOffsetMs(l), 2257 / 48.0));
-        assert(near(engineToRekordboxOffsetMs(l), 47.02));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 2257 / 48.0));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 47.02));
     }
 
     // MPEG-2 at 22.05 kHz: a frame is 576 samples.
@@ -152,13 +152,13 @@ int main()
         const Mp3LeadIn l = lame(true, 22050, 576);
         assert(samplesBeforeAudio(l, Rb) == 576);
         assert(samplesBeforeAudio(l, En) == -1105);
-        assert(near(engineToRekordboxOffsetMs(l), 1681 * 1000.0 / 22050));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 1681 * 1000.0 / 22050));
 
         Mp3LeadIn info = mpeg1(22050);
         info.samplesPerFrame = 576;
         info.infoFrame = true;
         info.infoFrameModeMatchesAudio = true;
-        assert(near(engineToRekordboxOffsetMs(info), 576 * 1000.0 / 22050));
+        assert(closeTo(engineToRekordboxOffsetMs(info), 576 * 1000.0 / 22050));
     }
 
     // The sign: an Engine position plus the offset is rekordbox's
@@ -170,7 +170,7 @@ int main()
         const double rekordboxMs = (1152 + 44100) * 1000.0 / 44100;
         const double engineMs = (44100 - 1105) * 1000.0 / 44100;
         assert(engineToRekordboxOffsetMs(l) > 0.0);
-        assert(near(engineMs + engineToRekordboxOffsetMs(l), rekordboxMs));
+        assert(closeTo(engineMs + engineToRekordboxOffsetMs(l), rekordboxMs));
     }
 
     // No sample rate: nothing to convert with, so no correction.

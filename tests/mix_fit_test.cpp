@@ -69,8 +69,8 @@ std::vector<std::size_t> order(const MixFit &fit)
 void nothingAskedChangesNothing()
 {
     const MixMeasures anchor = kick(40.0);
-    const MixMeasures near = kick(43.0);
-    const std::vector<const MixMeasures *> candidates{&near, nullptr, &near};
+    const MixMeasures nearOne = kick(43.0);
+    const std::vector<const MixMeasures *> candidates{&nearOne, nullptr, &nearOne};
     const MixFit fit = fitForMixing(&anchor, candidates, false, MixOrder::KeyAndTempo);
     check(order(fit) == std::vector<std::size_t>({0, 1, 2}), "no filter, today's order: every candidate as given");
     check(!fit.kickFilterApplied && !fit.grooveOrderApplied, "nothing applied");

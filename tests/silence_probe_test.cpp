@@ -79,7 +79,7 @@ std::string writeWav(const std::string &path, double leadSeconds, double toneSec
     return path;
 }
 
-bool near(double a, double b, double tolerance)
+bool closeTo(double a, double b, double tolerance)
 {
     return std::abs(a - b) <= tolerance;
 }
@@ -131,10 +131,10 @@ int main(int argc, char **argv)
     // Case 1: a file that is music end to end has no silence at either
     // end, and its content is its whole length.
     {
-        assert(near(measured->totalSeconds, 5.0, Tolerance));
-        assert(near(measured->leadingSilenceSeconds, 0.0, Tolerance));
-        assert(near(measured->trailingSilenceSeconds, 0.0, Tolerance));
-        assert(near(measured->contentSeconds(), 5.0, Tolerance));
+        assert(closeTo(measured->totalSeconds, 5.0, Tolerance));
+        assert(closeTo(measured->leadingSilenceSeconds, 0.0, Tolerance));
+        assert(closeTo(measured->trailingSilenceSeconds, 0.0, Tolerance));
+        assert(closeTo(measured->contentSeconds(), 5.0, Tolerance));
         std::cout << "case 1 (no padding, no silence found) OK\n";
     }
 
@@ -142,9 +142,9 @@ int main(int argc, char **argv)
     {
         auto got = probe.measure(padded);
         assert(got.has_value());
-        assert(near(got->totalSeconds, 10.0, Tolerance));
-        assert(near(got->leadingSilenceSeconds, 2.0, Tolerance));
-        assert(near(got->trailingSilenceSeconds, 3.0, Tolerance));
+        assert(closeTo(got->totalSeconds, 10.0, Tolerance));
+        assert(closeTo(got->leadingSilenceSeconds, 2.0, Tolerance));
+        assert(closeTo(got->trailingSilenceSeconds, 3.0, Tolerance));
         std::cout << "case 2 (2 s before and 3 s after, found) OK\n";
     }
 
@@ -157,7 +157,7 @@ int main(int argc, char **argv)
         auto wrapped = probe.measure(padded);
         assert(bare && wrapped);
         assert(std::abs(bare->totalSeconds - wrapped->totalSeconds) > 4.0 && "the files really do differ in length");
-        assert(near(bare->contentSeconds(), wrapped->contentSeconds(), 1.0) && "the music does not");
+        assert(closeTo(bare->contentSeconds(), wrapped->contentSeconds(), 1.0) && "the music does not");
         std::cout << "case 3 (padded and bare hold the same music) OK\n";
     }
 

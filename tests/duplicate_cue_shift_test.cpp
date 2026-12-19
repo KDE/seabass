@@ -95,7 +95,7 @@ CuePoint loop(double from, double to)
     return c;
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::abs(a - b) < 1e-9;
 }
@@ -148,7 +148,7 @@ int main(int argc, char **argv)
         });
         assert(ticks == 2 && costly == 1 && probe.asked == 2);
         assert(groups[0].cueShiftsMeasured && groups[0].cueShifts.size() == 3);
-        assert(near(*between(groups[0], 0, 1), 21.3));
+        assert(closeTo(*between(groups[0], 0, 1), 21.3));
         assert(!between(groups[0], 0, 2) && !between(groups[0], 1, 2) && "no answer is unknown, never 0");
         assert(!groups[1].cueShiftsMeasured && "a group without cues is left unmeasured");
     }
@@ -173,7 +173,7 @@ int main(int argc, char **argv)
             return std::nullopt;
         };
         measureCueShifts(groups, &probe, offsets);
-        assert(near(*between(groups[0], 0, 1), 10.0 + 25.0 - 51.18));
+        assert(closeTo(*between(groups[0], 0, 1), 10.0 + 25.0 - 51.18));
         assert(!between(groups[0], 0, 2) && "an offset nobody knows is a shift nobody knows");
         assert(probe.asked == 1 && "and that copy is not decoded");
     }
@@ -189,7 +189,7 @@ int main(int argc, char **argv)
         probe.answers[{"/s/a.mp3", "/s/c.mp3"}] = 0.0;
         const CueTimelineOffset unreadable = [](const std::string &) { return std::optional<double>(); };
         measureCueShifts(groups, &probe, unreadable);
-        assert(near(*between(groups[0], 0, 1), 0.0) && "the same bytes need no offsets");
+        assert(closeTo(*between(groups[0], 0, 1), 0.0) && "the same bytes need no offsets");
         assert(!between(groups[0], 0, 2) && !between(groups[0], 1, 2) && "anything else needs them");
         assert(probe.asked == 0 && "nothing decoded: no offset could be known");
     }
@@ -201,7 +201,7 @@ int main(int argc, char **argv)
         groups[0].tracks = {copy("1", "/s/a.mp3", {hot(1, 1000)}), copy("2", "/s/a.mp3", {}),
                             copy("3", "/s/b.mp3", {}), copy("4", "", {})};
         measureCueShifts(groups, nullptr, noOffset);
-        assert(near(*between(groups[0], 0, 1), 0.0) && "the same path is the same file");
+        assert(closeTo(*between(groups[0], 0, 1), 0.0) && "the same path is the same file");
         assert(!between(groups[0], 0, 2) && "no probe, no answer");
         assert(!between(groups[0], 0, 3) && !between(groups[0], 2, 3) && "no file, no answer");
     }
@@ -218,7 +218,7 @@ int main(int argc, char **argv)
         probe.answers[{"/s/b.mp3", "/s/d.mp3"}] = -12.0;
         measureCueShifts(groups, &probe, noOffset);
         assert(!between(groups[0], 0, 1) && !between(groups[0], 0, 2) && "copy 1 lines up with nothing");
-        assert(near(*between(groups[0], 1, 2), 30.0) && near(*between(groups[0], 2, 3), -42.0)
+        assert(closeTo(*between(groups[0], 1, 2), 30.0) && closeTo(*between(groups[0], 2, 3), -42.0)
                && "the others against copy 2, and so against each other");
         assert(probe.asked == 3 && probe.askedPairs[0].first == "/s/a.mp3" && probe.askedPairs[1].first == "/s/b.mp3"
                && "copy 1 asked once, then copy 2 as the reference");
@@ -233,7 +233,7 @@ int main(int argc, char **argv)
         probe.unreadable.insert("/s/b.mp3");
         probe.answers[{"/s/a.mp3", "/s/c.mp3"}] = 5.0;
         measureCueShifts(groups, &probe, noOffset);
-        assert(!between(groups[0], 0, 1) && near(*between(groups[0], 0, 2), 5.0));
+        assert(!between(groups[0], 0, 1) && closeTo(*between(groups[0], 0, 2), 5.0));
         assert(probe.asked == 2 && "copy 2 is asked once and copy 1 stays the reference");
     }
 
@@ -250,7 +250,7 @@ int main(int argc, char **argv)
         };
         measureCueShifts(groups, &probe, noMp3);
         assert(probe.asked == 1 && probe.askedPairs[0].first == "/s/b.flac");
-        assert(near(*between(groups[0], 1, 2), 7.0) && !between(groups[0], 0, 1));
+        assert(closeTo(*between(groups[0], 1, 2), 7.0) && !between(groups[0], 0, 1));
     }
 
     // Byte-identical copies line up with each other always, whatever
@@ -265,7 +265,7 @@ int main(int argc, char **argv)
         probe.unreadable.insert("/s/a.mp3");
         probe.unreadable.insert("/s/b.mp3");
         measureCueShifts(groups, &probe, noOffset);
-        assert(near(*between(groups[0], 0, 2), 0.0) && "the same bytes line up");
+        assert(closeTo(*between(groups[0], 0, 2), 0.0) && "the same bytes line up");
         assert(!between(groups[0], 0, 1) && !between(groups[0], 2, 1));
     }
 
@@ -275,14 +275,14 @@ int main(int argc, char **argv)
     {
         const auto group = measured({copy("1", "/a", {}), copy("2", "/b", {}), copy("3", "/c", {}), copy("4", "/d", {})},
                                     {0.0, 150.0, std::nullopt, 150.6});
-        assert(near(*cueShiftBetween(group, 0, 1), 150.0));
-        assert(near(*cueShiftBetween(group, 1, 0), -150.0));
-        assert(near(*cueShiftBetween(group, 1, 3), 0.0) && "0.6 ms is no shift");
+        assert(closeTo(*cueShiftBetween(group, 0, 1), 150.0));
+        assert(closeTo(*cueShiftBetween(group, 1, 0), -150.0));
+        assert(closeTo(*cueShiftBetween(group, 1, 3), 0.0) && "0.6 ms is no shift");
         assert(!cueShiftBetween(group, 0, 2) && !cueShiftBetween(group, 2, 1));
         auto apart = group;
         apart.cueShifts[3] = DuplicateGroup::CueShift{2, 0.0};
         apart.cueShifts[2] = DuplicateGroup::CueShift{2, 0.0};
-        assert(near(*cueShiftBetween(apart, 2, 3), 0.0) && !cueShiftBetween(apart, 1, 3) && "another anchor");
+        assert(closeTo(*cueShiftBetween(apart, 2, 3), 0.0) && !cueShiftBetween(apart, 1, 3) && "another anchor");
     }
     // Not measured is not lined up: between two different files it is
     // unknown; only one file listed twice lines up unmeasured.
@@ -290,7 +290,7 @@ int main(int argc, char **argv)
         DuplicateGroup unmeasured;
         unmeasured.tracks = {copy("1", "/a", {hot(1, 1000)}), copy("2", "/b", {}), copy("3", "/a", {})};
         assert(!cueShiftBetween(unmeasured, 0, 1) && "two files, not measured: unknown");
-        assert(near(*cueShiftBetween(unmeasured, 0, 2), 0.0) && "one file twice");
+        assert(closeTo(*cueShiftBetween(unmeasured, 0, 2), 0.0) && "one file twice");
         assert(DuplicateCueConsolidator::plan(unmeasured).kind == ConsolidationPlan::Kind::Unaligned
                && "nothing is copied onto a file not lined up");
         unmeasured.tracks[1].cues = {hot(1, 1000)};
@@ -309,8 +309,8 @@ int main(int argc, char **argv)
         const std::vector<CuePoint> cues = {hot(1, 100), memory(5000), loop(199000, 199950), hot(2, 199900)};
         auto moved = movedCues(cues, 1500.0, 200.0);
         assert(moved.leftOut == 2 && moved.cues.size() == 2 && "the loop's end and the late hot cue fall off the end");
-        assert(moved.leftOutCues.size() == 2 && near(moved.leftOutCues[1].positionMs, 201400.0));
-        assert(near(moved.cues[0].positionMs, 1600.0) && near(moved.cues[1].positionMs, 6500.0));
+        assert(moved.leftOutCues.size() == 2 && closeTo(moved.leftOutCues[1].positionMs, 201400.0));
+        assert(closeTo(moved.cues[0].positionMs, 1600.0) && closeTo(moved.cues[1].positionMs, 6500.0));
         // A catalog's length is whole seconds: up to one past it is still
         // on the track.
         moved = movedCues(cues, 500.0, 200.0);
@@ -319,13 +319,13 @@ int main(int argc, char **argv)
         assert(moved.leftOut == 1 && "a second and a millisecond past is not");
         moved = movedCues(cues, -200.0, 200.0);
         assert(moved.leftOut == 1 && moved.cues.size() == 3 && "the hot cue at 0.1 s falls off the start");
-        assert(near(moved.cues[1].positionMs, 198800.0) && near(moved.cues[1].loopEndMs, 199750.0));
+        assert(closeTo(moved.cues[1].positionMs, 198800.0) && closeTo(moved.cues[1].loopEndMs, 199750.0));
         moved = movedCues(cues, 1500.0, 0.0);
         assert(moved.leftOut == 0 && "a length nobody knows bounds only the start");
         moved = movedCues({hot(1, 100)}, -0.9, 200.0);
-        assert(moved.leftOut == 0 && near(moved.cues[0].positionMs, 100.0) && "under 1 ms nothing moves");
+        assert(moved.leftOut == 0 && closeTo(moved.cues[0].positionMs, 100.0) && "under 1 ms nothing moves");
         const auto shifted = shiftedCues(cues, -200.0);
-        assert(shifted.size() == cues.size() && near(shifted[0].positionMs, -100.0) && "comparing leaves nothing out");
+        assert(shifted.size() == cues.size() && closeTo(shifted[0].positionMs, -100.0) && "comparing leaves nothing out");
     }
 
     // Cues on Duplicate Copies: the copy goes out with each target's shift.
@@ -335,8 +335,8 @@ int main(int argc, char **argv)
         const auto plan = DuplicateCueConsolidator::plan(group);
         assert(plan.kind == ConsolidationPlan::Kind::Unambiguous);
         assert(plan.source->sourceId == "2" && plan.targets.size() == 2 && plan.targetShiftMs.size() == 2);
-        assert(near(plan.targetShiftMs[0], -21.3) && "onto copy 1: its sound is 21.3 ms earlier");
-        assert(near(plan.targetShiftMs[1], -61.3));
+        assert(closeTo(plan.targetShiftMs[0], -21.3) && "onto copy 1: its sound is 21.3 ms earlier");
+        assert(closeTo(plan.targetShiftMs[1], -61.3));
     }
     // Two copies whose cues are the same once lined up are consistent, and
     // the same two read as they are would have been a conflict.
@@ -384,11 +384,11 @@ int main(int argc, char **argv)
                                     {0.0, 150.0});
         const auto plan = DuplicateCleanupPlanner::plan(group);
         assert(plan.survivor.sourceId == "s");
-        assert(plan.removedShiftMs.size() == 1 && plan.removedShiftMs[0] && near(*plan.removedShiftMs[0], 150.0));
+        assert(plan.removedShiftMs.size() == 1 && plan.removedShiftMs[0] && closeTo(*plan.removedShiftMs[0], 150.0));
         assert(plan.mergedCuesForSurvivor.size() == 3);
-        assert(near(plan.mergedCuesForSurvivor[0].positionMs, 5000.0) && "the survivor's own pad wins");
-        assert(near(plan.mergedCuesForSurvivor[1].positionMs, 1150.0) && "the memory cue moves 150 ms later");
-        assert(near(plan.mergedCuesForSurvivor[2].positionMs, 100150.0) && "and pad 2 with it");
+        assert(closeTo(plan.mergedCuesForSurvivor[0].positionMs, 5000.0) && "the survivor's own pad wins");
+        assert(closeTo(plan.mergedCuesForSurvivor[1].positionMs, 1150.0) && "the memory cue moves 150 ms later");
+        assert(closeTo(plan.mergedCuesForSurvivor[2].positionMs, 100150.0) && "and pad 2 with it");
         assert(plan.cuesLeftOut == 0 && !plan.hasCuesOnUnalignedCopy);
         assert(cuesPreservedBy(plan) == 2);
         assert(catalogNeedsMergedCues(plan, "rekordbox"));
@@ -399,10 +399,10 @@ int main(int argc, char **argv)
         const auto group = measured({copy("s", "/s/s.mp3", {}, 200.0, 320), copy("d", "/s/d.mp3", {memory(1200), memory(9000)}, 200.0, 128)},
                                     {0.0, 1500.0});
         const auto plan = DuplicateCleanupPlanner::plan(group);
-        assert(plan.survivor.sourceId == "s" && near(*plan.removedShiftMs[0], -1500.0));
+        assert(plan.survivor.sourceId == "s" && closeTo(*plan.removedShiftMs[0], -1500.0));
         assert(plan.cuesLeftOut == 1 && plan.mergedCuesForSurvivor.size() == 1
                && "a real cue at 1.2 s lands at -0.3 s: a loss, not junk");
-        assert(near(plan.mergedCuesForSurvivor[0].positionMs, 7500.0));
+        assert(closeTo(plan.mergedCuesForSurvivor[0].positionMs, 7500.0));
     }
     // Left out counts only what the merge would have added: a removed
     // pad 1 that lands off the start is no loss when the survivor has a
@@ -463,8 +463,8 @@ int main(int argc, char **argv)
         const auto plan = DuplicateCleanupPlanner::plan(measured({doomed, survivor}, {0.0, 150.0}));
         const auto rekordbox = mergedCuesFor(plan, "rekordbox");
         const auto engine = mergedCuesFor(plan, "engine");
-        assert(rekordbox.size() == 2 && near(rekordbox[1].positionMs, 1150.0));
-        assert(engine.size() == 1 && near(engine[0].positionMs, 1150.0));
+        assert(rekordbox.size() == 2 && closeTo(rekordbox[1].positionMs, 1150.0));
+        assert(engine.size() == 1 && closeTo(engine[0].positionMs, 1150.0));
         assert(cuesPreservedBy(plan) == 1 && "one cue, written to two catalogs");
         // Not lined up: neither catalog gets it.
         const auto unsure = DuplicateCleanupPlanner::plan(measured({doomed, survivor}, {0.0, std::nullopt}));
@@ -496,15 +496,15 @@ int main(int argc, char **argv)
         const auto leadIn = seabass::infrastructure::audio::readMp3LeadIn(lame);
         assert(leadIn && "the fixture's lead-in reads");
         const auto offset = seabass::infrastructure::audio::cueTimelineOffsetMs(lame);
-        assert(offset && near(*offset, engineToRekordboxOffsetMs(*leadIn)) && *offset > 50.0);
-        assert(near(*seabass::infrastructure::audio::cueTimelineOffsetMs("/nowhere/Song.flac"), 0.0));
+        assert(offset && closeTo(*offset, engineToRekordboxOffsetMs(*leadIn)) && *offset > 50.0);
+        assert(closeTo(*seabass::infrastructure::audio::cueTimelineOffsetMs("/nowhere/Song.flac"), 0.0));
         const fs::path junk = fs::temp_directory_path() / "duplicate_cue_shift_test-not-audio.mp3";
         std::ofstream(junk, std::ios::binary) << std::string(4096, 'x');
         assert(!seabass::infrastructure::audio::cueTimelineOffsetMs(seabass::pathToUtf8(junk))
                && "an MP3 whose lead-in cannot be read has no known offset");
         MatchingPolicy::setCorrectMp3CueTiming(false);
-        assert(near(*seabass::infrastructure::audio::cueTimelineOffsetMs(lame), 0.0));
-        assert(near(*seabass::infrastructure::audio::cueTimelineOffsetMs(seabass::pathToUtf8(junk)), 0.0));
+        assert(closeTo(*seabass::infrastructure::audio::cueTimelineOffsetMs(lame), 0.0));
+        assert(closeTo(*seabass::infrastructure::audio::cueTimelineOffsetMs(seabass::pathToUtf8(junk)), 0.0));
         MatchingPolicy::reset();
         fs::remove(junk);
     } else {

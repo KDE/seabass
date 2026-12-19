@@ -51,7 +51,7 @@ std::vector<float> silence(size_t samples)
 // The default search: MatchingPolicy's default 10 s plus the margin.
 const double Search = shiftSearchSeconds(10.0);
 
-bool near(double a, double b, double tolerance)
+bool closeTo(double a, double b, double tolerance)
 {
     return std::abs(a - b) <= tolerance;
 }
@@ -110,7 +110,7 @@ int main()
         const auto out = r.finish();
         assert(out.size() >= 22049 && out.size() <= 22051);
         for (size_t n = 2; n + 2 < out.size(); ++n) {
-            assert(near(out[n], static_cast<double>(n) / 22050.0, 2e-6) && "the 48 kHz output is on time");
+            assert(closeTo(out[n], static_cast<double>(n) / 22050.0, 2e-6) && "the 48 kHz output is on time");
         }
     }
     // Upsampling (a 16 kHz file) too.
@@ -121,7 +121,7 @@ int main()
         }
         const auto out = r.finish();
         for (size_t n = 3; n + 3 < out.size(); ++n) {
-            assert(near(out[n], static_cast<double>(n) / 22050.0, 2e-5) && "the 16 kHz output is on time");
+            assert(closeTo(out[n], static_cast<double>(n) / 22050.0, 2e-5) && "the 16 kHz output is on time");
         }
     }
 
@@ -143,9 +143,9 @@ int main()
     // The rule.
     {
         auto clean = cleanShiftMs({{10.0, 0.9}, {10.5, 0.8}, {11.0, 0.95}});
-        assert(clean && near(*clean, 10.5, 1e-9) && "the median of three that agree");
+        assert(clean && closeTo(*clean, 10.5, 1e-9) && "the median of three that agree");
         clean = cleanShiftMs({{10.0, 0.9}, {12.0, 0.8}, {11.0, 0.95}});
-        assert(clean && near(*clean, 11.0, 1e-9) && "2 ms apart still agrees");
+        assert(clean && closeTo(*clean, 11.0, 1e-9) && "2 ms apart still agrees");
         assert(!cleanShiftMs({{10.0, 0.9}, {12.01, 0.8}, {11.0, 0.95}}) && "just over 2 ms apart does not");
         assert(!cleanShiftMs({{10.0, 0.9}, {10.0, 0.49}, {10.0, 0.95}}) && "one weak window is no answer");
         clean = cleanShiftMs({{10.0, 0.5}, {10.0, 0.5}, {10.0, 0.5}});
@@ -156,7 +156,7 @@ int main()
         // their own resolve each other, when every window's own best is
         // the same lag and one has no rival at ResolvingRivalShare.
         clean = cleanShiftMs({{21.3, 0.99, 0.9836}, {21.3, 0.98, 0.83}, {21.3, 0.99, 0.9689}});
-        assert(clean && near(*clean, 21.3, 1e-9) && "the clear middle settles the beat-only start and end");
+        assert(clean && closeTo(*clean, 21.3, 1e-9) && "the clear middle settles the beat-only start and end");
         assert(!cleanShiftMs({{21.3, 0.99, 0.9836}, {21.3, 0.98, 0.93}, {21.3, 0.99, 0.9689}})
                && "a window with a rival at 0.93 settles nothing");
         assert(!cleanShiftMs({{21.3, 0.99, 0.99}, {21.3, 0.98, 0.97}, {21.3, 0.99, 0.96}}) && "every window torn: unknown");
@@ -187,20 +187,20 @@ int main()
         const double sampleMs = 1000.0 / rate;
 
         auto shift = measureShiftMs(a, a, rate, Search);
-        assert(shift && near(*shift, 0.0, 1e-9) && "a file lines up with itself");
+        assert(shift && closeTo(*shift, 0.0, 1e-9) && "a file lines up with itself");
 
         // Leading silence: the music in b starts 431 samples later.
         shift = measureShiftMs(a, concat(silence(431), a), rate, Search);
-        assert(shift && near(*shift, 431 * sampleMs, 1e-6) && "prepended silence is the shift");
+        assert(shift && closeTo(*shift, 431 * sampleMs, 1e-6) && "prepended silence is the shift");
         shift = measureShiftMs(concat(silence(431), a), a, rate, Search);
-        assert(shift && near(*shift, -431 * sampleMs, 1e-6) && "and the other way round");
+        assert(shift && closeTo(*shift, -431 * sampleMs, 1e-6) && "and the other way round");
 
         // A different tail moves nothing: the end window is counted from
         // each file's own end and turned back into a shift from the start.
         shift = measureShiftMs(a, concat(a, noise(14000, 8)), rate, Search);
-        assert(shift && near(*shift, 0.0, 1e-6) && "a longer tail is not a shift");
+        assert(shift && closeTo(*shift, 0.0, 1e-6) && "a longer tail is not a shift");
         shift = measureShiftMs(a, concat(concat(silence(300), a), noise(9000, 9)), rate, Search);
-        assert(shift && near(*shift, 300 * sampleMs, 1e-6) && "lead-in and tail together");
+        assert(shift && closeTo(*shift, 300 * sampleMs, 1e-6) && "lead-in and tail together");
 
         // Not the same music.
         assert(!measureShiftMs(a, noise(200000, 11), rate, Search) && "another signal does not line up");
@@ -214,7 +214,7 @@ int main()
         // Shorter than a window: the windows are the whole files.
         const std::vector<float> shortA(a.begin(), a.begin() + 20000);
         shift = measureShiftMs(shortA, concat(silence(50), shortA), rate, Search);
-        assert(shift && near(*shift, 50 * sampleMs, 1e-6) && "a 10 s file still lines up");
+        assert(shift && closeTo(*shift, 50 * sampleMs, 1e-6) && "a 10 s file still lines up");
 
         // Under a second: too little to say.
         const std::vector<float> tiny(a.begin(), a.begin() + 1500);
@@ -249,7 +249,7 @@ int main()
         };
         const double sampleMs = 1000.0 / rate;
         auto trueOrUnknown = [&](const std::optional<double> &shift, double expectedMs) {
-            return !shift || near(*shift, expectedMs, sampleMs);
+            return !shift || closeTo(*shift, expectedMs, sampleMs);
         };
 
         // One bar at 128 BPM (1.875 s), 1% not periodic, 1300 ms apart.
@@ -260,7 +260,7 @@ int main()
             const auto windows = windowShifts(a, b, rate, Search);
             assert(windows && windows->size() == 3);
             for (const auto &window : *windows) {
-                assert((window.ambiguous() || near(window.shiftMs, -1300.0, sampleMs))
+                assert((window.ambiguous() || closeTo(window.shiftMs, -1300.0, sampleMs))
                        && "no window settles on a bar away");
             }
         }
@@ -284,7 +284,7 @@ int main()
         {
             const auto [a, b] = loopPair(750, 520, 0.3, 51);
             const auto shift = measureShiftMs(a, b, rate, Search);
-            assert(shift && near(*shift, -1300.0, 1e-6) && "a loop with 30% else in it lines up");
+            assert(shift && closeTo(*shift, -1300.0, 1e-6) && "a loop with 30% else in it lines up");
         }
         // Further apart than the search reaches: not lined up, even
         // though the same music is in both.
@@ -312,7 +312,7 @@ int main()
             const auto shift = measureShiftMs(song, later, rate, Search);
             assert(!shift && "an alias inside the search of a shift past it is unknown, never 1 s");
             const auto found = measureShiftMs(song, later, rate, 20.0);
-            assert(found && near(*found, 15000.0, 1e-6) && "and with the search reaching it, 15 s");
+            assert(found && closeTo(*found, 15000.0, 1e-6) && "and with the search reaching it, 15 s");
         }
         // A 3.75 s clip pasted at the start and again at 37.5 s, in music
         // that otherwise never repeats, the copies 300 ms apart: seen over
@@ -325,7 +325,7 @@ int main()
             std::copy(song.begin(), song.begin() + clip, song.begin() + 15000);
             const auto later = concat(silence(120), song);
             const auto shift = measureShiftMs(song, later, rate, Search);
-            assert(shift && near(*shift, 300.0, 1e-6) && "a pasted clip seen over two seconds is no rival");
+            assert(shift && closeTo(*shift, 300.0, 1e-6) && "a pasted clip seen over two seconds is no rival");
         }
         // A DJ track: a beat-only loop for its first and last 45 s (1% of
         // it not repeating), music that does not repeat between, 135 s in
@@ -351,7 +351,7 @@ int main()
             for (const size_t lead : {size_t{8}, size_t{520}}) {  // 20 ms, and 1.3 s: more than a beat
                 const auto later = concat(silence(lead), song);
                 const auto shift = measureShiftMs(song, later, rate, Search);
-                assert(shift && near(*shift, lead * 2.5, 1e-6) && "loop intro and outro, settled by the middle");
+                assert(shift && closeTo(*shift, lead * 2.5, 1e-6) && "loop intro and outro, settled by the middle");
                 const auto windows = windowShifts(song, later, rate, Search);
                 assert(windows && (*windows)[0].ambiguous() && (*windows)[2].ambiguous()
                        && !(*windows)[1].ambiguous() && "the start and end were torn, the middle was not");
@@ -365,7 +365,7 @@ int main()
             missing.insert(missing.end(), song.begin() + 67 * 400 + bar, song.end());
             assert(!measureShiftMs(song, missing, rate, Search) && "a bar cut from the middle is unknown");
         }
-        assert(near(shiftSearchSeconds(10.0), 12.0, 1e-12) && near(shiftSearchSeconds(0.0), 5.0, 1e-12)
+        assert(closeTo(shiftSearchSeconds(10.0), 12.0, 1e-12) && closeTo(shiftSearchSeconds(0.0), 5.0, 1e-12)
                && "the search is the compare window plus 2 s, at least 5 s");
     }
 
@@ -388,10 +388,10 @@ int main()
         assert(!measureShiftMs(song, nicked, rate, Search) && "a small cut near the end is unknown too");
         // Shifted whole, and with a silent intro: lined up.
         const auto shift = measureShiftMs(song, concat(silence(1300), song), rate, Search);
-        assert(shift && near(*shift, 1300 * sampleMs, 1e-6) && "a short file with 650 ms in front lines up");
+        assert(shift && closeTo(*shift, 1300 * sampleMs, 1e-6) && "a short file with 650 ms in front lines up");
         const auto intro = concat(silence(3000), song);
         const auto later = measureShiftMs(intro, concat(silence(1350), intro), rate, Search);
-        assert(later && near(*later, 1350 * sampleMs, 1e-6) && "a silent intro is passed over, not held against it");
+        assert(later && closeTo(*later, 1350 * sampleMs, 1e-6) && "a silent intro is passed over, not held against it");
     }
 
     // What is kept of a decoded file: never a two hour mix whole. At 50 Hz
@@ -430,7 +430,7 @@ int main()
         assert(alignmentCovers(kept, keptLater, rate));
         const auto fromKept = measureShiftMs(kept, keptLater, rate, Search);
         const auto fromWhole = measureShiftMs(mix, later, rate, Search);
-        assert(fromKept && fromWhole && near(*fromKept, *fromWhole, 1e-9) && near(*fromKept, 431 * 1000.0 / rate, 1e-6)
+        assert(fromKept && fromWhole && closeTo(*fromKept, *fromWhole, 1e-9) && closeTo(*fromKept, 431 * 1000.0 / rate, 1e-6)
                && "the kept stretches give the whole files' answer");
 
         // Copies further apart in length than the middle's reach covers

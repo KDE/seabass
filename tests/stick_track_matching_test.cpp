@@ -172,10 +172,10 @@ int main()
         assert(match({a}, {b}, &silent)[0].kind == Kind::Unsure);
         assert(match({a}, {b}, nullptr)[0].kind == Kind::Unsure);
         // Beyond the window: not asked, not a candidate.
-        FakeProbe far;
+        FakeProbe farOne;
         const Track c = track(B, "/Contents/renamed.flac", 20, "t", "x", 330);
-        assert(match({a}, {c}, &far)[0].kind == Kind::Missing);
-        assert(far.asked == 0);
+        assert(match({a}, {c}, &farOne)[0].kind == Kind::Missing);
+        assert(farOne.asked == 0);
     }
 
     // 10. One file on the other stick that two of this stick's tracks

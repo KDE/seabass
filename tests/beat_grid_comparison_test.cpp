@@ -31,7 +31,7 @@ void check(bool ok, const std::string &what)
     }
 }
 
-void near(double actual, double expected, double tolerance, const std::string &what)
+void closeTo(double actual, double expected, double tolerance, const std::string &what)
 {
     if (!(std::abs(actual - expected) <= tolerance)) {
         std::cerr << "FAILED: " << what << ": " << actual << ", expected " << expected << " +- " << tolerance << "\n";
@@ -99,35 +99,35 @@ void identical()
     const auto result = compareBeatGrids(grid, grid);
     check(result.referenceBeats == 400 && result.candidateBeats == 400, "identical: beat counts");
     check(result.offset.count == 400, "identical: every beat measured");
-    near(result.offset.medianMs, 0.0, 1e-9, "identical: median");
-    near(result.offset.madMs, 0.0, 1e-9, "identical: scatter");
-    near(result.offset.maxAbsMs, 0.0, 1e-9, "identical: max");
-    near(result.hits.within1Ms, 1.0, 0.0, "identical: hits at 1 ms");
+    closeTo(result.offset.medianMs, 0.0, 1e-9, "identical: median");
+    closeTo(result.offset.madMs, 0.0, 1e-9, "identical: scatter");
+    closeTo(result.offset.maxAbsMs, 0.0, 1e-9, "identical: max");
+    closeTo(result.hits.within1Ms, 1.0, 0.0, "identical: hits at 1 ms");
     check(result.tempo == TempoRelation::Same, "identical: same tempo");
-    near(result.tempoRatio, 1.0, 1e-12, "identical: tempo ratio");
+    closeTo(result.tempoRatio, 1.0, 1e-12, "identical: tempo ratio");
     check(result.bar.known && result.bar.beats == 0, "identical: bar not turned");
-    near(result.bar.share, 1.0, 0.0, "identical: bar share");
-    near(result.cover, 1.0, 0.0, "identical: cover");
+    closeTo(result.bar.share, 1.0, 0.0, "identical: bar share");
+    closeTo(result.cover, 1.0, 0.0, "identical: cover");
     check(result.matchedBeats == 400, "identical: all matched");
     check(result.candidateShape.kind == GridShapeKind::Constant, "identical: constant");
-    near(result.candidateShape.bpm, 124.0, 1e-9, "identical: bpm");
+    closeTo(result.candidateShape.bpm, 124.0, 1e-9, "identical: bpm");
 }
 
 void shiftedComesBackExactly(const std::string &name, const std::vector<Beat> &reference, double shiftMs)
 {
     const auto candidate = shifted(reference, shiftMs);
     const auto result = compareBeatGrids(candidate, reference);
-    near(result.offset.medianMs, shiftMs, 1e-9, name + ": median is the shift");
-    near(result.offset.madMs, 0.0, 1e-9, name + ": no scatter");
-    near(result.offset.p95AbsMs, std::abs(shiftMs), 1e-9, name + ": p95 is the shift");
-    near(result.offset.maxAbsMs, std::abs(shiftMs), 1e-9, name + ": max is the shift");
+    closeTo(result.offset.medianMs, shiftMs, 1e-9, name + ": median is the shift");
+    closeTo(result.offset.madMs, 0.0, 1e-9, name + ": no scatter");
+    closeTo(result.offset.p95AbsMs, std::abs(shiftMs), 1e-9, name + ": p95 is the shift");
+    closeTo(result.offset.maxAbsMs, std::abs(shiftMs), 1e-9, name + ": max is the shift");
     check(result.tempo == TempoRelation::Same, name + ": same tempo");
     check(result.bar.known && result.bar.beats == 0 && result.bar.share == 1.0, name + ": bar not turned");
     // Taken back off by the caller's shift, nothing is left.
     const auto undone = compareBeatGrids(candidate, reference, -shiftMs);
-    near(undone.offset.medianMs, 0.0, 1e-9, name + ": shift taken back off");
-    near(undone.offset.maxAbsMs, 0.0, 1e-9, name + ": nothing left after taking it off");
-    near(undone.hits.within1Ms, 1.0, 0.0, name + ": all hit after taking it off");
+    closeTo(undone.offset.medianMs, 0.0, 1e-9, name + ": shift taken back off");
+    closeTo(undone.offset.maxAbsMs, 0.0, 1e-9, name + ": nothing left after taking it off");
+    closeTo(undone.hits.within1Ms, 1.0, 0.0, name + ": all hit after taking it off");
 }
 
 void shifts()
@@ -140,8 +140,8 @@ void shifts()
 
     const auto reference = rampGrid();
     const auto result = compareBeatGrids(shifted(reference, 4.5), reference);
-    near(result.hits.within3Ms, 0.0, 0.0, "ramp +4.5: none within 3 ms");
-    near(result.hits.within8Ms, 1.0, 0.0, "ramp +4.5: all within 8 ms");
+    closeTo(result.hits.within3Ms, 0.0, 0.0, "ramp +4.5: none within 3 ms");
+    closeTo(result.hits.within8Ms, 1.0, 0.0, "ramp +4.5: all within 8 ms");
     check(result.candidateShape.kind == GridShapeKind::Moving, "ramp +4.5: candidate moving");
 }
 
@@ -155,20 +155,20 @@ void scatter()
         candidate[i].timeMs += i % 2 == 0 ? -2.0 : 2.0;
     }
     const auto result = compareBeatGrids(candidate, reference);
-    near(result.offset.medianMs, 0.0, 1e-9, "scatter: median");
-    near(result.offset.madMs, 2.0, 1e-9, "scatter: mad");
-    near(result.offset.p95AbsMs, 2.0, 1e-9, "scatter: p95");
-    near(result.hits.within1Ms, 0.0, 0.0, "scatter: none within 1 ms");
-    near(result.hits.within3Ms, 1.0, 0.0, "scatter: all within 3 ms");
+    closeTo(result.offset.medianMs, 0.0, 1e-9, "scatter: median");
+    closeTo(result.offset.madMs, 2.0, 1e-9, "scatter: mad");
+    closeTo(result.offset.p95AbsMs, 2.0, 1e-9, "scatter: p95");
+    closeTo(result.hits.within1Ms, 0.0, 0.0, "scatter: none within 1 ms");
+    closeTo(result.hits.within3Ms, 1.0, 0.0, "scatter: all within 3 ms");
     check(result.candidateShape.kind == GridShapeKind::Moving, "scatter: a 2 ms zigzag is not a line");
 
     // One beat far out: the max sees it, the median and p95 do not.
     auto oneOut = reference;
     oneOut[100].timeMs += 30.0;
     const auto outlier = compareBeatGrids(oneOut, reference);
-    near(outlier.offset.maxAbsMs, 30.0, 1e-9, "outlier: max");
-    near(outlier.offset.p95AbsMs, 0.0, 1e-9, "outlier: p95");
-    near(outlier.hits.within20Ms, 199.0 / 200.0, 1e-12, "outlier: one miss at 20 ms");
+    closeTo(outlier.offset.maxAbsMs, 30.0, 1e-9, "outlier: max");
+    closeTo(outlier.offset.p95AbsMs, 0.0, 1e-9, "outlier: p95");
+    closeTo(outlier.hits.within20Ms, 199.0 / 200.0, 1e-12, "outlier: one miss at 20 ms");
 }
 
 void tempoRelations()
@@ -181,14 +181,14 @@ void tempoRelations()
     const auto halfResult = compareBeatGrids(half, reference);
     check(halfResult.tempo == TempoRelation::Half,
           std::string("half: got ") + tempoRelationName(halfResult.tempo));
-    near(halfResult.tempoRatio, 0.5, 1e-9, "half: ratio");
-    near(halfResult.hits.within1Ms, 0.5, 0.01, "half: every other beat hit");
+    closeTo(halfResult.tempoRatio, 0.5, 1e-9, "half: ratio");
+    closeTo(halfResult.hits.within1Ms, 0.5, 0.01, "half: every other beat hit");
 
     const auto doubled = constantGrid(500.0, 256.0, 511);
     const auto doubleResult = compareBeatGrids(doubled, reference);
     check(doubleResult.tempo == TempoRelation::Double,
           std::string("double: got ") + tempoRelationName(doubleResult.tempo));
-    near(doubleResult.hits.within1Ms, 1.0, 0.0, "double: every reference beat has a candidate");
+    closeTo(doubleResult.hits.within1Ms, 1.0, 0.0, "double: every reference beat has a candidate");
 
     const auto twoThirds = constantGrid(500.0, 128.0 * 2.0 / 3.0, 171);
     const auto twoThirdsResult = compareBeatGrids(twoThirds, reference);
@@ -213,7 +213,7 @@ void tempoRelations()
     const auto movingHalf = compareBeatGrids(halfRamp, ramp);
     check(movingHalf.tempo == TempoRelation::Half,
           std::string("half on a ramp: got ") + tempoRelationName(movingHalf.tempo));
-    near(movingHalf.tempoRatio, 0.5, 0.01, "half on a ramp: ratio");
+    closeTo(movingHalf.tempoRatio, 0.5, 0.01, "half on a ramp: ratio");
 }
 
 void barTurns()
@@ -226,7 +226,7 @@ void barTurns()
         check(result.bar.known, "bar turned " + std::to_string(turn) + ": known");
         check(result.bar.beats == turn,
               "bar turned " + std::to_string(turn) + ": got " + std::to_string(result.bar.beats));
-        near(result.bar.share, 1.0, 0.0, "bar turned " + std::to_string(turn) + ": share");
+        closeTo(result.bar.share, 1.0, 0.0, "bar turned " + std::to_string(turn) + ": share");
         check(result.bar.counted == 300, "bar turned " + std::to_string(turn) + ": counted");
     }
     // A grid that does not say where the bar is gives no turn.
@@ -248,7 +248,7 @@ void shapes()
         const auto shape = gridShape(roundedToMs(constantGrid(37.0, r.bpm, r.beats)));
         const std::string name = "rounded " + std::to_string(r.bpm);
         check(shape.kind == GridShapeKind::Constant, name + ": constant");
-        near(shape.bpm, r.bpm, 0.005, name + ": bpm");
+        closeTo(shape.bpm, r.bpm, 0.005, name + ": bpm");
         check(shape.straightRuns == 1, name + ": one run");
         // A least-squares line is not the one that keeps the furthest beat
         // nearest, so it can leave a rounded beat a little over half a
@@ -258,8 +258,8 @@ void shapes()
 
     const auto ramp = gridShape(rampGrid());
     check(ramp.kind == GridShapeKind::Moving, "ramp: moving");
-    near(ramp.lowestBpm, 100.0, 0.5, "ramp: lowest");
-    near(ramp.highestBpm, 125.0, 0.5, "ramp: highest");
+    closeTo(ramp.lowestBpm, 100.0, 0.5, "ramp: lowest");
+    closeTo(ramp.highestBpm, 125.0, 0.5, "ramp: highest");
     check(ramp.straightRuns > 3, "ramp: many runs, got " + std::to_string(ramp.straightRuns));
 
     for (const bool rounded : {false, true}) {
@@ -267,8 +267,8 @@ void shapes()
         const std::string name = rounded ? "rounded step" : "step";
         check(step.kind == GridShapeKind::Moving, name + ": moving");
         check(step.straightRuns == 2, name + ": two runs, got " + std::to_string(step.straightRuns));
-        near(step.lowestBpm, 120.0, 0.01, name + ": lowest");
-        near(step.highestBpm, 126.0, 0.01, name + ": highest");
+        closeTo(step.lowestBpm, 120.0, 0.01, name + ": lowest");
+        closeTo(step.highestBpm, 126.0, 0.01, name + ": highest");
     }
 
     // Six runs of 32 beats, 127.5 and 128 by turns, rounded as rekordbox
@@ -278,8 +278,8 @@ void shapes()
     const auto altShape = gridShape(roundedToMs(alternating));
     check(altShape.kind == GridShapeKind::Moving, "alternating: moving");
     check(altShape.straightRuns == 6, "alternating: six runs, got " + std::to_string(altShape.straightRuns));
-    near(altShape.lowestBpm, 127.5, 0.02, "alternating: lowest");
-    near(altShape.highestBpm, 128.0, 0.02, "alternating: highest");
+    closeTo(altShape.lowestBpm, 127.5, 0.02, "alternating: lowest");
+    closeTo(altShape.highestBpm, 128.0, 0.02, "alternating: highest");
 }
 
 void emptyAndOne()
@@ -294,24 +294,24 @@ void emptyAndOne()
     const auto emptyCandidate = compareBeatGrids(none, grid);
     check(emptyCandidate.offset.count == 0 && emptyCandidate.hits.within20Ms == 0.0, "empty candidate: nothing hit");
     check(emptyCandidate.tempo == TempoRelation::Unknown && !emptyCandidate.bar.known, "empty candidate: unknown");
-    near(emptyCandidate.cover, 0.0, 0.0, "empty candidate: no cover");
+    closeTo(emptyCandidate.cover, 0.0, 0.0, "empty candidate: no cover");
 
     const auto emptyReference = compareBeatGrids(grid, none);
     check(emptyReference.offset.count == 0 && emptyReference.referenceBeats == 0, "empty reference: nothing");
 
     const auto oneOnOne = compareBeatGrids(one, one);
     check(oneOnOne.offset.count == 1, "one on one: measured");
-    near(oneOnOne.offset.medianMs, 0.0, 0.0, "one on one: offset");
-    near(oneOnOne.hits.within1Ms, 1.0, 0.0, "one on one: hit");
-    near(oneOnOne.cover, 1.0, 0.0, "one on one: cover");
+    closeTo(oneOnOne.offset.medianMs, 0.0, 0.0, "one on one: offset");
+    closeTo(oneOnOne.hits.within1Ms, 1.0, 0.0, "one on one: hit");
+    closeTo(oneOnOne.cover, 1.0, 0.0, "one on one: cover");
     check(oneOnOne.tempo == TempoRelation::Unknown, "one on one: no tempo from one beat");
 
     // A one-beat candidate in the middle of a long reference: it covers
     // none of its span and is near one beat.
     const auto oneInMany = compareBeatGrids(one, grid);
     check(oneInMany.offset.count == 1, "one in many: only the beat at it measured");
-    near(oneInMany.hits.within1Ms, 1.0 / 64.0, 1e-12, "one in many: one hit of 64");
-    near(oneInMany.cover, 0.0, 0.0, "one in many: no cover");
+    closeTo(oneInMany.hits.within1Ms, 1.0 / 64.0, 1e-12, "one in many: one hit of 64");
+    closeTo(oneInMany.cover, 0.0, 0.0, "one in many: no cover");
 }
 
 void cover()
@@ -319,8 +319,8 @@ void cover()
     const auto reference = constantGrid(0.0, 120.0, 201);  // 0 to 100 s
     std::vector<Beat> firstHalf(reference.begin(), reference.begin() + 101);
     const auto result = compareBeatGrids(firstHalf, reference);
-    near(result.cover, 0.5, 1e-12, "half covered: cover");
-    near(result.hits.within1Ms, 101.0 / 201.0, 1e-12, "half covered: the rest are misses");
+    closeTo(result.cover, 0.5, 1e-12, "half covered: cover");
+    closeTo(result.hits.within1Ms, 101.0 / 201.0, 1e-12, "half covered: the rest are misses");
     check(result.offset.count == 101, "half covered: only the covered beats measured");
 
     // Out of order and with a repeated beat: taken in order, the repeat
@@ -330,7 +330,7 @@ void cover()
     messy.push_back(messy[10]);
     const auto tidy = compareBeatGrids(messy, reference);
     check(tidy.candidateBeats == 201, "messy: repeat dropped");
-    near(tidy.offset.maxAbsMs, 0.0, 0.0, "messy: in order again");
+    closeTo(tidy.offset.maxAbsMs, 0.0, 0.0, "messy: in order again");
 }
 
 }  // namespace
@@ -348,30 +348,30 @@ void drift()
     const double expected = 767.0 * (60000.0 / 128.01 - 60000.0 / 128.0);
     const auto result = compareBeatGrids(fast, reference);
     check(result.drift.known, "drift: known on the same tempo");
-    near(result.drift.ms, expected, 1e-6, "drift: 0.01 BPM over six minutes");
+    closeTo(result.drift.ms, expected, 1e-6, "drift: 0.01 BPM over six minutes");
     check(result.drift.ms < -27.0 && result.drift.ms > -29.0, "drift: about 28 ms early");
-    near(result.drift.startMs, 0.0, 1e-6, "drift: the start is exact");
-    near(result.drift.endMs, expected, 1e-6, "drift: all of it at the end");
+    closeTo(result.drift.startMs, 0.0, 1e-6, "drift: the start is exact");
+    closeTo(result.drift.endMs, expected, 1e-6, "drift: all of it at the end");
 
     // 128 against 129: the offset passes half a beat (234 ms) well before
     // the end, and is followed past it: 767 beats, 3.6 ms a beat.
     const auto faster = compareBeatGrids(constantGrid(100.0, 129.0, 780), reference);
     check(faster.tempo == TempoRelation::Same, "drift: 129 against 128 is the same tempo");
-    near(faster.drift.ms, 767.0 * (60000.0 / 129.0 - 60000.0 / 128.0), 1e-6, "drift: followed past half a beat");
+    closeTo(faster.drift.ms, 767.0 * (60000.0 / 129.0 - 60000.0 / 128.0), 1e-6, "drift: followed past half a beat");
 
     // A shift is not a drift.
     const auto moved = compareBeatGrids(shifted(reference, -12.5), reference);
     check(moved.drift.known, "drift: known on a shifted grid");
-    near(moved.drift.ms, 0.0, 1e-9, "drift: a shift alone is none");
-    near(moved.drift.startMs, -12.5, 1e-9, "drift: a shift at the start");
-    near(moved.drift.endMs, -12.5, 1e-9, "drift: the same shift at the end");
+    closeTo(moved.drift.ms, 0.0, 1e-9, "drift: a shift alone is none");
+    closeTo(moved.drift.startMs, -12.5, 1e-9, "drift: a shift at the start");
+    closeTo(moved.drift.endMs, -12.5, 1e-9, "drift: the same shift at the end");
 
     // A few beats thrown far off do not move it.
     auto stray = fast;
     for (const std::size_t i : {5u, 60u, 300u, 700u, 760u}) {
         stray[i].timeMs += 40.0;
     }
-    near(compareBeatGrids(stray, reference).drift.ms, expected, 0.2, "drift: stray beats do not move it");
+    closeTo(compareBeatGrids(stray, reference).drift.ms, expected, 0.2, "drift: stray beats do not move it");
 
     // A stretch the candidate has no beats for (a tracker that gives none
     // in a breakdown) is stepped over: the drift is the one the beats on
@@ -380,12 +380,12 @@ void drift()
     auto gapped = fast;
     gapped.erase(gapped.begin() + 300, gapped.begin() + 340);
     const auto overGap = compareBeatGrids(gapped, reference);
-    near(overGap.drift.ms, expected, 1e-6, "drift: a gap in the candidate is not drift");
-    near(overGap.drift.startMs, 0.0, 1e-6, "drift: the start is exact with a gap");
+    closeTo(overGap.drift.ms, expected, 1e-6, "drift: a gap in the candidate is not drift");
+    closeTo(overGap.drift.startMs, 0.0, 1e-6, "drift: the start is exact with a gap");
     auto oneMissing = fast;
     oneMissing.erase(oneMissing.begin() + 400);
-    near(compareBeatGrids(oneMissing, reference).drift.ms, expected, 1e-6, "drift: one missing beat is not drift");
-    near(compareBeatGrids(gapped, roundedToMs(reference)).drift.ms, expected, 0.1,
+    closeTo(compareBeatGrids(oneMissing, reference).drift.ms, expected, 1e-6, "drift: one missing beat is not drift");
+    closeTo(compareBeatGrids(gapped, roundedToMs(reference)).drift.ms, expected, 0.1,
          "drift: a gap against whole milliseconds");
 
     // One beat, 20 beats of nothing, then the grid, against a reference
@@ -396,15 +396,15 @@ void drift()
     const auto earlyReference = constantGrid(100.0 - 5.0 * 60000.0 / 128.0, 128.0, 773);
     const auto fromGap = compareBeatGrids(lateStart, earlyReference);
     // Followed from that one beat, the sixth of the reference, to the end.
-    near(fromGap.drift.ms, expected, 1e-6, "drift: measured from the first beat that has a partner");
-    near(fromGap.drift.startMs, 0.0, 1e-6, "drift: a reference that starts in a gap is not whole beats out");
+    closeTo(fromGap.drift.ms, expected, 1e-6, "drift: measured from the first beat that has a partner");
+    closeTo(fromGap.drift.startMs, 0.0, 1e-6, "drift: a reference that starts in a gap is not whole beats out");
 
     // A stretch at half the tempo: every other beat of it has no partner.
     auto halfStretch = fast;
     for (int k = 398; k > 300; k -= 2) {
         halfStretch.erase(halfStretch.begin() + k);
     }
-    near(compareBeatGrids(halfStretch, reference).drift.ms, expected, 1e-6, "drift: a stretch at half the tempo");
+    closeTo(compareBeatGrids(halfStretch, reference).drift.ms, expected, 1e-6, "drift: a stretch at half the tempo");
 
     // Forty beats on the off-beat and back, as a tracker does through a
     // breakdown: two jumps of half a beat, neither of them drift, whichever
@@ -421,9 +421,9 @@ void drift()
             offBeatFast[k].timeMs += side * beat;
             offBeatSlow[k].timeMs += side * beat;
         }
-        near(compareBeatGrids(offBeatFast, reference).drift.ms, expected, 1e-6,
+        closeTo(compareBeatGrids(offBeatFast, reference).drift.ms, expected, 1e-6,
              "drift: on the off-beat and back, a little fast");
-        near(compareBeatGrids(offBeatSlow, reference).drift.ms, expectedSlow, 1e-6,
+        closeTo(compareBeatGrids(offBeatSlow, reference).drift.ms, expectedSlow, 1e-6,
              "drift: on the off-beat and back, a little slow");
     }
 
@@ -433,7 +433,7 @@ void drift()
     for (std::size_t k = 300; k < 305; ++k) {
         shortOff[k].timeMs += 0.5 * beat;
     }
-    near(compareBeatGrids(shortOff, reference).drift.ms, expected, 1e-6, "drift: five beats on the off-beat");
+    closeTo(compareBeatGrids(shortOff, reference).drift.ms, expected, 1e-6, "drift: five beats on the off-beat");
 
     // That the five are left out and not made a stretch shows where the
     // tempo changes behind them: exact up to them, a little fast after.
@@ -450,7 +450,7 @@ void drift()
     for (std::size_t k = 305; k < exactThenFast.size(); ++k) {
         exactThenFast[k].timeMs += static_cast<double>(k - 304) * aBeat;
     }
-    near(compareBeatGrids(exactThenFast, reference).drift.ms, 387.5 * aBeat * 767.0 / 616.0, 1e-6,
+    closeTo(compareBeatGrids(exactThenFast, reference).drift.ms, 387.5 * aBeat * 767.0 / 616.0, 1e-6,
          "drift: five beats on the off-beat do not cut the stretch");
 
     // Twice five beats on the off-beat, a hundred beats apart: the second
@@ -468,7 +468,7 @@ void drift()
     for (std::size_t k = 405; k < twiceOff.size(); ++k) {
         twiceOff[k].timeMs += static_cast<double>(k - 404) * aBeat;
     }
-    near(compareBeatGrids(twiceOff, reference).drift.ms, 288.0 * aBeat * 767.0 / 617.0, 1e-6,
+    closeTo(compareBeatGrids(twiceOff, reference).drift.ms, 288.0 * aBeat * 767.0 / 617.0, 1e-6,
          "drift: twice on the off-beat is not one stretch there");
 
     // A candidate that goes onto the off-beat and stays there, and one
@@ -479,10 +479,10 @@ void drift()
     for (std::size_t k = 400; k < staysOff.size(); ++k) {
         staysOff[k].timeMs += 0.5 * beat;
     }
-    near(compareBeatGrids(staysOff, reference).drift.ms, expected, 1e-6, "drift: a jump that stays is not drift");
+    closeTo(compareBeatGrids(staysOff, reference).drift.ms, expected, 1e-6, "drift: a jump that stays is not drift");
     const auto allOff = compareBeatGrids(shifted(fast, 0.5 * beat), reference);
-    near(allOff.drift.ms, 766.0 * aBeat, 1e-6, "drift: half a beat out all the way");
-    near(allOff.drift.startMs, 0.5 * beat + aBeat, 1e-6, "drift: half a beat out at the start");
+    closeTo(allOff.drift.ms, 766.0 * aBeat, 1e-6, "drift: half a beat out all the way");
+    closeTo(allOff.drift.startMs, 0.5 * beat + aBeat, 1e-6, "drift: half a beat out at the start");
 
     // The longest stretch decides. 200 beats that run away fast, then a
     // jump onto the off-beat and 568 beats at the tempo of `fast`: its
@@ -491,7 +491,7 @@ void drift()
     for (std::size_t k = 200; k < fast.size(); ++k) {
         twoTempos.push_back({fast[k].timeMs + 0.5 * beat, fast[k].beatInBar});
     }
-    near(compareBeatGrids(twoTempos, reference).drift.ms, expected, 1e-6, "drift: the longest stretch decides");
+    closeTo(compareBeatGrids(twoTempos, reference).drift.ms, expected, 1e-6, "drift: the longest stretch decides");
 
     // No stretch with half of the beats followed, no drift said: 250
     // beats, 250 on the off-beat, 268 back.
@@ -511,9 +511,9 @@ void drift()
         stepped[k].timeMs += 0.2 * beat;
         jumped[k].timeMs += 0.3 * beat;
     }
-    near(compareBeatGrids(stepped, reference).drift.ms, expected + 0.2 * beat * 767.0 / 615.0, 1e-6,
+    closeTo(compareBeatGrids(stepped, reference).drift.ms, expected + 0.2 * beat * 767.0 / 615.0, 1e-6,
          "drift: a fifth of a beat is followed");
-    near(compareBeatGrids(jumped, reference).drift.ms, expected, 1e-6, "drift: three tenths of a beat is a jump");
+    closeTo(compareBeatGrids(jumped, reference).drift.ms, expected, 1e-6, "drift: three tenths of a beat is a jump");
 
     // One beat thrown far off, one thrown a hair under and a hair over a
     // quarter of a beat, and a first beat thrown off: the track starts at
@@ -522,26 +522,26 @@ void drift()
     for (const double thrown : {150.0, 117.18, -117.18, -200.0}) {
         auto oneStray = fast;
         oneStray[400].timeMs += thrown;
-        near(compareBeatGrids(oneStray, reference).drift.ms, expected, 0.2, "drift: one beat thrown off");
+        closeTo(compareBeatGrids(oneStray, reference).drift.ms, expected, 0.2, "drift: one beat thrown off");
     }
     auto straySeed = fast;
     straySeed[0].timeMs += 150.0;
     const auto fromSecond = compareBeatGrids(straySeed, reference);
-    near(fromSecond.drift.ms, 766.0 * aBeat, 1e-6, "drift: a first beat thrown off is not the start");
-    near(fromSecond.drift.startMs, aBeat, 1e-6, "drift: the start is the second beat's offset");
+    closeTo(fromSecond.drift.ms, 766.0 * aBeat, 1e-6, "drift: a first beat thrown off is not the start");
+    closeTo(fromSecond.drift.startMs, aBeat, 1e-6, "drift: the start is the second beat's offset");
 
     // A hole where the candidate is already more than half a beat early:
     // the beats behind it go on the stretch, not on a new one.
     auto earlyAndGapped = constantGrid(100.0, 128.2, 772);
     earlyAndGapped.erase(earlyAndGapped.begin() + 400, earlyAndGapped.begin() + 460);
-    near(compareBeatGrids(earlyAndGapped, reference).drift.ms, 767.0 * (60000.0 / 128.2 - 60000.0 / 128.0), 1e-6,
+    closeTo(compareBeatGrids(earlyAndGapped, reference).drift.ms, 767.0 * (60000.0 / 128.2 - 60000.0 / 128.0), 1e-6,
          "drift: a hole behind half a beat of drift");
 
     // A slower candidate that ends inside the reference: whole beats of
     // its difference to the reference, one for each beat followed.
     const double slower = 60000.0 / 127.0 - 60000.0 / 128.0;
     const double beatsFollowed = compareBeatGrids(constantGrid(100.0, 127.0, 760), reference).drift.ms / slower;
-    near(beatsFollowed, std::round(beatsFollowed), 1e-6, "drift: whole beats on a candidate that ends early");
+    closeTo(beatsFollowed, std::round(beatsFollowed), 1e-6, "drift: whole beats on a candidate that ends early");
     check(beatsFollowed > 755.0 && beatsFollowed < 767.0, "drift: nearly all of a candidate that ends early");
 
     // A tracker's beats: every beat up to 8 ms off, five thrown far off,
@@ -558,7 +558,7 @@ void drift()
     for (std::size_t k = 300; k < 340; ++k) {
         jittery[k].timeMs += 0.5 * beat;
     }
-    near(compareBeatGrids(jittery, reference).drift.ms, expected, 6.0, "drift: a tracker's beats");
+    closeTo(compareBeatGrids(jittery, reference).drift.ms, expected, 6.0, "drift: a tracker's beats");
 
     // A reference whose tempo moves, and the same grid stretched by one
     // part in two thousand: the offset grows with the time, not with the
@@ -568,7 +568,7 @@ void drift()
     for (Beat &b : stretched) {
         b.timeMs = ramp.front().timeMs + (b.timeMs - ramp.front().timeMs) * 1.0005;
     }
-    near(compareBeatGrids(stretched, ramp).drift.ms, 0.0005 * (ramp.back().timeMs - ramp.front().timeMs), 1e-6,
+    closeTo(compareBeatGrids(stretched, ramp).drift.ms, 0.0005 * (ramp.back().timeMs - ramp.front().timeMs), 1e-6,
          "drift: on a reference whose tempo moves");
 
     // Half the tempo, or too few beats: not said.

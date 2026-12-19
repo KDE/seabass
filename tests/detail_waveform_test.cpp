@@ -36,7 +36,7 @@ void check(bool ok, const std::string &what)
     }
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::abs(a - b) < 1e-9;
 }
@@ -115,14 +115,14 @@ int main()
         const domain::DetailWaveform detail = rb::readDetailWaveform(source, AnalyzePath);
         check(detail.columns.size() == 4, "PWV7's four columns, not PWV3's two: " + std::to_string(detail.columns.size()));
         if (detail.columns.size() == 4) {
-            check(near(detail.columns[0].low, 1.0) && near(detail.columns[0].mid, 0.0) && near(detail.columns[0].high, 0.0),
+            check(closeTo(detail.columns[0].low, 1.0) && closeTo(detail.columns[0].mid, 0.0) && closeTo(detail.columns[0].high, 0.0),
                   "the first byte is the low band");
-            check(near(detail.columns[1].mid, 1.0) && near(detail.columns[1].low, 0.0), "the second the mid");
-            check(near(detail.columns[2].high, 1.0) && near(detail.columns[2].mid, 0.0), "the third the high");
-            check(near(detail.columns[3].low, 1.0), "past 127 is still full height");
-            check(near(detail.columns[3].mid, 64.0 / 127.0), "each band out of 127");
+            check(closeTo(detail.columns[1].mid, 1.0) && closeTo(detail.columns[1].low, 0.0), "the second the mid");
+            check(closeTo(detail.columns[2].high, 1.0) && closeTo(detail.columns[2].mid, 0.0), "the third the high");
+            check(closeTo(detail.columns[3].low, 1.0), "past 127 is still full height");
+            check(closeTo(detail.columns[3].mid, 64.0 / 127.0), "each band out of 127");
         }
-        check(near(detail.msPerColumn, 1000.0 / 150.0), "150 columns a second");
+        check(closeTo(detail.msPerColumn, 1000.0 / 150.0), "150 columns a second");
     }
     {
         MemorySource source;
@@ -130,10 +130,10 @@ int main()
         const domain::DetailWaveform detail = rb::readDetailWaveform(source, AnalyzePath);
         check(detail.columns.size() == 2, "without a .2EX, PWV3's columns");
         if (detail.columns.size() == 2) {
-            check(near(detail.columns[0].low, 1.0) && near(detail.columns[0].high, 1.0), "full height, all white");
-            check(near(detail.columns[1].low, 16.0 / 31.0) && near(detail.columns[1].high, 0.0), "half height, no white");
+            check(closeTo(detail.columns[0].low, 1.0) && closeTo(detail.columns[0].high, 1.0), "full height, all white");
+            check(closeTo(detail.columns[1].low, 16.0 / 31.0) && closeTo(detail.columns[1].high, 0.0), "half height, no white");
         }
-        check(near(detail.msPerColumn, 1000.0 / 150.0), "PWV3 is 150 a second too");
+        check(closeTo(detail.msPerColumn, 1000.0 / 150.0), "PWV3 is 150 a second too");
     }
     {
         // A .2EX that does not parse, and one whose PWV7 is not three

@@ -2706,7 +2706,7 @@ int main(int argc, char **argv)
                 const char *libraries[] = {"DeviceLibrary", "OneLibrary", "Engine"};
                 for (const auto &[name, firstBeat] : tracks) {
                     (void)firstBeat;
-                    const bool near = name == "q near.wav";
+                    const bool nearOne = name == "q near.wav";
                     const std::vector<domain::Track> rows = rowsOf(name);
                     assert(rows.size() == 3);
                     for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -2714,8 +2714,8 @@ int main(int argc, char **argv)
                         std::cerr << "  " << name << " " << libraries[i] << ": hot cue " << onBeat[name] << " to " << hot
                                   << std::endl;
                         // The rekordbox side keeps whole ms.
-                        assert(std::abs(hot - (onBeat[name] + (near ? nearMove : 0.0))) < 1.5);
-                        assert(!near || hot - onBeat[name] >= 1.0);
+                        assert(std::abs(hot - (onBeat[name] + (nearOne ? nearMove : 0.0))) < 1.5);
+                        assert(!nearOne || hot - onBeat[name] >= 1.0);
                     }
                 }
                 const std::string log = logSince(logFrom);
@@ -2864,9 +2864,9 @@ int main(int argc, char **argv)
                               << cueAt(after[i], true) << std::endl;
                     assert(!cuesOf(before[i]).empty() && cuesOf(after[i]) == cuesOf(before[i]));
                 }
-                const std::vector<domain::Track> far = rowsOf("x far.wav");
-                assert(far.size() == 3);
-                for (const domain::Track &row : far) {
+                const std::vector<domain::Track> farOne = rowsOf("x far.wav");
+                assert(farOne.size() == 3);
+                for (const domain::Track &row : farOne) {
                     assert(std::abs(cueAt(row, true) - (placed.at("x far.wav").second + 40.0)) < 4.0);
                 }
                 const std::string log = logSince(logFrom);
@@ -3156,10 +3156,10 @@ int main(int argc, char **argv)
         // up the memory.
         for (const double end : {110000.0, 1e12, -1e12, std::numeric_limits<double>::infinity(),
                                  std::numeric_limits<double>::quiet_NaN()}) {
-            application::CueGridMove far = review.plan.moves[0];
-            far.oldEndMs = end;
-            far.newEndMs = end;
-            const QVariantMap farStrip = change.reviewStrip(far);
+            application::CueGridMove farOne = review.plan.moves[0];
+            farOne.oldEndMs = end;
+            farOne.newEndMs = end;
+            const QVariantMap farStrip = change.reviewStrip(farOne);
             const double farSpan = farStrip.value("spanMs").toDouble();
             const qsizetype farColumns = farStrip.value("columns").toList().size();
             std::cerr << "  strip of the loop ending at " << end << ": span " << farSpan << " ms, " << farColumns

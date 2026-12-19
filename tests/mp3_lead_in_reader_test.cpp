@@ -41,7 +41,7 @@ Mp3LeadIn read(const std::string &name)
     return *leadIn;
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::abs(a - b) < 0.01;
 }
@@ -101,7 +101,7 @@ int main(int argc, char **argv)
         assert(l.infoFrameModeMatchesAudio);
         assert(l.sampleRate == 44100 && l.samplesPerFrame == 1152);
         assert(classify(l) == Mp3Case::D);
-        assert(near(engineToRekordboxOffsetMs(l), 51.18));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 51.18));
     }
 
     // LAME VBR: a Xing frame, the same tag.
@@ -132,7 +132,7 @@ int main(int argc, char **argv)
         assert(l.tag == Mp3LeadIn::Tag::Lame && l.lameCrcValid);
         assert(l.encoderDelay == 576);
         assert(classify(l) == Mp3Case::D);
-        assert(near(engineToRekordboxOffsetMs(l), 51.18));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 51.18));
     }
 
     // A crafted VBRI frame in front of the file without a tag frame, in
@@ -145,7 +145,7 @@ int main(int argc, char **argv)
         assert(l.tag == Mp3LeadIn::Tag::None && l.encoderDelay == 0);
         assert(l.sampleRate == 44100 && l.samplesPerFrame == 1152);
         assert(classify(l) == Mp3Case::D);
-        assert(near(engineToRekordboxOffsetMs(l), 26.122));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 26.122));
     }
     assert(read("vbri-44100.mp3").infoFrameModeMatchesAudio);
     assert(!read("vbri-modediffers-44100.mp3").infoFrameModeMatchesAudio);
@@ -156,7 +156,7 @@ int main(int argc, char **argv)
         assert(l.tag == Mp3LeadIn::Tag::Lame && !l.lameCrcValid);
         assert(l.encoderDelay == 576);
         assert(classify(l) == Mp3Case::C);
-        assert(near(engineToRekordboxOffsetMs(l), 51.18));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 51.18));
     }
 
     // MPEG-2 at 22.05 kHz: 576-sample frames.
@@ -166,7 +166,7 @@ int main(int argc, char **argv)
         assert(l.infoFrame && l.tag == Mp3LeadIn::Tag::Lame && l.lameCrcValid);
         assert(l.infoFrameModeMatchesAudio);
         assert(classify(l) == Mp3Case::D);
-        assert(near(engineToRekordboxOffsetMs(l), (576 + l.encoderDelay + 529) * 1000.0 / 22050));
+        assert(closeTo(engineToRekordboxOffsetMs(l), (576 + l.encoderDelay + 529) * 1000.0 / 22050));
     }
 
     // 48 kHz.
@@ -174,7 +174,7 @@ int main(int argc, char **argv)
         const Mp3LeadIn l = read("lame-cbr-48000.mp3");
         assert(l.sampleRate == 48000 && l.samplesPerFrame == 1152);
         assert(l.tag == Mp3LeadIn::Tag::Lame && l.lameCrcValid && l.encoderDelay == 576);
-        assert(near(engineToRekordboxOffsetMs(l), 2257 / 48.0));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 2257 / 48.0));
     }
 
     // Mono: the tag after 17 bytes of side information, not 32.
@@ -203,7 +203,7 @@ int main(int argc, char **argv)
         assert(l.encoderDelay == 576);
         assert(!l.infoFrameModeMatchesAudio);
         assert(classify(l) == Mp3Case::B);
-        assert(near(engineToRekordboxOffsetMs(l), 1105 * 1000.0 / 44100));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 1105 * 1000.0 / 44100));
     }
 
     // Where FFmpeg looks for the tag frame (measured with the click
@@ -220,11 +220,11 @@ int main(int argc, char **argv)
     // Two ID3 tags back to back: the frame is still first after the
     // chain, and trimmed like the plain file.
     assert(read("lame-id3id3-44100.mp3").tagFrameFirst);
-    assert(near(engineToRekordboxOffsetMs(read("lame-id3id3-44100.mp3")), 2257 * 1000.0 / 44100));
+    assert(closeTo(engineToRekordboxOffsetMs(read("lame-id3id3-44100.mp3")), 2257 * 1000.0 / 44100));
     // Frame and byte counts both 0: FFmpeg plays the frame as silence
     // and still trims LAME's delay + 529, so 1105 samples apart.
     assert(read("lame-nocounts-44100.mp3").tagFrameFirst && !read("lame-nocounts-44100.mp3").tagFrameHasCounts);
-    assert(near(engineToRekordboxOffsetMs(read("lame-nocounts-44100.mp3")), 1105 * 1000.0 / 44100));
+    assert(closeTo(engineToRekordboxOffsetMs(read("lame-nocounts-44100.mp3")), 1105 * 1000.0 / 44100));
     // A VBRI frame without counts: both decoders play it.
     assert(read("vbri-nocounts-44100.mp3").vbri && !read("vbri-nocounts-44100.mp3").tagFrameHasCounts);
     assert(engineToRekordboxOffsetMs(read("vbri-nocounts-44100.mp3")) == 0.0);
@@ -241,7 +241,7 @@ int main(int argc, char **argv)
         const Mp3LeadIn l = read("lame-l399-44100.mp3");
         assert(l.infoFrame && l.tag == Mp3LeadIn::Tag::LameL3 && l.lameCrcValid && l.encoderDelay == 576);
         assert(classify(l) == Mp3Case::D);
-        assert(near(engineToRekordboxOffsetMs(l), 1152 * 1000.0 / 44100));
+        assert(closeTo(engineToRekordboxOffsetMs(l), 1152 * 1000.0 / 44100));
     }
 
     // Not an MP3: nothing.

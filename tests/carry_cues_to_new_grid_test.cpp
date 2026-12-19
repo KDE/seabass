@@ -98,7 +98,7 @@ domain::CuePoint loop(double from, double to)
     return cue;
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::abs(a - b) < 1e-6;
 }
@@ -117,9 +117,9 @@ int main()
         const CueGridPlan plan = application::planCueGridMoves(cues, oldGrid, later);
         assert(plan.verdict == CueGridPlan::Verdict::Moves);
         assert(plan.moves.size() == 3 && plan.offBeat == 1 && plan.alreadyThere == 0);
-        assert(plan.moves[0].cueIndex == 0 && plan.moves[0].beat == 2 && near(plan.moves[0].newMs, 1140.0));
-        assert(plan.moves[1].cueIndex == 2 && plan.moves[1].beat == 4 && near(plan.moves[1].newMs, 2143.0));
-        assert(plan.moves[2].cueIndex == 3 && near(plan.moves[2].newMs, 2136.0));
+        assert(plan.moves[0].cueIndex == 0 && plan.moves[0].beat == 2 && closeTo(plan.moves[0].newMs, 1140.0));
+        assert(plan.moves[1].cueIndex == 2 && plan.moves[1].beat == 4 && closeTo(plan.moves[1].newMs, 2143.0));
+        assert(plan.moves[2].cueIndex == 3 && closeTo(plan.moves[2].newMs, 2136.0));
         // 5 ms is on it, 5.1 is not.
         assert(application::planCueGridMoves({memory(1105.0)}, oldGrid, later).moves.size() == 1);
         assert(application::planCueGridMoves({memory(1105.1)}, oldGrid, later).offBeat == 1);
@@ -138,10 +138,10 @@ int main()
         }();
         CueGridPlan plan = application::planCueGridMoves({loop(1100.0, 3100.0)}, oldGrid, slower);
         assert(plan.moves.size() == 1 && plan.moves[0].isLoop && plan.moves[0].endBeat == 6u);
-        assert(near(plan.moves[0].newMs, 1144.0) && near(plan.moves[0].newEndMs, 3152.0));
+        assert(closeTo(plan.moves[0].newMs, 1144.0) && closeTo(plan.moves[0].newEndMs, 3152.0));
         // An end off the beats moves by the start's amount.
         plan = application::planCueGridMoves({loop(1100.0, 1350.0)}, oldGrid, slower);
-        assert(plan.moves.size() == 1 && !plan.moves[0].endBeat && near(plan.moves[0].newEndMs, 1394.0));
+        assert(plan.moves.size() == 1 && !plan.moves[0].endBeat && closeTo(plan.moves[0].newEndMs, 1394.0));
         // A loop whose start is off the beats stays, however its end lies.
         plan = application::planCueGridMoves({loop(1350.0, 2100.0)}, oldGrid, slower);
         assert(plan.moves.empty() && plan.offBeat == 1);
@@ -189,10 +189,10 @@ int main()
         const CueGridPlan plan = application::planCueGridMoves(cues, oldGrid, later);
         const std::vector<domain::CuePoint> moved = application::cuesMovedOntoNewGrid(cues, plan);
         assert(moved.size() == 3);
-        assert(near(moved[0].positionMs, 1140.0) && moved[0].color == "#FF0000" && moved[0].comment == "pad 1"
+        assert(closeTo(moved[0].positionMs, 1140.0) && moved[0].color == "#FF0000" && moved[0].comment == "pad 1"
                && moved[0].hotCueNumber == 1 && moved[0].kind == domain::CuePoint::Kind::Hot);
-        assert(near(moved[1].positionMs, 1350.0));
-        assert(near(moved[2].positionMs, 2140.0) && near(moved[2].loopEndMs, 3140.0) && moved[2].hotCueNumber == 4);
+        assert(closeTo(moved[1].positionMs, 1350.0));
+        assert(closeTo(moved[2].positionMs, 2140.0) && closeTo(moved[2].loopEndMs, 3140.0) && moved[2].hotCueNumber == 4);
         std::cout << "case 6 (the planned cues moved, the rest of each cue kept) OK\n";
     }
 
@@ -210,14 +210,14 @@ int main()
         const CueGridPlan withLoop =
             application::planCueGridMoves({hot(1, 1100.0), loop(1100.0, 4100.0)}, oldGrid, stretched);
         assert(withLoop.verdict == CueGridPlan::Verdict::Moves && withLoop.moves.size() == 2);
-        assert(near(application::largestCueMoveMs(withLoop), 12.0));
+        assert(closeTo(application::largestCueMoveMs(withLoop), 12.0));
         // The start alone (6 ms) is under 10; the loop's end is not.
         assert(!application::cuesFollowOnTheirOwn(withLoop, 10.0));
         assert(!application::cuesFollowOnTheirOwn(withLoop, 12.0));
         assert(application::cuesFollowOnTheirOwn(withLoop, 12.5));
         // Earlier by 8 ms is a move of 8.
         const CueGridPlan earlier = application::planCueGridMoves({hot(1, 1100.0)}, oldGrid, grid(92.0, 500.0, 40));
-        assert(near(application::largestCueMoveMs(earlier), 8.0));
+        assert(closeTo(application::largestCueMoveMs(earlier), 8.0));
         assert(application::cuesFollowOnTheirOwn(earlier, 10.0));
         assert(!application::cuesFollowOnTheirOwn(earlier, 8.0));
         assert(!application::cuesFollowOnTheirOwn(earlier, 0.0));
@@ -238,21 +238,21 @@ int main()
         const std::vector<double> earlier = grid(90.7, 500.0, 40);
         const CueGridPlan whole = application::planCueGridMoves({hot(1, 1100.0)}, oldGrid, earlier);
         assert(whole.verdict == CueGridPlan::Verdict::Moves && whole.moves.size() == 1);
-        assert(near(whole.moves[0].newMs - whole.moves[0].oldMs, -9.3));
-        assert(near(application::cueMoveMs(1100.0, 1090.7), 10.0));
-        assert(near(application::largestCueMoveMs(whole), 10.0));
+        assert(closeTo(whole.moves[0].newMs - whole.moves[0].oldMs, -9.3));
+        assert(closeTo(application::cueMoveMs(1100.0, 1090.7), 10.0));
+        assert(closeTo(application::largestCueMoveMs(whole), 10.0));
         assert(!application::cuesFollowOnTheirOwn(whole, 10.0));
         assert(application::cuesFollowOnTheirOwn(whole, 11.0));
         // From 1100.5 to 1091.2 is stored as 1100 to 1091: 9 whole ms, and
         // the move itself, 9.3, is the larger.
         const CueGridPlan under = application::planCueGridMoves({hot(1, 1100.5)}, oldGrid, earlier);
-        assert(near(application::largestCueMoveMs(under), 9.3));
+        assert(closeTo(application::largestCueMoveMs(under), 9.3));
         assert(application::cuesFollowOnTheirOwn(under, 10.0));
         // A loop whose start is stored 9 ms earlier and whose end 10: the
         // end decides.
         const CueGridPlan withLoop = application::planCueGridMoves({loop(2100.5, 3100.0)}, oldGrid, earlier);
         assert(withLoop.moves.size() == 1 && withLoop.moves[0].isLoop);
-        assert(near(application::largestCueMoveMs(withLoop), 10.0));
+        assert(closeTo(application::largestCueMoveMs(withLoop), 10.0));
         assert(!application::cuesFollowOnTheirOwn(withLoop, 10.0));
         std::cout << "case 8 (a move just under the threshold that is stored as a whole ms at it does not follow on "
                      "its own; a loop's stored end counts) OK\n";
@@ -273,34 +273,34 @@ int main()
         for (const auto &move : plan.moves) {
             assert(move.newMs >= 0.0 && (!move.isLoop || move.newEndMs >= 0.0));
         }
-        assert(plan.moves[0].cueIndex == 0 && near(plan.moves[0].newMs, 0.0));
+        assert(plan.moves[0].cueIndex == 0 && closeTo(plan.moves[0].newMs, 0.0));
         // The loop's start held at 0 moved by 2 ms; its end, on beat 1,
         // still follows its beat: 504 to 500, the loop's beat of the new
         // grid, not 502 as the length in ms would have it.
         const auto &held = plan.moves[1];
-        assert(held.isLoop && near(held.newMs, 0.0) && near(held.newEndMs, 500.0));
+        assert(held.isLoop && closeTo(held.newMs, 0.0) && closeTo(held.newEndMs, 500.0));
         assert(held.endBeat == 1u);
         // Not held: 6.0 moves by the full -4 ms.
-        assert(plan.moves[2].cueIndex == 3 && near(plan.moves[2].newMs, 2.0));
+        assert(plan.moves[2].cueIndex == 3 && closeTo(plan.moves[2].newMs, 2.0));
         // The amounts are the moves as made: the held cue moved 1 ms, the
         // held loop's start 2 ms and its end 4 ms, where the grid moved 4.
         const CueGridPlan heldOnly = application::planCueGridMoves({memory(1.0), loop(2.0, 504.0)}, late, early);
-        assert(near(application::largestCueMoveMs(heldOnly), 4.0));
+        assert(closeTo(application::largestCueMoveMs(heldOnly), 4.0));
         assert(application::cuesFollowOnTheirOwn(heldOnly, 5.0));
         // A held loop whose end is on no beat keeps its length in ms.
         const CueGridPlan offBeatEnd = application::planCueGridMoves({loop(2.0, 254.0)}, late, early);
         assert(offBeatEnd.moves.size() == 1 && !offBeatEnd.moves[0].endBeat);
-        assert(near(offBeatEnd.moves[0].newMs, 0.0) && near(offBeatEnd.moves[0].newEndMs, 252.0));
+        assert(closeTo(offBeatEnd.moves[0].newMs, 0.0) && closeTo(offBeatEnd.moves[0].newEndMs, 252.0));
         // The cue under a millisecond once held is kept as the move it
         // would have made, for a comparison of two plans.
         assert(plan.stayed.size() == 1 && plan.stayed[0].cueIndex == 2 && plan.stayed[0].beat == 0
-               && near(plan.stayed[0].newMs, 0.0));
+               && closeTo(plan.stayed[0].newMs, 0.0));
         const std::vector<domain::CuePoint> moved = application::cuesMovedOntoNewGrid(
             {memory(1.0), loop(2.0, 504.0), hot(2, 0.5), hot(3, 6.0)}, plan);
         for (const auto &cue : moved) {
             assert(cue.positionMs >= 0.0 && (!cue.isLoop || cue.loopEndMs >= 0.0));
         }
-        assert(near(moved[2].positionMs, 0.5) && "a cue that stayed is not moved");
+        assert(closeTo(moved[2].positionMs, 0.5) && "a cue that stayed is not moved");
         std::cout << "case 9 (a start that would come out before 0 lands on 0; a loop held there ends on its beat, "
                      "or keeps its length when its end is on none) OK\n";
     }
@@ -318,17 +318,17 @@ int main()
         const CueGridPlan rekordbox = application::planCueGridMoves({loop(2.0, 2002.0)}, oldBeats, newBeats);
         const CueGridPlan engine = application::planCueGridMoves({loop(2.4, 2002.4)}, oldBeats, newBeats);
         assert(rekordbox.moves.size() == 1 && engine.moves.size() == 1);
-        assert(near(rekordbox.moves[0].newMs, 0.0) && near(engine.moves[0].newMs, 0.2));
+        assert(closeTo(rekordbox.moves[0].newMs, 0.0) && closeTo(engine.moves[0].newMs, 0.2));
         assert(rekordbox.moves[0].endBeat == 4u && engine.moves[0].endBeat == 4u);
-        assert(near(rekordbox.moves[0].newEndMs, 1999.8) && near(engine.moves[0].newEndMs, 2000.2));
+        assert(closeTo(rekordbox.moves[0].newEndMs, 1999.8) && closeTo(engine.moves[0].newEndMs, 2000.2));
         // A cue at 1.1 ms and its copy at 0.8 ms: both land on 0, one a
         // move of 1.1 ms, the other under the minimum. The second stays,
         // on the same beat going to the same place.
         const CueGridPlan moves = application::planCueGridMoves({hot(2, 1.1)}, oldBeats, newBeats);
         const CueGridPlan stays = application::planCueGridMoves({hot(2, 0.8)}, oldBeats, newBeats);
-        assert(moves.moves.size() == 1 && moves.stayed.empty() && near(moves.moves[0].newMs, 0.0));
+        assert(moves.moves.size() == 1 && moves.stayed.empty() && closeTo(moves.moves[0].newMs, 0.0));
         assert(stays.moves.empty() && stays.alreadyThere == 1 && stays.stayed.size() == 1);
-        assert(stays.stayed[0].beat == moves.moves[0].beat && near(stays.stayed[0].newMs, moves.moves[0].newMs));
+        assert(stays.stayed[0].beat == moves.moves[0].beat && closeTo(stays.stayed[0].newMs, moves.moves[0].newMs));
         std::cout << "case 10 (near the start, the hold at 0 changes amounts only: a loop's end keeps its beat, "
                      "a cue under a millisecond is kept as the move it would make) OK\n";
     }
@@ -345,34 +345,34 @@ int main()
         CueGridPlan plan = application::planCueGridMoves(cues, old, grid(604.0, 500.0, 41));
         assert(plan.verdict == CueGridPlan::Verdict::Moves);
         assert(plan.moves.size() == 3 && plan.offBeat == 1);
-        assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 3 && near(plan.moves[0].newMs, 2104.0));
-        assert(plan.moves[1].isLoop && plan.moves[1].endBeat == 6u && near(plan.moves[1].newMs, 2104.0)
-               && near(plan.moves[1].newEndMs, 4104.0));
-        assert(plan.moves[2].beat == 22 && plan.moves[2].newBeat == 23 && near(plan.moves[2].newMs, 12107.0));
-        assert(near(application::largestCueMoveMs(plan), 4.0));
+        assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 3 && closeTo(plan.moves[0].newMs, 2104.0));
+        assert(plan.moves[1].isLoop && plan.moves[1].endBeat == 6u && closeTo(plan.moves[1].newMs, 2104.0)
+               && closeTo(plan.moves[1].newEndMs, 4104.0));
+        assert(plan.moves[2].beat == 22 && plan.moves[2].newBeat == 23 && closeTo(plan.moves[2].newMs, 12107.0));
+        assert(closeTo(application::largestCueMoveMs(plan), 4.0));
         // One beat later and 3 ms earlier: its beat 1 is the old grid's 2.
         plan = application::planCueGridMoves(cues, old, grid(1597.0, 500.0, 39));
         assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 3);
-        assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 1 && near(plan.moves[0].newMs, 2097.0));
-        assert(near(plan.moves[1].newEndMs, 4097.0) && near(plan.moves[2].newMs, 12100.0));
+        assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 1 && closeTo(plan.moves[0].newMs, 2097.0));
+        assert(closeTo(plan.moves[1].newEndMs, 4097.0) && closeTo(plan.moves[2].newMs, 12100.0));
         // Five beats earlier and 2 ms later.
         plan = application::planCueGridMoves(cues, old, grid(1102.0 - 2500.0, 500.0, 45));
         assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 3);
-        assert(plan.moves[0].newBeat == 7 && near(plan.moves[0].newMs, 2102.0));
-        assert(plan.moves[1].endBeat == 6u && near(plan.moves[1].newEndMs, 4102.0));
+        assert(plan.moves[0].newBeat == 7 && closeTo(plan.moves[0].newMs, 2102.0));
+        assert(plan.moves[1].endBeat == 6u && closeTo(plan.moves[1].newEndMs, 4102.0));
         // Three beats later and 2 ms earlier, the cues from beat 4 on.
         const std::vector<domain::CuePoint> fromFour{hot(1, 3100.0), loop(3100.0, 5100.0), memory(2350.0),
                                                      hot(2, 12103.0)};
         plan = application::planCueGridMoves(fromFour, old, grid(1098.0 + 1500.0, 500.0, 37));
         assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 3 && plan.offBeat == 1);
-        assert(plan.moves[0].beat == 4 && plan.moves[0].newBeat == 1 && near(plan.moves[0].newMs, 3098.0));
-        assert(plan.moves[1].endBeat == 8u && near(plan.moves[1].newEndMs, 5098.0));
-        assert(plan.moves[2].newBeat == 19 && near(plan.moves[2].newMs, 12101.0));
+        assert(plan.moves[0].beat == 4 && plan.moves[0].newBeat == 1 && closeTo(plan.moves[0].newMs, 3098.0));
+        assert(plan.moves[1].endBeat == 8u && closeTo(plan.moves[1].newEndMs, 5098.0));
+        assert(plan.moves[2].newBeat == 19 && closeTo(plan.moves[2].newMs, 12101.0));
         // Moved: the cues on a beat; the one off the beats where it was.
         const std::vector<domain::CuePoint> moved = application::cuesMovedOntoNewGrid(fromFour, plan);
-        assert(near(moved[0].positionMs, 3098.0) && near(moved[1].positionMs, 3098.0)
-               && near(moved[1].loopEndMs, 5098.0) && near(moved[2].positionMs, 2350.0)
-               && near(moved[3].positionMs, 12101.0));
+        assert(closeTo(moved[0].positionMs, 3098.0) && closeTo(moved[1].positionMs, 3098.0)
+               && closeTo(moved[1].loopEndMs, 5098.0) && closeTo(moved[2].positionMs, 2350.0)
+               && closeTo(moved[3].positionMs, 12101.0));
         std::cout << "case 11 (a grid starting a beat earlier, a beat later, or several beats off: the same beats "
                      "under other numbers, cues and loops along) OK\n";
     }
@@ -402,7 +402,7 @@ int main()
         assert(tooMuch(grid(2598.0, 500.0, 37)) && "a beat the new grid no longer has");
         const CueGridPlan later = application::planCueGridMoves({hot(2, 12100.0)}, old, grid(2598.0, 500.0, 37));
         assert(later.verdict == CueGridPlan::Verdict::Moves && later.moves.size() == 1);
-        assert(later.moves[0].beat == 22 && later.moves[0].newBeat == 19 && near(later.moves[0].newMs, 12098.0));
+        assert(later.moves[0].beat == 22 && later.moves[0].newBeat == 19 && closeTo(later.moves[0].newMs, 12098.0));
         std::cout << "case 12 (half a beat out, double, half or another tempo, a drift, a beat no longer there: "
                      "nothing moves) OK\n";
     }
@@ -418,8 +418,8 @@ int main()
             assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 1 && plan.offBeat == 4);
             assert(plan.moves[0].cueIndex == 4);
             const std::vector<domain::CuePoint> moved = application::cuesMovedOntoNewGrid(cues, plan);
-            assert(near(moved[0].positionMs, 600.0) && near(moved[1].positionMs, 1094.0)
-                   && near(moved[2].positionMs, 21100.0) && near(moved[3].positionMs, 20606.0));
+            assert(closeTo(moved[0].positionMs, 600.0) && closeTo(moved[1].positionMs, 1094.0)
+                   && closeTo(moved[2].positionMs, 21100.0) && closeTo(moved[3].positionMs, 20606.0));
         }
         std::cout << "case 13 (before the old grid's first beat or after its last: on no beat, stays) OK\n";
     }
@@ -433,8 +433,8 @@ int main()
             const std::vector<double> newGrid = grid(1104.0, 500.0, 40);
             const CueGridPlan plan = application::planCueGridMoves({hot(1, 2100.0), loop(5100.0, 7100.0)}, old, newGrid);
             assert(plan.verdict == CueGridPlan::Verdict::Moves && plan.moves.size() == 2);
-            assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 2 && near(plan.moves[0].newMs, 2104.0));
-            assert(near(plan.moves[1].newEndMs, 7104.0));
+            assert(plan.moves[0].beat == 2 && plan.moves[0].newBeat == 2 && closeTo(plan.moves[0].newMs, 2104.0));
+            assert(closeTo(plan.moves[1].newEndMs, 7104.0));
             // The late beat itself is on no beat of the new grid within a
             // quarter: a cue on it leaves the track alone.
             const CueGridPlan onIt = application::planCueGridMoves({hot(1, 2100.0), hot(2, old[0])}, old, newGrid);
@@ -455,7 +455,7 @@ int main()
         assert(twice.verdict == CueGridPlan::Verdict::GridChangedTooMuch && twice.moves.empty());
         // The same first beats, the same tempo: the cue moves by the 250 ms.
         const CueGridPlan same = application::planCueGridMoves({hot(1, 350.0)}, grid(350.0, 1000.0, 20), grid(100.0, 1000.0, 20));
-        assert(same.verdict == CueGridPlan::Verdict::Moves && near(same.moves[0].newMs, 100.0));
+        assert(same.verdict == CueGridPlan::Verdict::Moves && closeTo(same.moves[0].newMs, 100.0));
         std::cout << "case 15 (a lone first-beat cue at half or double the tempo stays) OK\n";
     }
 
@@ -467,7 +467,7 @@ int main()
         const std::vector<double> newGrid = grid(1104.0, 500.0, 40);
         const CueGridPlan before = application::planCueGridMoves({hot(1, 2100.0), loop(5100.0, 7100.0)}, old, newGrid);
         assert(before.verdict == CueGridPlan::Verdict::Moves && before.moves.size() == 2);
-        assert(near(before.moves[0].newMs, 2104.0) && near(before.moves[1].newEndMs, 7104.0));
+        assert(closeTo(before.moves[0].newMs, 2104.0) && closeTo(before.moves[1].newEndMs, 7104.0));
         // Old beat 25 is at 14100, a whole beat from new beat 25 at 13604.
         const CueGridPlan past = application::planCueGridMoves({hot(1, 2100.0), hot(2, 14100.0)}, old, newGrid);
         assert(past.verdict == CueGridPlan::Verdict::GridChangedTooMuch && past.moves.empty());
@@ -479,7 +479,7 @@ int main()
     {
         const std::vector<double> six = grid(1100.0, 500.0, 6);
         const CueGridPlan agree = application::planCueGridMoves({hot(1, 2100.0)}, six, grid(1104.0, 500.0, 6));
-        assert(agree.verdict == CueGridPlan::Verdict::Moves && near(agree.moves[0].newMs, 2104.0));
+        assert(agree.verdict == CueGridPlan::Verdict::Moves && closeTo(agree.moves[0].newMs, 2104.0));
         std::vector<double> astray = grid(1104.0, 500.0, 6);
         astray[5] += 200.0;
         const CueGridPlan one = application::planCueGridMoves({hot(1, 2100.0)}, six, astray);
@@ -489,7 +489,7 @@ int main()
         const CueGridPlan below = application::planCueGridMoves({hot(1, 1100.0)}, grid(1100.0, 500.0, 40), grid(1597.0, 500.0, 39));
         assert(below.verdict == CueGridPlan::Verdict::GridChangedTooMuch && below.moves.empty());
         const CueGridPlan next = application::planCueGridMoves({hot(1, 1600.0)}, grid(1100.0, 500.0, 40), grid(1597.0, 500.0, 39));
-        assert(next.verdict == CueGridPlan::Verdict::Moves && next.moves[0].newBeat == 0 && near(next.moves[0].newMs, 1597.0));
+        assert(next.verdict == CueGridPlan::Verdict::Moves && next.moves[0].newBeat == 0 && closeTo(next.moves[0].newMs, 1597.0));
         std::cout << "case 17 (fewer than eight beats agree on every one; a number below 0 is no beat) OK\n";
     }
 

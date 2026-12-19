@@ -1145,12 +1145,12 @@ int main()
             }
             return below(6) == 0 ? std::vector<CuePoint>{} : cues;
         };
-        const auto near = [](const CuePoint &a, const CuePoint &b, double ms) {
+        const auto nearOne = [](const CuePoint &a, const CuePoint &b, double ms) {
             return a.kind == b.kind && (a.kind == CuePoint::Kind::Memory || a.hotCueNumber == b.hotCueNumber) && a.isLoop == b.isLoop
                 && std::abs(a.positionMs - b.positionMs) <= ms && (!a.isLoop || std::abs(a.loopEndMs - b.loopEndMs) <= ms);
         };
         const auto nearAny = [&](const CuePoint &cue, const std::vector<CuePoint> &cues, double ms) {
-            return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &other) { return near(cue, other, ms); });
+            return std::any_of(cues.begin(), cues.end(), [&](const CuePoint &other) { return nearOne(cue, other, ms); });
         };
         const auto loopAtStart = [](const std::vector<CuePoint> &cues, const CuePoint &cue, double ms = 59.0) {
             return cue.kind == CuePoint::Kind::Hot && !cue.isLoop && std::any_of(cues.begin(), cues.end(), [&](const CuePoint &other) {
@@ -1223,7 +1223,7 @@ int main()
                                && (nearAny(cue, rekordboxNow, halfBeat)
                                    || std::any_of(backups.begin(), backups.end(),
                                                   [&](const CuePoint &other) {
-                                                      return near(cue, other, halfBeat) && nearAny(other, rekordboxNow, halfBeat);
+                                                      return nearOne(cue, other, halfBeat) && nearAny(other, rekordboxNow, halfBeat);
                                                   })
                                    || loopAtStart(rekordboxNow, cue, 60.0)
                                    || std::any_of(rekordboxNow.begin(), rekordboxNow.end(),
@@ -1283,10 +1283,10 @@ int main()
                         // apart, the place is the one or the other's.
                         const bool stays = nearAny(cue, to, 1.0)
                             || (!engine && std::any_of(to.begin(), to.end(), [&](const CuePoint &other) {
-                                   return near(cue, other, 60.0) && nearAny(other, rekordboxNow, 1.0);
+                                   return nearOne(cue, other, 60.0) && nearAny(other, rekordboxNow, 1.0);
                                }));
                         const bool answered = std::any_of(asked.begin(), asked.end(), [&](const auto &pad) {
-                            return near(cue, engine ? pad.engine : pad.rekordbox, 60.0)
+                            return nearOne(cue, engine ? pad.engine : pad.rekordbox, 60.0)
                                 && answer == (engine ? Answer::Rekordbox : Answer::Engine);
                         });
                         if (stays || answered) {

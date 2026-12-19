@@ -135,8 +135,8 @@ int main()
     {
         auto seen = cuesFromEngine({hot(1, 60052.0)}, {memory(60000.0)});
         assert(seen.hotCues.empty() && seen.memoryCues.size() == 1);
-        auto far = cuesFromEngine({hot(1, 60400.0)}, {memory(60000.0)});
-        assert(far.hotCues.size() == 1 && "400 ms is another cue at the fallback");
+        auto farOne = cuesFromEngine({hot(1, 60400.0)}, {memory(60000.0)});
+        assert(farOne.hotCues.size() == 1 && "400 ms is another cue at the fallback");
         auto halfBeat = cuesFromEngine({hot(1, 60230.0)}, {memory(60000.0)}, halfBeatMs(128.0));
         assert(halfBeat.hotCues.empty() && halfBeat.memoryCues.size() == 1);
         std::cout << "case 7 (a rounding drift is still the same cue) OK\n";

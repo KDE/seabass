@@ -142,7 +142,7 @@ std::optional<double> measure(QtMultimediaAlignmentProbe &probe, const std::stri
     return shift;
 }
 
-bool near(double a, double b, double tolerance)
+bool closeTo(double a, double b, double tolerance)
 {
     return std::abs(a - b) <= tolerance;
 }
@@ -204,13 +204,13 @@ int main(int argc, char **argv)
     const double tolerance = 2000.0 / 22050.0 * 1.001;  // two samples of the analysis rate, about 0.09 ms
 
     auto shift = measure(probe, a, lead, "silence in front");
-    assert(shift && near(*shift, 1235.0 * 1000.0 / Rate, tolerance) && "leading silence is the shift");
+    assert(shift && closeTo(*shift, 1235.0 * 1000.0 / Rate, tolerance) && "leading silence is the shift");
     shift = measure(probe, lead, a, "the other way round");
-    assert(shift && near(*shift, -1235.0 * 1000.0 / Rate, tolerance));
+    assert(shift && closeTo(*shift, -1235.0 * 1000.0 / Rate, tolerance));
     shift = measure(probe, a, longerTail, "a different tail");
-    assert(shift && near(*shift, 0.0, tolerance) && "a longer tail is no shift");
+    assert(shift && closeTo(*shift, 0.0, tolerance) && "a longer tail is no shift");
     shift = measure(probe, a, at48k, "48 kHz stereo, 250 ms later");
-    assert(shift && near(*shift, 250.0, tolerance) && "another rate and channel count line up exactly");
+    assert(shift && closeTo(*shift, 250.0, tolerance) && "another rate and channel count line up exactly");
     assert(!measure(probe, a, different, "a different signal") && "another song does not line up");
     assert(!measure(probe, a, tiny, "half a second") && "under a second is unknown");
     assert(!measure(probe, a, garbage, "not audio") && "an unreadable file is unknown");
@@ -273,7 +273,7 @@ int main(int argc, char **argv)
         auto everyBuild = seabass::infrastructure::audio::makeAudioAlignmentProbe({});
         assert(everyBuild->hasDecoder());
         shift = everyBuild->shiftMs(a, almost);
-        assert(shift && near(*shift, 0.0, tolerance) && "a near copy is decoded and lined up");
+        assert(shift && closeTo(*shift, 0.0, tolerance) && "a near copy is decoded and lined up");
         assert(everyBuild->linedUpCount() == 1 && everyBuild->unknownCount() == 0);
     }
 

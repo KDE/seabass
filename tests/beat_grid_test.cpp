@@ -316,8 +316,8 @@ int main(int argc, char **argv)
         check(mixed.markers.size() == 2 && finite(mixed), "the good beats of a damaged grid still make one");
         const auto endless = domain::markersFromBeats({{0.0, 1}, {500.0, 2}, {1000.0, 3}}, inf);
         check(endless.markers.size() == 2 && finite(endless), "an endless track is no endless grid");
-        const auto far = domain::markersFromBeats({{1.0e15, 1}, {1.0e15 + 500.0, 2}}, 1.0e16);
-        check(finite(far) && std::all_of(far.markers.begin(), far.markers.end(),
+        const auto farOne = domain::markersFromBeats({{1.0e15, 1}, {1.0e15 + 500.0, 2}}, 1.0e16);
+        check(finite(farOne) && std::all_of(farOne.markers.begin(), farOne.markers.end(),
                                          [](const domain::BeatGridMarker &marker) { return std::abs(marker.index) < 1000000; }),
               "a grid absurdly far into the track does not overflow its indices");
     }

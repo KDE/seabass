@@ -82,7 +82,7 @@ domain::CuePoint memory(double ms)
     return cue;
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::abs(a - b) < 1e-6;
 }
@@ -113,7 +113,7 @@ int main()
         const auto moved = ReanalyseTrackChange::engineCuesOntoNewGrid(review, engine, oldBeats, newBeats, tolerance);
         check(moved.has_value(), "Engine's loop is the review's");
         if (moved) {
-            check(near(moved->at(0).positionMs, 0.2) && near(moved->at(0).loopEndMs, 2000.2),
+            check(closeTo(moved->at(0).positionMs, 0.2) && closeTo(moved->at(0).loopEndMs, 2000.2),
                   "Engine's loop moves by the grid's -2.2 ms, its end on its beat, got "
                       + std::to_string(moved->at(0).positionMs) + " to " + std::to_string(moved->at(0).loopEndMs));
         }
@@ -141,7 +141,7 @@ int main()
             if (moved) {
                 check(moved->at(0).positionMs >= 0.0 && moved->at(0).positionMs < 1.0,
                       way + ": Engine's cue is at the start or within a millisecond of it");
-                check(near(moved->at(1).positionMs, 0.2), way + ": and its loop moves");
+                check(closeTo(moved->at(1).positionMs, 0.2), way + ": and its loop moves");
             }
             // Memory cues, as rekordbox holds them.
             check(ReanalyseTrackChange::cuesMatchTheReview(plan({memory(shown)}), plan({memory(held)}), tolerance),
@@ -176,19 +176,19 @@ int main()
         // (not held); Engine's main cue at 1.5 ms is that cue, and goes
         // to the start, not to -0.7 ms.
         const CueGridPlan review = plan({memory(3.0)});
-        check(review.moves.size() == 1 && near(review.moves[0].newMs, 0.8), "the review moves the memory cue");
+        check(review.moves.size() == 1 && closeTo(review.moves[0].newMs, 0.8), "the review moves the memory cue");
         const auto moved =
             ReanalyseTrackChange::engineCuesOntoNewGrid(review, {memory(1.5), hot(1, 2.4)}, oldBeats, newBeats, tolerance);
         check(moved.has_value(), "Engine's cues are the review's");
         if (moved) {
-            check(near(moved->at(0).positionMs, 0.0),
+            check(closeTo(moved->at(0).positionMs, 0.0),
                   "the main cue goes to the start and never before it, got " + std::to_string(moved->at(0).positionMs));
         }
         // Not near the start: by the grid's move at its beat.
         const CueGridPlan later = plan({memory(1003.0)});
         const auto follows =
             ReanalyseTrackChange::engineCuesOntoNewGrid(later, {memory(1001.5)}, oldBeats, newBeats, tolerance);
-        check(follows && near(follows->at(0).positionMs, 999.3), "the main cue follows by the grid's move");
+        check(follows && closeTo(follows->at(0).positionMs, 999.3), "the main cue follows by the grid's move");
         std::cout << "case 4 (Engine's main cue follows by the grid's move, never before the start) done\n";
     }
 
@@ -208,15 +208,15 @@ int main()
         newGrid.push_back(604.0 + 500.0 * 40);
         const CueGridPlan review = application::planCueGridMoves({memory(2101.0), hot(1, 3100.0)}, oldGrid, newGrid);
         check(review.moves.size() == 2 && review.moves[0].beat == 2 && review.moves[0].newBeat == 3
-                  && near(review.moves[0].newMs, 2105.0),
+                  && closeTo(review.moves[0].newMs, 2105.0),
               "the review moves the memory cue to the same beat, numbered 3 in the new grid");
         const auto moved =
             ReanalyseTrackChange::engineCuesOntoNewGrid(review, {memory(2101.0), hot(1, 3100.0)}, oldGrid, newGrid, tolerance);
         check(moved.has_value(), "Engine's cues are the review's");
         if (moved) {
-            check(near(moved->at(0).positionMs, 2105.0),
+            check(closeTo(moved->at(0).positionMs, 2105.0),
                   "the main cue follows the beat the review found, got " + std::to_string(moved->at(0).positionMs));
-            check(near(moved->at(1).positionMs, 3104.0), "the pad moves to its beat too");
+            check(closeTo(moved->at(1).positionMs, 3104.0), "the pad moves to its beat too");
         }
         std::cout << "case 5 (the grids start on different beats: the main cue follows the beat the review found) done\n";
     }
@@ -236,7 +236,7 @@ int main()
             const auto row = in(cues);
             check(row.moved.size() == wanted.size(), what + ": no cue added or gone");
             for (std::size_t i = 0; i < wanted.size() && i < row.moved.size(); ++i) {
-                check(near(row.moved[i].positionMs, wanted[i]),
+                check(closeTo(row.moved[i].positionMs, wanted[i]),
                       what + ": cue " + std::to_string(i) + " at " + std::to_string(row.moved[i].positionMs));
             }
             return row;
@@ -244,7 +244,7 @@ int main()
         // All of the review's, a memory cue on a pad and one as the main cue.
         auto row = places({hot(1, 1040.4), hotLoop(2, 2040.0, 4040.0), hot(3, 3180.0), hot(4, 5040.0), memory(5040.0)},
                           {1052.4, 2052.0, 3180.0, 5052.0, 5052.0}, "the review's");
-        check(row.own.empty() && row.ownStay.empty() && near(row.moved[1].loopEndMs, 4052.0), "nothing is Engine's own");
+        check(row.own.empty() && row.ownStay.empty() && closeTo(row.moved[1].loopEndMs, 4052.0), "nothing is Engine's own");
         // Pad 1 missing, pad 2 on another beat, pad 6 Engine's, pad 7 off a beat.
         row = places({hotLoop(2, 2540.0, 4540.0), hot(6, 9041.0), hot(7, 9200.0)}, {2552.0, 9053.0, 9200.0}, "Engine's own");
         check(row.own.size() == 2 && row.ownStay.size() == 1 && row.ownStay[0].hotCueNumber == 7,
@@ -264,13 +264,13 @@ int main()
         const auto start = ReanalyseTrackChange::engineRowOntoNewGrid(
             application::planCueGridMoves({hot(1, 40.0)}, was, grid(0.0, 500.0, 41)), {hot(1, 40.0)},
             {memory(40.0), hot(5, 40.0)}, was, grid(0.0, 500.0, 41), tolerance, 0.0);
-        check(near(start.moved[0].positionMs, 40.0) && near(start.moved[1].positionMs, 40.0), "not onto the track's start");
+        check(closeTo(start.moved[0].positionMs, 40.0) && closeTo(start.moved[1].positionMs, 40.0), "not onto the track's start");
         // Two grids too different: nothing moves, Engine's own is named.
         CueGridPlan tooMuch;
         tooMuch.verdict = CueGridPlan::Verdict::GridChangedTooMuch;
         const auto left = ReanalyseTrackChange::engineRowOntoNewGrid(tooMuch, shown, {hot(1, 1040.0), hot(6, 9040.0)}, was,
                                                                      now, tolerance, 0.0);
-        check(near(left.moved[1].positionMs, 9040.0) && left.own.empty() && left.ownStay.size() == 1, "too different: all stay");
+        check(closeTo(left.moved[1].positionMs, 9040.0) && left.own.empty() && left.ownStay.size() == 1, "too different: all stay");
         // An MP3: Engine's 0:00 is at 51 ms here. The first beat goes from
         // 90 to 51 (or 30, before it): the main cue stays, a memory cue's
         // or Engine's own; a pad goes to 0:00 and no further; a loop that
@@ -284,10 +284,10 @@ int main()
                 const auto mp3 = ReanalyseTrackChange::engineRowOntoNewGrid(
                     application::planCueGridMoves(rekordbox, from, to), rekordbox, cues, from, to, tolerance, 51.0);
                 const std::string at = "MP3, first beat at " + std::to_string(first);
-                check(near(mp3.moved[0].positionMs, 90.0), at + ": the main cue stays");
-                check(near(mp3.moved[1].positionMs, std::max(51.0, first)), at + ": the pad is not before Engine's 0:00");
+                check(closeTo(mp3.moved[0].positionMs, 90.0), at + ": the main cue stays");
+                check(closeTo(mp3.moved[1].positionMs, std::max(51.0, first)), at + ": the pad is not before Engine's 0:00");
                 check(mp3.moved[2].loopEndMs - mp3.moved[2].positionMs >= 1.0, at + ": the loop is still one");
-                check(near(mp3.moved[4].positionMs, 500.0 + first), at + ": a later cue follows");
+                check(closeTo(mp3.moved[4].positionMs, 500.0 + first), at + ": a later cue follows");
             }
         }
         // Only Engine holds cues, and the grids differ too much: said so.
