@@ -2033,9 +2033,10 @@ if(SEABASS_GUI AND Qt6_FOUND)
         set(_seabass_qml_file_timeout 600)
         # tst_OwnRecordings: 237 to 242 s alone in a Linux build without
         # optimization on miro (2026-12-17), and past 600 s beside seven
-        # other tests under ctest -j8. Five times the figure alone; Windows
-        # sets its own bound below, and the last entry for a file wins.
-        set(_seabass_qml_slow_files tst_CoverArtPage=1200 tst_OwnRecordings=1200)
+        # other tests under ctest -j8. Split in two by topic on 2026-12-19
+        # (123 s and 157 s there); both keep the bound. Windows sets its
+        # own below, and the last entry for a file wins.
+        set(_seabass_qml_slow_files tst_CoverArtPage=1200 tst_OwnRecordings=1200 tst_OwnRecordingsEdits=1200)
         set(_seabass_qml_serial_files)
         if(WIN32)
             # Seven files scan a fixture library and are slow in an MSVC
@@ -2081,9 +2082,10 @@ if(SEABASS_GUI AND Qt6_FOUND)
             # recording as FLAC and saving; none dominates (the slowest
             # 25 s of 433 s in cases in RelWithDebInfo, 54 s in Debug).
             # Alone on this laptop (2026-12-07): 557 s RelWithDebInfo,
-            # 1139 s Debug, so past 600 s in Debug always. Twice the Debug
-            # figure, and alone, as the seven above (#214).
-            list(APPEND _seabass_qml_slow_files tst_OwnRecordings=2400)
+            # 1139 s Debug, so past 600 s in Debug always; 1307 s by
+            # 2026-12-19, hence the split. Each half takes about half of
+            # that: twice the figure, and alone, as the seven above (#214).
+            list(APPEND _seabass_qml_slow_files tst_OwnRecordings=1500 tst_OwnRecordingsEdits=1500)
             # These wait a fixed time for a cover to load or a scan to end
             # and lost that wait beside five other tests in the same round
             # ("property showing", "property visible", "the scan must
@@ -2100,6 +2102,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 tst_JunkCuePage
                 tst_LibraryHealthHub
                 tst_OwnRecordings
+                tst_OwnRecordingsEdits
                 tst_PlayerBar
                 tst_PlaylistSummary
                 tst_RekordboxExportSyncPage
