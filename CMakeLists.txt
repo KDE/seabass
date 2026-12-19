@@ -6180,6 +6180,14 @@ if(TARGET seabass_edit)
     endif()
     add_test(NAME pending_deletion_unreadable_test COMMAND pending_deletion_unreadable_test)
 
+    add_executable(backup_unreadable_file_test tests/backup_unreadable_file_test.cpp)
+    target_include_directories(backup_unreadable_file_test PRIVATE src)
+    target_link_libraries(backup_unreadable_file_test PRIVATE seabass_core Qt6::Core ZLIB::ZLIB)
+    if(NOT WIN32)
+        target_link_libraries(backup_unreadable_file_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME backup_unreadable_file_test COMMAND backup_unreadable_file_test)
+
     add_executable(damage_filesystem_test tests/damage_filesystem_test.cpp src/cli/damage_filesystem.cpp
         src/cli/console.cpp)
     target_include_directories(damage_filesystem_test PRIVATE src)
@@ -6227,6 +6235,7 @@ if(TARGET seabass_edit)
     # ignores the mode; the test says so and exits 77 rather than
     # reporting a pass it did not earn.
     set_tests_properties(pending_deletion_unreadable_test PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(backup_unreadable_file_test PROPERTIES SKIP_RETURN_CODE 77)
 
     # #14: syncing a track Device Library Plus does not list must not fail
     # the save. Sync wrote the mirror inline rather than through

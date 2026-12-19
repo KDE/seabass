@@ -10,6 +10,7 @@
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/utc_timestamp.hpp"
 #include "infrastructure/whole_file.hpp"
@@ -641,7 +642,7 @@ void noteAbsentIn(Manifest &manifest, const std::vector<std::string> &filePaths,
     for (const std::string &file : filePaths) {
         const fs::path source = pathFromUtf8(file);
         std::error_code existsEc;
-        if (fs::exists(longPathSafe(source), existsEc) || existsEc) {
+        if (existsAsWindowsSaysIt(longPathSafe(source), existsEc) || existsEc) {
             throw std::runtime_error(pathToUtf8(source) + " is there, so it cannot be recorded as absent");
         }
         const std::string recorded = recordedPathFor(source);
@@ -803,7 +804,7 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             // and cannot be looked at would be missing from the record
             // without a word, and the save would go on (#296). Prefixed,
             // since Windows calls a file past MAX_PATH absent.
-            if (!fs::exists(longPathSafe(source), ec)) {
+            if (!existsAsWindowsSaysIt(longPathSafe(source), ec)) {
                 if (ec) {
                     throw std::runtime_error("could not tell whether " + pathToUtf8(source) + " is there, to back it up: "
                                              + ec.message());
@@ -1454,7 +1455,7 @@ application::PruneResult FilesystemBackupStore::prune(size_t keepCount)
         // wrong.
         std::error_code ec;
         const auto removal = removeTree(pathFromUtf8(record.path));
-        if (!removal.ok() || fs::exists(longPathSafe(pathFromUtf8(record.path)), ec)) {
+        if (!removal.ok() || existsAsWindowsSaysIt(longPathSafe(pathFromUtf8(record.path)), ec) || ec) {
             result.failed++;
             continue;
         }
@@ -1685,7 +1686,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         // protected rather than quietly written over -- and it is also
         // what the free-space check is computed from.
         std::error_code existsEc;
-        if (fs::exists(longPathSafe(target), existsEc) || existsEc) {
+        if (existsAsWindowsSaysIt(longPathSafe(target), existsEc) || existsEc) {
             currentPaths.push_back(pathToUtf8(target));
         }
     }
@@ -1697,7 +1698,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             continue;
         }
         std::error_code existsEc;
-        if (fs::exists(longPathSafe(target), existsEc) || existsEc) {
+        if (existsAsWindowsSaysIt(longPathSafe(target), existsEc) || existsEc) {
             currentPaths.push_back(pathToUtf8(target));
         }
     }
@@ -1819,7 +1820,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             beforeRemovalHook()(pathToUtf8(target));
         }
         std::error_code existsEc;
-        if (!fs::exists(longPathSafe(target), existsEc) && !existsEc) {
+        if (!existsAsWindowsSaysIt(longPathSafe(target), existsEc) && !existsEc) {
             // Gone already -- or the stick is gone with it, which is a
             // pulled stick and a file still on it. removeEntry() answers
             // "gone" for both; the record on the stick tells them apart.

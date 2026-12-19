@@ -9,6 +9,7 @@
 #include "infrastructure/backup/stick_space.hpp"
 #include "infrastructure/fs_remove.hpp"
 #include "infrastructure/long_paths.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/own_folder.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/stick_catalog_stamps.hpp"
@@ -447,7 +448,7 @@ SaveContext::BackupPlan SaveContext::planBackup(const std::vector<BackupTarget> 
             // ordinary way, and a removal is never recorded on a guess.
             std::error_code ec;
             // Prefixed, since Windows calls a file past MAX_PATH absent.
-            absent = !fs::exists(infrastructure::longPathSafe(pathFromUtf8(target.file)), ec) && !ec;
+            absent = !infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(pathFromUtf8(target.file)), ec) && !ec;
         }
         add(target.file, target.label, absent);
     }
@@ -1239,7 +1240,7 @@ bool SaveContext::backupOnceRemovable(const std::string &file, const std::string
     std::error_code ec;
     // Absent only when the filesystem says so; a stat that failed is not
     // "absent" and the file goes the ordinary way.
-    if (!fs::exists(infrastructure::longPathSafe(pathFromUtf8(file)), ec) && !ec) {
+    if (!infrastructure::existsAsWindowsSaysIt(infrastructure::longPathSafe(pathFromUtf8(file)), ec) && !ec) {
         joinUndoCopy();
         noteBeforeCopying(file);
         auto existing = m_recordByLabel.find(label);
@@ -2209,7 +2210,7 @@ std::optional<QString> SaveContext::putBack(const std::vector<Checkpoint> &check
                 // failed change created is still on the stick. That is
                 // the same lie as a remove that did not remove, so it
                 // goes the same way.
-                const bool stillThere = fs::exists(original, ec);
+                const bool stillThere = infrastructure::existsAsWindowsSaysIt(original, ec);
                 if (ec) {
                     throw std::runtime_error("could not tell whether " + it->original
                                              + " is still there: " + ec.message());
