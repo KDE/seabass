@@ -2927,6 +2927,13 @@ void engineCases(const fs::path &fixture)
         check(players.kind == Kind::Nothing,
               "players tempo: the first stretch's tempo over bpmAnalyzed is no other analysis, got "
                   + std::to_string(static_cast<int>(players.kind)) + " \"" + players.refusal + "\"");
+        // The other way round: the player's tempo backed up, Seabass's on
+        // the stick again.
+        const auto again =
+            local::backUpAnalyses(store, {engineTrack}, {tempoRow.id}, s.root, local::AnalysisBackupOptions{}, progress, cancel);
+        check(again.analysesRead == 1, "players tempo: the player's tempo read by the backup");
+        check(setTempo(102.536), "players tempo: Seabass's bpmAnalyzed again");
+        check(offer().kind == Kind::Nothing, "players tempo: the player's tempo in the backup is no other analysis either");
         check(setTempo(99.5), "players tempo: another bpmAnalyzed");
         check(offer().kind == Kind::Nothing, "players tempo: nor is any other bpmAnalyzed beside the same grid");
         Blob moved = followed;
