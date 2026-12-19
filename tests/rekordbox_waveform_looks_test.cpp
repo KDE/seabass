@@ -120,7 +120,7 @@ std::string twoExFile(std::uint32_t pwv6EntryBytes = 3)
                      section("PWV6", {pwv6EntryBytes, 1200}, threeBand(1200, 127, 63, 0))});
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::fabs(a - b) < 1e-6;
 }
@@ -206,8 +206,8 @@ int main()
         source.asked.clear();
         const auto drawn = rekordbox::readTrackAnalysis(source, AnalyzePath, /*threeBandOverview=*/true);
         assert(drawn.waveform.size() == 1200 && drawn.waveformLook == WaveformLook::RekordboxThreeBand);
-        assert(near(drawn.waveform[0].low, 1.0) && near(drawn.waveform[0].mid, 63.0 / 127.0)
-               && near(drawn.waveform[0].high, 0.0));
+        assert(closeTo(drawn.waveform[0].low, 1.0) && closeTo(drawn.waveform[0].mid, 63.0 / 127.0)
+               && closeTo(drawn.waveform[0].high, 0.0));
         assert(source.asked.size() == 2 && source.asked[1] == TwoExPath);
 
         // No .2EX: PWAV stands, Blue.

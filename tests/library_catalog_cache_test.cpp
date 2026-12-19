@@ -54,7 +54,7 @@ std::vector<seabass::domain::Track> oneTrack(const std::string &sourceId)
     return {t};
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::fabs(a - b) < 0.001;
 }
@@ -1396,8 +1396,8 @@ void browsedBackupSampleRateCase()
         LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(),
                                   LibraryCatalogCache::realMtimeForTesting());
         const auto onStick = cache.tracksFor("engine", seabass::pathToUtf8(engine), Detail::Cues);
-        assert(near(cueOf(onStick, "mp3row"), at48k) && "on the stick, the file answers 48 kHz");
-        assert(near(cueOf(onStick, "flacrow"), at48k));
+        assert(closeTo(cueOf(onStick, "mp3row"), at48k) && "on the stick, the file answers 48 kHz");
+        assert(closeTo(cueOf(onStick, "flacrow"), at48k));
     }
     {
         LibraryCatalogCache cache(LibraryCatalogCache::realStageForTesting(),
@@ -1407,9 +1407,9 @@ void browsedBackupSampleRateCase()
         std::cout << "  browsed backup: the mp3 row reads " << cueOf(inBackup, "mp3row") << " ms, the flac row "
                   << cueOf(inBackup, "flacrow") << " ms (48 kHz: " << at48k << ", the 44.1 kHz guess: " << atGuess
                   << ")" << std::endl;
-        assert(near(cueOf(inBackup, "mp3row"), at48k)
+        assert(closeTo(cueOf(inBackup, "mp3row"), at48k)
                && "the archive's MP3 says 48 kHz, not the 44.1 kHz guess");
-        assert(near(cueOf(inBackup, "flacrow"), at48k)
+        assert(closeTo(cueOf(inBackup, "flacrow"), at48k)
                && "the archive's FLAC says 48 kHz, not the 44.1 kHz guess");
         assert(std::fabs(cueOf(inBackup, "mp3row") - atGuess) > 1000.0);
         assert(std::fabs(cueOf(inBackup, "flacrow") - atGuess) > 1000.0);

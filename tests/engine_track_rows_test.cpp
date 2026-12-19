@@ -266,7 +266,7 @@ double probedRate(const fs::path &file, double written)
 #endif
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::fabs(a - b) < 1e-6;
 }
@@ -715,17 +715,17 @@ int main(int argc, char **argv)
         };
         {
             const domain::Track &t = *byId(tracks, id44);
-            assert(cueAt(t, false, 1) && near(cueAt(t, false, 1)->positionMs, 1000.0));
-            assert(cueAt(t, true, 2) && near(cueAt(t, true, 2)->positionMs, 1500.0)
-                   && near(cueAt(t, true, 2)->loopEndMs, 2000.0));
-            assert(cueAt(t, false, 3) && near(cueAt(t, false, 3)->positionMs, 3000.0));
+            assert(cueAt(t, false, 1) && closeTo(cueAt(t, false, 1)->positionMs, 1000.0));
+            assert(cueAt(t, true, 2) && closeTo(cueAt(t, true, 2)->positionMs, 1500.0)
+                   && closeTo(cueAt(t, true, 2)->loopEndMs, 2000.0));
+            assert(cueAt(t, false, 3) && closeTo(cueAt(t, false, 3)->positionMs, 3000.0));
         }
         {
             const domain::Track &t = *byId(tracks, id48);
-            assert(cueAt(t, false, 1) && near(cueAt(t, false, 1)->positionMs, 1088.4353741496598));
-            assert(cueAt(t, true, 2) && near(cueAt(t, true, 2)->positionMs, 1632.6530612244899)
-                   && near(cueAt(t, true, 2)->loopEndMs, 2176.8707482993197));
-            assert(cueAt(t, false, 3) && near(cueAt(t, false, 3)->positionMs, 3265.3061224489797));
+            assert(cueAt(t, false, 1) && closeTo(cueAt(t, false, 1)->positionMs, 1088.4353741496598));
+            assert(cueAt(t, true, 2) && closeTo(cueAt(t, true, 2)->positionMs, 1632.6530612244899)
+                   && closeTo(cueAt(t, true, 2)->loopEndMs, 2176.8707482993197));
+            assert(cueAt(t, false, 3) && closeTo(cueAt(t, false, 3)->positionMs, 3265.3061224489797));
         }
         std::cout << "case 11 (cues at the file's sample offsets, 48 kHz and 44.1 kHz; with no sample rate source "
                      "the reader's 44.1 kHz guess) OK\n";
@@ -762,14 +762,14 @@ int main(int argc, char **argv)
                     // Pad 1, the loop on pad 2, the memory cue on pad 3 and
                     // as the main cue.
                     assert(t.cues.size() == 4);
-                    assert(cueAt(t, false, 1) && near(cueAt(t, false, 1)->positionMs, 1000.0));
-                    assert(cueAt(t, true, 2) && near(cueAt(t, true, 2)->positionMs, 1500.0)
-                           && near(cueAt(t, true, 2)->loopEndMs, 2000.0));
-                    assert(cueAt(t, false, 3) && near(cueAt(t, false, 3)->positionMs, 3000.0));
+                    assert(cueAt(t, false, 1) && closeTo(cueAt(t, false, 1)->positionMs, 1000.0));
+                    assert(cueAt(t, true, 2) && closeTo(cueAt(t, true, 2)->positionMs, 1500.0)
+                           && closeTo(cueAt(t, true, 2)->loopEndMs, 2000.0));
+                    assert(cueAt(t, false, 3) && closeTo(cueAt(t, false, 3)->positionMs, 3000.0));
                     const auto memory =
                         std::find_if(t.cues.begin(), t.cues.end(),
                                      [](const domain::CuePoint &c) { return c.kind == domain::CuePoint::Kind::Memory; });
-                    assert(memory != t.cues.end() && near(memory->positionMs, 3000.0));
+                    assert(memory != t.cues.end() && closeTo(memory->positionMs, 3000.0));
                 }
             };
 

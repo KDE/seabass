@@ -104,7 +104,7 @@ Probe makeProbe(const fs::path &root, const std::function<void(CountingProbe &)>
     return probe;
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::abs(a - b) < 1e-6;
 }
@@ -142,7 +142,7 @@ int main()
     {
         auto probe = makeProbe(root, table);
         const auto shift = probe.cached->align(a, b);
-        assert(shift.kind == Kind::LinedUp && near(shift.shiftMs, 21.3));
+        assert(shift.kind == Kind::LinedUp && closeTo(shift.shiftMs, 21.3));
         assert(probe.cached->align(a, c).kind == Kind::NotLinedUp);
         assert(probe.cached->align(a, d).kind == Kind::NoOpinion && probe.cached->align(a, d).unreadableB
                && "no opinion passes through as it came");
@@ -163,9 +163,9 @@ int main()
         assert(probe.cached->answersAtOnce(a, b) && probe.cached->answersAtOnce(b, a));
         assert(!probe.cached->answersAtOnce(a, d) && !probe.cached->answersAtOnce(a, e));
         auto shift = probe.cached->align(a, b);
-        assert(shift.kind == Kind::LinedUp && near(shift.shiftMs, 21.3) && "a hit");
+        assert(shift.kind == Kind::LinedUp && closeTo(shift.shiftMs, 21.3) && "a hit");
         shift = probe.cached->align(b, a);
-        assert(shift.kind == Kind::LinedUp && near(shift.shiftMs, -21.3) && "the other way round is negated");
+        assert(shift.kind == Kind::LinedUp && closeTo(shift.shiftMs, -21.3) && "the other way round is negated");
         assert(probe.cached->align(c, a).kind == Kind::NotLinedUp && "does not line up, kept");
         assert(probe.cached->sameContent(twin, a) && "the same bytes, kept, either way round");
         assert(probe.cached->align(twin, a).kind == Kind::LinedUp);
@@ -193,14 +193,14 @@ int main()
         writeFile(seabass::pathFromUtf8(b), "copy b, re-encoded at another size");
         auto probe = makeProbe(root, [&](CountingProbe &p) { p.answers[{a, b}] = Answer::linedUp(-4.0); });
         const auto shift = probe.cached->align(b, a);
-        assert(shift.kind == Kind::LinedUp && near(shift.shiftMs, 4.0) && probe.counter->aligned == 1
+        assert(shift.kind == Kind::LinedUp && closeTo(shift.shiftMs, 4.0) && probe.counter->aligned == 1
                && "the second file's size changed: asked again");
         assert(probe.cached->align(a, c).kind == Kind::NotLinedUp && probe.counter->aligned == 1);
         assert(probe.cached->save());
     }
     {
         auto probe = makeProbe(root, [](CountingProbe &) {});
-        assert(probe.cached->align(a, b).kind == Kind::LinedUp && near(probe.cached->align(a, b).shiftMs, -4.0)
+        assert(probe.cached->align(a, b).kind == Kind::LinedUp && closeTo(probe.cached->align(a, b).shiftMs, -4.0)
                && probe.counter->aligned == 0 && "the re-measured pair was kept");
         touchLater(c);
         assert(probe.cached->align(a, c).kind == Kind::NoOpinion && probe.counter->aligned == 1
@@ -317,7 +317,7 @@ int main()
         }
         CachedAudioAlignmentProbe again(seabass::pathToUtf8(root), nullptr, true, "test decoder");
         const auto kept = again.align(a, b);
-        assert(kept.kind == Kind::LinedUp && near(kept.shiftMs, -4.0) && "and the first decoder's line is still there");
+        assert(kept.kind == Kind::LinedUp && closeTo(kept.shiftMs, -4.0) && "and the first decoder's line is still there");
         assert(readFile(cacheFile).find("another decoder") != std::string::npos);
     }
 

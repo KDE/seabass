@@ -64,7 +64,7 @@ QString database(const std::string &name)
     return pathToQString(g_scratch / name / "covers.db");
 }
 
-bool near(QColor got, QColor want)
+bool closeTo(QColor got, QColor want)
 {
     return std::abs(got.red() - want.red()) < 12 && std::abs(got.green() - want.green()) < 12
         && std::abs(got.blue() - want.blue()) < 12 && got.alpha() > 240;
@@ -101,7 +101,7 @@ void eachCoverInItsTile()
         for (int i = 0; i < n; ++i) {
             const QPoint at = centres[n - 1][i];
             const QColor got = image.pixelColor(at);
-            check(near(got, Colours[i]), std::to_string(n) + " covers: cover " + std::to_string(i) + " at "
+            check(closeTo(got, Colours[i]), std::to_string(n) + " covers: cover " + std::to_string(i) + " at "
                                              + std::to_string(at.x()) + "," + std::to_string(at.y()) + " is "
                                              + describe(got));
         }
@@ -113,7 +113,7 @@ void eachCoverInItsTile()
     // A cover that cannot be read leaves its tile clear, the rest drawn.
     const QString missing = urlOf(pathToQString(g_scratch / "covers" / "not-there.png"));
     const QImage withGap = provider.thumbnail(PlaylistThumbnailProvider::idForCovers({urls[0], missing}), 48);
-    check(near(withGap.pixelColor(12, 24), Colours[0]), "the readable cover drawn");
+    check(closeTo(withGap.pixelColor(12, 24), Colours[0]), "the readable cover drawn");
     check(withGap.pixelColor(36, 24).alpha() < 40, "the missing one's tile clear");
 }
 

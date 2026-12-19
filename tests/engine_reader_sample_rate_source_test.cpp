@@ -48,7 +48,7 @@ using infrastructure::engine::LibdjinteropEngineReader;
 namespace
 {
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::fabs(a - b) < 1e-6;
 }
@@ -80,27 +80,27 @@ void expectRightTimes(const std::vector<domain::Track> &tracks)
     {
         const auto &t = byTitle(tracks, "analysed");
         assert(t.cues.size() == 1 && t.cues[0].kind == domain::CuePoint::Kind::Memory);
-        assert(near(t.cues[0].positionMs, 1000.0));
+        assert(closeTo(t.cues[0].positionMs, 1000.0));
     }
     {
         const auto &t = byTitle(tracks, "unanalysed");
         assert(t.cues.size() == 1 && t.cues[0].kind == domain::CuePoint::Kind::Hot && t.cues[0].hotCueNumber == 1);
-        assert(near(t.cues[0].positionMs, 1000.0) && "48000 samples at the file's 48 kHz");
+        assert(closeTo(t.cues[0].positionMs, 1000.0) && "48000 samples at the file's 48 kHz");
     }
     assert(byTitle(tracks, "bare").cues.empty());
     {
         const auto &t = byTitle(tracks, "unanswered");
-        assert(t.cues.size() == 1 && near(t.cues[0].positionMs, 1000.0) && "44100 samples at the 44.1 kHz guess");
+        assert(t.cues.size() == 1 && closeTo(t.cues[0].positionMs, 1000.0) && "44100 samples at the 44.1 kHz guess");
     }
     {
         const auto &t = byTitle(tracks, "looped");
         assert(t.cues.size() == 1 && t.cues[0].isLoop && t.cues[0].hotCueNumber == 3);
-        assert(near(t.cues[0].positionMs, 2000.0) && near(t.cues[0].loopEndMs, 3000.0));
+        assert(closeTo(t.cues[0].positionMs, 2000.0) && closeTo(t.cues[0].loopEndMs, 3000.0));
     }
     {
         const auto &t = byTitle(tracks, "throwing");
         assert(t.cues.size() == 1 && t.cues[0].hotCueNumber == 2);
-        assert(near(t.cues[0].positionMs, 2000.0) && "88200 samples at the 44.1 kHz guess");
+        assert(closeTo(t.cues[0].positionMs, 2000.0) && "88200 samples at the 44.1 kHz guess");
     }
 }
 
@@ -198,8 +198,8 @@ int main()
     //    asks nothing; fillCues() with no source changes nothing.
     LibdjinteropEngineReader plain(pathToUtf8(root));
     const auto guessed = plain.readTracks();
-    assert(near(byTitle(guessed, "unanalysed").cues[0].positionMs, 48000.0 / 44100.0 * 1000.0));
-    assert(near(byTitle(guessed, "looped").cues[0].positionMs, 96000.0 / 44100.0 * 1000.0));
+    assert(closeTo(byTitle(guessed, "unanalysed").cues[0].positionMs, 48000.0 / 44100.0 * 1000.0));
+    assert(closeTo(byTitle(guessed, "looped").cues[0].positionMs, 96000.0 / 44100.0 * 1000.0));
     {
         auto same = guessed;
         plain.fillCues(same);

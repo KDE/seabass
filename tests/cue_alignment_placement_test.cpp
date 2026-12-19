@@ -71,7 +71,7 @@ void check(bool ok, const std::string &what)
     std::cout << "  ok: " << what << "\n";
 }
 
-bool near(double a, double b, double within)
+bool closeTo(double a, double b, double within)
 {
     return std::abs(a - b) <= within;
 }
@@ -175,13 +175,13 @@ void testPoints()
     check(off >= 1.5 && off <= 3, "2 ms late: " + std::to_string(off));
     const double position = p.value(QStringLiteral("positionMs")).toDouble();
     const double beat = p.value(QStringLiteral("beatMs")).toDouble();
-    check(near(position - beat, off, 0.01), "offset is position less beat");
+    check(closeTo(position - beat, off, 0.01), "offset is position less beat");
     const QVariantList beats = p.value(QStringLiteral("beats")).toList();
     check(beats.size() == 5, "five beats around it");
     check(p.value(QStringLiteral("nearest")).toInt() == 2, "its own beat in the middle");
-    check(near(beats[2].toDouble(), beat, 0.001), "the middle one is its beat");
+    check(closeTo(beats[2].toDouble(), beat, 0.001), "the middle one is its beat");
     for (int i = 1; i < beats.size(); ++i) {
-        check(near(beats[i].toDouble() - beats[i - 1].toDouble(), 500, 1), "half a second apart");
+        check(closeTo(beats[i].toDouble() - beats[i - 1].toDouble(), 500, 1), "half a second apart");
     }
     check(!p.value(QStringLiteral("placed")).toBool(), "not placed");
     check(p.value(QStringLiteral("targetMs")).toDouble() < 0, "nothing staged for it");
@@ -214,12 +214,12 @@ void testPlace()
     check(rowMap(c, key).value(QStringLiteral("staged")).toBool(), "the row says staged");
     check(p.value(QStringLiteral("placed")).toBool() && p.value(QStringLiteral("placedBeats")).toInt() == 1,
           "the cue says placed one beat later");
-    check(near(p.value(QStringLiteral("targetMs")).toDouble(), beats[3].toDouble(), 0.001), "on the next beat");
+    check(closeTo(p.value(QStringLiteral("targetMs")).toDouble(), beats[3].toDouble(), 0.001), "on the next beat");
 
     check(c.placeCue(row, point, -2), "placed again, two beats earlier");
     check(session->pendingCount() == 1, "still one change: re-staged, not added");
     p = firstPoint(c, key);
-    check(near(p.value(QStringLiteral("targetMs")).toDouble(), beats[0].toDouble(), 0.001), "two beats earlier");
+    check(closeTo(p.value(QStringLiteral("targetMs")).toDouble(), beats[0].toDouble(), 0.001), "two beats earlier");
 
     c.setToleranceMs(10);
     check(c.toleranceMs() == 100, "the tolerance holds while placed");
@@ -289,7 +289,7 @@ void testSave()
                 ++moved;
                 check((was.kind == CuePoint::Kind::Hot) == hot && was.hotCueNumber == number,
                       what + ": only the placed cue moved");
-                check(near(delta, move, 1.5), what + ": moved by " + std::to_string(delta) + ", placed "
+                check(closeTo(delta, move, 1.5), what + ": moved by " + std::to_string(delta) + ", placed "
                                                   + std::to_string(move));
             }
             check(is.color == was.color, what + ": colour kept");
@@ -311,19 +311,19 @@ void testMixed()
     check(c.stagedCount() == 1, "ticking staged it");
     QVariantMap p = firstPoint(c, key);
     const QVariantList beats = p.value("beats").toList();
-    check(near(p.value("targetMs").toDouble(), beats[2].toDouble(), 0.001), "staged onto its own beat");
+    check(closeTo(p.value("targetMs").toDouble(), beats[2].toDouble(), 0.001), "staged onto its own beat");
     check(!p.value("placed").toBool(), "by its tick, not placed");
 
     check(c.placeCue(row, p.value("point").toInt(), 1), "placed one beat later on top");
     LibraryEditSession *session = sessionOf(stick);
     check(session->pendingCount() == 1, "one change");
     p = firstPoint(c, key);
-    check(near(p.value("targetMs").toDouble(), beats[3].toDouble(), 0.001), "the placement wins");
+    check(closeTo(p.value("targetMs").toDouble(), beats[3].toDouble(), 0.001), "the placement wins");
 
     c.unplaceCue(row, p.value("point").toInt());
     check(c.stagedCount() == 1 && session->pendingCount() == 1, "still staged by its tick");
     p = firstPoint(c, key);
-    check(near(p.value("targetMs").toDouble(), beats[2].toDouble(), 0.001), "back onto its own beat");
+    check(closeTo(p.value("targetMs").toDouble(), beats[2].toDouble(), 0.001), "back onto its own beat");
 
     c.unstage();
     check(c.stagedCount() == 0 && session->pendingCount() == 0, "Unstage takes it all back");
@@ -347,7 +347,7 @@ void testTick()
     check(c.stagedCount() == 1 && session->pendingCount() == 1, "ticking stages the row");
     check(rowMap(c, key).value("ticked").toBool() && rowMap(c, key).value("staged").toBool(), "ticked and staged");
     QVariantMap p = firstPoint(c, key);
-    check(near(p.value("targetMs").toDouble(), p.value("beatMs").toDouble(), 0.001), "onto its own beat");
+    check(closeTo(p.value("targetMs").toDouble(), p.value("beatMs").toDouble(), 0.001), "onto its own beat");
 
     c.setTicked(row, false);
     check(c.stagedCount() == 0 && session->pendingCount() == 0, "unticking takes it back");

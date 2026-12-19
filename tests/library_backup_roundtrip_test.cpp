@@ -207,28 +207,28 @@ int main()
     //    (Kept: case 5 compares against it, as the original.)
     const auto original = snapshot(stick);
     {
-        const auto far = snapshot(target);
+        const auto farSide = snapshot(target);
         CHECK(!original.empty());
-        CHECK(original == far && "the restored tree is the stick's, byte for byte");
+        CHECK(original == farSide && "the restored tree is the stick's, byte for byte");
         std::cout << "case 3: " << original.size() << " entries identical on both sides OK\n";
     }
 
     // 4. The app's readers see the same library on both sides.
     {
-        const std::vector<Catalog> near = readCatalogs(stick);
-        const std::vector<Catalog> far = readCatalogs(target);
-        CHECK(near.size() == 3 && "the fixture carries rekordbox, OneLibrary and Engine catalogs");
-        CHECK(far.size() == near.size());
+        const std::vector<Catalog> nearSide = readCatalogs(stick);
+        const std::vector<Catalog> farSide = readCatalogs(target);
+        CHECK(nearSide.size() == 3 && "the fixture carries rekordbox, OneLibrary and Engine catalogs");
+        CHECK(farSide.size() == nearSide.size());
         std::vector<seabass::domain::Track> nearAll;
         std::vector<seabass::domain::Track> farAll;
-        for (std::size_t i = 0; i < near.size(); ++i) {
-            CHECK(near[i].name == far[i].name);
-            CHECK(!near[i].tracks.empty() && "the fixture's catalogs hold tracks");
-            CHECK(near[i].tracks.size() == far[i].tracks.size());
-            CHECK(signatures(near[i]) == signatures(far[i]) && "every track, with its cues and playlists, reads the same");
-            std::cout << "  " << near[i].name << ": " << near[i].tracks.size() << " tracks read the same on both sides\n";
-            nearAll.insert(nearAll.end(), near[i].tracks.begin(), near[i].tracks.end());
-            farAll.insert(farAll.end(), far[i].tracks.begin(), far[i].tracks.end());
+        for (std::size_t i = 0; i < nearSide.size(); ++i) {
+            CHECK(nearSide[i].name == farSide[i].name);
+            CHECK(!nearSide[i].tracks.empty() && "the fixture's catalogs hold tracks");
+            CHECK(nearSide[i].tracks.size() == farSide[i].tracks.size());
+            CHECK(signatures(nearSide[i]) == signatures(farSide[i]) && "every track, with its cues and playlists, reads the same");
+            std::cout << "  " << nearSide[i].name << ": " << nearSide[i].tracks.size() << " tracks read the same on both sides\n";
+            nearAll.insert(nearAll.end(), nearSide[i].tracks.begin(), nearSide[i].tracks.end());
+            farAll.insert(farAll.end(), farSide[i].tracks.begin(), farSide[i].tracks.end());
         }
         const auto nearPrint = seabass::domain::fingerprintLibrary(nearAll);
         const auto farPrint = seabass::domain::fingerprintLibrary(farAll);

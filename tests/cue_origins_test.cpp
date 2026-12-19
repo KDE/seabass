@@ -141,7 +141,7 @@ void check(bool ok, const std::string &what)
     }
 }
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::abs(a - b) <= domain::CueOriginWithinMs / 2;
 }
@@ -212,8 +212,8 @@ std::vector<CuePoint> movedBy(std::vector<CuePoint> cues, double deltaMs)
 // colour, name.
 bool exactly(const CuePoint &a, const CuePoint &b)
 {
-    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && near(a.positionMs, b.positionMs)
-        && a.isLoop == b.isLoop && (!a.isLoop || near(a.loopEndMs, b.loopEndMs)) && a.color == b.color
+    return a.kind == b.kind && a.hotCueNumber == b.hotCueNumber && closeTo(a.positionMs, b.positionMs)
+        && a.isLoop == b.isLoop && (!a.isLoop || closeTo(a.loopEndMs, b.loopEndMs)) && a.color == b.color
         && domain::withoutTrailingNuls(a.comment) == domain::withoutTrailingNuls(b.comment);
 }
 
@@ -282,22 +282,22 @@ void playerEdit()
     std::vector<CuePoint> played = aligned;
     played[0].positionMs = 1500.0;  // moved on the player
     const domain::CueOriginsRestore untouched = domain::restoredCues(once, "engine", played);
-    check(near(untouched.cues[0].positionMs, 1500.0),
+    check(closeTo(untouched.cues[0].positionMs, 1500.0),
           "a restore leaves the cue the DJ moved since: " + describe(untouched.cues));
-    check(near(untouched.cues[1].positionMs, 2000.0), "and puts the other back: " + describe(untouched.cues));
+    check(closeTo(untouched.cues[1].positionMs, 2000.0), "and puts the other back: " + describe(untouched.cues));
     check(untouched.restored == 1, "one goes back: " + std::to_string(untouched.restored));
 
     const std::vector<CuePoint> again = movedBy(played, 3.0);
     const CueOrigins twice = domain::withCueMoves(once, "engine", played, again, "align-cues", 200);
     const domain::CueOriginsRestore back = domain::restoredCues(twice, "engine", again);
-    check(near(back.cues[0].positionMs, 1500.0),
+    check(closeTo(back.cues[0].positionMs, 1500.0),
           "the player's place is the new first one: " + describe(back.cues) + " from " + describe(twice));
     check(back.cues[0].color == "#FF0000" && back.cues[0].comment == "Drop", "with its colour and name");
-    check(near(back.cues[1].positionMs, 2000.0), "the memory cue keeps its first place: " + describe(back.cues));
+    check(closeTo(back.cues[1].positionMs, 2000.0), "the memory cue keeps its first place: " + describe(back.cues));
     // The older line stays as history: nothing is lost.
     bool history = false;
     for (const CueOrigin &line : twice.cues) {
-        history = history || (line.origin.kind == CuePoint::Kind::Hot && near(line.origin.positionMs, 1000.0));
+        history = history || (line.origin.kind == CuePoint::Kind::Hot && closeTo(line.origin.positionMs, 1000.0));
     }
     check(history, "the first line of the hot cue is still in the record: " + describe(twice));
 }
@@ -324,7 +324,7 @@ void continueOnly()
     const CueOrigins back = domain::withCueMoves(once, "rekordbox", analysed, dj, "restore-analysis", 200,
                                                  domain::CueOriginLines::ContinueOnly);
     check(back.cues.size() == 1, "the restore starts no line for pad 2: " + describe(back));
-    check(back.cues.size() == 1 && near(back.cues[0].lastMs, 1000.0) && near(back.cues[0].origin.positionMs, 1000.0)
+    check(back.cues.size() == 1 && closeTo(back.cues[0].lastMs, 1000.0) && closeTo(back.cues[0].origin.positionMs, 1000.0)
               && back.cues[0].movedBy == "analyse-again" && back.cues[0].lastUnix == 200,
           "pad 1's line: last place the first one again: " + describe(back));
 }
@@ -465,7 +465,7 @@ void backedUpLines()
             const std::vector<CuePoint> played{hot(1, 5000.0, "#00FF00", "New"), movedBy(dj, 30.0)[1]};
             now = restoring(kept, played, movedBy(dj, 30.0));
             const auto back = domain::restoredCues(now, library, movedBy(dj, 30.0)).cues;
-            check(now.cues.size() == 2 && near(back[0].positionMs, 5000.0) && near(back[1].positionMs, 2000.0),
+            check(now.cues.size() == 2 && closeTo(back[0].positionMs, 5000.0) && closeTo(back[1].positionMs, 2000.0),
                   at + "a cue the DJ placed since keeps that place: " + describe(back));
 
             // Written without its name: the stick's cue's, else the line's.
@@ -528,7 +528,7 @@ void keptLines()
         return domain::restoredCues(now, library, at(ms)).cues.front().positionMs;
     };
     const auto is = [&](const CueOrigins &kept, double ms, double first, const std::string &what) {
-        check(near(firstOf(kept, ms), first), what + ": " + std::to_string(firstOf(kept, ms)) + " from " + describe(kept));
+        check(closeTo(firstOf(kept, ms), first), what + ": " + std::to_string(firstOf(kept, ms)) + " from " + describe(kept));
     };
     const CueOrigins kept = moving(none, 1000.0, 1030.0);
 
@@ -592,7 +592,7 @@ void joinedAtRestore()
         bool same = got.size() == want.size();
         std::string said;
         for (std::size_t i = 0; i < got.size(); ++i) {
-            same = same && near(got[i], want[i]);
+            same = same && closeTo(got[i], want[i]);
             said += (i ? ", " : "") + std::to_string(got[i]);
         }
         check(same, what + ": " + said);
@@ -789,7 +789,7 @@ void shard()
     const std::string now = readAll(file);
     check(now.find(firstBlock) != std::string::npos && now.find(thirdBlock) != std::string::npos,
           "the other records stay byte for byte");
-    check(store.find(keys[1]).status == Status::Found && near(store.find(keys[1]).record.cues[0].origin.positionMs, 2500.0),
+    check(store.find(keys[1]).status == Status::Found && closeTo(store.find(keys[1]).record.cues[0].origin.positionMs, 2500.0),
           "a new record in its place");
     check(readAll(pathFromUtf8(aside)) == "seabass-cue-origins\t1\n" + content.blocks[1].raw,
           "the damaged one set aside alone, byte for byte");
@@ -967,13 +967,13 @@ void alignTwiceThenPlayer(const Stick &stick, const QString &catalog, const std:
     auto result = save(stick, {std::make_shared<AlignCuesChange>(catalog, *dj, firstMoved(dj->cues, 3.0), 0.0, 1)});
     check(result.error.isEmpty() && result.skippedIds.isEmpty(), library + ": the first alignment saves");
     const std::optional<Track> once = read();
-    check(once && near(once->cues.front().positionMs, dj->cues.front().positionMs + 3.0),
+    check(once && closeTo(once->cues.front().positionMs, dj->cues.front().positionMs + 3.0),
           library + ": the cue moved: " + (once ? describe(once->cues) : std::string("unread")));
     const std::optional<CueOrigins> afterOnce = recordOf(catalogPath, *dj);
     check(afterOnce.has_value(), library + ": the first move wrote the record");
     if (afterOnce) {
         check(afterOnce->cues.size() == 1 && afterOnce->cues.front().library == library
-                  && near(afterOnce->cues.front().origin.positionMs, dj->cues.front().positionMs)
+                  && closeTo(afterOnce->cues.front().origin.positionMs, dj->cues.front().positionMs)
                   && afterOnce->cues.front().movedBy == "align-cues",
               library + ": one line, the cue's first place: " + describe(*afterOnce));
     }
@@ -987,7 +987,7 @@ void alignTwiceThenPlayer(const Stick &stick, const QString &catalog, const std:
     const std::optional<Track> twice = read();
     const std::optional<CueOrigins> afterTwice = recordOf(catalogPath, *dj);
     check(afterTwice && afterTwice->cues.size() == 1
-              && near(afterTwice->cues.front().origin.positionMs, dj->cues.front().positionMs),
+              && closeTo(afterTwice->cues.front().origin.positionMs, dj->cues.front().positionMs),
           library + ": the second move keeps the first place: " + (afterTwice ? describe(*afterTwice) : "no record"));
     if (twice && afterTwice) {
         const domain::CueOriginsRestore back = domain::restoredCues(*afterTwice, library, twice->cues);
@@ -1005,7 +1005,7 @@ void alignTwiceThenPlayer(const Stick &stick, const QString &catalog, const std:
     played.front().positionMs += 500.0;
     playerMoves(*twice, played);
     const std::optional<Track> onPlayer = read();
-    if (!onPlayer || !near(onPlayer->cues.front().positionMs, played.front().positionMs)) {
+    if (!onPlayer || !closeTo(onPlayer->cues.front().positionMs, played.front().positionMs)) {
         return check(false, library + ": the player's move is on the stick");
     }
     result = save(stick, {std::make_shared<AlignCuesChange>(catalog, *onPlayer, firstMoved(onPlayer->cues, 3.0), 0.0, 1)});
@@ -1014,7 +1014,7 @@ void alignTwiceThenPlayer(const Stick &stick, const QString &catalog, const std:
     const std::optional<CueOrigins> afterPlayer = recordOf(catalogPath, *dj);
     if (thrice && afterPlayer) {
         const domain::CueOriginsRestore back = domain::restoredCues(*afterPlayer, library, thrice->cues);
-        check(back.restored == 1 && near(back.cues.front().positionMs, played.front().positionMs),
+        check(back.restored == 1 && closeTo(back.cues.front().positionMs, played.front().positionMs),
               library + ": the player's place is the new first one: " + describe(back.cues) + " from "
                   + describe(*afterPlayer));
     } else {
@@ -1165,8 +1165,8 @@ void memoryInserted()
     check(added.cues.empty(), "a memory cue added ahead records no move: " + describe(added));
     const CueOrigins movedOne = domain::withCueMoves(none, "rekordbox", {memory(10000.0)},
                                                      {memory(5000.0), memory(10012.0)}, "sync", 1);
-    check(movedOne.cues.size() == 1 && near(movedOne.cues.front().origin.positionMs, 10000.0)
-              && near(movedOne.cues.front().lastMs, 10012.0),
+    check(movedOne.cues.size() == 1 && closeTo(movedOne.cues.front().origin.positionMs, 10000.0)
+              && closeTo(movedOne.cues.front().lastMs, 10012.0),
           "a moved one pairs with the nearest: " + describe(movedOne));
 }
 
@@ -1204,11 +1204,11 @@ void alignDamaged()
         std::ofstream(record, std::ios::binary) << garbage;
     });
     check(a.result.error.isEmpty() && a.result.skippedIds.empty(), "the alignment saves");
-    check(a.before && a.after && near(a.after->cues.front().positionMs, a.before->cues.front().positionMs + 3.0),
+    check(a.before && a.after && closeTo(a.after->cues.front().positionMs, a.before->cues.front().positionMs + 3.0),
           "the cue moved");
     const local::CueOriginsLookup now = local::parseCueOrigins(readAll(a.record));
     check(now.status == local::CueOriginsLookup::Status::Found && now.record.cues.size() == 1
-              && a.before && near(now.record.cues.front().origin.positionMs, a.before->cues.front().positionMs),
+              && a.before && closeTo(now.record.cues.front().origin.positionMs, a.before->cues.front().positionMs),
           "a new record with the cue's first place: " + now.error);
     int aside = 0;
     for (const auto &entry : fs::directory_iterator(a.record.parent_path())) {
@@ -1401,10 +1401,10 @@ void putBack(const Stick &stick, const QString &catalog, const std::string &form
         }
         check(exactly(now->cues.front(), dj->cues.front()), library + ": the first cue is where the DJ set it: "
                                                                  + describe(now->cues));
-        check(near(now->cues.back().positionMs, dj->cues.back().positionMs + 3.0), library + ": the other stays aligned");
+        check(closeTo(now->cues.back().positionMs, dj->cues.back().positionMs + 3.0), library + ": the other stays aligned");
         check(afterOne->cues.size() == record->cues.size(), library + ": putting back starts no line");
         check(afterOne->cues.front().lastBy == "put-back" && afterOne->cues.front().movedBy == "align-cues"
-                  && near(afterOne->cues.front().lastMs, dj->cues.front().positionMs),
+                  && closeTo(afterOne->cues.front().lastMs, dj->cues.front().positionMs),
               library + ": the first line continued by put-back: " + describe(*afterOne));
         check(afterOne->cues.back() == record->cues.back(), library + ": the other line untouched");
         states = domain::cueOriginStandings(*afterOne, library, now->cues);
@@ -1761,7 +1761,7 @@ void recordsAndRefuses(const std::string &name, const std::string &format, const
         check(result.error.isEmpty() && result.skippedIds.isEmpty(), name + ": the change saves");
         const std::optional<Track> after = storedRow(stick, format);
         check(after && !after->cues.empty()
-                  && near(after->cues.front().positionMs, row.stored->cues.front().positionMs + 3.0),
+                  && closeTo(after->cues.front().positionMs, row.stored->cues.front().positionMs + 3.0),
               name + ": the first cue moved: " + (after ? describe(after->cues) : std::string("unread")));
         const std::optional<CueOrigins> record = recordOf(row.catalogPath, *row.stored);
         bool held = false;
@@ -1769,7 +1769,7 @@ void recordsAndRefuses(const std::string &name, const std::string &format, const
             for (const CueOrigin &line : record->cues) {
                 held = held
                     || (line.library == library && line.movedBy == movedBy && line.lastBy == movedBy
-                        && near(line.origin.positionMs, row.stored->cues.front().positionMs));
+                        && closeTo(line.origin.positionMs, row.stored->cues.front().positionMs));
             }
         }
         check(held, name + ": the record holds where the cue was, first moved by " + movedBy + ": "
@@ -2020,7 +2020,7 @@ void syncEmptyDat()
               && !result.skippedIds.contains(healthy->id()),
           "sync empty dat: the healthy track is written: " + result.appliedIds.join(QLatin1Char(' ')).toStdString());
     const std::optional<Track> otherAfter = rekordboxRowOf(stick, otherFile);
-    check(otherAfter && near(otherAfter->cues.front().positionMs, other->cues.front().positionMs + 3.0),
+    check(otherAfter && closeTo(otherAfter->cues.front().positionMs, other->cues.front().positionMs + 3.0),
           "sync empty dat: the healthy track's first cue moved: "
               + (otherAfter ? describe(otherAfter->cues) : std::string("unread")));
     const QString notes = result.notes.join(QLatin1Char(' '));
@@ -2209,7 +2209,7 @@ void syncEmptyDatNamesLibrary()
           "sync empty dat names library: the Engine change landed: "
               + result.appliedIds.join(QLatin1Char(' ')).toStdString());
     const std::optional<Track> engineAfter = engineRow(stick);
-    check(engineAfter && near(engineAfter->cues.front().positionMs, enRow.stored->cues.front().positionMs + 5.0),
+    check(engineAfter && closeTo(engineAfter->cues.front().positionMs, enRow.stored->cues.front().positionMs + 5.0),
           "sync empty dat names library: the Engine cue moved: "
               + (engineAfter ? describe(engineAfter->cues) : std::string("unread")));
     QString leftAloneNote;
@@ -2487,14 +2487,14 @@ std::shared_ptr<AddCueChange> addCueOnto(const Stick &stick, const Track &row)
 bool hasHotAt(const std::optional<Track> &row, int pad, double ms)
 {
     return row && std::any_of(row->cues.begin(), row->cues.end(), [&](const CuePoint &c) {
-               return c.kind == CuePoint::Kind::Hot && static_cast<int>(c.hotCueNumber) == pad && near(c.positionMs, ms);
+               return c.kind == CuePoint::Kind::Hot && static_cast<int>(c.hotCueNumber) == pad && closeTo(c.positionMs, ms);
            });
 }
 
 bool hasMemoryAt(const std::optional<Track> &row, double ms)
 {
     return row && std::any_of(row->cues.begin(), row->cues.end(), [&](const CuePoint &c) {
-               return c.kind == CuePoint::Kind::Memory && near(c.positionMs, ms);
+               return c.kind == CuePoint::Kind::Memory && closeTo(c.positionMs, ms);
            });
 }
 
@@ -3841,7 +3841,7 @@ void putBackEngineLabel()
     CueOrigins record{"k", "/k", {}};
     record = domain::withCueMoves(record, "engine", {hot(1, 1000.0, "", "DJ")}, {hot(1, 1003.0, "", "DJ")}, "align-cues", 1);
     auto back = domain::restoredCues(record, "engine", {hot(1, 1003.0, "", "renamed")});
-    check(back.cues.front().comment == "renamed" && near(back.cues.front().positionMs, 1000.0) && back.restored == 1,
+    check(back.cues.front().comment == "renamed" && closeTo(back.cues.front().positionMs, 1000.0) && back.restored == 1,
           "moved by Align alone: the DJ's new label stays: " + describe(back.cues));
     record = domain::withCueMoves(record, "engine", {hot(1, 1003.0)}, {hot(1, 1010.0)}, "sync", 2);
     back = domain::restoredCues(record, "engine", {hot(1, 1010.0, "", "rekordbox's")});
@@ -3978,7 +3978,7 @@ void cliSyncRecords()
         if (record && after) {
             for (const CueOrigin &line : record->cues) {
                 held = held || (line.library == "engine" && line.movedBy == "sync"
-                                && near(line.origin.positionMs, before->cues.front().positionMs));
+                                && closeTo(line.origin.positionMs, before->cues.front().positionMs));
             }
         }
         check(held, "the record holds where Engine's cue was, moved by sync: "
@@ -4093,7 +4093,7 @@ bool recordMatchesRow(const std::optional<CueOrigins> &record, const std::string
             found = found
                 || (line.library == want.library && line.origin.kind == want.origin.kind
                     && line.origin.hotCueNumber == want.origin.hotCueNumber
-                    && near(line.origin.positionMs, want.origin.positionMs) && near(line.lastMs, want.lastMs));
+                    && closeTo(line.origin.positionMs, want.origin.positionMs) && closeTo(line.lastMs, want.lastMs));
         }
         if (!found) {
             return false;
@@ -4242,7 +4242,7 @@ void fileWith()
               && back.blocks[1].raw == content.blocks[1].raw && !back.blocks[1].record,
           "the other record and the damaged one stay as they were");
     check(back.blocks.size() == 3 && back.blocks[2].record
-              && near(back.blocks[2].record->cues.front().origin.positionMs, 3500.0),
+              && closeTo(back.blocks[2].record->cues.front().origin.positionMs, 3500.0),
           "the track's own record is the new one");
 
     const std::string added = local::cueOriginsFileWith(bytes, oneLine(keys[3], 4000.0));

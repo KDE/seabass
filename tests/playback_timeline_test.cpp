@@ -39,7 +39,7 @@ using seabass::infrastructure::audio::readMp3LeadIn;
 namespace
 {
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::fabs(a - b) < 0.001;
 }
@@ -80,10 +80,10 @@ int main(int argc, char **argv)
         const auto leadIn = readMp3LeadIn(dir + "lame-cbr-44100.mp3");
         assert(leadIn);
         const PlaybackShift rb = playbackShiftFor(leadIn, true, GridTimeline::Rekordbox);
-        assert(near(rb.cuesMs, Lame44100Ms));
-        assert(near(rb.beatsMs, Lame44100Ms));
+        assert(closeTo(rb.cuesMs, Lame44100Ms));
+        assert(closeTo(rb.beatsMs, Lame44100Ms));
         const PlaybackShift engine = playbackShiftFor(leadIn, true, GridTimeline::Engine);
-        assert(near(engine.cuesMs, Lame44100Ms));
+        assert(closeTo(engine.cuesMs, Lame44100Ms));
         assert(engine.beatsMs == 0.0);
     }
 
@@ -93,8 +93,8 @@ int main(int argc, char **argv)
         const auto leadIn = readMp3LeadIn(dir + "ffmpeg-lavc-44100.mp3");
         assert(leadIn);
         const PlaybackShift rb = playbackShiftFor(leadIn, true, GridTimeline::Rekordbox);
-        assert(near(rb.cuesMs, -1105 * 1000.0 / 44100));
-        assert(near(rb.beatsMs, -1105 * 1000.0 / 44100));
+        assert(closeTo(rb.cuesMs, -1105 * 1000.0 / 44100));
+        assert(closeTo(rb.beatsMs, -1105 * 1000.0 / 44100));
     }
 
     // No tag frame at all: the two decoders agree, nothing moves.
@@ -118,8 +118,8 @@ int main(int argc, char **argv)
     // By path: the policy and the extension gate what is read.
     {
         const PlaybackShift byPath = playbackShiftFor(dir + "lame-cbr-44100.mp3", GridTimeline::Rekordbox);
-        assert(near(byPath.cuesMs, Lame44100Ms));
-        assert(near(byPath.beatsMs, Lame44100Ms));
+        assert(closeTo(byPath.cuesMs, Lame44100Ms));
+        assert(closeTo(byPath.beatsMs, Lame44100Ms));
         const PlaybackShift wav = playbackShiftFor(dir + "silence.wav", GridTimeline::Rekordbox);
         assert(wav.cuesMs == 0.0 && wav.beatsMs == 0.0);
         const PlaybackShift missing = playbackShiftFor(dir + "not-there.mp3", GridTimeline::Rekordbox);
@@ -170,10 +170,10 @@ int main(int argc, char **argv)
 
         // And the shift it gives is the file's real one, not nothing.
         const PlaybackShift rb = playbackShiftFor(archiveOnly, GridTimeline::Rekordbox);
-        assert(near(rb.cuesMs, Lame44100Ms));
-        assert(near(rb.beatsMs, Lame44100Ms));
+        assert(closeTo(rb.cuesMs, Lame44100Ms));
+        assert(closeTo(rb.beatsMs, Lame44100Ms));
         const PlaybackShift engine = playbackShiftFor(archiveOnly, GridTimeline::Engine);
-        assert(near(engine.cuesMs, Lame44100Ms));
+        assert(closeTo(engine.cuesMs, Lame44100Ms));
         assert(engine.beatsMs == 0.0);
         fs::remove_all(scratch);
         std::cout << "a deflated archive entry gives its real cue shift OK\n";
@@ -223,8 +223,8 @@ int main(int argc, char **argv)
             out << tagged;
         }
         const PlaybackShift disk = playbackShiftFor(seabass::pathToUtf8(diskFile), GridTimeline::Rekordbox);
-        assert(near(disk.cuesMs, Lame44100Ms));
-        assert(near(disk.beatsMs, Lame44100Ms));
+        assert(closeTo(disk.cuesMs, Lame44100Ms));
+        assert(closeTo(disk.beatsMs, Lame44100Ms));
 
         {
             PosixArchiveFile file(archive, PosixArchiveFile::OpenMode::ReadWrite);
@@ -237,11 +237,11 @@ int main(int argc, char **argv)
         assert(!fs::exists(seabass::pathFromUtf8(archiveOnly)));
 
         const PlaybackShift fromArchive = playbackShiftFor(archiveOnly, GridTimeline::Rekordbox);
-        assert(near(fromArchive.cuesMs, disk.cuesMs));
-        assert(near(fromArchive.beatsMs, disk.beatsMs));
-        assert(near(fromArchive.cuesMs, Lame44100Ms));
+        assert(closeTo(fromArchive.cuesMs, disk.cuesMs));
+        assert(closeTo(fromArchive.beatsMs, disk.beatsMs));
+        assert(closeTo(fromArchive.cuesMs, Lame44100Ms));
         const PlaybackShift engineGrid = playbackShiftFor(archiveOnly, GridTimeline::Engine);
-        assert(near(engineGrid.cuesMs, disk.cuesMs));
+        assert(closeTo(engineGrid.cuesMs, disk.cuesMs));
         assert(engineGrid.beatsMs == 0.0);
         fs::remove_all(scratch);
         std::cout << "an archive entry with 1.5 MB of ID3v2 tags gives the disk file's shift OK\n";
@@ -280,7 +280,7 @@ int main(int argc, char **argv)
             playbackShiftFor(seabass::pathToUtf8(scratch / "cache" / "track.mp3"), GridTimeline::Rekordbox);
         const unsigned long long read = bytesReadSoFar() - before;
         std::cout << "20 MB of ID3v2 tags in an archive: " << read << " bytes read for the shift\n";
-        assert(near(shift.cuesMs, Lame44100Ms));
+        assert(closeTo(shift.cuesMs, Lame44100Ms));
         assert(read < 200'000);
         fs::remove_all(scratch);
     }

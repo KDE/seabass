@@ -61,7 +61,7 @@ fs::path g_fixtures;
 // rekordbox plays: 2257 samples at 44.1 kHz.
 constexpr double LameShiftMs = 2257 * 1000.0 / 44100;
 
-bool near(double a, double b, double tolerance = 1e-6)
+bool closeTo(double a, double b, double tolerance = 1e-6)
 {
     return std::abs(a - b) < tolerance;
 }
@@ -172,19 +172,19 @@ void assertReadsBack(const Track &t, double shiftMs)
     const CuePoint *loop = find(t.cues, CuePoint::Kind::Hot, 2, true);
     const CuePoint *memory = find(t.cues, CuePoint::Kind::Memory, 0, false);
     assert(hot && loop && memory);
-    assert(near(hot->positionMs, 5000.0 + shiftMs));
-    assert(near(loop->positionMs, 10000.0 + shiftMs));
-    assert(near(loop->loopEndMs, 14000.0 + shiftMs));
-    assert(near(memory->positionMs, 8000.0 + shiftMs));
+    assert(closeTo(hot->positionMs, 5000.0 + shiftMs));
+    assert(closeTo(loop->positionMs, 10000.0 + shiftMs));
+    assert(closeTo(loop->loopEndMs, 14000.0 + shiftMs));
+    assert(closeTo(memory->positionMs, 8000.0 + shiftMs));
 }
 
 // `samplesPerMs`: the file's sample rate in kHz, what Engine counts in.
 void assertStored(const Raw &r, double shiftMs, double samplesPerMs = 44.1)
 {
-    assert(near(r.hotCue, (5000.0 - shiftMs) * samplesPerMs, 1e-3));
-    assert(near(r.loopStart, (10000.0 - shiftMs) * samplesPerMs, 1e-3));
-    assert(near(r.loopEnd, (14000.0 - shiftMs) * samplesPerMs, 1e-3));
-    assert(near(r.mainCue, (8000.0 - shiftMs) * samplesPerMs, 1e-3));
+    assert(closeTo(r.hotCue, (5000.0 - shiftMs) * samplesPerMs, 1e-3));
+    assert(closeTo(r.loopStart, (10000.0 - shiftMs) * samplesPerMs, 1e-3));
+    assert(closeTo(r.loopEnd, (14000.0 - shiftMs) * samplesPerMs, 1e-3));
+    assert(closeTo(r.mainCue, (8000.0 - shiftMs) * samplesPerMs, 1e-3));
 }
 
 // A copy of the anonymized fixture's Engine library (schema 3.0.2,
@@ -318,13 +318,13 @@ int main(int argc, char **argv)
         writer.writeHotCues(before.sourceId, theCues());
 
         const Raw r = raw(lib, before.sourceId);
-        assert(near(r.hotCue, 220500.0 - 2257.0, 1e-3));
+        assert(closeTo(r.hotCue, 220500.0 - 2257.0, 1e-3));
         assertStored(r, LameShiftMs);
 
         const Track after = readOne(lib);
         assertReadsBack(after, 0.0);
-        assert(near(after.cueTimelineShiftMs, LameShiftMs));
-        assert(near(after.cueTimelineShiftMs, 51.18, 0.01));
+        assert(closeTo(after.cueTimelineShiftMs, LameShiftMs));
+        assert(closeTo(after.cueTimelineShiftMs, 51.18, 0.01));
 
         // Written back as read, nothing moves: read, write, read again.
         LibdjinteropEngineCueWriter again(seabass::pathToUtf8(lib.root));
@@ -397,7 +397,7 @@ int main(int argc, char **argv)
         seeing.fillCues(tracks);
         assert(asked == 1);
         assertReadsBack(tracks.front(), 0.0);
-        assert(near(tracks.front().cueTimelineShiftMs, LameShiftMs));
+        assert(closeTo(tracks.front().cueTimelineShiftMs, LameShiftMs));
         seeing.fillCues(tracks);
         assertReadsBack(tracks.front(), 0.0);
         std::cout << "case 5 (fillCues moves by the difference) OK\n";
@@ -453,7 +453,7 @@ int main(int argc, char **argv)
         // One the shift leaves after 0 is kept and not counted.
         memory.positionMs = 60.0;
         writer.writeHotCues(before.sourceId, {hot, memory});
-        assert(near(raw(lib, before.sourceId).mainCue, (60.0 - LameShiftMs) * 44.1, 1e-3));
+        assert(closeTo(raw(lib, before.sourceId).mainCue, (60.0 - LameShiftMs) * 44.1, 1e-3));
         assert(writer.memoryCuesDroppedByLeadInShift() == 1);
         std::cout << "case 8 (a memory cue inside the lead-in is left out and counted) OK\n";
     }
@@ -468,7 +468,7 @@ int main(int argc, char **argv)
         const Track before = readOne(lib);
         const auto lavc = seabass::infrastructure::audio::readMp3LeadIn(
             seabass::pathToUtf8(g_fixtures / "ffmpeg-lavc-44100.mp3"));
-        assert(lavc && near(seabass::domain::engineToRekordboxOffsetMs(*lavc), 1105 * 1000.0 / 44100));
+        assert(lavc && closeTo(seabass::domain::engineToRekordboxOffsetMs(*lavc), 1105 * 1000.0 / 44100));
         int asked = 0;
         LibdjinteropEngineCueWriter writer(seabass::pathToUtf8(lib.root));
         writer.setLeadInSource([&](const std::string &file) {
@@ -498,7 +498,7 @@ int main(int argc, char **argv)
         later.positionMs = 8000.0;
         const Library lib = makeLibrary("creator-main-cue", "lame-cbr-44100.mp3", {hot, inside, atStart, later});
         const Raw r = raw(lib, readOne(lib).sourceId);
-        assert(near(r.mainCue, (8000.0 - LameShiftMs) * 44.1, 1e-3) && "the cue Engine can hold");
+        assert(closeTo(r.mainCue, (8000.0 - LameShiftMs) * 44.1, 1e-3) && "the cue Engine can hold");
         assert(lib.created.cuesCopied == 2 && "the hot cue and the one main cue");
         assert(lib.created.memoryCuesDroppedByLeadInShift == 1);
         std::cout << "case 10 (Create Engine Library: the main cue by the writer's rule) OK\n";
@@ -525,7 +525,7 @@ int main(int argc, char **argv)
             const auto loops = loopsOf(lib);
             assert(loops.size() > 2 && loops[1]);
             assert(loops[1]->start_sample_offset == 0.0);
-            assert(near(loops[1]->end_sample_offset, (5000.0 - LameShiftMs) * 44.1, 1e-3));
+            assert(closeTo(loops[1]->end_sample_offset, (5000.0 - LameShiftMs) * 44.1, 1e-3));
             assert(!loops[2] && "the loop inside the lead-in is left out");
         };
 
@@ -562,7 +562,7 @@ int main(int argc, char **argv)
         LibdjinteropEngineReader reader(seabass::pathToUtf8(copy));
         reader.setAudioRoot(seabass::pathToUtf8(lib.root));
         const Track t = seabass::application::ScanLibrary(reader).execute().front();
-        assert(near(t.cueTimelineShiftMs, LameShiftMs) && "the copy's cues are shifted by the real file's lead-in");
+        assert(closeTo(t.cueTimelineShiftMs, LameShiftMs) && "the copy's cues are shifted by the real file's lead-in");
         assertReadsBack(t, 0.0);
         assert(t.filePath == seabass::pathToUtf8((copy / "song.mp3").lexically_normal())
                && "the row's path still names the library that was read");
@@ -573,7 +573,7 @@ int main(int argc, char **argv)
         again.setAudioRoot(seabass::pathToUtf8(lib.root));
         std::vector<Track> rows = {filled};
         again.fillCues(rows);
-        assert(near(rows.front().cueTimelineShiftMs, LameShiftMs));
+        assert(closeTo(rows.front().cueTimelineShiftMs, LameShiftMs));
         assertReadsBack(rows.front(), 0.0);
         std::cout << "case 12 (a copy of the library, lead-in from the real library's audio) OK\n";
     }
@@ -620,7 +620,7 @@ int main(int argc, char **argv)
         auto tracks = seabass::application::ScanLibrary(reader).execute();
         assert(tracks.size() == 3);
         for (const Track &t : tracks) {
-            assert(near(t.cueTimelineShiftMs, LameShiftMs) && "every row read under the setting the pass began with");
+            assert(closeTo(t.cueTimelineShiftMs, LameShiftMs) && "every row read under the setting the pass began with");
             assertReadsBack(t, 0.0);
         }
         assert(reader.correctsMp3CueTiming() && "the reader says which setting its last pass used");
@@ -644,7 +644,7 @@ int main(int argc, char **argv)
         LibdjinteropEngineReader handed(seabass::pathToUtf8(root));
         handed.setCorrectMp3CueTiming(true);
         for (const Track &t : seabass::application::ScanLibrary(handed).execute()) {
-            assert(near(t.cueTimelineShiftMs, LameShiftMs) && "the setting handed in, not the policy's");
+            assert(closeTo(t.cueTimelineShiftMs, LameShiftMs) && "the setting handed in, not the policy's");
         }
         MatchingPolicy::reset();
         std::cout << "case 13 (the correction setting is taken once per pass) OK\n";
@@ -694,7 +694,7 @@ int main(int argc, char **argv)
             seabass::pathToUtf8(g_fixtures / "lame-cbr-48000.mp3"));
         assert(leadIn && leadIn->sampleRate == 48000);
         const double shift48 = seabass::domain::engineToRekordboxOffsetMs(*leadIn);
-        assert(near(shift48, 2257 * 1000.0 / 48000, 0.01));
+        assert(closeTo(shift48, 2257 * 1000.0 / 48000, 0.01));
 
         const Library lib = makeLibrary("creator-48k", "lame-cbr-48000.mp3", theCues());
         const Raw r = raw(lib, readOne(lib).sourceId);
@@ -728,12 +728,12 @@ int main(int argc, char **argv)
         });
         const Raw r = raw(lib, readOne(lib).sourceId);
         std::cout << "case 16: hot cue stored at " << r.hotCue << " samples, expected 400\n";
-        assert(near(r.hotCue, 400.0, 1e-6));
+        assert(closeTo(r.hotCue, 400.0, 1e-6));
         assert(asked.size() == 1 && asked.front() == lib.file);
 
         const Library blind = makeLibrary("creator-wav-unknown", "silence.wav", {hot},
                                           [](const std::string &) { return std::optional<double>(); });
-        assert(near(raw(blind, readOne(blind).sourceId).hotCue, 50.0 * 44.1, 1e-6));
+        assert(closeTo(raw(blind, readOne(blind).sourceId).hotCue, 50.0 * 44.1, 1e-6));
         std::cout << "case 16 (Create Engine Library: a WAV at the source's rate, else 44.1 kHz) OK\n";
     }
 
@@ -760,11 +760,11 @@ int main(int argc, char **argv)
         assert(hot);
         std::cout << "case 17: marked row's hot cue " << pad << " read at " << hot->positionMs << " ms, stored "
                   << storedMs << " ms\n";
-        assert(near(hot->positionMs, storedMs, 1e-6));
+        assert(closeTo(hot->positionMs, storedMs, 1e-6));
         assert(marked.cueTimelineShiftMs == 0.0);
         assert(marked.engineCuesOnRekordboxTimeline);
         // The writer still takes the file's shift off: the planners' shift.
-        assert(near(marked.engineCueWriteShiftMs, LameShiftMs));
+        assert(closeTo(marked.engineCueWriteShiftMs, LameShiftMs));
         // Only rows with cues say so.
         const Track uncued = trackOf(reader.readTracks(), 1);
         assert(uncued.cues.empty() && !uncued.engineCuesOnRekordboxTimeline);
@@ -779,7 +779,7 @@ int main(int argc, char **argv)
         seeing.setLeadInSource(lameLeadIn());
         seeing.fillCues(tracks);
         const Track filled = trackOf(tracks, id);
-        assert(near(find(filled.cues, CuePoint::Kind::Hot, pad, false)->positionMs, storedMs, 1e-6));
+        assert(closeTo(find(filled.cues, CuePoint::Kind::Hot, pad, false)->positionMs, storedMs, 1e-6));
         assert(filled.cueTimelineShiftMs == 0.0);
         assert(filled.engineCuesOnRekordboxTimeline);
 
@@ -787,8 +787,8 @@ int main(int argc, char **argv)
         const Track unmarked = trackOf(reader.readTracks(), id);
         std::cout << "case 17: unmarked, read at " << find(unmarked.cues, CuePoint::Kind::Hot, pad, false)->positionMs
                   << " ms\n";
-        assert(near(find(unmarked.cues, CuePoint::Kind::Hot, pad, false)->positionMs, storedMs + LameShiftMs, 1e-6));
-        assert(near(unmarked.cueTimelineShiftMs, LameShiftMs));
+        assert(closeTo(find(unmarked.cues, CuePoint::Kind::Hot, pad, false)->positionMs, storedMs + LameShiftMs, 1e-6));
+        assert(closeTo(unmarked.cueTimelineShiftMs, LameShiftMs));
         assert(!unmarked.engineCuesOnRekordboxTimeline);
         // fillCues() over what was read while the row was marked: the mark
         // goes with the positions read, so a row whose cues fillCues() does
@@ -798,9 +798,9 @@ int main(int argc, char **argv)
         later.setLeadInSource(lameLeadIn());
         later.fillCues(tracks);
         const Track refilled = trackOf(tracks, id);
-        assert(near(find(refilled.cues, CuePoint::Kind::Hot, pad, false)->positionMs, storedMs, 1e-6));
+        assert(closeTo(find(refilled.cues, CuePoint::Kind::Hot, pad, false)->positionMs, storedMs, 1e-6));
         assert(refilled.engineCuesOnRekordboxTimeline && refilled.cueTimelineShiftMs == 0.0);
-        assert(near(refilled.engineCueWriteShiftMs, LameShiftMs) && near(filled.engineCueWriteShiftMs, LameShiftMs));
+        assert(closeTo(refilled.engineCueWriteShiftMs, LameShiftMs) && closeTo(filled.engineCueWriteShiftMs, LameShiftMs));
 
         // A row whose cues fillCues() does read again (row 17 records no
         // sample rate, so a sample rate source has them read at the
@@ -818,7 +818,7 @@ int main(int argc, char **argv)
         const std::int64_t emptied = 73;
         assert(markOf(copy.mdb, emptied) == 1);
         assert(trackOf(again, emptied).engineCuesOnRekordboxTimeline
-               && near(trackOf(again, emptied).engineCueWriteShiftMs, LameShiftMs));
+               && closeTo(trackOf(again, emptied).engineCueWriteShiftMs, LameShiftMs));
         {
             LibdjinteropEngineCueWriter clearing(seabass::pathToUtf8(copy.lib.root));
             clearing.setLeadInSource([](const std::string &) { return std::optional<seabass::domain::Mp3LeadIn>(); });
@@ -832,7 +832,7 @@ int main(int argc, char **argv)
         std::cout << "case 17: re-read row's hot cue " << unratedPad << " at "
                   << find(reRead.cues, CuePoint::Kind::Hot, unratedPad, false)->positionMs << " ms\n";
         assert(!reRead.engineCuesOnRekordboxTimeline && "the mark as it is now");
-        assert(near(find(reRead.cues, CuePoint::Kind::Hot, unratedPad, false)->positionMs,
+        assert(closeTo(find(reRead.cues, CuePoint::Kind::Hot, unratedPad, false)->positionMs,
                     unratedOffset / 44100.0 * 1000.0 + LameShiftMs, 1e-6));
         const Track emptiedRow = trackOf(again, emptied);
         assert(emptiedRow.cues.empty() && markOf(copy.mdb, emptied) == 1);
@@ -871,19 +871,19 @@ int main(int argc, char **argv)
         const double shiftSamples = LameShiftMs / 1000.0 * rate;
         for (std::size_t i = 0; i < storedBefore.size(); ++i) {
             std::cout << "case 18: stored " << storedBefore[i] << " -> " << storedAfter[i] << " samples\n";
-            assert(near(storedAfter[i], storedBefore[i] - shiftSamples, 1e-3));
+            assert(closeTo(storedAfter[i], storedBefore[i] - shiftSamples, 1e-3));
         }
 
         const Track after = trackOf(reader.readTracks(), id);
-        assert(near(after.cueTimelineShiftMs, LameShiftMs));
+        assert(closeTo(after.cueTimelineShiftMs, LameShiftMs));
         assert(after.cues.size() == before.cues.size());
         const double oneSampleMs = 1000.0 / rate;
         for (const CuePoint &cue : before.cues) {
             const CuePoint *again = find(after.cues, cue.kind, cue.hotCueNumber, cue.isLoop);
             assert(again);
-            assert(near(again->positionMs, cue.positionMs, oneSampleMs));
+            assert(closeTo(again->positionMs, cue.positionMs, oneSampleMs));
             if (cue.isLoop) {
-                assert(near(again->loopEndMs, cue.loopEndMs, oneSampleMs));
+                assert(closeTo(again->loopEndMs, cue.loopEndMs, oneSampleMs));
             }
         }
         std::cout << "case 18 (a marked row read, written back, read again) OK\n";

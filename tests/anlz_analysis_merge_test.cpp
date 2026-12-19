@@ -113,11 +113,11 @@ int main()
 
     // 1.
     {
-        std::vector<double> near = oldBeats;
-        for (double &t : near) {
+        std::vector<double> nearBeats = oldBeats;
+        for (double &t : nearBeats) {
             t += 5.0;
         }
-        const NewAnlzFiles built = builtFor(near, durationMs);
+        const NewAnlzFiles built = builtFor(nearBeats, durationMs);
         const auto merged = mergeTrackAnlzFiles(old, built.dat, built.ext, built.twoEx);
         assert(merged && merged->files.dat && merged->files.ext && merged->files.twoEx);
         assert(merged->phrasesKept && !merged->phrasesRemoved);
@@ -139,7 +139,7 @@ int main()
         assert(find(*merged->files.dat, "PPTH")->rawBytes == find(*old.dat, "PPTH")->rawBytes);
         assert(find(builtDat, "PPTH")->rawBytes != find(*old.dat, "PPTH")->rawBytes);
         const std::vector<double> mergedBeats = pqtzBeatTimes(*merged->files.dat);
-        assert(mergedBeats.size() == near.size() && std::abs(mergedBeats[10] - near[10]) < 1.0);
+        assert(mergedBeats.size() == nearBeats.size() && std::abs(mergedBeats[10] - nearBeats[10]) < 1.0);
         std::cout << "case 1 (grid and waveforms replaced, every other section byte for byte, phrases kept) OK\n";
     }
 
@@ -226,11 +226,11 @@ int main()
 
     // 7.
     {
-        std::vector<double> near = oldBeats;
-        for (double &t : near) {
+        std::vector<double> nearBeats = oldBeats;
+        for (double &t : nearBeats) {
             t -= 3.0;
         }
-        const NewAnlzFiles built = builtFor(near, durationMs);
+        const NewAnlzFiles built = builtFor(nearBeats, durationMs);
         const auto merged = mergeTrackAnlzFiles(old, built.dat, built.ext, built.twoEx);
         merged->files.dat->writeRaw(datPath);
         merged->files.ext->writeRaw(extPath);

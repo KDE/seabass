@@ -35,7 +35,7 @@ namespace
 
 constexpr double MB = 1024.0 * 1024.0;
 
-bool near(double a, double b)
+bool closeTo(double a, double b)
 {
     return std::fabs(a - b) < 1e-9 * std::max(1.0, std::fabs(b));
 }
@@ -66,10 +66,10 @@ void testMeasuredCostsPreferThisPort()
     s.push_back(sample("2026-12-05", "3-2", WriteSpeedSample::kEngineEdit, 0.5));
     s.push_back(sample("2026-12-05", "2-1", WriteSpeedSample::kFold, 0.43));
     const MeasuredWriteCosts c = measuredWriteCostsFor(s, here);
-    assert(c.writeBytesPerSec && near(*c.writeBytesPerSec, 9 * MB));
+    assert(c.writeBytesPerSec && closeTo(*c.writeBytesPerSec, 9 * MB));
     // None in this port: another port's figure beats none at all.
-    assert(c.engineEditSeconds && near(*c.engineEditSeconds, 0.5));
-    assert(c.foldSeconds && near(*c.foldSeconds, 0.43));
+    assert(c.engineEditSeconds && closeTo(*c.engineEditSeconds, 0.5));
+    assert(c.foldSeconds && closeTo(*c.foldSeconds, 0.43));
     assert(!c.oneLibraryEditSeconds);
 
     // The same port at another link speed is another place.
@@ -87,15 +87,15 @@ void testMedianOfTheNewestTen()
     addWrites(s, "2-1", 10, 20 * MB, 11); // the newest ten
     int found = 0;
     const auto median = recentMedian(s, here, WriteSpeedSample::kWrite, kWriteSpeedMedianOf, &found);
-    assert(found == 10 && median && near(*median, 20 * MB));
+    assert(found == 10 && median && closeTo(*median, 20 * MB));
 
     std::vector<WriteSpeedSample> even;
     even.push_back(sample("2026-12-01", "2-1", WriteSpeedSample::kWrite, 2 * MB));
     even.push_back(sample("2026-12-02", "2-1", WriteSpeedSample::kWrite, 4 * MB));
-    assert(near(*recentMedian(even, here, WriteSpeedSample::kWrite, 10), 3 * MB));
+    assert(closeTo(*recentMedian(even, here, WriteSpeedSample::kWrite, 10), 3 * MB));
     // A zero is never a measurement.
     even.push_back(sample("2026-12-03", "2-1", WriteSpeedSample::kWrite, 0.0));
-    assert(near(*recentMedian(even, here, WriteSpeedSample::kWrite, 10), 3 * MB));
+    assert(closeTo(*recentMedian(even, here, WriteSpeedSample::kWrite, 10), 3 * MB));
 }
 
 void testBaseline()
@@ -106,13 +106,13 @@ void testBaseline()
     assert(!nextBaseline(s, here, "2026-12-10T00:00:00Z"));  // fewer than ten
     addWrites(s, "2-1", 1, 10 * MB, 10);
     auto b = nextBaseline(s, here, "2026-12-10T00:00:00Z");
-    assert(b && b->kind == WriteSpeedSample::kBaseline && near(b->value, 10 * MB));
+    assert(b && b->kind == WriteSpeedSample::kBaseline && closeTo(b->value, 10 * MB));
     s.push_back(*b);
 
     // Somewhat slower: the baseline holds, dated today.
     addWrites(s, "2-1", 10, 8 * MB, 11);
     b = nextBaseline(s, here, "2026-12-20T00:00:00Z");
-    assert(b && near(b->value, 10 * MB) && b->measuredAtUtc == "2026-12-20T00:00:00Z");
+    assert(b && closeTo(b->value, 10 * MB) && b->measuredAtUtc == "2026-12-20T00:00:00Z");
     s.push_back(*b);
 
     // Much slower: no new date, so "until <month>" keeps saying when it was last fast.
@@ -123,7 +123,7 @@ void testBaseline()
     // Faster: the baseline rises.
     addWrites(s, "2-1", 10, 12 * MB, 21);
     b = nextBaseline(s, here, "2026-12-30T00:00:00Z");
-    assert(b && near(b->value, 12 * MB));
+    assert(b && closeTo(b->value, 12 * MB));
 }
 
 void testSlowWriteWarning()
@@ -137,7 +137,7 @@ void testSlowWriteWarning()
     std::vector<WriteSpeedSample> half = s;
     addWrites(half, "2-1", 10, 5 * MB, 11);  // exactly half: warned
     auto w = slowWriteWarningFor(half, here, "2026-12-22T00:00:00Z");
-    assert(w && near(w->nowBytesPerSec, 5 * MB) && near(w->baselineBytesPerSec, 10 * MB));
+    assert(w && closeTo(w->nowBytesPerSec, 5 * MB) && closeTo(w->baselineBytesPerSec, 10 * MB));
     assert(w->baselineUntilUtc == "2026-11-20T12:00:00Z");
     assert(!w->otherPortBytesPerSec);
 
@@ -156,7 +156,7 @@ void testSlowWriteWarning()
     std::vector<WriteSpeedSample> other = half;
     addWrites(other, "3-2", 3, 11 * MB, 18);
     w = slowWriteWarningFor(other, here, "2026-12-22T00:00:00Z");
-    assert(w && w->otherPortBytesPerSec && near(*w->otherPortBytesPerSec, 11 * MB));
+    assert(w && w->otherPortBytesPerSec && closeTo(*w->otherPortBytesPerSec, 11 * MB));
 
     std::vector<WriteSpeedSample> stale = half;
     for (int i = 0; i < 3; ++i) {
@@ -202,13 +202,13 @@ void testHistoryFile(const fs::path &root)
         writes += s.kind == WriteSpeedSample::kWrite ? 1 : 0;
         if (s.kind == WriteSpeedSample::kBaseline) {
             ++baselines;
-            assert(near(s.value, 2 * MB) && s.measuredAtUtc == "2026-12-02T00:00:00Z");
+            assert(closeTo(s.value, 2 * MB) && s.measuredAtUtc == "2026-12-02T00:00:00Z");
         }
-        assert(s.port == "2-1" && near(s.usbSpeedMbps, 480.0));
+        assert(s.port == "2-1" && closeTo(s.usbSpeedMbps, 480.0));
     }
     assert(writes == StickWriteSpeedHistory::kKeep && baselines == 1);
     // The oldest went, the newest stayed, in order.
-    assert(near(a[writes - 1].value, 7 * MB));
+    assert(closeTo(a[writes - 1].value, 7 * MB));
     const auto b = StickWriteSpeedHistory(file).forStick("B");
     assert(b.size() == 1 && b[0].kind == WriteSpeedSample::kFold);
 
