@@ -1697,7 +1697,8 @@ TestCase {
         const t = stickWithTwoPlaylistsOfOneSpelling();
         const planned = createTemporaryObject(plannedSpyComponent, testCase, {target: t.browse});
         const refused = "\"Crate/Own\" is not deleted: rekordbox, OneLibrary and Engine have different playlists that "
-            + "read the same, and Seabass cannot tell which one you mean. Scan the stick again, then delete it once more.";
+            + "read the same, and Seabass cannot tell which one you mean. Scan the stick again, then delete it "
+            + "from its row in Browse.";
         verify(!edited(t.browse, t.browse.deletePlaylist(t.pioneer, t.engine, "Crate/Own")));
         compare(t.browse.errorMessage, refused);
         verify(!edited(t.browse, t.browse.planDeleteWithTracks(t.pioneer, t.engine, "Crate/Own")));
@@ -1736,6 +1737,38 @@ TestCase {
         compare(JSON.stringify(playlistFilesOf(t.stick, "engine", "Crate/Own")), JSON.stringify([t.engines]),
                 "Engine's stays with its track");
         browse.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // Renamed and deleted in one batch, asked without titles: the save goes
+    // by the ones the stick has, with the new name. OneLibrary's, put in
+    // the place of the one meant after the delete was staged, only reads
+    // the same and stays.
+    function test_aDeleteOfARenamedPlaylistStillKnowsItsTitlesAtSave_data() {
+        return [{tag: "plain", withTracks: false}, {tag: "with its tracks", withTracks: true}];
+    }
+    function test_aDeleteOfARenamedPlaylistStillKnowsItsTitlesAtSave(data) {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        compare(stickFixture.plantPlaylist(stick, "Crate/Own", ["rekordbox", "onelibrary"], 1, ["Crate", "Own"]).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Crate/Own", "Mine", ["Crate", "Own"])),
+               browse.errorMessage);
+        verify(edited(browse, data.withTracks ? browse.deletePlaylistWithTracks(pioneer, engine, "Crate/Mine", -1)
+                                              : browse.deletePlaylist(pioneer, engine, "Crate/Mine")), browse.errorMessage);
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Own", "Elsewhere"));
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 002", "Crate/Mine"));
+        const summary = saveAndWait(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        const rekordbox = stickFixture.playlistsIn(stick, "rekordbox");
+        verify(rekordbox.indexOf("Crate/Mine") < 0 && rekordbox.indexOf("Crate/Own") < 0, "rekordbox's is gone");
+        verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Crate/Mine") >= 0, "OneLibrary's, another, stays");
+        verify(summary.notes.indexOf("\"Crate/Mine\" was not deleted in OneLibrary: there it is another playlist") >= 0,
+               summary.notes);
+        browse.discardLeftOverEdits(pioneer, engine);
     }
 
     // Deleted under the new name its folder has in this batch, a playlist

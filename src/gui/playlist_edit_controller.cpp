@@ -111,12 +111,22 @@ DeleteReach deleteReach(const PlaylistWhereabouts &where, const std::optional<do
     return reach;
 }
 
+// A delete without titles would take whatever the path finds at Save (#324).
+QString titlesUnknown(const QString &playlist)
+{
+    return QStringLiteral("\"%1\" is not deleted: Seabass could not read which folders it lies in, so it cannot tell "
+                          "it from another playlist that reads the same. Scan the stick again, then delete it from its "
+                          "row in Browse.")
+        .arg(playlist);
+}
+
 // Why nothing of `playlist` is deleted, or "".
 QString deleteRefusal(const QString &playlist, const DeleteReach &reach)
 {
     if (!reach.undecided.isEmpty()) {
         return QStringLiteral("\"%1\" is not deleted: %2 have different playlists that read the same, and Seabass "
-                              "cannot tell which one you mean. Scan the stick again, then delete it once more.")
+                              "cannot tell which one you mean. Scan the stick again, then delete it from its row in "
+                              "Browse.")
             .arg(playlist, spokenNames(reach.undecided));
     }
     return reach.libraries.isEmpty() ? QStringLiteral("\"%1\" is not deleted. %2").arg(playlist, reach.why) : QString();
@@ -2100,8 +2110,13 @@ bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const 
             setErrorMessage(refusal);
             return;
         }
+        const auto only = titlesAtSave(playlist, titles, reach);
+        if (!only) {
+            setErrorMessage(titlesUnknown(playlist));
+            return;
+        }
         auto change = std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, name, reach.libraries);
-        change->onlyOf(titlesAtSave(playlist, titles, reach));
+        change->onlyOf(only);
         change->sayLeftAlone(reach.folders, reach.holding, reach.others);  // said by the save's summary as well
         if (!m_session->stage(std::move(change))) {
             return;  // the session reported why (another page's edits)
@@ -2262,8 +2277,13 @@ bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPa
         // only then is a track of it in no playlist.
         const QString deleteId = DeletePlaylistChange::idFor(name);
         const QString tracksId = DeleteTracksChange::idForPlaylist(name);
+        const auto only = titlesAtSave(playlist, titles, reach);
+        if (!only) {
+            setErrorMessage(titlesUnknown(playlist));
+            return;
+        }
         auto change = std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, name, reach.libraries);
-        change->onlyOf(titlesAtSave(playlist, titles, reach));
+        change->onlyOf(only);
         change->sayLeftAlone(reach.folders, reach.holding, reach.others);  // said by the save's summary as well
         if (!m_session->stage(std::move(change))) {
             return;  // the session reported why (another page's edits)
@@ -2849,7 +2869,23 @@ std::optional<domain::PlaylistPath> PlaylistEditController::titlesAtSave(const Q
     if (!titles.isEmpty() && titles.join(QLatin1Char('/')) == shown) {
         return domain::PlaylistPath::of(toStdTitles(titles));
     }
-    return stickPathOf(shown) == shown ? reach.path : std::nullopt;
+    const Rename *r = renameGiving(shown);
+    if (!r || !reach.path) {
+        return reach.path;
+    }
+    // Looked up under the stick's name: by this change's turn the save has
+    // renamed it, or the folder it lies in, so that title is the new one.
+    std::vector<std::string> renamed = reach.path->titles();
+    QString above;
+    for (std::string &title : renamed) {
+        const QString stick = QString::fromStdString(title);
+        if (above + stick == r->from && r->to.startsWith(above)) {
+            title = r->to.mid(above.size()).toStdString();
+            return domain::PlaylistPath::of(std::move(renamed));
+        }
+        above += stick + QLatin1Char('/');
+    }
+    return std::nullopt;
 }
 
 QString PlaylistEditController::keptTitles(const QString &shown, const QStringList &titles, const PlaylistReach &reach) const

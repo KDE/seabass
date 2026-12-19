@@ -510,7 +510,8 @@ public:
 
     // Only the playlist of these titles: a library where the node at the
     // path has others by the time of the save is left alone, and said
-    // (#324). Without this, whatever the path finds is deleted.
+    // (#324). Without this, a path with a "/" in several libraries is
+    // refused at Save; in one library, whatever the path finds is deleted.
     void onlyOf(std::optional<domain::PlaylistPath> path) { m_path = std::move(path); }
 
     // Staged as part of a folder's delete: refused, before the save writes

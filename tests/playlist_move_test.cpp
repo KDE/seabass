@@ -652,7 +652,9 @@ std::shared_ptr<PendingChange> dropFolder(const Stick &k, const std::string &pat
 
 std::shared_ptr<PendingChange> dropPlaylist(const Stick &k, const std::string &path)
 {
-    return std::make_shared<DeletePlaylistChange>(k.pioneerQ, k.libraryQ, path, k.list);
+    auto change = std::make_shared<DeletePlaylistChange>(k.pioneerQ, k.libraryQ, path, k.list);
+    change->onlyOf(domain::PlaylistPath::of(split(path)));
+    return change;
 }
 
 // Presses Cancel while the save runs, between the changes around it.
@@ -1475,6 +1477,7 @@ int main(int argc, char **argv)
     const auto guardedPlaylist = [](const Stick &k, const std::string &path,
                                     const std::shared_ptr<const FolderDeleteGuard> &guard) {
         auto change = std::make_shared<DeletePlaylistChange>(k.pioneerQ, k.libraryQ, path, k.list);
+        change->onlyOf(domain::PlaylistPath::of(split(path)));
         change->guardFolder(guard);
         return change;
     };

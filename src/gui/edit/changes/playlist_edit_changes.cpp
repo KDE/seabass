@@ -1979,6 +1979,17 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                            "menu, Keep this folder), then choose Delete folder again to see what it holds.")
                 .arg(folder, m_guardRefusal));
     }
+    // "A/B" names two playlists, and each library may have another: without
+    // the titles the path would delete both (#324).
+    const bool oneReading = m_playlist.find('/') == std::string::npos;  // path-ok: only asks whether it can be two, never splits
+    if (!m_path && m_libraries.size() > 1 && !oneReading) {
+        ctx.log().record("playlist-delete: \"" + m_playlist + "\" refused before writing: no titles to tell it by");
+        return ChangeOutcome::failure(
+            QStringLiteral("\"%1\" is not deleted, nothing of it was changed: the save was not told which folders it "
+                           "lies in, so it cannot tell it from another playlist that reads the same. Keep the playlist "
+                           "(its menu, Keep this playlist), scan the stick again, then delete it from its row in Browse.")
+                .arg(QString::fromStdString(m_playlist)));
+    }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int deleted = 0;
     // Left alone for what the node is there: a folder, or a playlist
@@ -2005,11 +2016,16 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, m_label);
             engineListId = engineListIdOf(session.writeRoot(), m_playlist);
             if (engineListId && m_path) {
-                for (const auto &info : infrastructure::engine::listEnginePlaylistsInPlayerOrder(session.writeRoot())) {
-                    if (info.path == m_playlist && isAnother("engine", info.titles)) {
-                        engineListId.reset();
-                        break;
-                    }
+                const auto nodes = infrastructure::engine::listEnginePlaylistsInPlayerOrder(session.writeRoot());
+                const auto node = std::find_if(nodes.begin(), nodes.end(),
+                                               [&](const auto &info) { return info.path == m_playlist; });
+                if (node == nodes.end()) {
+                    throw std::runtime_error("Engine's playlist \"" + m_playlist
+                                             + "\" is there but not in its playlist list, so nothing of it was "
+                                               "deleted. Scan the stick again, then delete it once more.");
+                }
+                if (isAnother("engine", node->titles)) {
+                    engineListId.reset();
                 }
             }
         }

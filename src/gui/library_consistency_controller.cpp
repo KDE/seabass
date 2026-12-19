@@ -2900,8 +2900,8 @@ void LibraryConsistencyController::onDeleteLookupFinished()
     // The findings go by the name alone: two playlists that only read the
     // same are one entry here, and which is meant is not known (#324).
     if (!reach.undecided.isEmpty()) {
-        setErrorMessage(QStringLiteral("\"%1\" is not deleted: %2 have different playlists that read the same. "
-                                       "Delete the one you mean in Browse.")
+        setErrorMessage(QStringLiteral("\"%1\" is not deleted: the playlists of that name in %2 are not all the same "
+                                       "one, they only read the same. Delete the one you mean in Browse.")
                             .arg(playlist, spoken(reach.undecided)));
         return;
     }
@@ -2920,6 +2920,13 @@ void LibraryConsistencyController::onDeleteLookupFinished()
     }
     if (deletedFrom.isEmpty()) {
         setErrorMessage(QStringLiteral("\"%1\" is not deleted. %2").arg(playlist, stays.join(QLatin1Char(' '))));
+        return;
+    }
+    // Without them Save would delete whatever the path finds by then.
+    if (!reach.path) {
+        setErrorMessage(QStringLiteral("\"%1\" is not deleted: Seabass could not read which folders it lies in, so it "
+                                       "cannot tell it from another playlist that reads the same. Delete it in Browse.")
+                            .arg(playlist));
         return;
     }
     if (!ensureSessionForStaging()) {

@@ -176,6 +176,13 @@ int main(int argc, char **argv)
 
     // 2. a03 out of Q1, in all three, by path.
     application::CancellationToken token;
+    // Deletes the playlist these titles name, as Browse stages it.
+    const auto deleteOf = [&](const std::vector<std::string> &titles, const QStringList &libraries) {
+        const auto path = domain::PlaylistPath::of(titles);
+        auto change = std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, path->shown(), libraries);
+        change->onlyOf(path);
+        return change;
+    };
     const auto save = [&](std::shared_ptr<PendingChange> change) {
         SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
         const SaveLoopResult result = runSaveLoop({change}, ctx);
@@ -226,7 +233,7 @@ int main(int argc, char **argv)
         auto result = save(std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "F1", all));
         assert(result.skippedIds.size() == 1 && "left alone everywhere: a skip");
         assert(playlistWhereabouts(pioneerQ, libraryQ, "F1/F1A").having == all && "F1A stays in all three");
-        result = save(std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "F1/F1A", all));
+        result = save(deleteOf({"F1", "F1A"}, all));
         assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
         result = save(std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "F1", all));
         assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty() && "Engine's F1, empty now, is deleted");
@@ -1409,7 +1416,7 @@ int main(int argc, char **argv)
             const QStringList pioneerOnly{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
             SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
             const SaveLoopResult deleted = runSaveLoop(
-                {std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "Dropped/Dropped tracks", pioneerOnly),
+                {deleteOf({"Dropped", "Dropped tracks"}, pioneerOnly),
                  std::make_shared<DeleteFolderChange>(pioneerQ, libraryQ, std::vector<std::string>{"Dropped"},
                                                       pioneerOnly)},
                 ctx);
@@ -2160,7 +2167,7 @@ int main(int argc, char **argv)
             db.create_root_playlist("C / D");
         }
         {
-            const auto result = save(std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "C / D", oneAndEngine));
+            const auto result = save(deleteOf({"C / D"}, oneAndEngine));
             assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
             assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "C / D") == 0 && "Engine's copy is gone");
             assert(playlistWhereabouts(pioneerQ, libraryQ, "C / D").having.isEmpty());
@@ -2204,6 +2211,14 @@ int main(int argc, char **argv)
         const PlaylistReach ofNone = playlistReach(where, std::nullopt);
         assert(ofNone.libraries.isEmpty() && ofNone.undecided == both && !ofNone.path);
 
+        // Told no titles, the save cannot tell them apart: neither goes.
+        {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, pioneerQ, libraryQ);
+            const SaveLoopResult result =
+                runSaveLoop({std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "G / H/Kid", both)}, ctx);
+            assert(result.error.contains(QStringLiteral("was not told which folders")) && result.appliedIds.isEmpty());
+            assert(playlistWhereabouts(pioneerQ, libraryQ, "G / H/Kid").having == both && "both stay");
+        }
         const auto deleted = [&](const std::optional<domain::PlaylistPath> &path) {
             auto change = std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "G / H/Kid", both);
             change->onlyOf(path);

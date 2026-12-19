@@ -814,6 +814,16 @@ bool contains(const std::string &text, const std::string &part)
     return text.find(part) != std::string::npos;
 }
 
+// Deletes the playlist these titles name, as Browse stages it.
+std::shared_ptr<PendingChange> deleteOf(const QString &pioneer, const QString &engine, const std::vector<std::string> &titles,
+                                        const QStringList &libraries)
+{
+    const auto path = domain::PlaylistPath::of(titles);
+    auto change = std::make_shared<DeletePlaylistChange>(pioneer, engine, path->shown(), libraries);
+    change->onlyOf(path);
+    return change;
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -1024,7 +1034,7 @@ int main(int argc, char **argv)
                         return rows.setTrackRating(a01.front(), 4);
                     },
                     ran),
-                std::make_shared<DeletePlaylistChange>(p, e, "F1/F1A", All),
+                deleteOf(p, e, {"F1", "F1A"}, All),
                 std::make_shared<AddToPlaylistChange>(p, e, "Q One", s.file(A10), QStringLiteral("a10"), All, 1),
             };
         };

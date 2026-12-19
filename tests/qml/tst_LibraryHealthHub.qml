@@ -1546,8 +1546,8 @@ TestCase {
         const find = (name) => controller.playlistDifferences.find((d) => d.name === name);
         verify(find("Crate/Own") !== undefined, "listed: they hold other tracks");
         deleteEverywhere(controller, "Crate/Own");
-        compare(controller.errorMessage, "\"Crate/Own\" is not deleted: rekordbox, Engine and OneLibrary have different "
-                + "playlists that read the same. Delete the one you mean in Browse.");
+        compare(controller.errorMessage, "\"Crate/Own\" is not deleted: the playlists of that name in rekordbox, Engine "
+                + "and OneLibrary are not all the same one, they only read the same. Delete the one you mean in Browse.");
         compare(find("Crate/Own").staged, "");
         compare(session.pendingCount, 0, "nothing staged");
         session.discard();
