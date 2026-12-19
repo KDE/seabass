@@ -72,6 +72,17 @@ int main()
         std::cout << "case 2b (places in words) OK\n";
     }
     {
+        // A track's names: without titles under neither of two, or its path
+        // would be listed beside them and stand for both.
+        PlaylistNames names;
+        names.count(nested);
+        assert((names.named({in("A/B", {})}) == std::set<std::string>{"A/B"}));
+        names.count(topLevel);
+        names.count(in("A/B", {}));
+        assert((names.named({in("A/B", {}), nested}) == std::set<std::string>{"A/B (B in A)"}));
+        std::cout << "case 2c (a track's names) OK\n";
+    }
+    {
         // Titles not known: of the one playlist there is, or of neither.
         PlaylistNames names;
         names.count(in("A/B", {}));

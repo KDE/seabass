@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -49,6 +50,20 @@ public:
     std::string of(const PlaylistMembership &membership) const
     {
         return shared(membership.name) ? playlistPathAndPlace(membership) : membership.name;
+    }
+
+    // The names the playlists of these memberships have in the picker. One
+    // whose titles are not known is under none of several that read the
+    // same: its path alone would stand for all of them.
+    std::set<std::string> named(const std::vector<PlaylistMembership> &memberships) const
+    {
+        std::set<std::string> names;
+        for (const PlaylistMembership &membership : memberships) {
+            if (!membership.titles.empty() || !shared(membership.name)) {
+                names.insert(of(membership));
+            }
+        }
+        return names;
     }
 
     // Whether more than one playlist has this path.

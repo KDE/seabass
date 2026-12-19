@@ -595,14 +595,12 @@ void CueOriginsController::scan(const QString &rekordboxPath, const QString &eng
             if (track.away() == 0) {
                 continue;
             }
-            std::set<QString> names;
+            std::set<std::string> names;
             for (const CueOriginsRow &row : track.rows) {
-                for (const domain::PlaylistMembership &playlist : row.track.playlists) {
-                    names.insert(QString::fromStdString(playlists.of(playlist)));
-                }
+                names.merge(playlists.named(row.track.playlists));
             }
-            for (const QString &name : names) {
-                ++counts[name];
+            for (const std::string &name : names) {
+                ++counts[QString::fromStdString(name)];
             }
         }
         m_playlistNames.clear();

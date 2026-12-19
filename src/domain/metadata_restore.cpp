@@ -882,12 +882,7 @@ std::map<std::string, int> restorePlaylistCounts(const std::vector<MetadataResto
         if (!proposalInRestoreScope(proposal, scope)) {
             continue;
         }
-        std::set<std::string> names;
-        for (const auto &member : proposal.stickTrack.playlists) {
-            if (!playlists.shared(member.name) || !member.titles.empty()) {
-                names.insert(playlists.of(member));
-            }
-        }
+        std::set<std::string> names = playlists.named(proposal.stickTrack.playlists);
         // The backup keeps the path alone: of two on the stick that read so
         // it is not known which, and the track is under neither by it.
         for (const auto &name : proposal.storedPlaylists) {
