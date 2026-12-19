@@ -4782,8 +4782,15 @@ Page {
     // reads better than "128.0" for the (very common) case of a whole-
     // number BPM, while a genuinely fractional one (e.g. a half-time
     // edit) still keeps its precision instead of getting rounded away.
+    // Nothing for a track without one.
     function formatBpm(bpm) {
-        return bpm <= 0 ? "--" : Theme.formatBpm(bpm);
+        return bpm <= 0 ? "" : Theme.formatBpm(bpm);
+    }
+    // A row's cover says this where the columns have no room: what the
+    // track does not have is left out.
+    function trackTipText(title, artist, key, bpm, durationSeconds) {
+        const facts = [key, bpm > 0 ? root.formatBpm(bpm) + " BPM" : "", root.formatDuration(durationSeconds)];
+        return title + " - " + artist + "\n" + facts.filter((fact) => fact.length > 0).join(" · ");
     }
 
     // The track search in the header's second row (searchField): asked for
@@ -6129,8 +6136,7 @@ Page {
                                 : trackDelegate.streamingSource.length > 0
                                 ? "Streaming track (" + trackDelegate.streamingSource + ") - no local file, can't be played."
                                 : !artworkRect.playKey.enabled ? artworkRect.unavailableText
-                                : title + " - " + artist + "\n" + (key.length > 0 ? key : "--") + " · "
-                                    + root.formatBpm(bpm) + " BPM · " + root.formatDuration(durationSeconds)
+                                : root.trackTipText(title, artist, key, bpm, durationSeconds)
                             ToolTip.delay: 300
 
                             // Topmost over rowMouseArea below (declared
@@ -6641,7 +6647,7 @@ Page {
                         Label {
                             objectName: "rowCell_plays"
                             visible: root.browseTier >= 2 && root.showPlayCount
-                            text: trackDelegate.recording ? "" : playCount >= 0 ? playCount : "--"
+                            text: trackDelegate.recording ? "" : playCount >= 0 ? playCount : ""
                             Layout.preferredWidth: root.playsColumnWidth
                         }
                         // The header row's spacer, for the same tier.

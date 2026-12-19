@@ -9,9 +9,8 @@ import QtQuick.Layouts
 // A musical key rendered as a small colored pill, hue picked by its
 // Camelot wheel position (see Theme.colorForKey()'s own doc comment for
 // why: wheel-adjacent, harmonically compatible keys land close together
-// in color too, not just an arbitrary color-per-key). Empty/unparseable
-// keys render as a plain "--", same as the bare-text column this
-// replaces. Clicking any badge opens a Camelot Wheel reference popup
+// in color too, not just an arbitrary color-per-key). No key shows
+// nothing, one that cannot be parsed its own text. Clicking any badge opens a Camelot Wheel reference popup
 // (CamelotWheelPopup.qml), pre-selecting this badge's own key when it's
 // a recognized one.
 Item {
@@ -57,7 +56,7 @@ Item {
     Label {
         anchors.centerIn: parent
         visible: root.keyName.length === 0 || root.camelot.length === 0
-        text: root.keyName.length > 0 ? root.keyName : "--"
+        text: root.keyName
         color: fallbackHover.containsMouse ? Theme.text : Theme.textMuted
 
         // No cursor change and no tooltip here -- both read as "this is a

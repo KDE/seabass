@@ -3474,6 +3474,7 @@ TestCase {
         mouseWheel(list, list.width - 40, last.height / 2, 0, -1200);
         tryVerify(() => under() <= 0.5, 3000, "scrolled clear of it");
         tryCompare(list, "moving", false);
+        fuzzyCompare(under(), 0, 1, "right above the panel, not further up than it has to go");
         if (screenshotDir && screenshotDir.length > 0) {
             waitForRendering(page);
             grabImage(page).save(screenshotDir + "/browse_import_panel_last_row.png");

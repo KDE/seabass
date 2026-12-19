@@ -2122,6 +2122,36 @@ TestCase {
         return compared;
     }
 
+    // What a track does not have is left empty: no dashes in its place.
+    function test_whatATrackDoesNotHaveIsLeftEmpty() {
+        const held = makeHeldPage(3);
+        browseFixture.releaseCues();
+        tryCompare(held.controller, "cuesPending", false);
+        realAppSettings.showPlayCount = true;
+        held.page.width = 1000;
+        waitForRendering(held.page);
+        compare(held.page.browseTier, 2);
+        const row = held.list.itemAtIndex(0);
+        verify(row.bpm <= 0 && row.key.length === 0 && row.playCount < 0, "a track with none of them");
+        const shown = [];
+        (function walk(item) {
+            if (item.visible && typeof item.text === "string") {
+                shown.push(item.text);
+            }
+            for (const child of item.children) {
+                walk(child);
+            }
+        })(row);
+        verify(shown.some((text) => text.startsWith("Held Track")), "the row's texts: " + shown.join(" | "));
+        compare(shown.filter((text) => text.indexOf("--") >= 0 || text.indexOf("\u2014") >= 0).length, 0, shown.join(" | "));
+        compare(findChild(row, "rowCell_bpm").text, "");
+        compare(findChild(row, "rowCell_plays").text, "");
+        realAppSettings.showPlayCount = false;
+
+        compare(held.page.trackTipText("One", "Two", "", 0, 61), "One - Two\n" + held.page.formatDuration(61));
+        compare(held.page.trackTipText("One", "Two", "Am", 128, 61), "One - Two\nAm · 128 BPM · " + held.page.formatDuration(61));
+    }
+
     function test_theHeadersStandOverTheirColumns() {
         const held = makeHeldPage(12);
         browseFixture.releaseCues();
