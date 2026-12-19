@@ -62,6 +62,22 @@ constexpr double OffsetReachSeconds = 0.066;
 // taken from the kicks where the strongest attacks have little body
 // behind them (under OffsetKickShareAtLeast of the kicks' best) and the
 // kicks' own attacks are a real share of theirs (OffsetKickAttackAtLeast).
+//
+// A known limit (#175, item 2): a kick with almost no attack of its own (a
+// click of 0.03 against hats of 0.6, a 32nd after it) does not take the offset
+// from the hats: its stacked rise is under OffsetKickAttackAtLeast of theirs,
+// so the offset stays on the hats (+62.6 ms at 120 BPM).
+//
+// Where the two numbers come from is not known. OffsetKickShareAtLeast and
+// OffsetKickAttackAtLeast were chosen with revision 4 (987afd232) as "under
+// half" and "a real share" of the kicks, and the commit says only that on the
+// lab's 751 tracks 6 offsets moved by more than 2 ms and none was newly
+// refused; neither value was derived from the lab's numbers. No fixture needs
+// 0.1: with it at 0.0 every check and mix_results.txt stay as they are, and at
+// 0.03 or below the click-less fixture holds as well. The risk of going lower
+// is a pad or bass swell (a large climb after, almost no rise) taken for a
+// kick. Lowering it wants a lab run and a swell fixture first, and a
+// MixRevision bump if any lab offset moves.
 constexpr double AttackLookoutSeconds = 0.15;
 constexpr double OffsetKickShareAtLeast = 0.5;
 constexpr double OffsetKickAttackAtLeast = 0.1;
