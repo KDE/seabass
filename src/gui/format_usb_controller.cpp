@@ -214,19 +214,18 @@ void FormatUsbController::refresh()
     m_disksAsk.ask([]() { return walkDrives(); });
 }
 
-bool FormatUsbController::onDisks(std::vector<application::DetectedStick> &&found)
+void FormatUsbController::onDisks(std::vector<application::DetectedStick> &&found)
 {
     // A format began while the drives were asked: it has the drives to itself, and asks again when it is
     // done (onFormatFinished()).
     if (m_busy) {
-        return true;
+        return;
     }
     applyDisks(found);
     if (m_listing) {
         m_listing = false;
         emit listingChanged();
     }
-    return true;
 }
 
 void FormatUsbController::applyDisks(const std::vector<application::DetectedStick> &found)

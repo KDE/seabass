@@ -27,6 +27,7 @@
 #include <cassert>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -247,6 +248,42 @@ int main(int argc, char **argv)
     MediaController::setMediaTaskForTesting({});
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << "case 6 (a finished mount asks the drives off the GUI thread) OK\n";
+
+    // ---- 7. an ask kept from before openFolder() does not repeat itself -----
+    {
+        const fs::path both = scratch / "FOLDER";
+        fs::create_directories(both / "PIONEER" / "rekordbox");
+        {
+            std::ofstream out(both / "PIONEER" / "rekordbox" / "export.pdb");
+            out << "x";
+        }
+        held = true;
+        seabass::infrastructure::media::setStandInSticksForTesting([&]() {
+            holdWhileHeld();
+            return std::vector<DetectedStick>{};
+        });
+        controller.detectInBackground();  // A: out, held
+        ticksIn(50);
+        controller.detectInBackground();  // B: kept for later, made with no folder open
+        asked = 0;
+        seabass::infrastructure::media::setStandInSticksForTesting([&]() {
+            ++asked;
+            return std::vector<DetectedStick>{};
+        });
+        assert(controller.openFolder(seabass::gui::pathToQString(both)).isEmpty());  // detectNow() drops what was asked
+        const int afterOpen = asked.load();
+        held = false;
+        ticksIn(1000);
+        const int walks = asked.load() - afterOpen;
+        if (walks > 3) {
+            std::cerr << "walks in the second after the held ask landed: " << walks << "\n";
+        }
+        assert(walks <= 3 && "an ask made before the folder was opened does not repeat itself without end");
+        controller.closeFolder(seabass::gui::pathToQString(both));
+        ticksIn(200);
+        seabass::infrastructure::media::setStandInSticksForTesting({});
+        std::cout << "case 7 (an ask kept from before openFolder() does not repeat itself) OK\n";
+    }
 
     std::cout << "media_controller_hung_stick_test: all passed\n";
     return 0;

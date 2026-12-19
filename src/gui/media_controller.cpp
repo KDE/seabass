@@ -983,7 +983,7 @@ void MediaController::checkCatalogStamps()
     });
 }
 
-bool MediaController::onStamps(Stamps &&stamps)
+void MediaController::onStamps(Stamps &&stamps)
 {
     for (const application::DetectedStick &stick : m_model.sticks()) {
         const auto known = m_catalogStamps.find(stick.mountPoint);
@@ -996,7 +996,6 @@ bool MediaController::onStamps(Stamps &&stamps)
             requestEngineUpdate(stick, true);
         }
     }
-    return true;
 }
 
 void MediaController::requestEngineUpdate(const application::DetectedStick &stick, bool restart)
@@ -1045,7 +1044,7 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
     if (!ticket->admitted()) {
         return;
     }
-    auto stamp = std::make_shared<CatalogStamp>();
+    auto stamp = std::make_shared<std::optional<CatalogStamp>>();
     auto work = [rekordboxPath, enginePath, ticket, yield, stamp, stickCopy = stick](application::CancellationToken cancel) {
         ticket->workingHere();
         *stamp = catalogStampOf(stickCopy);
@@ -1053,8 +1052,8 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
     };
     AsyncRequest<EngineUpdateReading>::Ending ending{
         [this, mountPoint, stamp](EngineUpdateReading &&reading) {
-            if (m_watched.count(mountPoint) != 0) {
-                m_catalogStamps[mountPoint] = *stamp;
+            if (m_watched.count(mountPoint) != 0 && *stamp) {
+                m_catalogStamps[mountPoint] = **stamp;
             }
             if (!reading.error.isEmpty()) {
                 qInfo("Sync after Rekordbox Export: no badge answer for %s: %s", mountPoint.c_str(),
@@ -1062,7 +1061,12 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
             }
             m_model.setEngineUpdateStatus(mountPoint, {reading.engineUpdate, reading.syncNeeded});
         },
-        [mountPoint](const QString &error) {
+        [this, mountPoint, stamp](const QString &error) {
+            // The baseline all the same (when it was taken): a catalog busy for a moment (rekordbox
+            // exporting to the stick) is read again when it changes, which needs a stamp to compare.
+            if (m_watched.count(mountPoint) != 0 && *stamp) {
+                m_catalogStamps[mountPoint] = **stamp;
+            }
             // A stick pulled mid-read lands here too; its status is
             // forgotten by detect().
             qInfo("Sync after Rekordbox Export: no badge answer for %s: %s", mountPoint.c_str(),
@@ -1150,15 +1154,17 @@ void MediaController::detectInBackground()
     m_detected.ask([folder = m_openedFolder]() { return gather(folder); });
 }
 
-bool MediaController::onDetected(Detected &&found)
+void MediaController::onDetected(Detected &&found)
 {
-    // A folder opened or closed while the drives were asked: this answer is of the folder before it.
+    // A folder opened or closed while the drives were asked: this answer is of the folder before it, and
+    // the drives are asked again with the folder now (not with the work that made this answer, which holds
+    // the old one).
     const std::optional<std::string> now = m_openedFolder ? std::optional<std::string>(m_openedFolder->mountPoint) : std::nullopt;
     if (found.openedFolder != now) {
-        return false;
+        detectInBackground();
+        return;
     }
     applyDetected(std::move(found));
-    return true;
 }
 
 void MediaController::applyDetected(Detected found)

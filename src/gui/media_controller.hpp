@@ -575,7 +575,7 @@ public:
     static CatalogStamp catalogStampOf(const application::DetectedStick &stick);
     void checkCatalogStamps();
     using Stamps = std::vector<std::pair<std::string, CatalogStamp>>;
-    bool onStamps(Stamps &&stamps);
+    void onStamps(Stamps &&stamps);
     // What the ask of the drives came to, kept apart from the model so it can be made off this thread.
     struct Detected
     {
@@ -585,9 +585,9 @@ public:
     };
     static Detected gather(const std::optional<application::DetectedStick> &openedFolder);
     void applyDetected(Detected found);
-    bool onDetected(Detected &&found);
-    LatestAnswer<Detected> m_detected{this, [this](Detected &&found) { return onDetected(std::move(found)); }};
-    LatestAnswer<Stamps> m_stampsAsk{this, [this](Stamps &&stamps) { return onStamps(std::move(stamps)); }};
+    void onDetected(Detected &&found);
+    LatestAnswer<Detected> m_detected{this, AskKind::Drives, [this](Detected &&found) { onDetected(std::move(found)); }};
+    LatestAnswer<Stamps> m_stampsAsk{this, AskKind::Stamps, [this](Stamps &&stamps) { onStamps(std::move(stamps)); }};
     // The sticks whose catalogs are watched for a change from outside: asked about, whether their stamp
     // is in m_catalogStamps yet or not.
     std::set<std::string> m_watched;

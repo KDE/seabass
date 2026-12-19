@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <utility>
 
 #include "gui/future_result.hpp"
@@ -22,30 +23,42 @@
 namespace seabass::gui
 {
 
-// The pool the asks of a stick run in (#285). A stick that does not answer holds its thread for as long as
-// it likes; the process must not wait for one at its end, so the pool is never destroyed, and the global
-// pool (which Qt waits on at exit) is not used.
-inline QThreadPool *stickAskPool()
+// The pools the asks of a stick run in (#285), one per kind of ask, two threads each: a stick that does not
+// answer holds its thread for as long as it likes, and must neither take the threads of the other kinds
+// nor all of its own. The process must not wait for a hung one at its end, so the pools are never
+// destroyed, and the global pool (which Qt waits on at exit) is not used.
+enum class AskKind
 {
-    static QThreadPool *pool = [] {
-        auto *made = new QThreadPool();
-        made->setMaxThreadCount(4);
-        made->setExpiryTimeout(5000);
-        return made;
-    }();
-    return pool;
+    Drives,   // the main stick list
+    Stamps,   // the catalogs' stamps
+    Pages,    // the drive lists of the restore and format pages
+};
+
+inline QThreadPool *stickAskPool(AskKind kind)
+{
+    static QThreadPool *pools[3] = {nullptr, nullptr, nullptr};
+    static std::once_flag once;
+    std::call_once(once, [] {
+        for (QThreadPool *&pool : pools) {
+            pool = new QThreadPool();
+            pool->setMaxThreadCount(2);
+            pool->setExpiryTimeout(5000);
+        }
+    });
+    return pools[static_cast<int>(kind)];
 }
 
 // Asks something of the sticks on a thread of its own and hands the newest answer to the GUI thread (#285).
 //
 // - One ask at a time. An ask made while one is out is kept (only the newest) and runs when it lands, so
 //   any number of asks give one more run, not one each.
-// - An ask that has been out longer than `stuckAfter` is left to hang: the next ask starts beside it, so a
-//   stick that never answers cannot stop every later look. When both answer, only the newer is applied.
-// - dropOlder() says that what was asked before is out of date (the caller has applied a newer state in
-//   place, or asks again itself): answers to those asks are dropped, not applied and not asked again.
-// - `apply` runs on the GUI thread, with the answer. False means the answer does not fit the state now:
-//   the last ask is made again.
+// - An ask that has been out longer than `stuckAfter` is left to hang. While every run that is out is
+//   stuck, one more may start beside them (at most one: a dead stick takes two threads, not the pool), and
+//   the newest ask waits for it as it waits for any run. When both answer, only the newer is applied.
+// - dropOlder() says that what was asked before is out of date (the caller has put a newer state in place,
+//   or asks again itself): the answers to those asks, and the ask kept for later, are dropped.
+// - `apply` runs on the GUI thread, with the newest answer. What does not fit the state then is the
+//   caller's to ask again, with the state it has then.
 // - An ask that throws is logged, and nothing is applied.
 //
 // Not a QObject: the watchers are children of `owner`, and their finished signals are delivered to it.
@@ -53,17 +66,27 @@ template <typename Result>
 class LatestAnswer
 {
 public:
-    using Apply = std::function<bool(Result &&)>;
+    using Apply = std::function<void(Result &&)>;
 
-    LatestAnswer(QObject *owner, Apply apply, std::chrono::milliseconds stuckAfter = std::chrono::seconds(10))
-        : m_owner(owner), m_apply(std::move(apply)), m_stuckAfter(stuckAfter)
+    LatestAnswer(QObject *owner, AskKind kind, Apply apply, std::chrono::milliseconds stuckAfter = std::chrono::seconds(10))
+        : m_owner(owner), m_pool(stickAskPool(kind)), m_apply(std::move(apply)), m_stuckAfter(stuckAfter)
     {
     }
 
+    // The watchers go with this: an answer that comes later has nobody to go to.
+    ~LatestAnswer()
+    {
+        for (auto &[seq, run] : m_running) {
+            run.watcher->disconnect();
+            delete run.watcher;
+        }
+    }
+    LatestAnswer(const LatestAnswer &) = delete;
+    LatestAnswer &operator=(const LatestAnswer &) = delete;
+
     void ask(std::function<Result()> work)
     {
-        m_lastWork = work;
-        if (m_running.empty() || oldestOutFor() > m_stuckAfter) {
+        if (canStart()) {
             m_pending = nullptr;
             start(std::move(work));
         } else {
@@ -71,10 +94,15 @@ public:
         }
     }
 
-    void dropOlder() { m_floor = m_nextSeq; }
+    void dropOlder()
+    {
+        m_floor = m_nextSeq;
+        m_pending = nullptr;
+    }
 
-    // Whether an ask is out.
+    // Whether an ask is out, and how many.
     bool asking() const { return !m_running.empty(); }
+    std::size_t outstanding() const { return m_running.size(); }
 
 private:
     struct Run
@@ -83,13 +111,23 @@ private:
         std::chrono::steady_clock::time_point started;
     };
 
-    std::chrono::milliseconds oldestOutFor() const
+    bool stuck(const Run &run) const { return std::chrono::steady_clock::now() - run.started > m_stuckAfter; }
+
+    // Nothing is out; or everything that is out is stuck, and there is room for one more beside it.
+    bool canStart() const
     {
-        std::chrono::milliseconds oldest{0};
-        for (const auto &[seq, run] : m_running) {
-            oldest = std::max(oldest, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - run.started));
+        if (m_running.empty()) {
+            return true;
         }
-        return oldest;
+        if (m_running.size() >= 2) {
+            return false;
+        }
+        for (const auto &[seq, run] : m_running) {
+            if (!stuck(run)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     void start(std::function<Result()> work)
@@ -98,7 +136,7 @@ private:
         auto *watcher = new QFutureWatcher<Result>(m_owner);
         m_running[seq] = {watcher, std::chrono::steady_clock::now()};
         QObject::connect(watcher, &QFutureWatcher<Result>::finished, m_owner, [this, seq] { finished(seq); });
-        watcher->setFuture(QtConcurrent::run(stickAskPool(), std::move(work)));
+        watcher->setFuture(QtConcurrent::run(m_pool, std::move(work)));
     }
 
     void finished(std::uint64_t seq)
@@ -112,32 +150,26 @@ private:
         Result answer = takeResult(*watcher, &thrown);
         m_running.erase(found);
         watcher->deleteLater();
-        bool again = false;
         if (!thrown.isEmpty()) {
             qWarning().noquote() << "Asking the sticks failed:" << thrown;
-        } else if (seq < m_applied) {
-            // A newer answer is in place already: this one is only older.
-        } else if (seq < m_floor) {
-            // Out of date by dropOlder(): the caller has put a newer state in place, or asks again itself.
-        } else {
+        } else if (seq >= m_floor && seq > m_applied) {
             m_applied = seq;
-            again = !m_apply(std::move(answer)) && m_running.empty();
+            m_apply(std::move(answer));
         }
-        if (m_pending && m_running.empty()) {
+        // A run that came in while the answer was being applied may have been asked for by it.
+        if (m_pending && canStart()) {
             std::function<Result()> next = std::move(m_pending);
             m_pending = nullptr;
             start(std::move(next));
-        } else if (again && m_lastWork) {
-            start(m_lastWork);
         }
     }
 
     QObject *m_owner;
+    QThreadPool *m_pool;
     Apply m_apply;
     std::chrono::milliseconds m_stuckAfter;
     std::map<std::uint64_t, Run> m_running;
     std::function<Result()> m_pending;
-    std::function<Result()> m_lastWork;
     std::uint64_t m_nextSeq = 1;
     std::uint64_t m_floor = 0;    // answers to asks numbered below this are out of date
     std::uint64_t m_applied = 0;  // the newest ask whose answer was applied

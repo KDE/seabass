@@ -1229,6 +1229,37 @@ TestCase {
         compare(page.selectedIndex, 1, "the stick that was mounted is the one selected");
     }
 
+    // The page was opened for one stick. If that stick cannot receive a restore (mounted without a usable
+    // filesystem, or a mount that came back without a mount point), no other stick is picked in its place,
+    // not by that list and not by any later one: only the user picks.
+    function test_aHandedOverStickThatCannotBeUsedIsNotReplacedByAnother() {
+        var other = makeDisk({});
+        var unusable = makeDisk({label: "NEW", mountPoint: "/media/NEW", devicePath: "/dev/sdc1", mounted: true, usable: false});
+        var controller = createTemporaryObject(liveDisksControllerComponent, testCase, {listing: true});
+        var page = createTemporaryObject(pageComponent, testCase,
+                                         {controller: controller, appSettingsController: fakeAppSettings(),
+                                          preselectedDevicePath: "/dev/sdc1"});
+        controller.disks = [other, unusable];
+        controller.listing = false;
+        compare(page.selectedIndex, -1, "the stick that cannot be used is not replaced by another");
+        controller.disks = [other, makeDisk({label: "NEW", mountPoint: "/media/NEW", devicePath: "/dev/sdc1", mounted: true, usable: false}),
+                            makeDisk({label: "THIRD", mountPoint: "/media/THIRD", devicePath: "/dev/sdd1"})];
+        compare(page.selectedIndex, -1, "nor by a later list");
+        // A mount that ends on a row that is not usable: the same.
+        var again = createTemporaryObject(liveDisksControllerComponent, testCase, {listing: true});
+        var second = createTemporaryObject(pageComponent, testCase,
+                                           {controller: again, appSettingsController: fakeAppSettings(),
+                                            preselectedDevicePath: "/dev/sde1"});
+        again.disks = [other, makeDisk({label: "NEWER", mountPoint: "", devicePath: "/dev/sde1", mounted: false, usable: false})];
+        again.listing = false;
+        compare(again.mountCalls.length, 1);
+        again.disks = [other, makeDisk({label: "NEWER", mountPoint: "", devicePath: "/dev/sde1", mounted: true, usable: false})];
+        again.driveMounted("");
+        again.disks = [other, makeDisk({label: "NEWER", mountPoint: "", devicePath: "/dev/sde1", mounted: true, usable: false}),
+                       makeDisk({label: "THIRD", mountPoint: "/media/THIRD", devicePath: "/dev/sdd1"})];
+        compare(second.selectedIndex, -1, "a mount that gave no usable row does not hand the choice to another stick");
+    }
+
     // A formatted stick that is not mounted (fresh from Format USB Stick)
     // offers to be mounted right here; a blank one offers formatting.
     function test_unmountedFormattedDriveOffersMount() {

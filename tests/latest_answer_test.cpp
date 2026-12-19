@@ -9,8 +9,11 @@
 // - case 2: an ask that hangs longer than stuckAfter does not stop the next: the next starts beside it, its
 //   answer is applied, and the answer of the hung one, when it comes, is not (it is older).
 // - case 3: dropOlder(): an answer to an ask made before it is not applied.
-// - case 4: apply() saying false asks again.
+// - case 4: dropOlder() also drops the ask kept for later.
 // - case 5: an ask that throws is not applied and does not stop the next.
+// - case 6: once one ask is stuck, one more runs beside it, not one for every ask (a dead stick takes two
+//   threads, not the pool).
+// - case 7: an ask made while that side run is out waits for it and runs, it is not stranded.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -25,6 +28,7 @@
 
 #include "gui/latest_answer.hpp"
 
+using seabass::gui::AskKind;
 using seabass::gui::LatestAnswer;
 using namespace std::chrono_literals;
 
@@ -60,7 +64,7 @@ int main(int argc, char **argv)
         std::atomic<bool> hold{true};
         std::atomic<int> ran{0};
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, [&](int &&answer) { applied.push_back(answer); return true; }, 10s);
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, 10s);
         asking.ask([&] { ++ran; while (hold) std::this_thread::sleep_for(2ms); return 1; });
         asking.ask([&] { ++ran; return 2; });
         asking.ask([&] { ++ran; return 3; });  // replaces the one before it
@@ -76,7 +80,7 @@ int main(int argc, char **argv)
     {
         std::atomic<bool> hold{true};
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, [&](int &&answer) { applied.push_back(answer); return true; }, 200ms);
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, 200ms);
         asking.ask([&] { while (hold) std::this_thread::sleep_for(2ms); return 1; });
         settle(300);  // out longer than stuckAfter
         asking.ask([] { return 2; });
@@ -92,7 +96,7 @@ int main(int argc, char **argv)
     {
         std::atomic<bool> hold{true};
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, [&](int &&answer) { applied.push_back(answer); return true; }, 10s);
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, 10s);
         asking.ask([&] { while (hold) std::this_thread::sleep_for(2ms); return 1; });
         settle(50);
         asking.dropOlder();
@@ -105,31 +109,84 @@ int main(int argc, char **argv)
         std::cout << "case 3 (dropOlder() drops what was asked before) OK\n";
     }
 
-    // ---- 4. apply() saying no asks again -----------------------------------
+    // ---- 4. dropOlder() also drops the ask kept for later ------------------
     {
+        std::atomic<bool> hold{true};
         std::atomic<int> ran{0};
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, [&](int &&answer) {
-            applied.push_back(answer);
-            return applied.size() > 1;  // the first answer does not fit
-        });
-        asking.ask([&] { return ++ran; });
-        assert(waitUntil([&] { return applied.size() == 2; }, 5000));
-        settle(100);
-        assert(ran == 2 && applied.size() == 2);
-        std::cout << "case 4 (an answer that does not fit is asked again) OK\n";
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); });
+        asking.ask([&] { ++ran; while (hold) std::this_thread::sleep_for(2ms); return 1; });
+        asking.ask([&] { ++ran; return 2; });  // kept for later
+        asking.dropOlder();                    // what was asked before is out of date, the kept one too
+        hold = false;
+        settle(400);
+        assert(ran == 1 && applied.empty() && "the ask kept before dropOlder() is not run");
+        std::cout << "case 4 (dropOlder() drops the ask kept for later) OK\n";
     }
 
     // ---- 5. an ask that throws ---------------------------------------------
     {
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, [&](int &&answer) { applied.push_back(answer); return true; });
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); });
         asking.ask([]() -> int { throw std::runtime_error("the drive is gone"); });
         settle(200);
         assert(applied.empty());
         asking.ask([] { return 9; });
         assert(waitUntil([&] { return applied.size() == 1; }, 5000));
         std::cout << "case 5 (an ask that throws is not applied and does not stop the next) OK\n";
+    }
+
+    // ---- 6. once one ask is stuck, later asks do not each take a thread ------
+    {
+        std::atomic<bool> hold{true};
+        std::atomic<int> started{0};
+        std::atomic<int> concurrent{0};
+        std::atomic<int> peak{0};
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&) {}, 50ms);
+        const auto stuckWork = [&] {
+            ++started;
+            const int now = ++concurrent;
+            int seen = peak.load();
+            while (now > seen && !peak.compare_exchange_weak(seen, now)) {
+            }
+            while (hold) std::this_thread::sleep_for(2ms);
+            --concurrent;
+            return 0;
+        };
+        asking.ask(stuckWork);
+        settle(100);
+        for (int i = 0; i < 6; ++i) {  // the same dead stick, asked by plug events or the five second tick
+            asking.ask(stuckWork);
+            settle(80);
+        }
+        if (peak > 2 || asking.outstanding() > 2) {
+            std::cerr << "asks started " << started << ", at most " << peak << " at once, " << asking.outstanding()
+                      << " asks out\n";
+        }
+        assert(peak <= 2 && asking.outstanding() <= 2 && "a dead stick takes two threads, not the pool");
+        hold = false;
+        settle(300);
+        std::cout << "case 6 (a stuck ask lets one more run beside it, not one for every ask) OK\n";
+    }
+
+    // ---- 7. an ask made while a side run is out is not stranded --------------
+    {
+        std::atomic<bool> hold{true};
+        std::atomic<bool> holdSide{true};
+        std::vector<int> applied;
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, 50ms);
+        asking.ask([&] { while (hold) std::this_thread::sleep_for(2ms); return 1; });  // A: hangs
+        settle(100);
+        asking.ask([&] { while (holdSide) std::this_thread::sleep_for(2ms); return 2; });  // B: beside it
+        settle(20);
+        asking.ask([] { return 3; });  // C: waits for B, as for any run
+        holdSide = false;
+        assert(waitUntil([&] { return applied.size() == 2; }, 5000) && "the newest ask runs when the side run lands");
+        assert(applied == (std::vector<int>{2, 3}));
+        hold = false;
+        settle(200);
+        assert(applied == (std::vector<int>{2, 3}) && "the hung ask's late answer is older and is not applied");
+        std::cout << "case 7 (the newest ask is not stranded by a side run) OK\n";
     }
 
     std::cout << "latest_answer_test: all passed\n";

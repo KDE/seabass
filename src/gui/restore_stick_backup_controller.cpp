@@ -186,7 +186,7 @@ void RestoreStickBackupController::refresh()
     m_disksAsk.ask([]() { return walkDrives(); });
 }
 
-bool RestoreStickBackupController::onDisks(std::vector<application::DetectedStick> &&found)
+void RestoreStickBackupController::onDisks(std::vector<application::DetectedStick> &&found)
 {
     QVariantList disks;
     for (const auto &disk : found) {
@@ -215,7 +215,6 @@ bool RestoreStickBackupController::onDisks(std::vector<application::DetectedStic
         m_mountedDevice.reset();
         emit driveMounted(mountPoint);
     }
-    return true;
 }
 
 void RestoreStickBackupController::setArchivePath(const QString &path)

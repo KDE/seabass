@@ -114,7 +114,7 @@ signals:
 
 private:
     void onFormatFinished();
-    bool onDisks(std::vector<application::DetectedStick> &&found);
+    void onDisks(std::vector<application::DetectedStick> &&found);
     void applyDisks(const std::vector<application::DetectedStick> &found);
     void setBusy(bool busy);
     void setErrorMessage(const QString &message);
@@ -124,7 +124,7 @@ private:
     QFutureWatcher<FormatUsbTaskResult> m_watcher;
     // The walk of the drives, on its own thread (#285).
     LatestAnswer<std::vector<application::DetectedStick>> m_disksAsk{
-        this, [this](std::vector<application::DetectedStick> &&found) { return onDisks(std::move(found)); }};
+        this, AskKind::Pages, [this](std::vector<application::DetectedStick> &&found) { onDisks(std::move(found)); }};
     // True until the first answer: the list is empty then because it was not asked for yet.
     bool m_listing = true;
     std::unique_ptr<application::RemovableMediaMonitor> m_monitor;

@@ -282,16 +282,17 @@ Page {
             if (disk.devicePath !== root.preselectedDevicePath) {
                 continue;
             }
+            // Opened for this stick: no other is ever picked for the user, whatever becomes of it (one
+            // that cannot receive a restore stays unselected, its row says why).
             root.preselectDone = true;
+            root.driveEverChosen = true;
             if (disk.mounted !== true && disk.hasNoFilesystem !== true) {
                 root.awaitingMount = true;
                 root.controller.mount(disk.devicePath);
-                return true;
             } else if (disk.usable === true) {
                 root.applySelection(i);
-                return true;
             }
-            return false;
+            return true;
         }
         return false;
     }

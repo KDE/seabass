@@ -212,9 +212,9 @@ private:
     QFutureWatcher<std::shared_ptr<RestoreResult>> m_restoreWatcher;
     QFutureWatcher<QVariantList> m_listWatcher;
     // The walk of the drives, on its own thread (#285).
-    bool onDisks(std::vector<application::DetectedStick> &&found);
+    void onDisks(std::vector<application::DetectedStick> &&found);
     LatestAnswer<std::vector<application::DetectedStick>> m_disksAsk{
-        this, [this](std::vector<application::DetectedStick> &&found) { return onDisks(std::move(found)); }};
+        this, AskKind::Pages, [this](std::vector<application::DetectedStick> &&found) { onDisks(std::move(found)); }};
     // True until the first answer: the list is empty then because it was not asked for yet, not because
     // there are no drives (the page says it is looking).
     bool m_drivesListing = true;
