@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -220,6 +221,12 @@ std::error_code make_error_code(TreeRemovalRefusal refusal) noexcept;
 // made once, from the top down; a second program swapping a folder for a
 // link between the check and the walk is not guarded against.
 [[nodiscard]] TreeRemoval removeTree(const std::filesystem::path &path, const std::filesystem::path &root);
+
+// Test seam (#186): called between a folder having been looked at and used, so a test can swap it for a
+// link in that very gap, as another program could. With `path` the folder concerned: the last folder on the
+// way to the path removeTree(path, root) is to remove, and every folder of the tree before it is listed.
+// Never set outside tests.
+void setTreeRemovalGapForTesting(std::function<void(const std::filesystem::path &)> hook);
 
 // removeTree(path, root) without the failure told: nothing is removed
 // through a link on the way, and the count is then 0.

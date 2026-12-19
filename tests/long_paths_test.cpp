@@ -452,6 +452,70 @@ int main()
     }
 
 #if !defined(_WIN32)
+    // ---- removeTree(path, root): a folder swapped for a link in the gap (#186) ----
+    // The folders on the way are looked at, and the removal begins a moment later; another program may
+    // swap one of them for a link in between. The hook makes that moment: removeTree must never remove
+    // what the link leads to.
+    {
+        const fs::path root = freshRoot("remove_tree_gap_on_the_way");
+        const fs::path outside = root / "outside";
+        fs::create_directories(outside / "victim" / "inner");
+        writeThrough(outside / "victim" / "inner" / "kept.txt", "the user's own file");
+        const fs::path base = root / "base";
+        fs::create_directories(base / "door" / "victim");
+        writeThrough(base / "door" / "victim" / "gone.txt", "ours");
+        bool swapped = false;
+        setTreeRemovalGapForTesting([&](const fs::path &at) {
+            if (!swapped && at == base / "door") {
+                swapped = true;
+                fs::rename(base / "door", base / "door-moved");
+                makeLink(outside, base / "door");
+            }
+        });
+        const auto result = removeTree(base / "door" / "victim", base);
+        setTreeRemovalGapForTesting({});
+        assert(swapped && "the hook ran in the gap");
+        const bool kept = fs::exists(outside / "victim" / "inner" / "kept.txt");
+        if (!kept) {
+            std::cerr << "a folder swapped for a link between the check and the removal was followed: "
+                      << result.removed << " removed\n";
+        }
+        assert(kept && "what the swapped-in link leads to is not removed");
+        removeTreeBestEffort(root);
+        std::cout << "case 10 (removeTree(path, root): a folder on the way swapped for a link in the gap is not followed) OK\n";
+    }
+
+    // ---- removeTree: a folder of the tree swapped for a link before it is listed (#186) ----
+    {
+        const fs::path root = freshRoot("remove_tree_gap_in_the_tree");
+        const fs::path outside = root / "outside";
+        fs::create_directories(outside / "stuff");
+        writeThrough(outside / "stuff" / "kept.txt", "the user's own file");
+        const fs::path base = root / "base";
+        fs::create_directories(base / "record" / "sub");
+        writeThrough(base / "record" / "sub" / "gone.txt", "ours");
+        writeThrough(base / "record" / "top.txt", "ours");
+        bool swapped = false;
+        setTreeRemovalGapForTesting([&](const fs::path &at) {
+            if (!swapped && at == base / "record" / "sub") {
+                swapped = true;
+                fs::remove_all(base / "record" / "sub");
+                makeLink(outside / "stuff", base / "record" / "sub");
+            }
+        });
+        const auto result = removeTree(base / "record", base);
+        setTreeRemovalGapForTesting({});
+        assert(swapped && "the hook ran in the gap");
+        const bool kept = fs::exists(outside / "stuff" / "kept.txt");
+        if (!kept) {
+            std::cerr << "a folder swapped for a link between the check and the listing was followed\n";
+        }
+        assert(kept && "what the swapped-in link leads to is not removed");
+        assert(result.ok() && !fs::exists(base / "record") && "the rest of the tree, the link as a name, is gone");
+        removeTreeBestEffort(root);
+        std::cout << "case 11 (removeTree: a folder of the tree swapped for a link before it is listed is removed as the link) OK\n";
+    }
+
     // ---- removeTree: a path past PATH_MAX is told, not swallowed (#186) ----
     // Here the long tree is the one thing the system cannot name in full, so
     // swallowing every error must not look like success on this platform.

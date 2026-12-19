@@ -331,6 +331,12 @@ bool removeOneName(const fs::path &full, std::error_code &ec) noexcept
 #endif
 }
 
+std::function<void(const fs::path &)> &treeRemovalGap()
+{
+    static std::function<void(const fs::path &)> hook;
+    return hook;
+}
+
 void removeTreeInto(const fs::path &path, TreeRemoval &result)
 {
     const auto fail = [&result](const std::error_code &ec, const fs::path &at) {
@@ -350,6 +356,9 @@ void removeTreeInto(const fs::path &path, TreeRemoval &result)
         return;
     }
     if (kind == FolderKind::RealFolder) {
+        if (const auto &gap = treeRemovalGap()) {
+            gap(path);
+        }
         DirectoryReader reader(full, ec);
         if (ec) {
             fail(ec, path);
@@ -415,6 +424,11 @@ public:
 };
 
 } // namespace
+
+void setTreeRemovalGapForTesting(std::function<void(const fs::path &)> hook)
+{
+    treeRemovalGap() = std::move(hook);
+}
 
 const std::error_category &treeRemovalCategory() noexcept
 {
@@ -507,6 +521,9 @@ TreeRemoval removeTree(const fs::path &path, const fs::path &root)
             if (kind != FolderKind::RealFolder) {
                 return result;  // nothing there, so nothing under it to remove
             }
+        }
+        if (const auto &gap = treeRemovalGap()) {
+            gap(at);
         }
         removeTreeInto(at / parts.back(), result);
     } catch (...) {
