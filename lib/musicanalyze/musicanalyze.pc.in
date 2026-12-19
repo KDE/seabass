@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+prefix=@MUSICANALYZE_PC_PREFIX@
+libdir=@MUSICANALYZE_PC_LIBDIR@
+includedir=@MUSICANALYZE_PC_INCLUDEDIR@
+
+Name: musicanalyze
+Description: The beat grid, key and waveform of a track from its audio
+URL: https://invent.kde.org/multimedia/seabass/-/tree/master/lib/musicanalyze
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir} -std=c++20@MUSICANALYZE_PC_CFLAGS@
+Libs: -L${libdir} -lmusicanalyze

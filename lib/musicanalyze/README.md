@@ -17,8 +17,8 @@ is.
 
 Early, and still changing. It was built for DJ music and measured mostly
 on electronic dance music, against the grids and keys rekordbox gives for
-the same files; `docs/track-analysis-plan.md` in the Seabass repository
-says how it was measured, what it gets right and what it gets wrong.
+the same files; the [track analysis plan](https://invent.kde.org/multimedia/seabass/-/blob/master/docs/track-analysis-plan.md)
+in the Seabass repository says how it was measured, what it gets right and what it gets wrong.
 Known limits:
 
 - It does not say which beat starts the bar (`beatInBar` is 0).
@@ -264,17 +264,47 @@ Any of:
   There is no generated header and no configure step; with nothing
   defined, `MUSICANALYZE_EXPORT` is right for a static build.
 - Build and install it on its own (`cmake -S . -B build && cmake --build
-  build && cmake --install build`), then `find_package(musicanalyze)`.
+  build && cmake --install build`), then `find_package(musicanalyze 0.12)`
+  and link `musicanalyze::musicanalyze`, or ask pkg-config for
+  `musicanalyze`.
 
 Standalone it needs CMake 3.16, a C++20 compiler and nothing else (no Qt,
-no ECM); `-DMUSICANALYZE_TESTS=OFF` skips the tests. Inside Seabass
-it is built by the top-level `CMakeLists.txt` and linked into
-`seabass_core`; Seabass is its first user and reference, and the library
-does not depend on it. It is a static library for now. It compiles as
-strict C++20 whatever the project around it uses, with every symbol
-hidden that the headers do not mark `MUSICANALYZE_EXPORT` (export.hpp).
-A shared build defines `MUSICANALYZE_SHARED` for itself and its users and
-`MUSICANALYZE_BUILDING` for its own sources.
+no ECM); its public headers need C++20 of whoever includes them
+(`std::span`, defaulted `operator==`). It is static unless asked:
+`-DBUILD_SHARED_LIBS=ON` builds it shared, as a distribution does
+(`libmusicanalyze.so.0.12`, see Versions and revisions), and
+`MUSICANALYZE_SHARED` says the same for this library alone. A project
+that carries the directory gets it static whatever its own
+`BUILD_SHARED_LIBS` says, unless it sets `MUSICANALYZE_SHARED`.
+
+The options, all `-D...=ON` or `OFF`:
+
+| Option | Default | What |
+|---|---|---|
+| `MUSICANALYZE_SHARED` | `BUILD_SHARED_LIBS` standalone, `OFF` carried | a shared library |
+| `MUSICANALYZE_TESTS` | `ON` standalone, `OFF` carried | the tests |
+| `MUSICANALYZE_EXAMPLES` | `ON` standalone, `OFF` carried | the example programs |
+| `MUSICANALYZE_INSTALL` | `ON` standalone, `OFF` carried | the install rules |
+| `MUSICANALYZE_DOCS` | `OFF` | the API documentation (Doxygen) |
+| `MUSICANALYZE_SMALL_CACHE` | `OFF` | keep no transform tables between tracks |
+
+`cmake --install` puts in the library, the public headers, the CMake
+package (`lib/cmake/musicanalyze/`), `musicanalyze.pc`, this README and
+the changelog (`share/doc/musicanalyze/`) and the licence texts
+(`share/licenses/musicanalyze/`). The four tests that analyze many
+tracks' worth of audio take minutes and carry the label `slow`;
+`ctest -LE slow` leaves them out.
+
+Inside Seabass it is built by the top-level `CMakeLists.txt` and linked
+into `seabass_core`, static; Seabass is its first user and reference,
+and the library does not depend on it. It compiles as strict C++20
+whatever the project around it uses, with every symbol hidden that the
+headers do not mark `MUSICANALYZE_EXPORT` (export.hpp). A shared build
+defines `MUSICANALYZE_SHARED` for itself and its users (the CMake package
+and the pkg-config file pass it on) and `MUSICANALYZE_BUILDING` for its
+own sources, which on Windows, with MSVC and MinGW alike, makes the mark
+`__declspec(dllexport)` in the library and `__declspec(dllimport)` in
+its users.
 
 ## Versions and revisions
 
@@ -349,15 +379,25 @@ grid moved off the attacks or audio at another rate gives the same
 result, pieces give the whole, a grid that does not fit is refused, and
 grooves that interlock fit better than grooves that collide.
 
-The larger tests (drummers who wander, tempo ranges, tunings, sample
-rates) are still in Seabass's own suite, `tests/seabass_grid_analyser_test.cpp`,
-`tests/key_from_audio_test.cpp` and `tests/waveform_from_audio_test.cpp`,
-because they use Seabass's generator of synthetic tracks.
+`musicanalyze_package_test` installs the build into a directory of its
+own, checks what landed there (and, for a shared library on Linux, that
+nothing outside the marked interface is exported), and builds and runs
+`tests/consumer`, a small project that finds the installed library with
+`find_package` and with pkg-config.
+
+The tests in this directory are the complete gate for it: a change that
+passes them, built static and built shared, is right as far as this
+directory can tell. Seabass runs more (drummers who wander, tempo
+ranges, tunings, sample rates) in its own suite, because they use its
+generator of synthetic tracks; they test Seabass's use of the library,
+and nothing here needs them.
 
 ## License
 
 LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL,
 unlike the rest of Seabass (GPL).
-Every file names its license in its first lines; the texts are in
-`LICENSES/` at the top of the Seabass repository and belong with a copy
-of this directory.
+Every file names its license in its first lines, and the texts are in
+`LICENSES/` in this directory, so a copy of the directory alone is
+complete (`reuse lint` from here passes): the code is under the three
+above, the build files under BSD-2-Clause, the documentation under
+CC-BY-SA-4.0 and the test results under CC0-1.0.

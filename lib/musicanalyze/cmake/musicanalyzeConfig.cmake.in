@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+# find_package(musicanalyze) reads this: it gives the imported target
+# musicanalyze::musicanalyze. The library needs nothing but the C++
+# standard library, so there is nothing else to find.
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/musicanalyzeTargets.cmake")
+
+check_required_components(musicanalyze)

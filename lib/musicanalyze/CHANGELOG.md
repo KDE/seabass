@@ -20,7 +20,7 @@ the last bit, and so is everything Seabass stores.
 
 - Before 1.0 the SOVERSION follows the minor version: the target's
   `SOVERSION` is `0.12`, and from 1.0 on it is the major version alone
-  (the shared build itself comes with #309). The result structs stay plain value structs:
+  (the shared build came with it, see Packaging). The result structs stay plain value structs:
   adding, removing or reordering a member, or changing its type, breaks
   the binary interface and raises SOVERSION. README, `version.hpp`,
   the main page and the new page say so.
@@ -112,6 +112,31 @@ the last bit, and so is everything Seabass stores.
   `Analyzer` is spent.
 - `musicanalyze_flags_test`: `Flags` by static_assert and at run time.
 - `musicanalyze_docs_test` checks the policy is written down.
+- `musicanalyze_package_test` (standalone builds): installs the build,
+  checks what it installed, and builds and runs `tests/consumer` against
+  it with `find_package` and with pkg-config.
+- The four tests that take minutes carry the label `slow`.
+
+### Packaging
+
+No change to the interface.
+
+- A shared build: `-DBUILD_SHARED_LIBS=ON` standalone, or
+  `MUSICANALYZE_SHARED` for this library alone. Static stays the default,
+  and a project that carries the directory gets it static unless it sets
+  `MUSICANALYZE_SHARED`.
+- Install rules for a shared library too (`LIBRARY` and `RUNTIME`), the
+  headers only (not `mainpage.dox`), and `MUSICANALYZE_INSTALL` to turn
+  them on or off (on standalone, off carried).
+- The CMake package is made by `configure_package_config_file()` from
+  `cmake/musicanalyzeConfig.cmake.in`; its version file asks for the same
+  minor version before 1.0 and the same major version from 1.0 on.
+- `musicanalyze.pc` for pkg-config.
+- The licence texts in `LICENSES/` in the directory, so a copy of it
+  alone is REUSE compliant; installed under `share/licenses/musicanalyze/`
+  beside the README and this file under `share/doc/musicanalyze/`.
+- The README stands on its own: a link where it pointed into the
+  Seabass repository, the build options, what is installed.
 
 ## 0.11.0
 

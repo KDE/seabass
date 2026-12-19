@@ -21,8 +21,24 @@ string(REPLACE ";" "." _musicanalyze_version "${_musicanalyze_version}")
 
 project(musicanalyze VERSION ${_musicanalyze_version} LANGUAGES CXX)
 
-# Static for now; the headers mark what a shared build (#309) exports.
-add_library(musicanalyze STATIC
+get_directory_property(_musicanalyze_has_parent PARENT_DIRECTORY)
+
+# Static or shared. Built on its own it follows BUILD_SHARED_LIBS, as a
+# distribution's build asks (-DBUILD_SHARED_LIBS=ON), and is static where
+# nothing is said. Carried inside another project it is static unless
+# that project asks for MUSICANALYZE_SHARED: a project's BUILD_SHARED_LIBS
+# is about its own libraries, and Seabass links this one into its core.
+if(_musicanalyze_has_parent)
+    option(MUSICANALYZE_SHARED "Build musicanalyze as a shared library" OFF)
+else()
+    option(MUSICANALYZE_SHARED "Build musicanalyze as a shared library" ${BUILD_SHARED_LIBS})
+endif()
+if(MUSICANALYZE_SHARED)
+    set(_musicanalyze_type SHARED)
+else()
+    set(_musicanalyze_type STATIC)
+endif()
+add_library(musicanalyze ${_musicanalyze_type}
     src/analysis.cpp
     src/error.cpp
     src/grid.cpp
@@ -58,9 +74,9 @@ set_target_properties(musicanalyze PROPERTIES
     CXX_STANDARD_REQUIRED ON
     CXX_EXTENSIONS OFF
     POSITION_INDEPENDENT_CODE ON
-    # Static for now; a shared build (#309) defines MUSICANALYZE_SHARED
-    # publicly (export.hpp). Every symbol not marked MUSICANALYZE_EXPORT is
-    # hidden either way, so the interface is what the headers mark.
+    # A shared build defines MUSICANALYZE_SHARED publicly (export.hpp,
+    # below). Every symbol not marked MUSICANALYZE_EXPORT is hidden either
+    # way, so the interface is what the headers mark.
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
     # MUSICANALYZE_SOVERSION above: every minor version before 1.0, and
@@ -70,6 +86,12 @@ set_target_properties(musicanalyze PROPERTIES
     SOVERSION ${MUSICANALYZE_SOVERSION}
 )
 target_compile_definitions(musicanalyze PRIVATE MUSICANALYZE_BUILDING)
+# On Windows the mark is __declspec(dllexport) while the DLL is built and
+# __declspec(dllimport) where it is used, with MSVC and MinGW alike; a
+# static build defines nothing and the mark is empty there.
+if(MUSICANALYZE_SHARED)
+    target_compile_definitions(musicanalyze PUBLIC MUSICANALYZE_SHARED)
+endif()
 target_compile_features(musicanalyze PUBLIC cxx_std_20)
 
 # No multiply and add fused into one instruction (which rounds once where
@@ -103,8 +125,6 @@ endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(musicanalyze PRIVATE -Wall -Wextra)
 endif()
-
-get_directory_property(_musicanalyze_has_parent PARENT_DIRECTORY)
 
 # The examples: how the library is used, one program each, from one track
 # fed in pieces to a collection on several threads. Each runs as a test
@@ -244,7 +264,9 @@ if(MUSICANALYZE_TESTS)
         endforeach()
     endif()
     # One and two minutes on an idle laptop: more than five on a busy CI runner.
-    set_tests_properties(musicanalyze_test musicanalyze_mix_test musicanalyze_cancel_test musicanalyze_handover_test PROPERTIES TIMEOUT 1200)
+    # Labelled slow, so a distribution's build can leave them out
+    # (ctest -LE slow); the rest take seconds.
+    set_tests_properties(musicanalyze_test musicanalyze_mix_test musicanalyze_cancel_test musicanalyze_handover_test PROPERTIES TIMEOUT 1200 LABELS slow)
 endif()
 
 # The API documentation, from the public headers and the binary
@@ -291,19 +313,88 @@ if(MUSICANALYZE_DOCS)
     endif()
 endif()
 
-# Installed only where it is the project being built: carried inside
-# another, it is that project's own static library.
-if(NOT _musicanalyze_has_parent)
+# Installed where it is the project being built, and where a project
+# that carries it asks (MUSICANALYZE_INSTALL). What goes in: the library,
+# its public headers, a CMake package (find_package(musicanalyze) gives
+# musicanalyze::musicanalyze), a pkg-config file, and the licence texts.
+if(_musicanalyze_has_parent)
+    option(MUSICANALYZE_INSTALL "Install musicanalyze" OFF)
+else()
+    option(MUSICANALYZE_INSTALL "Install musicanalyze" ON)
+endif()
+if(MUSICANALYZE_INSTALL)
     include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)
-    install(TARGETS musicanalyze EXPORT musicanalyzeTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
-    install(DIRECTORY include/musicanalyze DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-    install(EXPORT musicanalyzeTargets NAMESPACE musicanalyze:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/musicanalyze)
-    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/musicanalyzeConfig.cmake"
-         "include(\"\${CMAKE_CURRENT_LIST_DIR}/musicanalyzeTargets.cmake\")\n")
-    # Before 1.0 a minor version may change the interface.
+    set(MUSICANALYZE_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/musicanalyze"
+        CACHE STRING "Where musicanalyze's CMake package goes, under the prefix")
+    install(TARGETS musicanalyze EXPORT musicanalyzeTargets
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    # The headers and nothing else from the directory (not mainpage.dox).
+    install(DIRECTORY include/musicanalyze DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            FILES_MATCHING PATTERN "*.hpp")
+    install(EXPORT musicanalyzeTargets NAMESPACE musicanalyze:: DESTINATION ${MUSICANALYZE_INSTALL_CMAKEDIR})
+    configure_package_config_file(cmake/musicanalyzeConfig.cmake.in
+                                  "${CMAKE_CURRENT_BINARY_DIR}/musicanalyzeConfig.cmake"
+                                  INSTALL_DESTINATION ${MUSICANALYZE_INSTALL_CMAKEDIR})
+    # Which versions a caller asking for this one can take: the same minor
+    # version before 1.0, the same major version from 1.0 on, as SOVERSION.
+    if(PROJECT_VERSION_MAJOR EQUAL 0)
+        set(_musicanalyze_compatibility SameMinorVersion)
+    else()
+        set(_musicanalyze_compatibility SameMajorVersion)
+    endif()
     write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/musicanalyzeConfigVersion.cmake"
-                                     VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+                                     VERSION ${PROJECT_VERSION} COMPATIBILITY ${_musicanalyze_compatibility})
     install(FILES "${CMAKE_CURRENT_BINARY_DIR}/musicanalyzeConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/musicanalyzeConfigVersion.cmake"
-            DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/musicanalyze)
+            DESTINATION ${MUSICANALYZE_INSTALL_CMAKEDIR})
+    # pkg-config: the include and library directories as installed, and
+    # -DMUSICANALYZE_SHARED for a shared build, which export.hpp needs on
+    # Windows (dllimport) and which does nothing anywhere else.
+    if(MUSICANALYZE_SHARED)
+        set(MUSICANALYZE_PC_CFLAGS " -DMUSICANALYZE_SHARED")
+    else()
+        set(MUSICANALYZE_PC_CFLAGS "")
+    endif()
+    # The prefix is written in when the file is installed, not when it is
+    # configured, so it is the prefix the files go to (cmake --install
+    # --prefix), without DESTDIR. The directories under it are known now.
+    foreach(_musicanalyze_dir LIBDIR INCLUDEDIR)
+        if(IS_ABSOLUTE "${CMAKE_INSTALL_${_musicanalyze_dir}}")
+            set(MUSICANALYZE_PC_${_musicanalyze_dir} "${CMAKE_INSTALL_${_musicanalyze_dir}}")
+        else()
+            set(MUSICANALYZE_PC_${_musicanalyze_dir} "\${prefix}/${CMAKE_INSTALL_${_musicanalyze_dir}}")
+        endif()
+    endforeach()
+    set(MUSICANALYZE_PC_PREFIX "@MUSICANALYZE_PC_PREFIX@")
+    configure_file(musicanalyze.pc.in "${CMAKE_CURRENT_BINARY_DIR}/musicanalyze.pc.in" @ONLY)
+    install(CODE "set(MUSICANALYZE_PC_PREFIX \"\${CMAKE_INSTALL_PREFIX}\")
+configure_file(\"${CMAKE_CURRENT_BINARY_DIR}/musicanalyze.pc.in\" \"${CMAKE_CURRENT_BINARY_DIR}/musicanalyze.pc\" @ONLY)")
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/musicanalyze.pc" DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+    install(FILES README.md CHANGELOG.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/musicanalyze)
+    install(DIRECTORY LICENSES/ DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/musicanalyze)
+
+    # What a user of the installed library does: tests/consumer finds it
+    # with find_package and with pkg-config, builds against it and runs.
+    # Installs this build into a directory of its own under the build
+    # tree, so it runs after the library is built, as every test does.
+    # Only where it is the project being built: carried, cmake --install
+    # would install the whole project around it.
+    if(MUSICANALYZE_TESTS AND NOT _musicanalyze_has_parent)
+        add_test(NAME musicanalyze_package_test
+                 COMMAND ${CMAKE_COMMAND}
+                         "-DBUILD_DIR=${CMAKE_BINARY_DIR}"
+                         "-DCONSUMER_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer"
+                         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/package_test"
+                         "-DCONFIG=$<CONFIG>"
+                         "-DGENERATOR=${CMAKE_GENERATOR}"
+                         "-DCXX=${CMAKE_CXX_COMPILER}"
+                         "-DSHARED=${MUSICANALYZE_SHARED}"
+                         "-DVERSION=${PROJECT_VERSION}"
+                         "-DLIBDIR=${CMAKE_INSTALL_LIBDIR}"
+                         -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/package_test.cmake")
+        set_tests_properties(musicanalyze_package_test PROPERTIES TIMEOUT 600)
+    endif()
 endif()

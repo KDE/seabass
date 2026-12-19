@@ -18,9 +18,8 @@ with a new minor version.
 - **SOVERSION.** Before 1.0 the SOVERSION follows the minor version
   (0.12.x is SOVERSION 0.12): every minor version may break the binary
   interface, a patch version never does. From 1.0 on it follows the
-  major version. The library target carries that SOVERSION already;
-  the shared build itself is ticket #309. The rules below hold from 0.12
-  on.
+  major version (`-DBUILD_SHARED_LIBS=ON` builds the shared library).
+  The rules below hold from 0.12 on.
 - **Nothing under `experimental`** (the header directory and the
   namespace `musicanalyze::experimental`) is covered: any version may
   change it, its layout included.
