@@ -4350,6 +4350,15 @@ if(TARGET seabass_edit)
     target_link_libraries(pulled_save_sweep_test PRIVATE seabass_edit)
     add_test(NAME pulled_save_sweep_test COMMAND pulled_save_sweep_test)
 
+    add_executable(pulled_save_sweep_rekordbox_test tests/pulled_save_sweep_rekordbox_test.cpp)
+    target_include_directories(pulled_save_sweep_rekordbox_test PRIVATE src)
+    target_compile_definitions(pulled_save_sweep_rekordbox_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    target_link_libraries(pulled_save_sweep_rekordbox_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(pulled_save_sweep_rekordbox_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME pulled_save_sweep_rekordbox_test COMMAND pulled_save_sweep_rekordbox_test)
+
     # The GUI sources several tests below need, compiled once each rather
     # than once per test. The GUI is one executable target, not a library,
     # so a test lists the GUI sources it needs; before these existed,

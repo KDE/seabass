@@ -1,0 +1,219 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// #308, slice 2: the stick pulled at every durable write step of a real rekordbox change.
+//
+// Copy Cues on a rekordbox stick writes the analysis files (.DAT and .EXT), the DeviceLibrary rows
+// (export.pdb, held until the change has landed) and Device Library Plus (exportLibrary.db). The save is
+// run once to count its durable steps under the stick, then again with the stick pulled at every step
+// from 0 on: every write or flush from the Nth step fails with EIO. Whatever the pull catches, every file
+// that is not as it was must have its original bytes in the undo copy the save made, and the save must
+// return, with an error unless it finished.
+
+#include <QString>
+
+#include <cassert>
+#include <cerrno>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "application/ports/cancellation_token.hpp"
+#include "application/ports/progress_reporter.hpp"
+#include "domain/track.hpp"
+#include "gui/edit/changes/copy_cues_change.hpp"
+#include "gui/edit/save_context.hpp"
+#include "gui/edit/save_loop.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/durable_file_write.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
+#include "infrastructure/stick_backup/posix_archive_file.hpp"
+#include "infrastructure/stick_backup/zip64_reader.hpp"
+
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass::gui;
+using namespace seabass::domain;
+namespace fs = std::filesystem;
+namespace sb = seabass::infrastructure::stick_backup;
+
+namespace
+{
+using Files = std::map<std::string, std::string>;
+
+bool isSqliteSidecar(const std::string &name)
+{
+    return name.size() >= 4 && name.compare(name.size() - 4, 4, "-shm") == 0;  // rebuilt by SQLite on any open
+}
+
+Files snapshot(const fs::path &pioneer)
+{
+    Files files;
+    for (const auto &entry : fs::recursive_directory_iterator(pioneer)) {
+        if (!entry.is_regular_file() || isSqliteSidecar(seabass::pathToUtf8(entry.path().filename()))) {
+            continue;
+        }
+        std::ifstream in(entry.path(), std::ios::binary);
+        files["PIONEER/" + seabass::pathToGenericUtf8(fs::relative(entry.path(), pioneer))] =
+            std::string(std::istreambuf_iterator<char>(in), {});
+    }
+    return files;
+}
+
+fs::path freshCopy(const fs::path &scratch)
+{
+    std::error_code ec;
+    fs::remove_all(scratch, ec);
+    fs::create_directories(scratch);
+    const fs::path source = seabass::pathFromUtf8(SEABASS_SOURCE_DIR) / "tests" / "fixtures" / "anonymized_library" / "rekordbox";
+    fs::copy(source, scratch / "PIONEER", fs::copy_options::recursive);
+    return scratch / "PIONEER";
+}
+
+bool hasHotCues(const Track &track)
+{
+    for (const CuePoint &cue : track.cues) {
+        if (cue.kind == CuePoint::Kind::Hot) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A source with hot cues and another track, both listed in both formats.
+DuplicatesCopyOp pickOp(const fs::path &pioneer)
+{
+    seabass::infrastructure::rekordbox::KaitaiRekordboxReader reader(seabass::pathToUtf8(pioneer));
+    seabass::infrastructure::onelibrary::OneLibraryReader plus(seabass::pathToUtf8(pioneer));
+    const std::vector<Track> rekordbox = reader.readAll();
+    std::map<std::string, bool> inPlus;
+    for (const Track &track : plus.readAll()) {
+        inPlus[track.filePath] = true;
+    }
+    for (const Track &source : rekordbox) {
+        if (source.filePath.empty() || !hasHotCues(source) || !inPlus.count(source.filePath)) {
+            continue;
+        }
+        for (const Track &target : rekordbox) {
+            if (target.sourceId != source.sourceId && !target.filePath.empty() && inPlus.count(target.filePath)) {
+                DuplicatesCopyOp op;
+                op.source = source;
+                op.targets = {target};
+                return op;
+            }
+        }
+    }
+    return {};
+}
+
+SaveLoopResult copyThroughSave(const fs::path &pioneer, const DuplicatesCopyOp &op)
+{
+    auto &noProgress = seabass::application::NullProgressReporter::instance();
+    seabass::application::CancellationToken token;
+    const QString root = pathToQString(pioneer);
+    SaveContext ctx(token, noProgress, {}, root, {});
+    std::vector<std::shared_ptr<PendingChange>> changes = {
+        std::make_shared<CopyCuesChange>(QStringLiteral("rekordbox"), root, QStringLiteral("group"), op)};
+    return runSaveLoop(changes, ctx);
+}
+
+// Entry name -> bytes over every undo copy of this save.
+Files keptBy(const SaveLoopResult &result)
+{
+    Files kept;
+    for (const auto &backup : result.backups) {
+        const fs::path archive = pathFromQString(backup.backupDir) / pathFromQString(backup.id) / "backup.zip";
+        if (!fs::exists(archive)) {
+            continue;
+        }
+        try {
+            sb::PosixArchiveFile file(archive, sb::PosixArchiveFile::OpenMode::ReadOnly);
+            const sb::Zip64Reader reader = sb::Zip64Reader::open(file);
+            for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+                if (!reader.entries()[i].isDirectory) {
+                    kept[reader.entries()[i].name] = reader.readEntryToString(i);
+                }
+            }
+        } catch (const std::exception &) {
+            // An undo copy that does not read is no copy: the check finds the file without one.
+        }
+    }
+    return kept;
+}
+}  // namespace
+
+int main()
+{
+    seabass::tests::assumeNothingElseRunning();
+    const fs::path scratch = seabass::testing::scratchRoot() / "seabass_pulled_save_sweep_rekordbox";
+    const std::string prefix = seabass::pathToUtf8(scratch);
+
+    fs::path pioneer = freshCopy(scratch);
+    const DuplicatesCopyOp op = pickOp(pioneer);
+    assert(!op.targets.empty() && "the fixture has a source with hot cues and a second track in both formats");
+
+    std::size_t steps = 0;
+    {
+        seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
+            if (path.rfind(prefix, 0) == 0) {
+                ++steps;
+            }
+            return 0;
+        });
+        const SaveLoopResult result = copyThroughSave(pioneer, op);
+        seabass::infrastructure::setDurableStepFailureForTests({});
+        assert(result.error.isEmpty() && result.appliedIds.size() == 1 && "the copy lands with no pull");
+    }
+    std::cout << "the copy has " << steps << " durable steps under the stick\n";
+    assert(steps >= 4 && "the analysis files and both libraries are written durably");
+
+    std::size_t pulledMidSave = 0;
+    std::size_t changedWithoutCopy = 0;
+    for (std::size_t pullAt = 0; pullAt <= steps + 1; ++pullAt) {
+        pioneer = freshCopy(scratch);
+        const Files before = snapshot(pioneer);
+        std::size_t seen = 0;
+        seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
+            if (path.rfind(prefix, 0) != 0) {
+                return 0;
+            }
+            return seen++ >= pullAt ? EIO : 0;
+        });
+        const SaveLoopResult result = copyThroughSave(pioneer, op);
+        seabass::infrastructure::setDurableStepFailureForTests({});
+
+        const bool finished = result.error.isEmpty() && result.appliedIds.size() == 1;
+        if (!finished) {
+            ++pulledMidSave;
+            assert(!result.error.isEmpty() && "a save the pull stopped says so");
+        }
+        const Files after = snapshot(pioneer);
+        const Files kept = keptBy(result);
+        for (const auto &[name, original] : before) {
+            const auto now = after.find(name);
+            if (now != after.end() && now->second == original) {
+                continue;
+            }
+            const auto copy = kept.find(name);
+            if (copy == kept.end() || copy->second != original) {
+                ++changedWithoutCopy;
+                std::cerr << "pull at step " << pullAt << ": " << name
+                          << (now == after.end() ? " is gone" : " is not as it was") << " and the undo copy does not hold its original bytes\n";
+            }
+        }
+    }
+    std::cout << pulledMidSave << " of " << steps + 2 << " pulls caught the save before it finished\n";
+    assert(pulledMidSave > 0 && "the sweep pulls the stick mid-save somewhere");
+    assert(changedWithoutCopy == 0 && "no file is changed without its original in the undo copy");
+    std::cout << "pulled_save_sweep_rekordbox: every pull point of a Copy Cues save leaves Undo able to put every changed file back\n";
+    return 0;
+}
