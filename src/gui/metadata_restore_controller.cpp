@@ -99,22 +99,47 @@ std::set<std::string> cueOriginsKeysOf(const std::vector<domain::Track> &stickTr
 // the new name's do not (#269). Not added to another stick's record: whose
 // the lines are is said once for a whole record (ofAnotherStick), and
 // another stick's count for less than this one's.
+//
+// `others` are the blocks other sticks kept, the newest first: each of the
+// file's, other than the one found, is asked after it cue by cue (#269).
+// None where no record was found to ask first (no key, one stick chosen, or
+// the block found is damaged): then nothing is asked, as before.
 void addCueOrigins(MetadataRestoreProposal &proposal, MetadataStore &store, const std::string &stick,
                    const MetadataStore::CueOriginsBlocks &blocks,
                    const MetadataStore::CueOriginsBlocks &own, const std::set<std::string> &onStick,
-                   const QString &libraryPath)
+                   const QString &libraryPath, const MetadataStore::CueOriginsBlockLists &others)
 {
     using infrastructure::local::CueOriginsLookup;
     try {
         const std::int64_t storedId = std::stoll(proposal.storedId);
         const std::string key = infrastructure::local::cueOriginsKeyOf(libraryPath.toStdString(), proposal.stickTrack);
-        if (const auto found = blocks.find({storedId, key}); found != blocks.end()) {
+        const auto found = blocks.find({storedId, key});
+        if (found != blocks.end()) {
             auto lookup = infrastructure::local::parseCueOriginsBlock(found->second);
             if (lookup.status == CueOriginsLookup::Status::Found) {
                 proposal.cueOrigins = domain::BackedUpCueOrigins{std::move(lookup.record), own.count(found->first) == 0};
             }
         }
-        if (key.empty() || (proposal.cueOrigins && proposal.cueOrigins->ofAnotherStick)) {
+        if (key.empty()) {
+            return;
+        }
+        const auto addOtherSticks = [&] {
+            const auto list = others.find({storedId, key});
+            if (!proposal.cueOrigins || list == others.end()) {
+                return;
+            }
+            for (const std::string &block : list->second) {
+                if (found != blocks.end() && block == found->second) {
+                    continue;
+                }
+                auto lookup = infrastructure::local::parseCueOriginsBlock(block);
+                if (lookup.status == CueOriginsLookup::Status::Found && !lookup.record.cues.empty()) {
+                    proposal.cueOrigins->otherSticks.push_back(std::move(lookup.record));
+                }
+            }
+        };
+        if (proposal.cueOrigins && proposal.cueOrigins->ofAnotherStick) {
+            addOtherSticks();
             return;
         }
         std::vector<domain::CueOrigins> before;
@@ -153,6 +178,7 @@ void addCueOrigins(MetadataRestoreProposal &proposal, MetadataStore &store, cons
             }
             proposal.cueOrigins->record = domain::withLinesOfOtherName(proposal.cueOrigins->record, record);
         }
+        addOtherSticks();
     } catch (const std::exception &) {
         // No stored row to ask about.
     }
@@ -187,6 +213,9 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
         const auto cueOrigins = store.cueOrigins(from.only ? *from.only : from.stick, !from.only);
         const auto ownCueOrigins = from.only && *from.only != from.stick ? MetadataStore::CueOriginsBlocks{}
                                                                         : store.cueOrigins(from.stick);
+        // Only this stick's choice when one stick alone is asked.
+        const auto otherSticks = from.only ? MetadataStore::CueOriginsBlockLists{}
+                                           : store.cueOriginsOfOtherSticks(from.stick);
         const auto namesOnStick = cueOriginsKeysOf(stickTracks, libraryPath);
         progress.start("Comparing beat grids and waveforms", matched.size());
         for (std::size_t i = 0; i < matched.size(); ++i) {
@@ -205,7 +234,8 @@ MetadataRestoreAnalysisResult runAnalysisTask(QString libraryPath, int stickTrac
             proposal.analysis = planner.offerFor(proposal.stickTrack, rowId);
             if (proposal.analysis.kind != domain::RestoreAnalysisOffer::Kind::Nothing) {
                 sayWhereFrom(proposal, sources);
-                addCueOrigins(proposal, store, from.stick, cueOrigins, ownCueOrigins, namesOnStick, libraryPath);
+                addCueOrigins(proposal, store, from.stick, cueOrigins, ownCueOrigins, namesOnStick, libraryPath,
+                              otherSticks);
                 proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
                     proposal.stickTrack, pathFromQString(libraryPath).parent_path());
                 proposal.keepNewerCuesElsewhere();
@@ -257,6 +287,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
         const auto stickSources = store.stickSourcesByTrackId();
         const auto cueOrigins = store.cueOrigins(stick, true);
         const auto ownCueOrigins = store.cueOrigins(stick);
+        const auto otherSticks = store.cueOriginsOfOtherSticks(stick);
         const auto namesOnStick = cueOriginsKeysOf(stickTracks, libraryPath);
         for (const auto &[trackId, source] : stickSources) {
             if (!source.stickLabel.empty() && !source.libraryId.empty()) {
@@ -288,7 +319,7 @@ MetadataRestoreTaskResult runScanTask(QString libraryPath, std::string stick, st
             }
             sayWhereFrom(proposal, stickSources);
             if (proposal.cuesOffered) {
-                addCueOrigins(proposal, store, stick, cueOrigins, ownCueOrigins, namesOnStick, libraryPath);
+                addCueOrigins(proposal, store, stick, cueOrigins, ownCueOrigins, namesOnStick, libraryPath, otherSticks);
                 proposal.cueFileGone = infrastructure::local::rowsWithoutCueFile(
                     proposal.stickTrack, pathFromQString(libraryPath).parent_path());
                 proposal.keepNewerCuesElsewhere();

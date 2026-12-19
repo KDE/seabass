@@ -567,6 +567,101 @@ void keptLines()
     is(domain::withLinesKept(own, kept, library, at(1110.0), at(1030.0)), 1110.0, 1030.0, "also while the backup has the cue there");
 }
 
+// A restore after a lost record (#269): the stick's own line joined to the
+// one its backup kept (part 1), and the backups of two sticks asked cue by
+// cue (part 2). Both accept a rare worse case, pinned here: what is stored
+// then looks the same as in a case the join puts right.
+void joinedAtRestore()
+{
+    const std::string library = "engine";
+    const CueOrigins none{"key", "/Contents/a.mp3", {}};
+    const auto at = [](double ms) { return std::vector<CuePoint>{hot(1, ms)}; };
+    const auto moving = [&](const CueOrigins &record, double from, double to) {
+        return domain::withCueMoves(record, library, at(from), at(to), "align-cues", 100);
+    };
+    const auto backTo = [&](const CueOrigins &record, const domain::BackedUpCueOrigins &kept,
+                            const std::vector<CuePoint> &before, const std::vector<CuePoint> &after) {
+        const CueOrigins now = domain::withBackedUpLines(record, kept, library, before, after, "restore-metadata", 200);
+        std::vector<double> out;
+        for (const CuePoint &cue : domain::restoredCues(now, library, after).cues) {
+            out.push_back(cue.positionMs);
+        }
+        return out;
+    };
+    const auto is = [&](const std::vector<double> &got, const std::vector<double> &want, const std::string &what) {
+        bool same = got.size() == want.size();
+        std::string said;
+        for (std::size_t i = 0; i < got.size(); ++i) {
+            same = same && near(got[i], want[i]);
+            said += (i ? ", " : "") + std::to_string(got[i]);
+        }
+        check(same, what + ": " + said);
+    };
+
+    // Part 1. The backup kept 1000 to 1030; the stick lost its record and
+    // Seabass moved the cue on to 1070, which starts a line at 1030. The
+    // restore puts the cue back at 1030: the line goes on to "1030 to 1030"
+    // and would hide 1000.
+    const CueOrigins kept = moving(none, 1000.0, 1030.0);
+    const CueOrigins anew = moving(none, 1030.0, 1070.0);
+    is(backTo(anew, {kept, false}, at(1070.0), at(1030.0)), {1000.0}, "joined: the restored cue goes back to 1000");
+    is(backTo(anew, {kept, false}, at(1070.0), at(1070.0)), {1000.0}, "joined: so does one left at 1070");
+    is(backTo(anew, {kept, true}, at(1070.0), at(1030.0)), {1030.0}, "another stick's line is not joined");
+    // The stick's record knows 1000 as a first place: not lost then.
+    const CueOrigins knows = moving(moving(none, 1000.0, 1010.0), 1030.0, 1070.0);
+    is(backTo(knows, {kept, false}, at(1070.0), at(1030.0)), {1030.0}, "not where the stick knows that first place");
+    // Nor to a line Restore Metadata itself last moved: it may have taken a
+    // line from another stick, whose first place is not this stick's.
+    CueOrigins restored = kept;
+    restored.cues.front().lastBy = "restore-metadata";
+    is(backTo(anew, {restored, false}, at(1070.0), at(1030.0)), {1030.0}, "not to a line Restore Metadata moved last");
+
+    // Worse, accepted on 19 Dec (6 cues in 200,000 simulated trips, against
+    // 1,640 better): Seabass moved the cue on from 1030 to 1050, the stick lost its
+    // record, the DJ put the cue back at 1030 by hand, and Seabass moved it
+    // to 1070. The stick's record is the one above, so the restore joins it:
+    // the cue goes back to 1000, not to the DJ's own 1030.
+    const CueOrigins byHand = moving(none, 1030.0, 1070.0);
+    check(moving(kept, 1030.0, 1050.0).cues.size() == 1 && byHand == anew, "worse: the same record as the join's");
+    is(backTo(byHand, {kept, false}, at(1070.0), at(1030.0)), {1000.0}, "worse: 1000, where the DJ had 1030");
+
+    // Part 2. One backup, two sticks: this stick's record knows pad 2, the
+    // other's pad 1. Before, only this stick's was asked.
+    //
+    // Worse, accepted on 19 Dec (23 cues in 200,000 simulated trips, against
+    // 11,488 better), with the same data as the first check: on this stick
+    // the DJ put pad 1 at 1030 by hand, on the other Seabass had moved it
+    // there from 1000. This stick lost its cues and its record, and the
+    // restore writes pad 1 at 1030: the other stick's line takes it back to
+    // 1000, not to the DJ's own 1030 here.
+    const std::vector<CuePoint> two{hot(1, 1030.0), hot(2, 5030.0)};
+    const CueOrigins ofThis = domain::withCueMoves(none, library, {hot(2, 5000.0)}, {hot(2, 5030.0)}, "align-cues", 100);
+    const CueOrigins ofOther = moving(none, 1000.0, 1030.0);
+    is(backTo(none, {ofThis, false, {ofOther}}, {}, two), {1000.0, 5000.0}, "two sticks: each cue its line");
+    is(backTo(none, {ofThis, false, {}}, {}, two), {1030.0, 5000.0}, "one stick: the other cue has none");
+    is(backTo(none, {ofThis, false, {ofOther}}, two, two), {1030.0, 5000.0},
+       "not for a cue this stick has at that place already");
+    // The newest of the other sticks first; this stick's before them.
+    is(backTo(none, {ofThis, false, {ofOther, moving(none, 990.0, 1030.0)}}, {}, two), {1000.0, 5000.0},
+       "the newest other stick's line counts");
+    is(backTo(none, {moving(none, 980.0, 1030.0), false, {ofOther}}, {}, at(1030.0)), {980.0},
+       "this stick's line counts before another's");
+    // Not where this stick's record knows the place.
+    const CueOrigins startsThere = moving(none, 1030.0, 1050.0);
+    is(backTo(startsThere, {ofThis, false, {ofOther}}, {}, two), {1030.0, 5000.0},
+       "not where this stick's record has a line from that place");
+    // Nor a line Restore Metadata itself last moved there.
+    CueOrigins otherRestored = ofOther;
+    otherRestored.cues.front().lastBy = "restore-metadata";
+    is(backTo(none, {ofThis, false, {otherRestored}}, {}, two), {1030.0, 5000.0},
+       "not a line Restore Metadata moved last");
+    // The first record asked, when it is another stick's, is asked as it
+    // was before #269: both of those count for it.
+    is(backTo(startsThere, {ofOther, true}, {}, at(1030.0)), {1000.0}, "the first, another stick's: as before");
+    is(backTo(none, {otherRestored, true}, {}, at(1030.0)), {1000.0},
+       "the first, another stick's: also a line Restore Metadata moved last");
+}
+
 // ---- the file ---------------------------------------------------------------
 
 std::string readAll(const fs::path &file)
@@ -4406,6 +4501,7 @@ int main(int argc, char **argv)
     } else if (which == "kept-lines") {
         linesOfAnOldName();
         keptLines();
+        joinedAtRestore();
     } else if (which == "backed-up-lines") {
         backedUpLines();
     } else if (which == "dj-look") {

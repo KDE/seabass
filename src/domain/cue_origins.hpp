@@ -122,6 +122,10 @@ struct BackedUpCueOrigins
     CueOrigins record;
     // Kept from another stick, for a file at the same place.
     bool ofAnotherStick = false;
+    // The records other sticks kept of the file, the newest first, asked
+    // after `record` cue by cue (#269): the one backup may hold the cue from
+    // one stick and the record of the page's from another.
+    std::vector<CueOrigins> otherSticks;
 };
 
 // withCueMoves() for a track whose record the stick lost and a Metadata
@@ -136,6 +140,15 @@ struct BackedUpCueOrigins
 // may have changed them since the line was. `movedBy` is then its last
 // path. A line whose cue is back at its first place is left out, and
 // another stick's line where this stick has the cue at that place already.
+//
+// Two more (#269), each worse in a rare case the data cannot tell apart from
+// the many it puts right, both accepted on 19 Dec:
+//
+// - A line of the stick's record that starts where a line of this stick's
+//   backup ended gets that one's first place: the stick lost its record in
+//   between, and the line would otherwise go on as "there to there".
+// - `backedUp.otherSticks` are asked cue by cue after `backedUp.record`, as
+//   another stick's lines: for a cue no record asked before knows.
 CueOrigins withBackedUpLines(const CueOrigins &record, const BackedUpCueOrigins &backedUp, const std::string &library,
                              const std::vector<CuePoint> &before, const std::vector<CuePoint> &after,
                              const std::string &movedBy, std::int64_t nowUnix,

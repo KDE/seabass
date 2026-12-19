@@ -1550,6 +1550,44 @@ void cueOriginsUnderTheOldName()
     }
 }
 
+// One backup, two sticks (#269): this stick's record knows only Engine's
+// cues, another stick's knows rekordbox's too. Each cue is asked of this
+// stick's first, then of the other's.
+void cueOriginsOfTwoSticks()
+{
+    for (const bool other : {true, false}) {
+        const std::string at = other ? "31" : "31, this stick's alone";
+        Case c(other ? "cue-origins-two-sticks" : "cue-origins-one-stick");
+        const MovedCues moved(c, at);
+        c.backUp(false);
+        moved.keptFromThisStick(true);
+        const fs::path db = local::MetadataStore::defaultDatabasePath();
+        const auto quoted = [](std::string block) {
+            for (std::size_t q = 0; (q = block.find('\'', q)) != std::string::npos; q += 2) {
+                block.insert(q, 1, '\'');
+            }
+            return "'" + block + "'";
+        };
+        if (other) {
+            check(sqlExec(db, "INSERT INTO cue_origins (track_id, stick, path_key, format, block, kept_order) SELECT "
+                              "track_id, 'another', path_key, format, block, kept_order + 1 FROM cue_origins"),
+                  at + ": another stick's, kept later");
+        }
+        domain::CueOrigins own = moved.record;
+        std::erase_if(own.cues, [](const domain::CueOrigin &line) { return line.library != Engine; });
+        check(!own.cues.empty() && own.cues.size() < moved.record.cues.size(), at + ": this stick's knows Engine's");
+        check(sqlExec(db, "UPDATE cue_origins SET block = " + quoted(local::serializeCueOrigins(own))
+                              + " WHERE stick <> 'another'"),
+              at + ": this stick's record");
+        moved.loseRecords();
+        moved.track.lose({"DAT", "EXT", "2EX"});
+        moved.restore(at);
+        const auto now = local::StickCueOriginsStore(c.root).find(moved.key);
+        check(moved.backIn(now.record, Rekordbox) == other,
+              at + (other ? ": rekordbox's lines come from the other stick" : ": rekordbox's cues have no line"));
+    }
+}
+
 }  // namespace
 
 void earlyCueOfTheDat()
@@ -1625,7 +1663,7 @@ int main(int argc, char **argv)
         engineCuesARoundingAway, lostDatBesideAnUnreadableExt, cueOriginsComeBack,
         cueOriginsOfAnotherStick, cueOriginsOfTheSticksOwn, cueOriginsOverADamagedOne,
         cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup,
-        cueOriginsOfALibraryGone, earlyCueOfTheDat, cueOriginsUnderTheOldName};
+        cueOriginsOfALibraryGone, earlyCueOfTheDat, cueOriginsUnderTheOldName, cueOriginsOfTwoSticks};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {

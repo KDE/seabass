@@ -2963,6 +2963,22 @@ MetadataStore::CueOriginsBlocks MetadataStore::cueOrigins(const std::string &sti
     return blocks;
 }
 
+MetadataStore::CueOriginsBlockLists MetadataStore::cueOriginsOfOtherSticks(const std::string &stick)
+{
+    CueOriginsBlockLists lists;
+    if (m_analysisTablesNewer) {
+        return lists;
+    }
+    Stmt all(m_db, "SELECT track_id, path_key, block FROM cue_origins WHERE format = ? AND stick <> ? "
+                   "ORDER BY kept_order DESC");
+    all.bind(1, CueOriginsFormatVersion);
+    all.bind(2, stick);
+    while (all.step()) {
+        lists[CueOriginsKey{all.columnInt64(0), all.columnText(1)}].push_back(all.columnText(2));
+    }
+    return lists;
+}
+
 std::set<std::string> MetadataStore::earlierNamesOf(std::int64_t trackId, const std::string &stick,
                                                     const std::string &stickFile, std::uint64_t audioBytes)
 {

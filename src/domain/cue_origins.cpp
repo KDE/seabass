@@ -265,19 +265,26 @@ bool backHome(const CueOrigin &line)
     return !moved(line.origin, last);
 }
 
-// A kept record with each line that starts where an older one ended given
-// that one's first place: the stick had lost its record in between
-// (withLinesKept()). The older line stays, for a cue still at its end.
-CueOrigins joined(CueOrigins record)
+// Which lines have a later one of the same first place: their cue did not
+// start anew where they ended.
+std::vector<bool> linesGoingOn(const CueOrigins &record)
 {
-    std::vector<bool> used(record.cues.size(), false);
-    // With a later line of its own the cue did not start anew there.
     std::vector<bool> goesOn(record.cues.size(), false);
     for (std::size_t k = 0; k < record.cues.size(); ++k) {
         for (std::size_t later = k + 1; later < record.cues.size() && !goesOn[k]; ++later) {
             goesOn[k] = sameFirstPlace(record.cues[k], record.cues[later]);
         }
     }
+    return goesOn;
+}
+
+// A kept record with each line that starts where an older one ended given
+// that one's first place: the stick had lost its record in between
+// (withLinesKept()). The older line stays, for a cue still at its end.
+CueOrigins joined(CueOrigins record)
+{
+    std::vector<bool> used(record.cues.size(), false);
+    const std::vector<bool> goesOn = linesGoingOn(record);
     for (std::size_t k = 0; k < record.cues.size(); ++k) {
         CueOrigin &line = record.cues[k];
         for (std::size_t older = k; older-- > 0;) {
@@ -296,6 +303,48 @@ CueOrigins joined(CueOrigins record)
         }
     }
     return record;
+}
+
+// The stick's record with each of its lines that starts where a line of
+// this stick's backup ended given that one's first place, as joined() does
+// within the backup (#269): the stick lost its record in between. Not where
+// the record knows that first place, as it was not lost then. The line's
+// name, colour and paths stay its own. `backedUp` is joined(kept). Not
+// from a line Restore Metadata itself last moved.
+//
+// Worse where the DJ, after the record was lost, put the cue back by hand
+// exactly where Seabass had once left it: the join then names Seabass's
+// first place. What is stored looks the same as in the cases it puts right,
+// and those are far more (accepted on 19 Dec, see the test).
+CueOrigins joinedTo(CueOrigins record, const CueOrigins &kept, const CueOrigins &backedUp, const std::string &library)
+{
+    const std::vector<bool> goesOn = linesGoingOn(kept);
+    std::vector<bool> used(backedUp.cues.size(), false);
+    for (CueOrigin &line : record.cues) {
+        for (std::size_t k = backedUp.cues.size(); line.library == library && k-- > 0;) {
+            const CueOrigin &from = backedUp.cues[k];
+            if (from.lastBy == "restore-metadata" || used[k] || goesOn[k] || backHome(from)
+                || !lastLeftAt(from, library, line.origin)
+                || std::any_of(record.cues.begin(), record.cues.end(),
+                               [&](const CueOrigin &known) { return sameFirstPlace(known, from); })) {
+                continue;
+            }
+            used[k] = true;
+            line.origin.positionMs = from.origin.positionMs;
+            line.origin.loopEndMs = from.origin.loopEndMs;
+            break;
+        }
+    }
+    return record;
+}
+
+// Whether a line of `record` left a cue where `cue` is, or starts there.
+bool knowsPlace(const CueOrigins &record, const std::string &library, const CuePoint &cue)
+{
+    return std::any_of(record.cues.begin(), record.cues.end(), [&](const CueOrigin &line) {
+        return lastLeftAt(line, library, cue)
+            || (line.library == library && sameCue(line.origin, cue) && !moved(line.origin, cue));
+    });
 }
 
 // Who gave a cue the name or colour it has now, where that is not the
@@ -377,12 +426,21 @@ bool awayFrom(const CuePoint &cue, const CueOrigin &line, CueOriginLook also = {
 
 }  // namespace
 
-CueOrigins withBackedUpLines(const CueOrigins &record, const BackedUpCueOrigins &kept, const std::string &library,
+CueOrigins withBackedUpLines(const CueOrigins &record, const BackedUpCueOrigins &backedUp, const std::string &library,
                              const std::vector<CuePoint> &before, const std::vector<CuePoint> &after,
                              const std::string &movedBy, std::int64_t nowUnix, CueOriginLines lines)
 {
-    const CueOrigins backedUp = joined(kept.record);
-    std::vector<std::optional<std::size_t>> writtenAs = pairing(before, after);
+    // The records asked, in turn: the one found first, then the other
+    // sticks', the newest first. Each joined within itself.
+    std::vector<std::pair<const CueOrigins *, bool>> asked{{&backedUp.record, backedUp.ofAnotherStick}};
+    for (const CueOrigins &other : backedUp.otherSticks) {
+        asked.emplace_back(&other, true);
+    }
+    std::vector<CueOrigins> kept;
+    for (const auto &[one, ofAnotherStick] : asked) {
+        kept.push_back(joined(*one));
+    }
+    const std::vector<std::optional<std::size_t>> writtenAs = pairing(before, after);
     std::vector<std::optional<std::size_t>> wasAt(after.size());
     for (std::size_t i = 0; i < before.size(); ++i) {
         if (writtenAs[i]) {
@@ -390,12 +448,12 @@ CueOrigins withBackedUpLines(const CueOrigins &record, const BackedUpCueOrigins 
         }
     }
     CueOrigins out = record;
-    std::set<std::size_t> given;
-    const auto add = [&](std::size_t from, const CuePoint *written, const CuePoint *was) {
-        if (!given.insert(from).second) {
+    std::vector<std::set<std::size_t>> given(kept.size());
+    const auto add = [&](std::size_t of, std::size_t from, const CuePoint *written, const CuePoint *was) {
+        if (!given[of].insert(from).second) {
             return;
         }
-        CueOrigin line = backedUp.cues[from];
+        CueOrigin line = kept[of].cues[from];
         for (const CuePoint *cue : {was, written}) {
             if (cue && !withoutTrailingNuls(cue->comment).empty()) {
                 line.origin.comment = withoutTrailingNuls(cue->comment);
@@ -408,17 +466,35 @@ CueOrigins withBackedUpLines(const CueOrigins &record, const BackedUpCueOrigins 
         line.lastUnix = nowUnix;
         out.cues.push_back(std::move(line));
     };
-    if (!kept.ofAnotherStick) {
-        for (const auto &[cue, from] : linesMissing(out, backedUp, library, before)) {
-            add(from, writtenAs[cue] ? &after[*writtenAs[cue]] : nullptr, &before[cue]);
+    for (std::size_t of = 0; of < kept.size(); ++of) {
+        if (asked[of].second) {
+            continue;
+        }
+        out = joinedTo(std::move(out), *asked[of].first, kept[of], library);
+        for (const auto &[cue, from] : linesMissing(out, kept[of], library, before)) {
+            add(of, from, writtenAs[cue] ? &after[*writtenAs[cue]] : nullptr, &before[cue]);
         }
     }
     out = withCueMoves(out, library, before, after, movedBy, nowUnix, lines);
-    for (const auto &[cue, from] : linesMissing(out, backedUp, library, after)) {
-        if (kept.ofAnotherStick && wasAt[cue] && !moved(before[*wasAt[cue]], after[cue])) {
-            continue;
+    for (std::size_t of = 0; of < kept.size(); ++of) {
+        for (const auto &[cue, from] : linesMissing(out, kept[of], library, after)) {
+            const CuePoint &to = after[cue];
+            const CuePoint *was = wasAt[cue] ? &before[*wasAt[cue]] : nullptr;
+            // Another stick's: only for a cue this restore writes, at a
+            // place no record asked before knows. One asked after the first
+            // (#269) also not at a place this stick's record knows, nor with
+            // a line Restore Metadata itself last moved: the first is asked
+            // as it always was.
+            const bool later = of > 0;
+            if (asked[of].second
+                && ((was && !moved(*was, to)) || (later && kept[of].cues[from].lastBy == "restore-metadata")
+                    || (later && knowsPlace(record, library, to))
+                    || std::any_of(kept.begin(), kept.begin() + static_cast<std::ptrdiff_t>(of),
+                                   [&](const CueOrigins &one) { return knowsPlace(one, library, to); }))) {
+                continue;
+            }
+            add(of, from, &to, was);
         }
-        add(from, &after[cue], wasAt[cue] ? &before[*wasAt[cue]] : nullptr);
     }
     return out;
 }

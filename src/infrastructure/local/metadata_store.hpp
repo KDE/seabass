@@ -453,6 +453,11 @@ public:
     // The blocks kept from `stick`; with `others`, where it has none of a
     // key, the one kept last from any stick.
     CueOriginsBlocks cueOrigins(const std::string &stick, bool others = false);
+    // Every block of a key kept from sticks other than `stick`, the newest
+    // first (#269): one backup may hold a track's cues from one stick and
+    // the record of another.
+    using CueOriginsBlockLists = std::map<CueOriginsKey, std::vector<std::string>>;
+    CueOriginsBlockLists cueOriginsOfOtherSticks(const std::string &stick);
     // The other stick files (stickFileOf()) of row `trackId` kept from
     // `stick` that can be the file `stickFile` of `audioBytes` before it got
     // that name (#269): every record of one is for that very size, and none
