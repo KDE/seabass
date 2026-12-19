@@ -72,6 +72,11 @@ HealthCheckPage {
             text += " " + reference.leftOut + (reference.leftOut === 1 ? " track stays" : " tracks stay")
                 + " out of OneLibrary, which only takes what the rekordbox library holds.";
         }
+        const others = reference.leavesAlone ?? [];
+        if (others.length > 0) {
+            text += " " + root.spokenList(others) + (others.length === 1 ? " stays as it is: " : " stay as they are: ")
+                + "another playlist there.";
+        }
         return text;
     }
 
@@ -203,6 +208,17 @@ HealthCheckPage {
                             color: Theme.textMuted
                             text: root.sideLine(modelData)
                         }
+                    }
+                    // Two playlists of one spelling are one row (#324):
+                    // why following leaves one of them alone.
+                    Label {
+                        objectName: "anotherPlaylistNote"
+                        visible: playlistRow.modelData.references.some((r) => (r.leavesAlone ?? []).length > 0)
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: Theme.textMuted
+                        text: "These are different playlists: their folders and names only read the same. Following a "
+                            + "library changes the others that have its playlist, and leaves the different one alone."
                     }
                     // A playlist missing somewhere used to say Seabass
                     // could not create it (#61, before Browse could, #62)

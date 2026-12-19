@@ -80,6 +80,24 @@ std::vector<Indexed> indexAll(const std::vector<PlaylistCatalog> &catalogs,
     return out;
 }
 
+// The titles every member's membership of `playlist` agrees on.
+std::vector<std::string> titlesOfMembers(const std::map<std::string, const Track *> &members, const std::string &playlist)
+{
+    std::vector<std::string> titles;
+    for (const auto &[k, track] : members) {
+        for (const auto &membership : track->playlists) {
+            if (membership.name != playlist || membership.titles.empty()) {
+                continue;
+            }
+            if (!titles.empty() && titles != membership.titles) {
+                return {};
+            }
+            titles = membership.titles;
+        }
+    }
+    return titles;
+}
+
 }  // namespace
 
 struct PlaylistIndex::Data
@@ -94,6 +112,11 @@ PlaylistIndex::PlaylistIndex(const std::vector<PlaylistCatalog> &catalogs,
 }
 
 PlaylistIndex::~PlaylistIndex() = default;
+
+bool anotherPlaylist(const PlaylistSide &a, const PlaylistSide &b)
+{
+    return !a.titles.empty() && !b.titles.empty() && a.titles != b.titles;
+}
 
 bool PlaylistDifference::missingSomewhere() const
 {
@@ -156,6 +179,7 @@ std::vector<PlaylistDifference> findPlaylistDifferences(const PlaylistIndex &ind
                 continue;
             }
             side.members = static_cast<int>(mine->second.size());
+            side.titles = titlesOfMembers(mine->second, name);
             std::set<std::string> lacking;
             std::set<std::string> extra;
             std::set<std::string> notEverywhere;
@@ -280,6 +304,11 @@ std::vector<PlaylistAlignment> alignTo(const PlaylistDifference &difference, con
             if (!alignment.add.empty()) {
                 out.push_back(std::move(alignment));
             }
+            continue;
+        }
+        const PlaylistSide *followed = difference.side(reference);
+        const PlaylistSide *own = difference.side(target.format);
+        if (followed != nullptr && own != nullptr && anotherPlaylist(*followed, *own)) {
             continue;
         }
         PlaylistAlignment alignment;

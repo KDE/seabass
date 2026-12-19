@@ -792,8 +792,9 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                         }
                         if (!engineTitles.empty()) {
                             finding.titlesByReference[side.format] = std::move(engineTitles);
-                        } else if (std::any_of(kept.begin(), kept.end(), [](const auto &a) { return a.create; })) {
-                            auto titles = titlesIn(side.format, difference.name);
+                        } else if (!kept.empty()) {
+                            // What the save tells the playlist by (#324).
+                            auto titles = side.titles.empty() ? titlesIn(side.format, difference.name) : side.titles;
                             if (!titles.empty()) {
                                 finding.titlesByReference[side.format] = std::move(titles);
                             }
@@ -2613,6 +2614,21 @@ QStringList titlesOf(const std::vector<domain::Track> &tracks)
 }
 }  // namespace
 
+// The libraries whose playlist is another one than `reference`'s that only
+// reads the same (#324): following it leaves them alone.
+static QStringList leftAloneBy(const domain::PlaylistDifference &difference, const std::string &reference)
+{
+    QStringList names;
+    if (const domain::PlaylistSide *followed = difference.side(reference)) {
+        for (const auto &side : difference.sides) {
+            if (domain::anotherPlaylist(*followed, side)) {
+                names << libraryNameOf(side.format);
+            }
+        }
+    }
+    return names;
+}
+
 QVariantList LibraryConsistencyController::playlistDifferences() const
 {
     QVariantList list;
@@ -2657,6 +2673,7 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
                                       {"removes", removes - swaps},
                                       {"swaps", swaps},
                                       {"leftOut", left == finding.leftOutByReference.end() ? 0 : left->second},
+                                      {"leavesAlone", leftAloneBy(d, format)},
                                       {"creates", creates},
                                       {"createdTracks", createdTracks}};
         }
@@ -2794,8 +2811,14 @@ void LibraryConsistencyController::alignPlaylist(const QString &playlist, const 
     }
     m_stagedPlaylists[id] = reference;
     emit playlistsChanged();
-    setStagedStatusMessage(QStringLiteral("Staged matching \"%1\" to %2. Press Save to write it.")
-                               .arg(playlist, libraryNameOf(ref)));
+    QString status =
+        QStringLiteral("Staged matching \"%1\" to %2. Press Save to write it.").arg(playlist, libraryNameOf(ref));
+    if (const QStringList others = leftAloneBy(finding->difference, ref); !others.isEmpty()) {
+        status += QStringLiteral(" In %1 it is another playlist, with other folders and another name that only read "
+                                 "the same, and it stays.")
+                      .arg(spokenList(others));
+    }
+    setStagedStatusMessage(status);
 }
 
 // The other resolution of a playlist only some libraries have, beside

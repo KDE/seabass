@@ -1252,6 +1252,55 @@ TestCase {
         verify(after === undefined, "nothing left to compare: " + JSON.stringify(after));
     }
 
+    // Following rekordbox's top-level "Crate/Own" leaves Engine's Own in
+    // the folder Crate alone: another playlist that only reads the same
+    // (#324). OneLibrary's, the same playlist, gets the track it lacks. The
+    // row says which library is left alone.
+    function test_aFollowLeavesAnotherPlaylistOfTheSameSpelling() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const files = stickFixture.plantPlaylist(stick, "Crate/Own", ["rekordbox"], 2, ["Crate/Own"]);
+        compare(files.length, 2);
+        // OneLibrary's has the first of the two. Seabass makes no name with
+        // a "/" there yet, so it is made under another and named after.
+        compare(stickFixture.plantPlaylist(stick, "Planted", ["onelibrary"], 1).length, 1);
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Planted", "Crate/Own"));
+        compare(stickFixture.shareWithEngine(stick, files).length, 2, "Engine has the tracks, not in its playlist");
+        verify(stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Crate", "Own"], "engines.mp3").length > 0);
+        const engines = stickFixture.enginePlaylistTrackIds(stick, "Crate/Own");
+        compare(engines.length, 1, "precondition");
+        const page = createTemporaryObject(stickPageComponent, testCase,
+                                           {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        compare(controller.playlistsError, "");
+        const row = controller.playlistDifferences.find((d) => d.name === "Crate/Own");
+        verify(row !== undefined, "listed");
+        const follow = row.references.find((r) => r.format === "rekordbox");
+        compare(follow.creates.length, 0, JSON.stringify(follow));
+        compare(JSON.stringify(follow.leavesAlone), JSON.stringify(["Engine"]));
+        compare(follow.adds, 1, "OneLibrary's one, none for Engine");
+        controller.alignPlaylist("Crate/Own", "rekordbox");
+        verify(controller.statusMessage.indexOf("In Engine it is another playlist, with other folders and another name "
+                                                + "that only read the same, and it stays.") >= 0, controller.statusMessage);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(stick + "/PIONEER"), "TESTSTICK");
+        verify(session !== null && session.pendingCount === 1);
+        let summary = null;
+        session.saveFinished.connect((result) => { summary = result; });
+        session.save();
+        tryVerify(() => summary !== null, 120000, "the save finishes");
+        compare(summary.error, "", JSON.stringify(summary));
+        tryVerify(() => !controller.busy && controller.playlistsChecked, 300000, "the rescan finishes");
+        compare(stickFixture.enginePlaylistTrackIds(stick, "Crate/Own"), engines, "Engine's holds what it held");
+        compare(stickFixture.playlistTrackCountIn(stick, "onelibrary", "Crate/Own"), 2, "OneLibrary's has both");
+        // Nothing is left to follow either way.
+        const after = controller.playlistDifferences.find((d) => d.name === "Crate/Own");
+        verify(after !== undefined, "still listed: the two are not the same");
+        for (const r of after.references) {
+            compare(r.adds + r.removes + r.swaps + r.creates.length, 0, JSON.stringify(r));
+        }
+    }
+
     // #324: the same follow without the reference's titles (a scan that
     // could not read them) cannot tell a playlist inside "Folder" from one
     // named "Folder/X", so the save would refuse the create. It is refused

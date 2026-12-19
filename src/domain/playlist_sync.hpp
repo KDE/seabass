@@ -49,7 +49,16 @@ struct PlaylistSide
     // Members whose file some other compared library does not list at
     // all: counted, never moved.
     int notInEveryLibrary = 0;
+    // The playlist's titles in this library, top level first, as its
+    // members carry them (PlaylistMembership::titles). Empty where none
+    // carries any, or where several playlists of other titles spell the
+    // path.
+    std::vector<std::string> titles;
 };
+
+// Whether the two sides are known to hold different playlists that only
+// spell one path: "A/B" at the top level, and B in the folder A (#324).
+bool anotherPlaylist(const PlaylistSide &a, const PlaylistSide &b);
 
 struct PlaylistDifference
 {
@@ -93,8 +102,10 @@ std::vector<PlaylistDifference> findPlaylistDifferences(const PlaylistIndex &ind
 // remove, each as that target's own rows. A target whose playlist is
 // missing gets it made (`create`) and filled with the reference's members
 // it lists; one that lists none of them gets nothing, since an empty
-// playlist is not one the check can see. The reference itself, or a
-// reference that lacks the playlist, gets nothing.
+// playlist is not one the check can see. A target whose playlist is
+// another one that only spells the same path (anotherPlaylist) gets
+// nothing. The reference itself, or a reference that lacks the playlist,
+// gets nothing.
 struct PlaylistAlignment
 {
     std::string format;

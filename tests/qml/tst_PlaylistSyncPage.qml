@@ -142,6 +142,26 @@ TestCase {
         }
     }
 
+    // A row of two different playlists that only read the same (#324) says
+    // so, and what following leaves alone; another row says nothing of it.
+    function test_aRowOfDifferentPlaylistsSaysSo() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        controller.playlistDifferences = controller.playlistDifferences.map((d) => d.name !== "Minimal" ? d
+            : Object.assign({}, d, {references: d.references.map((r) => Object.assign({}, r,
+                {leavesAlone: r.format === "rekordbox" ? ["Engine"] : ["rekordbox"]}))}));
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        waitForRendering(page);
+        const rows = findChild(page, "playlistDifferences");
+        compare(rows.count, 2);
+        const note = findChild(rows.itemAt(0), "anotherPlaylistNote");
+        verify(note !== null && note.visible, "the row says the two are different playlists");
+        verify(note.text.indexOf("These are different playlists") === 0, note.text);
+        verify(note.text.indexOf("\u2014") < 0 && note.text.indexOf("--") < 0, "no dashes on screen");
+        verify(!findChild(rows.itemAt(1), "anotherPlaylistNote").visible, "a row of one playlist does not");
+        const tip = page.referenceTip(controller.playlistDifferences[0].references[0]);
+        verify(tip.indexOf("Engine stays as it is: another playlist there.") >= 0, tip);
+    }
+
     // A playlist only Engine has: following Engine creates it in rekordbox
     // (the tooltip says so), and Delete Playlist, on every row, stages
     // deleting it from the libraries that have it, with a note and Unstage.

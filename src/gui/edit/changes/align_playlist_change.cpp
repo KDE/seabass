@@ -248,6 +248,30 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             }
             return !m_referenceTitles.empty() && spelled == m_playlist;
         };
+        // Which playlist "A/B" is, only its titles say (#324): a library
+        // written to where it is another one by now, or a change without
+        // titles, refuses the save before its first write.
+        const bool oneReading = m_playlist.find('/') == std::string::npos;  // path-ok: only asks whether it can be two, never splits
+        QString notTheOne;
+        const auto checkTitles = [&](const char *format, const std::vector<std::string> &there) {
+            const bool writes = std::any_of(m_alignments.begin(), m_alignments.end(), [&](const auto &a) {
+                return a.format == format && !a.create && (!a.add.empty() || !a.remove.empty());
+            });
+            if (oneReading || !writes || there.empty() || !notTheOne.isEmpty()) {
+                return;
+            }
+            if (!engineByTitles()) {
+                notTheOne = QStringLiteral("Seabass could not read which folders \"%1\" lies in, so it cannot tell it "
+                                           "from another playlist that reads the same: nothing was changed. Scan the "
+                                           "stick again, then choose the library to follow once more.")
+                                .arg(QString::fromStdString(m_playlist));
+            } else if (there != m_referenceTitles) {
+                notTheOne = QStringLiteral("In %1, \"%2\" is another playlist, with other folders and another name that "
+                                           "only read the same: nothing was changed. Scan the stick again, then choose "
+                                           "the library to follow once more.")
+                                .arg(libraryName(format), QString::fromStdString(m_playlist));
+            }
+        };
         std::map<std::string, int> spellings = m_twinsAtScan;
         const auto count = [&spellings](const char *format, int now) {
             spellings[format] = std::max(spellings[format], now);
@@ -274,6 +298,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             const int n = static_cast<int>(pdbPlaylistCountAt(rows, m_playlist));
             count("rekordbox", n);
             const auto tree = pioneerTreeOf(rows.playlistTree());
+            checkTitles("rekordbox", pioneerTitlesAt(tree, m_playlist));
             for (const auto &a : m_alignments) {
                 // A folder paired with its "<name> tracks" playlist is
                 // written there (#361).
@@ -295,6 +320,7 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             // that writes nothing leaves it on the stick.
             if (auto *writer = existingOneLibraryWriter(ctx, pioneer)) {
                 count("onelibrary", writer->playlistCountAtPath(m_playlist));
+                checkTitles("onelibrary", pioneerTitlesAt(pioneerTreeOf(writer->playlistTree()), m_playlist));
                 pioneerTracksChild = pioneerTracksChild
                                      || (engineCreates
                                          && isPioneerTracksChildPath(ctx, m_pioneerRoot, "onelibrary",
@@ -302,6 +328,9 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
             } else {
                 const auto paths = infrastructure::onelibrary::oneLibraryPlaylistPaths(pioneer);
                 count("onelibrary", static_cast<int>(std::count(paths.begin(), paths.end(), m_playlist)));
+                checkTitles("onelibrary",
+                            pioneerTitlesAt(pioneerTreeOf(infrastructure::onelibrary::oneLibraryPlaylistTree(pioneer)),
+                                            m_playlist));
                 pioneerTracksChild =
                     pioneerTracksChild
                     || (engineCreates
@@ -330,6 +359,11 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
                 // it did pass (a plan from the union) still refuses.
                 spellings["engine"] = std::max(spellings["engine"], 1);
             } else {
+                for (const auto &node : infrastructure::engine::listEnginePlaylists(root)) {
+                    if (node.path == m_playlist) {
+                        checkTitles("engine", node.titles);
+                    }
+                }
                 count("engine", infrastructure::engine::enginePlaylistCountAtPath(
                                     root, m_playlist,
                                     saving ? infrastructure::ReadFor::Writing : infrastructure::ReadFor::Reading));
@@ -337,6 +371,9 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         }
         if (const QString why = twinsRefusal(spellings, m_playlist); !why.isEmpty()) {
             return ChangeOutcome::failure(why);
+        }
+        if (!notTheOne.isEmpty()) {
+            return ChangeOutcome::failure(notTheOne);
         }
         if (pioneerTracksChild) {
             const auto slash = m_playlist.rfind('/');  // path-ok: display only, names the folder in a refusal
@@ -352,26 +389,14 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         }
         // Engine's playlist is found once and written by id (#324). The
         // reference's titles tell it from another that spells the same
-        // path; without them the path has to name one. Found before any
+        // path; without them the path is one title. Found before any
         // library is written, unless this save creates it below.
         std::optional<std::int64_t> engineListId;
         const auto resolveEngineListByName = [&](const std::string &root) {
             if (!engineByTitles()) {
                 return infrastructure::engine::resolveEnginePlaylistId(root, m_playlist);
             }
-            try {
-                return infrastructure::engine::resolveEnginePlaylistId(root, m_referenceTitles);
-            } catch (const std::runtime_error &) {
-                // The titles come from the reference library, not from
-                // Engine, which may spell the same path another way: the
-                // one playlist that spells it is the one meant (twins were
-                // refused above).
-                const auto ids = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
-                if (ids.size() == 1) {
-                    return ids.front();
-                }
-                throw;
-            }
+            return infrastructure::engine::resolveEnginePlaylistId(root, m_referenceTitles);
         };
         // The scan planned from one Engine playlist (m_scannedEngineId): an
         // earlier change of this save may have deleted and recreated it,

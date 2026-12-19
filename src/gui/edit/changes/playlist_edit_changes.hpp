@@ -750,6 +750,10 @@ std::vector<PioneerPlaylistNode> pioneerTreeOf(const std::vector<Node> &tree)
     return nodes;
 }
 
+// The titles, top level first, of the node spelling `path`, by the
+// tree's own parent links (#324); none when there is none.
+std::vector<std::string> pioneerTitlesAt(const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
+
 // The "<name> tracks" playlist Seabass paired with the one folder of
 // `format` ("rekordbox" or "onelibrary") at `folderPath`: it holds the
 // own tracks of the Engine playlist that folder stands for. Its id and

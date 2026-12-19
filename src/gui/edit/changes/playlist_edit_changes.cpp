@@ -715,6 +715,11 @@ std::optional<std::uint32_t> pdbPlaylistAt(const infrastructure::rekordbox::PdbR
     return found;
 }
 
+std::vector<std::string> pioneerTitlesAt(const std::vector<PioneerPlaylistNode> &tree, const std::string &path)
+{
+    return titlesAt(tree, path);
+}
+
 std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const QString &pioneerRoot,
                                                        const std::string &format,
                                                        const std::vector<PioneerPlaylistNode> &tree,

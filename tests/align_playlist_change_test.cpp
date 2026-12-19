@@ -1160,7 +1160,8 @@ int main(int argc, char **argv)
             assert((listed(flat) == std::vector<std::int64_t>{engineId[A01], engineId[A02], engineId[A03]}));
         }
         // The reference spells it "Ch/Pl" as one title; Engine has only the
-        // chain Ch > Pl. The one playlist that spells the path is written.
+        // chain Ch > Pl: another playlist that only reads the same, left as
+        // it is. So is one the change has no titles to tell by.
         {
             auto db = djinterop::engine::load_database(pathToUtf8(engine));
             db.create_root_playlist("Ch").create_sub_playlist("Pl");
@@ -1169,15 +1170,21 @@ int main(int argc, char **argv)
             domain::PlaylistAlignment toCh;
             toCh.format = "engine";
             toCh.add = {engineRow(engineId[A02])};
-            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
-            const auto r = runSaveLoop({std::make_shared<AlignPlaylistChange>(
-                                           pioneerQ, engineQ, "Ch/Pl", "rekordbox",
-                                           std::vector<domain::PlaylistAlignment>{toCh}, 1, std::map<std::string, int>{},
-                                           Titles{"Ch/Pl"})},
-                                       ctx);
-            assert(r.error.isEmpty());
-            assert((listed(infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Ch", "Pl"}))
-                    == std::vector<std::int64_t>{engineId[A02]}));
+            const auto follow = [&](const Titles &titles) {
+                SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, engineQ);
+                return runSaveLoop({std::make_shared<AlignPlaylistChange>(
+                                       pioneerQ, engineQ, "Ch/Pl", "rekordbox",
+                                       std::vector<domain::PlaylistAlignment>{toCh}, 1, std::map<std::string, int>{}, titles)},
+                                   ctx);
+            };
+            const std::int64_t chained = infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(engine), Titles{"Ch", "Pl"});
+            for (const Titles &titles : {Titles{"Ch/Pl"}, Titles{}}) {
+                const auto r = follow(titles);
+                assert(r.appliedIds.isEmpty() && r.error.contains(QStringLiteral("Scan the stick again")));
+                assert(listed(chained).empty() && "the chain's playlist is not touched");
+            }
+            const auto r = follow(Titles{"Ch", "Pl"});
+            assert(r.error.isEmpty() && (listed(chained) == std::vector<std::int64_t>{engineId[A02]}));
         }
         // Two playlists of one title in different folders: each by its own titles.
         {
