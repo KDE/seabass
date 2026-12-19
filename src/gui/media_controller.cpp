@@ -987,7 +987,11 @@ void MediaController::checkCatalogStamps()
 void MediaController::onStampsFinished()
 {
     m_stampsRunning = false;
-    const auto stamps = m_stampWatcher.result();
+    QString thrown;
+    const auto stamps = takeResult(m_stampWatcher, &thrown);
+    if (!thrown.isEmpty()) {
+        return;  // not stat'ed this time; the next tick asks again
+    }
     for (const application::DetectedStick &stick : m_model.sticks()) {
         const auto known = m_catalogStamps.find(stick.mountPoint);
         if (known == m_catalogStamps.end()) {
@@ -1162,7 +1166,16 @@ void MediaController::detectInBackground()
 void MediaController::onDetectFinished()
 {
     m_detectRunning = false;
-    Detected found = m_detectWatcher.result();
+    QString thrown;
+    Detected found = takeResult(m_detectWatcher, &thrown);
+    if (!thrown.isEmpty()) {
+        // The drives could not be asked: the list stays as it was, and the next plug-in or pull asks again.
+        qWarning().noquote() << "Asking the drives failed:" << thrown;
+        if (m_detectAgain) {
+            detectInBackground();
+        }
+        return;
+    }
     // A folder opened or closed while the drives were asked: this answer is of the folder before it.
     const std::optional<std::string> now = m_openedFolder ? std::optional<std::string>(m_openedFolder->mountPoint) : std::nullopt;
     if (found.openedFolder != now) {

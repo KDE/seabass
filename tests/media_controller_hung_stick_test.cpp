@@ -14,6 +14,7 @@
 //   are not listed until the drives answer, then they are.
 // - case 2: a second plug-in while the first is out is answered by one run after it, not lost.
 // - case 3: the catalog stamps' check (checkCatalogStamps()) on a listed stick whose stat hangs.
+// - case 4: a locator that throws on the worker: the list stays, nothing terminates.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -25,6 +26,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -169,6 +171,14 @@ int main(int argc, char **argv)
     MediaController::setCatalogStampForTesting({});
     MediaController::setLocatorForTesting({});
     std::cout << "case 3 (a catalog stat that hangs does not stop the window) OK\n";
+
+    // ---- 4. a locator that throws leaves the list as it was ----------------
+    MediaController::setLocatorForTesting([]() -> std::vector<DetectedStick> { throw std::runtime_error("the drive is gone"); });
+    controller.detectInBackground();
+    ticksIn(300);
+    assert(listed() == 1 && "a refresh that could not ask the drives leaves the list as it was, and the program running");
+    MediaController::setLocatorForTesting({});
+    std::cout << "case 4 (a locator that throws leaves the list as it was) OK\n";
 
     std::cout << "media_controller_hung_stick_test: all passed\n";
     return 0;
