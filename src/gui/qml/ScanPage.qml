@@ -5276,6 +5276,13 @@ Page {
                                                                     root.width - 2 * Theme.pageMargin))
                                 : availableWidth;
             }
+            // How much of the tracks' foot an open panel reaches over, from
+            // the bottom up (with the other one's strip under it): the list
+            // has that much room to scroll its last rows clear of it.
+            readonly property real coveredByPanel: {
+                const shown = [importProgress, keepProgress].filter((panel) => panel.visible);
+                return shown.some((panel) => panel.expanded) ? shown.reduce((sum, panel) => sum + panel.height, 0) : 0;
+            }
             function panelHeight(item, other) {
                 if (!item.expanded) {
                     return item.implicitHeight;
@@ -5809,8 +5816,16 @@ Page {
             }
 
             ListView {
-                // Room to scroll the last row clear of the Save overlay (bottom right).
-                bottomMargin: 80
+                // Room to scroll the last row clear of the Save overlay
+                // (bottom right), and of an import's or a save's open panel.
+                bottomMargin: Math.max(80, playlistSidebar.coveredByPanel)
+                // The panel gone, a list scrolled into that room comes back.
+                onBottomMarginChanged: {
+                    const y = root.clampListY(contentY);
+                    if (y < contentY) {
+                        contentY = y;
+                    }
+                }
                 id: trackListView
                 objectName: "trackListView"
                 visible: !root.summaryPageShown
@@ -5820,8 +5835,8 @@ Page {
                 // lands on rows that have theirs. The other stops keep the
                 // default (320 px).
                 cacheBuffer: root.rowSizeStop === 4 ? height : 320
-                // Not draggable when everything already fits.
-                interactive: contentHeight > height
+                // Not draggable when everything already fits, in sight.
+                interactive: contentHeight > height - playlistSidebar.coveredByPanel
                 // Ctrl + wheel zooms the rows, one stop per 120 units, and the
                 // row under the pointer stays under it. A plain wheel is not
                 // taken (acceptedModifiers), so the list flicks as always.

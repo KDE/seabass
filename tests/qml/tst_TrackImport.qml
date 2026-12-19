@@ -3453,6 +3453,43 @@ TestCase {
         mouseRelease(row, p.x + 1, p.y, Qt.LeftButton);
     }
 
+    // The open panel lies over the foot of the tracks: the last row can be
+    // scrolled clear of it, seen whole and picked up there. Minimised, the
+    // list is back where it can be.
+    function test_theLastRowsScrollClearOfTheOpenPanel() {
+        const page = makeHeldPage();
+        const fake = page.trackImportController;
+        const list = findChild(page, "trackListView");
+        tryCompare(list, "count", 4);
+        compare(list.interactive, false, "all of it fits");
+        fake.progressStep = "files";
+        fake.progressTotal = 4;
+        fake.busy = true;
+        const panel = findChild(page, "importProgress");
+        tryCompare(panel, "expanded", true);
+        verify(waitForPolish(page.Window.window), "the panel is laid out");
+        const last = list.itemAtIndex(3);
+        const under = () => last.mapToItem(panel, 0, last.height).y;
+        verify(under() > 0, "the panel covers the last row: " + under());
+        mouseWheel(list, list.width - 40, last.height / 2, 0, -1200);
+        tryVerify(() => under() <= 0.5, 3000, "scrolled clear of it");
+        tryCompare(list, "moving", false);
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/browse_import_panel_last_row.png");
+        }
+        const card = findChild(page, "trackDragItem");
+        dragAndDrop(last, dropRow(page, "Held Playlist"));
+        compare(card.confirming, true, "and picked up from there");
+        keyClick(Qt.Key_Escape);
+        tryCompare(card, "confirming", false);
+
+        panel.minimise();
+        tryCompare(panel, "expanded", false);
+        tryVerify(() => Math.abs(list.contentY - list.originY) < 1, 1000, "no empty room left in view");
+        compare(list.interactive, false);
+    }
+
     // While an import is prepared, Escape is still what it was for
     // whatever has the keyboard and does something with it: the card
     // asking what a drop should do lets the drop go, the comment being
@@ -3472,8 +3509,8 @@ TestCase {
 
         // The drag card.
         const card = findChild(page, "trackDragItem");
-        // The first row: the open panel reaches over the tracks, and a
-        // row under it cannot be picked up (a press there is the panel's).
+        // The first row: the open panel lies over the left of the last
+        // ones, where this presses (a press there is the panel's).
         const row = list.itemAtIndex(0);
         const panel = findChild(page, "importProgress");
         const grip = row.mapToItem(panel, Theme.iconSizeNormal + 3 * Theme.rowSpacing, row.height / 2);
