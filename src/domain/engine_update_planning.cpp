@@ -2133,6 +2133,7 @@ private:
                 PlaylistRename move;
                 move.pdbId = r.id;
                 move.fromPath = from;
+                move.engineId = engineIdAt(b->path);
                 move.toPath = r.path;
                 move.toTitles = titlesOf(r);
                 move.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,

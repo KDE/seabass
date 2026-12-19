@@ -99,6 +99,46 @@ RekordboxBaseline baselineOf(const World &w)
     return baselineFrom(w.rekordbox, seabass::testing::titled(w.rekordboxPlaylists), 14204, stickRelative, lowerKey);
 }
 
+// Every rename the plan holds, a conflict's two choices included, names the
+// playlist it was read as: the save goes by that id, and without one by the
+// path alone, where another playlist may be by then (#324).
+void assertRenamesCarryIds(EngineUpdateInput in)
+{
+    std::map<std::string, std::vector<std::int64_t>> idsAt;
+    std::int64_t next = 1000;
+    for (auto &playlist : in.enginePlaylists) {
+        if (playlist.id == 0) {
+            playlist.id = next++;
+        }
+        idsAt[playlist.path].push_back(playlist.id);
+    }
+    const auto proposal = EngineUpdatePlanner::plan(in);
+    const auto check = [&](const PlaylistRename &rename) {
+        // fromPath is the path after the plan's earlier renames, so the list
+        // may not have it.
+        const auto at = idsAt.find(rename.fromPath);
+        const bool right = rename.engineId != 0
+            && (at == idsAt.end() || at->second == std::vector<std::int64_t>{rename.engineId});
+        if (!right) {
+            std::cerr << "FAIL: the rename of \"" << rename.fromPath << "\" to \"" << rename.toPath
+                      << "\" carries the id " << rename.engineId << "\n";
+        }
+        assert(right);
+    };
+    for (const auto &rename : proposal.playlistsToRename) {
+        check(rename);
+    }
+    for (const auto &conflict : proposal.conflicts) {
+        for (const auto *choice : {&conflict.rekordboxChoice, &conflict.engineChoice}) {
+            for (const auto &edit : *choice) {
+                if (const auto *rename = std::get_if<PlaylistRename>(&edit)) {
+                    check(*rename);
+                }
+            }
+        }
+    }
+}
+
 EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> baseline)
 {
     EngineUpdateInput in;
@@ -113,6 +153,7 @@ EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> basel
     in.pathKeyOf = lowerKey;
     const std::set<std::string> missing = w.missingFiles;
     in.fileExists = [missing](const std::string &relative) { return !missing.count(relative); };
+    assertRenamesCarryIds(in);
     return EngineUpdatePlanner::plan(in);
 }
 
