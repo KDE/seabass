@@ -4,6 +4,7 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import QtQuick.Layouts
 import SeabassGui
 
@@ -20,7 +21,14 @@ import SeabassGui
 // a thin bar in a tall box. And ProgressBar's indeterminate
 // visualPosition is not meaningful to bind to, so the indeterminate
 // state animates a fixed-width segment across the track directly.
-ProgressBar {
+// T.ProgressBar, not the style's: a styled ProgressBar builds its own
+// content item before ours replaces it, and Breeze's has a Repeater
+// whose delegates anchor to a parent that is gone by the time the
+// replaced item is collected. That is a TypeError at ProgressBar.qml:71,
+// which the tests turn into a failure whenever a bar is indeterminate and
+// the collector runs inside a test. Both parts are ours, so the style's
+// contribution was only ever that discarded item.
+T.ProgressBar {
     id: track
 
     property real barHeight: 16

@@ -4,6 +4,7 @@
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import QtQuick.Layouts
 import SeabassGui
 
@@ -72,7 +73,8 @@ SeabassDialog {
             elide: Text.ElideRight
             text: dialog.hasSession && dialog.session.writeLabel.length > 0 ? dialog.session.writeLabel : " "
         }
-        ProgressBar {
+        // T.ProgressBar: see ProgressTrack.
+        T.ProgressBar {
             id: bar
             Layout.fillWidth: true
             Layout.preferredHeight: 14
