@@ -257,7 +257,8 @@ void writeConsistentFirstBackup(const fs::path &archivePath, const fs::path &pio
     };
     BackupManifest manifest = like;
     manifest.rows.clear();
-    const fs::path draft = archivePath.string() + ".draft";
+    fs::path draft = archivePath;
+    draft += ".draft";
     writeArchive(draft, manifest.serialize());
     {
         PosixArchiveFile file(draft, PosixArchiveFile::OpenMode::ReadOnly);
