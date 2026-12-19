@@ -5,6 +5,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import SeabassGui
 
 // Browse Library's own three-way catalog switch -- Engine OS, Rekordbox's
@@ -22,7 +23,10 @@ import SeabassGui
 // gave way, eliding the stick's name to pay for two catalogs the reader
 // isn't currently looking at. The picker now states the one that is and
 // costs one label.
-ComboBox {
+// T.ComboBox, not ComboBox: every part is supplied below, so the style's own
+// parts would only be built and thrown away -- and Breeze's, anchored to
+// parent.top, log a TypeError when that discarded copy is collected.
+T.ComboBox {
     id: root
     objectName: "librarySourceToggle"
     // Not the style's height: see Theme.compactControlHeight.
@@ -191,24 +195,6 @@ ComboBox {
     contentItem: RowLayout {
         spacing: 4
 
-        // Breeze's own ComboBox binds a mobile text-selection cursor to
-        // contentItem.positionToRectangle(contentItem.selectionStart),
-        // unconditionally, because its own default contentItem is a
-        // TextInput. Qt Quick Controls documents contentItem as a thing
-        // an application replaces, so this is Breeze's assumption rather
-        // than ours -- but the result is a TypeError on every page that
-        // shows this control under the style Linux actually ships, and
-        // an exception in a binding takes whatever else that binding was
-        // doing with it. Three pages fail to instantiate cleanly because
-        // of it: Scan, Duplicates and Stick statistics.
-        //
-        // Two stubs make the binding resolve to an empty rectangle. They
-        // cost nothing under any other style, and the day this control
-        // becomes editable they are the wrong answer -- it is not, and
-        // the picker is one-way by design (see selectEntry()).
-        readonly property int selectionStart: 0
-        function positionToRectangle(position) { return Qt.rect(0, 0, 0, 0); }
-
         Label {
             id: currentName
             objectName: "catalogName"
@@ -257,6 +243,31 @@ ComboBox {
         color: root.hovered ? Theme.rowHover : Theme.surface
         border.color: Theme.border
         border.width: 1
+    }
+
+    // The template has no popup of its own. Every padding side is named:
+    // FluentWinUI3 gives a Popup 16 on each side itself (#230).
+    popup: Popup {
+        y: root.height
+        width: root.width
+        implicitHeight: Math.min(contentItem.implicitHeight + 2, 320)
+        padding: 1
+        topPadding: 1
+        bottomPadding: 1
+        leftPadding: 1
+        rightPadding: 1
+        background: Rectangle {
+            radius: Theme.cornerRadius
+            color: Theme.surface
+            border.color: Theme.border
+            border.width: 1
+        }
+        contentItem: ListView {
+            clip: true
+            implicitHeight: contentHeight
+            model: root.popup.visible ? root.delegateModel : null
+            currentIndex: root.highlightedIndex
+        }
     }
 
     delegate: ItemDelegate {

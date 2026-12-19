@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Templates as T
 import SeabassGui
 
 // The real QtQuick.Controls ScrollBar, just re-skinned -- the platform
@@ -18,15 +18,15 @@ import SeabassGui
 // (matching how a real native overlay scrollbar behaves), just
 // noticeably easier to see and grab than the platform default that
 // prompted this file to exist in the first place.
-ScrollBar {
+T.ScrollBar {
     id: control
-    policy: ScrollBar.AsNeeded
+    policy: T.ScrollBar.AsNeeded
     // As needed means as needed: nothing at all while everything fits.
     // The thumb below is drawn here and kept faintly visible at rest, and
     // without this it sat there over a list that had nothing to scroll --
     // a full-height bar beside the playlist sidebar's one row.
-    visible: control.policy === ScrollBar.AlwaysOn
-             || (control.policy === ScrollBar.AsNeeded && control.size < 1.0)
+    visible: control.policy === T.ScrollBar.AlwaysOn
+             || (control.policy === T.ScrollBar.AsNeeded && control.size < 1.0)
     implicitWidth: 10
     padding: 2
     // At least 32 px of thumb, whatever the list's length. Without it the
