@@ -47,9 +47,9 @@ the standard jobs have run green beside them.
 
 | Pipeline | Jobs |
 |---|---|
-| Push to any branch, merge request | `linux:build-test` (configured with `-DSEABASS_QML_TESTS=OFF`; `ctest -j --timeout 300 -LE "qml\|storm\|integration\|timing"`), SAST and secret detection. A push that touches only documentation (the paths outside `.code_paths` in `.gitlab-ci.yml`) is not built. |
-| Nightly schedule, master | `linux:nightly`: full build, every test but the storm (`timing` tests run one at a time after the rest). It ends at once, green, when master is still at the commit of the last nightly that passed. |
-| Weekly schedule | `linux:qt68` (Qt 6.8.3, with `-DSEABASS_STORM_TESTS=ON`, every label), `craft_windows_qt6_x86_64`, `craft_appimage_qt6_x86_64`, `macos:universal`. |
+| Push to any branch, merge request | `linux:build-test` (configured with `-DSEABASS_QML_TESTS=OFF`; `ctest -j --timeout 300 -LE "qml\|storm\|integration\|timing"`), SAST and secret detection; `musicanalyze:standalone` (lib/musicanalyze on its own, built shared and static, installed, used by a consumer project, `reuse lint`) when the push touches `lib/musicanalyze/` or `.gitlab-ci.yml`. A push that touches only documentation (the paths outside `.code_paths` in `.gitlab-ci.yml`) is not built. |
+| Nightly schedule, master | `musicanalyze:standalone`, and `linux:nightly`: full build, every test but the storm (`timing` tests run one at a time after the rest). It ends at once, green, when master is still at the commit of the last nightly that passed. |
+| Weekly schedule | `musicanalyze:standalone`, `linux:qt68` (Qt 6.8.3, with `-DSEABASS_STORM_TESTS=ON`, every label), `craft_windows_qt6_x86_64`, `craft_appimage_qt6_x86_64`, `macos:universal`. |
 | Buttons | `linux:qt68` on `Seabass/X.Y` (the release check before a tag), `linux:coverage` on any branch, the package jobs. |
 | Release tag | `tag:tested-commit`, then `linux:package`. The Mac and Windows packages come from the `Seabass/X.Y` branch pipeline, not the tag (signing clears branches only). No test lane: the job refuses the tag unless a branch pipeline at the same commit passed with `linux:build-test` in it (and, if `linux:qt68` ran there, it passed). |
 

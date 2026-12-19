@@ -638,7 +638,9 @@ craft_appimage_qt6_x86_64:
 #
 #   push, merge request     linux:build-test (no QML, storm, integration or
 #                           timing tests), reuse and the scanners; a push
-#                           that touches only documentation is not built
+#                           that touches only documentation is not built;
+#                           musicanalyze:standalone when lib/musicanalyze
+#                           or this file changed (and on every schedule)
 #   nightly schedule        linux:nightly on master: everything but the
 #                           storm, skipped when master has not moved since
 #                           the last nightly that passed
@@ -846,6 +848,7 @@ craft_appimage_qt6_x86_64:
 # so this list never decides those; the rules in front of it do.
 .code_paths: &code_paths
   - src/**/*
+  - lib/**/*
   - tests/**/*
   - tools/**/*
   - scripts/**/*
@@ -1011,6 +1014,47 @@ linux:build-test:
     - ccache --show-stats
     - *linux_test_user
     - su runner -c "cd build && ctest -j$JOBS --timeout 300 --no-tests=error --output-on-failure -LE 'qml|storm|integration|timing'"
+
+# ---- musicanalyze:standalone: the library as a distribution builds it ----
+#
+# lib/musicanalyze on its own, with nothing of Seabass: built shared and
+# built static, its tests run against each, installed into a prefix, and
+# tests/consumer built against the install with find_package and with
+# pkg-config (musicanalyze_package_test, one of its tests). `reuse lint`
+# from the directory, because a copy of the directory alone is meant to
+# be complete (README.md, License). Seabass's own lanes build the library
+# static inside the app, which is the other half.
+#
+# The `slow` tests (minutes each on a shared runner) run in the shared
+# build only: the static build is the one linux:build-test runs them in.
+# Its own container and a few minutes of compiling, so `needs: []` like
+# the source checks above: it waits for no app build. On a push only
+# when the library or this file changed; on every schedule.
+musicanalyze:standalone:
+  stage: build
+  image: ubuntu:26.04
+  timeout: 1h
+  needs: []
+  rules:
+    - if: '$CI_COMMIT_TAG'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - changes:
+        - lib/musicanalyze/**/*
+        - .gitlab-ci.yml
+  before_script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+      cmake ninja-build g++ pkg-config binutils reuse
+  script:
+    - *linux_jobs_from_cgroup
+    - reuse --root lib/musicanalyze lint
+    - cmake -S lib/musicanalyze -B build-shared -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+    - cmake --build build-shared -j"$JOBS"
+    - ctest --test-dir build-shared -j"$JOBS" --no-tests=error --output-on-failure
+    - cmake -S lib/musicanalyze -B build-static -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+    - cmake --build build-static -j"$JOBS"
+    - ctest --test-dir build-static -j"$JOBS" --no-tests=error --output-on-failure -LE slow
 
 # ---- linux:nightly: everything but the storm, on master, once a night ----
 #
