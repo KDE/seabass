@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "domain/playlist_path.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -112,6 +113,31 @@ struct PlaylistWhereabouts
 };
 PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                                         const std::string &filePath = {});
+
+// What an edit of the one playlist `wanted` reaches of the libraries
+// having something at its path: the one place that decides it (#324).
+struct PlaylistReach
+{
+    // Where it is that playlist: what the edit writes.
+    QStringList libraries;
+    // Where the node there is a folder, or holds other playlists, which a
+    // delete would take along (PlaylistWhereabouts::folders,
+    // holdingOthers).
+    QStringList folders;
+    QStringList holding;
+    // Where it is another playlist, of other titles, that only reads the
+    // same.
+    QStringList others;
+    // Asked without titles, and the libraries hold playlists of different
+    // ones: which is meant is not known. They are here, none in `libraries`.
+    QStringList undecided;
+    // The playlist's titles: those asked for, else the ones every library
+    // in `libraries` agrees on.
+    std::optional<domain::PlaylistPath> path;
+
+    QStringList leftAlone() const { return folders + holding + others; }
+};
+PlaylistReach playlistReach(const PlaylistWhereabouts &where, const std::optional<domain::PlaylistPath> &wanted);
 
 // The same, for the playlist these titles name from the top level down
 // (#347): a title may hold a "/", so "AC/DC" and a folder "AC" holding
@@ -474,11 +500,18 @@ public:
     // The libraries the stager left out for what the node at the path is
     // there, a folder or a playlist holding others: the save's summary
     // says so once the save lands, as for those apply() finds itself.
-    void sayLeftAlone(QStringList folders, QStringList holdingOthers)
+    // `others`: there it is another playlist that only reads the same.
+    void sayLeftAlone(QStringList folders, QStringList holdingOthers, QStringList others = {})
     {
         m_leftOutFolders = std::move(folders);
         m_leftOutHolding = std::move(holdingOthers);
+        m_leftOutOthers = std::move(others);
     }
+
+    // Only the playlist of these titles: a library where the node at the
+    // path has others by the time of the save is left alone, and said
+    // (#324). Without this, whatever the path finds is deleted.
+    void onlyOf(std::optional<domain::PlaylistPath> path) { m_path = std::move(path); }
 
     // Staged as part of a folder's delete: refused, before the save writes
     // anything, when the folder is no longer as the user saw it.
@@ -495,6 +528,8 @@ private:
     std::string m_label;
     QStringList m_leftOutFolders;
     QStringList m_leftOutHolding;
+    QStringList m_leftOutOthers;
+    std::optional<domain::PlaylistPath> m_path;
     std::shared_ptr<const FolderDeleteGuard> m_guard;
     QString m_guardRefusal;
 };

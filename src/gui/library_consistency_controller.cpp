@@ -2894,18 +2894,20 @@ void LibraryConsistencyController::onDeleteLookupFinished()
     // Save leaves a library alone where the node at that path is a folder,
     // or a playlist holding others (DeletePlaylistChange): not named as
     // deleted from, and said to stay.
-    QStringList deletedFrom;
-    QStringList folders;
-    QStringList holding;
-    for (const QString &format : asked.formats) {
-        if (where.folders.contains(format)) {
-            folders << format;
-        } else if (where.holdingOthers.contains(format)) {
-            holding << format;
-        } else {
-            deletedFrom << format;
-        }
+    PlaylistWhereabouts listed = where;
+    listed.having = asked.formats;
+    const PlaylistReach reach = playlistReach(listed, std::nullopt);
+    // The findings go by the name alone: two playlists that only read the
+    // same are one entry here, and which is meant is not known (#324).
+    if (!reach.undecided.isEmpty()) {
+        setErrorMessage(QStringLiteral("\"%1\" is not deleted: %2 have different playlists that read the same. "
+                                       "Delete the one you mean in Browse.")
+                            .arg(playlist, spoken(reach.undecided)));
+        return;
     }
+    const QStringList &deletedFrom = reach.libraries;
+    const QStringList &folders = reach.folders;
+    const QStringList &holding = reach.holding;
     QStringList stays;
     if (!folders.isEmpty()) {
         stays << QStringLiteral("In %1 it is a folder, not a playlist, and it stays with everything in it.")
@@ -2928,6 +2930,7 @@ void LibraryConsistencyController::onDeleteLookupFinished()
     // a change of Browse's ("addcue") into Library Health's batch.
     auto change = std::make_unique<DeletePlaylistChange>(m_rekordboxPath, m_enginePath, name, deletedFrom,
                                                          QStringLiteral("library-health"));
+    change->onlyOf(reach.path);
     change->sayLeftAlone(folders, holding);
     if (!m_session->stage(std::move(change))) {
         emit playlistsChanged();

@@ -1619,6 +1619,153 @@ TestCase {
         browse.discardLeftOverEdits(pioneer, engine);
     }
 
+    // rekordbox and OneLibrary with a top-level playlist titled "Crate/Own",
+    // Engine with Own in the folder Crate: two playlists of one spelling,
+    // each with a track only it holds (#324).
+    function stickWithTwoPlaylistsOfOneSpelling() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        compare(stickFixture.plantPlaylist(stick, "Crate/Own", ["rekordbox", "onelibrary"], 1, ["Crate/Own"]).length, 1);
+        const engines = stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Crate", "Own"], "engines.mp3");
+        verify(engines.length > 0, "Engine's Own in Crate");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        compare(JSON.stringify(playlistFilesOf(stick, "engine", "Crate/Own")), JSON.stringify([engines]), "precondition");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        return {stick: stick, pioneer: pioneer, engine: engine, engines: engines, session: session, browse: browse};
+    }
+    readonly property string enginesCrateOwnStays: "In Engine it is another playlist, with other folders and another "
+        + "name that only read the same, and it stays."
+
+    // "Delete playlist and its tracks" of one of the two: the other stays
+    // with its track, which is neither counted nor struck out, and its
+    // file is on no list to delete. Said before, when staged and after.
+    function test_aDeleteWithTracksLeavesAnotherPlaylistOfTheSameSpelling() {
+        const t = stickWithTwoPlaylistsOfOneSpelling();
+        const planned = createTemporaryObject(plannedSpyComponent, testCase, {target: t.browse});
+        const notes = createTemporaryObject(noteSpyComponent, testCase, {target: t.browse});
+        const titles = ["Crate/Own"];
+        verify(edited(t.browse, t.browse.planDeleteWithTracks(t.pioneer, t.engine, "Crate/Own", titles)), t.browse.errorMessage);
+        const plan = planned.signalArguments[0][0];
+        compare(JSON.stringify(plan.libraries), JSON.stringify(["rekordbox", "OneLibrary"]));
+        compare(plan.leftAlone, testCase.enginesCrateOwnStays);
+        compare(plan.going + plan.staying, 1, "rekordbox's own track only: " + JSON.stringify(plan));
+        verify(edited(t.browse, t.browse.deletePlaylistWithTracks(t.pioneer, t.engine, "Crate/Own", plan.going, titles)),
+               t.browse.errorMessage);
+        compare(notes.count, 1, "told what stays");
+        compare(notes.signalArguments[0][0], "\"Crate/Own\" is deleted from rekordbox and OneLibrary when you Save. "
+                + testCase.enginesCrateOwnStays);
+        verify(!t.browse.isTrackDeleteStaged(t.engines), "Engine's track is not struck out");
+        const summary = saveAndWait(t.session);
+        compare(summary.error, "", JSON.stringify(summary));
+        verify(summary.notes.indexOf("\"Crate/Own\" was not deleted in Engine: there it is another playlist") >= 0,
+               summary.notes);
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.playlistsIn(t.stick, library).indexOf("Crate/Own") < 0, "gone from " + library);
+        }
+        compare(JSON.stringify(playlistFilesOf(t.stick, "engine", "Crate/Own")), JSON.stringify([t.engines]),
+                "Engine's stays with its track");
+        t.browse.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // The plain delete, the other way round: Engine's goes, the one
+    // rekordbox and OneLibrary have stays.
+    function test_aDeleteLeavesAnotherPlaylistOfTheSameSpelling() {
+        const t = stickWithTwoPlaylistsOfOneSpelling();
+        const notes = createTemporaryObject(noteSpyComponent, testCase, {target: t.browse});
+        verify(edited(t.browse, t.browse.deletePlaylist(t.pioneer, t.engine, "Crate/Own", ["Crate", "Own"])),
+               t.browse.errorMessage);
+        compare(notes.count, 1, "told what stays");
+        compare(notes.signalArguments[0][0], "\"Crate/Own\" is deleted from Engine when you Save. In rekordbox and "
+                + "OneLibrary it is another playlist, with other folders and another name that only read the same, "
+                + "and it stays.");
+        const summary = saveAndWait(t.session);
+        compare(summary.error, "", JSON.stringify(summary));
+        verify(stickFixture.playlistsIn(t.stick, "engine").indexOf("Crate/Own") < 0, "Engine's is gone");
+        for (const library of ["rekordbox", "onelibrary"]) {
+            verify(stickFixture.playlistsIn(t.stick, library).indexOf("Crate/Own") >= 0, "stays in " + library);
+        }
+        t.browse.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // Asked without titles, which of the two is meant is not known: neither
+    // is deleted, with or without its tracks.
+    function test_aDeleteThatCannotTellTwoPlaylistsOfOneSpellingIsRefused() {
+        const t = stickWithTwoPlaylistsOfOneSpelling();
+        const planned = createTemporaryObject(plannedSpyComponent, testCase, {target: t.browse});
+        const refused = "\"Crate/Own\" is not deleted: rekordbox, OneLibrary and Engine have different playlists that "
+            + "read the same, and Seabass cannot tell which one you mean. Scan the stick again, then delete it once more.";
+        verify(!edited(t.browse, t.browse.deletePlaylist(t.pioneer, t.engine, "Crate/Own")));
+        compare(t.browse.errorMessage, refused);
+        verify(!edited(t.browse, t.browse.planDeleteWithTracks(t.pioneer, t.engine, "Crate/Own")));
+        compare(t.browse.errorMessage, refused);
+        verify(!edited(t.browse, t.browse.deletePlaylistWithTracks(t.pioneer, t.engine, "Crate/Own", -1)));
+        compare(t.browse.errorMessage, refused);
+        compare(planned.count, 0, "nothing to ask about");
+        compare(t.session.pendingCount, 0, "nothing staged");
+        t.browse.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // Kept over a restart, a delete still knows which of the two it was.
+    function test_aKeptDeleteLeavesAnotherPlaylistOfTheSameSpelling_data() {
+        return [{tag: "plain", withTracks: false}, {tag: "with its tracks", withTracks: true}];
+    }
+    function test_aKeptDeleteLeavesAnotherPlaylistOfTheSameSpelling(data) {
+        const t = stickWithTwoPlaylistsOfOneSpelling();
+        const titles = ["Crate/Own"];
+        verify(edited(t.browse, data.withTracks
+                      ? t.browse.deletePlaylistWithTracks(t.pioneer, t.engine, "Crate/Own", -1, titles)
+                      : t.browse.deletePlaylist(t.pioneer, t.engine, "Crate/Own", titles)), t.browse.errorMessage);
+        t.browse.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        const kept = createTemporaryObject(keptSpyComponent, testCase, {target: browse});
+        verify(browse.keepLeftOverEdits(t.pioneer, t.engine), browse.errorMessage);
+        tryCompare(kept, "count", 1, 60000);
+        const [keptCount, keptTotal, refusals] = kept.signalArguments[0];
+        compare(JSON.stringify([keptCount, keptTotal]), JSON.stringify([1, 1]), JSON.stringify(refusals));
+        verify(!browse.isTrackDeleteStaged(t.engines), "Engine's track is not struck out");
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(t.pioneer));
+        const summary = saveAndWait(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        verify(stickFixture.playlistsIn(t.stick, "rekordbox").indexOf("Crate/Own") < 0, "rekordbox's is gone");
+        compare(JSON.stringify(playlistFilesOf(t.stick, "engine", "Crate/Own")), JSON.stringify([t.engines]),
+                "Engine's stays with its track");
+        browse.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // Deleted under the new name its folder has in this batch, a playlist
+    // is known on the stick by the old one: Engine's Slash/Inside, with
+    // "Slash" renamed "Dash". OneLibrary's own "Slash/Inside" is another.
+    function test_aDeleteInsideARenamedPlaylistLeavesAnotherOfTheOldSpelling() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        verify(stickFixture.plantFolder(stick, "Slash", "engine"), "Engine's Slash holds Slash/Inside");
+        verify(stickFixture.nameOneLibraryPlaylist(stick, "Playlist 002", "Slash/Inside"));
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        const planned = createTemporaryObject(plannedSpyComponent, testCase, {target: browse});
+        verify(edited(browse, browse.renamePlaylist(pioneer, engine, "Slash", "Dash")), browse.errorMessage);
+        verify(edited(browse, browse.planDeleteWithTracks(pioneer, engine, "Dash/Inside", ["Dash", "Inside"])),
+               browse.errorMessage);
+        const plan = planned.signalArguments[0][0];
+        compare(JSON.stringify(plan.libraries), JSON.stringify(["Engine"]));
+        compare(plan.going + plan.staying, 0, "none of OneLibrary's: " + JSON.stringify(plan));
+        verify(edited(browse, browse.deletePlaylist(pioneer, engine, "Dash/Inside", ["Dash", "Inside"])), browse.errorMessage);
+        const summary = saveAndWait(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        verify(stickFixture.playlistsIn(stick, "engine").indexOf("Dash/Inside") < 0, "Engine's is gone");
+        verify(stickFixture.playlistsIn(stick, "onelibrary").indexOf("Slash/Inside") >= 0, "OneLibrary's stays");
+        browse.discardLeftOverEdits(pioneer, engine);
+    }
+
     // Kept over a restart, the delete with its tracks goes by the same
     // rule: staged while Engine's "Box Two" held none, refused when kept on
     // a stick where it holds a playlist by then.

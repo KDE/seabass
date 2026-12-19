@@ -2360,6 +2360,42 @@ public:
         return added;
     }
 
+    // An Engine playlist named by its titles, top level first (a title may
+    // hold a "/"), holding one track no other library and no other
+    // playlist has: a small file at Contents/Planted/`file` on the stick
+    // copy and its row. The file's path, or "" on failure.
+    Q_INVOKABLE QString plantEnginePlaylistWithItsOwnTrack(const QString &stickRoot, const QStringList &titles,
+                                                           const QString &file)
+    {
+        namespace engine = seabass::infrastructure::engine;
+        const std::filesystem::path library = seabass::gui::pathFromQString(stickRoot + QStringLiteral("/Engine Library"));
+        const std::filesystem::path audio =
+            seabass::gui::pathFromQString(stickRoot + QStringLiteral("/Contents/Planted/") + file);
+        try {
+            std::filesystem::create_directories(audio.parent_path());
+            std::ofstream(audio, std::ios::binary) << "not really audio";
+            std::int64_t track = 0;
+            {
+                auto db = djinterop::engine::load_database(seabass::pathToUtf8(library));
+                djinterop::track_snapshot s;
+                s.relative_path = seabass::pathToGenericUtf8(audio.lexically_relative(library));
+                s.title = file.toStdString();
+                track = db.create_track(s).id();
+            }
+            std::vector<std::string> spelled;
+            for (const QString &title : titles) {
+                spelled.push_back(title.toStdString());
+            }
+            const std::int64_t list = engine::createEnginePlaylist(seabass::pathToUtf8(library), spelled);
+            if (engine::addToEnginePlaylistById(seabass::pathToUtf8(library), list, track)) {
+                return QString::fromStdString(seabass::pathToGenericUtf8(audio));
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "plantEnginePlaylistWithItsOwnTrack:" << e.what();
+        }
+        return {};
+    }
+
     // A Track row in the Engine library of a stick copy for each of
     // `files` (absolute, on the stick), in no playlist: the fixture's
     // Engine was anonymized apart from the other two libraries, so this is

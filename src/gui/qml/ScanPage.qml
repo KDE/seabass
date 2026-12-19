@@ -2327,7 +2327,8 @@ Page {
                 } else if (playlistMenu.staged) {
                     root.playlistEditController.keepPlaylist(playlistMenu.playlist);
                 } else {
-                    root.playlistEditController.deletePlaylist(root.rekordboxPath, root.enginePath, playlistMenu.playlist);
+                    root.playlistEditController.deletePlaylist(root.rekordboxPath, root.enginePath, playlistMenu.playlist,
+                        root.playlistTitles(playlistMenu.playlist, playlistMenu.treeIndex));
                 }
             }
         }
@@ -2342,7 +2343,7 @@ Page {
             height: visible ? implicitHeight : 0
             text: qsTr("Delete playlist and its tracks...")
             onTriggered: root.playlistEditController.planDeleteWithTracks(root.rekordboxPath, root.enginePath,
-                                                                          playlistMenu.playlist)
+                playlistMenu.playlist, root.playlistTitles(playlistMenu.playlist, playlistMenu.treeIndex))
         }
     }
 
@@ -2355,6 +2356,8 @@ Page {
         id: deleteWithTracksDialog
         objectName: "deleteWithTracksDialog"
         property string playlist: ""
+        // Its titles as asked with, so what is staged is what was asked.
+        property var titles: []
         property var libraries: []
         property int going: 0
         property int staying: 0
@@ -2402,7 +2405,8 @@ Page {
         // staged, and the controller refuses and says so.
         onAccepted: root.playlistEditController.deletePlaylistWithTracks(root.rekordboxPath, root.enginePath,
                                                                          deleteWithTracksDialog.playlist,
-                                                                         deleteWithTracksDialog.going)
+                                                                         deleteWithTracksDialog.going,
+                                                                         deleteWithTracksDialog.titles)
     }
 
     // The playlist dialogs wear SeabassDialog's frame, which is what
@@ -2629,6 +2633,7 @@ Page {
         }
         function onDeleteWithTracksPlanned(plan) {
             deleteWithTracksDialog.playlist = plan.playlist;
+            deleteWithTracksDialog.titles = plan.titles ?? [];
             deleteWithTracksDialog.libraries = plan.libraries ?? [];
             deleteWithTracksDialog.going = plan.going ?? 0;
             deleteWithTracksDialog.staying = plan.staying ?? 0;

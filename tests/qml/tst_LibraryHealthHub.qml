@@ -1525,6 +1525,34 @@ TestCase {
         session.discard();
     }
 
+    // A top-level "Crate/Own" in rekordbox and OneLibrary, Own in the folder
+    // Crate in Engine: listed as one name, they are two playlists. Delete
+    // Playlist cannot know which is meant and deletes neither (#324).
+    function test_deleteEverywhereRefusesTwoPlaylistsOfOneSpelling() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture must copy");
+        const files = stickFixture.plantPlaylist(stick, "Crate/Own", ["rekordbox", "onelibrary"], 1, ["Crate/Own"]);
+        compare(files.length, 1);
+        compare(stickFixture.shareWithEngine(stick, files).length, 1, "Engine has the track, not in its own playlist");
+        verify(stickFixture.plantEnginePlaylistWithItsOwnTrack(stick, ["Crate", "Own"], "engines.mp3").length > 0);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer), "TESTSTICK");
+        verify(session !== null);
+        session.discard();
+        const page = createTemporaryObject(stickPageComponent, testCase, {rekordboxPath: pioneer, enginePath: engine});
+        const controller = page.consistencyController;
+        tryVerify(() => !controller.busy, 300000, "the check finishes");
+        const find = (name) => controller.playlistDifferences.find((d) => d.name === name);
+        verify(find("Crate/Own") !== undefined, "listed: they hold other tracks");
+        deleteEverywhere(controller, "Crate/Own");
+        compare(controller.errorMessage, "\"Crate/Own\" is not deleted: rekordbox, Engine and OneLibrary have different "
+                + "playlists that read the same. Delete the one you mean in Browse.");
+        compare(find("Crate/Own").staged, "");
+        compare(session.pendingCount, 0, "nothing staged");
+        session.discard();
+    }
+
     // A library that cannot be read by the time Delete Playlist looks
     // (export.pdb gone, a folder in its place): not deleted anywhere, and
     // said why, rather than deleted from the libraries that still read.

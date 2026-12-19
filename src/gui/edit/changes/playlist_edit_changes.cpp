@@ -1311,6 +1311,44 @@ PlaylistWhereabouts playlistWhereabouts(const QString &pioneerRoot, const QStrin
     return where;
 }
 
+PlaylistReach playlistReach(const PlaylistWhereabouts &where, const std::optional<domain::PlaylistPath> &wanted)
+{
+    PlaylistReach reach;
+    reach.path = wanted;
+    for (const QString &library : where.having) {
+        const auto titles = where.titles.find(library);
+        if (wanted && titles != where.titles.end() && titles->second != wanted->titles()) {
+            reach.others << library;
+        } else if (where.folders.contains(library)) {
+            reach.folders << library;
+        } else if (where.holdingOthers.contains(library)) {
+            reach.holding << library;
+        } else {
+            reach.libraries << library;
+        }
+    }
+    if (wanted) {
+        return reach;
+    }
+    for (const QString &library : reach.libraries) {
+        const auto titles = where.titles.find(library);
+        if (titles == where.titles.end()) {
+            continue;
+        }
+        auto theirs = domain::PlaylistPath::of(titles->second);
+        if (reach.path && theirs && *theirs != *reach.path) {
+            reach.undecided = reach.libraries;
+            reach.libraries.clear();
+            reach.path.reset();
+            return reach;
+        }
+        if (!reach.path) {
+            reach.path = std::move(theirs);
+        }
+    }
+    return reach;
+}
+
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path)
 {
     PlaylistPathsRead read;
@@ -1948,6 +1986,15 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
     std::vector<std::string> leftAlone;
     QStringList folders;
     QStringList holding;
+    QStringList others;
+    const auto isAnother = [&](const char *library, const std::vector<std::string> &titles) {
+        if (!m_path || titles == m_path->titles()) {
+            return false;
+        }
+        leftAlone.push_back(std::string(library) + "'s \"" + m_playlist + "\" is another playlist, of other folders and name");
+        others << QString::fromLatin1(library);
+        return true;
+    };
     try {
         // Engine's playlist is found before any format is written: a throw
         // here (two spelled alike, a broken row) leaves every library as it
@@ -1957,13 +2004,23 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), m_itemCountHint, m_label);
             engineListId = engineListIdOf(session.writeRoot(), m_playlist);
+            if (engineListId && m_path) {
+                for (const auto &info : infrastructure::engine::listEnginePlaylistsInPlayerOrder(session.writeRoot())) {
+                    if (info.path == m_playlist && isAnother("engine", info.titles)) {
+                        engineListId.reset();
+                        break;
+                    }
+                }
+            }
         }
         if (m_libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "rekordbox", pioneer, m_itemCountHint, m_label);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             if (const auto id = pdbPlaylistId(rows, m_playlist)) {
-                if (folderAt(rows.playlistTree(), m_playlist)) {
+                if (isAnother("rekordbox", titlesAt(rows.playlistTree(), m_playlist))) {
+                    // Left alone, said below.
+                } else if (folderAt(rows.playlistTree(), m_playlist)) {
                     leftAlone.push_back("rekordbox's \"" + m_playlist + "\" is a folder, not a playlist");
                     folders << QStringLiteral("rekordbox");
                 } else if (rows.deletePlaylist(*id) > 0) {
@@ -1977,7 +2034,10 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), m_label);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
             requireOneOneLibraryPlaylist(writer, m_playlist);
-            if (writer.playlistCountAtPath(m_playlist) > 0 && folderAt(writer.playlistTree(), m_playlist)) {
+            const bool there = writer.playlistCountAtPath(m_playlist) > 0;
+            if (there && isAnother("onelibrary", titlesAt(writer.playlistTree(), m_playlist))) {
+                // Left alone, said below.
+            } else if (there && folderAt(writer.playlistTree(), m_playlist)) {
                 leftAlone.push_back("OneLibrary's \"" + m_playlist + "\" is a folder, not a playlist");
                 folders << QStringLiteral("onelibrary");
             } else if (writer.deletePlaylist(m_playlist) > 0) {
@@ -2022,6 +2082,13 @@ ChangeOutcome DeletePlaylistChange::apply(SaveContext &ctx)
                       QStringLiteral("\"%1\" was not deleted in %2: there it holds other playlists, which a delete "
                                      "would take with it. Delete or move those, Save, then delete it again.")
                           .arg(name, spokenLibraries(holding)));
+    }
+    others = leftAloneIn(others, m_leftOutOthers);
+    if (!others.isEmpty()) {
+        noteLeftAlone(ctx, id(),
+                      QStringLiteral("\"%1\" was not deleted in %2: there it is another playlist, with other folders "
+                                     "and another name that only read the same, and it stays.")
+                          .arg(name, spokenLibraries(others)));
     }
     if (deleted == 0) {
         ctx.log().record("playlist-delete: \"" + m_playlist + "\" is in no library any more, skipped");

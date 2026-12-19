@@ -2176,6 +2176,49 @@ int main(int argc, char **argv)
             assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "C / D") == 0);
         }
     }
+    // Two playlists of one spelling (#324): "G / H/Kid" at the top level in
+    // OneLibrary, "Kid" in the folder "G / H" in Engine. What an edit of
+    // one reaches, and a delete staged for both libraries that finds, at
+    // Save, the other one in a library: it stays there, and that is said.
+    {
+        const std::string oneLibraryDb = infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pathToUtf8(pioneer));
+        const auto plantOnes = [&] {
+            infrastructure::onelibrary::SqlCipherLibrary lib;
+            infrastructure::onelibrary::SqlCipherDb db(lib, oneLibraryDb, /*readOnly=*/false);
+            db.exec(infrastructure::onelibrary::oneLibraryKeyPragma(oneLibraryDb));
+            db.exec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) "
+                    "VALUES (9320, 932, 'G / H/Kid', NULL, 0, 0)");
+        };
+        plantOnes();
+        (void)infrastructure::engine::createEnginePlaylist(pathToUtf8(library), std::vector<std::string>{"G / H", "Kid"});
+        const QStringList oneOnly{QStringLiteral("onelibrary")};
+        const QStringList engineOnly{QStringLiteral("engine")};
+        const QStringList both = oneOnly + engineOnly;
+        const auto engines = domain::PlaylistPath::of({"G / H", "Kid"});
+        const auto ones = domain::PlaylistPath::of({"G / H/Kid"});
+        assert(engines->shown() == ones->shown() && *engines != *ones);
+        assert(!domain::PlaylistPath::of({}) && !domain::PlaylistPath::of({"A", ""}));
+        const auto where = playlistWhereabouts(pioneerQ, libraryQ, "G / H/Kid");
+        const PlaylistReach ofEngines = playlistReach(where, engines);
+        assert(ofEngines.libraries == engineOnly && ofEngines.others == oneOnly && ofEngines.leftAlone() == oneOnly);
+        const PlaylistReach ofNone = playlistReach(where, std::nullopt);
+        assert(ofNone.libraries.isEmpty() && ofNone.undecided == both && !ofNone.path);
+
+        const auto deleted = [&](const std::optional<domain::PlaylistPath> &path) {
+            auto change = std::make_shared<DeletePlaylistChange>(pioneerQ, libraryQ, "G / H/Kid", both);
+            change->onlyOf(path);
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, pioneerQ, libraryQ);
+            const SaveLoopResult result = runSaveLoop({change}, ctx);
+            assert(result.error.isEmpty() && result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+            return playlistWhereabouts(pioneerQ, libraryQ, "G / H/Kid");
+        };
+        assert(deleted(engines).having == oneOnly && "OneLibrary's, of other titles, stays");
+        (void)infrastructure::engine::createEnginePlaylist(pathToUtf8(library), std::vector<std::string>{"G / H", "Kid"});
+        const auto left = deleted(ones);
+        assert(left.having == engineOnly && "Engine's stays");
+        const PlaylistReach agreed = playlistReach(left, std::nullopt);
+        assert(agreed.libraries == engineOnly && agreed.path == engines && "one library: its titles are the ones meant");
+    }
     std::cout << "case 21 (a top-level Engine playlist named \"C / D\": found, deleted, not built as a folder chain) OK\n";
 
     // 22. The own title of every node, folders included (#328): Engine

@@ -84,25 +84,14 @@ QString ambiguous(const QString &playlist, const QStringList &libraries)
 // holds other playlists (Engine) would take them along: both are left
 // alone, `why` says so, and a delete with its tracks takes no track on
 // their word (planPlaylistTracksDeletion's leftAlone).
-struct DeleteReach
+// So is one where another playlist only reads the same (#324).
+struct DeleteReach : PlaylistReach
 {
-    QStringList libraries;
-    QStringList folders;
-    QStringList holding;
     QString why;
 };
-DeleteReach deleteReach(const PlaylistWhereabouts &where)
+DeleteReach deleteReach(const PlaylistWhereabouts &where, const std::optional<domain::PlaylistPath> &wanted)
 {
-    DeleteReach reach;
-    for (const QString &library : where.having) {
-        if (where.folders.contains(library)) {
-            reach.folders << library;
-        } else if (where.holdingOthers.contains(library)) {
-            reach.holding << library;
-        } else {
-            reach.libraries << library;
-        }
-    }
+    DeleteReach reach{playlistReach(where, wanted), {}};
     QStringList why;
     if (!reach.folders.isEmpty()) {
         why << QStringLiteral("In %1 it is a folder, not a playlist, and it stays with everything in it.")
@@ -113,8 +102,24 @@ DeleteReach deleteReach(const PlaylistWhereabouts &where)
                               "delete or move those and Save first.")
                    .arg(spokenNames(reach.holding));
     }
+    if (!reach.others.isEmpty()) {
+        why << QStringLiteral("In %1 it is another playlist, with other folders and another name that only read the "
+                              "same, and it stays.")
+                   .arg(spokenNames(reach.others));
+    }
     reach.why = why.join(QLatin1Char(' '));
     return reach;
+}
+
+// Why nothing of `playlist` is deleted, or "".
+QString deleteRefusal(const QString &playlist, const DeleteReach &reach)
+{
+    if (!reach.undecided.isEmpty()) {
+        return QStringLiteral("\"%1\" is not deleted: %2 have different playlists that read the same, and Seabass "
+                              "cannot tell which one you mean. Scan the stick again, then delete it once more.")
+            .arg(playlist, spokenNames(reach.undecided));
+    }
+    return reach.libraries.isEmpty() ? QStringLiteral("\"%1\" is not deleted. %2").arg(playlist, reach.why) : QString();
 }
 
 // The tracks of `playlist` in every library on the stick, and what
@@ -1162,6 +1167,7 @@ bool PlaylistEditController::deleteFolder(const QString &rekordboxPath, const QS
         };
         for (const FolderStep &step : plan.playlists) {
             auto change = std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, step.path, step.libraries);
+            change->onlyOf(domain::PlaylistPath::of(step.titles));
             change->guardFolder(guard);
             if (!m_session->stage(std::move(change))) {
                 rollBack();
@@ -2053,7 +2059,8 @@ void PlaylistEditController::forgetUnstagedNewPlaylists()
     std::erase_if(m_folderDeletes, [](const auto &group) { return group.second.empty(); });
 }
 
-bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist)
+bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                                            const QStringList &titles)
 {
     setErrorMessage({});
     if (playlist.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
@@ -2064,6 +2071,7 @@ bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const 
         return false;
     }
     const std::string name = playlist.toStdString();
+    const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
     lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
         if (const QString conflict = treeNameConflict(namesOf(playlist)); !conflict.isEmpty()) {
             setErrorMessage(conflict);
@@ -2087,37 +2095,14 @@ bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const 
                                 .arg(playlist));
             return;
         }
-        // A folder of that name (rekordbox, OneLibrary) is not this
-        // playlist, and a playlist holding others (Engine) would take them
-        // along: those libraries are left alone, and the person told.
-        QStringList libraries;
-        QStringList folders;
-        QStringList holding;
-        for (const QString &library : where.having) {
-            if (where.folders.contains(library)) {
-                folders << library;
-            } else if (where.holdingOthers.contains(library)) {
-                holding << library;
-            } else {
-                libraries << library;
-            }
-        }
-        QStringList why;
-        if (!folders.isEmpty()) {
-            why << QStringLiteral("In %1 it is a folder, not a playlist, and it stays with everything in it.")
-                       .arg(spokenNames(folders));
-        }
-        if (!holding.isEmpty()) {
-            why << QStringLiteral("In %1 it holds other playlists, and it stays with them. To delete it there, "
-                                  "delete or move those and Save first.")
-                       .arg(spokenNames(holding));
-        }
-        if (libraries.isEmpty()) {
-            setErrorMessage(QStringLiteral("\"%1\" is not deleted. %2").arg(playlist, why.join(QLatin1Char(' '))));
+        const DeleteReach reach = deleteReach(where, path);
+        if (const QString refusal = deleteRefusal(playlist, reach); !refusal.isEmpty()) {
+            setErrorMessage(refusal);
             return;
         }
-        auto change = std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, name, libraries);
-        change->sayLeftAlone(folders, holding);  // said by the save's summary as well
+        auto change = std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, name, reach.libraries);
+        change->onlyOf(titlesAtSave(playlist, titles, reach));
+        change->sayLeftAlone(reach.folders, reach.holding, reach.others);  // said by the save's summary as well
         if (!m_session->stage(std::move(change))) {
             return;  // the session reported why (another page's edits)
         }
@@ -2127,12 +2112,12 @@ bool PlaylistEditController::deletePlaylist(const QString &rekordboxPath, const 
             m_trackDeletes.erase(tracksId);
         }
         m_staged.insert(DeletePlaylistChange::idFor(name));
-        record(DeletePlaylistChange::idFor(name), {QStringLiteral("delete"), playlist});
+        record(DeletePlaylistChange::idFor(name), {QStringLiteral("delete"), playlist, QString(), keptTitles(playlist, titles, reach)});
         ++m_pendingRevision;
         emit pendingChanged();
-        if (!why.isEmpty()) {
+        if (!reach.why.isEmpty()) {
             notify(QStringLiteral("\"%1\" is deleted from %2 when you Save. %3")
-                       .arg(playlist, spokenNames(libraries), why.join(QLatin1Char(' '))));
+                       .arg(playlist, spokenNames(reach.libraries), reach.why));
         }
     });
     return true;
@@ -2151,7 +2136,8 @@ QString PlaylistEditController::madeBySaveRefusal(const QString &playlist) const
     return {};
 }
 
-bool PlaylistEditController::tracksDeletable(const QString &playlist, const PlaylistWhereabouts &where)
+bool PlaylistEditController::tracksDeletable(const QString &playlist, const PlaylistWhereabouts &where,
+                                             const std::optional<domain::PlaylistPath> &path)
 {
     if (where.having.isEmpty()) {
         setErrorMessage(QStringLiteral("No library on the stick has a playlist \"%1\".").arg(playlist));
@@ -2181,15 +2167,15 @@ bool PlaylistEditController::tracksDeletable(const QString &playlist, const Play
     }
     // As the plain delete: nothing but folders, or Engine's playlist
     // holding others, of that name is nothing to delete.
-    if (const DeleteReach reach = deleteReach(where); reach.libraries.isEmpty()) {
-        setErrorMessage(QStringLiteral("\"%1\" is not deleted. %2").arg(playlist, reach.why));
+    if (const QString refusal = deleteRefusal(playlist, deleteReach(where, path)); !refusal.isEmpty()) {
+        setErrorMessage(refusal);
         return false;
     }
     return true;
 }
 
 bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, const QString &enginePath,
-                                                  const QString &playlist)
+                                                  const QString &playlist, const QStringList &titles)
 {
     setErrorMessage({});
     if (playlist.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
@@ -2203,11 +2189,12 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
         setErrorMessage(conflict);
         return false;
     }
-    lookUpWithTracks(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
-        if (!tracksDeletable(playlist, where)) {
+    const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
+    lookUpWithTracks(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), path, [=, this](const PlaylistWhereabouts &where) {
+        if (!tracksDeletable(playlist, where, path)) {
             return;
         }
-        const DeleteReach reach = deleteReach(where);
+        const DeleteReach reach = deleteReach(where, path);
         const domain::PlaylistTracksDeletion &plan = where.tracks->plan;
         // Each file's size once, whichever library knows it.
         std::uint64_t bytes = 0;
@@ -2220,6 +2207,8 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
         }
         QVariantMap said;
         said["playlist"] = playlist;
+        // Handed back with the answer: which playlist was asked about.
+        said["titles"] = titles;
         said["libraries"] = displayNames(reach.libraries).split(QStringLiteral(", "));
         // The libraries left alone, in words, for the question to say.
         said["leftAlone"] = reach.why;
@@ -2233,7 +2222,8 @@ bool PlaylistEditController::planDeleteWithTracks(const QString &rekordboxPath, 
 }
 
 bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPath, const QString &enginePath,
-                                                      const QString &playlist, int confirmedTracks)
+                                                      const QString &playlist, int confirmedTracks,
+                                                      const QStringList &titles)
 {
     setErrorMessage({});
     if (playlist.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
@@ -2248,15 +2238,16 @@ bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPa
         return false;
     }
     const std::string name = playlist.toStdString();
-    lookUpWithTracks(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
+    const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
+    lookUpWithTracks(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), path, [=, this](const PlaylistWhereabouts &where) {
         if (const QString conflict = treeNameConflict(namesOf(playlist)); !conflict.isEmpty()) {
             setErrorMessage(conflict);
             return;
         }
-        if (!tracksDeletable(playlist, where)) {
+        if (!tracksDeletable(playlist, where, path)) {
             return;
         }
-        const DeleteReach reach = deleteReach(where);
+        const DeleteReach reach = deleteReach(where, path);
         // What was agreed to is a number of tracks. The stick is read
         // again here (and again when a kept batch is staged after a
         // crash): more tracks than that, and it is asked again instead.
@@ -2272,7 +2263,8 @@ bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPa
         const QString deleteId = DeletePlaylistChange::idFor(name);
         const QString tracksId = DeleteTracksChange::idForPlaylist(name);
         auto change = std::make_unique<DeletePlaylistChange>(rekordboxPath, enginePath, name, reach.libraries);
-        change->sayLeftAlone(reach.folders, reach.holding);  // said by the save's summary as well
+        change->onlyOf(titlesAtSave(playlist, titles, reach));
+        change->sayLeftAlone(reach.folders, reach.holding, reach.others);  // said by the save's summary as well
         if (!m_session->stage(std::move(change))) {
             return;  // the session reported why (another page's edits)
         }
@@ -2302,8 +2294,8 @@ bool PlaylistEditController::deletePlaylistWithTracks(const QString &rekordboxPa
         m_staged.insert(deleteId);
         // One request for the two changes, kept under the playlist's
         // delete: asked again after a crash, it stages both.
-        // toIndex carries the number of tracks agreed to.
-        record(deleteId, {QStringLiteral("deleteWithTracks"), playlist, QString(), QString(), going});
+        // toIndex carries the number of tracks agreed to, title the titles.
+        record(deleteId, {QStringLiteral("deleteWithTracks"), playlist, QString(), keptTitles(playlist, titles, reach), going});
         ++m_pendingRevision;
         emit pendingChanged();
         if (!reach.why.isEmpty()) {
@@ -2826,6 +2818,52 @@ QString PlaylistEditController::stickPathOf(const QString &shown) const
     return r ? r->from + shown.mid(r->to.size()) : shown;
 }
 
+std::optional<domain::PlaylistPath> PlaylistEditController::stickTitlesOf(const QString &shown, const QStringList &titles) const
+{
+    if (titles.isEmpty() || titles.join(QLatin1Char('/')) != shown) {
+        return std::nullopt;
+    }
+    const Rename *r = renameGiving(shown);
+    if (!r) {
+        return domain::PlaylistPath::of(toStdTitles(titles));
+    }
+    // The renamed one is `shown` itself or a folder it lies in: its folders
+    // are as on the stick, and only its own title is another there.
+    QString above;
+    for (qsizetype i = 0; i < titles.size(); ++i) {
+        if (above + titles.at(i) == r->to && r->from.startsWith(above) && r->from.size() > above.size()) {
+            QStringList stick = titles;
+            stick[i] = r->from.mid(above.size());
+            return domain::PlaylistPath::of(toStdTitles(stick));
+        }
+        above += titles.at(i) + QLatin1Char('/');
+    }
+    // Not the renamed one, nor in it: no library has these titles at the
+    // path the rename maps back to, so nothing there is taken for it.
+    return domain::PlaylistPath::of(toStdTitles(titles));
+}
+
+std::optional<domain::PlaylistPath> PlaylistEditController::titlesAtSave(const QString &shown, const QStringList &titles,
+                                                                         const PlaylistReach &reach) const
+{
+    if (!titles.isEmpty() && titles.join(QLatin1Char('/')) == shown) {
+        return domain::PlaylistPath::of(toStdTitles(titles));
+    }
+    return stickPathOf(shown) == shown ? reach.path : std::nullopt;
+}
+
+QString PlaylistEditController::keptTitles(const QString &shown, const QStringList &titles, const PlaylistReach &reach) const
+{
+    const auto path = titlesAtSave(shown, titles, reach);
+    QStringList kept;
+    if (path) {
+        for (const std::string &title : path->titles()) {
+            kept << QString::fromStdString(title);
+        }
+    }
+    return kept.join(PlaylistFileSeparator);
+}
+
 std::vector<QString> PlaylistEditController::editsUnder(const Rename &rename) const
 {
     return editsAddressing([&](const QString &name) {
@@ -2935,14 +2973,16 @@ void PlaylistEditController::lookUp(const QString &rekordboxPath, const QString 
 }
 
 void PlaylistEditController::lookUpWithTracks(const QString &rekordboxPath, const QString &enginePath,
-                                              const std::string &playlist,
+                                              const std::string &playlist, const std::optional<domain::PlaylistPath> &path,
                                               std::function<void(const PlaylistWhereabouts &)> then)
 {
-    m_lookups.push_back({rekordboxPath, enginePath, playlist, std::string(), std::string(),
-                         [then = std::move(then)](const PlaylistWhereabouts &where, const PlaylistWhereabouts &) {
-                             then(where);
-                         },
-                         true});
+    Lookup lookup{rekordboxPath, enginePath, playlist, std::string(), std::string(),
+                  [then = std::move(then)](const PlaylistWhereabouts &where, const PlaylistWhereabouts &) {
+                      then(where);
+                  }};
+    lookup.withTracks = true;
+    lookup.path = path;
+    m_lookups.push_back(std::move(lookup));
     runNextLookup();
 }
 
@@ -2972,7 +3012,7 @@ void PlaylistEditController::runNextLookup()
     const Lookup &next = m_lookups.front();
     m_lookupWatcher.setFuture(QtConcurrent::run(
         [rekordboxPath = next.rekordboxPath, enginePath = next.enginePath, playlist = next.playlist, also = next.also,
-         file = next.file, withTracks = next.withTracks, folderTitles = next.folderTitles, withReach = next.withReach]() {
+         file = next.file, withTracks = next.withTracks, path = next.path, folderTitles = next.folderTitles, withReach = next.withReach]() {
             if (!folderTitles.empty()) {
                 auto contents = std::make_shared<FolderContents>(folderContents(rekordboxPath, enginePath, folderTitles));
                 PlaylistWhereabouts where;
@@ -2985,13 +3025,8 @@ void PlaylistEditController::runNextLookup()
             if (withTracks) {
                 // A delete leaves these libraries alone (deleteReach): what
                 // they list there stays listed, so its tracks stay.
-                QStringList leftAlone = where.folders;
-                for (const QString &library : where.holdingOthers) {
-                    if (!leftAlone.contains(library)) {
-                        leftAlone << library;
-                    }
-                }
-                where.tracks = readPlaylistTracks(rekordboxPath, enginePath, playlist, leftAlone);
+                where.tracks =
+                    readPlaylistTracks(rekordboxPath, enginePath, playlist, playlistReach(where, path).leftAlone());
             }
             if (withReach) {
                 where.reach = std::make_shared<const RenameReach>(renameReach(rekordboxPath, enginePath, playlist, also));
@@ -3530,10 +3565,11 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
         return createPlaylistWhereMissing(rb, en, r.playlist);
     }
     if (r.kind == QLatin1String("delete")) {
-        return deletePlaylist(rb, en, r.playlist);
+        return deletePlaylist(rb, en, r.playlist, r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
     }
     if (r.kind == QLatin1String("deleteWithTracks")) {
-        return deletePlaylistWithTracks(rb, en, r.playlist, r.toIndex);
+        return deletePlaylistWithTracks(rb, en, r.playlist, r.toIndex,
+                                        r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
     }
     if (r.kind == QLatin1String("add")) {
         return requestAdd(rb, en, r.playlist, r.file, r.title, r.toIndex, QString(), r.anyway);

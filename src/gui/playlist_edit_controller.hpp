@@ -141,7 +141,14 @@ public:
     // playlist: a library where the node at that path is a folder, or a
     // playlist holding others (Engine), is left alone and the page told
     // (stagedWithNote); refused when that leaves none.
-    Q_INVOKABLE bool deletePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist);
+    //
+    // `titles`, for this and the two below: the playlist's titles from the
+    // top level down, as shown. A library where the path is another
+    // playlist, of other titles, is left alone and the page told (#324).
+    // Without them, and with different playlists of that spelling in the
+    // libraries, which is meant is not known and nothing is staged.
+    Q_INVOKABLE bool deletePlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                                    const QStringList &titles = {});
     // Deleting a playlist together with its tracks. A track is the
     // playlist's when any library on the stick lists its file there, and
     // it goes (out of every library, its file onto the list Free Up Space
@@ -166,13 +173,15 @@ public:
     // tracks (DeleteTracksChange::forPlaylist, which checks each again at
     // Save). Refused when a library on the stick cannot be read: what its
     // playlists still use is then not known. keepPlaylist takes both back.
-    Q_INVOKABLE bool planDeleteWithTracks(const QString &rekordboxPath, const QString &enginePath, const QString &playlist);
+    Q_INVOKABLE bool planDeleteWithTracks(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                                          const QStringList &titles = {});
     // `confirmedTracks` is how many tracks the user agreed to let go (the
     // number planDeleteWithTracks said): the stick is read again, and if
     // more would go by now nothing is staged and the error says so. Below
     // 0, any number.
     Q_INVOKABLE bool deletePlaylistWithTracks(const QString &rekordboxPath, const QString &enginePath,
-                                              const QString &playlist, int confirmedTracks = -1);
+                                              const QString &playlist, int confirmedTracks = -1,
+                                              const QStringList &titles = {});
     // The playlist is staged to be deleted with its tracks.
     Q_INVOKABLE bool isTracksDeleteStaged(const QString &playlist) const;
     // The file is one a playlist staged so takes with it, and no add
@@ -439,10 +448,12 @@ private:
     // The same, with the playlist's tracks read from every library on the
     // stick as well (PlaylistWhereabouts::tracks).
     void lookUpWithTracks(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
+                          const std::optional<domain::PlaylistPath> &path,
                           std::function<void(const PlaylistWhereabouts &)> then);
     // The reasons a delete with tracks cannot go ahead on what was read,
     // set as the error; false when there is one.
-    bool tracksDeletable(const QString &playlist, const PlaylistWhereabouts &where);
+    bool tracksDeletable(const QString &playlist, const PlaylistWhereabouts &where,
+                         const std::optional<domain::PlaylistPath> &path);
     // The same for two paths read in one turn, a move's or a rename's old
     // and new; `withReach` reads what a rename takes along as well
     // (PlaylistWhereabouts::reach). `refused`, when given, runs with the
@@ -506,6 +517,15 @@ private:
     // stick's tree holds in it too (Rename::inside), never for one only
     // spelled as if inside (#324).
     QString stickPathOf(const QString &shown) const;
+    // The same for its titles as shown; nothing when they do not spell
+    // `shown` (or none were given).
+    std::optional<domain::PlaylistPath> stickTitlesOf(const QString &shown, const QStringList &titles) const;
+    // The titles it has when a change staged now is applied, the renames
+    // staged before it done: the ones shown, else those the libraries
+    // agree on. keptTitles() spells them for the kept request.
+    std::optional<domain::PlaylistPath> titlesAtSave(const QString &shown, const QStringList &titles,
+                                                     const PlaylistReach &reach) const;
+    QString keptTitles(const QString &shown, const QStringList &titles, const PlaylistReach &reach) const;
     struct Rename;
     // The staged rename stickPathOf maps `shown` through, or none.
     const Rename *renameGiving(const QString &shown) const;
@@ -611,6 +631,7 @@ private:
         std::string file;  // asked of the first path (PlaylistWhereabouts::withFile)
         std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then;
         bool withTracks = false;  // read the first path's tracks too (PlaylistWhereabouts::tracks)
+        std::optional<domain::PlaylistPath> path;  // with them: which playlist, when its titles are known
         bool withReach = false;  // read what a rename to `also` takes along (PlaylistWhereabouts::reach)
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
         std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)

@@ -256,8 +256,8 @@ TestCase {
             }
             function isAdditionStaged(playlist, filePath) { return staged["a:" + playlist + "|" + filePath] === true; }
             property string lastSavedSummary: ""
-            function deletePlaylist(rekordboxPath, enginePath, playlist) {
-                calls.push(["delete", rekordboxPath, enginePath, playlist]);
+            function deletePlaylist(rekordboxPath, enginePath, playlist, titles) {
+                calls.push(["delete", rekordboxPath, enginePath, playlist, titles]);
                 staged["p:" + playlist] = true;
                 pendingRevision++;
                 return true;
@@ -282,13 +282,13 @@ TestCase {
                                            withoutFile: 0, megabytes: 340})
             property var tracksGoing: []
             signal deleteWithTracksPlanned(var plan)
-            function planDeleteWithTracks(rekordboxPath, enginePath, playlist) {
-                calls.push(["planWithTracks", rekordboxPath, enginePath, playlist]);
-                deleteWithTracksPlanned(Object.assign({playlist: playlist}, nextTracksPlan));
+            function planDeleteWithTracks(rekordboxPath, enginePath, playlist, titles) {
+                calls.push(["planWithTracks", rekordboxPath, enginePath, playlist, titles]);
+                deleteWithTracksPlanned(Object.assign({playlist: playlist, titles: titles}, nextTracksPlan));
                 return true;
             }
-            function deletePlaylistWithTracks(rekordboxPath, enginePath, playlist, confirmedTracks) {
-                calls.push(["deleteWithTracks", rekordboxPath, enginePath, playlist, confirmedTracks]);
+            function deletePlaylistWithTracks(rekordboxPath, enginePath, playlist, confirmedTracks, titles) {
+                calls.push(["deleteWithTracks", rekordboxPath, enginePath, playlist, confirmedTracks, titles]);
                 staged["p:" + playlist] = true;
                 staged["t:" + playlist] = true;
                 pendingRevision++;

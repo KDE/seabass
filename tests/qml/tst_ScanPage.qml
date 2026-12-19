@@ -261,8 +261,8 @@ TestCase {
             }
             function isAdditionStaged(playlist, filePath) { return staged["a:" + playlist + "|" + filePath] === true; }
             property string lastSavedSummary: ""
-            function deletePlaylist(rekordboxPath, enginePath, playlist) {
-                calls.push(["delete", rekordboxPath, enginePath, playlist]);
+            function deletePlaylist(rekordboxPath, enginePath, playlist, titles) {
+                calls.push(["delete", rekordboxPath, enginePath, playlist, titles]);
                 staged["p:" + playlist] = true;
                 pendingRevision++;
                 return true;
@@ -287,13 +287,13 @@ TestCase {
                                            withoutFile: 0, megabytes: 340})
             property var tracksGoing: []
             signal deleteWithTracksPlanned(var plan)
-            function planDeleteWithTracks(rekordboxPath, enginePath, playlist) {
-                calls.push(["planWithTracks", rekordboxPath, enginePath, playlist]);
-                deleteWithTracksPlanned(Object.assign({playlist: playlist}, nextTracksPlan));
+            function planDeleteWithTracks(rekordboxPath, enginePath, playlist, titles) {
+                calls.push(["planWithTracks", rekordboxPath, enginePath, playlist, titles]);
+                deleteWithTracksPlanned(Object.assign({playlist: playlist, titles: titles}, nextTracksPlan));
                 return true;
             }
-            function deletePlaylistWithTracks(rekordboxPath, enginePath, playlist, confirmedTracks) {
-                calls.push(["deleteWithTracks", rekordboxPath, enginePath, playlist, confirmedTracks]);
+            function deletePlaylistWithTracks(rekordboxPath, enginePath, playlist, confirmedTracks, titles) {
+                calls.push(["deleteWithTracks", rekordboxPath, enginePath, playlist, confirmedTracks, titles]);
                 staged["p:" + playlist] = true;
                 staged["t:" + playlist] = true;
                 pendingRevision++;
@@ -466,6 +466,32 @@ TestCase {
         dialog.accept();
         const call = page.playlistEditController.calls[0];
         compare(JSON.stringify(call.slice(3)), JSON.stringify(["A / B/Kid", "Grown", ["A / B", "Kid"]]));
+        cleanupExperimental();
+    }
+
+    // So do a delete, and one with its tracks: the question, and what is
+    // staged on OK, about the playlist asked for (#324).
+    function test_aDeleteGoesWithThePlaylistsTitles() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        browseFixture.holdCues(0);
+        browseFixture.setPlaylistNodes([{path: "A / B", ownName: "A / B", depth: 0, folder: true},
+                                        {path: "A / B/Kid", ownName: "Kid", depth: 1, folder: false}]);
+        const page = makePage();
+        const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        page.playlistEditController = fake;
+        tryCompare(findChild(page, "scanController"), "busy", false);
+        page.openPlaylistMenu("A / B/Kid", page);
+        tryCompare(findChild(page, "playlistMenu"), "opened", true);
+        findChild(page, "deletePlaylistWithTracksItem").triggered();
+        const dialog = findChild(page, "deleteWithTracksDialog");
+        tryCompare(dialog, "opened", true);
+        dialog.accept();
+        findChild(page, "deletePlaylistItem").triggered();  // staged: Keep
+        findChild(page, "deletePlaylistItem").triggered();
+        compare(JSON.stringify(fake.calls.map(c => [c[0]].concat(c[0] === "keep" ? [] : c.slice(3)))),
+                JSON.stringify([["planWithTracks", "A / B/Kid", ["A / B", "Kid"]],
+                                ["deleteWithTracks", "A / B/Kid", 12, ["A / B", "Kid"]], ["keep"],
+                                ["delete", "A / B/Kid", ["A / B", "Kid"]]]));
         cleanupExperimental();
     }
 
@@ -1329,7 +1355,7 @@ TestCase {
         item.triggered();
         compare(page.playlistEditController.calls.length, 1, "staged by the click itself");
         compare(JSON.stringify(page.playlistEditController.calls[0]),
-                JSON.stringify(["delete", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Peak"]));
+                JSON.stringify(["delete", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Peak", []]));
         menu.close();
         tryCompare(menu, "visible", false);
         page.openPlaylistMenu("Peak", page);
@@ -1356,7 +1382,7 @@ TestCase {
         compare(withTracks.text, "Delete playlist and its tracks...");
         withTracks.triggered();
         compare(JSON.stringify(fake.calls), JSON.stringify([
-            ["planWithTracks", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Peak"]]),
+            ["planWithTracks", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Peak", []]]),
             "read first, nothing staged");
         tryCompare(dialog, "opened", true);
         compare(findChild(dialog, "deleteWithTracksHeadline").text, "Delete \"Peak\" and 12 of its 15 tracks from this stick?");
@@ -1376,7 +1402,7 @@ TestCase {
         tryCompare(dialog, "opened", true);
         dialog.accept();
         compare(JSON.stringify(fake.calls[2]), JSON.stringify(
-            ["deleteWithTracks", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Peak", 12]),
+            ["deleteWithTracks", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library", "Peak", 12, []]),
             "with the number agreed to");
         tryCompare(dialog, "visible", false);
         menu.close();
