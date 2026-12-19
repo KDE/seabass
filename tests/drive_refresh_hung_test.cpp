@@ -1,0 +1,105 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// #285, the page that lists the drives to restore a stick backup to.
+//
+// It walked the drives from refresh() on the GUI thread, once when the page was made and again after
+// each plug-in or pull. A drive that does not answer held the window up. The walk is held here with a
+// stand-in that blocks until the test lets go (at most three seconds, so a window that is held up fails
+// the check instead of never ending). While it is held, refresh() must return at once and the GUI
+// thread's timer must go on; when it lets go, the drives are listed.
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QTimer>
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <thread>
+
+#include "application/ports/removable_media_locator.hpp"
+#include "gui/drive_walk.hpp"
+#include "gui/restore_stick_backup_controller.hpp"
+
+using seabass::application::DetectedStick;
+using seabass::gui::RestoreStickBackupController;
+
+namespace
+{
+std::atomic<bool> held{false};
+
+std::vector<DetectedStick> aHungDrive()
+{
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (held.load() && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DetectedStick disk;
+    disk.devicePath = "/dev/hung1";
+    disk.wholeDiskPath = "/dev/hung";
+    disk.label = "HUNG";
+    disk.capacityBytes = 32ull << 30;
+    return {disk};
+}
+
+int ticksIn(int ms)
+{
+    int ticks = 0;
+    QTimer timer;
+    timer.setInterval(10);
+    QObject::connect(&timer, &QTimer::timeout, [&] { ++ticks; });
+    timer.start();
+    QElapsedTimer clock;
+    clock.start();
+    while (clock.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return ticks;
+}
+
+bool waitUntil(const std::function<bool()> &done, int ms)
+{
+    QElapsedTimer clock;
+    clock.start();
+    while (!done() && clock.elapsed() < ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    }
+    return done();
+}
+
+template <typename Controller>
+void check(const char *page)
+{
+    held = true;
+    seabass::gui::setDriveWalkForTesting(aHungDrive);
+    QElapsedTimer asking;
+    asking.start();
+    Controller controller;  // lists the drives when it is made
+    controller.refresh();
+    if (asking.elapsed() > 500) {
+        std::cerr << page << ": making the page and asking again held the GUI thread for " << asking.elapsed() << " ms\n";
+    }
+    assert(asking.elapsed() <= 500 && "the page does not wait for the drives on the GUI thread");
+    const int ticks = ticksIn(300);
+    assert(ticks >= 10 && "the event loop keeps running while a drive does not answer");
+    assert(controller.disks().isEmpty() && "nothing is listed before the drives answer");
+    held = false;
+    assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 5000) && "the drives are listed once they answer");
+    seabass::gui::setDriveWalkForTesting({});
+    std::cout << page << ": a drive that does not answer does not stop the window OK\n";
+}
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    check<RestoreStickBackupController>("restore page");
+    std::cout << "drive_refresh_hung_test: all passed\n";
+    return 0;
+}

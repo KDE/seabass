@@ -44,6 +44,7 @@
 #include "infrastructure/media/filesystem_health.hpp"
 #include "infrastructure/media/media_factory.hpp"
 #include "infrastructure/media/stick_root_scan.hpp"
+#include "gui/drive_walk.hpp"
 #include "gui/future_result.hpp"
 #include "gui/library_catalog_cache.hpp"
 #include "gui/stick_events.hpp"
@@ -1077,26 +1078,15 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
 // What detect() asks the stick's drive about: the locator's walk of the drives, and the opened folder's
 // scan. Nothing here touches the controller, so it may run on a thread of its own: a stick that does not
 // answer holds this up, and must not hold the window up with it (#285).
-static std::function<std::vector<application::DetectedStick>()> &locatorStandIn()
-{
-    static std::function<std::vector<application::DetectedStick>()> standIn;
-    return standIn;
-}
-
 void MediaController::setLocatorForTesting(std::function<std::vector<application::DetectedStick>()> locator)
 {
-    locatorStandIn() = std::move(locator);
+    setDriveWalkForTesting(std::move(locator));
 }
 
 MediaController::Detected MediaController::gather(const std::optional<application::DetectedStick> &openedFolder)
 {
     Detected found;
-    if (const auto &standIn = locatorStandIn()) {
-        found.sticks = standIn();
-    } else {
-        auto locator = infrastructure::media::createRemovableMediaLocator();
-        found.sticks = locator->detect();
-    }
+    found.sticks = walkDrives();
     std::vector<application::DetectedStick> &sticks = found.sticks;
     // The opened folder is listed only while it is there with a library in
     // it -- a card with nothing to open is clutter -- and re-scanned every

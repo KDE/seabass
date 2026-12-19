@@ -14,9 +14,11 @@
 
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "gui/async_request.hpp"
 #include "application/ports/cancellation_token.hpp"
+#include "application/ports/removable_media_locator.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 
@@ -203,6 +205,11 @@ private:
     application::CancellationToken m_cancel;
     QFutureWatcher<std::shared_ptr<RestoreResult>> m_restoreWatcher;
     QFutureWatcher<QVariantList> m_listWatcher;
+    // The walk of the drives, on its own thread (#285): one at a time, and one more after it if asked.
+    QFutureWatcher<std::vector<application::DetectedStick>> m_disksWatcher;
+    bool m_disksRunning = false;
+    bool m_disksAgain = false;
+    void onDisksFinished();
     bool m_listing = false;
     // A refresh asked for while a listing ran: one more pass once it lands.
     bool m_refreshAgain = false;

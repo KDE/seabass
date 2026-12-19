@@ -24,6 +24,7 @@
 
 #include "gui/stick_backup_paths.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/drive_walk.hpp"
 #include "gui/future_result.hpp"
 #include "gui/stick_events.hpp"
 #include "gui/write_guard.hpp"
@@ -139,6 +140,8 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
             &RestoreStickBackupController::onListFinished);
     connect(&m_mountWatcher, &QFutureWatcher<std::shared_ptr<MountResult>>::finished, this,
             &RestoreStickBackupController::onMountFinished);
+    connect(&m_disksWatcher, &QFutureWatcher<std::vector<application::DetectedStick>>::finished, this,
+            &RestoreStickBackupController::onDisksFinished);
     refresh();
 }
 
@@ -179,13 +182,34 @@ RestoreStickBackupController::~RestoreStickBackupController()
 
 void RestoreStickBackupController::refresh()
 {
-    auto locator = infrastructure::media::createRemovableMediaLocator();
-    QVariantList disks;
-    for (const auto &disk : locator->detect()) {
-        disks.push_back(diskToVariant(disk));
+    // The drives are asked on a thread of their own (#285): one that does not answer holds the walk up, and
+    // the window must not wait with it. One walk at a time; a refresh asked for while one is out is
+    // answered by one more after it.
+    if (m_disksRunning) {
+        m_disksAgain = true;
+        return;
     }
-    m_disks = std::move(disks);
-    emit disksChanged();
+    m_disksRunning = true;
+    m_disksAgain = false;
+    m_disksWatcher.setFuture(QtConcurrent::run([]() { return walkDrives(); }));
+}
+
+void RestoreStickBackupController::onDisksFinished()
+{
+    m_disksRunning = false;
+    QString thrown;
+    const std::vector<application::DetectedStick> found = takeResult(m_disksWatcher, &thrown);
+    if (thrown.isEmpty()) {
+        QVariantList disks;
+        for (const auto &disk : found) {
+            disks.push_back(diskToVariant(disk));
+        }
+        m_disks = std::move(disks);
+        emit disksChanged();
+    }
+    if (m_disksAgain) {
+        refresh();
+    }
 }
 
 void RestoreStickBackupController::setArchivePath(const QString &path)

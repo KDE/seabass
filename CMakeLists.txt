@@ -5561,6 +5561,18 @@ if(TARGET seabass_edit)
     target_include_directories(media_controller_hung_stick_test PRIVATE src tests)
     target_link_libraries(media_controller_hung_stick_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
     add_test(NAME media_controller_hung_stick_test COMMAND media_controller_hung_stick_test)
+
+    # #285 again, for the two pages that list the drives themselves: Restore a stick backup and Format a USB
+    # drive. A stand-in for the walk blocks until the test lets go; refresh() must return at once.
+    add_executable(drive_refresh_hung_test
+        src/gui/restore_stick_backup_controller.cpp
+        src/gui/backup_changelog_text.cpp
+        tests/drive_refresh_hung_test.cpp
+    )
+    target_include_directories(drive_refresh_hung_test PRIVATE src tests)
+    target_link_libraries(drive_refresh_hung_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml)
+    add_test(NAME drive_refresh_hung_test COMMAND drive_refresh_hung_test)
+    set_tests_properties(drive_refresh_hung_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
     set_tests_properties(media_controller_hung_stick_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
     # Case 12 waits for the model's readings to land (readingsLanded); a
     # real stick that does not answer would fail it after 20 s, so the
