@@ -218,8 +218,13 @@ std::error_code make_error_code(TreeRemovalRefusal refusal) noexcept;
 // macOS, is still that place. `path` must be spelled as `root` followed
 // by names, the way callers build it (root / id); a trailing separator is
 // dropped, so a link at the end is still removed as a name. The check is
-// made once, from the top down; a second program swapping a folder for a
-// link between the check and the walk is not guarded against.
+// made from the top down. On POSIX it is made with descriptors: every folder
+// on the way, and every folder of the tree, is opened with O_NOFOLLOW
+// relative to the one above it, and the removal is relative to the folder
+// held open, so a second program swapping a folder for a link between the
+// check and the removal changes nothing about what is removed (#186). On
+// Windows the check and the removal are two steps, and a junction swapped in
+// between is not guarded against.
 [[nodiscard]] TreeRemoval removeTree(const std::filesystem::path &path, const std::filesystem::path &root);
 
 // Test seam (#186): called between a folder having been looked at and used, so a test can swap it for a

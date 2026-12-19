@@ -18,6 +18,8 @@
 #endif
 #include <windows.h>
 #else
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -381,6 +383,112 @@ void removeTreeInto(const fs::path &path, TreeRemoval &result)
     }
 }
 
+#if !defined(_WIN32)
+// A file descriptor that closes with its owner.
+class Fd
+{
+public:
+    Fd() = default;
+    explicit Fd(int fd) : m_fd(fd) {}
+    ~Fd() { reset(); }
+    Fd(const Fd &) = delete;
+    Fd &operator=(const Fd &) = delete;
+    Fd(Fd &&other) noexcept : m_fd(other.release()) {}
+    Fd &operator=(Fd &&other) noexcept
+    {
+        if (this != &other) {
+            reset();
+            m_fd = other.release();
+        }
+        return *this;
+    }
+    int get() const { return m_fd; }
+    int release()
+    {
+        const int fd = m_fd;
+        m_fd = -1;
+        return fd;
+    }
+    void reset()
+    {
+        if (m_fd >= 0) {
+            ::close(m_fd);
+            m_fd = -1;
+        }
+    }
+
+private:
+    int m_fd = -1;
+};
+
+// Removes the name `name` in the folder open as `parentFd`, and what is under it, reaching every folder by
+// the descriptor of the one above it and never by a path (#186): a folder swapped for a link after it was
+// looked at is opened with O_NOFOLLOW, fails with ELOOP and is removed as the name it now is, and what it
+// leads to is never reached. `shown` is the path as spelled, for the failures told.
+void removeNameAt(int parentFd, const std::string &name, const fs::path &shown, TreeRemoval &result)
+{
+    const auto fail = [&result](int error, const fs::path &at) {
+        if (!result.error) {
+            result.error = std::error_code(error, std::generic_category());
+            result.failedAt = at;
+        }
+    };
+    const auto unlinkName = [&](int flags) {
+        if (::unlinkat(parentFd, name.c_str(), flags) == 0) {
+            ++result.removed;
+        } else if (errno != ENOENT) {
+            fail(errno, shown);
+        }
+    };
+    struct stat info;
+    if (::fstatat(parentFd, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno != ENOENT) {
+            fail(errno, shown);
+        }
+        return;
+    }
+    if (!S_ISDIR(info.st_mode)) {
+        unlinkName(0);  // a file, or a link of any kind: removed as the name it is
+        return;
+    }
+    if (const auto &gap = treeRemovalGap()) {
+        gap(shown);
+    }
+    Fd folder(::openat(parentFd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (folder.get() < 0) {
+        if (errno == ELOOP || errno == ENOTDIR) {
+            unlinkName(0);  // swapped for a link or a file since it was looked at
+            return;
+        }
+        fail(errno, shown);
+    } else {
+        DIR *dir = ::fdopendir(folder.get());
+        if (dir == nullptr) {
+            fail(errno, shown);
+        } else {
+            folder.release();  // the DIR owns it now
+            std::vector<std::string> names;
+            errno = 0;
+            while (const dirent *entry = ::readdir(dir)) {
+                const std::string child = entry->d_name;
+                if (child != "." && child != "..") {
+                    names.push_back(child);
+                }
+                errno = 0;
+            }
+            if (errno != 0) {
+                fail(errno, shown);
+            }
+            for (const std::string &child : names) {
+                removeNameAt(::dirfd(dir), child, shown / child, result);
+            }
+            ::closedir(dir);
+        }
+    }
+    unlinkName(AT_REMOVEDIR);
+}
+#endif
+
 } // namespace
 
 TreeRemoval removeTree(const fs::path &path)
@@ -505,6 +613,7 @@ TreeRemoval removeTree(const fs::path &path, const fs::path &root)
             }
 #endif
         }
+#if defined(_WIN32)
         // From the top down, so the refusal names the first link.
         for (std::size_t i = rootParts.size(); i + 1 < parts.size(); ++i) {
             at /= parts[i];
@@ -522,10 +631,60 @@ TreeRemoval removeTree(const fs::path &path, const fs::path &root)
                 return result;  // nothing there, so nothing under it to remove
             }
         }
+        // Windows has no openat: the check above and the removal are two steps, and a program that swaps a
+        // folder for a junction between them is not guarded against.
         if (const auto &gap = treeRemovalGap()) {
             gap(at);
         }
         removeTreeInto(at / parts.back(), result);
+#else
+        // By descriptors, from the root down (#186): each folder on the way is opened with O_NOFOLLOW
+        // relative to the one above it, and kept open, so a folder swapped for a link after it was looked
+        // at is not the one removed from. The root itself may be a link (open() follows it): it is the place
+        // the caller chose.
+        Fd folder(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        if (folder.get() < 0) {
+            if (errno != ENOENT && errno != ENOTDIR) {
+                result.error = std::error_code(errno, std::generic_category());
+                result.failedAt = root;
+            }
+            return result;  // no root, so nothing under it to remove
+        }
+        for (std::size_t i = rootParts.size(); i + 1 < parts.size(); ++i) {
+            at /= parts[i];
+            const std::string &name = parts[i].native();  // POSIX: bytes, no code page
+            struct stat info;
+            if (::fstatat(folder.get(), name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) {
+                if (errno != ENOENT) {
+                    result.error = std::error_code(errno, std::generic_category());
+                    result.failedAt = at;
+                }
+                return result;  // nothing there, so nothing under it to remove
+            }
+            if (S_ISLNK(info.st_mode)) {
+                return refuse(TreeRemovalRefusal::ThroughLink, at);
+            }
+            if (!S_ISDIR(info.st_mode)) {
+                return result;
+            }
+            Fd next(::openat(folder.get(), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+            if (next.get() < 0) {
+                if (errno == ELOOP) {
+                    return refuse(TreeRemovalRefusal::ThroughLink, at);  // swapped for a link since it was looked at
+                }
+                if (errno != ENOENT && errno != ENOTDIR) {
+                    result.error = std::error_code(errno, std::generic_category());
+                    result.failedAt = at;
+                }
+                return result;
+            }
+            folder = std::move(next);
+        }
+        if (const auto &gap = treeRemovalGap()) {
+            gap(at);
+        }
+        removeNameAt(folder.get(), parts.back().native(), at / parts.back(), result);
+#endif
     } catch (...) {
         if (!result.error) {
             result.error = std::make_error_code(std::errc::not_enough_memory);
