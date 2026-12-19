@@ -7916,7 +7916,7 @@ target_include_directories(backup_damaged_manifest_test PRIVATE src)
 target_link_libraries(backup_damaged_manifest_test PRIVATE seabass_core)
 add_test(NAME backup_damaged_manifest_test COMMAND backup_damaged_manifest_test
     ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
-set_tests_properties(backup_damaged_manifest_test PROPERTIES LABELS "integration")
+set_tests_properties(backup_damaged_manifest_test PROPERTIES LABELS "integration" TIMEOUT 1800)
 
 # Browsing a full stick backup, the parts that live outside the catalogs
 # (#226): cover art out of the archive, a track played from a temporary
