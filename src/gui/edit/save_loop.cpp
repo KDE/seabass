@@ -185,11 +185,11 @@ std::vector<bool> changesACancelLetsLand(const QStringList &landedKeys,
 SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &changes, SaveContext &ctx)
 {
     SaveLoopResult result;
-    // Awake from the first backup to the last finish hook: a suspend halfway
-    // through a save leaves the stick half-written. See SleepInhibitor.
     qCInfo(lcSave) << "loop: start," << changes.size() << "change(s)";
     save_activity::stage(QStringLiteral("loop: start"));
     const auto keepAwake = SleepInhibitor::hold(QStringLiteral("Saving changes to a DJ library"));
+    // Awake from the first backup to the last finish hook: a suspend halfway
+    // through a save leaves the stick half-written. See SleepInhibitor.
     qCInfo(lcSave) << "loop: awake held";
     save_activity::stage(QStringLiteral("loop: awake held"));
     SaveContext::WaitWatch watch(ctx);
