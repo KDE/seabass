@@ -1526,6 +1526,15 @@ void historyCases(const Stick &s, const domain::Track &track, const local::Backe
             check(readableKept && history.size() == 4,
                   "history, Engine, damaged newest: the readable copy stays, the unreadable one through this cut ("
                       + std::to_string(history.size()) + " kept)");
+            // And at the next cut, when the unreadable copy has taken its
+            // twin's sha: still the readable one.
+            store.storeAnalysis(stored.id, players(ec));
+            const auto next = store.analysisHistory(stored.id, local::AnalysisLibraryEngine);
+            const bool stillKept = std::any_of(next.begin(), next.end(), [&](const auto &one) {
+                return one.status == found() && one.analysis == eb;
+            });
+            check(stillKept, "history, Engine, damaged newest: the readable copy stays at the next cut too ("
+                                 + std::to_string(next.size()) + " kept)");
         }
         // Seabass's grid, flagged on an older record only: the flag goes to
         // the record that is kept of its analysis, so the DJ's grid still

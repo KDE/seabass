@@ -2200,16 +2200,42 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
     // it can never be put back.
     std::stable_partition(std::next(analyses.begin()), analyses.end(),
                           [](const Analysis &analysis) { return !analysis.unreadable; });
+    // Whether each part of a record reads back as stored. One that does not
+    // stays through this cut, as one that could not be worked out does.
+    std::map<std::int64_t, bool> readBack;
+    const auto canRead = [&](const Record &record) {
+        if (record.unreadable) {
+            return false;
+        }
+        if (const auto known = readBack.find(record.id); known != readBack.end()) {
+            return known->second;
+        }
+        Stmt parts(db, "SELECT sha FROM analysis_parts WHERE analysis_id = ?");
+        parts.bindInt64(1, record.id);
+        bool whole = false;
+        while (parts.step()) {
+            std::string why;
+            whole = true;
+            if (!readAnalysisPart(dir, parts.columnText(0), &why)) {
+                whole = false;
+                break;
+            }
+        }
+        readBack[record.id] = whole;
+        return whole;
+    };
     std::set<std::int64_t> keep{firstId};
     int others = 0;
     for (const Analysis &analysis : analyses) {
         if (!isFirst(analysis) && others++ >= DifferentAnalysesKeptBesideTheFirst) {
             continue;
         }
-        // The newest that can be read: one that cannot is no copy of the
-        // analysis to keep in its place.
+        // The newest that can be read, its parts read back whole: one that
+        // cannot is no copy of the analysis to keep in its place. Asked of
+        // the parts, not of the sha, which an unreadable record takes from
+        // its readable twin.
         const auto readable = std::find_if(analysis.records.begin(), analysis.records.end(),
-                                           [](const Record &record) { return !record.unreadable; });
+                                           [&](const Record &record) { return canRead(record); });
         const Record &newest = readable != analysis.records.end() ? *readable : analysis.records.front();
         keep.insert(newest.id);
         const Record *fuller = nullptr;
@@ -2231,6 +2257,11 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
             if (record.unreadable) {
                 keep.insert(record.id);
             }
+        }
+    }
+    for (const auto &[id, whole] : readBack) {
+        if (!whole) {
+            keep.insert(id);
         }
     }
     for (const Analysis &analysis : analyses) {
