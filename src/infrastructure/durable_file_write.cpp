@@ -22,6 +22,8 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <list>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -192,7 +194,7 @@ public:
         startLocked();
     }
 
-    void add(int fd)
+    void add(int fd, const std::string &name)
     {
         std::unique_lock<std::mutex> guard(m_lock);
         startLocked();
@@ -204,15 +206,17 @@ public:
         }
         // A bound on the descriptors open at once: past it the writer
         // waits for a close, as it did before the pool.
-        m_room.wait(guard, [this] { return m_queue.size() < MaxQueued; });
-        m_queue.push_back(fd);
+        waitSliced(guard, m_room, "a writer waits for room to hand a file over: " + name,
+                   [this] { return m_queue.size() < MaxQueued; });
+        m_queue.push_back({fd, name});
         m_work.notify_one();
     }
 
     void drain()
     {
         std::unique_lock<std::mutex> guard(m_lock);
-        m_idle.wait(guard, [this] { return m_queue.empty() && m_busy == 0; });
+        waitSliced(guard, m_idle, "a drain waits for every deferred close",
+                   [this] { return m_queue.empty() && m_busy == 0; });
     }
 
     std::size_t pending()
@@ -222,6 +226,12 @@ public:
     }
 
     void setDelay(unsigned milliseconds) { m_delayMs.store(milliseconds); }
+    void setSlice(unsigned milliseconds) { m_sliceMs.store(milliseconds); }
+    void setObserver(std::function<void(const std::string &)> observer)
+    {
+        const std::lock_guard<std::mutex> guard(m_lock);
+        m_observer = std::move(observer);
+    }
 
 private:
     // Eight closes sleeping at once take a FAT stick's import from one
@@ -229,6 +239,38 @@ private:
     // little: the writes between the closes then take the time.
     static constexpr unsigned Threads = 8;
     static constexpr std::size_t MaxQueued = 64;
+
+    // The wait, in slices: a wait that does not end says so every slice, with
+    // the files that are being closed and the first ones queued. No timeout:
+    // the wait itself is what it was.
+    template <class Predicate>
+    void waitSliced(std::unique_lock<std::mutex> &guard, std::condition_variable &cv, const std::string &what,
+                    Predicate predicate)
+    {
+        unsigned slices = 0;
+        while (!cv.wait_for(guard, std::chrono::milliseconds(m_sliceMs.load()), predicate)) {
+            ++slices;
+            std::string text = "durable write: " + what + ", still waiting after " + std::to_string(slices * m_sliceMs.load())
+                               + " ms; queue " + std::to_string(m_queue.size()) + ", closing " + std::to_string(m_busy);
+            text += "; closing now:";
+            for (const std::string &name : m_closing) {
+                text += " " + name;
+            }
+            text += "; queued first:";
+            std::size_t shown = 0;
+            for (const Closing &item : m_queue) {
+                if (shown++ == 3) {
+                    break;
+                }
+                text += " " + item.name;
+            }
+            if (m_observer) {
+                m_observer(text);
+            } else {
+                std::cerr << text << "\n";
+            }
+        }
+    }
 
     void startLocked()
     {
@@ -267,10 +309,13 @@ private:
 #endif
         for (;;) {
             int fd = -1;
+            std::list<std::string>::iterator closing;
             {
                 std::unique_lock<std::mutex> guard(m_lock);
                 m_work.wait(guard, [this] { return !m_queue.empty(); });
-                fd = m_queue.front();
+                fd = m_queue.front().fd;
+                m_closing.push_back(std::move(m_queue.front().name));
+                closing = std::prev(m_closing.end());
                 m_queue.pop_front();
                 ++m_busy;
                 m_room.notify_one();
@@ -293,6 +338,7 @@ private:
             }
             {
                 const std::lock_guard<std::mutex> guard(m_lock);
+                m_closing.erase(closing);
                 --m_busy;
                 if (m_queue.empty() && m_busy == 0) {
                     m_idle.notify_all();
@@ -305,7 +351,15 @@ private:
     std::condition_variable m_work;
     std::condition_variable m_room;
     std::condition_variable m_idle;
-    std::deque<int> m_queue;
+    struct Closing
+    {
+        int fd;
+        std::string name;
+    };
+    std::deque<Closing> m_queue;
+    std::list<std::string> m_closing;  // the files the close threads are on, for a wait that does not end
+    std::function<void(const std::string &)> m_observer;
+    std::atomic<unsigned> m_sliceMs{5000};
     std::size_t m_busy = 0;
     unsigned m_threads = 0;
     bool m_started = false;
@@ -392,7 +446,7 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool closeL
         noteDeviceWriteError(path, std::error_code(why, std::generic_category()));
     }
     if (ok && closeLaterAllowed) {
-        DeferredCloses::instance().add(fd);
+        DeferredCloses::instance().add(fd, pathToUtf8(path));
     } else {
         ::close(fd);
     }
@@ -1398,6 +1452,8 @@ std::size_t deferredClosesPending()
 }
 
 void setDeferredCloseDelayForTesting(unsigned) {}
+void setDeferredWaitSliceForTesting(unsigned) {}
+void setDeferredCloseStallObserverForTesting(std::function<void(const std::string &)>) {}
 
 #else
 
@@ -1405,7 +1461,7 @@ void closeLater(int fd, const std::string &name, std::string_view firstBytes)
 {
     if (mayCloseLater(name, firstBytes)) {
         try {
-            DeferredCloses::instance().add(fd);
+            DeferredCloses::instance().add(fd, name);
             return;
         } catch (...) {
             // No room for it in the pool (an allocation, a lock): closed
@@ -1440,6 +1496,16 @@ std::size_t deferredClosesPending()
 void setDeferredCloseDelayForTesting(unsigned milliseconds)
 {
     DeferredCloses::instance().setDelay(milliseconds);
+}
+
+void setDeferredWaitSliceForTesting(unsigned milliseconds)
+{
+    DeferredCloses::instance().setSlice(milliseconds);
+}
+
+void setDeferredCloseStallObserverForTesting(std::function<void(const std::string &)> observer)
+{
+    DeferredCloses::instance().setObserver(std::move(observer));
 }
 
 #endif

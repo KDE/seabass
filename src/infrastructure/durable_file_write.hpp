@@ -428,6 +428,15 @@ std::size_t deferredClosesPending();
 // can be seen. Zero, the default, for no wait.
 void setDeferredCloseDelayForTesting(unsigned milliseconds);
 
+// A wait on the deferred closes (a writer blocked because 64 descriptors are
+// queued, or a drain) that lasts longer than a slice (5 s) says so, again
+// after every slice: how long, the queue and the closes running, and the
+// files they are closing. Said on stderr; for a test, the observer gets the
+// text instead and the slice can be shorter. #144: a save that stops for
+// good must name where.
+void setDeferredWaitSliceForTesting(unsigned milliseconds);
+void setDeferredCloseStallObserverForTesting(std::function<void(const std::string &)> observer);
+
 // Whether `path` names one of rekordbox's analysis files: a name ending in
 // .DAT, .EXT or .2EX, in any case. Where they sit is not asked: a false
 // match only costs a cached analysis being read again.

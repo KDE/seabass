@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <system_error>
 #include <string>
@@ -320,6 +321,43 @@ int main()
         drainDeferredCloses();
         assert(WorkCounters::instance().snapshot().failedDeferredCloses == failedBefore + 1);
         std::cout << "case 10 (a failed deferred close is counted) OK\n";
+    }
+#endif
+
+#if !defined(_WIN32)
+    // A wait on the deferred closes that goes on says so (#144): with 64 files
+    // queued and every close sleeping, the writer of the next one waits for
+    // room, and each slice of that wait names the queue and the files being
+    // closed, instead of a save that stops for good without a word.
+    {
+        drainDeferredCloses();
+        std::mutex said;
+        std::vector<std::string> told;
+        setDeferredCloseStallObserverForTesting([&](const std::string &text) {
+            const std::lock_guard<std::mutex> guard(said);
+            told.push_back(text);
+        });
+        setDeferredWaitSliceForTesting(50);
+        setDeferredCloseDelayForTesting(400);
+        for (int i = 0; i < 80; ++i) {
+            assert(writeFileDurablyAtomic(seabass::pathToUtf8(root / ("stall" + std::to_string(i) + ".jpg")), "jpeg"));
+        }
+        setDeferredCloseDelayForTesting(0);
+        drainDeferredCloses();
+        setDeferredWaitSliceForTesting(5000);
+        setDeferredCloseStallObserverForTesting({});
+        const std::lock_guard<std::mutex> guard(said);
+        for (const std::string &text : told) {
+            std::cout << "  said: " << text.substr(0, 200) << "\n";
+        }
+        assert(!told.empty() && "a writer kept waiting for room says so");
+        bool named = false;
+        for (const std::string &text : told) {
+            named = named || (text.find("waits for room") != std::string::npos && text.find("stall") != std::string::npos
+                              && text.find("queue 64") != std::string::npos && text.find("closing now: ") != std::string::npos);
+        }
+        assert(named && "and names the queue and the files");
+        std::cout << "case 10b (a deferred-close wait that goes on says so) OK\n";
     }
 #endif
 
