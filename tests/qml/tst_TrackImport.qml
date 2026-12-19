@@ -2096,15 +2096,15 @@ TestCase {
                                pioneerWithoutFiles: [{name: "a.wav"}]};
         fake.reanalysisReady();
         tryCompare(dialog, "opened", true);
-        verify(dialog.detailText.indexOf("1 track has no analysis file in rekordbox's libraries") >= 0, dialog.detailText);
-        verify(dialog.detailText.indexOf("Import the track again to give it files.") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("1 track has no analysis files in the Pioneer libraries") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("import the track again to give it files.") >= 0, dialog.detailText);
         dialog.close();
         tryCompare(dialog, "visible", false);
         fake.lastReanalysis = {playlist: "Peak", analysed: 2, leftAlone: 0, leftAloneTracks: [],
                                pioneerWithoutFiles: [{name: "a.wav"}, {name: "b.wav"}]};
         fake.reanalysisReady();
         tryCompare(dialog, "opened", true);
-        verify(dialog.detailText.indexOf("2 tracks have no analysis file in rekordbox's libraries") >= 0, dialog.detailText);
+        verify(dialog.detailText.indexOf("2 tracks have no analysis files in the Pioneer libraries") >= 0, dialog.detailText);
         dialog.close();
         tryCompare(dialog, "visible", false);
         fake.lastReanalysis = {playlist: "Peak", analysed: 1, leftAlone: 0, leftAloneTracks: []};
@@ -2245,12 +2245,14 @@ TestCase {
         fake.resultReady();
         tryCompare(dialog, "opened", true);
         compare(findChild(page, "importUnanalysedHeading").visible, false);
+        compare(findChild(page, "importUnanalysedNote").visible, false);
         compare(findChild(page, "importUnanalysedScroll").visible, false);
         compare(again.visible, false);
         dialog.close();
         tryCompare(dialog, "visible", false);
 
         fake.lastResult = {staged: 3, analysed: 2, withGrid: 1, megabytes: 20, playlist: "", note: "", notImported: [],
+                           unanalysedNote: "2 tracks are copied to the stick without being analysed. They play, but have no beat grid or waveform there.",
                            unanalysedTracks: [{name: "a.flac", why: "the audio stopped coming while it was read",
                                                againMayHelp: true, againCannotHelp: ""},
                                               {name: "b.wav", why: "no beat could be found", againMayHelp: false,
@@ -2263,6 +2265,8 @@ TestCase {
         const lines = findChild(page, "importUnanalysedList");
         compare(heading.visible, true);
         compare(heading.text, "2 tracks go onto the stick without a beat grid.");
+        compare(findChild(page, "importUnanalysedNote").visible, true);
+        verify(findChild(page, "importUnanalysedNote").text.indexOf("They play, but have no beat grid or waveform there.") >= 0);
         compare(scroll.visible, false);
         tryVerify(() => dialog.opacity === 1 && dialog.scale === 1);
         waitForRendering(page);

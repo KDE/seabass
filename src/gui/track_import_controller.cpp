@@ -1509,7 +1509,35 @@ bool TrackImportController::stagePrepared(bool quiet)
             }
         }
     }
+    // What it means for those tracks, said in the result itself and not only after a click on "Show them":
+    // they play, and have no beat grid or waveform on the stick (#153).
+    QString unanalysedNote;
+    if (!unanalysed.isEmpty()) {
+        const int count = static_cast<int>(unanalysed.size());
+        int mayHelp = 0;
+        for (const QVariant &track : std::as_const(unanalysed)) {
+            mayHelp += track.toMap().value(QStringLiteral("againMayHelp")).toBool() ? 1 : 0;
+        }
+        unanalysedNote = count == 1 ? tr("1 track is copied to the stick without being analysed. It plays, but has no beat "
+                                         "grid or waveform there.")
+                                    : tr("%1 tracks are copied to the stick without being analysed. They play, but have no "
+                                         "beat grid or waveform there.")
+                                          .arg(count);
+        unanalysedNote += QLatin1Char(' ');
+        if (mayHelp == count) {
+            unanalysedNote += count == 1 ? tr("Analyse again may give it these; so may importing it again later.")
+                                         : tr("Analyse again may give them these; so may importing them again later.");
+        } else if (mayHelp == 0) {
+            unanalysedNote += count == 1 ? tr("Analysing again cannot help: the reason lies in the audio file itself.")
+                                         : tr("Analysing again cannot help: the reasons lie in the audio files themselves.");
+        } else {
+            unanalysedNote += tr("Analyse again may help %1 of them; for the rest the reason lies in the audio files "
+                                 "themselves.")
+                                  .arg(mayHelp);
+        }
+    }
     m_lastResult = QVariantMap{
+        {QStringLiteral("unanalysedNote"), unanalysedNote},
         {QStringLiteral("staged"), stagedTracks},
         {QStringLiteral("addedToPlaylist"), stagedTracks > 0 || !prepared.staged.changes.empty()
                                                 ? static_cast<int>(prepared.staged.addedToPlaylist.size())

@@ -51,8 +51,8 @@ struct PlaylistFile
     // The analysis files its rows name, by library.
     std::vector<ReanalyseTrackChange::AnalysisFileOf> analysisFiles;
     bool inEngine = false;
-    // A row of rekordbox's or OneLibrary's names no analysis file (an import whose decode gave nothing put
-    // it on the stick so, #153): there is none for Analyse again to replace, and it makes none.
+    // A row of rekordbox's or OneLibrary's (the Pioneer libraries) names no analysis file (an import whose
+    // decode gave nothing put it on the stick so, #153): there is none for Analyse again to replace, and it makes none.
     bool pioneerNamesNoFile = false;
     std::string engineId;
     // Engine's rows of the file, each with the cues it holds now.
@@ -547,8 +547,8 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
         if (!anyDat && !file.inEngine) {
             prepared.leftAlone.push_back(
                 {file.filePath, file.pioneerNamesNoFile
-                                    ? "has no analysis file in rekordbox's libraries: its rows name none, and Analyse again "
-                                      "makes none. Import the track again to give it files"
+                                    ? "has no analysis files in the Pioneer libraries (rekordbox and Device Library Plus), "
+                                      "and Analyse again cannot make them. Import the track again to give it files"
                                     : "has no analysis in any library on the stick to replace"});
             continue;
         }

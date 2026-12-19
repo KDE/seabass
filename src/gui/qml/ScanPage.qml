@@ -1191,6 +1191,13 @@ Page {
         readonly property var unanalysedTracks: outcome.unanalysedTracks ?? []
         readonly property bool againMayHelp: unanalysedTracks.some(track => track.againMayHelp === true)
         property bool showUnanalysed: false
+        Label {
+            objectName: "importUnanalysedNote"
+            visible: (importResultDialog.outcome.unanalysedNote ?? "").length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: importResultDialog.outcome.unanalysedNote ?? ""
+        }
         RowLayout {
             visible: importResultDialog.unanalysedTracks.length > 0
             Layout.fillWidth: true
@@ -1350,11 +1357,11 @@ Page {
                 : "")
             + (pioneerWithoutFiles > 0
                 ? "\n\n" + (pioneerWithoutFiles === 1
-                    ? qsTr("1 track has no analysis file in rekordbox's libraries: its rows name none, and Analyse "
-                           + "again makes none, so they stay as they are. Import the track again to give it files.")
-                    : qsTr("%n tracks have no analysis file in rekordbox's libraries: their rows name none, and "
-                           + "Analyse again makes none, so they stay as they are. Import the tracks again to give "
-                           + "them files.", "", pioneerWithoutFiles))
+                    ? qsTr("1 track has no analysis files in the Pioneer libraries (rekordbox and Device Library "
+                           + "Plus). Analyse again cannot make them: import the track again to give it files.")
+                    : qsTr("%n tracks have no analysis files in the Pioneer libraries (rekordbox and Device "
+                           + "Library Plus). Analyse again cannot make them: import the tracks again to give them "
+                           + "files.", "", pioneerWithoutFiles))
                 : "")
             + (gridChangedTooMuch > 0
                 ? "\n\n" + (gridChangedTooMuch === 1

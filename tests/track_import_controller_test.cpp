@@ -5618,6 +5618,15 @@ int main(int argc, char **argv)
         assert(result.value("staged").toInt() == 4 && result.value("analysed").toInt() == 2
                && result.value("withGrid").toInt() == 1 && "the analysis of no file counts as none");
         assert(linesOf(result) == named);
+        {
+            // The result itself says what it means for the tracks, without a click on "Show them" (#153).
+            const QString note = result.value("unanalysedNote").toString();
+            std::cerr << "  note: " << note.toStdString() << std::endl;
+            assert(note.contains(QStringLiteral("3 tracks are copied to the stick without being analysed")));
+            assert(note.contains(QStringLiteral("They play, but have no beat grid or waveform there.")));
+            assert(note.contains(QStringLiteral("Analyse again may help 2 of them")));
+            assert(note.contains(QStringLiteral("the rest")));
+        }
         assert((*calls)["n beat.wav"] == 1 && (*calls)["n stalls.wav"] == 1 && (*calls)["n changes.wav"] == 1
                && (*calls)["n silent.wav"] == 1);
         std::cout << "case 31a (the tracks that would go on without a beat grid are named, with why and whether "

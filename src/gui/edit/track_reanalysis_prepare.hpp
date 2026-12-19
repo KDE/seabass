@@ -63,7 +63,7 @@ struct PreparedReanalysis
     // Those of `leftAlone` that only an analysis file that cannot be read
     // keeps out, by audio file: analysed with `replaceUnreadable`.
     std::vector<std::string> unreadable;
-    // Those of `changes`, by audio file, whose rows in rekordbox's libraries name no analysis file: the
+    // Those of `changes`, by audio file, whose rows in the Pioneer libraries (rekordbox, OneLibrary) name no analysis file: the
     // change gives Engine's row its analysis and leaves those rows as they are (#153).
     std::vector<std::string> pioneerWithoutFiles;
 };
