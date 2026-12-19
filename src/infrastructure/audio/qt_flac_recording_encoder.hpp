@@ -71,8 +71,11 @@ class QtFlacRecordingEncoder : public application::RecordingEncoder
 public:
     explicit QtFlacRecordingEncoder(int stallTimeoutMs = 15000);
 
-    // Whether this build has a backend that both decodes and encodes FLAC
-    // (asks Qt the way QtMultimediaPcmSource::decodingAvailable() does).
+    // Whether this build can both encode FLAC (Qt Multimedia's backend)
+    // and decode it for the check: through the decoder on FFmpeg's
+    // libraries where it is in use, without asking QAudioDecoder at all;
+    // otherwise asked of Qt the way QtMultimediaPcmSource::
+    // decodingAvailable() does.
     static bool encodingAvailable();
 
     application::RecordingEncodeResult encode(const std::string &wavPath, const std::string &flacPath,

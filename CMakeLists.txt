@@ -2720,6 +2720,14 @@ add_executable(no_float_charconv_test tests/no_float_charconv_test.cpp)
 target_compile_definitions(no_float_charconv_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_float_charconv_test COMMAND no_float_charconv_test)
 
+# Source guard: no QAudioDecoder in src/ but in the Qt Multimedia
+# fallbacks, each behind the switch to Seabass's own decoder. Its start
+# race (#154) shows on few machines and will not be fixed in the Qt 6.8.3
+# the macOS package keeps.
+add_executable(no_qt_audio_decoder_test tests/no_qt_audio_decoder_test.cpp)
+target_compile_definitions(no_qt_audio_decoder_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_qt_audio_decoder_test COMMAND no_qt_audio_decoder_test)
+
 # Source guard: no file clock time converted to or from the system clock
 # but in infrastructure/file_clock.hpp. MSVC's file_clock has no to_sys()
 # or from_sys() and Apple's libc++ no clock_cast: silent on Linux.
@@ -8469,7 +8477,7 @@ foreach(_lint_test
         no_float_charconv_test no_large_temp_files_test
         no_manual_file_urls_test no_narrow_path_conversions_test
         no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test
-        no_playlist_path_split_test no_raw_future_reads_test
+        no_playlist_path_split_test no_qt_audio_decoder_test no_raw_future_reads_test
         no_raw_icon_toolbuttons_test no_silent_toggles_test
         nothing_else_running_test onelibrary_writer_readback_handled_test
         sleep_inhibit_wiring_test)

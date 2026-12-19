@@ -1157,8 +1157,17 @@ bool QtFlacRecordingEncoder::encodingAvailable()
     if (QCoreApplication::instance() == nullptr) {
         return false;
     }
+    const bool encodes = QMediaFormat(QMediaFormat::FLAC).isSupported(QMediaFormat::Encode);
+#ifdef SEABASS_HAVE_FFMPEG_DECODER
+    // The check decodes through the decoder on FFmpeg's libraries, which
+    // needs nothing of Qt Multimedia: no QAudioDecoder is made where it is
+    // the one in use, not even to ask (ticket 154).
+    if (ownDecoderInUse()) {
+        return encodes;
+    }
+#endif
     QAudioDecoder decoder;
-    return decoder.isSupported() && QMediaFormat(QMediaFormat::FLAC).isSupported(QMediaFormat::Encode);
+    return encodes && decoder.isSupported();
 }
 
 application::RecordingEncodeResult QtFlacRecordingEncoder::encode(const std::string &wavPath, const std::string &flacPath,
