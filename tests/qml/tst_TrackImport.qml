@@ -3472,7 +3472,12 @@ TestCase {
 
         // The drag card.
         const card = findChild(page, "trackDragItem");
-        const row = list.itemAtIndex(1);
+        // The first row: the open panel reaches over the tracks, and a
+        // row under it cannot be picked up (a press there is the panel's).
+        const row = list.itemAtIndex(0);
+        const panel = findChild(page, "importProgress");
+        const grip = row.mapToItem(panel, Theme.iconSizeNormal + 3 * Theme.rowSpacing, row.height / 2);
+        verify(!panel.contains(grip), "the row is picked up beside the open panel");
         dragAndDrop(row, dropRow(page, "Held Playlist"));
         compare(card.confirming, true, "the card asks");
         tryCompare(card, "activeFocus", true);
