@@ -1265,7 +1265,18 @@ if(TARGET Qt6::Multimedia)
                 "files, or pass -DSEABASS_FFMPEG_DECODER=OFF to make a package that decodes through Qt "
                 "Multimedia, knowingly.")
         endif()
-        message(STATUS "Analysis decoder: Qt Multimedia (no libavformat, libavcodec, libavutil by pkg-config, or switched off)")
+        if(SEABASS_FFMPEG_DECODER)
+            set(_seabass_decoder_why "pkg-config finds no libavformat >= 59.27.100, libavcodec >= 59.37.100 and libavutil >= 57.28.100")
+        else()
+            set(_seabass_decoder_why "switched off with -DSEABASS_FFMPEG_DECODER=OFF")
+        endif()
+        message(WARNING
+            "Analysis decoder: Qt Multimedia's QAudioDecoder (${_seabass_decoder_why}). Its FFmpeg backend has a "
+            "start-up race (#154): now and then a decode gives nothing at all, which leaves a track without a "
+            "beat grid, and with a newer FFmpeg it crashes in libswresample. Give the build FFmpeg's development "
+            "files (libavformat, libavcodec, libavutil >= 5.1) for Seabass's own decoder; the retry that is "
+            "in place only covers the stall.")
+        unset(_seabass_decoder_why)
     endif()
     add_library(seabass_audio_qt STATIC
         src/infrastructure/audio/qt_multimedia_duration_probe.cpp
