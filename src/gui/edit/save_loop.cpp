@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/save_loop.hpp"
+#include "gui/edit/save_activity.hpp"
 
 #include <QElapsedTimer>
 #include <QSet>
@@ -187,8 +188,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // Awake from the first backup to the last finish hook: a suspend halfway
     // through a save leaves the stick half-written. See SleepInhibitor.
     qCInfo(lcSave) << "loop: start," << changes.size() << "change(s)";
+    save_activity::stage(QStringLiteral("loop: start"));
     const auto keepAwake = SleepInhibitor::hold(QStringLiteral("Saving changes to a DJ library"));
     qCInfo(lcSave) << "loop: awake held";
+    save_activity::stage(QStringLiteral("loop: awake held"));
     SaveContext::WaitWatch watch(ctx);
 
     // Everything that can say what it will overwrite is backed up before
@@ -278,6 +281,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // restores from, and says so.
         ctx.status(QStringLiteral("Saving an undo copy"));
         qCInfo(lcSave) << "loop: undo copy," << backupUnits << "unit(s)";
+    save_activity::stage(QStringLiteral("loop: undo copy"));
         // A save of playlist edits alone writes the stick's databases only
         // from local scratch copies, at its commit, or straight on after
         // the copy is joined (FormatWriteSession): so its undo copy can be
@@ -301,6 +305,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             } else {
                 ctx.backupAllNow(upfront, /*tickProgress=*/true, backupUnits);
                 qCInfo(lcSave) << "loop: undo copy done";
+    save_activity::stage(QStringLiteral("loop: undo copy done"));
             }
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
@@ -440,6 +445,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             QElapsedTimer applyTimer;
             applyTimer.start();
             ctx.beginChange(declaredByChange[index]);
+            save_activity::change(index + 1, changes.size(), change->id());
             outcome = change->apply(ctx);
             if (outcome.ok) {
                 ctx.noteChangeMeasured(static_cast<double>(applyTimer.nsecsElapsed()) / 1e9);
@@ -601,8 +607,10 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // false, so a scratch copy commits what completed; a failed save
     // (ctx.saveFailed()) has it commit nothing.
     qCInfo(lcSave) << "loop: finish hooks";
+    save_activity::stage(QStringLiteral("loop: finish hooks"));
     const auto finish = ctx.runFinishHooks(result.error.isEmpty() && !result.cancelled);
     qCInfo(lcSave) << "loop: finish hooks done";
+    save_activity::stage(QStringLiteral("loop: finish hooks done"));
     if (finish.error) {
         // A commit that did not land: whatever the others committed, and
         // whatever the changes wrote straight onto the stick, goes back
@@ -663,6 +671,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             }
         }
         qCInfo(lcSave) << "loop: after-commit hooks";
+    save_activity::stage(QStringLiteral("loop: after-commit hooks"));
         for (const QString &warning : ctx.runAfterCommitHooks(after)) {
             afterCommitWarnings << warning;
         }

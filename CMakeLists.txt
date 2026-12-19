@@ -1521,6 +1521,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
         src/gui/edit/stick_write_costs.cpp
         src/gui/edit/save_loop.hpp
         src/gui/edit/save_loop.cpp
+        src/gui/edit/save_activity.hpp
+        src/gui/edit/save_activity.cpp
         src/gui/edit/carry_on_check.hpp
         src/gui/edit/carry_on_check.cpp
         src/gui/edit/carry_on_check_sqlite.cpp
@@ -4291,6 +4293,11 @@ if(TARGET seabass_edit)
     # isn't enough there (same shape as library_backup_roundtrip_test).
     target_link_libraries(edit_session_save_loop_test PRIVATE seabass_edit SQLite::SQLite3)
     add_test(NAME edit_session_save_loop_test COMMAND edit_session_save_loop_test)
+
+    add_executable(save_activity_test tests/save_activity_test.cpp)
+    target_include_directories(save_activity_test PRIVATE src)
+    target_link_libraries(save_activity_test PRIVATE seabass_edit)
+    add_test(NAME save_activity_test COMMAND save_activity_test)
 
     # The GUI sources several tests below need, compiled once each rather
     # than once per test. The GUI is one executable target, not a library,

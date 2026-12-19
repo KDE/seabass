@@ -6,6 +6,7 @@
 #include "infrastructure/local/browsed_backup_root.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/library_edit_session.hpp"
+#include "gui/edit/save_activity.hpp"
 
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
@@ -1001,6 +1002,9 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                            wroteNothing,
                                            held = m_heldStickLocks]() {
         qCInfo(lcSave) << "worker: started";
+        // What this save is doing, and a watchdog that says so when it stops (#144).
+        save_activity::Scope activity;
+        save_activity::stage(QStringLiteral("worker: started"));
         SaveLoopResult result;
         QString refusal = refuseIfDjSoftwareRunning();
         if (!refusal.isEmpty()) {
@@ -1022,6 +1026,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             }
             auto status = [bridge](const QString &text) { bridge->warn(text.toStdString()); };
             qCInfo(lcSave) << "worker: stick locked";
+            save_activity::stage(QStringLiteral("worker: stick locked"));
             // The background prefetches on this stick stop, and the save
             // replaces nothing until the last of them has let go of its
             // files (#229). Waited for on their own signal, as long as it
