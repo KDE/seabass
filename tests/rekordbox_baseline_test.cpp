@@ -9,6 +9,8 @@
 
 #include "domain/rekordbox_baseline.hpp"
 
+#include "titled_playlists.hpp"
+
 #include <cassert>
 #include <iostream>
 #include <map>
@@ -80,7 +82,7 @@ Input sampleInput()
         {"Techno/Peak", false, 11},
         {"Techno/Warmup", false, 12},  // empty: no track names it
         {"Loose", false, 20},
-        {"Lost/Child", false, 30},  // "Lost" is in no PlaylistInfo
+        {"Lost/Child", false, 30, 0, {}, 0, {"Lost", "Child"}},  // "Lost" is in no PlaylistInfo
     };
 
     Track one = rekordboxTrack("101", "Contents/A/One.mp3",
@@ -105,6 +107,7 @@ Input sampleInput()
     three.bpm = 174.0;
 
     in.tracks = {one, two, noPath, three};
+    in.playlists = seabass::testing::titled(in.playlists);
     return in;
 }
 
@@ -220,6 +223,13 @@ void testParentByIdNotByPath()
     const auto *lost = orphan.findPlaylist(5);
     assert(lost && lost->parentId == 0);
     assert(gaps.orphanPlaylists == Members{"Y/P"});
+
+    // Neither id nor titles: never put into the folder its path only reads
+    // like.
+    playlists = {{"Z", true, 6}, {"Z/P", false, 7}};
+    gaps = {};
+    const RekordboxBaseline unsaid = baselineFrom({}, playlists, 1, stickRelative, lowerKey, &gaps);
+    assert(unsaid.findPlaylist(7)->parentId == 0 && gaps.orphanPlaylists.empty());
 }
 
 void testLookups()

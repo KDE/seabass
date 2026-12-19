@@ -118,9 +118,11 @@ int main(int argc, char **argv)
         stick.db, "SELECT count(*) FROM PlaylistEntity WHERE listId = " + std::to_string(playlistId(stick.db, "Playlist 007")) + ";");
 
     // 1. One save, the plan's order.
-    auto createList = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "Sync Folder/New List", 5);
+    auto createList = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "Sync Folder/New List", 5,
+                                                                   std::vector<std::string>{"Sync Folder", "New List"});
     auto createThere = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "Playlist 003", 5);
-    auto move = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 005", "Sync Folder/Moved", 5);
+    auto move = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 005", "Sync Folder/Moved", 5,
+                                                             std::vector<std::string>{"Sync Folder", "Moved"});
     auto rename = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 006", "Playlist 006 renamed", 5);
     std::shared_ptr<PendingChange> remove(deleteEnginePlaylistChange(stick.enginePath(), "Playlist 007", 1));
     assert(createList->id() == QStringLiteral("rekordbox-export-sync:engine-playlist-create:Sync Folder/New List"));
@@ -173,7 +175,8 @@ int main(int argc, char **argv)
     // 2. Already renamed: a skip, nothing written.
     {
         const std::string now = testing::fileBytes(pathFromUtf8(stick.db));
-        auto again = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 005", "Sync Folder/Moved", 1);
+        auto again = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 005", "Sync Folder/Moved", 1,
+                                                                  std::vector<std::string>{"Sync Folder", "Moved"});
         const SaveLoopResult skipped = testing::saveChanges({again}, stick.pioneerPath(), stick.enginePath());
         assert(skipped.error.isEmpty() && skipped.skippedIds == QStringList{again->id()});
         assert(testing::fileBytes(pathFromUtf8(stick.db)) == now);
@@ -218,7 +221,8 @@ int main(int argc, char **argv)
         // refusals that say why, not a thrown "detail to report".
         refusedWith(std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 001", "Playlist 002", 1),
                     QStringLiteral("already has a playlist named \"Playlist 002\"; rename or move that one first"));
-        refusedWith(std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 001", "A//B", 1),
+        refusedWith(std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), "Playlist 001", "A//B", 1,
+                                                                 std::vector<std::string>{"A", "", "B"}),
                     QStringLiteral("does not take a playlist or folder without a name"));
         std::cout << "case 4 (a path two playlists spell: create, rename and delete refuse it) OK\n";
     }
@@ -272,8 +276,9 @@ int main(int argc, char **argv)
     // message that says what, why and next, not the raw "engine: no playlist".
     {
         const std::string planted = testing::fileBytes(pathFromUtf8(stick.db));
-        const auto messageOf = [&](const QString &from, const QString &to) {
-            auto change = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), from.toStdString(), to.toStdString(), 1);
+        const auto messageOf = [&](const QString &from, const QString &to, std::vector<std::string> toTitles = {}) {
+            auto change = std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), from.toStdString(), to.toStdString(), 1,
+                                                                       toTitles);
             const SaveLoopResult r = testing::saveChanges({change}, stick.pioneerPath(), stick.enginePath());
             assert(r.failedId == change->id());
             assert(testing::fileBytes(pathFromUtf8(stick.db)) == planted && "nothing written");
@@ -285,7 +290,8 @@ int main(int argc, char **argv)
         assert(!gone.contains(QStringLiteral("engine: no playlist")));
         assert(gone.contains(QStringLiteral("probably")));
         // The parent folder is missing at apply time.
-        const QString noParent = messageOf(QStringLiteral("Playlist 006"), QStringLiteral("Gone Folder/Playlist 006"));
+        const QString noParent = messageOf(QStringLiteral("Playlist 006"), QStringLiteral("Gone Folder/Playlist 006"),
+                                           {"Gone Folder", "Playlist 006"});
         assert(noParent.contains(QStringLiteral("was not renamed to")));
         assert(noParent.contains(QStringLiteral("Engine has no playlist or folder \"Gone Folder\" to move it into; create that folder first")));
         assert(!noParent.contains(QStringLiteral("engine: no playlist")));
@@ -327,6 +333,40 @@ int main(int argc, char **argv)
         assert(playlistId(stick.db, "Slash/Renamed") == slashId && "the same playlist, renamed in place");
         assert(enginePlaylistCountAtPath(library, "Slash/Root") == 0);
         std::cout << "case 8 (a playlist titled with a \"/\" renamed by its id) OK\n";
+    }
+
+    // 9. A rename is of the playlist the plan meant, by the id it had when
+    // the stick was read (#324): with another one at the path by now it is
+    // refused, and one at the new path is "renamed already" only when it is
+    // that one. Without the folders of the new place nothing is written.
+    {
+        using Titles = std::vector<std::string>;
+        (void)infrastructure::engine::createEnginePlaylist(library, Titles{"Turn"});
+        const std::int64_t read = infrastructure::engine::createEnginePlaylist(library, Titles{"Turn", "Kid"});
+        infrastructure::engine::deleteEnginePlaylist(library, "Turn/Kid");
+        const std::int64_t now = infrastructure::engine::createEnginePlaylist(library, Titles{"Turn/Kid"});
+        assert(now != read);
+        const auto renamed = [&](const char *from, const char *to, const Titles &titles, std::int64_t id) {
+            return testing::saveChanges(
+                {std::make_shared<RenameEnginePlaylistChange>(stick.enginePath(), from, to, 1, titles, id)},
+                stick.pioneerPath(), stick.enginePath());
+        };
+        const SaveLoopResult other = renamed("Turn/Kid", "Turned", {"Turned"}, read);
+        assert(enginePlaylistCountAtPath(library, "Turn/Kid") == 1 && "another playlist is not renamed for it");
+        assert(other.error.contains(QStringLiteral("Engine has another playlist there")));
+        const SaveLoopResult notIt = renamed("Nowhere", "Turn/Kid", {"Turn/Kid"}, read);
+        assert(notIt.skippedIds.isEmpty() && notIt.error.contains(QStringLiteral("Engine has no playlist \"Nowhere\" any more")));
+        assert(renamed("Nowhere", "Turn/Kid", {"Turn/Kid"}, now).skippedIds.size() == 1);
+        const SaveLoopResult unknown = renamed("Turn/Kid", "Turn/Other", {}, now);
+        assert(unknown.error.contains(QStringLiteral("does not know which folders \"Turn/Other\" lies in")));
+        const SaveLoopResult create = testing::saveChanges(
+            {std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), "Turn/New", 1)}, stick.pioneerPath(),
+            stick.enginePath());
+        assert(create.error.contains(QStringLiteral("does not know which folders \"Turn/New\" lies in")));
+        assert(enginePlaylistCountAtPath(library, "Turn/Other") == 0 && enginePlaylistCountAtPath(library, "Turn/New") == 0);
+        assert(renamed("Turn/Kid", "Turned", {"Turned"}, now).error.isEmpty());
+        assert(playlistId(stick.db, "Turned") == now && "the one read is");
+        std::cout << "case 9 (a rename is of the playlist that was read; folders unknown: nothing written) OK\n";
     }
 
     std::cout << "engine_playlist_changes_test: all cases passed\n";

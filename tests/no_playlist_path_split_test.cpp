@@ -51,7 +51,6 @@ struct Hit
 const std::map<std::string, int> &allowlist()
 {
     static const std::map<std::string, int> all = {
-        {"src/domain/rekordbox_baseline.cpp", 1},
         {"src/gui/playlist_edit_controller.cpp", 1},
         {"src/infrastructure/engine/engine_playlists.cpp", 1},
     };

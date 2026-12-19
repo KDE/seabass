@@ -33,11 +33,31 @@ std::vector<BackupTarget> engineDatabaseTarget(const QString &enginePath)
     return targets;
 }
 
+// `titles`, or `path` as the one title it is when it holds no "/"; empty
+// when it does and nobody said which titles it joins (#324).
+std::vector<std::string> titlesOrOne(const std::string &path, std::vector<std::string> titles)
+{
+    if (titles.empty() && !path.empty() && path.find('/') == std::string::npos) {  // path-ok: asks whether it is one title
+        titles.push_back(path);
+    }
+    return titles;
+}
+
+QString titlesUnknown(const std::string &path)
+{
+    return QStringLiteral("Seabass does not know which folders %1 lies in, so nothing was written. Scan the stick "
+                          "again, then sync again.")
+        .arg(quotedPath(path));
+}
+
 }  // namespace
 
 CreateEnginePlaylistChange::CreateEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint,
                                                        std::vector<std::string> titles)
-    : m_enginePath(std::move(enginePath)), m_path(std::move(path)), m_titles(std::move(titles)), m_itemCountHint(itemCountHint)
+    : m_enginePath(std::move(enginePath))
+    , m_path(std::move(path))
+    , m_titles(titlesOrOne(m_path, std::move(titles)))
+    , m_itemCountHint(itemCountHint)
 {
 }
 
@@ -114,10 +134,10 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
                     .arg(existing)
                     .arg(quotedPath(m_path)));
         }
-        const std::vector<std::string> titles = m_titles.empty()
-            ? infrastructure::engine::enginePlaylistTitlesOfPath(m_path)
-            : m_titles;
-        const std::int64_t id = createEnginePlaylistMarkingFolders(ctx, m_enginePath.toStdString(), root, titles,
+        if (m_titles.empty()) {
+            return ChangeOutcome::failure(titlesUnknown(m_path));
+        }
+        const std::int64_t id = createEnginePlaylistMarkingFolders(ctx, m_enginePath.toStdString(), root, m_titles,
                                                                     /*spellingMayRepeat=*/false, /*folderLast=*/false,
                                                                     label);
         // The created playlist, by its id, must be the one playlist the path
@@ -135,12 +155,14 @@ ChangeOutcome CreateEnginePlaylistChange::apply(SaveContext &ctx)
 }
 
 RenameEnginePlaylistChange::RenameEnginePlaylistChange(QString enginePath, std::string from, std::string to,
-                                                       int itemCountHint, std::vector<std::string> toTitles)
+                                                       int itemCountHint, std::vector<std::string> toTitles,
+                                                       std::int64_t engineId)
     : m_enginePath(std::move(enginePath))
     , m_from(std::move(from))
     , m_to(std::move(to))
-    , m_toTitles(std::move(toTitles))
+    , m_toTitles(titlesOrOne(m_to, std::move(toTitles)))
     , m_itemCountHint(itemCountHint)
+    , m_engineId(engineId)
 {
 }
 
@@ -207,7 +229,8 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
             // "Is anything at the new path?" is a question about the path
             // alone, so a count is right here: exactly one there, and none
             // at m_from, is the rename already done. Nothing is written.
-            if (infrastructure::engine::enginePlaylistIdsAtPath(root, m_to).size() == 1) {
+            const auto there = infrastructure::engine::enginePlaylistIdsAtPath(root, m_to);
+            if (there.size() == 1 && (m_engineId == 0 || there.front() == m_engineId)) {
                 ctx.log().record(label + ": Engine has \"" + m_to + "\" and no \"" + m_from + "\"; already renamed");
                 return ChangeOutcome::skip();
             }
@@ -225,25 +248,29 @@ ChangeOutcome RenameEnginePlaylistChange::apply(SaveContext &ctx)
                     .arg(quotedPath(m_from)));
         }
         const std::int64_t fromId = fromIds.front();
+        if (m_engineId != 0 && fromId != m_engineId) {
+            return ChangeOutcome::failure(
+                QStringLiteral("Seabass did not rename %1: Engine has another playlist there than when the stick was "
+                               "read. Scan the stick again, then sync again.")
+                    .arg(quotedPath(m_from)));
+        }
         if (m_from == m_to) {
             ctx.log().record(label + ": \"" + m_from + "\" is its own new name; nothing to rename");
             return ChangeOutcome::skip();
         }
         // Read from this save's own write session, so a folder an earlier
         // change of the same save made is there to be found.
-        const std::string why = m_toTitles.empty() ? infrastructure::engine::engineRenameRefusal(root, m_from, m_to)
-                                                   : infrastructure::engine::engineRenameRefusal(root, m_from, m_toTitles);
+        if (m_toTitles.empty()) {
+            return ChangeOutcome::failure(titlesUnknown(m_to));
+        }
+        const std::string why = infrastructure::engine::engineRenameRefusal(root, m_from, m_toTitles);
         if (!why.empty()) {
             return ChangeOutcome::failure(QStringLiteral("The playlist %1 was not renamed to %2: Engine %3.")
                                               .arg(quotedPath(m_from), quotedPath(m_to), QString::fromStdString(why)));
         }
         std::vector<std::string> notes;
-        // With titles, the playlist found above is written by its id. A
-        // change that knows no titles for the new place still hands the
-        // spelled m_to to the string form, which cuts it.
-        const bool renamed = m_toTitles.empty()
-            ? infrastructure::engine::renameEnginePlaylist(root, m_from, m_to)
-            : infrastructure::engine::renameEnginePlaylistById(root, fromId, m_toTitles, &notes);
+        // The playlist found above is written by its id.
+        const bool renamed = infrastructure::engine::renameEnginePlaylistById(root, fromId, m_toTitles, &notes);
         for (const auto &line : notes) {
             ctx.log().record(label + ": " + line);
         }

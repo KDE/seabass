@@ -48,11 +48,12 @@ int main(int argc, char **argv)
 
     int failures = 0;
     for (const auto &[hint, path] : {std::pair{1, std::string("In Place/List")}, std::pair{1000, std::string("Scratch/List")}}) {
+        const std::vector<std::string> titles{hint == 1 ? "In Place" : "Scratch", "List"};
         // A read copy as Browse leaves one, then a save as the app runs it.
         (void)infrastructure::engine::listEnginePlaylists(library);
         infrastructure::StickReadSnapshots::instance().setWriting(true);
-        auto create = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), path, hint);
-        auto again = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), path, hint);
+        auto create = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), path, hint, titles);
+        auto again = std::make_shared<CreateEnginePlaylistChange>(stick.enginePath(), path, hint, titles);
         const SaveLoopResult saved = testing::saveChanges({create, again}, stick.pioneerPath(), stick.enginePath());
         infrastructure::StickReadSnapshots::instance().setWriting(false);
         const std::string what = hint == 1 ? "in place" : "through a scratch copy";

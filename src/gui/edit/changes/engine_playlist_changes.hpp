@@ -37,7 +37,8 @@ class CreateEnginePlaylistChange : public PendingChange
 public:
     // `titles`: the titles `path` joins, top level first, when known. A
     // title may hold a "/", so the playlist is built from these, never by
-    // cutting `path` (#327). Empty: cut `path` at "/". Stopgap for #324.
+    // cutting `path` (#327). Empty: `path` is one title, and one that
+    // holds a "/" is refused, since it cannot be told which is meant (#324).
     CreateEnginePlaylistChange(QString enginePath, std::string path, int itemCountHint,
                                std::vector<std::string> titles = {});
 
@@ -72,9 +73,11 @@ class RenameEnginePlaylistChange : public PendingChange
 public:
     // `toTitles`: the titles `to` joins, top level first, when known. A
     // title may hold a "/", so the new place is found from these, never by
-    // cutting `to` (#324). Empty: cut `to` at "/". Stopgap for #324.
+    // cutting `to` (#324). Empty: as CreateEnginePlaylistChange's.
+    // `engineId`: the Playlist.id `from` had when the stick was read; with
+    // another playlist there by now, nothing is renamed. 0: not known.
     RenameEnginePlaylistChange(QString enginePath, std::string from, std::string to, int itemCountHint,
-                               std::vector<std::string> toTitles = {});
+                               std::vector<std::string> toTitles = {}, std::int64_t engineId = 0);
 
     static QString idFor(const std::string &from);
 
@@ -95,6 +98,7 @@ private:
     std::string m_to;
     std::vector<std::string> m_toTitles;
     int m_itemCountHint = 1;
+    std::int64_t m_engineId = 0;
 };
 
 // Deletes the playlist at `path` from Engine only, with every playlist

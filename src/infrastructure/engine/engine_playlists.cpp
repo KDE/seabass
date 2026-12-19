@@ -1497,13 +1497,6 @@ std::string engineEditTime()
 
 }  // namespace
 
-// "A/B/C" as its titles, for a caller that holds a path, not titles
-// (#327): the cut is the same one createEnginePlaylist makes.
-std::vector<std::string> enginePlaylistTitlesOfPath(const std::string &playlistPath)
-{
-    return splitPlaylistPath(playlistPath);
-}
-
 std::vector<std::int64_t> enginePlaylistIdsAtPath(const std::string &engineLibraryPath, const std::string &playlistPath)
 {
     PlaylistWriter db(engineLibraryPath);

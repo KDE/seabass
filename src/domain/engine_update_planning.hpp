@@ -236,6 +236,9 @@ struct PlaylistRename
     // hold a "/", so the writer finds the new place from these, never by
     // cutting `toPath` (#324). Empty: not known. A stopgap for #324.
     std::vector<std::string> toTitles;
+    // As PlaylistDelete::engineId: the writer renames that one and no
+    // other at `fromPath` (#324). 0: not known.
+    std::int64_t engineId = 0;
 };
 
 struct PlaylistDelete

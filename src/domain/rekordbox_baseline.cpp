@@ -31,12 +31,6 @@ std::optional<Number> wholeNumber(std::string_view text)
     return value;
 }
 
-std::string parentPath(const std::string &path)
-{
-    const auto slash = path.rfind('/');
-    return slash == std::string::npos ? std::string() : path.substr(0, slash);
-}
-
 // Splits off the first field of `rest` at ':' and advances `rest` past it;
 // nullopt when there is no ':' left.
 std::optional<std::string_view> takeField(std::string_view &rest)
@@ -143,11 +137,9 @@ RekordboxBaseline baselineFrom(const std::vector<Track> &rekordbox, const std::v
             for (std::size_t i = 0; i + 1 < info.titles.size(); ++i) {
                 parent += (i ? "/" : "") + info.titles[i];
             }
-        } else if (info.titles.empty()) {
-            // Neither id nor titles: only hand-made playlist lists
-            // (rekordboxPlaylistTree gives both).
-            parent = parentPath(info.path);
         }
+        // Neither id nor titles: at the top level as far as anyone knows
+        // (rekordboxPlaylistTree gives both).
         parentPaths.push_back(std::move(parent));
         BaselinePlaylist playlist;
         playlist.id = info.id;

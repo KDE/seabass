@@ -1555,6 +1555,7 @@ private:
             PlaylistRename rename;
             rename.pdbId = r.id;
             rename.fromPath = from;
+            rename.engineId = engineIdAt(b.path);
             rename.toPath = r.path;
             rename.toTitles = titlesOf(r);
             rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
@@ -2174,6 +2175,7 @@ private:
                     PlaylistRename rename;
                     rename.pdbId = r.id;
                     rename.fromPath = pathAfterRenames(*b);
+                    rename.engineId = engineIdAt(b->path);
                     rename.toPath = r.path;
                     rename.toTitles = titlesOf(r);
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::RekordboxRenamed,
@@ -2270,6 +2272,7 @@ private:
                     PlaylistRename rename;
                     rename.pdbId = r.id;
                     rename.fromPath = *guess;  // no record, so no rename of this plan before it
+                    rename.engineId = engineIdAt(*guess);
                     rename.toPath = r.path;
                     rename.toTitles = titlesOf(r);
                     rename.header = makeHeader(key, true, false, EngineUpdateReason::NoBaselineRenameGuess,

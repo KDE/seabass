@@ -11,6 +11,8 @@
 #include "domain/engine_update_planning.hpp"
 #include "domain/matching_policy.hpp"
 
+#include "titled_playlists.hpp"
+
 #include <algorithm>
 #include <cassert>
 #include <iostream>
@@ -83,6 +85,7 @@ Track en(const std::string &id, const std::string &relative, std::vector<Playlis
 // One stick: both catalogs as the readers give them.
 struct World
 {
+    bool readerGivesTitles = true;  // rekordbox's playlists, where the test names none
     std::vector<Track> rekordbox;
     std::vector<Track> engine;
     std::vector<PlaylistInfo> rekordboxPlaylists;
@@ -93,7 +96,7 @@ struct World
 
 RekordboxBaseline baselineOf(const World &w)
 {
-    return baselineFrom(w.rekordbox, w.rekordboxPlaylists, 14204, stickRelative, lowerKey);
+    return baselineFrom(w.rekordbox, seabass::testing::titled(w.rekordboxPlaylists), 14204, stickRelative, lowerKey);
 }
 
 EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> baseline)
@@ -101,7 +104,7 @@ EngineUpdateProposal plan(const World &w, std::optional<RekordboxBaseline> basel
     EngineUpdateInput in;
     in.rekordbox = w.rekordbox;
     in.engine = w.engine;
-    in.rekordboxPlaylists = w.rekordboxPlaylists;
+    in.rekordboxPlaylists = w.readerGivesTitles ? seabass::testing::titled(w.rekordboxPlaylists) : w.rekordboxPlaylists;
     in.enginePlaylists = w.enginePlaylists;
     in.baseline = std::move(baseline);
     in.currentSequence = 15132;
@@ -603,6 +606,7 @@ int main()
     // titles here, so they cannot be where the edit's titles come from.
     {
         World w;
+        w.readerGivesTitles = false;
         w.rekordbox = {rb("1", "Music/A.mp3", {{"A/B", 0}})};
         w.engine = {en("e1", "Music/A.mp3", {{"A/B", 0}})};
         w.rekordboxPlaylists = {{"A/B", false, 1}};
@@ -1663,11 +1667,12 @@ int main()
         assert(p.playlistsToRename.empty() && p.playlistsToDelete.empty() && p.membership.empty());
         assert(p.conflicts.size() == 1 && !p.conflicts[0].engineSide.empty() && p.conflicts[0].rekordboxChoice.size() == 1);
         const auto *rename = std::get_if<PlaylistRename>(&p.conflicts[0].rekordboxChoice[0]);
-        assert(rename && rename->fromPath == "A/B" && rename->toPath == "C");
+        assert(rename && rename->fromPath == "A/B" && rename->toPath == "C" && rename->engineId == 12);
         // Engine's own "A/B": renamed as ever, the new track with it.
         w.enginePlaylists = {{"A/B", false, 1, {"A/B"}, 12}};
         const auto own = plan(w, base);
         assert(own.conflicts.empty() && own.playlistsToRename.size() == 1 && own.membership.size() == 1);
+        assert(own.playlistsToRename[0].engineId == 12 && "the save renames the one read");
         std::cout << "an unrecorded B inside A is renamed for \"A/B\" only when asked (#324) OK\n";
     }
 
@@ -3295,7 +3300,7 @@ int main()
         }
         auto base = baselineOf(w);  // knows the tracks, neither playlist
         w = sharedWorld();
-        w.rekordboxPlaylists.push_back({"Playlist/Sub", false, 20});
+        w.rekordboxPlaylists.push_back({"Playlist/Sub", false, 20, 0, {}, 0, {"Playlist", "Sub"}});
         w.rekordbox[4].playlists = {{"Playlist/Sub", 0, 20}};
         const auto first = plan(w, base);
         assert(first.conflicts.size() == 1 && first.conflicts[0].header.key == "playlist:4");
@@ -3971,7 +3976,7 @@ int main()
         const auto again = plan(after, base);
         assert(again.empty());
         // And recorded afresh, as the save will: still nothing.
-        assert(plan(after, baselineFrom(after.rekordbox, after.rekordboxPlaylists, 15132, stickRelative, lowerKey)).empty());
+        assert(plan(after, baselineFrom(after.rekordbox, seabass::testing::titled(after.rekordboxPlaylists), 15132, stickRelative, lowerKey)).empty());
         std::cout << "idempotence OK\n";
     }
 
@@ -4469,7 +4474,7 @@ int main()
             World after = w;
             apply(after, p);
             assert(plan(after, base).empty());
-            assert(plan(after, baselineFrom(after.rekordbox, after.rekordboxPlaylists, 15132, stickRelative, lowerKey))
+            assert(plan(after, baselineFrom(after.rekordbox, seabass::testing::titled(after.rekordboxPlaylists), 15132, stickRelative, lowerKey))
                        .empty());
         }
 
@@ -4655,7 +4660,7 @@ int main()
                 apply(after, p);
                 assert(sameCuesForSync(after.rekordbox[0].cues, after.engine[0].cues, 250.0));
                 assert(plan(after, base).empty());
-                assert(plan(after, baselineFrom(after.rekordbox, after.rekordboxPlaylists, 15132, stickRelative,
+                assert(plan(after, baselineFrom(after.rekordbox, seabass::testing::titled(after.rekordboxPlaylists), 15132, stickRelative,
                                                 lowerKey))
                            .empty());
                 // The origin ledger records the write as Seabass's, as the
@@ -4737,7 +4742,7 @@ int main()
         World after = w;
         apply(after, p);
         assert(plan(after, base).empty());
-        assert(plan(after, baselineFrom(after.rekordbox, after.rekordboxPlaylists, 15132, stickRelative, lowerKey)).empty());
+        assert(plan(after, baselineFrom(after.rekordbox, seabass::testing::titled(after.rekordboxPlaylists), 15132, stickRelative, lowerKey)).empty());
         std::cout << "idempotence with cues OK\n";
     }
 
@@ -4828,7 +4833,7 @@ int main()
             in.tracksChildrenGone = foldTracksChildren(w.rekordbox, w.rekordboxPlaylists, base ? &*base : nullptr, with);
             in.rekordbox = w.rekordbox;
             in.engine = w.engine;
-            in.rekordboxPlaylists = w.rekordboxPlaylists;
+            in.rekordboxPlaylists = w.readerGivesTitles ? seabass::testing::titled(w.rekordboxPlaylists) : w.rekordboxPlaylists;
             in.enginePlaylists = w.enginePlaylists;
             in.baseline = std::move(base);
             in.currentSequence = 15132;

@@ -248,10 +248,6 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
 // library cannot be opened.
 std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const std::string &engineLibraryPath);
 
-// "A/B/C" as its titles, cut at "/" the way createEnginePlaylist cuts a
-// path it is given, for a caller that holds a path, not titles (#327).
-std::vector<std::string> enginePlaylistTitlesOfPath(const std::string &playlistPath);
-
 // The library's Information.uuid, read from its database; empty when there
 // is none or it cannot be read. Never throws.
 std::string engineLibraryUuid(const std::string &engineLibraryPath);
