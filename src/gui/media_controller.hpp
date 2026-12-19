@@ -336,9 +336,6 @@ public:
     // comes: what a plug-in or a pull starts, so a stick that does not answer cannot hold the window up
     // (#285). A call while one is out is answered by one more run after it.
     void detectInBackground();
-    // Test seam: the drives the locator finds, in place of the real locator while set (on the thread
-    // that asks), so a test can hold the ask.
-    static void setLocatorForTesting(std::function<std::vector<application::DetectedStick>()> locator);
     // Re-asks every stick row whether the player would offer the rekordbox
     // import (DetectedStickListModel::SyncNeededRole); after a save.
     // Also restarts every stick's engine-update request (EngineUpdateRole):

@@ -1078,11 +1078,6 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
 // What detect() asks the stick's drive about: the locator's walk of the drives, and the opened folder's
 // scan. Nothing here touches the controller, so it may run on a thread of its own: a stick that does not
 // answer holds this up, and must not hold the window up with it (#285).
-void MediaController::setLocatorForTesting(std::function<std::vector<application::DetectedStick>()> locator)
-{
-    setDriveWalkForTesting(std::move(locator));
-}
-
 MediaController::Detected MediaController::gather(const std::optional<application::DetectedStick> &openedFolder)
 {
     Detected found;

@@ -31,6 +31,7 @@
 #include <thread>
 
 #include "gui/media_controller.hpp"
+#include "infrastructure/media/media_factory.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -113,7 +114,7 @@ int main(int argc, char **argv)
     // ---- 1. a plug-in's refresh with a drive that does not answer ----------
     held = true;
     asked = 0;
-    MediaController::setLocatorForTesting([&]() {
+    seabass::infrastructure::media::setStandInSticksForTesting([&]() {
         ++asked;
         holdWhileHeld();
         return std::vector<DetectedStick>{aStick(mount)};
@@ -133,7 +134,7 @@ int main(int argc, char **argv)
     // ---- 2. a second plug-in while the first is out -----------------------
     held = true;
     asked = 0;
-    MediaController::setLocatorForTesting([&]() {
+    seabass::infrastructure::media::setStandInSticksForTesting([&]() {
         ++asked;
         holdWhileHeld();
         return std::vector<DetectedStick>{};  // the stick is gone again by the second ask
@@ -149,7 +150,7 @@ int main(int argc, char **argv)
     std::cout << "case 2 (requests while one is out are answered by one more run) OK\n";
 
     // ---- 3. the catalog stamps' check with a stat that hangs ---------------
-    MediaController::setLocatorForTesting([&]() { return std::vector<DetectedStick>{aStick(mount)}; });
+    seabass::infrastructure::media::setStandInSticksForTesting([&]() { return std::vector<DetectedStick>{aStick(mount)}; });
     controller.detect();
     assert(listed() == 1);
     held = true;
@@ -169,15 +170,15 @@ int main(int argc, char **argv)
     held = false;
     ticksIn(100);
     MediaController::setCatalogStampForTesting({});
-    MediaController::setLocatorForTesting({});
+    seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << "case 3 (a catalog stat that hangs does not stop the window) OK\n";
 
     // ---- 4. a locator that throws leaves the list as it was ----------------
-    MediaController::setLocatorForTesting([]() -> std::vector<DetectedStick> { throw std::runtime_error("the drive is gone"); });
+    seabass::infrastructure::media::setStandInSticksForTesting([]() -> std::vector<DetectedStick> { throw std::runtime_error("the drive is gone"); });
     controller.detectInBackground();
     ticksIn(300);
     assert(listed() == 1 && "a refresh that could not ask the drives leaves the list as it was, and the program running");
-    MediaController::setLocatorForTesting({});
+    seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << "case 4 (a locator that throws leaves the list as it was) OK\n";
 
     std::cout << "media_controller_hung_stick_test: all passed\n";

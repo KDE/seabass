@@ -4520,6 +4520,12 @@ public:
             [big, small, other] { return std::vector<DetectedStick>{big, small, other}; });
         seabass::gui::FormatUsbController controller;
         controller.refresh();
+        // The drives are asked on a thread of their own (#285): the list is there when they have answered.
+        QElapsedTimer waited;
+        waited.start();
+        while (controller.disks().isEmpty() && waited.elapsed() < 5000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
         seabass::infrastructure::media::setStandInSticksForTesting(nullptr);
         return controller.disks();
     }

@@ -23,7 +23,8 @@
 #include <thread>
 
 #include "application/ports/removable_media_locator.hpp"
-#include "gui/drive_walk.hpp"
+#include "infrastructure/media/media_factory.hpp"
+#include "nothing_else_running.hpp"
 #include "gui/format_usb_controller.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 
@@ -79,7 +80,7 @@ template <typename Controller>
 void check(const char *page)
 {
     held = true;
-    seabass::gui::setDriveWalkForTesting(aHungDrive);
+    seabass::infrastructure::media::setStandInSticksForTesting(aHungDrive);
     QElapsedTimer asking;
     asking.start();
     Controller controller;  // lists the drives when it is made
@@ -93,13 +94,14 @@ void check(const char *page)
     assert(controller.disks().isEmpty() && "nothing is listed before the drives answer");
     held = false;
     assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 5000) && "the drives are listed once they answer");
-    seabass::gui::setDriveWalkForTesting({});
+    seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << page << ": a drive that does not answer does not stop the window OK\n";
 }
 }  // namespace
 
 int main(int argc, char **argv)
 {
+    seabass::tests::assumeNothingElseRunning();
     QCoreApplication app(argc, argv);
     check<RestoreStickBackupController>("restore page");
     check<FormatUsbController>("format page");
