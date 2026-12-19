@@ -2078,10 +2078,22 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
         std::string key;  // analysis_sha and the audio size
         std::vector<Record> records;  // newest first
         bool seabassGrid = false;
+        bool unreadable = true;  // only records that could not be read
     };
+    struct Row
+    {
+        Record record;
+        std::string sha;
+        std::string audio;
+        bool seabassGrid = false;
+        bool unreadable = false;  // worked out again and could not be read
+        std::string olderSha;     // the sha it had, where it could not be read
+    };
+    std::vector<Row> rows;  // newest first
     std::vector<Analysis> analyses;  // the one seen last first
     std::int64_t firstId = 0;
     std::vector<std::tuple<std::int64_t, std::string, std::string>> workedOut;  // id, analysis_sha, parts_held
+    std::map<std::string, std::string> olderToNow;  // an older sha, the one a readable record of it has now
     {
         Stmt count(db, "SELECT COUNT(*) FROM analyses WHERE track_id = ? AND library = ? AND stick_file = ? "
                        "AND stick = ?");
@@ -2089,8 +2101,11 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
         count.bind(2, library);
         count.bind(3, stickFile);
         count.bind(4, stick);
-        // One record is the first; two are the first and the newest.
-        if (!count.step() || count.columnInt(0) <= 2) {
+        // One record is the first; two are the first and the newest, and
+        // both stay. Two are still worked out and marked: an Engine record
+        // whose analysis was worked out before #242 matches no record this
+        // build keeps.
+        if (!count.step() || count.columnInt(0) <= 1) {
             return;
         }
         const std::string sql = "SELECT " + AnalysisColumns
@@ -2102,42 +2117,71 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
         all.bind(3, stickFile);
         all.bind(4, stick);
         while (all.step()) {
+            Row row;
             const std::int64_t id = all.columnInt64(0);
             std::string sha = all.columnText(9);
             std::string held = all.columnText(11);
             if (sha.empty() || (library == AnalysisLibraryEngine && !sha.starts_with(EngineAnalysisShaPrefix))) {
                 // A record of the tables' version 1, or an Engine one worked
                 // out with bpmAnalyzed (before #242), which would split one
-                // analysis in two. One that cannot be read is told by its
-                // content.
+                // analysis in two. One that cannot be read keeps the sha it
+                // had, which the readable records of it are mapped from
+                // below; one with none is told by its content.
                 const auto lookup = lookupRecord(db, dir, id, library, all);
                 if (lookup.status == MetadataStore::AnalysisLookup::Status::Found) {
+                    const std::string older = sha;
                     sha = analysisShaOf(lookup.analysis);
                     held = partsHeldText(lookup.analysis);
                     workedOut.emplace_back(id, sha, held);
+                    if (!older.empty()) {
+                        olderToNow.emplace(older, sha);
+                    }
                 } else {
-                    sha = all.columnText(10);
+                    row.unreadable = true;
+                    row.olderSha = sha;
+                    if (sha.empty()) {
+                        sha = all.columnText(10);
+                    }
                 }
             }
-            const std::string key = sha + " " + all.columnText(1);
-            auto analysis = std::find_if(analyses.begin(), analyses.end(), [&](const Analysis &a) { return a.key == key; });
-            if (analysis == analyses.end()) {
-                analyses.push_back({key, {}, false});
-                analysis = std::prev(analyses.end());
-            }
             const auto parts = partsNotKeptOf(held);
-            analysis->records.push_back({id, {parts.begin(), parts.end()}});
-            analysis->seabassGrid = analysis->seabassGrid || (!all.columnIsNull(6) && all.columnInt(6) != 0);
+            row.record = {id, {parts.begin(), parts.end()}};
+            row.sha = sha;
+            row.audio = all.columnText(1);
+            row.seabassGrid = !all.columnIsNull(6) && all.columnInt(6) != 0;
+            rows.push_back(std::move(row));
             firstId = firstId == 0 ? id : std::min(firstId, id);
         }
     }
+    for (Row &row : rows) {
+        if (row.unreadable && !row.olderSha.empty()) {
+            if (const auto now = olderToNow.find(row.olderSha); now != olderToNow.end()) {
+                row.sha = now->second;
+                workedOut.emplace_back(row.record.id, row.sha, std::string());
+            }
+        }
+        const std::string key = row.sha + " " + row.audio;
+        auto analysis = std::find_if(analyses.begin(), analyses.end(), [&](const Analysis &a) { return a.key == key; });
+        if (analysis == analyses.end()) {
+            analyses.push_back({key, {}, false, true});
+            analysis = std::prev(analyses.end());
+        }
+        analysis->records.push_back(row.record);
+        analysis->seabassGrid = analysis->seabassGrid || row.seabassGrid;
+        analysis->unreadable = analysis->unreadable && row.unreadable;
+    }
     // Once worked out it is stored: a part damaged later does not make it
-    // another analysis.
+    // another analysis. An unreadable record keeps what it holds.
     for (const auto &[id, sha, held] : workedOut) {
-        Stmt store(db, "UPDATE analyses SET analysis_sha = ?, parts_held = ? WHERE id = ?");
+        Stmt store(db, held.empty() ? "UPDATE analyses SET analysis_sha = ? WHERE id = ?"
+                                    : "UPDATE analyses SET analysis_sha = ?, parts_held = ? WHERE id = ?");
         store.bind(1, sha);
-        store.bind(2, held);
-        store.bindInt64(3, id);
+        if (held.empty()) {
+            store.bindInt64(2, id);
+        } else {
+            store.bind(2, held);
+            store.bindInt64(3, id);
+        }
         store.run();
     }
 
@@ -2151,6 +2195,10 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
         std::stable_partition(std::next(analyses.begin()), analyses.end(),
                               [](const Analysis &analysis) { return !analysis.seabassGrid; });
     }
+    // An analysis none of whose records can be read goes before any other:
+    // it can never be put back.
+    std::stable_partition(std::next(analyses.begin()), analyses.end(),
+                          [](const Analysis &analysis) { return !analysis.unreadable; });
     std::set<std::int64_t> keep{firstId};
     int others = 0;
     for (const Analysis &analysis : analyses) {
@@ -2174,6 +2222,13 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
     for (const Analysis &analysis : analyses) {
         for (const Record &record : analysis.records) {
             if (keep.count(record.id)) {
+                // Seabass's grid stays so on what is kept of it, also where
+                // only a record about to go said so.
+                if (analysis.seabassGrid) {
+                    Stmt mark(db, "UPDATE analyses SET seabass_grid = 1 WHERE id = ?");
+                    mark.bindInt64(1, record.id);
+                    mark.run();
+                }
                 continue;
             }
             for (const char *sql :

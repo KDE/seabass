@@ -1468,6 +1468,70 @@ void historyCases(const Stick &s, const domain::Track &track, const local::Backe
                           + std::to_string(kept.size()) + " kept)");
             }
         }
+        // The same older records, one of them unreadable: it is still told
+        // by the analysis its readable twin is, and pushes nothing out.
+        {
+            const StoredRow stored = storeTrack(s, track, "history-engine-older-damaged");
+            local::MetadataStore store(stored.databasePath);
+            auto poorerB = eb;
+            poorerB.engineColumns->overviewFile.reset();
+            for (const auto &one : List{ea, eb, poorerB}) {
+                store.storeAnalysis(stored.id, one);
+            }
+            check(sqlExec(stored.databasePath, "UPDATE analyses SET analysis_sha = CASE WHEN id = (SELECT MIN(id) FROM "
+                                               "analyses) THEN 'older a' ELSE 'older b' END"),
+                  "history, Engine, damaged: shas as an older Seabass worked them out");
+            const std::string sha = sqlText(stored.databasePath, "SELECT sha FROM analysis_parts WHERE analysis_id = "
+                                                                 "(SELECT MAX(id) FROM analyses)");
+            check(fs::remove(store.analysisDir() / sha.substr(0, 2) / (sha + ".z")),
+                  "history, Engine, damaged: the poorer copy's part gone");
+            store.storeAnalysis(stored.id, ec);
+            const auto history = store.analysisHistory(stored.id, local::AnalysisLibraryEngine);
+            const bool fullerKept = std::any_of(history.begin(), history.end(), [&](const auto &one) {
+                return one.status == found() && one.analysis == eb;
+            });
+            check(fullerKept && history.size() == 4,
+                  "history, Engine, damaged: an unreadable older record pushes no readable one out ("
+                      + std::to_string(history.size()) + " kept)");
+        }
+        // Seabass's grid, flagged on an older record only: the flag goes to
+        // the record that is kept of its analysis, so the DJ's grid still
+        // goes last.
+        {
+            const StoredRow stored = storeTrack(s, track, "history-engine-older-flag");
+            local::MetadataStore store(stored.databasePath);
+            auto seabass = ec;
+            seabass.seabassGrid = true;
+            for (const auto &one : List{ea, eb, seabass}) {
+                store.storeAnalysis(stored.id, one);
+            }
+            check(sqlExec(stored.databasePath, "UPDATE analyses SET analysis_sha = 'older ' || id"),
+                  "history, Engine, flag: shas as an older Seabass worked them out");
+            auto loaded = players(ec);
+            loaded.seabassGrid.reset();
+            store.storeAnalysis(stored.id, loaded);
+            check(sqlText(stored.databasePath, "SELECT seabass_grid FROM analyses WHERE id = (SELECT MAX(id) FROM analyses)")
+                      == "1",
+                  "history, Engine, flag: the record kept of Seabass's grid is still Seabass's ("
+                      + sqlText(stored.databasePath, "SELECT COUNT(*) || ' kept, ' || IFNULL(GROUP_CONCAT(seabass_grid), '-') "
+                                                     "FROM analyses")
+                      + ")");
+        }
+        // Only two records, an older full one and a poorer copy: the copy
+        // still finds the fuller record for a restore.
+        {
+            const StoredRow stored = storeTrack(s, track, "history-engine-older-two");
+            local::MetadataStore store(stored.databasePath);
+            store.storeAnalysis(stored.id, ec);
+            check(sqlExec(stored.databasePath, "UPDATE analyses SET analysis_sha = 'older'"),
+                  "history, Engine, two: the sha as an older Seabass worked it out");
+            auto poorer = players(ec);
+            poorer.engineColumns->overviewFile.reset();
+            store.storeAnalysis(stored.id, poorer);
+            const auto given = store.analysisFor(stored.id, local::AnalysisLibraryEngine);
+            check(given.analysis.engineColumns && given.analysis.engineColumns->overviewFile == ec.engineColumns->overviewFile,
+                  "history, Engine, two: the poorer copy takes the overview file from the older full record");
+        }
     }
 }
 
