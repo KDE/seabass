@@ -332,6 +332,13 @@ public:
                                              bool djSoftware);
 
     Q_INVOKABLE void detect();
+    // As detect(), with the drives asked on a thread of their own and the answer applied here when it
+    // comes: what a plug-in or a pull starts, so a stick that does not answer cannot hold the window up
+    // (#285). A call while one is out is answered by one more run after it.
+    void detectInBackground();
+    // Test seam: the drives the locator finds, in place of the real locator while set (on the thread
+    // that asks), so a test can hold the ask.
+    static void setLocatorForTesting(std::function<std::vector<application::DetectedStick>()> locator);
     // Re-asks every stick row whether the player would offer the rekordbox
     // import (DetectedStickListModel::SyncNeededRole); after a save.
     // Also restarts every stick's engine-update request (EngineUpdateRole):
@@ -560,8 +567,27 @@ public:
         std::uintmax_t dbSize = 0;
         bool operator==(const CatalogStamp &) const = default;
     };
+    // Test seam: the stamp of a stick, in place of the stat of its catalogs, so a test can hold it.
+    static void setCatalogStampForTesting(std::function<void()> beforeStat);
+    void checkCatalogStampsForTesting() { checkCatalogStamps(); }
     static CatalogStamp catalogStampOf(const application::DetectedStick &stick);
     void checkCatalogStamps();
+    void onStampsFinished();
+    // What the ask of the drives came to, kept apart from the model so it can be made off this thread.
+    struct Detected
+    {
+        std::vector<application::DetectedStick> sticks;
+        std::optional<std::string> openedFolder;  // the folder it was asked with, if any
+        bool folderListed = false;
+    };
+    static Detected gather(const std::optional<application::DetectedStick> &openedFolder);
+    void applyDetected(Detected found);
+    void onDetectFinished();
+    QFutureWatcher<Detected> m_detectWatcher;
+    bool m_detectRunning = false;
+    bool m_detectAgain = false;
+    QFutureWatcher<std::vector<std::pair<std::string, CatalogStamp>>> m_stampWatcher;
+    bool m_stampsRunning = false;
 
     // The opened folder survives a restart: nothing re-detects it, so
     // forgetting it on quit would mean opening a backup again every time.

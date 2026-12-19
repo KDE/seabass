@@ -5554,6 +5554,14 @@ if(TARGET seabass_edit)
     target_include_directories(open_folder_test PRIVATE src)
     target_link_libraries(open_folder_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
     add_test(NAME open_folder_test COMMAND open_folder_test)
+
+    # #285: a stick that does not answer does not stop the window. A stand-in for the drives' walk and
+    # for a catalog's stat blocks until the test lets go; the GUI thread's timer must go on ticking.
+    add_executable(media_controller_hung_stick_test tests/media_controller_hung_stick_test.cpp)
+    target_include_directories(media_controller_hung_stick_test PRIVATE src tests)
+    target_link_libraries(media_controller_hung_stick_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
+    add_test(NAME media_controller_hung_stick_test COMMAND media_controller_hung_stick_test)
+    set_tests_properties(media_controller_hung_stick_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
     # Case 12 waits for the model's readings to land (readingsLanded); a
     # real stick that does not answer would fail it after 20 s, so the
     # locator finds nothing here, as in every other test that runs the
