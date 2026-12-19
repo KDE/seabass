@@ -1825,9 +1825,16 @@ public:
     }
 
     // Moves a file inside a stick copy (an Engine 1.x layout made from a
-    // 2.x or 3.x one). False when it did not move.
+    // 2.x or 3.x one), or a whole folder (a stick's PIONEER pulled
+    // aside). False when it did not move.
     Q_INVOKABLE bool moveFile(const QString &from, const QString &to)
     {
+        // A folder moves through Qt: MinGW's std::filesystem::rename asks
+        // Windows to replace the target, which Windows refuses for any
+        // folder, so every folder move failed there (#218).
+        if (QFileInfo(from).isDir()) {
+            return QDir().rename(from, to);
+        }
         std::error_code ec;
         std::filesystem::rename(seabass::gui::pathFromQString(from), seabass::gui::pathFromQString(to), ec);
         return !ec;
