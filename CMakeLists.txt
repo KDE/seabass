@@ -5565,6 +5565,7 @@ if(TARGET seabass_edit)
     # #285 again, for the two pages that list the drives themselves: Restore a stick backup and Format a USB
     # drive. A stand-in for the walk blocks until the test lets go; refresh() must return at once.
     add_executable(drive_refresh_hung_test
+        src/gui/format_usb_controller.cpp
         src/gui/restore_stick_backup_controller.cpp
         src/gui/backup_changelog_text.cpp
         tests/drive_refresh_hung_test.cpp

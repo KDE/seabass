@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// #285, the page that lists the drives to restore a stick backup to.
+// #285, the pages that list the drives: Restore a stick backup and Format a USB drive.
 //
-// It walked the drives from refresh() on the GUI thread, once when the page was made and again after
+// Both walked the drives from refresh() on the GUI thread, once when the page was made and again after
 // each plug-in or pull. A drive that does not answer held the window up. The walk is held here with a
 // stand-in that blocks until the test lets go (at most three seconds, so a window that is held up fails
 // the check instead of never ending). While it is held, refresh() must return at once and the GUI
@@ -24,9 +24,11 @@
 
 #include "application/ports/removable_media_locator.hpp"
 #include "gui/drive_walk.hpp"
+#include "gui/format_usb_controller.hpp"
 #include "gui/restore_stick_backup_controller.hpp"
 
 using seabass::application::DetectedStick;
+using seabass::gui::FormatUsbController;
 using seabass::gui::RestoreStickBackupController;
 
 namespace
@@ -100,6 +102,7 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     check<RestoreStickBackupController>("restore page");
+    check<FormatUsbController>("format page");
     std::cout << "drive_refresh_hung_test: all passed\n";
     return 0;
 }

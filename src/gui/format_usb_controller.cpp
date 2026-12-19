@@ -4,6 +4,7 @@
 
 #include "format_usb_controller.hpp"
 
+#include "gui/drive_walk.hpp"
 #include "gui/future_result.hpp"
 #include "gui/main_thread_shared.hpp"
 #include "gui/sleep_inhibitor.hpp"
@@ -146,6 +147,8 @@ FormatUsbController::FormatUsbController(QObject *parent) : QObject(parent)
 {
     connect(&m_watcher, &QFutureWatcher<FormatUsbTaskResult>::finished, this,
             &FormatUsbController::onFormatFinished);
+    connect(&m_refreshWatcher, &QFutureWatcher<std::vector<application::DetectedStick>>::finished, this,
+            &FormatUsbController::onRefreshFinished);
 
     auto formatter = infrastructure::media::createUsbFormatter();
     if (auto cap = formatter->maxSizeFor(UsbFilesystem::Fat32)) {
@@ -207,11 +210,39 @@ void FormatUsbController::refresh()
     if (m_busy) {
         return;
     }
-    // Whole-disk enumeration (this project's own udev/Get-Disk-backed
-    // adapters) is lightweight -- no library scan, just a handful of
-    // devices -- so this runs synchronously on the UI thread, same as
-    // MediaController's own sticks refresh.
-    auto locator = infrastructure::media::createRemovableMediaLocator();
+    // The drives are asked on a thread of its own (#285): one that does not answer holds the walk up, and
+    // the window must not wait with it. One walk at a time; a refresh asked for while one is out is
+    // answered by one more after it.
+    if (m_refreshRunning) {
+        m_refreshAgain = true;
+        return;
+    }
+    m_refreshRunning = true;
+    m_refreshAgain = false;
+    m_refreshWatcher.setFuture(QtConcurrent::run([]() { return walkDrives(); }));
+}
+
+void FormatUsbController::onRefreshFinished()
+{
+    m_refreshRunning = false;
+    QString thrown;
+    const std::vector<application::DetectedStick> found = takeResult(m_refreshWatcher, &thrown);
+    // A format began while the drives were asked: it has the drives to itself, and asks again when it is
+    // done (onFormatFinished()).
+    if (!thrown.isEmpty() || m_busy) {
+        if (m_refreshAgain && !m_busy) {
+            refresh();
+        }
+        return;
+    }
+    applyDisks(found);
+    if (m_refreshAgain) {
+        refresh();
+    }
+}
+
+void FormatUsbController::applyDisks(const std::vector<application::DetectedStick> &found)
+{
     QVariantList disks;
     // Kept beside the list the page shows, not derived from it: format()
     // hands the use case who this drive was when it was listed, and the
@@ -221,7 +252,7 @@ void FormatUsbController::refresh()
     m_identities.clear();
     bool chosenStillThere = false;
     QHash<QString, int> rowOfDisk;
-    for (const auto &disk : locator->detect()) {
+    for (const auto &disk : found) {
         // Formatting works on a whole disk. A drive listed without one (an
         // external drive off the USB bus, taken for its library; a card in
         // a built-in reader) is not offered: the format could only fail.

@@ -5,6 +5,8 @@
 #pragma once
 
 #include <QFutureWatcher>
+#include "application/ports/removable_media_locator.hpp"
+#include <vector>
 #include <QHash>
 #include <QObject>
 #include <QQmlEngine>
@@ -107,12 +109,18 @@ signals:
 
 private:
     void onFormatFinished();
+    void onRefreshFinished();
+    void applyDisks(const std::vector<application::DetectedStick> &found);
     void setBusy(bool busy);
     void setErrorMessage(const QString &message);
     void setStatusMessage(const QString &message);
     void setDisks(QVariantList disks);
 
     QFutureWatcher<FormatUsbTaskResult> m_watcher;
+    // The walk of the drives, on its own thread (#285): one at a time, and one more after it if asked.
+    QFutureWatcher<std::vector<application::DetectedStick>> m_refreshWatcher;
+    bool m_refreshRunning = false;
+    bool m_refreshAgain = false;
     std::unique_ptr<application::RemovableMediaMonitor> m_monitor;
     QTimer m_debounceTimer;
     QVariantList m_disks;
