@@ -17,7 +17,9 @@ namespace seabass::domain
 // and a top-level "A/B" have one path, and only the titles tell them apart
 // (#324). Show it every membership of the stick first (see()); then
 // unsure() says whether the path alone, or a library that does not know its
-// titles, leaves open which is meant, and holds() which rows are its own.
+// titles, leaves open which is meant, and holds() which rows are its own. A
+// row without titles counts as its own: no library on a stick is read that
+// way (playlist_titles_read_test), only the metadata backup is.
 class PlaylistChoice
 {
 public:

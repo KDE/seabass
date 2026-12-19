@@ -6236,6 +6236,16 @@ if(TARGET seabass_edit)
         set_tests_properties(mirror_failure_fails_the_change_test PROPERTIES TIMEOUT 2400)
     endif()
 
+    add_executable(playlist_titles_read_test tests/playlist_titles_read_test.cpp)
+    target_include_directories(playlist_titles_read_test PRIVATE src)
+    target_compile_definitions(playlist_titles_read_test PRIVATE
+        SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(playlist_titles_read_test PRIVATE seabass_core Qt6::Core ZLIB::ZLIB)
+    if(NOT WIN32)
+        target_link_libraries(playlist_titles_read_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME playlist_titles_read_test COMMAND playlist_titles_read_test)
+
     add_executable(catalog_digest_test tests/catalog_digest_test.cpp)
     target_include_directories(catalog_digest_test PRIVATE src)
     target_compile_definitions(catalog_digest_test PRIVATE
