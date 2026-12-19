@@ -2366,29 +2366,152 @@ std::vector<double> straightBeats(double period, double phase, double last)
     return beats;
 }
 
-// Whether the beats hold another tempo than a straight grid's for a
-// tenth of the track: one after the other, so many spans of 32 beats are
-// longer than the grid's by over 0.4 percent, or so many are shorter. A
-// track that goes from 124 BPM to 125 (0.8 percent) is that, at whatever
-// place; kicks a little early for one stretch and late for the next are
-// not. Where the two grids come back into line, which any two tempos do,
-// does not matter here, as it does to onTheHits().
-bool holdsAnotherTempo(const std::vector<double> &beats, double period)
+// The longest run of beats, one after the other, whose span of 32 beats
+// up to each is longer than a straight grid's by over 0.4 percent, or of
+// those whose span is shorter: `count` beats up to and including the one
+// at `last`. A track that goes from 124 BPM to 125 (0.8 percent) has one,
+// at whatever place; kicks a little early for one stretch and late for
+// the next do not. Where the two grids come back into line, which any two
+// tempos do, does not matter here, as it does to onTheHits().
+constexpr std::size_t TempoSpanBeats = 32;
+
+struct OffTempo
 {
-    constexpr std::size_t Span = 32;
+    std::size_t count = 0;
+    std::size_t last = 0;
+};
+
+OffTempo longestOffTempo(const std::vector<double> &beats, double period)
+{
     constexpr double Off = 0.004;
-    constexpr double Share = 0.10;
-    std::size_t longest = 0;
+    OffTempo longest;
     std::size_t run = 0;
     int before = 0;
-    for (std::size_t i = Span; i < beats.size(); ++i) {
-        const double off = (beats[i] - beats[i - Span]) / (static_cast<double>(Span) * period) - 1.0;
+    for (std::size_t i = TempoSpanBeats; i < beats.size(); ++i) {
+        const double off = (beats[i] - beats[i - TempoSpanBeats]) / (static_cast<double>(TempoSpanBeats) * period) - 1.0;
         const int side = off > Off ? 1 : off < -Off ? -1 : 0;
         run = side == 0 ? 0 : side == before ? run + 1 : 1;
         before = side;
-        longest = std::max(longest, run);
+        if (run > longest.count) {
+            longest = {run, i};
+        }
     }
-    return static_cast<double>(longest) > Share * static_cast<double>(beats.size());
+    return longest;
+}
+
+// Whether the beats hold another tempo than a straight grid's for a
+// tenth of the track.
+bool holdsAnotherTempo(const std::vector<double> &beats, double period)
+{
+    constexpr double Share = 0.10;
+    return static_cast<double>(longestOffTempo(beats, period).count) > Share * static_cast<double>(beats.size());
+}
+
+// Whether a track steps to another tempo for a tenth of its length, in a
+// stretch where the hits leave no doubt: a straight grid that explains
+// the rest of the track fails there, and another straight grid, at the
+// tempo the followed beats hold there, does not.
+//
+// holdsAnotherTempo() alone does not ask for enough. A follower that
+// loses the beat through a quiet stretch, or takes up another sound's,
+// holds another tempo as well, and on real music that is the usual
+// reason. So the stretch is read again for both grids. It is a step if
+//  - the stretch has eight windows with a rhythm or more;
+//  - its own grid explains four fifths of them, and the track's straight
+//    grid two fifths at most, which explains four fifths elsewhere;
+//  - and, beat by beat, its own grid is on the strong hits at three
+//    beats in ten more than the track's is.
+bool stepsToAnotherTempo(const std::vector<double> &onsets, const TempoCurve &curve, const std::vector<double> &followed, double period,
+                         double phase)
+{
+    constexpr double Share = 0.10;
+    constexpr std::size_t WindowsAtLeast = 8;
+    constexpr double OwnExplains = 0.8;
+    constexpr double StraightExplainsAtMost = 0.4;
+    constexpr double StraightExplainsElsewhere = 0.8;
+    constexpr double MoreOnTheHits = 0.3;
+    constexpr double OnTheGridWithinMs = 10.0;
+
+    const OffTempo off = longestOffTempo(followed, period);
+    if (static_cast<double>(off.count) <= Share * static_cast<double>(followed.size()) || off.count < TempoSpanBeats / 2) {
+        return false;
+    }
+    // The run counts spans by their last beat: half a span earlier is
+    // where most of the span is at the other tempo.
+    const std::size_t last = off.last - TempoSpanBeats / 2;
+    const std::size_t first = last + 1 - off.count;
+    // Up to the track's end where only the half span is missing.
+    constexpr std::size_t NearAnEnd = TempoSpanBeats * 3 / 4;
+    const double from = first < NearAnEnd ? 0.0 : followed[first];
+    const double to = last + NearAnEnd >= followed.size() ? static_cast<double>(onsets.size()) : followed[last];
+
+    // The stretch's own straight grid: the middle slope over half of it,
+    // and the middle place. A few beats that slip do not move either.
+    const std::size_t half = (last - first) / 2;
+    std::vector<double> slopes;
+    for (std::size_t i = first; i + half <= last; ++i) {
+        slopes.push_back((followed[i + half] - followed[i]) / static_cast<double>(half));
+    }
+    const double ownPeriod = quantile(slopes, 0.5);
+    if (!(ownPeriod > 0.0)) {
+        return false;
+    }
+    std::vector<double> places;
+    for (std::size_t i = first; i <= last; ++i) {
+        places.push_back(followed[i] - static_cast<double>(i - first) * ownPeriod);
+    }
+    const double ownPhase = quantile(places, 0.5);
+
+    // The windows in the stretch and elsewhere, each grid measured from
+    // its middle distance where it is said to hold.
+    struct Windows
+    {
+        std::size_t inside = 0;
+        double insideShare = 0.0;
+        double elsewhereShare = 0.0;
+    };
+    const auto windows = [&](double atPeriod, double atPhase, bool holdsInside) {
+        std::size_t inside = 0;
+        std::size_t elsewhere = 0;
+        std::vector<double> insideOffsets;
+        std::vector<double> elsewhereOffsets;
+        double start = std::fmod(atPhase, atPeriod);
+        start += start < 0.0 ? atPeriod : 0.0;
+        for (const WindowReading &reading : readWindows(onsets, atPeriod, start)) {
+            if (!(reading.highest > 0.0) || !curve.rhythmAt(reading.centerMs)) {
+                continue;
+            }
+            const bool isInside = reading.centerMs >= from && reading.centerMs <= to;
+            ++(isInside ? inside : elsewhere);
+            if (std::isfinite(reading.offsetMs)) {
+                (isInside ? insideOffsets : elsewhereOffsets).push_back(reading.offsetMs);
+            }
+        }
+        const double middle = quantile(holdsInside ? insideOffsets : elsewhereOffsets, 0.5);
+        const auto share = [middle](const std::vector<double> &offsets, std::size_t of) {
+            const auto near = std::count_if(offsets.begin(), offsets.end(),
+                                            [middle](double offset) { return std::abs(offset - middle) <= OnTheGridWithinMs; });
+            return of > 0 ? static_cast<double>(near) / static_cast<double>(of) : 0.0;
+        };
+        return Windows{inside, share(insideOffsets, inside), share(elsewhereOffsets, elsewhere)};
+    };
+    const Windows ofStraight = windows(period, phase, false);
+    if (ofStraight.inside < WindowsAtLeast || ofStraight.insideShare > StraightExplainsAtMost
+        || ofStraight.elsewhereShare < StraightExplainsElsewhere) {
+        return false;
+    }
+    const Windows ofOwn = windows(ownPeriod, ownPhase, true);
+    if (ofOwn.inside < WindowsAtLeast || ofOwn.insideShare < OwnExplains) {
+        return false;
+    }
+
+    const auto onHits = [&](double atPeriod, double atPhase) {
+        std::vector<double> beats = straightBeats(atPeriod, atPhase, to);
+        beats.erase(beats.begin(), std::lower_bound(beats.begin(), beats.end(), from));
+        const std::optional<OnTheHits> hits = onTheHits(beats, onsets);
+        return hits ? static_cast<double>(hits->timesMs.size()) / static_cast<double>(hits->beats) : 0.0;
+    };
+    return onHits(ownPeriod, ownPhase) - onHits(period, phase) >= MoreOnTheHits;
 }
 
 // Music made on a computer is mostly at a whole number of BPM. With
@@ -2834,9 +2957,10 @@ BeatGridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, Gri
     // tempo is taken to move and the track is followed, unless the tempo
     // curve says that the tempo holds; then, and between three quarters
     // and 85 percent, the two grids are compared (below). Above 85
-    // percent the followed grid is not asked: on real music it strays
-    // from a straight grid that is right more often than it finds a
-    // tempo that moves.
+    // percent the followed grid is asked for one thing only, a step to
+    // another tempo near an end of the track (stepsToAnotherTempo()): on
+    // real music it strays from a straight grid that is right more often
+    // than it finds a tempo that moves.
     bool moves = false;
     // Straight at the whole BPM the preference for one chose.
     bool atWholeBpm = false;
@@ -2876,8 +3000,12 @@ BeatGridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, Gri
         // come to the same within a track or two.
         constexpr double NearlyExplainsTheTrack = 0.85;
         constexpr double TighterBy = 0.10;
+        // A step that leaves a tenth of the track at another tempo leaves
+        // a straight grid with no more than this.
+        constexpr double ExplainsAllButAStep = 0.95;
+        const bool nearlyExplained = static_cast<double>(explained) >= NearlyExplainsTheTrack * static_cast<double>(withRhythm);
         sure = windows.share();
-        if (withRhythm > 0 && static_cast<double>(explained) < NearlyExplainsTheTrack * static_cast<double>(withRhythm)) {
+        if (withRhythm > 0 && static_cast<double>(explained) < ExplainsAllButAStep * static_cast<double>(withRhythm)) {
             // The periods a grid is followed at, read as finely as the
             // track allows (measuredSharply()). A straight grid asks the
             // curve only where there is a rhythm, which is the wide
@@ -2958,7 +3086,7 @@ BeatGridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, Gri
             const bool holds = wanders > 0.0 && wanders <= Holds;
             const bool unexplained = static_cast<double>(explained) < ExplainsTheTrack * static_cast<double>(withRhythm);
             bool taken = unexplained && !holds;
-            if (!taken && followed.size() >= 8) {
+            if (!taken && !nearlyExplained && followed.size() >= 8) {
                 const std::optional<OnTheHits> ofFollowed = onTheHits(followed, onsets);
                 const std::optional<OnTheHits> ofStraight = ofFollowed ? onTheHits(straight, onsets) : std::nullopt;
                 if (ofFollowed && ofStraight) {
@@ -2966,6 +3094,7 @@ BeatGridAnalysis gridFromOnsets(const Onsets &both, const TempoRange &range, Gri
                             || (unexplained && goesOnWithout(*ofStraight, *ofFollowed, period));
                 }
             }
+            taken = taken || stepsToAnotherTempo(onsets, *curve, followed, period, phase);
             moves = taken && followed.size() >= 8;
             if (moves) {
                 const std::optional<StraightGrid> whole =

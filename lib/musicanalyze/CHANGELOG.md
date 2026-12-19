@@ -10,6 +10,13 @@ One section per version: what changed in the interface, and which
 revisions went up. The headers say how things are now; this file says how
 they came to be.
 
+## 0.13.0
+
+No change of the interface. GridRevision went up to 8: a track that
+steps to another tempo in its first or last quarter, and holds it for a
+tenth of the track or more, is followed. It had the straight grid of the
+longer part before, off the beat in the rest.
+
 ## 0.12.0
 
 Binary compatibility, after KDE's policy (`docs/binary-compatibility.md`,

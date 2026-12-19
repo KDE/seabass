@@ -1980,6 +1980,35 @@ usual tempo (domain::LeadIn). Grids already on a stick stay as they are
 until Analyse again, and the player's own bpmAnalyzed no longer counts as
 a change made by hand.
 
+### A step near an end of the track is followed (GridRevision 8)
+
+A track that went to another tempo in its first or last quarter kept the
+straight grid of the longer part, with no beat on the kicks of the rest
+(#246): above 85 percent of windows explained the followed grid was not
+asked. stepsToAnotherTempo() in grid.cpp now asks one thing up to 95
+percent: whether there is a stretch of a tenth of the track where the
+straight grid fails and another straight grid, at the tempo the followed
+beats hold there, does not.
+
+Asking only whether the followed beats hold another tempo does harm. Of
+the 3,152 straight grids of the six sets it changes 251: 9 better, 190
+worse, right at 20 ms 207 to 89. The stretch is then mostly one where the
+follower loses the beat.
+
+As built, no grid changes, straight or followed: 0 of 4,997 tracks (the
+six sets, 936 tracks with beats set by people, 140 of Pixabay). So no
+real track here has such a step, and what the rule gains is shown on made
+tracks only. Those had eight pairs of tempos each, on the kicks (within
+15 ms) after the step at:
+
+| | 10 % | 12 % | 15 % | 20 % | 25 % | 75 % | 80 % | 85 % | 88 % | 90 % |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 200 s | 0 | 2 | 6 | 7 | 7 | 8 | 7 | 6 | 3 | 0 |
+| 360 s | 1 | 6 | 7 | 7 | 7 | 8 | 8 | 8 | 7 | 2 |
+
+The time to analyse is the same (300 tracks, twice: 365 and 381 s before,
+379 and 366 s after).
+
 ### A whole BPM keeps a track straight (a setting, off by default)
 
 By ear the rule is no clear gain, so it is a setting

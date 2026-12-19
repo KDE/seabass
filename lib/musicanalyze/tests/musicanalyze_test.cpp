@@ -1577,8 +1577,27 @@ void aCalmGridStillStepsWithTheTempo()
             check(off <= 12, name + std::to_string(off) + " beats at neither tempo");
         }
     }
-    // From 120 to 128 after 0.3 is straight at 128.
-    check(followed >= 14, "followed: " + std::to_string(followed) + " of 15");
+    // 120 to 128 after 0.3 too, which was straight at 128 up to GridRevision 7.
+    check(followed == 15, "followed: " + std::to_string(followed) + " of 15");
+}
+
+// A step near an end of the track is followed as one in the middle is: at
+// 15 and at 85 percent of it, where the straight grid of the longer part
+// explains most of the track and has no beat on the kicks of the rest.
+void aStepNearAnEndOfTheTrackIsFollowed()
+{
+    for (const auto &[from, to] : {std::pair{120.0, 128.0}, {128.0, 120.0}, {124.0, 126.0}, {126.0, 124.0}, {124.0, 125.0}, {174.0, 172.0}}) {
+        for (const double after : {0.15, 0.85}) {
+            std::vector<double> kicks;
+            const Audio audio = byTempoMap(44100, {{240.0 * after, from, from}, {240.0 * (1.0 - after), to, to}}, kicks);
+            const BeatGridAnalysis grid = analyzeBeatGrid(audio.samples, audio.rate);
+            const std::size_t on = withABeatNear(grid, kicks, 15.0);
+            check(grid.shape == GridShape::FollowTempo && on + 4 >= kicks.size(),
+                  number(from, 0) + " BPM, then " + number(to, 0) + " after " + number(after, 2) + " of the track: " + std::to_string(on) + " of "
+                      + std::to_string(kicks.size()) + " kicks have a beat within 15 ms, follows "
+                      + ((grid.shape == GridShape::FollowTempo) ? "1" : "0") + ", confidence " + number(grid.confidence, 2));
+        }
+    }
 }
 
 void theVersionIsTheHeaders()
@@ -1769,7 +1788,7 @@ void aWholeBpmDoesNotHoldATrackThatChangesTempo()
         }
     }
     // From 120 to 128 after 0.3 is straight at 128 either way.
-    check(followed >= 14, "followed without the preference: " + std::to_string(followed) + " of 15");
+    check(followed == 15, "followed without the preference: " + std::to_string(followed) + " of 15");
 }
 
 // Asked for straight grids only, a track whose tempo moves gets one tempo
@@ -1853,6 +1872,7 @@ int main(int argc, char **argv)
     aFollowedGridHoldsATempoForAStretch();
     aBeatAtTheStartIsKept();
     aCalmGridStillStepsWithTheTempo();
+    aStepNearAnEndOfTheTrackIsFollowed();
     aWholeBpmIsKeptThroughNudgedStretches();
     aWholeBpmDoesNotHoldATrackThatJumps();
     aWholeBpmDoesNotHoldATrackThatChangesTempo();

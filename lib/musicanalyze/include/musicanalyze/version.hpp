@@ -23,7 +23,7 @@
 /// The major version.
 #define MUSICANALYZE_VERSION_MAJOR 0
 /// The minor version.
-#define MUSICANALYZE_VERSION_MINOR 12
+#define MUSICANALYZE_VERSION_MINOR 13
 /// The patch version.
 #define MUSICANALYZE_VERSION_PATCH 0
 /// A version as one number, to compare with MUSICANALYZE_VERSION:
@@ -67,7 +67,10 @@ namespace musicanalyze
 /// a straight grid.
 /// Grid 7: a followed grid holds a tempo for a stretch where it had one a
 /// beat (calmed() in grid.cpp).
-inline constexpr int GridRevision = 7;
+/// Grid 8: a track that steps to another tempo for its first or last
+/// tenth or more is followed (stepsToAnotherTempo() in grid.cpp), where
+/// it kept the straight grid of the longer part: a few tracks.
+inline constexpr int GridRevision = 8;
 /// The key part's revision, under the same rule as GridRevision.
 /// Key 2: the pitch picture is read from the harmonic part of the audio
 /// (Separator in key.cpp), and the tuning is a circular mean over

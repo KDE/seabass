@@ -231,7 +231,8 @@ MUSICANALYZE_EXPORT bool isBeatGridSampleRateSupported(int sampleRateHz);
 ///
 /// A tempo that moves: where the straight grid explains fewer than three
 /// quarters of the windows that lie in a stretch with a rhythm (their own
-/// peak within 10 ms of it), the track is followed instead, unless
+/// peak within 10 ms of it), or where it steps to another tempo for a
+/// tenth of its length, the track is followed instead, unless
 /// GridShape::StraightOnly or GridShape::StraightWholeBpm asks for
 /// straight grids. A tempo
 /// curve is read from it every 2 s (from the onset function with every
