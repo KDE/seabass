@@ -139,9 +139,10 @@ ListView {
     // every playlist row takes them but one staged for deletion, "All
     // tracks" takes them for no playlist (filesDropped with ""), and the
     // empty part of the list and its last row take them for a playlist
-    // still to be named (filesDroppedForNew).
+    // still to be named (filesDroppedForNew). treeIndex: the row's place in
+    // treeRows, -1 for none; two rows may show one path (#324).
     property bool fileDropsEnabled: false
-    signal filesDropped(string name, var urls)
+    signal filesDropped(string name, var urls, int treeIndex)
     signal filesDroppedForNew(var urls)
     // A dragged track let go on the "New Playlist..." row or the empty
     // part of the list: a new playlist with that track in it (Browse).
@@ -1241,7 +1242,7 @@ ListView {
         // Files go into a playlist, or into none ("All tracks"); a fixed
         // row that is no playlist takes none.
         acceptsFileDrop: root.fileDropsEnabled && !pendingDelete && (isAll || hasPlaylist)
-        onFilesDropped: urls => root.filesDropped(isAll ? "" : playlist, urls)
+        onFilesDropped: urls => root.filesDropped(isAll ? "" : playlist, urls, treeIndex)
         onContextRequested: {
             if (folderOnly) {
                 if (treeRow) {

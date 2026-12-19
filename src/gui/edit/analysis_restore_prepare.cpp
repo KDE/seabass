@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 
+#include "domain/playlist_choice.hpp"
 #include "application/path_key.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/plan_engine_update.hpp"
@@ -113,6 +114,20 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
     std::map<std::string, PlaylistFile> files;
     // One track: its rows, wherever they are listed.
     const std::string oneFile = request.filePath.empty() ? std::string() : application::normalizedPathKey(request.filePath);
+    // Two playlists of the stick can have this path (#324).
+    domain::PlaylistChoice choice(request.playlist, request.playlistTitles);
+    for (const auto &[library, catalog] : byLibrary) {
+        if (*catalog) {
+            for (const domain::Track &row : **catalog) {
+                std::for_each(row.playlists.begin(), row.playlists.end(), [&](const auto &m) { choice.see(m); });
+            }
+        }
+    }
+    if (oneFile.empty() && choice.unsure()) {
+        out.refusal = "The libraries on this stick have different playlists that read \"" + request.playlist
+            + "\", and Seabass cannot tell which one is meant, so nothing is restored. Rename one of them.";
+        return out;
+    }
     for (const auto &[library, catalog] : byLibrary) {
         if (!*catalog) {
             continue;
@@ -129,7 +144,7 @@ StickPlaylist readPlaylist(const AnalysisRestoreRequest &request, bool full, con
                 continue;
             }
             for (const auto &membership : row.playlists) {
-                if (membership.name == request.playlist) {
+                if (choice.holds(membership)) {
                     listed.emplace(membership.position, &row);
                 }
             }
@@ -470,7 +485,7 @@ int countKeptOriginals(const AnalysisRestoreRequest &request, const application:
     // is Analyse again's.
     const std::vector<std::string> mine =
         stick.pioneerRoot.isEmpty() ? std::vector<std::string>{} : keptNamesOf(stick.files, stick.root);
-    noteKeptAnalysisPlaylist(id, stick.root, request.playlist, mine, namesVersion);
+    noteKeptAnalysisPlaylist(id, stick.root, keptPlaylistKey(request.playlist, request.playlistTitles), mine, namesVersion);
     int count = 0;
     for (const std::string &name : mine) {
         cancel.throwIfCancelled();
@@ -517,6 +532,7 @@ void warmKeptCounts(const AnalysisRestoreRequest &request, const application::Ca
     // Every playlist's files, each file once, as readPlaylist() takes them.
     std::map<std::string, std::vector<PlaylistFile>> byPlaylist;
     std::map<std::string, std::set<std::string>> seen;
+    std::map<std::string, std::set<std::string>> keysOfPath;
     for (const auto *catalog : {&read.catalogs.rekordbox, &read.catalogs.oneLibrary, &read.catalogs.engine}) {
         if (!*catalog) {
             continue;
@@ -524,16 +540,29 @@ void warmKeptCounts(const AnalysisRestoreRequest &request, const application::Ca
         for (const domain::Track &row : **catalog) {
             cancel.throwIfCancelled();
             for (const auto &membership : row.playlists) {
+                // By its titles: two can have one path (#324).
+                const std::string which = keptPlaylistKey(membership.name, membership.titles);
+                keysOfPath[membership.name].insert(which);
                 if (!row.filePath.empty()
-                    && seen[membership.name].insert(application::normalizedPathKey(row.filePath)).second) {
-                    byPlaylist[membership.name].push_back(PlaylistFile{row.filePath, {}, {}, {}, std::nullopt, 0.0, {}, {}, {}});
+                    && seen[which].insert(application::normalizedPathKey(row.filePath)).second) {
+                    byPlaylist[which].push_back(PlaylistFile{row.filePath, {}, {}, {}, std::nullopt, 0.0, {}, {}, {}});
                 }
             }
         }
     }
-    for (const auto &[playlist, files] : byPlaylist) {
-        noteKeptAnalysisPlaylist(id, root, playlist,
-                     pioneerRoot.isEmpty() ? std::vector<std::string>{} : keptNamesOf(files, root), namesVersion);
+    const auto note = [&](const std::string &key, const std::vector<PlaylistFile> &files) {
+        noteKeptAnalysisPlaylist(id, root, key,
+                                 pioneerRoot.isEmpty() ? std::vector<std::string>{} : keptNamesOf(files, root),
+                                 namesVersion);
+    };
+    for (const auto &[key, files] : byPlaylist) {
+        note(key, files);
+    }
+    // And by its path, for a question without titles, where one has it.
+    for (const auto &[path, keys] : keysOfPath) {
+        if (keys.size() == 1 && !keys.contains(path)) {
+            note(path, byPlaylist[*keys.begin()]);
+        }
     }
 }
 

@@ -88,20 +88,23 @@ public:
     QVariantList cueReview() const;
     int stagedCount() const { return static_cast<int>(m_staged.size()); }
 
+    // `titles`, here and below: the playlist's from the top level down,
+    // which tell it from another of the same path (#324).
     // How many of the playlist's tracks have an original analysis kept;
     // the answer comes as keptCountChanged().
-    Q_INVOKABLE void refreshKeptCount(const QString &rekordboxPath, const QString &enginePath, const QString &playlist);
+    Q_INVOKABLE void refreshKeptCount(const QString &rekordboxPath, const QString &enginePath,
+                                      const QString &playlist, const QStringList &titles = {});
     // The last count answered for the playlist on that stick, at once, or
     // -1 when none is known or the kept files changed since (a save, a
     // removal in Free Up Space): for a menu that has to be right the
     // moment it opens and must not change while it is open.
     Q_INVOKABLE int cachedKeptCount(const QString &rekordboxPath, const QString &enginePath,
-                                    const QString &playlist) const;
+                                    const QString &playlist, const QStringList &titles = {}) const;
     // Whose originals the playlist's count is of, from the same cache:
     // "rekordbox" when none of them has the player's analysis kept with
     // it, "" otherwise (some or all have it, or nothing is known).
     Q_INVOKABLE QString cachedKeptWhose(const QString &rekordboxPath, const QString &enginePath,
-                                        const QString &playlist) const;
+                                        const QString &playlist, const QStringList &titles = {}) const;
     // What is kept of one track, for its row's menu, at once from the
     // names the warm listed (keptOriginalFromCache(), no read of the
     // stick): "rekordbox" (rekordbox's alone), "both" (the player's goes
@@ -116,7 +119,7 @@ public:
     // Stages a restore for each such track of the playlist; false, with
     // errorMessage set, when it cannot start. restoreReady() when staged.
     Q_INVOKABLE bool restoreOriginalAnalysis(const QString &rekordboxPath, const QString &enginePath,
-                                             const QString &playlist);
+                                             const QString &playlist, const QStringList &titles = {});
     // The same for one track, by its audio file as its rows name it: the
     // same prepare and the same change, staged alone.
     Q_INVOKABLE bool restoreOriginalAnalysisOfTrack(const QString &rekordboxPath, const QString &enginePath,

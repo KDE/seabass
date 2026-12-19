@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 
+#include "domain/playlist_choice.hpp"
 #include "application/path_key.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/mp3_lead_in.hpp"
@@ -363,6 +364,20 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
     // path that normalises to nothing is refused and never read as "All tracks".
     const bool oneTrack = !request.filePath.empty();
     const std::string oneFile = oneTrack ? application::normalizedPathKey(request.filePath) : std::string();
+    // Two playlists of the stick can have this path (#324).
+    domain::PlaylistChoice choice(request.playlist, request.playlistTitles);
+    for (const auto &[library, catalog] : byLibrary) {
+        if (*catalog) {
+            for (const domain::Track &row : **catalog) {
+                std::for_each(row.playlists.begin(), row.playlists.end(), [&](const auto &m) { choice.see(m); });
+            }
+        }
+    }
+    if (!oneTrack && !request.playlist.empty() && choice.unsure()) {
+        prepared.refusal = "The libraries on this stick have different playlists that read \"" + request.playlist
+            + "\", and Seabass cannot tell which one is meant, so nothing is analysed. Rename one of them.";
+        return prepared;
+    }
     for (const auto &[library, catalog] : byLibrary) {
         if (!*catalog) {
             continue;
@@ -382,7 +397,7 @@ PreparedReanalysis prepareReanalysisOn(const ReanalysisRequest &request, const a
                 continue;
             }
             for (const auto &membership : row.playlists) {
-                if (membership.name == request.playlist && !row.filePath.empty()) {
+                if (choice.holds(membership) && !row.filePath.empty()) {
                     listed.emplace(membership.position, &row);
                 }
             }

@@ -150,7 +150,9 @@ TestCase {
             property var lastReanalysis: ({})
             property var reanalysed: ({})
             signal reanalysisReady()
-            function analyseAgain(rekordboxPath, enginePath, playlist) {
+            property var titlesAnalysed: []
+            function analyseAgain(rekordboxPath, enginePath, playlist, titles) {
+                titlesAnalysed = titles;
                 calls.push(["analyseAgain", rekordboxPath, enginePath, playlist]);
                 return true;
             }
@@ -162,12 +164,20 @@ TestCase {
                 calls.push(["replaceUnreadableAnalyses"]);
                 return true;
             }
-            function dropReanalysis(playlist) {
+            property var titlesDropped: []
+            property var titlesCounted: []
+            function dropReanalysis(playlist, titles) {
+                titlesDropped = titles;
                 calls.push(["dropReanalysis", playlist]);
                 delete reanalysed[playlist];
                 pendingRevision++;
             }
-            function reanalysisCount(playlist) { return reanalysed[playlist] ?? 0; }
+            function reanalysisCount(playlist, titles) {
+                if (playlist.length > 0) {
+                    titlesCounted.push(JSON.stringify(titles));
+                }
+                return reanalysed[playlist] ?? 0;
+            }
             property var cueReview: []
             property var cueReviewTooDifferent: []
             signal moveCuesChanged(string changeId, bool move)
@@ -376,7 +386,7 @@ TestCase {
         const page = makePage(true);
         const list = findChild(page, "playlistList");
         compare(list.fileDropsEnabled, true);
-        list.filesDropped("Peak", testCase.twoFiles);
+        list.filesDropped("Peak", testCase.twoFiles, -1);
         // "All tracks", the first row, takes files as well, for no
         // playlist: asked of the row itself, as its drop area asks.
         let allTracks = null;
@@ -397,6 +407,31 @@ TestCase {
                                 ["import"].concat(testCase.stick, [testCase.crate, "", false, -1])]));
     }
 
+    // Two rows that read the same: Analyse again and Restore original
+    // analysis are for the one the menu was opened on, a drop for the one
+    // it was let go on (#324).
+    function test_theMenuAndADropNameTheRowTheyAreOn() {
+        const page = makePage(true);
+        const list = findChild(page, "playlistList");
+        const row = (name, depth, folder, path) => ({path: path, key: path, name: name, depth: depth, folder: folder,
+                                                     playlist: !folder, parent: ""});
+        list.scanController = createTemporaryObject(rowsComponent, testCase, {playlistTreeRows: [
+            row("Odd/Kid", 0, false, "Odd/Kid"), row("Odd", 0, true, "Odd"), row("Kid", 1, false, "Odd/Kid")]});
+        const menu = findChild(page, "playlistMenu");
+        for (const [index, titles] of [[0, ["Odd/Kid"]], [2, ["Odd", "Kid"]]]) {
+            list.filesDropped("Odd/Kid", testCase.twoFiles, index);
+            compare(JSON.stringify(page.trackImportController.titlesAsked), JSON.stringify(titles));
+            menu.playlist = "Odd/Kid";
+            menu.treeIndex = index;
+            findChild(page, "playlistAnalyseAgainItem").triggered();
+            compare(JSON.stringify(page.trackImportController.titlesAnalysed), JSON.stringify(titles));
+            compare(JSON.stringify(findChild(page, "restoreOriginalAnalysisItem").titles), JSON.stringify(titles));
+            compare(page.trackImportController.titlesCounted.slice(-1)[0], JSON.stringify(titles));
+            findChild(page, "takeBackReanalysisItem").triggered();
+            compare(JSON.stringify(page.trackImportController.titlesDropped), JSON.stringify(titles));
+        }
+    }
+
     // An import says which playlist it is for by its titles (#324): from
     // the row asked on, and none where two rows read the same.
     function test_anImportNamesItsPlaylistByTitles() {
@@ -408,11 +443,11 @@ TestCase {
             row("Odd/Kid", "Odd/Kid", 0, false), row("Odd", "Odd", 0, true), row("Odd/Kid", "Kid", 1, false),
             row("Odd/Same", "Same", 1, false), row("Up/Down", "Up/Down", 0, false)]});
         const asked = () => JSON.stringify(page.trackImportController.titlesAsked);
-        list.filesDropped("Odd/Same", testCase.twoFiles);
+        list.filesDropped("Odd/Same", testCase.twoFiles, -1);
         compare(asked(), JSON.stringify(["Odd", "Same"]));
-        list.filesDropped("Up/Down", testCase.twoFiles);
+        list.filesDropped("Up/Down", testCase.twoFiles, -1);
         compare(asked(), JSON.stringify(["Up/Down"]));
-        list.filesDropped("Odd/Kid", testCase.twoFiles);
+        list.filesDropped("Odd/Kid", testCase.twoFiles, -1);
         compare(asked(), "[]", "two rows: the import looks, and refuses when it cannot tell");
         for (const [index, titles] of [[0, ["Odd/Kid"]], [2, ["Odd", "Kid"]]]) {
             compare(JSON.stringify(page.playlistTitles("Odd/Kid", index)), JSON.stringify(titles));

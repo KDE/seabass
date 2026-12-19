@@ -29,6 +29,9 @@ MenuItem {
     required property string rekordboxPath
     required property string enginePath
     required property string playlist
+    // Its titles from the top level down, which tell it from another
+    // playlist of the same path (#324).
+    property var titles: []
 
     property bool experimental: false
 
@@ -43,11 +46,11 @@ MenuItem {
             item.whose = "";
             return;
         }
-        const cached = item.controller.cachedKeptCount(item.rekordboxPath, item.enginePath, item.playlist);
+        const cached = item.controller.cachedKeptCount(item.rekordboxPath, item.enginePath, item.playlist, item.titles);
         item.kept = cached > 0 ? cached : 0;
         item.whose = item.experimental && item.kept > 0
-            ? item.controller.cachedKeptWhose(item.rekordboxPath, item.enginePath, item.playlist) : "";
-        item.controller.refreshKeptCount(item.rekordboxPath, item.enginePath, item.playlist);
+            ? item.controller.cachedKeptWhose(item.rekordboxPath, item.enginePath, item.playlist, item.titles) : "";
+        item.controller.refreshKeptCount(item.rekordboxPath, item.enginePath, item.playlist, item.titles);
     }
     Connections {
         target: item.menu
@@ -64,5 +67,5 @@ MenuItem {
                           : qsTr("Restore original rekordbox analysis (%n tracks)", "", kept))
             : (kept === 1 ? qsTr("Restore original analysis (1 track)")
                           : qsTr("Restore original analysis (%n tracks)", "", kept))
-    onTriggered: item.controller.restoreOriginalAnalysis(item.rekordboxPath, item.enginePath, item.playlist)
+    onTriggered: item.controller.restoreOriginalAnalysis(item.rekordboxPath, item.enginePath, item.playlist, item.titles)
 }

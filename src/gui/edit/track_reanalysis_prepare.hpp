@@ -29,6 +29,9 @@ struct ReanalysisRequest
     // empty for the whole library (Browse's "All tracks"): every track of
     // the stick, each once however many playlists hold it.
     std::string playlist;
+    // Its titles from the top level down: another playlist can have the
+    // same path (#324). Empty: not known, and refused where two have it.
+    std::vector<std::string> playlistTitles;
     // One track instead of a playlist: its audio file as the rows name it
     // (absolute, UTF-8). Every row of that file in every library is the
     // track, whatever playlists hold it; `playlist` is then not read.

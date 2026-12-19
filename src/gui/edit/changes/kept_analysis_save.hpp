@@ -163,7 +163,12 @@ std::shared_ptr<const KeptAnalysisNames> relistKeptAnalysisNames(const std::stri
 // root change, so a listing or a note started before then can tell it is
 // stale (as relistKeptAnalysisNames() does for the listing).
 std::uint64_t keptAnalysisVersion(const std::string &stickId);
-// The kept-entry file names of a playlist's tracks, for
+// What a playlist's tracks and its count are kept under: its titles where
+// they are known, since two playlists can have one path (#324), else the
+// path.
+std::string keptPlaylistKey(const std::string &path, const std::vector<std::string> &titles);
+// The kept-entry file names of a playlist's tracks (`playlist`:
+// keptPlaylistKey()), for
 // keptCountFromCache(). A new root resets the stick's entry and the note
 // is stored, as it always was; the note is dropped only when the stick's
 // version moved on since `version` was captured (a forget meanwhile, the

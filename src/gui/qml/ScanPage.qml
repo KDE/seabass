@@ -2067,6 +2067,8 @@ Page {
         // The row the menu is for, by its place in the list's treeRows (-1:
         // none known): two rows may show one path.
         property int treeIndex: -1
+        // Its titles: which of the two it is (#324).
+        readonly property var titles: root.playlistTitles(playlist, treeIndex)
         readonly property bool staged: root.playlistEditController.pendingRevision >= 0
             && playlist.length > 0 && root.playlistEditController.isPlaylistStaged(playlist)
         // Staged to go with its tracks ("Delete playlist and its tracks").
@@ -2096,7 +2098,7 @@ Page {
         // Tracks of this playlist waiting for Save with a new analysis.
         readonly property int reanalysing: root.trackImportController.pendingRevision >= 0 && playlist.length > 0
             && ("reanalysisCount" in root.trackImportController)
-            ? root.trackImportController.reanalysisCount(playlist) : 0
+            ? root.trackImportController.reanalysisCount(playlist, titles) : 0
         // Each of the items up to the separator is enabled only while it
         // is shown: the keys of a menu pass over a disabled item, not over
         // one that is merely hidden, and Return would trigger it.
@@ -2266,7 +2268,8 @@ Page {
             height: visible ? implicitHeight : 0
             enabled: visible && root.trackImportController.busy !== true && !root.copyingToStick
             text: qsTr("Analyse again")
-            onTriggered: root.trackImportController.analyseAgain(root.rekordboxPath, root.enginePath, playlistMenu.playlist)
+            onTriggered: root.trackImportController.analyseAgain(root.rekordboxPath, root.enginePath, playlistMenu.playlist,
+                                                                  playlistMenu.titles)
         }
         MenuItem {
             id: takeBackReanalysisItem
@@ -2276,7 +2279,7 @@ Page {
             height: visible ? implicitHeight : 0
             text: playlistMenu.reanalysing === 1 ? qsTr("Don't analyse the 1 track again")
                 : qsTr("Don't analyse the %n tracks again", "", playlistMenu.reanalysing)
-            onTriggered: root.trackImportController.dropReanalysis(playlistMenu.playlist)
+            onTriggered: root.trackImportController.dropReanalysis(playlistMenu.playlist, playlistMenu.titles)
         }
         // The way back from Analyse again: offered whenever something is
         // kept for the playlist's tracks, also with the feature switched off.
@@ -2291,6 +2294,7 @@ Page {
             rekordboxPath: root.rekordboxPath
             enginePath: root.enginePath
             playlist: playlistMenu.playlist
+            titles: playlistMenu.titles
         }
         // Under the items above whenever one of them is shown.
         MenuSeparator {
@@ -5625,7 +5629,8 @@ Page {
                                              : root.trackImportController.trackCountChange(name))
                     pendingRevision: root.playlistEditController.pendingRevision + root.trackImportController.pendingRevision
                     fileDropsEnabled: root.trackImportEnabled
-                    onFilesDropped: (name, urls) => root.importFiles(urls, name, false, -1)
+                    onFilesDropped: (name, urls, treeIndex) => root.importFiles(
+                        urls, name, false, -1, name.length > 0 ? root.playlistTitles(name, treeIndex) : undefined)
                     onFilesDroppedForNew: urls => root.importIntoNewPlaylist(urls)
                     onTrackDroppedForNew: root.trackDroppedOnNewPlaylistRow()
                     onPlaylistContextRequested: (name, row) => root.openPlaylistMenu(name, row)

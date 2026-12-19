@@ -78,6 +78,24 @@ void waitBriefly(const Watcher &watcher)
     waitUntil(watcher.future(), letGoDeadline());
 }
 
+std::vector<std::string> titlesOf(const QStringList &titles)
+{
+    std::vector<std::string> out;
+    for (const QString &title : titles) {
+        out.push_back(title.toStdString());
+    }
+    return out;
+}
+
+QStringList listOf(const std::vector<std::string> &titles)
+{
+    QStringList out;
+    for (const std::string &title : titles) {
+        out << QString::fromStdString(title);
+    }
+    return out;
+}
+
 }  // namespace
 
 OriginalAnalysisController::OriginalAnalysisController(QObject *parent) : QObject(parent)
@@ -231,12 +249,13 @@ void OriginalAnalysisController::prune()
 }
 
 void OriginalAnalysisController::refreshKeptCount(const QString &rekordboxPath, const QString &enginePath,
-                                                  const QString &playlist)
+                                                  const QString &playlist, const QStringList &titles)
 {
     AnalysisRestoreRequest request;
     request.rekordboxPath = rekordboxPath;
     request.enginePath = enginePath;
     request.playlist = playlist.toStdString();
+    request.playlistTitles = titlesOf(titles);
     request.stickId = stickIdFor(rekordboxPath, enginePath).toStdString();
     if (m_countWatcher.future().isValid() && !m_countWatcher.future().isFinished()) {
         // One at a time: the newest question is asked when this one lands.
@@ -309,10 +328,11 @@ void OriginalAnalysisController::warmKeptCounts(const QString &rekordboxPath, co
 }
 
 int OriginalAnalysisController::cachedKeptCount(const QString &rekordboxPath, const QString &enginePath,
-                                                const QString &playlist) const
+                                                const QString &playlist, const QStringList &titles) const
 {
     const QString id = stickIdFor(rekordboxPath, enginePath);
-    return id.isEmpty() ? -1 : keptCountFromCache(id.toStdString(), playlist.toStdString());
+    return id.isEmpty() ? -1 : keptCountFromCache(id.toStdString(),
+                                           keptPlaylistKey(playlist.toStdString(), titlesOf(titles)));
 }
 
 void OriginalAnalysisController::onCounted()
@@ -322,7 +342,8 @@ void OriginalAnalysisController::onCounted()
     if (m_countNext) {
         const AnalysisRestoreRequest next = *m_countNext;
         m_countNext.reset();
-        refreshKeptCount(next.rekordboxPath, next.enginePath, QString::fromStdString(next.playlist));
+        refreshKeptCount(next.rekordboxPath, next.enginePath, QString::fromStdString(next.playlist),
+                         listOf(next.playlistTitles));
         return;
     }
     m_keptCount = thrown.isEmpty() ? count : -1;
@@ -331,14 +352,15 @@ void OriginalAnalysisController::onCounted()
 }
 
 QString OriginalAnalysisController::cachedKeptWhose(const QString &rekordboxPath, const QString &enginePath,
-                                                   const QString &playlist) const
+                                                   const QString &playlist, const QStringList &titles) const
 {
     const QString id = stickIdFor(rekordboxPath, enginePath);
     if (id.isEmpty()) {
         return {};
     }
     int withEngine = 0;
-    const int count = keptCountFromCache(id.toStdString(), playlist.toStdString(), &withEngine);
+    const int count = keptCountFromCache(id.toStdString(),
+                                           keptPlaylistKey(playlist.toStdString(), titlesOf(titles)), &withEngine);
     return count > 0 && withEngine == 0 ? QStringLiteral("rekordbox") : QString();
 }
 
@@ -371,7 +393,7 @@ QString OriginalAnalysisController::keptOriginalOf(const QString &rekordboxPath,
 }
 
 bool OriginalAnalysisController::restoreOriginalAnalysis(const QString &rekordboxPath, const QString &enginePath,
-                                                         const QString &playlist)
+                                                         const QString &playlist, const QStringList &titles)
 {
     setErrorMessage({});
     if (playlist.isEmpty()) {
@@ -382,6 +404,7 @@ bool OriginalAnalysisController::restoreOriginalAnalysis(const QString &rekordbo
     request.rekordboxPath = rekordboxPath;
     request.enginePath = enginePath;
     request.playlist = playlist.toStdString();
+    request.playlistTitles = titlesOf(titles);
     return startRestore(std::move(request), playlist, {});
 }
 

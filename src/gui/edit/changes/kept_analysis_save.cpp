@@ -463,6 +463,18 @@ std::uint64_t keptAnalysisVersion(const std::string &stickId)
     return stick == cache.byStick.end() ? 0 : stick->second.version;
 }
 
+std::string keptPlaylistKey(const std::string &path, const std::vector<std::string> &titles)
+{
+    if (titles.empty()) {
+        return path;
+    }
+    std::string key;
+    for (const std::string &title : titles) {
+        key += '\x1f' + title;
+    }
+    return key;
+}
+
 void noteKeptAnalysisPlaylist(const std::string &stickId, const fs::path &root, const std::string &playlist,
                   std::vector<std::string> names, const std::uint64_t version)
 {

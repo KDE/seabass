@@ -5092,6 +5092,29 @@ if(TARGET seabass_edit)
         set_tests_properties(playlist_export_controller_test PROPERTIES LABELS "integration"
             ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
 
+        # Analyse again and Restore original analysis where two playlists of
+        # the stick have one path (#324).
+        add_executable(playlist_twins_analysis_test
+            src/gui/track_import_analysis.cpp
+            src/gui/analysis_resources.cpp
+            src/gui/track_import_cover.cpp
+            src/gui/edit/track_import_prepare.cpp
+            src/gui/edit/track_reanalysis_prepare.cpp
+            src/gui/edit/analysis_restore_prepare.cpp
+            src/gui/stick_catalogs.cpp
+            tests/playlist_twins_analysis_test.cpp
+        )
+        target_include_directories(playlist_twins_analysis_test PRIVATE src tests)
+        target_link_libraries(playlist_twins_analysis_test PRIVATE seabass_gui_edit_session_testing seabass_edit
+            seabass_taglib Qt6::Core Qt6::Gui Qt6::Concurrent Qt6::Test ZLIB::ZLIB DjInterop SQLite::SQLite3)
+        if(TARGET seabass_audio_qt)
+            target_link_libraries(playlist_twins_analysis_test PRIVATE seabass_audio_qt)
+        endif()
+        add_test(NAME playlist_twins_analysis_test COMMAND playlist_twins_analysis_test
+            ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
+        set_tests_properties(playlist_twins_analysis_test PROPERTIES LABELS "integration"
+            ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1;QT_QPA_PLATFORM=offscreen")
+
         # Analyse again keeps the analysis rekordbox and the player made, and
         # Restore original analysis and Free Up Space's kept originals, on a
         # copy of the fixture stick with the real edit session.

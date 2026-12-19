@@ -1354,6 +1354,25 @@ int main(int argc, char **argv)
         assert(session->pendingCount() == 3 && controller.reanalysisCount(QStringLiteral("Again")) == 3);
         controller.dropReanalysis(QStringLiteral("Again"));
         assert(session->pendingCount() == 0 && controller.reanalysisCount(QStringLiteral("Again")) == 0);
+        // Asked by its titles, the run is that playlist's alone: another
+        // that reads the same counts none and takes back none (#324).
+        {
+            const QString path = QStringLiteral("Again");
+            const QStringList its{path};
+            const QStringList anothers{QStringLiteral("Ag"), QStringLiteral("ain")};
+            assert(controller.analyseAgain(pioneer, engine, path, its));
+            assert(waitFor(&controller, &TrackImportController::busyChanged, [&] { return !controller.busy(); }));
+            const int ownCount = controller.reanalysisCount(path, its);
+            const int othersCount = controller.reanalysisCount(path, anothers);
+            controller.dropReanalysis(path, anothers);
+            const int left = session->pendingCount();
+            std::cerr << "  by titles: own " << ownCount << ", another's " << othersCount << ", left after its take back "
+                      << left << std::endl;
+            assert(ownCount == 3 && othersCount == 0 && left == 3);
+            // The result's own Take back names the run by what it was given.
+            controller.dropReanalysis(controller.lastReanalysis().value("playlist").toString());
+            assert(session->pendingCount() == 0);
+        }
         assert(analyseAgain() && session->pendingCount() == 3);
         // An import waits for them, and says so.
         assert(!controller.importFiles(pioneer, engine, one, QString(), false));

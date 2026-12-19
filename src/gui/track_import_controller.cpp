@@ -1609,9 +1609,13 @@ void TrackImportController::dropStaged()
 }
 
 bool TrackImportController::analyseAgain(const QString &rekordboxPath, const QString &enginePath,
-                                        const QString &playlist)
+                                        const QString &playlist, const QStringList &titles)
 {
-    return startReanalysis(rekordboxPath, enginePath, playlist, {});
+    std::vector<std::string> wanted;
+    for (const QString &title : titles) {
+        wanted.push_back(title.toStdString());
+    }
+    return startReanalysis(rekordboxPath, enginePath, playlist, wanted, {});
 }
 
 bool TrackImportController::analyseTrackAgain(const QString &rekordboxPath, const QString &enginePath,
@@ -1622,7 +1626,7 @@ bool TrackImportController::analyseTrackAgain(const QString &rekordboxPath, cons
         setErrorMessage(tr("This track has no audio file on the stick to analyse again."));
         return false;
     }
-    return startReanalysis(rekordboxPath, enginePath, {}, filePath);
+    return startReanalysis(rekordboxPath, enginePath, {}, {}, filePath);
 }
 
 bool TrackImportController::replaceUnreadableAnalyses()
@@ -1632,7 +1636,7 @@ bool TrackImportController::replaceUnreadableAnalyses()
     }
     const ReanalysisRequest last = m_reanalysing;
     return startReanalysis(last.rekordboxPath, last.enginePath, QString::fromStdString(last.playlist),
-                           QString::fromStdString(last.filePath), m_unreadable, true);
+                           last.playlistTitles, QString::fromStdString(last.filePath), m_unreadable, true);
 }
 
 bool TrackImportController::repairAnalyses(const QString &rekordboxPath, const QString &enginePath,
@@ -1642,12 +1646,17 @@ bool TrackImportController::repairAnalyses(const QString &rekordboxPath, const Q
     for (const QString &file : files) {
         only.insert(file.toStdString());
     }
-    return !only.empty() && startReanalysis(rekordboxPath, enginePath, {}, {}, only);
+    return !only.empty() && startReanalysis(rekordboxPath, enginePath, {}, {}, {}, only);
 }
 
 QString TrackImportController::trackReanalysisKey(const QString &filePath)
 {
     return QChar(0x1f) + filePath;
+}
+
+QString TrackImportController::playlistReanalysisKey(const QString &playlist, const QStringList &titles)
+{
+    return titles.isEmpty() ? playlist : QChar(0x1e) + titles.join(QChar(0x1e));
 }
 
 QString TrackImportController::reanalysingTrack() const
@@ -1659,7 +1668,8 @@ QString TrackImportController::reanalysingTrack() const
 }
 
 bool TrackImportController::startReanalysis(const QString &rekordboxPath, const QString &enginePath,
-                                            const QString &playlist, const QString &filePath,
+                                            const QString &playlist, const std::vector<std::string> &titles,
+                                            const QString &filePath,
                                             const std::set<std::string> &onlyFiles, bool replaceUnreadable)
 {
     setErrorSource(QStringLiteral("reanalysis"));
@@ -1680,6 +1690,7 @@ bool TrackImportController::startReanalysis(const QString &rekordboxPath, const 
     request.rekordboxPath = rekordboxPath;
     request.enginePath = enginePath;
     request.playlist = playlist.toStdString();
+    request.playlistTitles = titles;
     request.filePath = filePath.toStdString();
     request.onlyFiles = onlyFiles;
     request.replaceUnreadable = replaceUnreadable;
@@ -1707,7 +1718,12 @@ void TrackImportController::onReanalysed()
     // What the run's changes are kept under: its playlist, or the one
     // track's own key.
     const QString track = m_reanalysingTrack;
-    const QString playlist = track.isEmpty() ? m_reanalysingPlaylist : trackReanalysisKey(track);
+    QStringList titles;
+    for (const std::string &title : m_reanalysing.playlistTitles) {
+        titles << QString::fromStdString(title);
+    }
+    const QString playlist =
+        track.isEmpty() ? playlistReanalysisKey(m_reanalysingPlaylist, titles) : trackReanalysisKey(track);
     m_reanalysingPlaylist.clear();
     m_reanalysingTrack.clear();
     m_reanalysisRunning = false;
@@ -1830,11 +1846,12 @@ void TrackImportController::onReanalysed()
     emit reanalysisReady();
 }
 
-void TrackImportController::dropReanalysis(const QString &playlist)
+void TrackImportController::dropReanalysis(const QString &playlist, const QStringList &titles)
 {
+    const QString key = playlistReanalysisKey(playlist, titles);
     QStringList ids;
     for (const auto &[id, from] : m_reanalysed) {
-        if (from == playlist) {
+        if (from == key) {
             ids << id;
         }
     }
@@ -2581,10 +2598,11 @@ QStringList TrackImportController::cueReviewTooDifferent() const
     return titles;
 }
 
-int TrackImportController::reanalysisCount(const QString &playlist) const
+int TrackImportController::reanalysisCount(const QString &playlist, const QStringList &titles) const
 {
+    const QString key = playlistReanalysisKey(playlist, titles);
     return static_cast<int>(std::count_if(m_reanalysed.begin(), m_reanalysed.end(),
-                                          [&](const auto &entry) { return entry.second == playlist; }));
+                                          [&](const auto &entry) { return entry.second == key; }));
 }
 
 int TrackImportController::trackCountChange(const QString &playlist) const

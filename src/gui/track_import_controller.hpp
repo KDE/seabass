@@ -176,8 +176,9 @@ class TrackImportController : public QObject
     // file's name; "" otherwise.
     Q_PROPERTY(QString reanalysingTrack READ reanalysingTrack NOTIFY busyChanged)
     // What the last Analyse again came to: {playlist (what
-    // dropReanalysis() takes back the run by: the playlist, "" for the
-    // whole library, trackReanalysisKey() for one track), track (for one
+    // dropReanalysis() takes back the run by, on its own: a key, never
+    // shown; playlistReanalysisKey() for a playlist, "" for the whole
+    // library, trackReanalysisKey() for one track), track (for one
     // track its file's name, "" otherwise), analysed (tracks
     // staged with a new analysis), leftAlone (tracks left as they are),
     // leftAloneTracks ([{name, why}], the same tracks with the reason),
@@ -467,8 +468,10 @@ public:
     // analysis staged for each that took one. `playlist` "" analyses the
     // whole library (Browse's "All tracks"), each track once however many
     // playlists hold it. False, with errorMessage, for a request refused
-    // at once.
-    Q_INVOKABLE bool analyseAgain(const QString &rekordboxPath, const QString &enginePath, const QString &playlist);
+    // at once. `titles`, here and below: the playlist's from the top level
+    // down, which tell it from another of the same path (#324).
+    Q_INVOKABLE bool analyseAgain(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                                  const QStringList &titles = {});
     // Analyse again for one track, from its row's menu: `filePath` is its
     // audio file as the rows name it, and every row of that file in every
     // library is the track. The same run, refusals, result and change as
@@ -479,6 +482,9 @@ public:
     // What one track's Analyse again is kept under, in place of a
     // playlist: no playlist's name starts with a control character.
     static QString trackReanalysisKey(const QString &filePath);
+    // And a playlist's: its titles, also behind a control character, or its
+    // path where they are not given.
+    static QString playlistReanalysisKey(const QString &playlist, const QStringList &titles);
     // Analyses the tracks the last run left out only because an analysis
     // file of theirs cannot be read (lastReanalysis.unreadableTracks), and
     // makes those files new: to be called once the person has agreed. The
@@ -491,10 +497,10 @@ public:
     Q_INVOKABLE bool repairAnalyses(const QString &rekordboxPath, const QString &enginePath, const QStringList &files);
     // Takes back the new analyses staged from `playlist` ("" for the whole
     // library's).
-    Q_INVOKABLE void dropReanalysis(const QString &playlist);
+    Q_INVOKABLE void dropReanalysis(const QString &playlist, const QStringList &titles = {});
     // How many tracks of `playlist` wait for Save with a new analysis (""
     // for the whole library's).
-    Q_INVOKABLE int reanalysisCount(const QString &playlist) const;
+    Q_INVOKABLE int reanalysisCount(const QString &playlist, const QStringList &titles = {}) const;
     // Whether the save moves the cues of the track whose change is
     // `changeId` onto its new grid; all of the review's at once. Each is
     // the person's choice for the track (or for every track), which the
@@ -549,6 +555,7 @@ private:
     // Analyse again for `playlist`, or for the one track `filePath` when
     // it is not empty.
     bool startReanalysis(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
+                         const std::vector<std::string> &titles,
                          const QString &filePath,
                          const std::set<std::string> &onlyFiles = {}, bool replaceUnreadable = false);
     // `replacesStaged`: the request is the staged batch's own offer, to
@@ -700,8 +707,9 @@ private:
     bool m_stagedPlaylistIsNew = false;
     QVariantMap m_lastResult;
     // Analyse again: the request in hand, and the changes staged by it,
-    // by id, with the playlist they were asked for from ("" for the whole
-    // library's, trackReanalysisKey() for one track's).
+    // by id, with the playlist they were asked for from
+    // (playlistReanalysisKey(); "" for the whole library's,
+    // trackReanalysisKey() for one track's).
     ReanalysisRequest m_reanalysing;
     QString m_reanalysingPlaylist;
     // The one track's file while its own run is in hand; "" otherwise.
