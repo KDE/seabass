@@ -92,6 +92,8 @@ const char *words(application::BeatGridWriteResult::Outcome outcome)
         return "Engine's analysis cannot be kept";
     case Outcome::RowUnreadable:
         return "row unreadable";
+    case Outcome::DiffersFromEngine:
+        return "differs from Engine's own grid, left alone";
     }
     return "unknown";
 }
@@ -120,6 +122,8 @@ const char *words(application::AnalysisImportResult::Waveform waveform)
         return "row unreadable";
     case Waveform::PlayersWaveform:
         return "the player's waveform, left alone";
+    case Waveform::DiffersFromEngine:
+        return "differs from the player's waveform, left alone";
     }
     return "unknown";
 }

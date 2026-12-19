@@ -129,14 +129,18 @@ int main()
         assert(before.size() == 3);
         std::string keptTimestamp = before[2].timestampUtc;
 
-        manifest.removeProcessed({"/Volumes/STICK/Contents/track \"one\".mp3"});
+        const bool droppedOne = manifest.removeProcessed({"/Volumes/STICK/Contents/track \"one\".mp3"});
+        assert(droppedOne);
+        (void)droppedOne;
         auto after = manifest.list();
         assert(after.size() == 2);
         assert(after[0].filePath == "C:\\Music\\track two.flac");
         assert(after[1].filePath == "/Volumes/STICK/Contents/track three.mp3");
         assert(after[1].timestampUtc == keptTimestamp);
 
-        manifest.removeProcessed({"/no/such/path"});
+        const bool droppedNone = manifest.removeProcessed({"/no/such/path"});
+        assert(droppedNone);
+        (void)droppedNone;
         assert(manifest.list().size() == 2);
         std::cout << "case 4 (removeProcessed drops matches, preserves timestamps, no-ops otherwise) OK\n";
     }
@@ -163,7 +167,9 @@ int main()
 
         // The rewrite keeps only what list() returned, so the blank line
         // is gone from the file as well, not merely ignored.
-        manifest.removeProcessed({"/Volumes/STICK/ok.mp3"});
+        const bool droppedOk = manifest.removeProcessed({"/Volumes/STICK/ok.mp3"});
+        assert(droppedOk);
+        (void)droppedOk;
         std::ifstream ifs(manifestPath);
         std::string line;
         int lines = 0;
