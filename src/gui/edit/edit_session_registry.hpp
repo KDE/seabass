@@ -299,6 +299,10 @@ signals:
     void sessionsChanged();
     void mediaControllerChanged();
     void stickRemovedSessionChanged();
+    // The same stick, verified by hardware identity and back at its place,
+    // came back while its "stick removed" notice was up: the notice has
+    // been closed by itself (#232). The window says so in a short note.
+    void stickReturnedQuietly(const QString &stickLabel);
     void quitAfterSaveChanged();
     void quittingChanged();
     void queuedImportsChanged();

@@ -850,6 +850,17 @@ void EditSessionRegistry::onStickReturned(const QString &libraryId, const QStrin
     if (session == m_stickRemovedSession && session->carriesOnAfterReturn()) {
         // Its save carries on by itself (#229): no notice left to dismiss.
         acknowledgeStickReturned();
+        return;
+    }
+    // The same stick, proven by its hardware identity, back where it was
+    // (#232): nothing is left to ask, so the notice closes by itself and
+    // the window says in a short note that the staged changes are kept. A
+    // weaker identity, or another place, keeps the notice and its question.
+    if (session == m_stickRemovedSession && identityStrength == QLatin1String("hardware")
+        && !session->stickBackElsewhere() && !session->writing()) {
+        const QString label = session->stickLabel();
+        acknowledgeStickReturned();
+        emit stickReturnedQuietly(label);
     }
 }
 

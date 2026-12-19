@@ -302,6 +302,16 @@ ApplicationWindow {
         onUnderstood: EditSessionRegistry.acknowledgeStickReturned()
     }
 
+    // The same stick came back, verified by its hardware identity: the
+    // notice above closed by itself (#232); this says so, briefly.
+    Connections {
+        target: EditSessionRegistry
+        function onStickReturnedQuietly(stickLabel) {
+            window.sayDone((stickLabel.length > 0 ? "USB stick " + stickLabel : "The USB stick")
+                           + " is back. Your staged changes are still there.");
+        }
+    }
+
     // ---- a stick pulled out from under a page that was reading it ----
     //
     // StickRemovedDialog above covers the page that was EDITING one: it

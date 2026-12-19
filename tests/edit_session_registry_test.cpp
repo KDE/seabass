@@ -654,6 +654,48 @@ int main(int argc, char **argv)
         std::cout << "case 10 (a pulled stick flags the session with work in it, and only that one) OK\n";
     }
 
+    // Case 10b (#232): the same stick, verified by its hardware identity
+    // and back at its place, closes the "stick removed" notice by itself
+    // and says so once. A weaker identity, or another place, keeps asking.
+    {
+        seabass::gui::MediaController media;
+        EditSessionRegistry registry(lockStoreIn(locks));
+        registry.setMediaController(&media);
+        const fs::path was = scratch / "quiet-return";
+        const QString id = QStringLiteral("lib-quiet");
+        LibraryEditSession *session = registry.openSession(
+            id, QStringLiteral("QUIET"), seabass::gui::pathToQString(was / "PIONEER"),
+            seabass::gui::pathToQString(was / "Engine Library"));
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:quiet"))));
+        QSignalSpy quiet(&registry, &EditSessionRegistry::stickReturnedQuietly);
+
+        // A weaker identity: the notice stays, nothing is said.
+        emit media.stickRemoved(id, QStringLiteral("QUIET"));
+        assert(registry.stickRemovedSession() == session);
+        emit media.stickReturned(id, QStringLiteral("filesystem"), seabass::gui::pathToQString(was));
+        assert(registry.stickRemovedSession() == session && "a filesystem id alone keeps asking");
+        assert(quiet.count() == 0);
+
+        // The same stick by hardware identity, at another place: keeps asking.
+        emit media.stickRemoved(id, QStringLiteral("QUIET"));
+        emit media.stickReturned(id, QStringLiteral("hardware"), seabass::gui::pathToQString(scratch / "quiet-else"));
+        assert(registry.stickRemovedSession() == session && "back at another place keeps asking");
+        assert(quiet.count() == 0);
+
+        // The same stick, hardware identity, same place: closes itself, says so once.
+        emit media.stickRemoved(id, QStringLiteral("QUIET"));
+        emit media.stickReturned(id, QStringLiteral("hardware"), seabass::gui::pathToQString(was));
+        assert(registry.stickRemovedSession() == nullptr && "the notice closes by itself");
+        assert(quiet.count() == 1);
+        assert(quiet.first().first().toString() == QStringLiteral("QUIET"));
+        assert(session->dirty() && "the staged changes are still there");
+
+        session->discard();
+        registry.closeSession(id);
+        registry.setMediaController(nullptr);
+        std::cout << "case 10b (the same stick back by hardware identity closes the notice by itself) OK\n";
+    }
+
     // Case 11: where a library path puts the stick root, and the quit
     // flag's signal.
     {
