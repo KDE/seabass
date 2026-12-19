@@ -165,6 +165,7 @@ TestCase {
             property var junkCues: ListModel {}
             property var playlistNames: []
             property var playlistTrackCounts: ({})
+            property bool playlistRefused: false
             property string errorMessage: ""
             property string statusMessage: ""
             signal scanCancelled()
@@ -319,6 +320,25 @@ TestCase {
         tryVerify(() => !overlay.visible, 30000, "the scan ends");
         compare(findChild(page, "junkCueNoneFound").visible, false,
                 "an unreadable stick is not a stick without stray cues");
+    }
+
+    // A playlist that may be any of several is refused, and nothing is
+    // checked (#324): the summary must not count what it did not look for.
+    function test_aRefusedPlaylistIsNotCounted() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {controllerForTesting: fake});
+        const summary = findChild(page, "junkCueSummary");
+        page.selectedPlaylistName = "Odd/Kid";
+        fake.busy = true;
+        fake.errorMessage = "Two playlists on this stick read \"Odd/Kid\"";
+        fake.playlistRefused = true;
+        fake.busy = false;
+        compare(summary.text, "Nothing was checked");
+        // Another failure keeps the count, and says it is not the whole.
+        fake.busy = true;
+        fake.playlistRefused = false;
+        fake.busy = false;
+        verify(summary.text.endsWith("(so far: not every catalog was read)"), summary.text);
     }
 
     // A playlist the failed scan did not list is not a playlist the

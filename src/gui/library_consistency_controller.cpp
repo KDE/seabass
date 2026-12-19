@@ -1577,7 +1577,8 @@ void LibraryConsistencyController::onScanFinished(LibraryConsistencyScanResult &
         m_model.clear();
         m_junkCueModel.clear();
         mergePlaylists(result.playlists);
-        setErrorMessage(ambiguousPlaylistText(m_currentPlaylistName, *result.scope));
+        m_playlistRefusal = ambiguousPlaylistText(m_currentPlaylistName, *result.scope);
+        setErrorMessage(m_playlistRefusal);
         emit issuesChanged();
     } else {
         m_chainScope = std::move(result.scope);

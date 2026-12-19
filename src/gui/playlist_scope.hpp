@@ -25,16 +25,21 @@ inline void listPlaylists(const domain::PlaylistNames &playlists, QStringList &n
     }
 }
 
-// Why a page that works on one playlist's tracks does nothing: two
+// Why a page that works on one playlist's tracks does nothing: several
 // playlists of the stick read the same, and the one picked is not known
 // (domain::TrackScope::ambiguous(), #324).
 inline QString ambiguousPlaylistText(const QString &playlist, const domain::TrackScope &scope)
 {
-    const domain::PlaylistChoice &choice = scope.playlistChoice();
-    return QStringLiteral("Two playlists on this stick read \"%1\": %2, and %3. Seabass cannot tell which one is "
-                          "meant, so nothing was checked. Pick one of them, or rename one in rekordbox or Engine.")
-        .arg(playlist, QString::fromStdString(domain::playlistPlace(choice.one())),
-             QString::fromStdString(domain::playlistPlace(choice.another())));
+    QStringList places;
+    for (const auto &titles : scope.playlistChoice().each()) {
+        places << QString::fromStdString(domain::playlistPlace(titles));
+    }
+    const int count = static_cast<int>(places.size());
+    const QString last = places.takeLast();
+    return QStringLiteral("%1 playlists on this stick read \"%2\": %3, and %4. Seabass cannot tell which one is "
+                          "meant, so nothing was checked. Pick one of them, or rename %5 in rekordbox or Engine.")
+        .arg(count == 2 ? QStringLiteral("Two") : QString::number(count), playlist, places.join(QStringLiteral(", ")),
+             last, count == 2 ? QStringLiteral("one") : QStringLiteral("all but one"));
 }
 
 }  // namespace seabass::gui

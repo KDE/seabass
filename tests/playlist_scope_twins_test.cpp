@@ -12,6 +12,7 @@
 #include "gui/beat_grids_controller.hpp"
 #include "gui/cleanup_controller.hpp"
 #include "gui/library_consistency_controller.hpp"
+#include "gui/playlist_scope.hpp"
 #include "gui/sync_controller.hpp"
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -178,6 +179,7 @@ int main(int argc, char **argv)
         for (const QString &playlist : {inOne, across}) {
             scan(playlist);
             refused(health, playlist, "stray cues");
+            check(health.playlistRefused(), "stray cues: the page is told nothing was checked");
             check(health.junkCuesModel()->rowCount() == 0, "stray cues: nothing is listed");
         }
         for (const QString &one : {inFolder(inOne), atTop(inOne), inFolder(across), atTop(across)}) {
@@ -186,6 +188,19 @@ int main(int argc, char **argv)
         }
         scan(only);
         check(health.errorMessage().isEmpty(), "stray cues: one playlist is looked through");
+    }
+    {
+        // More than two of one path: the count, and each of them.
+        domain::TrackScope scope = domain::TrackScope::playlist("A/B/C");
+        std::vector<domain::Track> tracks(3);
+        tracks[0].playlists = {{"A/B/C", 0, 0, {"A", "B", "C"}}};
+        tracks[1].playlists = {{"A/B/C", 0, 0, {"A/B", "C"}}};
+        tracks[2].playlists = {{"A/B/C", 0, 0, {"A/B/C"}}};
+        scope.see(tracks);
+        const QString says = ambiguousPlaylistText(QStringLiteral("A/B/C"), scope);
+        check(says.startsWith(QStringLiteral("3 playlists on this stick")) && says.contains(QStringLiteral("\"A/B/C\" at the top level"))
+                  && says.contains(QStringLiteral("rename all but one")),
+              "three that read the same: " + says.toStdString());
     }
     {
         BeatGridsController grids;

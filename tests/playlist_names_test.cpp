@@ -89,8 +89,8 @@ int main()
         TrackScope path = TrackScope::playlist("A/B");
         path.see(tracks);
         assert(path.ambiguous());
-        assert(playlistPlace(path.playlistChoice().one()) == "\"B\" in the folder \"A\"");
-        assert(playlistPlace(path.playlistChoice().another()) == "\"A/B\" at the top level");
+        assert(playlistPlace(path.playlistChoice().each().at(0)) == "\"B\" in the folder \"A\"");
+        assert(playlistPlace(path.playlistChoice().each().at(1)) == "\"A/B\" at the top level");
 
         // A playlist really called that, beside the one it would mean.
         const std::vector<Track> called = {holding("1", nested), holding("4", in("A/B (B in A)", {"A/B (B in A)"}))};

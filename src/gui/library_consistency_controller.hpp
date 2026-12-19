@@ -574,6 +574,9 @@ private:
     // whatever playlist scan() was last given, so picking one never
     // shrinks the picker's own list of choices.
     Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY issuesChanged)
+    // The error on show is that the playlist asked for may be any of
+    // several (ambiguousPlaylistText()).
+    Q_PROPERTY(bool playlistRefused READ playlistRefused NOTIFY issuesChanged)
     Q_PROPERTY(QVariantMap playlistTrackCounts READ playlistTrackCounts NOTIFY issuesChanged)
 
 public:
@@ -622,6 +625,7 @@ public:
     QString scanPhase() const { return m_scanPhase; }
     void setScanDepth(ScanDepth depth);
     QString errorMessage() const { return m_errorMessage; }
+    bool playlistRefused() const { return !m_playlistRefusal.isEmpty() && m_errorMessage == m_playlistRefusal; }
     QString statusMessage() const { return m_statusMessage; }
     QStringList playlistNames() const { return m_playlistNames; }
     QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
@@ -1085,6 +1089,7 @@ private:
     ScanDepth m_scanDepth = Full;
     ScanDepth m_chainDepth = Full;  // m_scanDepth when the running chain started
     QString m_errorMessage;
+    QString m_playlistRefusal;
     QString m_statusMessage;
     bool m_statusIsAboutStaging = false;
 

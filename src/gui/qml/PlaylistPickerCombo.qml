@@ -171,6 +171,15 @@ ComboBox {
 
     // The combo's field says what is typed while it filters the list,
     // above the popup, where the name picked shows otherwise.
+    // The style cuts that name at its end: the whole of it on hover.
+    TextMetrics {
+        id: fieldName
+        font: root.font
+        text: root.currentText
+    }
+    ToolTip.visible: root.hovered && !root.popup.visible && fieldName.advanceWidth > root.contentItem.width
+    ToolTip.delay: 400
+    ToolTip.text: root.currentText
     displayText: root.typedFilter.length > 0 ? qsTr("Filter: %1").arg(root.typedFilter) : root.currentText
 
     function pickShown(place) {
@@ -349,13 +358,19 @@ ComboBox {
                 source: rowRoot.entry && rowRoot.entry.thumbnail ? rowRoot.entry.thumbnail : ""
             }
             Label {
+                id: rowName
                 objectName: "pickerRowName"
                 text: root.textAt(rowRoot.sourceIndex)
                 // Theme's, like the count beside it: the style's palette
                 // text is a light theme's on a Mac, dark on this popup.
                 color: Theme.text
                 Layout.fillWidth: true
-                elide: Text.ElideRight
+                // Of two that read the same, the end says which is which
+                // ("Techno/Peak Time (top level)", #324).
+                elide: Text.ElideMiddle
+                ToolTip.visible: rowName.truncated && rowHover.hovered && !rowRoot.overCheck
+                ToolTip.delay: 400
+                ToolTip.text: rowName.text
             }
             Label {
                 text: rowRoot.entry && rowRoot.entry.count !== undefined ? rowRoot.entry.count : ""

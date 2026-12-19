@@ -6,6 +6,7 @@
 
 #include "domain/track.hpp"
 
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -76,12 +77,11 @@ public:
         if (wanted.empty()) {
             m_first = membership.titles;
         } else if (membership.titles != wanted) {
-            m_another = true;
-            m_other = membership.titles;
+            m_others.insert(membership.titles);
         }
     }
 
-    bool unsure() const { return m_another && (m_titles.empty() || m_untitled); }
+    bool unsure() const { return !m_others.empty() && (m_titles.empty() || m_untitled); }
 
     bool holds(const PlaylistMembership &membership) const
     {
@@ -89,10 +89,14 @@ public:
             && (m_titles.empty() || membership.titles.empty() || membership.titles == m_titles);
     }
 
-    // Two of the playlists it could be, where the path alone was given and
-    // unsure() says so.
-    const std::vector<std::string> &one() const { return m_first; }
-    const std::vector<std::string> &another() const { return m_other; }
+    // The titles of every playlist it could be, where the path alone was
+    // given and unsure() says so.
+    std::vector<std::vector<std::string>> each() const
+    {
+        std::vector<std::vector<std::string>> all{m_first};
+        all.insert(all.end(), m_others.begin(), m_others.end());
+        return all;
+    }
 
 private:
     bool reads(const PlaylistMembership &membership) const
@@ -105,8 +109,7 @@ private:
     std::string m_path;
     std::vector<std::string> m_titles;
     std::vector<std::string> m_first;
-    std::vector<std::string> m_other;
-    bool m_another = false;
+    std::set<std::vector<std::string>> m_others;
     bool m_untitled = false;
 };
 

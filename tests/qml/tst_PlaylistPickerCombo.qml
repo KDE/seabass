@@ -90,6 +90,51 @@ TestCase {
         tryVerify(function() { return !combo.popup.visible; });
     }
 
+    TextMetrics { id: shownText }
+
+    // What a row's label has room to show of its name.
+    function visibleNameIn(label) {
+        shownText.font = label.font;
+        shownText.elide = label.elide;
+        shownText.elideWidth = label.width;
+        shownText.text = label.text;
+        return shownText.elidedText;
+    }
+
+    // Two playlists that read the same have where they are at the end of
+    // their names (#324). A narrow picker that cut the end showed the same
+    // text for both.
+    function test_aNarrowPickerShowsWhichOfTwoItIs() {
+        const names = ["Techno/Peak Time (Peak Time in Techno)", "Techno/Peak Time (top level)"];
+        const combo = createTemporaryObject(comboComponent, testCase, {width: 160,
+            model: [{name: "All tracks", count: 1234}, {name: names[0], count: 120}, {name: names[1], count: 85}]});
+        mouseClick(combo);
+        tryVerify(() => combo.popup.visible && combo.popup.contentItem.itemAtIndex(2) !== null);
+        const labels = [1, 2].map(i => findChild(combo.popup.contentItem.itemAtIndex(i), "pickerRowName"));
+        tryVerify(() => labels[0].width > 0 && labels[0].truncated && labels[1].truncated, 2000, "both are cut");
+        const shown = labels.map(visibleNameIn);
+        console.log("shown: " + shown.join(" | "));
+        verify(shown[0] !== shown[1], "both show " + shown[0]);
+        verify(shown[0].startsWith("Te") && shown[0].endsWith("no)"), shown[0]);
+        verify(shown[1].startsWith("Te") && shown[1].endsWith("el)"), shown[1]);
+
+        // The whole name on hover, in the list and in the closed field.
+        mouseMove(testCase, testCase.width - 2, testCase.height - 2);
+        const row = combo.popup.contentItem.itemAtIndex(2);
+        mouseMove(row, row.width / 2, row.height / 2);
+        mouseMove(row, row.width / 2 + 2, row.height / 2);
+        tryVerify(() => labels[1].ToolTip.visible, 2000, "the row's tooltip");
+        compare(labels[1].ToolTip.text, names[1]);
+        combo.popup.close();
+        tryVerify(() => !combo.popup.visible);
+        combo.currentIndex = 1;
+        mouseMove(testCase, testCase.width - 2, testCase.height - 2);
+        mouseMove(combo, 20, combo.height / 2);
+        mouseMove(combo, 22, combo.height / 2);
+        tryVerify(() => combo.ToolTip.visible, 2000, "the field's tooltip");
+        compare(combo.ToolTip.text, names[0]);
+    }
+
     // A row shades with the pointer over its name, not only over its
     // margins: under org.kde.desktop a Label has a HoverHandler of its
     // own, and the MouseArea's hover under it never fired.

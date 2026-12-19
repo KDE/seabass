@@ -178,6 +178,9 @@ Page {
     // which is no reason to call its count partial.
     property bool scanStopped: false
     property bool scanFailed: false
+    // Failed because the playlist may be any of several: nothing was
+    // checked, where any other failure leaves what it found listed.
+    property bool scanRefused: false
     readonly property bool resultIncomplete: root.scanStopped || root.scanFailed
 
     function rescan() {
@@ -190,8 +193,10 @@ Page {
             if (consistencyController.busy) {
                 root.scanStopped = false;
                 root.scanFailed = false;
+                root.scanRefused = false;
             } else {
                 root.scanFailed = consistencyController.errorMessage.length > 0;
+                root.scanRefused = consistencyController.playlistRefused === true;
                 Qt.callLater(root.dropMissingPlaylist);
             }
         }
@@ -371,7 +376,8 @@ Page {
                     // from Library Health's card, and a number that does
                     // not say so reads as a disagreement about the same
                     // one.
-                    text: root.plural(junkCueListView.count, "cue sitting at 0:00, likely accidental",
+                    text: root.scanRefused ? "Nothing was checked"
+                        : root.plural(junkCueListView.count, "cue sitting at 0:00, likely accidental",
                                       "cues sitting at 0:00, likely accidental")
                         + (root.selectedPlaylistName.length > 0
                             ? ", in " + root.selectedPlaylistName + " only" : ", across the whole library")
