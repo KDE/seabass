@@ -92,6 +92,8 @@
 
 #include <zlib.h>
 
+#include <djinterop/engine/v3/beat_data_blob.hpp>
+
 #include "application/ports/progress_reporter.hpp"
 #include "application/use_cases/scan_library.hpp"
 #include "domain/track.hpp"
@@ -2819,6 +2821,85 @@ void engineCases(const fs::path &fixture)
             grid = writer.gridFingerprintOf(std::to_string(id));
         }
         markCases(s, engineTrack, local::AnalysisLibraryEngine, grid);
+    }
+
+    // 11 (#242). A Prime 4 writes the tempo of a followed grid's first
+    // stretch over bpmAnalyzed when it loads the track. Restore Metadata
+    // offers nothing for it: the backed-up grid and waveforms are the
+    // stick's. Another bpmAnalyzed, or the grid changed, is still offered.
+    {
+        check(local::writeBackEngineAnalysis(s.engine, id, *kept, &error), "players tempo: the row as kept " + error);
+        const auto rowNow = infrastructure::engine::readEngineAnalysisRow(engineDatabase(s), id, &error);
+        if (!require(rowNow.has_value(), "players tempo: the row is read " + error)) {
+            return;
+        }
+        using Blob = djinterop::engine::v3::beat_data_blob;
+        const auto blobOf = [](const std::string &bytes) {
+            const auto *start = reinterpret_cast<const std::byte *>(bytes.data());
+            return Blob::from_blob(std::vector<std::byte>(start, start + bytes.size()));
+        };
+        const auto bytesOf = [](const Blob &blob) {
+            const auto bytes = blob.to_blob();
+            return std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        };
+        // Four stretches of four beats at the tempos the ticket's track starts with.
+        Blob followed = blobOf(rowNow->columns.beatData.bytes);
+        const double rate = followed.sample_rate;
+        std::vector<djinterop::engine::v3::beat_grid_marker_blob> markers;
+        double at = rate * 0.137;
+        const std::vector<double> tempos{105.104, 101.19, 103.62, 101.56};
+        for (std::size_t i = 0; i <= tempos.size(); ++i) {
+            markers.push_back({at, static_cast<std::int64_t>(4 * i), i < tempos.size() ? 4 : 0, 0});
+            if (i < tempos.size()) {
+                at += 4.0 * 60.0 * rate / tempos[i];
+            }
+        }
+        followed.default_beat_grid = markers;
+        followed.adjusted_beat_grid = markers;
+        const double first = 60.0 * rate * 4.0 / (markers[1].sample_offset - markers[0].sample_offset);
+        application::EngineAnalysisColumns columns = rowNow->columns;
+        columns.beatData = application::EngineSqlValue::ofBlob(bytesOf(followed));
+        columns.bpm = application::EngineSqlValue::ofInteger(103);
+        columns.bpmAnalyzed = application::EngineSqlValue::ofReal(102.536);
+        check(infrastructure::engine::writeEngineAnalysisColumns(engineDatabase(s), id, columns, &error),
+              "players tempo: a followed grid written as Seabass writes it " + error);
+
+        domain::Track engineTrack = *track;
+        engineTrack.catalogRows = {{local::AnalysisLibraryEngine, std::to_string(id), {}, {}, 0.0}};
+        const StoredRow tempoRow = storeTrack(s, engineTrack, "players-tempo");
+        local::MetadataStore store(tempoRow.databasePath);
+        application::NullProgressReporter progress;
+        application::CancellationToken cancel;
+        const auto summary =
+            local::backUpAnalyses(store, {engineTrack}, {tempoRow.id}, s.root, local::AnalysisBackupOptions{}, progress, cancel);
+        check(summary.analysesAdded == 1, "players tempo: Seabass's analysis backed up");
+        using Kind = domain::RestoreAnalysisOffer::Kind;
+        const auto offer = [&]() {
+            return local::AnalysisRestorePlanner(store, {engineTrack}, s.root).offerFor(engineTrack, tempoRow.id);
+        };
+        const auto setTempo = [&](double tempo) {
+            char text[64];
+            std::snprintf(text, sizeof text, "%.9f", tempo);
+            return sqlExec(engineDatabase(s),
+                           "UPDATE Track SET bpmAnalyzed = " + std::string(text) + " WHERE id = " + std::to_string(id));
+        };
+        check(offer().kind == Kind::Nothing, "players tempo: as backed up, nothing offered");
+        check(setTempo(first), "players tempo: the player's bpmAnalyzed");
+        const auto players = offer();
+        check(players.kind == Kind::Nothing,
+              "players tempo: the first stretch's tempo over bpmAnalyzed is no other analysis, got "
+                  + std::to_string(static_cast<int>(players.kind)) + " \"" + players.refusal + "\"");
+        check(setTempo(99.5), "players tempo: another bpmAnalyzed");
+        check(offer().kind != Kind::Nothing, "players tempo: another bpmAnalyzed is still offered");
+        Blob moved = followed;
+        moved.adjusted_beat_grid[2].sample_offset += rate * 0.01;
+        moved.default_beat_grid = moved.adjusted_beat_grid;
+        columns.beatData = application::EngineSqlValue::ofBlob(bytesOf(moved));
+        columns.bpmAnalyzed = application::EngineSqlValue::ofReal(first);
+        check(infrastructure::engine::writeEngineAnalysisColumns(engineDatabase(s), id, columns, &error),
+              "players tempo: the grid changed " + error);
+        check(offer().kind != Kind::Nothing, "players tempo: a grid changed beside the player's tempo is still offered");
+        check(local::writeBackEngineAnalysis(s.engine, id, *kept, &error), "players tempo: the row as kept again " + error);
     }
 }
 

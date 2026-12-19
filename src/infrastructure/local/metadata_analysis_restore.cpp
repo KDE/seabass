@@ -17,6 +17,7 @@
 
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/engine_track_rows.hpp"
+#include "infrastructure/engine/libdjinterop_engine_cue_writer.hpp"
 #include "infrastructure/hashing/sha256.hpp"
 #include "infrastructure/local/analysis_backup.hpp"
 #include "infrastructure/local/metadata_store.hpp"
@@ -180,6 +181,13 @@ Standing engineStanding(MetadataStore &store, const MetadataStore::AnalysisRecor
         auto there = *now;
         auto backup = *kept;
         there.engineOnRekordboxTimeline = backup.engineOnRekordboxTimeline = false;
+        // Nor the tempo the player writes over bpmAnalyzed from the grid's
+        // first stretch (#242), on either side: the grid with it still
+        // decides.
+        if (engine::engineTempoIsGridsFirstStretch(*there.engineColumns)
+            || engine::engineTempoIsGridsFirstStretch(*backup.engineColumns)) {
+            there.engineColumns->bpmAnalyzed = backup.engineColumns->bpmAnalyzed;
+        }
         if (MetadataStore::analysisShaOf(there) == MetadataStore::analysisShaOf(backup)) {
             if (kept->engineColumns->overviewFile && !now->engineColumns->overviewFile
                 && standing.kind == Kind::Nothing) {

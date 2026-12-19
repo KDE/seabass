@@ -538,6 +538,10 @@ std::string engineOverviewFileRelativePath(const std::string &libraryUuid, std::
 // LibdjinteropEngineCueWriter::gridFingerprintOf() gives it for the row;
 // empty where they hold no grid or it cannot be read.
 std::string engineGridFingerprint(const application::EngineAnalysisColumns &columns);
+// Whether the row's bpmAnalyzed is the tempo of its grid's first stretch,
+// which a Denon player writes over it when it loads the track (a Prime 4,
+// #242): the player's doing, no other analysis and no edit of the DJ's.
+bool engineTempoIsGridsFirstStretch(const application::EngineAnalysisColumns &columns);
 // An overview file read as the writer reads one: nullopt where there is
 // no file there, its bytes where there is; throws where one is there and
 // cannot be read.

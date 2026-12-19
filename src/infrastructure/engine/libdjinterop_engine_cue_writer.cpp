@@ -2542,6 +2542,12 @@ std::string engineGridFingerprint(const application::EngineAnalysisColumns &colu
     return gridFingerprint(*existing);
 }
 
+bool engineTempoIsGridsFirstStretch(const application::EngineAnalysisColumns &columns)
+{
+    const std::optional<BeatDataBlob> blob = decoded<BeatDataBlob>(columns.beatData);
+    return blob && playerTookTempoFromGrid(columns, *blob);
+}
+
 std::string LibdjinteropEngineCueWriter::gridFingerprintOf(const std::string &trackSourceId)
 {
     auto track = database().track_by_id(std::stoll(trackSourceId));
