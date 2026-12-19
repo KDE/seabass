@@ -56,7 +56,7 @@ Page {
     }
     function formatBpm(bpm) {
         if (bpm <= 0) {
-            return "";
+            return "-";
         }
         var oneDecimal = bpm.toFixed(1);
         return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
@@ -189,9 +189,8 @@ Page {
                     }
                     Label {
                         objectName: "trackPageTempo"
-                        // A track without a tempo says nothing of one.
-                        visible: text.length > 0
-                        text: root.track && root.track.bpm > 0 ? root.formatBpm(root.track.bpm) + " BPM" : ""
+                        // Without a tempo a "-", and no unit after it.
+                        text: root.track ? root.formatBpm(root.track.bpm) + (root.track.bpm > 0 ? " BPM" : "") : ""
                     }
                     Label {
                         text: root.track ? root.formatDuration(root.track.durationSeconds) : ""

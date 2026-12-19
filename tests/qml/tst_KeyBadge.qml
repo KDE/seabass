@@ -60,6 +60,19 @@ TestCase {
         verify(hover.ToolTip.text.length > 0, "still not emptied once gone");
     }
 
+    // No key shows one hyphen, never two; a key not known its own text.
+    function test_noKeyShowsAHyphen() {
+        const badge = createTemporaryObject(badgeComponent, testCase, {keyName: ""});
+        const fallback = findChild(badge, "keyFallback");
+        compare(fallback.visible, true);
+        verify(fallback.text.indexOf("--") < 0, fallback.text);
+        compare(fallback.text, "-");
+        badge.keyName = "odd";
+        compare(fallback.text, "odd");
+        badge.keyName = "Am";
+        compare(fallback.visible, false);
+    }
+
     function test_badgesShareOneWheelMadeOnTheFirstClick() {
         const first = createTemporaryObject(badgeComponent, testCase, {keyName: "Am", x: 20, y: 20});
         const second = createTemporaryObject(badgeComponent, testCase, {keyName: "C", x: 120, y: 20});

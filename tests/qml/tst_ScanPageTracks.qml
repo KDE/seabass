@@ -2122,8 +2122,8 @@ TestCase {
         return compared;
     }
 
-    // What a track does not have is left empty: no dashes in its place.
-    function test_whatATrackDoesNotHaveIsLeftEmpty() {
+    // What a track does not have shows one hyphen, never two.
+    function test_whatATrackDoesNotHaveShowsAHyphen() {
         const held = makeHeldPage(3);
         browseFixture.releaseCues();
         tryCompare(held.controller, "cuesPending", false);
@@ -2144,12 +2144,34 @@ TestCase {
         })(row);
         verify(shown.some((text) => text.startsWith("Held Track")), "the row's texts: " + shown.join(" | "));
         compare(shown.filter((text) => text.indexOf("--") >= 0 || text.indexOf("\u2014") >= 0).length, 0, shown.join(" | "));
-        compare(findChild(row, "rowCell_bpm").text, "");
-        compare(findChild(row, "rowCell_plays").text, "");
+        compare(findChild(row, "rowCell_bpm").text, "-");
+        compare(findChild(row, "rowCell_plays").text, "-");
+        const noKey = findChild(findChild(row, "rowCell_key"), "keyFallback");
+        compare(noKey.visible, true);
+        compare(noKey.text, "-");
         realAppSettings.showPlayCount = false;
 
-        compare(held.page.trackTipText("One", "Two", "", 0, 61), "One - Two\n" + held.page.formatDuration(61));
+        const bare = held.page.trackTipText("One", "Two", "", 0, 61);
+        verify(bare.indexOf("--") < 0, bare);
+        compare(bare, "One - Two\n- · - · " + held.page.formatDuration(61));
         compare(held.page.trackTipText("One", "Two", "Am", 128, 61), "One - Two\nAm · 128 BPM · " + held.page.formatDuration(61));
+    }
+
+    // The same in a playlist's popup window and on the card of a drag.
+    function test_aMissingTempoShowsAHyphenInThePopupAndOnTheCard() {
+        const t = makeDragPage();
+        const popupRow = openTestPopup(t, "Held Playlist").list.itemAtIndex(0);
+        verify(popupRow.modelData.bpm <= 0, "a track without a tempo");
+        const row = trackRow(t, 0);
+        t.card.arm({title: "Match", bpm: 124}, row, 10, 10);
+        compare(findChild(t.card, "dragBpm").text, "124");
+        t.card.arm({title: "Match"}, row, 10, 10);
+        for (const text of [findChild(popupRow, "playlistPopupBpm").text, findChild(t.card, "dragBpm").text]) {
+            verify(text.indexOf("--") < 0, text);
+            compare(text, "-");
+        }
+        t.page.closePlaylistPopups();
+        cleanupExperimental();
     }
 
     function test_theHeadersStandOverTheirColumns() {

@@ -111,7 +111,7 @@ Page {
     // The row's key, BPM and length, worded as Browse words them.
     function formatBpm(bpm) {
         if (bpm <= 0) {
-            return "";
+            return "-";
         }
         const oneDecimal = bpm.toFixed(1);
         return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;

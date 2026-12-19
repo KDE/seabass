@@ -102,28 +102,30 @@ TestCase {
         compare(spy.count, 1, "a streaming track's cover does not");
     }
 
-    // A track without a tempo has nothing in its place: not on the track
-    // matched against, a candidate's row or its details.
-    function test_aMissingTempoIsLeftOut() {
+    // A track without a tempo shows one hyphen, never two and no unit: the
+    // track matched against, a candidate's row and its details.
+    function test_aMissingTempoShowsAHyphen() {
         const page = createTemporaryObject(pageComponent, testCase);
         const none = Object.assign(candidate("2", "Bloom", ""), {bpm: 0});
         page.candidates = [none];
         tryVerify(() => findChild(page, "candidateTempo") !== null, 2000, "the candidate's row");
-        compare(findChild(page, "candidateTempo").text, "");
+        const shown = [findChild(page, "candidateTempo").text];
+        compare(shown[0], "-");
         compare(findChild(page, "anchorTempo").text, "128");
         page.anchorBpm = 0;
-        compare(findChild(page, "anchorTempo").text, "");
+        compare(findChild(page, "anchorTempo").text, "-");
 
         const popup = findChild(page, "candidateInfoPopup");
         popup.showFor(none);
         tryCompare(popup, "opened", true);
         const tempo = findChild(popup.contentItem, "candidateInfoTempo");
         const relation = findChild(popup.contentItem, "candidateInfoRelation");
-        compare(tempo.visible, false);
-        compare(tempo.text, "");
-        compare(relation.text, "Same key", "no dot with nothing before it");
-        popup.showFor(candidate("2", "Bloom", ""));
         compare(tempo.visible, true);
+        compare(tempo.text, "-", "no unit without a number");
+        compare(relation.text, "· Same key");
+        shown.push(findChild(page, "anchorTempo").text, tempo.text, relation.text);
+        verify(shown.every((text) => text.indexOf("--") < 0), shown.join(" | "));
+        popup.showFor(candidate("2", "Bloom", ""));
         compare(tempo.text, "128 BPM");
         compare(relation.text, "· Same key");
         popup.close();

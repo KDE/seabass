@@ -702,15 +702,16 @@ TestCase {
         realPlayback.stop();
     }
 
-    // A track without a tempo has an empty cell, as in Browse.
-    function test_aMissingTempoIsLeftEmpty() {
+    // A track without a tempo shows one hyphen, never two, as in Browse.
+    function test_aMissingTempoShowsAHyphen() {
         const item = rowItem(openScanned(), 0);
         const cell = findChild(item, "rowCell_bpm");
         const track = item.track;
         item.track = Object.assign({}, track, {bpm: 128});
         compare(cell.text, "128");
         item.track = Object.assign({}, track, {bpm: 0});
-        compare(cell.text, "");
+        verify(cell.text.indexOf("--") < 0, cell.text);
+        compare(cell.text, "-");
     }
 
     // A row is drawn as Browse draws one: the cover, which plays the track

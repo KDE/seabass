@@ -263,7 +263,7 @@ ColumnLayout {
     // pull this from instead.
     function formatBpm(bpm) {
         if (bpm <= 0) {
-            return "";
+            return "-";
         }
         var oneDecimal = bpm.toFixed(1);
         return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
@@ -500,7 +500,6 @@ ColumnLayout {
                     }
                     Label {
                         objectName: "anchorTempo"
-                        visible: text.length > 0
                         text: root.formatBpm(root.anchorBpm)
                         font.family: Theme.dataFamily
                         color: Theme.textMuted
@@ -1296,16 +1295,14 @@ ColumnLayout {
                         }
                         Label {
                             objectName: "candidateInfoTempo"
-                            visible: text.length > 0
-                            text: candidateInfoPopup.infoBpm > 0 ? root.formatBpm(candidateInfoPopup.infoBpm) + " BPM" : ""
+                            text: root.formatBpm(candidateInfoPopup.infoBpm) + (candidateInfoPopup.infoBpm > 0 ? " BPM" : "")
                             font.family: Theme.dataFamily
                             color: Theme.textMuted
                         }
                         Label {
                             visible: candidateInfoPopup.infoKeyRelation.length > 0
                             objectName: "candidateInfoRelation"
-                            // The dot parts it from the tempo before it.
-                            text: (candidateInfoPopup.infoBpm > 0 ? "· " : "") + candidateInfoPopup.infoKeyRelation
+                            text: "· " + candidateInfoPopup.infoKeyRelation
                             color: Theme.textMuted
                         }
                     }

@@ -437,7 +437,7 @@ Rectangle {
             }
             Label {
                 objectName: "dragBpm"
-                text: card.bpm > 0 ? card.formatBpm(card.bpm) : ""
+                text: card.bpm > 0 ? card.formatBpm(card.bpm) : "-"
             }
             Label {
                 objectName: "dragDuration"

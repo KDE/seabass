@@ -360,7 +360,8 @@ Window {
                     notation: root.keyNotation
                 }
                 Label {
-                    text: row.modelData.bpm > 0 ? root.formatBpm(row.modelData.bpm) : ""
+                    objectName: "playlistPopupBpm"
+                    text: row.modelData.bpm > 0 ? root.formatBpm(row.modelData.bpm) : "-"
                 }
                 Label {
                     text: root.formatDuration(row.modelData.durationSeconds)

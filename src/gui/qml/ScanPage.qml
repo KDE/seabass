@@ -4782,15 +4782,15 @@ Page {
     // reads better than "128.0" for the (very common) case of a whole-
     // number BPM, while a genuinely fractional one (e.g. a half-time
     // edit) still keeps its precision instead of getting rounded away.
-    // Nothing for a track without one.
+    // "-" for a track without one.
     function formatBpm(bpm) {
-        return bpm <= 0 ? "" : Theme.formatBpm(bpm);
+        return bpm <= 0 ? "-" : Theme.formatBpm(bpm);
     }
-    // A row's cover says this where the columns have no room: what the
-    // track does not have is left out.
+    // A row's cover says this where the columns have no room: "-" for
+    // what the track does not have, without a unit.
     function trackTipText(title, artist, key, bpm, durationSeconds) {
-        const facts = [key, bpm > 0 ? root.formatBpm(bpm) + " BPM" : "", root.formatDuration(durationSeconds)];
-        return title + " - " + artist + "\n" + facts.filter((fact) => fact.length > 0).join(" · ");
+        return title + " - " + artist + "\n" + (key.length > 0 ? key : "-") + " · "
+            + root.formatBpm(bpm) + (bpm > 0 ? " BPM" : "") + " · " + root.formatDuration(durationSeconds);
     }
 
     // The track search in the header's second row (searchField): asked for
@@ -6647,7 +6647,7 @@ Page {
                         Label {
                             objectName: "rowCell_plays"
                             visible: root.browseTier >= 2 && root.showPlayCount
-                            text: trackDelegate.recording ? "" : playCount >= 0 ? playCount : ""
+                            text: trackDelegate.recording ? "" : playCount >= 0 ? playCount : "-"
                             Layout.preferredWidth: root.playsColumnWidth
                         }
                         // The header row's spacer, for the same tier.

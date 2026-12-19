@@ -135,8 +135,9 @@ TestCase {
         tryCompare(note, "text", "");
     }
 
-    // A track without a tempo: neither dashes nor a "BPM" on its own.
-    function test_aMissingTempoIsLeftOut() {
+    // A track without a tempo shows one hyphen, never two, and no "BPM"
+    // after it.
+    function test_aMissingTempoShowsAHyphen() {
         const page = createTemporaryObject(pageComponent, testCase, {
             scanController: testCase.makeFakeScanController(
                 [testCase.fakeTracks[0], Object.assign({}, testCase.fakeTracks[1], {bpm: 0})]),
@@ -150,7 +151,8 @@ TestCase {
         const tempo = findChild(page, "trackPageTempo");
         compare(tempo.text, "120 BPM");
         page.trackIndex = 1;
-        tryCompare(tempo, "text", "");
+        tryCompare(tempo, "text", "-");
+        verify(tempo.text.indexOf("--") < 0, tempo.text);
     }
 
     readonly property string cueOffsetsRoot: {
