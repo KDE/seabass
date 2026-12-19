@@ -55,7 +55,7 @@ ManifestState readManifestState(const ArchiveFile &archive)
 
 }  // namespace
 
-bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength)
+bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength, const std::vector<std::string> &damagedEntries)
 {
     // A first backup leaves nothing to roll back to: cutting the archive
     // to 0 bytes would throw a finished backup away over one damaged
@@ -63,7 +63,13 @@ bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength)
     // the damaged entries are reported per file by whatever reads the
     // backup next (restore, analysis). recoverOnOpen and the restore's
     // preview (unfinishedUpdate) both decide with this one helper.
-    return preLength == 0 && readManifestState(archive).manifestReadable;
+    //
+    // Only for damage in entries: a manifest that disagrees with its
+    // entries (a row with no entry, an entry it does not list, a row that
+    // differs) names nothing that could be read from the stick again, and
+    // a backup built on it fails at its next run. That archive is cut to
+    // nothing as before, and the next backup is a fresh first one.
+    return preLength == 0 && !damagedEntries.empty() && readManifestState(archive).manifestReadable;
 }
 
 RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bool clearJournalWhenKept)
@@ -100,7 +106,7 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bo
         outcome.action = RecoveryOutcome::Action::RefusedNewerVersion;
         return outcome;
     }
-    if (finishedFirstBackup(archive, record.preLength)) {
+    if (finishedFirstBackup(archive, record.preLength, damagedEntries)) {
         if (clearJournalWhenKept) {
             journal::clear(journalFile);
         }

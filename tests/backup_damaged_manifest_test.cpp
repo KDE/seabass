@@ -894,6 +894,77 @@ int main(int argc, char **argv)
         std::cout << "case 12e (a kept first backup with damage in the manifest only: two backups in a row) OK\n";
     }
 
+    // ---- Manifest damage with rows: no kept archive for a backup to fail on (review of #299) ----
+    // A first backup whose manifest has rows that its entries do not match (a directory row with no entry, a
+    // row that disagrees with its entry, rows for files that are not in it) names no damaged entry, so it
+    // is cut to nothing as it was before #299 and the next backup is a fresh first one, every time. Kept, it
+    // failed each later backup with "carried entry missing".
+    for (const int variant : {0, 1}) {
+        const char *what = variant == 0 ? "a directory row with no entry" : "a row that disagrees with its entry";
+        BackupManifest manifest = *BackupManifest::parse(pristineManifestText);
+        if (variant == 0) {
+            std::optional<ManifestRow> directoryRow;
+            for (const ManifestRow &row : manifest.rows) {
+                if (row.kind == ManifestRow::Kind::Directory) {
+                    directoryRow = row;
+                }
+            }
+            assert(directoryRow && "the backup has a directory row to copy");
+            directoryRow->path = "ghost-directory";
+            manifest.rows.push_back(*directoryRow);
+        } else {
+            for (ManifestRow &row : manifest.rows) {
+                if (row.path == "PIONEER/rekordbox/export.pdb") {
+                    row.size += 1;
+                }
+            }
+        }
+        for (const bool cancelFirst : {false, true}) {
+            const fs::path path = damagedDir / (std::string("manifest-rows-") + std::to_string(variant)
+                                                + (cancelFirst ? "-cancelled" : "") + ".zip");
+            writeStoredArchiveOf(path, fixturePioneer, manifest.serialize());
+            JournalRecord record;
+            record.preLength = 0;
+            record.preEocdOffset = 0;
+            {
+                PosixArchiveFile journalFile(journal::journalPathFor(path), PosixArchiveFile::OpenMode::ReadWrite);
+                journal::write(journalFile, record);
+            }
+            if (cancelFirst) {
+                // A mending run that does not commit (cancelled, then discarded) must not leave the next one worse off.
+                auto options = backupOptionsFor(stick, path);
+                seabass::application::CancellationToken cancel;
+                options.cancel = cancel;
+                options.onProgress = [&cancel](const seabass::application::BackupProgress &progress) {
+                    if (progress.phase == seabass::application::BackupProgress::Phase::Reading) {
+                        cancel.cancel();
+                    }
+                };
+                auto stopped = BackupStick::execute(options);
+                if (stopped.pending) {
+                    stopped.pending->discard();
+                    stopped.pending.reset();
+                }
+            }
+            for (int run = 1; run <= 2; ++run) {
+                const auto outcome = BackupStick::execute(backupOptionsFor(stick, path));
+                if (outcome.status == seabass::application::BackupOutcomeStatus::Failed) {
+                    std::cerr << what << (cancelFirst ? ", after a cancelled run" : "") << ": backup " << run << " failed: "
+                              << outcome.message << "\n";
+                }
+                assert(outcome.status != seabass::application::BackupOutcomeStatus::Failed
+                       && "manifest-only damage on a first backup does not fail the backups after it");
+            }
+            PosixArchiveFile file(path, PosixArchiveFile::OpenMode::ReadOnly);
+            Zip64Reader reader = Zip64Reader::open(file);
+            for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+                assert((reader.entries()[i].isDirectory || reader.verifyCrc(i)) && "and the archive it ends with is whole");
+            }
+            std::cout << "case 12f (" << what << (cancelFirst ? ", a mending run cancelled and discarded first" : "")
+                      << ": two backups in a row) OK\n";
+        }
+    }
+
     // ---- preLength 0, but the archive does not open: still cut to nothing ----
     {
         const fs::path garbagePath = damagedDir / "garbage.zip";

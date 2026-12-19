@@ -355,7 +355,8 @@ struct OpenedArchive
             // whenever one of its rows is not carried).
             const auto isDamaged = [&](const ManifestRow &row) {
                 return std::find(damagedEntries.begin(), damagedEntries.end(), row.path) != damagedEntries.end()
-                    || (row.kind != ManifestRow::Kind::Directory && entriesByName.count(row.path) == 0);
+                    || (entriesByName.count(row.path) == 0
+                        && (row.kind != ManifestRow::Kind::Directory || entriesByName.count(row.path + "/") == 0));
             };
             std::erase_if(manifest->rows, isDamaged);
         }

@@ -78,13 +78,13 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bo
 // The rule for a journal that outlived a finished first backup, in one
 // helper so every reader of a journaled archive applies the same one:
 // with a journaled preLength of 0 there is nothing to roll back to, so
-// an archive that opens and whose manifest still parses (read unchecked,
-// as a plain open does) counts as finished and is kept whole, even when
-// verifyArchiveTail found damaged bytes -- cutting it to 0 bytes would
+// an archive that opens, whose manifest still parses (read unchecked,
+// as a plain open does) and in which verifyArchiveTail found damaged
+// entries counts as finished and is kept whole -- cutting it to 0 bytes would
 // throw the whole backup away over one changed byte. The damaged entries
 // are reported per file by whatever reads the backup next (restore,
 // analysis). recoverOnOpen and the restore's preview (unfinishedUpdate
 // in restore_stick_backup.cpp) both decide with this.
-bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength);
+bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength, const std::vector<std::string> &damagedEntries);
 
 }  // namespace seabass::infrastructure::stick_backup

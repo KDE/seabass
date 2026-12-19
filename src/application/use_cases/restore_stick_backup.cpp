@@ -244,14 +244,15 @@ struct Opened
         // every pass of the list. The rare update that wrote its central
         // directory and then failed verification is listed as it opens, and
         // its preview -- thorough -- shows the rollback.
+        std::vector<std::string> damagedEntries;
         const bool finished = thorough
-            ? (verifyArchiveTail(*archive, state.record.preLength)
+            ? (verifyArchiveTail(*archive, state.record.preLength, nullptr, nullptr, &damagedEntries)
                // The same rule recoverOnOpen applies on the recovering
                // open: a first backup (preLength 0) that opens with a
                // readable manifest is finished and kept whole, so the
                // preview describes the backup the restore will write,
                // not the empty generation the leftover journal suggests.
-               || finishedFirstBackup(*archive, state.record.preLength))
+               || finishedFirstBackup(*archive, state.record.preLength, damagedEntries))
             : Zip64Reader::tryOpen(*archive).has_value();
         if (finished) {
             return std::nullopt;  // the update finished; only its journal outlived it
