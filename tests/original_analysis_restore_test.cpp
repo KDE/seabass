@@ -127,6 +127,7 @@
 #include "engine_change_fixture.hpp"
 #include "infrastructure/local/cue_origins_file.hpp"
 #include "nothing_else_running.hpp"
+#include "progress_wait.hpp"
 #include "onelibrary_rows_apart.hpp"
 
 using namespace seabass;
@@ -207,22 +208,7 @@ void writeBeatWav(const fs::path &file, int seconds, double bpm, double firstAt 
     writeMonoWav(file, samples);
 }
 
-template <typename Object, typename Signal>
-bool waitFor(Object *object, Signal signal, const std::function<bool()> &done)
-{
-    QSignalSpy spy(object, signal);
-#if defined(_WIN32)
-    // A Windows Debug build imports and analyses several times slower
-    // than Linux (#208): ten minutes there, two elsewhere.
-    constexpr int fiveSecondWaits = 120;
-#else
-    constexpr int fiveSecondWaits = 24;
-#endif
-    for (int i = 0; i < fiveSecondWaits && !done(); ++i) {
-        spy.wait(5000);
-    }
-    return done();
-}
+using seabass::tests::waitFor;
 
 std::string bytesOf(const fs::path &file)
 {
