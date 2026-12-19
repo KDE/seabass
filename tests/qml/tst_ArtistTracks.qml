@@ -106,8 +106,12 @@ TestCase {
         panel.showFor(trackBy(data.artist, data.id));
         const shown = Date.now() - started;
         console.log(data.tag + ": the lookup " + lookup + " ms, the panel " + shown + " ms");
-        verify(lookup < 50, "the lookup took " + lookup + " ms");
-        verify(shown < 50, "the panel took " + shown + " ms");
+        // Before #376 a big artist held the window for about four seconds.
+        // The bound sits far below that and far above a loaded test
+        // machine (60 ms seen with the suites running beside it); what
+        // keeps the work small is the row count checked below.
+        verify(lookup < 500, "the lookup took " + lookup + " ms");
+        verify(shown < 500, "the panel took " + shown + " ms");
 
         const rows = rowsOf(panel);
         compare(rows.length, Math.min(data.others, testCase.listed));
