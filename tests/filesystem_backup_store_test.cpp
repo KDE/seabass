@@ -21,6 +21,7 @@
 #include "infrastructure/file_clock.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
+#include "folder_link.hpp"
 #include "scratch_path.hpp"
 
 #ifndef _WIN32
@@ -1614,6 +1615,38 @@ int main()
         writeFile(manifest, unknown);
         assert(!store.isRestorable(moved.id) && !store.restore(moved.id));
         std::cout << "case: a record with moves is version 5, one without is the 4 it always was OK\n";
+    }
+
+    // A link inside a backup record is taken as a name, never followed:
+    // removing, releasing and pruning records must leave what the link
+    // points at (#186).
+    {
+        fs::remove_all(backupsDir);
+        const fs::path outside = backupsDir.parent_path() / "outside-of-the-records";
+        fs::remove_all(outside);
+        fs::create_directories(outside / "sub");
+        writeFile(outside / "kept.txt", "kept");
+        writeFile(outside / "sub" / "kept-too.txt", "kept too");
+        FilesystemBackupStore store(pathToUtf8(backupsDir));
+        const auto one = store.backup({pathToUtf8(targetFile)}, "one");
+        const auto two = store.backup({pathToUtf8(targetFile)}, "two");
+        const auto three = store.backup({pathToUtf8(targetFile)}, "three");
+        bool linked = true;
+        for (const auto *record : {&one, &two, &three}) {
+            linked = linked && seabass::testing::linkFolder(outside, pathFromUtf8(record->path) / "to-outside").empty();
+        }
+        bool kept = false;
+        if (linked) {
+            const bool removedOne = store.remove(one.id);
+            store.releaseAutomaticBackups(1, {}, nullptr);
+            const auto pruned = store.prune(0);
+            kept = removedOne && pruned.failed == 0 && store.list().empty()
+                   && readFile(outside / "kept.txt") == "kept" && readFile(outside / "sub" / "kept-too.txt") == "kept too";
+        }
+        assert(linked && "the test needs a folder link");
+        assert(kept && "a link inside a record is removed as a name, and what it points at stays");
+        fs::remove_all(outside);
+        std::cout << "case 24 (a link inside a record is removed as a name by remove, release and prune) OK\n";
     }
 
     std::cout << "all cases passed\n";

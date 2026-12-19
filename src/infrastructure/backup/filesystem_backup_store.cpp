@@ -1436,16 +1436,17 @@ application::PruneResult FilesystemBackupStore::prune(size_t keepCount)
     const std::vector<BackupRecord> automatic = pruneCandidates(keepCount);
     application::PruneResult result;
     for (const BackupRecord &record : automatic) {
+        // removeTree() takes links as names and never follows one out of
+        // the record, and it tells what it could not remove. Nothing
+        // removed with no error is the directory having gone already,
+        // which is fine. What is not fine is counting bytes freed for a
+        // record still sitting on the stick: a refusal here (a read-only
+        // folder, a name this filesystem will not resolve for unlink)
+        // used to leave the caller reporting nothing freed and nothing
+        // wrong.
         std::error_code ec;
-        fs::remove_all(pathFromUtf8(record.path), ec);
-        // remove_all() answers "how many did I remove", and 0 with no
-        // error is the directory having gone already -- which is fine,
-        // it is not there any more either way. What is not fine is
-        // counting bytes freed for a record still sitting on the stick:
-        // a refusal here (a read-only folder, a name this filesystem
-        // will not resolve for unlink) used to leave the caller
-        // reporting nothing freed and nothing wrong.
-        if (ec || fs::exists(pathFromUtf8(record.path))) {
+        const auto removal = removeTree(pathFromUtf8(record.path));
+        if (!removal.ok() || fs::exists(longPathSafe(pathFromUtf8(record.path)), ec)) {
             result.failed++;
             continue;
         }
@@ -1483,9 +1484,7 @@ std::uint64_t FilesystemBackupStore::releaseAutomaticBackups(std::uint64_t bytes
         if (spare.contains(automatic[i].id)) {
             continue;
         }
-        std::error_code ec;
-        fs::remove_all(pathFromUtf8(automatic[i].path), ec);
-        if (!ec) {
+        if (removeTree(pathFromUtf8(automatic[i].path)).ok()) {
             freed += automatic[i].sizeBytes;
             if (released) {
                 released->push_back(automatic[i].id);
@@ -2042,15 +2041,13 @@ bool FilesystemBackupStore::remove(const std::string &id)
     if (!fs::is_directory(dir, ec)) {
         return false;
     }
-    // remove_all() answers static_cast<uintmax_t>(-1) on failure, which
-    // is emphatically "> 0", so this used to report a removal that did
-    // not happen. discardBackupsTakenThisSave() counts what it removed
-    // against what stayed, and both sides of that count came from here.
-    const std::uintmax_t removed = fs::remove_all(dir, ec);
-    if (ec || removed == static_cast<std::uintmax_t>(-1)) {
-        return false;
-    }
-    return removed > 0;
+    // A failed removal used to answer "> 0" (remove_all's -1), and so to
+    // report a removal that did not happen. discardBackupsTakenThisSave()
+    // counts what it removed against what stayed, and both sides of that
+    // count came from here. removeTree() tells the failure, and does not
+    // follow a link out of the record.
+    const auto removal = removeTree(dir);
+    return removal.ok() && removal.removed > 0;
 }
 
 }  // namespace seabass::infrastructure::backup
