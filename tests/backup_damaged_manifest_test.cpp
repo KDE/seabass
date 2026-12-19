@@ -24,6 +24,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "infrastructure/paths/utf8_path.hpp"
@@ -208,6 +209,65 @@ void writeStoredArchiveOf(const fs::path &archivePath, const fs::path &pioneerRo
         text = manifest.serialize();
     }
     writer.finish(text, std::move(manifestEntryName), 1);
+}
+
+// A first backup of the fixture's Pioneer folder whose manifest describes exactly its entries (a row for each,
+// the entry's own size, time and CRC), with the stick and label of `like` and the file times `like` has for the
+// same paths, so that a run against the stick finds those files unchanged and carries them. `skewedRow`, when not
+// empty, is the one row whose CRC is not its entry's (a field the stat diff against the stick does not look at):
+// the one fault in the archive, the entries all whole.
+void writeConsistentFirstBackup(const fs::path &archivePath, const fs::path &pioneerRoot, const BackupManifest &like,
+                                const std::string &skewedRow)
+{
+    std::unordered_map<std::string, std::int64_t> times;
+    for (const ManifestRow &row : like.rows) {
+        times[row.path] = row.mtimeUnix;
+    }
+    const auto timeOf = [&](const std::string &path) {
+        const auto found = times.find(path);
+        return found == times.end() ? std::int64_t(1) : found->second;
+    };
+    const auto writeArchive = [&](const fs::path &out, const std::string &manifestText) {
+        PosixArchiveFile file(out, PosixArchiveFile::OpenMode::ReadWrite);
+        Zip64Writer writer(file, {});
+        for (const auto &entry : fs::recursive_directory_iterator(pioneerRoot)) {
+            const std::string path = "PIONEER/" + seabass::pathToGenericUtf8(fs::relative(entry.path(), pioneerRoot));
+            if (entry.is_directory()) {
+                writer.addDirectory(path + "/", timeOf(path));
+                continue;
+            }
+            Zip64Writer::EntrySink sink = writer.beginFile(path, timeOf(path), Compression::Store);
+            const std::string content = readFile(entry.path());
+            sink.write(zip::bytesOf(std::string_view(content)));
+            sink.finish();
+        }
+        writer.finish(manifestText, std::string(ManifestEntryName), like.createdAtUnix);
+    };
+    BackupManifest manifest = like;
+    manifest.rows.clear();
+    const fs::path draft = archivePath.string() + ".draft";
+    writeArchive(draft, manifest.serialize());
+    {
+        PosixArchiveFile file(draft, PosixArchiveFile::OpenMode::ReadOnly);
+        Zip64Reader reader = Zip64Reader::open(file);
+        for (const CentralEntry &entry : reader.entries()) {
+            if (entry.name == ManifestEntryName) {
+                continue;
+            }
+            ManifestRow row;
+            row.kind = entry.isDirectory ? ManifestRow::Kind::Directory : ManifestRow::Kind::File;
+            row.path = entry.isDirectory ? entry.name.substr(0, entry.name.size() - 1) : entry.name;
+            row.size = entry.size;
+            row.mtimeUnix = entry.mtimeUnix;
+            row.crc32 = entry.crc32;
+            if (row.path == skewedRow) {
+                row.crc32 ^= 1;
+            }
+            manifest.rows.push_back(row);
+        }
+    }
+    fs::remove(draft);
+    writeArchive(archivePath, manifest.serialize());
 }
 
 // The manifest's own text with the format version in its header replaced
@@ -894,35 +954,52 @@ int main(int argc, char **argv)
         std::cout << "case 12e (a kept first backup with damage in the manifest only: two backups in a row) OK\n";
     }
 
-    // ---- Manifest damage with rows: no kept archive for a backup to fail on (review of #299) ----
-    // A first backup whose manifest has rows that its entries do not match (a directory row with no entry, a
-    // row that disagrees with its entry, rows for files that are not in it) names no damaged entry, so it
-    // is cut to nothing as it was before #299 and the next backup is a fresh first one, every time. Kept, it
-    // failed each later backup with "carried entry missing".
+    // ---- A manifest fault, alone or beside damaged entries: no kept archive (review of #299) ----
+    // A first backup is kept only when ALL its damage is in entries: the manifest must describe exactly the
+    // entries there are. Otherwise nothing names what to read from the stick again, a backup built on it
+    // fails every time ("manifest row disagrees with the entry"), and it is cut to nothing as before #299, so
+    // the next backup is a fresh first one. Both archives come from the real first backup (`pristine`), so the
+    // one fault each is named after is the only one in it.
     for (const int variant : {0, 1}) {
-        const char *what = variant == 0 ? "a directory row with no entry" : "a row that disagrees with its entry";
-        BackupManifest manifest = *BackupManifest::parse(pristineManifestText);
-        if (variant == 0) {
-            std::optional<ManifestRow> directoryRow;
-            for (const ManifestRow &row : manifest.rows) {
-                if (row.kind == ManifestRow::Kind::Directory) {
-                    directoryRow = row;
-                }
-            }
-            assert(directoryRow && "the backup has a directory row to copy");
-            directoryRow->path = "ghost-directory";
-            manifest.rows.push_back(*directoryRow);
-        } else {
-            for (ManifestRow &row : manifest.rows) {
-                if (row.path == "PIONEER/rekordbox/export.pdb") {
-                    row.size += 1;
-                }
-            }
-        }
+        const char *what = variant == 0 ? "a damaged entry beside another entry's row that disagrees"
+                                        : "a row that disagrees with its entry, no entry damaged";
         for (const bool cancelFirst : {false, true}) {
-            const fs::path path = damagedDir / (std::string("manifest-rows-") + std::to_string(variant)
+            const fs::path path = damagedDir / (std::string("manifest-fault-") + std::to_string(variant)
                                                 + (cancelFirst ? "-cancelled" : "") + ".zip");
-            writeStoredArchiveOf(path, fixturePioneer, manifest.serialize());
+            // Every entry whole and every row right but one (DEVSETTING.DAT's CRC is not its entry's): the one
+            // fault in the archive. The first variant adds damage in another entry, a changed byte of its data.
+            writeConsistentFirstBackup(path, fixturePioneer, *BackupManifest::parse(pristineManifestText),
+                                       "PIONEER/DEVSETTING.DAT");
+            if (variant == 0) {
+                std::string bytes = readFile(path);
+                PosixArchiveFile file(path, PosixArchiveFile::OpenMode::ReadOnly);
+                Zip64Reader reader = Zip64Reader::open(file);
+                std::size_t victim = reader.entries().size();
+                for (std::size_t i = 0; i < reader.entries().size(); ++i) {
+                    const CentralEntry &entry = reader.entries()[i];
+                    if (!entry.isDirectory && entry.name != "PIONEER/DEVSETTING.DAT" && entry.name != "PIONEER/rekordbox/export.pdb"
+                        && entry.name != ManifestEntryName
+                        && entry.method == zip::MethodStore && entry.size > 4) {
+                        victim = i;
+                        break;
+                    }
+                }
+                assert(victim != reader.entries().size() && "the fixture has another file to damage");
+                bytes = withDataByteFlipped(bytes, reader, victim, 2);
+                writeFile(path, bytes);
+            }
+            {
+                // Each variant is what it says: where it is looked at.
+                PosixArchiveFile file(path, PosixArchiveFile::OpenMode::ReadOnly);
+                std::vector<std::string> damaged;
+                bool manifestAgrees = true;
+                std::string error;
+                assert(!verifyArchiveTail(file, 0, &error, nullptr, &damaged, &manifestAgrees));
+                std::cout << "case 12f variant " << variant << ": " << error << "; damaged entries " << damaged.size()
+                          << ", manifest " << (manifestAgrees ? "agrees" : "disagrees") << "\n";
+                assert(!manifestAgrees && "the manifest disagrees with an entry");
+                assert((variant == 0) == !damaged.empty() && "entries are damaged in the first variant only");
+            }
             JournalRecord record;
             record.preLength = 0;
             record.preEocdOffset = 0;
@@ -931,7 +1008,7 @@ int main(int argc, char **argv)
                 journal::write(journalFile, record);
             }
             if (cancelFirst) {
-                // A mending run that does not commit (cancelled, then discarded) must not leave the next one worse off.
+                // A run that does not commit (cancelled, then discarded) must not leave the next one worse off.
                 auto options = backupOptionsFor(stick, path);
                 seabass::application::CancellationToken cancel;
                 options.cancel = cancel;
@@ -953,14 +1030,14 @@ int main(int argc, char **argv)
                               << outcome.message << "\n";
                 }
                 assert(outcome.status != seabass::application::BackupOutcomeStatus::Failed
-                       && "manifest-only damage on a first backup does not fail the backups after it");
+                       && "a manifest fault on a first backup does not fail the backups after it");
             }
             PosixArchiveFile file(path, PosixArchiveFile::OpenMode::ReadOnly);
             Zip64Reader reader = Zip64Reader::open(file);
             for (std::size_t i = 0; i < reader.entries().size(); ++i) {
                 assert((reader.entries()[i].isDirectory || reader.verifyCrc(i)) && "and the archive it ends with is whole");
             }
-            std::cout << "case 12f (" << what << (cancelFirst ? ", a mending run cancelled and discarded first" : "")
+            std::cout << "case 12f (" << what << (cancelFirst ? ", a run cancelled and discarded first" : "")
                       << ": two backups in a row) OK\n";
         }
     }

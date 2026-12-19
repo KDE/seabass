@@ -191,10 +191,6 @@ struct OpenedArchive
     // names. Their rows are left out of `manifest`, so the stat diff takes
     // them for new and they are read from the stick again, not carried.
     std::vector<std::string> damagedEntries;
-    // The archive was kept whole as a finished first backup (recoverOnOpen),
-    // with or without damaged entries found: the manifest and the entries
-    // are then made to agree before anything is carried.
-    bool keptFirstBackup = false;
     std::string error;
 
     const ArchiveFile &readable() const { return settled ? static_cast<const ArchiveFile &>(*settled) : *archive; }
@@ -232,7 +228,6 @@ struct OpenedArchive
                 journal = std::make_unique<PosixArchiveFile>(BackupStick::journalPathFor(options.archivePath),
                                                              PosixArchiveFile::OpenMode::ReadWrite);
                 const RecoveryOutcome recovered = recoverOnOpen(*archive, *journal, false);
-                keptFirstBackup = recovered.action == RecoveryOutcome::Action::KeptWithDamagedEntries;
                 // What an earlier run that did not finish mending left, and what this open found. Written down
                 // again, since only a committed backup of those files settles it.
                 damagedEntries = infrastructure::stick_backup::journal::readDamagedList(options.archivePath);
@@ -348,17 +343,13 @@ struct OpenedArchive
         for (const CentralEntry &entry : reader->entries()) {
             entriesByName.emplace(entry.name, &entry);
         }
-        if (!damagedEntries.empty() || keptFirstBackup) {
-            // Also a row without an entry, or an entry without a row:
-            // whatever the archive does not hold whole is read again. A
-            // database goes as a whole set (the capture takes the set
-            // whenever one of its rows is not carried).
-            const auto isDamaged = [&](const ManifestRow &row) {
-                return std::find(damagedEntries.begin(), damagedEntries.end(), row.path) != damagedEntries.end()
-                    || (entriesByName.count(row.path) == 0
-                        && (row.kind != ManifestRow::Kind::Directory || entriesByName.count(row.path + "/") == 0));
-            };
-            std::erase_if(manifest->rows, isDamaged);
+        if (!damagedEntries.empty()) {
+            // A first backup is kept only for damage in its entries, with the manifest agreeing with them
+            // (recoverOnOpen): their rows go, so the stat diff reads those files from the stick again, and a
+            // database as a whole set (the capture takes the set whenever one of its rows is not carried).
+            std::erase_if(manifest->rows, [&](const ManifestRow &row) {
+                return std::find(damagedEntries.begin(), damagedEntries.end(), row.path) != damagedEntries.end();
+            });
         }
         for (const ManifestRow &row : manifest->rows) {
             rowsByPath.emplace(row.path, &row);
@@ -1467,7 +1458,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
                                                      options.chunkSize);
     ArchiveUpdater &updater = *impl->updater;
     try {
-        if (!opened.damagedEntries.empty() || opened.keptFirstBackup) {
+        if (!opened.damagedEntries.empty()) {
             // Kept until here: a run that ended before this point (the stick not read, cancelled) leaves it for
             // the next. The update's own journal takes its place now, and the damaged files are in this run's plan.
             infrastructure::stick_backup::journal::clear(*opened.journal);

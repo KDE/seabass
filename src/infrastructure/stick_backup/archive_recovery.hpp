@@ -85,6 +85,7 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bo
 // are reported per file by whatever reads the backup next (restore,
 // analysis). recoverOnOpen and the restore's preview (unfinishedUpdate
 // in restore_stick_backup.cpp) both decide with this.
-bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength, const std::vector<std::string> &damagedEntries);
+bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength, const std::vector<std::string> &damagedEntries,
+                         bool manifestAgrees);
 
 }  // namespace seabass::infrastructure::stick_backup

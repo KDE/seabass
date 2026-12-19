@@ -55,7 +55,8 @@ ManifestState readManifestState(const ArchiveFile &archive)
 
 }  // namespace
 
-bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength, const std::vector<std::string> &damagedEntries)
+bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength, const std::vector<std::string> &damagedEntries,
+                         bool manifestAgrees)
 {
     // A first backup leaves nothing to roll back to: cutting the archive
     // to 0 bytes would throw a finished backup away over one damaged
@@ -64,12 +65,14 @@ bool finishedFirstBackup(const ArchiveFile &archive, std::uint64_t preLength, co
     // backup next (restore, analysis). recoverOnOpen and the restore's
     // preview (unfinishedUpdate) both decide with this one helper.
     //
-    // Only for damage in entries: a manifest that disagrees with its
-    // entries (a row with no entry, an entry it does not list, a row that
-    // differs) names nothing that could be read from the stick again, and
-    // a backup built on it fails at its next run. That archive is cut to
-    // nothing as before, and the next backup is a fresh first one.
-    return preLength == 0 && !damagedEntries.empty() && readManifestState(archive).manifestReadable;
+    // Only when ALL its damage is in entries, named, with the manifest
+    // describing exactly the entries there are: a manifest that disagrees
+    // with its entries (a row with no entry, an entry it does not list, a
+    // row that differs), alone or beside damaged entries, names nothing that
+    // could be read from the stick again, and a backup built on it fails at
+    // its next run. That archive is cut to nothing as before, and the next
+    // backup is a fresh first one.
+    return preLength == 0 && !damagedEntries.empty() && manifestAgrees && readManifestState(archive).manifestReadable;
 }
 
 RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bool clearJournalWhenKept)
@@ -93,8 +96,9 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bo
     }
 
     std::vector<std::string> damagedEntries;
+    bool manifestAgrees = true;
     std::string error;
-    if (verifyArchiveTail(archive, record.preLength, &error, nullptr, &damagedEntries)) {
+    if (verifyArchiveTail(archive, record.preLength, &error, nullptr, &damagedEntries, &manifestAgrees)) {
         journal::clear(journalFile);
         outcome.action = RecoveryOutcome::Action::ConfirmedComplete;
         return outcome;
@@ -106,7 +110,7 @@ RecoveryOutcome recoverOnOpen(ArchiveFile &archive, ArchiveFile &journalFile, bo
         outcome.action = RecoveryOutcome::Action::RefusedNewerVersion;
         return outcome;
     }
-    if (finishedFirstBackup(archive, record.preLength, damagedEntries)) {
+    if (finishedFirstBackup(archive, record.preLength, damagedEntries, manifestAgrees)) {
         if (clearJournalWhenKept) {
             journal::clear(journalFile);
         }

@@ -172,7 +172,8 @@ void ArchiveUpdater::abort()
 }
 
 bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error,
-                       const application::CancellationToken *cancel, std::vector<std::string> *damagedEntries)
+                       const application::CancellationToken *cancel, std::vector<std::string> *damagedEntries,
+                       bool *manifestAgrees)
 {
     auto fail = [error](std::string message) {
         if (error != nullptr) {
@@ -245,69 +246,83 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
             }
         }
     }
+    // What is wrong between the manifest and the entries, if anything (empty:
+    // they agree). Asked also when entries are damaged, so that a caller can
+    // tell damage in entries only from damage in the manifest too.
+    const auto manifestFault = [&]() -> std::string {
+        std::string manifestError;
+        std::optional<BackupManifest> manifest;
+        try {
+            // Unchecked, as on a plain open: verifying the tail is about what
+            // the update appended, and a manifest whose CRC is wrong but
+            // whose text still parses describes an archive that is still
+            // whole -- refusing here would roll back an update that finished.
+            manifest = BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), &manifestError);
+        } catch (const ArchiveFormatError &e) {
+            manifestError = e.what();
+        }
+        if (!manifest) {
+            return ("manifest: " + manifestError);
+        }
+        // The manifest entry is the one entry no manifest row describes; its
+        // timestamp is written equal to the manifest's own createdAt.
+        if (reader->entries()[*manifestIndex].mtimeUnix != manifest->createdAtUnix) {
+            return ("manifest entry timestamp disagrees with the manifest header");
+        }
+        // The manifest must describe exactly the archive's entries -- a name
+        // that differs on either side is the CD-corruption case ZIP itself
+        // cannot detect. Entries that describe the archive rather than the
+        // library inside it are the exception, and there are two: the
+        // manifest, and the salvage log a damaged-stick backup carries.
+        std::size_t metadataEntries = 0;
+        for (const CentralEntry &entry : reader->entries()) {
+            if (isArchiveMetadataEntry(entry.name)) {
+                ++metadataEntries;
+            }
+        }
+        if (manifest->rows.size() + metadataEntries != reader->entries().size()) {
+            return ("manifest lists " + std::to_string(manifest->rows.size()) + " rows for "
+                        + std::to_string(reader->entries().size() - metadataEntries) + " entries");
+        }
+        std::unordered_map<std::string, const ManifestRow *> listed;
+        listed.reserve(manifest->rows.size());
+        for (const ManifestRow &row : manifest->rows) {
+            listed.emplace(row.kind == ManifestRow::Kind::Directory ? row.path + "/" : row.path, &row);
+        }
+        for (std::size_t i = 0; i < reader->entries().size(); ++i) {
+            const CentralEntry &entry = reader->entries()[i];
+            if (i == *manifestIndex || isArchiveMetadataEntry(entry.name)) {
+                continue;
+            }
+            auto it = listed.find(entry.name);
+            if (it == listed.end()) {
+                return ("entry not in manifest: " + entry.name);
+            }
+            const ManifestRow &row = *it->second;
+            if ((row.kind == ManifestRow::Kind::Directory) != entry.isDirectory || row.size != entry.size
+                || row.mtimeUnix != entry.mtimeUnix || (!entry.isDirectory && row.crc32 != entry.crc32)) {
+                return ("manifest row disagrees with the entry: " + entry.name);
+            }
+            listed.erase(it);
+        }
+        if (!listed.empty()) {
+            return ("manifest row without an entry: " + listed.begin()->first);
+        }
+
+        return std::string();
+    };
+    const std::string fault = manifestFault();
+    if (manifestAgrees != nullptr) {
+        *manifestAgrees = fault.empty();
+    }
     if (!damaged.empty()) {
         if (damagedEntries != nullptr) {
             *damagedEntries = damaged;
         }
         return fail(firstFailure);
     }
-    std::string manifestError;
-    std::optional<BackupManifest> manifest;
-    try {
-        // Unchecked, as on a plain open: verifying the tail is about what
-        // the update appended, and a manifest whose CRC is wrong but
-        // whose text still parses describes an archive that is still
-        // whole -- refusing here would roll back an update that finished.
-        manifest = BackupManifest::parse(reader->readEntryToStringUnchecked(*manifestIndex), &manifestError);
-    } catch (const ArchiveFormatError &e) {
-        manifestError = e.what();
-    }
-    if (!manifest) {
-        return fail("manifest: " + manifestError);
-    }
-    // The manifest entry is the one entry no manifest row describes; its
-    // timestamp is written equal to the manifest's own createdAt.
-    if (reader->entries()[*manifestIndex].mtimeUnix != manifest->createdAtUnix) {
-        return fail("manifest entry timestamp disagrees with the manifest header");
-    }
-    // The manifest must describe exactly the archive's entries -- a name
-    // that differs on either side is the CD-corruption case ZIP itself
-    // cannot detect. Entries that describe the archive rather than the
-    // library inside it are the exception, and there are two: the
-    // manifest, and the salvage log a damaged-stick backup carries.
-    std::size_t metadataEntries = 0;
-    for (const CentralEntry &entry : reader->entries()) {
-        if (isArchiveMetadataEntry(entry.name)) {
-            ++metadataEntries;
-        }
-    }
-    if (manifest->rows.size() + metadataEntries != reader->entries().size()) {
-        return fail("manifest lists " + std::to_string(manifest->rows.size()) + " rows for "
-                    + std::to_string(reader->entries().size() - metadataEntries) + " entries");
-    }
-    std::unordered_map<std::string, const ManifestRow *> listed;
-    listed.reserve(manifest->rows.size());
-    for (const ManifestRow &row : manifest->rows) {
-        listed.emplace(row.kind == ManifestRow::Kind::Directory ? row.path + "/" : row.path, &row);
-    }
-    for (std::size_t i = 0; i < reader->entries().size(); ++i) {
-        const CentralEntry &entry = reader->entries()[i];
-        if (i == *manifestIndex || isArchiveMetadataEntry(entry.name)) {
-            continue;
-        }
-        auto it = listed.find(entry.name);
-        if (it == listed.end()) {
-            return fail("entry not in manifest: " + entry.name);
-        }
-        const ManifestRow &row = *it->second;
-        if ((row.kind == ManifestRow::Kind::Directory) != entry.isDirectory || row.size != entry.size
-            || row.mtimeUnix != entry.mtimeUnix || (!entry.isDirectory && row.crc32 != entry.crc32)) {
-            return fail("manifest row disagrees with the entry: " + entry.name);
-        }
-        listed.erase(it);
-    }
-    if (!listed.empty()) {
-        return fail("manifest row without an entry: " + listed.begin()->first);
+    if (!fault.empty()) {
+        return fail(fault);
     }
     return true;
 }

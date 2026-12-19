@@ -142,9 +142,13 @@ private:
 // `cancel`, a cancel is noticed between entries and answers false with
 // the error "cancelled". With `damagedEntries`, the names of the entries
 // whose bytes did not verify are collected there; the answer is still
-// false, with the first failure in `error`.
+// false, with the first failure in `error`. With `manifestAgrees`, whether
+// the manifest describes exactly the archive's entries is told there too,
+// also when entries are damaged (the answer for `error` stays the first
+// entry failure then): damage in entries only is what a first backup is
+// kept for (recoverOnOpen).
 bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error = nullptr,
                        const application::CancellationToken *cancel = nullptr,
-                       std::vector<std::string> *damagedEntries = nullptr);
+                       std::vector<std::string> *damagedEntries = nullptr, bool *manifestAgrees = nullptr);
 
 }  // namespace seabass::infrastructure::stick_backup
