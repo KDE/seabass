@@ -860,8 +860,9 @@ Page {
         onActivated: root.trackImportController.cancel()
     }
     // `files` into `playlist` ("" for none), which the save makes when
-    // `create`; atIndex below 0 for its end.
-    function importFiles(files, playlist, create, atIndex) {
+    // `create`; atIndex below 0 for its end. `titles`: the playlist's,
+    // where the row it was asked on is known; else those of its one row.
+    function importFiles(files, playlist, create, atIndex, titles) {
         // Own Recordings' playlist, whichever way the files came: made by
         // the same save in every library that lacks it, the files then in
         // it in all of them (TrackImportController::
@@ -897,7 +898,8 @@ Page {
                                      true, qsTr("Not imported"));
             return;
         }
-        root.trackImportController.importFiles(root.rekordboxPath, root.enginePath, files, playlist, create, atIndex);
+        root.trackImportController.importFiles(root.rekordboxPath, root.enginePath, files, playlist, create, atIndex,
+                                               create ? [] : (titles !== undefined ? titles : root.playlistTitles(playlist)));
     }
     // The dropped files go into a playlist still to be named.
     function importIntoNewPlaylist(files) {
@@ -928,17 +930,19 @@ Page {
         id: importFileDialog
         objectName: "importFileDialog"
         property string playlist: ""
+        property var titles: []
         title: qsTr("Import tracks")
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("Audio files (%1)").arg(root.trackImportController.fileDialogFilter()), qsTr("All files (*)")]
-        onAccepted: root.importFiles(selectedFiles, importFileDialog.playlist, false, -1)
+        onAccepted: root.importFiles(selectedFiles, importFileDialog.playlist, false, -1, importFileDialog.titles)
     }
     FolderDialog {
         id: importFolderDialog
         objectName: "importFolderDialog"
         property string playlist: ""
+        property var titles: []
         title: qsTr("Import a folder of tracks")
-        onAccepted: root.importFiles([selectedFolder], importFolderDialog.playlist, false, -1)
+        onAccepted: root.importFiles([selectedFolder], importFolderDialog.playlist, false, -1, importFolderDialog.titles)
     }
     SeabassDialog {
         id: importPlaylistDialog
@@ -2126,6 +2130,7 @@ Page {
             text: qsTr("Import tracks...")
             onTriggered: {
                 importFileDialog.playlist = playlistMenu.playlist;
+                importFileDialog.titles = root.playlistTitles(playlistMenu.playlist, playlistMenu.treeIndex);
                 importFileDialog.open();
             }
         }
@@ -2139,6 +2144,7 @@ Page {
             text: qsTr("Import a folder...")
             onTriggered: {
                 importFolderDialog.playlist = playlistMenu.playlist;
+                importFolderDialog.titles = root.playlistTitles(playlistMenu.playlist, playlistMenu.treeIndex);
                 importFolderDialog.open();
             }
         }

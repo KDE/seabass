@@ -893,7 +893,8 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
 }
 
 bool TrackImportController::importFiles(const QString &rekordboxPath, const QString &enginePath,
-                                        const QVariantList &files, const QString &playlist, bool create, int atIndex)
+                                        const QVariantList &files, const QString &playlist, bool create, int atIndex,
+                                        const QStringList &titles)
 {
     ImportRequest request;
     if (!requestFor(files, request)) {
@@ -907,6 +908,13 @@ bool TrackImportController::importFiles(const QString &rekordboxPath, const QStr
         into.create = create;
         if (atIndex >= 0) {
             into.atIndex = atIndex;
+        }
+        if (!create && !titles.isEmpty() && titles.join(QLatin1Char('/')) == playlist) {
+            std::vector<std::string> wanted;
+            for (const QString &title : titles) {
+                wanted.push_back(title.toStdString());
+            }
+            into.wanted = domain::PlaylistPath::of(std::move(wanted));
         }
         request.playlist = into;
     }
@@ -1047,9 +1055,15 @@ bool TrackImportController::start(ImportRequest request, bool replacesStaged, bo
         // (onPrepared), so an offer that is cancelled or refused costs
         // nothing.
         const auto into = [](const ImportRequest &r) { return r.playlist ? r.playlist->path : std::string(); };
+        // Two that only read the same are not one playlist (#324); one
+        // asked for without titles is the one every library has.
+        const auto another = [](const ImportRequest &a, const ImportRequest &b) {
+            return a.playlist && b.playlist && a.playlist->wanted && b.playlist->wanted
+                   && *a.playlist->wanted != *b.playlist->wanted;
+        };
         const bool oursOnly = !m_staged.empty() && m_session->pendingCount() == static_cast<int>(m_staged.size());
         if (oursOnly && request.rekordboxPath == m_request.rekordboxPath && request.enginePath == m_request.enginePath
-            && into(request) == into(m_request)) {
+            && into(request) == into(m_request) && !another(request, m_request)) {
             // The staged batch's own offer again needs nothing joined.
             if (!replacesStaged) {
                 ImportRequest joined = m_request;

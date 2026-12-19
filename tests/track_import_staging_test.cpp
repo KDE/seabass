@@ -512,6 +512,68 @@ int main(int argc, char **argv)
     std::cout << "case 4i (made where missing: only in the libraries that lack it, nowhere when none does; a folder "
                  "or a name held twice refused; the set without it unchanged) OK\n";
 
+    // 4j. "Odd/Kid" is Kid in the folder Odd for rekordbox and OneLibrary,
+    //     and one top-level playlist of that name for Engine (#324): no
+    //     library lacks the path, and yet nothing is staged into it. Where
+    //     the three agree, the tracks go in as before.
+    {
+        const testing::EngineChangeStick twins = testing::makeEngineChangeStick(fixture, "track_import_staging_twins");
+        testing::levelImportCounter(twins);
+        const QString pioneerQ = twins.pioneerPath();
+        const QString engineQ = twins.enginePath();
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(twins.pioneer / "rekordbox" / "export.pdb"));
+            const auto odd = rows.createPlaylist(0, "Odd", true);
+            rows.createPlaylist(odd, "Kid", false);
+            rows.createPlaylist(odd, "Same", false);
+            assert(rows.commit());
+            infrastructure::onelibrary::OneLibraryCueWriter writer(pathToUtf8(twins.pioneer));
+            writer.createPlaylist("", "Odd", true);
+            writer.createPlaylist("Odd", "Kid", false);
+            writer.createPlaylist("Odd", "Same", false);
+            auto db = djinterop::engine::load_database(twins.engineUtf8());
+            db.create_root_playlist("Odd/Kid");
+            db.create_root_playlist("Odd").create_sub_playlist("Same");
+        }
+        ImportTarget there{pathToQString(twins.root), pioneerQ, engineQ, AllThree};
+        domain::ImportPlan one;
+        one.entries.push_back(offer(computer, "k.mp3", "K", "Contents/Stager/Twins/k.mp3"));
+        const auto stage = [&](const ImportPlaylist &playlist) {
+            return stageTrackImport(one, there, tags, probe, "2026-11-25", playlist);
+        };
+        for (const std::optional<int> at : {std::optional<int>(), std::optional<int>(0)}) {
+            const StagedImport into = stage({"Odd/Kid", false, at});
+            assert(into.changes.empty() && into.refusal.find("different playlists") != std::string::npos);
+        }
+        // Told which is meant: the library it is another one in is named.
+        ImportPlaylist told{"Odd/Kid", false, std::nullopt};
+        told.wanted = domain::PlaylistPath::of({"Odd", "Kid"});
+        const StagedImport toldInto = stage(told);
+        assert(toldInto.changes.empty()
+               && toldInto.refusal.find("in Engine it is another playlist that reads the same") != std::string::npos);
+        // One playlist in all three: the first at its end, the second at
+        // its top.
+        std::vector<std::string> inIt;
+        for (const char *name : {"k", "top"}) {
+            domain::ImportPlan next;
+            next.entries.push_back(offer(computer, std::string(name) + ".mp3", name,
+                                         "Contents/Stager/Twins/" + std::string(name) + ".mp3"));
+            ImportPlaylist into{"Odd/Same", false, inIt.empty() ? std::optional<int>() : std::optional<int>(0)};
+            into.wanted = domain::PlaylistPath::of({"Odd", "Same"});
+            const StagedImport same = stageTrackImport(next, there, tags, probe, "2026-11-25", into);
+            assert(same.refusal.empty() && same.note.empty() && !same.changes.empty());
+            const SaveLoopResult saved = testing::saveChanges(same.changes, pioneerQ, engineQ);
+            assert(saved.error.isEmpty() && saved.skippedIds.isEmpty());
+            inIt.insert(inIt.begin(),
+                        pathToUtf8(twins.root / "Contents" / "Stager" / "Twins" / (std::string(name) + ".mp3")));
+        }
+        assert(playlistOf(infrastructure::rekordbox::KaitaiRekordboxReader(pathToUtf8(twins.pioneer)), "Odd/Same") == inIt);
+        assert(playlistOf(infrastructure::onelibrary::OneLibraryReader(pathToUtf8(twins.pioneer)), "Odd/Same") == inIt);
+        assert(playlistOf(infrastructure::engine::LibdjinteropEngineReader(twins.engineUtf8()), "Odd/Same") == inIt);
+    }
+    std::cout << "case 4j (a path that is another playlist in one library: nothing staged; one playlist in folders "
+                 "in all three: in it) OK\n";
+
     // 4g. An export.pdb whose playlist-entries table cannot start a new
     //     page: the move of the run to its place would rewrite the
     //     playlist onto pages the table cannot have. Rehearsed, it is not

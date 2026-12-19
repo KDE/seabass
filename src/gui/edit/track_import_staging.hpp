@@ -15,6 +15,7 @@
 
 #include "application/ports/track_metadata_probe.hpp"
 #include "application/ports/track_tag_reader.hpp"
+#include "domain/playlist_path.hpp"
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -71,6 +72,10 @@ struct ImportPlaylist
     // Empty: the playlist is found by `path`, and one made is made at the
     // top level.
     std::vector<std::string> titles;
+    // One found by `path`: which playlist of that path is meant (#324).
+    // A library where the path is another one refuses the import. None:
+    // the one every library has there, refused when they differ.
+    std::optional<domain::PlaylistPath> wanted;
 };
 
 // A file the plan would import that is left out of the save, and why, in

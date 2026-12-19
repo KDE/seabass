@@ -115,7 +115,10 @@ TestCase {
             function importWhatFits() { calls.push(["importWhatFits"]); return true; }
             function importNothing() { calls.push(["importNothing"]); }
             signal tracksImported()
-            function importFiles(rekordboxPath, enginePath, files, playlist, create, atIndex) {
+            // The playlist's titles, as the last import named them (#324).
+            property var titlesAsked: null
+            function importFiles(rekordboxPath, enginePath, files, playlist, create, atIndex, titles) {
+                titlesAsked = titles;
                 calls.push(["import", rekordboxPath, enginePath, files.map(f => f.toString()), playlist, create, atIndex]);
                 return true;
             }
@@ -263,6 +266,16 @@ TestCase {
     readonly property var twoFiles: ["file:///home/dj/a.mp3", "file:///home/dj/b.wav"]
     readonly property var stick: ["/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library"]
 
+    // Rows for the playlist list, which an empty library has none of.
+    Component {
+        id: rowsComponent
+        QtObject {
+            property var playlistTreeRows: []
+            property var playlistNames: playlistTreeRows.filter(r => r.playlist).map(r => r.path)
+            property var playlistTrackCounts: ({})
+        }
+    }
+
     // Experimental off: no menu entry, and neither list takes a file.
     function test_withoutExperimentalThereIsNoWayIn() {
         const page = makePage(false);
@@ -382,6 +395,32 @@ TestCase {
         compare(JSON.stringify(page.trackImportController.calls),
                 JSON.stringify([["import"].concat(testCase.stick, [testCase.twoFiles, "Peak", false, -1]),
                                 ["import"].concat(testCase.stick, [testCase.crate, "", false, -1])]));
+    }
+
+    // An import says which playlist it is for by its titles (#324): from
+    // the row asked on, and none where two rows read the same.
+    function test_anImportNamesItsPlaylistByTitles() {
+        const page = makePage(true);
+        const list = findChild(page, "playlistList");
+        const row = (path, name, depth, folder) => ({path: path, key: path, name: name, depth: depth, folder: folder,
+                                                     playlist: !folder, parent: ""});
+        list.scanController = createTemporaryObject(rowsComponent, testCase, {playlistTreeRows: [
+            row("Odd/Kid", "Odd/Kid", 0, false), row("Odd", "Odd", 0, true), row("Odd/Kid", "Kid", 1, false),
+            row("Odd/Same", "Same", 1, false), row("Up/Down", "Up/Down", 0, false)]});
+        const asked = () => JSON.stringify(page.trackImportController.titlesAsked);
+        list.filesDropped("Odd/Same", testCase.twoFiles);
+        compare(asked(), JSON.stringify(["Odd", "Same"]));
+        list.filesDropped("Up/Down", testCase.twoFiles);
+        compare(asked(), JSON.stringify(["Up/Down"]));
+        list.filesDropped("Odd/Kid", testCase.twoFiles);
+        compare(asked(), "[]", "two rows: the import looks, and refuses when it cannot tell");
+        for (const [index, titles] of [[0, ["Odd/Kid"]], [2, ["Odd", "Kid"]]]) {
+            compare(JSON.stringify(page.playlistTitles("Odd/Kid", index)), JSON.stringify(titles));
+            page.importFiles(testCase.twoFiles, "Odd/Kid", false, -1, page.playlistTitles("Odd/Kid", index));
+            compare(asked(), JSON.stringify(titles));
+        }
+        page.importFiles(testCase.twoFiles, "New", true, -1);
+        compare(asked(), "[]", "one to be made is at the top level");
     }
 
     // Dropped on the empty part of the list, the files go into a new

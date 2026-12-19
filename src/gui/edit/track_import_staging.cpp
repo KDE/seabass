@@ -65,6 +65,9 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
     }
 
     StagedImport staged;
+    // Which playlist it is, for the save to check again (#324); nothing
+    // for one the save makes, or finds by its titles.
+    OnlyPlaylist only;
     if (playlist) {
         const QString name = QString::fromStdString(playlist->path);
         // With its titles, the playlist is found by them (#347): a title
@@ -120,6 +123,24 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             staged.refusal = "The playlist \"" + playlist->path + "\" is not in every library on the stick (not in "
                              + names(lacking) + "), so the tracks would be listed in some libraries and not in others.";
             return staged;
+        }
+        if (!makes && !byTitles) {
+            // Every library has the path; it may be another playlist in
+            // one of them, and the tracks are for one playlist only.
+            const PlaylistReach reach = trackEditReach(where, playlist->wanted);
+            if (!reach.undecided.isEmpty()) {
+                staged.refusal = "\"" + playlist->path + "\" names different playlists in " + names(reach.undecided)
+                                 + ", and Seabass cannot tell which one the tracks are for. Rename one of them and Save, "
+                                   "then import again.";
+                return staged;
+            }
+            if (!reach.others.isEmpty()) {
+                staged.refusal = "The playlist \"" + playlist->path + "\" is not in every library on the stick: in "
+                                 + names(reach.others) + " it is another playlist that reads the same. Rename one of "
+                                   "them and Save, then import again.";
+                return staged;
+            }
+            only.path = reach.path;
         }
         if (byTitles && !where.folders.isEmpty()) {
             staged.refusal = "\"" + playlist->path + "\" is a folder in " + names(where.folders)
@@ -352,6 +373,7 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
             if (importTitlesSpell(playlist->titles, playlist->path)) {
                 entry->findByTitles(playlist->titles);
             }
+            entry->onlyOf(only);
             if (one.import) {
                 // "/Contents/..." is what the import's own unit key is made of.
                 entry->tieTo(one.import->unitKeys().last());
@@ -365,8 +387,10 @@ StagedImport stageTrackImport(const domain::ImportPlan &plan, const ImportTarget
         // that cannot take the move keeps the tracks at its end, said in
         // `note`, rather than costing the import.
         if (const std::string why = rehearsal.place(*playlist->atIndex); why.empty()) {
-            staged.changes.push_back(std::make_shared<PlaceInPlaylistChange>(
-                target.pioneerRoot, target.enginePath, playlist->path, placed, *playlist->atIndex, target.libraries));
+            auto place = std::make_shared<PlaceInPlaylistChange>(target.pioneerRoot, target.enginePath, playlist->path,
+                                                                 placed, *playlist->atIndex, target.libraries);
+            place->onlyOf(only);
+            staged.changes.push_back(std::move(place));
         } else {
             staged.note = "The tracks go to the end of \"" + playlist->path + "\", not to the place asked for: " + why
                           + ".";

@@ -408,10 +408,13 @@ public:
     // Engine Library folder enginePath (either may be empty). `playlist`:
     // the playlist they go into, "" for none; `create`: the save makes it
     // (a name, at the top level); `atIndex`: where the first goes in it,
-    // from 0, below 0 for the end. False, with errorMessage, for an offer
-    // refused at once.
+    // from 0, below 0 for the end. `titles`: the playlist's from the top
+    // level down, where the page knows them: which one it is when two read
+    // the same (#324). False, with errorMessage, for an offer refused at
+    // once.
     Q_INVOKABLE bool importFiles(const QString &rekordboxPath, const QString &enginePath, const QVariantList &files,
-                                 const QString &playlist = QString(), bool create = false, int atIndex = -1);
+                                 const QString &playlist = QString(), bool create = false, int atIndex = -1,
+                                 const QStringList &titles = {});
     // As importFiles(), into `playlist` made by the save in every library
     // that lacks it (ImportPlaylist::createWhereMissing), for Browse's
     // Own Recordings: a playlist the person did not name, which a library
