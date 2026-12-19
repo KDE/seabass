@@ -509,17 +509,18 @@ VacuumedSet vacuumDbSet(const Zip64Reader &source, std::size_t mainIndex, const 
 
     // The unpacked set must not go back into the archive: the vacuumed
     // output stands alone.
-    const auto inputRemoval = infrastructure::removeTree(inputDir);
+    const auto inputRemoval = infrastructure::removeTree(inputDir, setDir);
     if (!inputRemoval.ok()) {
-        throw ArchiveFormatError("could not remove the unpacked copy of " + name + ": " + inputRemoval.error.message()
-                                 + " (" + pathToUtf8(inputRemoval.failedAt) + ")");
+        throw ArchiveFormatError("could not remove the unpacked copy of " + name + ": " + inputRemoval.why()
+                                 + ". The backup is unchanged; delete " + pathToUtf8(setDir) + " yourself and vacuum again");
     }
     for (const auto &entry : fs::directory_iterator(setDir, ec)) {
         if (entry.path() != outputPath) {
-            const auto removal = infrastructure::removeTree(entry.path());
+            const auto removal = infrastructure::removeTree(entry.path(), setDir);
             if (!removal.ok()) {
                 throw ArchiveFormatError("could not remove " + pathToUtf8(entry.path()) + " beside the vacuumed copy of "
-                                         + name + ": " + removal.error.message());
+                                         + name + ": " + removal.why() + ". The backup is unchanged; delete "
+                                         + pathToUtf8(setDir) + " yourself and vacuum again");
             }
         }
     }
@@ -744,10 +745,11 @@ VacuumResult vacuumArchive(const Zip64Reader &source, const BackupManifest &mani
                 }
                 // Packed: the set's folder goes now, so the working folder never
                 // holds more than the one set being vacuumed and its output.
-                const auto setRemoval = infrastructure::removeTree(setDir);
+                const auto setRemoval = infrastructure::removeTree(setDir, workDir);
                 if (!setRemoval.ok()) {
-                    throw ArchiveFormatError("could not remove the vacuum working folder: " + setRemoval.error.message()
-                                             + " (" + pathToUtf8(setRemoval.failedAt) + ")");
+                    throw ArchiveFormatError("could not remove the vacuum working folder: " + setRemoval.why()
+                                             + ". The backup is unchanged; delete " + pathToUtf8(workDir)
+                                             + " yourself and vacuum again");
                 }
                 ManifestRow updatedRow = *row;
                 updatedRow.size = written.size;

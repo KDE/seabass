@@ -1649,6 +1649,72 @@ int main()
         std::cout << "case 24 (a link inside a record is removed as a name by remove, release and prune) OK\n";
     }
 
+    // A record id is a name inside the store, never a way out of it: with
+    // "door" a link in the store's folder, remove("door/victim") would
+    // delete victim in the folder door leads to, and "../x" a folder beside
+    // the store. And a store folder the user made a link (moved elsewhere,
+    // linked back) still prunes, releases and removes; refusing that would
+    // make every prune quietly free nothing (#186).
+    {
+        fs::remove_all(backupsDir);
+        fs::create_directories(backupsDir);
+        const fs::path outside = root / "outside-of-the-store";
+        fs::remove_all(outside);
+        writeFile(outside / "victim" / "kept.txt", "kept");
+        writeFile(backupsDir.parent_path() / "beside" / "kept.txt", "kept beside");
+        const bool linked = seabass::testing::linkFolder(outside, backupsDir / "door").empty();
+        assert(linked && "the test needs a folder link");
+        FilesystemBackupStore store(pathToUtf8(backupsDir));
+        const bool removedThroughLink = store.remove("door/victim");
+        const bool removedBeside = store.remove("../beside");
+        assert(!removedThroughLink && "a record id reaching through a link is refused");
+        assert(!removedBeside && "a record id leading out of the store is refused");
+        assert(readFile(outside / "victim" / "kept.txt") == "kept");
+        assert(readFile(backupsDir.parent_path() / "beside" / "kept.txt") == "kept beside");
+        fs::remove(backupsDir / "door");
+        fs::remove_all(outside);
+        fs::remove_all(backupsDir.parent_path() / "beside");
+
+        // The store's folder itself a link.
+        fs::remove_all(backupsDir);
+        const fs::path moved = root / "backups-moved-elsewhere";
+        fs::remove_all(moved);
+        fs::create_directories(moved);
+        assert(seabass::testing::linkFolder(moved, backupsDir).empty());
+        {
+            FilesystemBackupStore linkedStore(pathToUtf8(backupsDir));
+            const auto one = linkedStore.backup({pathToUtf8(targetFile)}, "one");
+            const auto two = linkedStore.backup({pathToUtf8(targetFile)}, "two");
+            const auto three = linkedStore.backup({pathToUtf8(targetFile)}, "three");
+            const auto four = linkedStore.backup({pathToUtf8(targetFile)}, "four");
+            assert(linkedStore.list().size() == 4);
+            // An empty id names the store's own folder, not a record in it.
+            assert(!linkedStore.remove(""));
+            assert(!linkedStore.remove("."));
+            assert(linkedStore.list().size() == 4);
+            assert(linkedStore.remove(one.id));
+            assert(linkedStore.releaseAutomaticBackups(1, {}, nullptr) > 0);
+            const auto pruned = linkedStore.prune(1);
+            assert(pruned.removed == 1 && pruned.failed == 0);
+            // Which one is left depends on how the ids sort within one
+            // second; that one is left, and only it, is what counts.
+            const auto left = linkedStore.list();
+            assert(left.size() == 1);
+            std::size_t inTheRealFolder = 0;
+            for (const auto &entry : fs::directory_iterator(moved)) {
+                inTheRealFolder += entry.is_directory() ? 1 : 0;
+            }
+            assert(inTheRealFolder == 1);
+            (void) two;
+            (void) three;
+            (void) four;
+        }
+        fs::remove(backupsDir);
+        fs::remove_all(moved);
+        std::cout << "case 25 (a record id through a link or out of the store is refused; a linked store folder "
+                     "still removes) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

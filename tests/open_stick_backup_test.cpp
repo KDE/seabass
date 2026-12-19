@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "folder_link.hpp"
 #include "scratch_path.hpp"
@@ -332,6 +333,35 @@ int main(int argc, char **argv)
         assert(fs::exists(outside / "kept.txt"));
         assert(fs::exists(outside / "sub" / "kept-too.txt"));
         std::cout << "case 5f (links inside the leftovers are removed as names, never followed) OK\n";
+    }
+
+    // The leftovers are removed only inside the folder the caches live in,
+    // and that folder may itself be a link (a cache folder the user moved to
+    // another disk and linked back): the leftovers beside a cache reached
+    // through it are still cleared, and the open still works (#186).
+    {
+        const fs::path linkedCaches = scratch / "caches-through-a-link";
+        assert(seabass::testing::linkFolder(browseCache, linkedCaches).empty());
+        const fs::path viaLink = linkedCaches / "open-backup-test-via-link";
+        const auto first = OpenStickBackup::execute(archivePath, viaLink);
+        assert(first.error.empty());
+        const fs::path retired = fs::path(viaLink).concat(".old");
+        const fs::path partial = fs::path(viaLink).concat(".partial");
+        for (const fs::path &leftover : {retired, partial}) {
+            fs::create_directories(leftover / "inner");
+            std::ofstream(leftover / "inner" / "stale.txt") << "stale";
+        }
+        const auto reopened = OpenStickBackup::execute(archivePath, viaLink);
+        if (!reopened.error.empty()) {
+            std::cerr << "open through a linked cache folder: " << reopened.error << "\n";
+        }
+        assert(reopened.error.empty());
+        assert(!fs::exists(retired));
+        assert(!fs::exists(partial));
+        assert(fs::exists(viaLink / "PIONEER" / "rekordbox" / "export.pdb"));
+        seabass::infrastructure::removeTreeBestEffort(viaLink);
+        fs::remove(linkedCaches);
+        std::cout << "case 5g (a cache folder that is a link still has its leftovers cleared) OK\n";
     }
 
     // The marker names the directory it was written for. Copy the cache

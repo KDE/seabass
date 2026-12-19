@@ -294,7 +294,7 @@ bool writeManifest(const fs::path &dir, const Manifest &manifest)
 // whole. If even that fails the record is removed: an archive with bytes
 // after its end-of-central-directory lists as restorable and then is
 // not, which is worse than no record.
-void cutArchiveBackTo(const fs::path &dir, std::uint64_t length)
+void cutArchiveBackTo(const fs::path &base, const fs::path &dir, std::uint64_t length)
 {
     const fs::path archivePath = dir / ArchiveFileName;
     // Only an archive that grew needs cutting. One that could not even be
@@ -317,7 +317,7 @@ void cutArchiveBackTo(const fs::path &dir, std::uint64_t length)
     } catch (...) {
         // A failure cleanup: no link is followed, and what stays is not
         // told, the error being thrown or lost here matters more.
-        (void) removeTreeBestEffort(dir);
+        (void) removeTreeBestEffort(dir, base);
     }
 }
 
@@ -504,7 +504,7 @@ void sweepDeadRecords(const fs::path &base)
         }
         // An orphan record: no link is followed. What stays is told, and
         // the next scan tries again.
-        (void) removeTreeBestEffort(entry.path());
+        (void) removeTreeBestEffort(entry.path(), base);
         std::error_code stayEc;
         if (fs::exists(longPathSafe(entry.path()), stayEc)) {
             std::fprintf(stderr, "backup store: could not remove the orphan record %s\n", pathToUtf8(entry.path()).c_str());
@@ -523,6 +523,23 @@ struct FilesystemBackupStore::OpenedArchive
     std::string repair;                               // the torn-append note, if there was one
     std::vector<std::size_t> indexes;                 // one per manifest entry, in order
 };
+
+// A record that stayed on removal, told on stderr: prune, release and
+// remove answer with counts and a yes or no, and a refusal must still say
+// what stayed, why, and what to do.
+namespace
+{
+void tellRecordStayed(const std::string &id, const TreeRemoval &removal)
+{
+    if (removal.ok()) {
+        return;
+    }
+    std::fprintf(stderr,
+                 "backup store: backup %s was not removed: %s. Remove it yourself in the backups folder if it should "
+                 "go.\n",
+                 id.c_str(), removal.why().c_str());
+}
+}  // namespace
 
 // The stick this store lives on: baseDirectory is <stick>/Seabass/backups.
 fs::path FilesystemBackupStore::stickRoot() const
@@ -722,7 +739,7 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
     } catch (...) {
         // A failure cleanup: no link is followed, and what stays is not
         // told, the error being thrown or lost here matters more.
-        (void) removeTreeBestEffort(dir);
+        (void) removeTreeBestEffort(dir, m_baseDirectory);
         throw;
     }
 
@@ -1163,7 +1180,7 @@ BackupRecord FilesystemBackupStore::addToArchive(const std::string &id, const st
             throw std::runtime_error("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
         }
     } catch (...) {
-        cutArchiveBackTo(dir, archiveBefore);
+        cutArchiveBackTo(m_baseDirectory, dir, archiveBefore);
         throw;
     }
     stateFor(dir).sizeBytes = archiveBytes;
@@ -1454,8 +1471,9 @@ application::PruneResult FilesystemBackupStore::prune(size_t keepCount)
         // used to leave the caller reporting nothing freed and nothing
         // wrong.
         std::error_code ec;
-        const auto removal = removeTree(pathFromUtf8(record.path));
+        const auto removal = removeTree(pathFromUtf8(record.path), m_baseDirectory);
         if (!removal.ok() || existsAsWindowsSaysIt(longPathSafe(pathFromUtf8(record.path)), ec) || ec) {
+            tellRecordStayed(record.id, removal);
             result.failed++;
             continue;
         }
@@ -1493,11 +1511,14 @@ std::uint64_t FilesystemBackupStore::releaseAutomaticBackups(std::uint64_t bytes
         if (spare.contains(automatic[i].id)) {
             continue;
         }
-        if (removeTree(pathFromUtf8(automatic[i].path)).ok()) {
+        const auto removal = removeTree(pathFromUtf8(automatic[i].path), m_baseDirectory);
+        if (removal.ok()) {
             freed += automatic[i].sizeBytes;
             if (released) {
                 released->push_back(automatic[i].id);
             }
+        } else {
+            tellRecordStayed(automatic[i].id, removal);
         }
     }
     return freed;
@@ -2054,8 +2075,13 @@ bool FilesystemBackupStore::remove(const std::string &id)
     // report a removal that did not happen. discardBackupsTakenThisSave()
     // counts what it removed against what stayed, and both sides of that
     // count came from here. removeTree() tells the failure, and does not
-    // follow a link out of the record.
-    const auto removal = removeTree(dir);
+    // follow a link out of the record. Nor into one: `id` comes from the
+    // caller, and "door/victim" with door a link, or "../x", names a
+    // folder outside the store; removeTree(dir, base) refuses both.
+    const auto removal = removeTree(dir, m_baseDirectory);
+    if (!removal.ok()) {
+        tellRecordStayed(id, removal);
+    }
     return removal.ok() && removal.removed > 0;
 }
 

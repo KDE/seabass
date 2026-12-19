@@ -73,6 +73,10 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
     // rather than after all of it.
     fs::path retired = cacheRoot;
     retired += ".old";
+    // The leftovers are removed only inside the folder the caches live in
+    // (the browsed-backups folder), never through a link on the way to
+    // them; that folder itself may be a link the user made.
+    const fs::path cachesFolder = cacheRoot.parent_path();
     std::error_code ec;
     if (fs::exists(retired, ec)) {
         if (!fs::exists(cacheRoot, ec)) {
@@ -86,7 +90,12 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
             // removeTree, not remove_all: a link inside the old copy goes as
             // a name, never followed into what it leads to, and a failure is
             // told with the entry that stayed.
-            const auto cleared = infrastructure::removeTree(retired);
+            const auto cleared = infrastructure::removeTree(retired, cachesFolder);
+            if (cleared.error.category() == infrastructure::treeRemovalCategory()) {
+                result.error = "A previous copy of this backup could not be cleared away: " + cleared.why()
+                               + ". Delete " + pathToUtf8(retired) + " yourself and open the backup again.";
+                return result;
+            }
             if (!cleared.ok() || fs::exists(retired, ec)) {
                 result.error = "A previous copy of this backup could not be cleared away (" + pathToUtf8(retired)
                                + "). Something still has a file in it open, possibly a scan of this "
@@ -119,10 +128,10 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
     // with the marker missing.
     fs::path staging = cacheRoot;
     staging += ".partial";
-    const auto stagingCleared = infrastructure::removeTree(staging);
+    const auto stagingCleared = infrastructure::removeTree(staging, cachesFolder);
     if (!stagingCleared.ok()) {
-        result.error = "Could not clear the staging directory for the backup: " + stagingCleared.error.message()
-                       + " (" + pathToUtf8(stagingCleared.failedAt) + ")";
+        result.error = "Could not clear the staging directory for the backup: " + stagingCleared.why() + ". Delete "
+                       + pathToUtf8(staging) + " yourself and open the backup again.";
         return result;
     }
     fs::create_directories(staging, ec);
@@ -251,7 +260,7 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
         // Best effort: a file still open in the retired tree just delays
         // its removal to the next open; the live cache is complete either
         // way.
-        (void) infrastructure::removeTreeBestEffort(retired);
+        (void) infrastructure::removeTreeBestEffort(retired, cachesFolder);
     }
 
     result.libraryRoot = cacheRoot;
