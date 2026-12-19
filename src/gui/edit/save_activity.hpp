@@ -33,10 +33,13 @@ public:
     Scope &operator=(const Scope &) = delete;
 };
 
-// Progress: the stage the worker is in ("loop: undo copy"), the change it
-// has begun (1-based `number` of `total`, its id). Each is a sign of life.
+// Progress: the stage the worker is in ("loop: undo copy"; one that begins "waiting:" is a wait the page
+// says, for the stick, for another program's file or for background reads, and is reported as such, not as a
+// stall), the change it has begun (1-based `number` of `total`, its id). Each is a sign of life.
 void stage(const QString &what);
 void change(std::size_t number, std::size_t total, const QString &id);
+// The changes are over: later stages name no change.
+void changesOver();
 
 // What every running save is doing now, one per line, for a test that
 // gives up waiting: "stage ..., change 1201 of 1467 (artwork:engine:1307),

@@ -8,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "gui/edit/save_loop.hpp"
 #include "infrastructure/durable_file_write.hpp"
@@ -54,9 +55,23 @@ public:
     {
         const std::lock_guard<std::mutex> guard(m_lock);
         if (const auto it = m_records.find(std::this_thread::get_id()); it != m_records.end()) {
-            it->second.stage = what;
-            it->second.last = Clock::now();
-            it->second.lastSaid = Clock::time_point::min();
+            // The same stage said again (a wait that asks for each retry) is no progress.
+            if (it->second.stage != what) {
+                it->second.stage = what;
+                it->second.last = Clock::now();
+                it->second.lastSaid = Clock::time_point::min();
+            }
+        }
+    }
+
+    // The changes are over: later stages say no change, so "change M of M" does not hang on to them.
+    void changesOver()
+    {
+        const std::lock_guard<std::mutex> guard(m_lock);
+        if (const auto it = m_records.find(std::this_thread::get_id()); it != m_records.end()) {
+            it->second.number = 0;
+            it->second.total = 0;
+            it->second.changeId.clear();
         }
     }
 
@@ -130,6 +145,15 @@ private:
         for (;;) {
             m_wake.wait_for(guard, m_tick);
             const auto now = Clock::now();
+            // What to say is put together under the lock, and said without it: asking the deferred closes how many
+            // wait, writing to the log or calling the observer must never keep the save's own stage() and
+            // change() from getting through (the diagnostic must not deepen the stall it reports).
+            struct Said
+            {
+                QString text;
+                bool waiting;
+            };
+            std::vector<Said> toSay;
             for (auto &[thread, record] : m_records) {
                 Q_UNUSED(thread);
                 const bool stalled = now - record.last >= m_after;
@@ -138,15 +162,32 @@ private:
                     continue;
                 }
                 record.lastSaid = now;
-                const QString text = QStringLiteral("save stalled: no progress for %1 s: %2; descriptors waiting to be closed: %3")
-                                         .arg(std::chrono::duration<double>(now - record.last).count(), 0, 'f', 0)
-                                         .arg(describe(record, now))
-                                         .arg(infrastructure::deferredClosesPending());
-                qCWarning(lcSave).noquote() << text;
-                if (m_observer) {
-                    m_observer(text);
+                // A wait the page says (for the stick, for another program's file, for background reads) is no stall.
+                const bool waiting = record.stage.startsWith(QLatin1String("waiting:"));
+                toSay.push_back({QStringLiteral("save %1: no progress for %2 s: %3")
+                                     .arg(waiting ? QStringLiteral("waiting") : QStringLiteral("stalled"))
+                                     .arg(std::chrono::duration<double>(now - record.last).count(), 0, 'f', 0)
+                                     .arg(describe(record, now)),
+                                 waiting});
+            }
+            if (toSay.empty()) {
+                continue;
+            }
+            const auto observer = m_observer;
+            guard.unlock();
+            for (const Said &said : toSay) {
+                const QString text = said.text + QStringLiteral("; descriptors waiting to be closed: %1")
+                                                     .arg(infrastructure::deferredClosesPending());
+                if (said.waiting) {
+                    qCInfo(lcSave).noquote() << text;
+                } else {
+                    qCWarning(lcSave).noquote() << text;
+                }
+                if (observer) {
+                    observer(text);
                 }
             }
+            guard.lock();
         }
     }
 
@@ -178,6 +219,11 @@ void stage(const QString &what)
 void change(std::size_t number, std::size_t total, const QString &id)
 {
     Registry::instance().change(number, total, id);
+}
+
+void changesOver()
+{
+    Registry::instance().changesOver();
 }
 
 QString snapshot()

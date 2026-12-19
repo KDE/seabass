@@ -10,6 +10,9 @@
 #include <windows.h>
 #endif
 #include <cstdio>
+#if !defined(_WIN32)
+#include <fcntl.h>
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -339,8 +342,12 @@ int main()
         });
         setDeferredWaitSliceForTesting(50);
         setDeferredCloseDelayForTesting(400);
+        // Descriptors handed over at once, with no write beside them: how fast the disk is decides nothing.
+        // Eight are being closed (each sleeps 400 ms) and 64 wait, so the 73rd waits for room.
         for (int i = 0; i < 80; ++i) {
-            assert(writeFileDurablyAtomic(seabass::pathToUtf8(root / ("stall" + std::to_string(i) + ".jpg")), "jpeg"));
+            const int fd = ::open("/dev/null", O_RDONLY);
+            assert(fd >= 0);
+            closeLater(fd, seabass::pathToUtf8(root / ("stall" + std::to_string(i) + ".jpg")), "not a header");
         }
         setDeferredCloseDelayForTesting(0);
         drainDeferredCloses();

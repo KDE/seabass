@@ -22,12 +22,12 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
-#include <functional>
-#include <list>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <ios>
+#include <list>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -206,7 +206,7 @@ public:
         }
         // A bound on the descriptors open at once: past it the writer
         // waits for a close, as it did before the pool.
-        waitSliced(guard, m_room, "a writer waits for room to hand a file over: " + name,
+        waitSliced(guard, m_room, "a writer waits for room to hand a file over: ", &name,
                    [this] { return m_queue.size() < MaxQueued; });
         m_queue.push_back({fd, name});
         m_work.notify_one();
@@ -215,7 +215,7 @@ public:
     void drain()
     {
         std::unique_lock<std::mutex> guard(m_lock);
-        waitSliced(guard, m_idle, "a drain waits for every deferred close",
+        waitSliced(guard, m_idle, "a drain waits for every deferred close", nullptr,
                    [this] { return m_queue.empty() && m_busy == 0; });
     }
 
@@ -226,7 +226,7 @@ public:
     }
 
     void setDelay(unsigned milliseconds) { m_delayMs.store(milliseconds); }
-    void setSlice(unsigned milliseconds) { m_sliceMs.store(milliseconds); }
+    void setSlice(unsigned milliseconds) { m_sliceMs.store(std::max(1u, milliseconds)); }
     void setObserver(std::function<void(const std::string &)> observer)
     {
         const std::lock_guard<std::mutex> guard(m_lock);
@@ -244,17 +244,19 @@ private:
     // the files that are being closed and the first ones queued. No timeout:
     // the wait itself is what it was.
     template <class Predicate>
-    void waitSliced(std::unique_lock<std::mutex> &guard, std::condition_variable &cv, const std::string &what,
-                    Predicate predicate)
+    void waitSliced(std::unique_lock<std::mutex> &guard, std::condition_variable &cv, const char *what,
+                    const std::string *name, Predicate predicate)
     {
         unsigned slices = 0;
         while (!cv.wait_for(guard, std::chrono::milliseconds(m_sliceMs.load()), predicate)) {
             ++slices;
-            std::string text = "durable write: " + what + ", still waiting after " + std::to_string(slices * m_sliceMs.load())
-                               + " ms; queue " + std::to_string(m_queue.size()) + ", closing " + std::to_string(m_busy);
-            text += "; closing now:";
-            for (const std::string &name : m_closing) {
-                text += " " + name;
+            // Put together under the lock, said without it: a stderr that
+            // blocks (a CI log nobody reads) must not stop the close threads.
+            std::string text = std::string("durable write: ") + what + (name ? *name : std::string()) + ", still waiting after "
+                               + std::to_string(slices * m_sliceMs.load()) + " ms; queue " + std::to_string(m_queue.size())
+                               + ", closing " + std::to_string(m_busy) + "; closing now:";
+            for (const std::string &closing : m_closing) {
+                text += " " + closing;
             }
             text += "; queued first:";
             std::size_t shown = 0;
@@ -264,11 +266,14 @@ private:
                 }
                 text += " " + item.name;
             }
-            if (m_observer) {
-                m_observer(text);
+            const auto observer = m_observer;
+            guard.unlock();
+            if (observer) {
+                observer(text);
             } else {
                 std::cerr << text << "\n";
             }
+            guard.lock();
         }
     }
 

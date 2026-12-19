@@ -281,7 +281,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // restores from, and says so.
         ctx.status(QStringLiteral("Saving an undo copy"));
         qCInfo(lcSave) << "loop: undo copy," << backupUnits << "unit(s)";
-    save_activity::stage(QStringLiteral("loop: undo copy"));
+        save_activity::stage(QStringLiteral("loop: undo copy"));
         // A save of playlist edits alone writes the stick's databases only
         // from local scratch copies, at its commit, or straight on after
         // the copy is joined (FormatWriteSession): so its undo copy can be
@@ -302,10 +302,11 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             if (playlistEditsAlone && ctx.startUndoCopyInBackground(upfront)) {
                 itemsFrom = 0;
                 qCInfo(lcSave) << "loop: undo copy runs alongside the changes";
+                save_activity::stage(QStringLiteral("loop: undo copy runs alongside the changes"));
             } else {
                 ctx.backupAllNow(upfront, /*tickProgress=*/true, backupUnits);
                 qCInfo(lcSave) << "loop: undo copy done";
-    save_activity::stage(QStringLiteral("loop: undo copy done"));
+                save_activity::stage(QStringLiteral("loop: undo copy done"));
             }
         } catch (const std::exception &e) {
             // Nothing has been written yet, so refusing here costs the
@@ -431,6 +432,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             continue;
         }
         ctx.status(change->subject());
+        // Named before the held writes land: a write that hangs there is this change's wait, not the last one's.
+        save_activity::change(index + 1, changes.size(), change->id());
         // What the changes before it hold in memory (the save's one
         // export.pdb buffer) reaches the file before a change that may open
         // the file itself.
@@ -445,7 +448,6 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             QElapsedTimer applyTimer;
             applyTimer.start();
             ctx.beginChange(declaredByChange[index]);
-            save_activity::change(index + 1, changes.size(), change->id());
             outcome = change->apply(ctx);
             if (outcome.ok) {
                 ctx.noteChangeMeasured(static_cast<double>(applyTimer.nsecsElapsed()) / 1e9);
@@ -549,6 +551,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
         // A change skipped over a damaged row was rolled back already, which
         // ended it.
         if (!damagedRowSkipped) {
+            save_activity::stage(QStringLiteral("loop: ending the change"));
             ctx.endChange(!outcome.skipped && !outcome.leftAlone);
         }
         if (change->sharesHeldWrites()) {
@@ -581,6 +584,8 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // before the held writes land and the commits write the stick. One
     // that failed fails the save, which goes back whole; nothing of the
     // stick's own was written before this.
+    save_activity::changesOver();
+    save_activity::stage(QStringLiteral("loop: joining the undo copy"));
     try {
         ctx.joinUndoCopy();
     } catch (const std::exception &e) {
@@ -595,12 +600,14 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
     // save, before anything below reads the stick (the import record, the
     // scratch copies' commit). Not after a failure: the save goes back.
     if (!ctx.saveFailed()) {
+        save_activity::stage(QStringLiteral("loop: landing the held writes"));
         (void)land(std::nullopt);
     }
     // Nor after a cancel before the first change: that save writes nothing,
     // this step included, and leaves nothing to undo.
     const bool nothingRun = result.cancelled && result.appliedIds.isEmpty();
     const bool levelImport = importLevelWanted && !nothingRun;
+    save_activity::stage(QStringLiteral("loop: keeping the import level"));
     QString importWarning = ctx.saveFailed() ? QString() : keepImportLevel(ctx, levelImport);
 
     // ok means "the whole batch went through". A cancel hands the hooks
@@ -671,7 +678,7 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             }
         }
         qCInfo(lcSave) << "loop: after-commit hooks";
-    save_activity::stage(QStringLiteral("loop: after-commit hooks"));
+        save_activity::stage(QStringLiteral("loop: after-commit hooks"));
         for (const QString &warning : ctx.runAfterCommitHooks(after)) {
             afterCommitWarnings << warning;
         }

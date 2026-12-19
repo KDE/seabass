@@ -135,6 +135,37 @@ int main()
         std::cout << "case 2 (a save that moves says nothing) OK\n";
     }
 
+    // A wait the page says is reported as a wait, not as a stall; asking again for the same wait (every retry does) is no
+    // progress, so it is still reported after the time; and a later stage names no change.
+    {
+        Told told;
+        activity::setStallObserverForTesting([&](const QString &text) { told.add(text); });
+        Gate gate;
+        std::thread worker([&] {
+            activity::Scope scope;
+            activity::change(7, 9, QStringLiteral("artwork:last"));
+            activity::changesOver();
+            for (int i = 0; i < 40; ++i) {
+                activity::stage(QStringLiteral("waiting: for the stick to come back"));
+                std::this_thread::sleep_for(20ms);
+            }
+            gate.wait();
+        });
+        assert(told.waitFor(1, 5000ms) && "a wait that goes on is reported");
+        {
+            const std::lock_guard<std::mutex> guard(told.lock);
+            const QString &text = told.messages.front();
+            std::cout << "said: " << text.toStdString() << "\n";
+            assert(text.startsWith(QStringLiteral("save waiting: ")) && "as a wait");
+            assert(!text.contains(QStringLiteral("stalled")));
+            assert(text.contains(QStringLiteral("waiting: for the stick to come back")));
+            assert(!text.contains(QStringLiteral("change 7 of 9")) && "no change once the changes are over");
+        }
+        gate.open();
+        worker.join();
+        std::cout << "case 3 (a wait is reported as a wait, with no change named after the loop) OK\n";
+    }
+
     activity::setStallObserverForTesting({});
     std::cout << "All save_activity tests passed." << std::endl;
     return 0;

@@ -1065,10 +1065,12 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             wait.cancel = cancel;
             wait.stickIdentity = stickIdentity;
             wait.onWaiting = [status, stickName](const std::string &what) {
+                save_activity::stage(QStringLiteral("waiting: for the background reads of the stick to finish"));
                 status("Waiting for " + (what.empty() ? QStringLiteral("Seabass") : QString::fromStdString(what))
                        + " to finish reading " + stickName + "...");
             };
             wait.onStickGone = [status, StickName, secondHalf, waitedForStick, &waitedForFile, &lookUpAgain, &goneFile] {
+                save_activity::stage(QStringLiteral("waiting: for the stick to come back"));
                 waitedForStick->store(true);
                 goneFile.clear();
                 waitedForFile = false;  // everything is checked once it is back
@@ -1079,7 +1081,10 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                                      : " was removed. Nothing was changed. Plug the same stick back in to carry on, or "
                                        "cancel."));
             };
-            wait.onStickBack = [status, StickName] { status(StickName + " is back. Checking it before carrying on..."); };
+            wait.onStickBack = [status, StickName] {
+                save_activity::stage(QStringLiteral("worker: the stick is back, checking it"));
+                status(StickName + " is back. Checking it before carrying on...");
+            };
             // Another program that has a file open the save will write:
             // waited for now, with nothing written, rather than halfway
             // (#271).
@@ -1146,9 +1151,11 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             // Discard from then on leaves it alone.
             wait.onClear = [waitOver] { waitOver->store(true); };
             // normal: the root of ".../PIONEER/" is the stick, not PIONEER.
+            save_activity::stage(QStringLiteral("worker: entering the stick's write scope"));
             application::PrefetchRegistry::WriteScope reads = application::PrefetchRegistry::instance().beginWrite(
                 infrastructure::paths::normalStickRootForCatalogPath(any.toStdString()), wait);
             waitOver->store(true);
+            save_activity::stage(QStringLiteral("worker: write scope entered"));
             switch (reads.entered()) {
             case application::PrefetchRegistry::Entered::Cancelled:
             case application::PrefetchRegistry::Entered::Quitting:
@@ -1259,6 +1266,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             bool said = false;
             const infrastructure::WaitForOpenFiles openFiles(
                 [&](const std::string &file) {
+                    save_activity::stage(QStringLiteral("waiting: for a file another program holds"));
                     const auto now = std::chrono::steady_clock::now();
                     since = since.value_or(now);
                     const bool puttingBack = infrastructure::puttingBackOnThisThread();
@@ -1281,6 +1289,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                     return true;
                 },
                 [&] {
+                    save_activity::stage(QStringLiteral("loop: carrying on after the wait"));
                     since.reset();
                     if (std::exchange(said, false)) {
                         notice(QString(), false);
@@ -1288,6 +1297,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 });
             SaveStickWatch stickWatch(speedRoot, writeKey);
             try {
+                save_activity::stage(QStringLiteral("worker: running the changes"));
                 result = runSaveLoop(changes, *ctx);
             } catch (const std::exception &e) {
                 // Nobody knows how far it got: the backups and the note
@@ -1297,6 +1307,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
                 result.unfinished = ctx->noteStands();
                 result.backups = ctx->takeBackups();
             }
+            save_activity::stage(QStringLiteral("worker: loop returned"));
             // Here, not in onSaveFinished(): the prefetches this save kept
             // out run again as soon as `reads` lets go, and must find the
             // cache already told (followUpCatalogCache()).
@@ -1311,6 +1322,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
             } catch (...) {
                 qCWarning(lcSave) << "worker: catalog cache not followed up, read again in full";
             }
+            save_activity::stage(QStringLiteral("worker: catalog cache followed up"));
             if (!result.error.isEmpty()) {
                 if (const std::string said = stickWatch.failed(); !said.empty()) {
                     result.error += QStringLiteral("\n\n") + QString::fromStdString(said);
@@ -1326,6 +1338,7 @@ void LibraryEditSession::startSave(std::vector<std::shared_ptr<PendingChange>> c
         } catch (const std::exception &e) {
             result.error = QString::fromStdString(e.what());
         }
+        save_activity::stage(QStringLiteral("worker: releasing the locks"));
         qCInfo(lcSave) << "worker: done, error" << result.error;
         return result;
     }));
