@@ -524,6 +524,25 @@ int main(int argc, char **argv)
     assert(countOf(leavingLines, DeletedLine + c2) == 1);
     std::cout << "case 5 (the last save's records are kept once its session has gone) OK\n";
 
+    // Case 6: a list of files waiting to be deleted that is there and cannot be read is not an empty list.
+    // Arrange: the manifest's place holds a folder, which no read of a file can get through.
+    {
+        const fs::path manifest = seabass::infrastructure::paths::stickPendingDeletions(pathFromQString(pathToQString(engine)).parent_path());
+        fs::remove_all(manifest);
+        fs::create_directories(manifest);
+
+        // Act
+        controller.refreshPendingDeletions();
+
+        // Assert: said, not shown as "nothing waits".
+        if (controller.errorMessage().isEmpty()) {
+            fail("case 6: an unreadable list of files waiting to be deleted came out as an empty one, with no word");
+        }
+        assert(controller.errorMessage().contains("waiting to be deleted"));
+        fs::remove_all(manifest);
+        std::cout << "case 6 (an unreadable list of pending deletions is said, not shown as empty) OK\n";
+    }
+
     std::cout << "cleanup_prune_stale_backups_test: all passed\n";
     return 0;
 }

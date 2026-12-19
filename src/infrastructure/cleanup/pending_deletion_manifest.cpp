@@ -228,7 +228,11 @@ bool PendingDeletionManifest::rewrite(const std::string &contents) const
 std::vector<PendingDeletion> PendingDeletionManifest::list() const
 {
     std::vector<PendingDeletion> result;
-    readAll(result);
+    // Whether the file read whole is not told here: this is the list for a reader that can do with
+    // what came. One that cannot asks readAll() (the stray-file scan, Free Up Space's page).
+    if (!readAll(result)) {
+        return result;
+    }
     return result;
 }
 

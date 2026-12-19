@@ -1807,7 +1807,15 @@ void CleanupController::refreshPendingDeletions()
     // the files. A file orphaned under both catalogs is listed once.
     std::vector<infrastructure::cleanup::PendingDeletion> filtered;
     std::set<std::string> listed;
-    for (auto &entry : manifest.list()) {
+    // readAll(), not list(): a manifest that is there and cannot be read is no empty one, and the page
+    // would say that nothing waits while the files stay on the stick.
+    std::vector<infrastructure::cleanup::PendingDeletion> entries;
+    if (!manifest.readAll(entries)) {
+        entries.clear();
+        setErrorMessage(QStringLiteral("The list of files waiting to be deleted could not be read, so it is not shown. "
+                                       "Nothing was changed. Check the stick, then open this page again."));
+    }
+    for (auto &entry : entries) {
         if (!listed.insert(entry.filePath).second) {
             continue;
         }
