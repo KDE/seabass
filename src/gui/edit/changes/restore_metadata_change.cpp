@@ -656,14 +656,14 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         }
         int startCuesScanned = 0;
         int startCuesReplaced = 0;
-        bool firstWrite = true;
         try {
             // The track's cues in the first second stay where they are: the
             // ones it has now, not at the scan (#264).
             std::vector<domain::CuePoint> under =
                 cuesOnStickNow(ctx, m_path.toStdString(), row, engine)
                     .value_or(m_proposal.cuesNowOn(m_format.toStdString(), sourceId));
-            (void)cuesBeforeSave(ctx, row, under, &firstWrite);
+            bool firstWrite = true;
+            const std::vector<domain::CuePoint> &before = cuesBeforeSave(ctx, row, under, &firstWrite);
             // Counted as the page counts them (startCuesReplaced()).
             (void)domain::writtenOverStartCues(m_proposal.cuesNowOn(m_format.toStdString(), sourceId),
                                                m_proposal.cuesFor(m_format.toStdString(), sourceId), engine != nullptr,
@@ -689,6 +689,12 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
             }
             cues = domain::writtenOverStartCues(under, std::move(cues), engine != nullptr, &startCuesReplaced,
                                                 engine && !asStored ? engine->cueTimelineShiftMs(sourceId) : 0.0);
+            if (!firstWrite) {
+                // This save wrote the file already: counted against what it
+                // held before that.
+                (void)domain::writtenOverStartCues(before, m_proposal.cuesFor(m_format.toStdString(), sourceId),
+                                                   engine != nullptr, &startCuesReplaced);
+            }
             recordCueWrite(ctx, m_path.toStdString(), row, cues, "restore-metadata", engine,
                            asStored ? CueListTimeline::AsStored : CueListTimeline::Rekordbox,
                            m_proposal.cueOrigins ? &*m_proposal.cueOrigins : nullptr);
@@ -706,10 +712,8 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
         if (!engine) {
             m_cuesWritten = cues;
         }
-        if (firstWrite) {
-            noteStartCuesReplaced(ctx, track.title.empty() ? track.filename : track.title, m_format.toStdString(),
-                                  sourceId, LogTag, startCuesScanned, startCuesReplaced);
-        }
+        noteStartCuesReplaced(ctx, track.title.empty() ? track.filename : track.title, m_format.toStdString(), sourceId,
+                              LogTag, startCuesScanned, startCuesReplaced);
         // Counted, because FormatWriteSession throws a scratch copy away
         // on a cancel when nothing was applied to it. Engine and
         // OneLibrary cues are written INTO that copy, so leaving them

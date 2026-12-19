@@ -236,7 +236,6 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
     }
     std::vector<std::vector<domain::CuePoint>> cuesToWrite(m_op.targets.size());  // by target
     std::vector<int> startCuesReplaced(m_op.targets.size(), 0);
-    std::vector<bool> firstWrite(m_op.targets.size(), true);
     for (size_t i = 0; i < m_op.targets.size(); ++i) {
         if (m_targetCues[i].empty() && !m_op.source.cues.empty()) {
             continue;
@@ -246,11 +245,10 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
         try {
             const std::vector<domain::CuePoint> now =
                 cuesOnStickNow(ctx, m_path.toStdString(), row, engine).value_or(row.cues);
-            bool first = true;
-            (void)cuesBeforeSave(ctx, row, now, &first);
-            firstWrite[i] = first;
-            cuesToWrite[i] = domain::writtenOverStartCues(
-                now, m_targetCues[i], engine != nullptr, &startCuesReplaced[i], row.engineCueWriteShiftMs);
+            cuesToWrite[i] = domain::writtenOverStartCues(now, m_targetCues[i], engine != nullptr, nullptr,
+                                                          row.engineCueWriteShiftMs);
+            (void)domain::writtenOverStartCues(cuesBeforeSave(ctx, row, now), m_targetCues[i], engine != nullptr,
+                                               &startCuesReplaced[i], row.engineCueWriteShiftMs);
             recordCueWrite(ctx, m_path.toStdString(), row, cuesToWrite[i], "copy-cues", engine);
         } catch (const infrastructure::engine::DamagedEngineRowError &) {
             throw;  // the save's own answer for a damaged row (save_loop.cpp)
@@ -278,10 +276,8 @@ ChangeOutcome CopyCuesChange::apply(SaveContext &ctx)
             ctx.backupOnce(file, "duplicate-cue-consolidation");
         }
         format.writer->writeHotCues(target.sourceId, cues);
-        if (firstWrite[i]) {
-            noteStartCuesReplaced(ctx, target.title.empty() ? target.filename : target.title, m_format.toStdString(),
-                                  target.sourceId, "copy-cues", m_startCuesReplacedOf[i], startCuesReplaced[i]);
-        }
+        noteStartCuesReplaced(ctx, target.title.empty() ? target.filename : target.title, m_format.toStdString(),
+                              target.sourceId, "copy-cues", m_startCuesReplacedOf[i], startCuesReplaced[i]);
         if (m_format != "engine") {
             recordCuesLeftOut(ctx, target.filePath, target.sourceId, cues);
         }

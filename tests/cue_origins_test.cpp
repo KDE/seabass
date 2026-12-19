@@ -2966,15 +2966,17 @@ void startCuesNow()
     }
     // rekordbox's two libraries name one analysis file: the second row of a
     // save finds what the first wrote, which is no change since the scan.
-    for (const auto &[kind, kindName] : kinds) {
-        if (kind == Kind::RestoreAsStored) {
-            continue;
-        }
+    // What another program changed is said by each, whatever wrote the file
+    // before it in this save.
+    const std::vector<std::pair<std::vector<Kind>, std::string>> pairs = {
+        {{Kind::Restore, Kind::Restore}, "restore"},
+        {{Kind::Copy, Kind::Copy}, "copy"},
+        {{Kind::Junk, Kind::Junk}, "junk"},
+        {{Kind::Junk, Kind::Restore}, "junk, then restore"},
+        {{Kind::Junk, Kind::Copy}, "junk, then copy"}};
+    for (const auto &[pair, pairName] : pairs) {
         for (const bool gone : {false, true}) {
-            if (gone && kind != Kind::Junk) {
-                continue;
-            }
-            const std::string name = "start cues now, both libraries, " + kindName + (gone ? ", gone since" : "");
+            const std::string name = "start cues now, both libraries, " + pairName + (gone ? ", gone since" : "");
             const Stick stick = freshStick("start_cues_now");
             PathRow first = pathRow(stick, "rekordbox");
             PathRow second = first;
@@ -3010,14 +3012,16 @@ void startCuesNow()
             written.back().positionMs = 9000.0;
             std::vector<std::shared_ptr<PendingChange>> changes;
             for (const auto &[format, row] : {std::pair{"rekordbox", first}, std::pair{"onelibrary", second}}) {
+                const Kind kind = pair[changes.size()];
                 changes.push_back(kind == Kind::Junk ? std::make_shared<RemoveJunkCueChange>(row.catalog, *row.asRead,
                                                                                              std::vector<CuePoint>{})
                                                      : changeOf(kind, format, row, written));
             }
             const SaveLoopResult result = save(stick, changes);
-            // Gone before the save: not removed from either.
-            check(result.error.isEmpty() && result.skippedIds.size() == (gone ? 2 : 0)
-                      && changes[0]->unitsSkipped() == (gone ? 1 : 0) && changes[1]->unitsSkipped() == (gone ? 1 : 0),
+            // Gone before the save: not removed, from either library.
+            const auto notRemoved = [&](std::size_t i) { return gone && pair[i] == Kind::Junk ? 1 : 0; };
+            check(result.error.isEmpty() && result.skippedIds.size() == notRemoved(0) + notRemoved(1)
+                      && changes[0]->unitsSkipped() == notRemoved(0) && changes[1]->unitsSkipped() == notRemoved(1),
                   name + ": counted as done in both or in neither");
             check(result.notes.size() == (gone ? 2 : 0), name + ": said: " + result.notes.join(QLatin1Char('|')).toStdString());
             const std::optional<Track> after = sharing();
