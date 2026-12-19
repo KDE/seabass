@@ -196,8 +196,13 @@ ColumnLayout {
             objectName: "remainingLabel"
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
-            // One line high even while empty: the reserved height.
-            Layout.minimumHeight: remainingMetrics.height
+            // One line high even while empty, and the same height with a
+            // time in it: the reserved height. Measured on a line that
+            // holds text, as the font metrics alone came out a pixel or
+            // two short of a filled line in the MinGW build (#218), and
+            // the time coming in then moved the centred column after all.
+            Layout.minimumHeight: Math.max(remainingMetrics.height, remainingProbe.implicitHeight)
+            Layout.preferredHeight: Math.max(remainingMetrics.height, remainingProbe.implicitHeight)
             elide: Text.ElideRight
             color: Theme.textMuted
             font.pointSize: Theme.fontSmall
@@ -208,6 +213,12 @@ ColumnLayout {
             FontMetrics {
                 id: remainingMetrics
                 font: remainingLabel.font
+            }
+            SelectableLine {
+                id: remainingProbe
+                visible: false
+                font: remainingLabel.font
+                text: "~0m 0s remaining"
             }
         }
 
