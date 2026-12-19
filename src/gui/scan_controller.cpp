@@ -1460,29 +1460,39 @@ void ScanController::setHideStreamingTracks(bool hide)
     applyFilters();
 }
 
-QVariantList ScanController::tracksByArtist(const QString &artist, const QString &excludeSourceId) const
+QVariantMap ScanController::tracksByArtist(const QString &artist, const QString &excludeSourceId) const
 {
-    QVariantList result;
+    // The rows given: the panel makes an item for each.
+    constexpr std::size_t MostListed = 20;
     const QString wanted = artist.trimmed();
-    if (wanted.isEmpty()) {
-        return result;
-    }
     const std::string exclude = excludeSourceId.toStdString();
-    for (const auto &track : m_allTracks) {
-        if (track.sourceId == exclude) {
-            continue;
+    std::vector<std::pair<QString, const domain::Track *>> titles;
+    if (!wanted.isEmpty()) {
+        for (const domain::Track &track : m_allTracks) {
+            if (QString::fromStdString(track.artist).trimmed().compare(wanted, Qt::CaseInsensitive) == 0
+                && track.sourceId != exclude) {
+                titles.emplace_back(QString::fromStdString(track.title), &track);
+            }
         }
-        const QString candidate = QString::fromStdString(track.artist).trimmed();
-        if (candidate.compare(wanted, Qt::CaseInsensitive) != 0) {
-            continue;
-        }
+    }
+    // By title, so the same artist reads the same way every time. The
+    // scan's own sort order is whatever the user chose for the main
+    // list, which would make this list reshuffle under them. Only the
+    // rows given are put in order.
+    const std::size_t listed = std::min(titles.size(), MostListed);
+    std::partial_sort(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(listed), titles.end(),
+                      [](const auto &a, const auto &b) {
+                          const int order = a.first.compare(b.first, Qt::CaseInsensitive);
+                          return order != 0 ? order < 0 : a.second < b.second;
+                      });
+    QVariantList rows;
+    for (std::size_t n = 0; n < listed; ++n) {
+        const domain::Track &track = *titles[n].second;
         QVariantMap m;
         m["sourceId"] = QString::fromStdString(track.sourceId);
-        m["title"] = QString::fromStdString(track.title);
+        m["title"] = titles[n].first;
         m["durationSeconds"] = track.durationSeconds;
-        m["bpm"] = track.bpm;
         m["key"] = QString::fromStdString(track.key);
-        m["cueCount"] = static_cast<int>(track.cues.size());
         m["artworkPath"] = m_model.artworkFor(track);
         m["fallbackArtworkPath"] = m_model.fallbackArtworkFor(track);
         // Where the track can be found, for the row's tooltip.
@@ -1491,15 +1501,9 @@ QVariantList ScanController::tracksByArtist(const QString &artist, const QString
             playlists << aliasedPlaylistName(m_playlistAliases, QString::fromStdString(membership.name));
         }
         m["playlistNames"] = playlists;
-        result.append(m);
+        rows.append(m);
     }
-    // By title, so the same artist reads the same way every time. The
-    // scan's own sort order is whatever the user chose for the main
-    // list, which would make this list reshuffle under them.
-    std::sort(result.begin(), result.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap()["title"].toString().compare(b.toMap()["title"].toString(), Qt::CaseInsensitive) < 0;
-    });
-    return result;
+    return {{QStringLiteral("count"), static_cast<int>(titles.size())}, {QStringLiteral("tracks"), rows}};
 }
 
 QVariantList ScanController::findMergeCandidates(const QString &query, const QString &excludeSourceId) const

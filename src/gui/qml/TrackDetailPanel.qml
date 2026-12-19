@@ -363,14 +363,19 @@ Pane {
     // Other tracks credited to the same artist. Recomputed when the shown
     // track changes rather than bound to a function call, so it is not
     // re-run on every unrelated property change in the panel.
+    // The first of them by title, and how many there are in all.
     property var artistTracks: []
+    property int artistTrackCount: 0
     function refreshArtistTracks() {
         if (panel.scanController === null || typeof panel.scanController.tracksByArtist !== "function"
                 || panel.trackArtist.length === 0) {
             panel.artistTracks = [];
+            panel.artistTrackCount = 0;
             return;
         }
-        panel.artistTracks = panel.scanController.tracksByArtist(panel.trackArtist, panel.trackSourceId);
+        const found = panel.scanController.tracksByArtist(panel.trackArtist, panel.trackSourceId);
+        panel.artistTracks = found.tracks;
+        panel.artistTrackCount = found.count;
     }
     // The artist list is refreshed at the END of showFor(), not off
     // trackSourceIdChanged: trackSourceId is assigned first, so a refresh
@@ -1175,9 +1180,9 @@ Pane {
 
             Subtitle {
                 objectName: "artistTracksHeading"
-                text: panel.artistTracks.length === 1
+                text: panel.artistTrackCount === 1
                     ? "1 more track by " + panel.trackArtist
-                    : panel.artistTracks.length + " more tracks by " + panel.trackArtist
+                    : panel.artistTrackCount + " more tracks by " + panel.trackArtist
                 Layout.fillWidth: true
                 elide: Text.ElideRight
             }
@@ -1252,6 +1257,15 @@ Pane {
                         }
                     }
                 }
+            }
+
+            Label {
+                objectName: "artistTracksMore"
+                readonly property int more: panel.artistTrackCount - panel.artistTracks.length
+                visible: more > 0
+                text: more === 1 ? "and 1 more" : "and " + more + " more"
+                color: Theme.textMuted
+                font.pointSize: Theme.fontSmall
             }
         }
     }

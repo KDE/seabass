@@ -543,8 +543,11 @@ public:
     // Someone" are different credits, and folding them together would
     // offer a jump to a track the DJ did not ask about. Searches the
     // unfiltered set, so the list still works while a playlist or a
-    // search is narrowing the view.
-    Q_INVOKABLE QVariantList tracksByArtist(const QString &artist, const QString &excludeSourceId) const;
+    // search is narrowing the view. {count, tracks}: how many there are,
+    // and the first 20 by title, as rows for the panel. An artist can have
+    // thousands ("Various Artists"), and this is asked each time a track
+    // is shown.
+    Q_INVOKABLE QVariantMap tracksByArtist(const QString &artist, const QString &excludeSourceId) const;
 
     // For the Matching panel: searches the full
     // last-scanned track list (same m_allTracks findMergeCandidates()

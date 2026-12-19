@@ -109,8 +109,8 @@ TestCase {
         panel.scanController = {
             tracksByArtist: function (artist, excludeSourceId) {
                 asked.push(artist);
-                return [{sourceId: "99", title: "Another One", durationSeconds: 300, bpm: 124, key: "8A",
-                         cueCount: 0, artworkPath: "", playlistNames: []}];
+                return {count: 1, tracks: [{sourceId: "99", title: "Another One", durationSeconds: 300, bpm: 124, key: "8A",
+                         cueCount: 0, artworkPath: "", playlistNames: []}]};
             }
         };
 
@@ -134,8 +134,8 @@ TestCase {
         var panel = makePanel();
         panel.scanController = {
             tracksByArtist: function () {
-                return [{sourceId: "99", title: "Another One", durationSeconds: 372, bpm: 124, key: "8A",
-                         cueCount: 0, artworkPath: "", playlistNames: ["Peaktime", "Warm-up"]}];
+                return {count: 1, tracks: [{sourceId: "99", title: "Another One", durationSeconds: 372, bpm: 124, key: "8A",
+                         cueCount: 0, artworkPath: "", playlistNames: ["Peaktime", "Warm-up"]}]};
             }
         };
         panel.showFor(makeDelegate());
@@ -228,11 +228,11 @@ TestCase {
         const panel = makePanel();
         panel.scanController = {
             tracksByArtist: function(artist, exclude) {
-                return [{sourceId: "7", title: "Other", durationSeconds: 300, bpm: 124, key: "8A", cueCount: 0,
+                return {count: 2, tracks: [{sourceId: "7", title: "Other", durationSeconds: 300, bpm: 124, key: "8A", cueCount: 0,
                          artworkPath: browseFixture.missingArtworkUrl(),
                          fallbackArtworkPath: browseFixture.presentArtworkUrl(), playlistNames: []},
                         {sourceId: "8", title: "Neither", durationSeconds: 300, bpm: 124, key: "8A", cueCount: 0,
-                         artworkPath: browseFixture.missingArtworkUrl(), playlistNames: []}];
+                         artworkPath: browseFixture.missingArtworkUrl(), playlistNames: []}]};
             }
         };
         panel.showFor(makeDelegate());

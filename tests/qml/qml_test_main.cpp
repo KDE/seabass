@@ -23,6 +23,7 @@
 #include <functional>
 #include <memory>
 #include <thread>
+#include <utility>
 #include "application/path_key.hpp"
 #include "gui/edit/changes/kept_analysis_save.hpp"
 #include "application/prefetch_registry.hpp"
@@ -2871,6 +2872,28 @@ public:
         seabass::gui::ScanController::setPlaylistNodesForTesting(nodes);
     }
 
+    // The next holdCues() gives its tracks these artists, for a library of
+    // 20000: 5000 by "Big Artist" (the last as " BIG ARTIST "), 5000 by
+    // "Various Artists", one name in two cases, the same with "ss", one
+    // of letters beyond the BMP in two cases, ten with none, and one
+    // track each by "Artist <i>".
+    bool m_manyArtists = false;
+    Q_INVOKABLE void holdManyArtists() { m_manyArtists = true; }
+    static std::string manyArtistsOf(int i)
+    {
+        if (i < 5000) {
+            return i == 4999 ? " BIG ARTIST " : "Big Artist";
+        }
+        if (i < 10000) {
+            return "Various Artists";
+        }
+        static const char *const named[] = {"Strau\xC3\x9F", "STRAUSS", "strau\xC3\x9F", "\xF0\x90\x90\x80", "\xF0\x90\x90\xA8"};
+        if (i < 10005) {
+            return named[i - 10000];
+        }
+        return i < 10015 ? std::string() : "Artist " + std::to_string(i);
+    }
+
     // `filesRoot` (with withFiles): the folder the tracks' files are said
     // to be in, "held-1000.mp3" and so on; a test that makes them there
     // has tracks the player takes.
@@ -2880,6 +2903,7 @@ public:
     {
         restore();
         auto gate = std::make_shared<Gate>();
+        const bool manyArtists = std::exchange(m_manyArtists, false);
         const std::string present = artwork == QLatin1String("none")
             ? std::string() : (artwork.isEmpty() ? presentArtwork() : artwork).toStdString();
         const std::string missing = missingArtwork().toStdString();
@@ -2892,7 +2916,7 @@ public:
         const std::string extra = extraPlaylist.toStdString();
         const std::string files = filesRoot.isEmpty() ? std::string("/nonexistent/HELD/Contents")
                                                       : filesRoot.toStdString();
-        auto stage = [gate, trackCount, reversedPlaylist, withFiles, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
+        auto stage = [gate, trackCount, reversedPlaylist, withFiles, manyArtists, present, missing, distinct, extra, files](seabass::gui::LibraryCatalogCache::Detail detail,
                                                           const std::string &format, const std::string &,
                                                           std::vector<seabass::domain::Track> &tracks,
                                                           seabass::gui::LibraryCatalogCache::StageNotes &,
@@ -2906,7 +2930,7 @@ public:
                     track.format = format;
                     track.sourceId = std::to_string(i + 1);
                     track.title = "Held Track " + std::to_string(1000 + i);
-                    track.artist = "Held Artist";
+                    track.artist = manyArtists ? manyArtistsOf(i) : "Held Artist";
                     // Two albums, so a search by album narrows the list
                     // without narrowing it to one row.
                     track.album = i % 2 == 0 ? "Even Side" : "Odd Side";

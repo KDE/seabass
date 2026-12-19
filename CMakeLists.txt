@@ -2130,8 +2130,10 @@ if(SEABASS_GUI AND Qt6_FOUND)
         # file): leaving a page within 1 s or 2.5 s while a read cannot stop
         # (the *Requests files), a list open in < 3 s, a summary within the
         # second, a stopped scan under its bound (tst_ScanLifetime), a
-        # controller torn down in under half the listing's time.
+        # controller torn down in under half the listing's time, a track
+        # shown in < 50 ms (tst_ArtistTracks).
         set(_seabass_qml_timing_files
+            tst_ArtistTracks
             tst_BackupAdvisorRequests
             tst_MetadataBackupRequests
             tst_MetadataRestorePage
