@@ -2085,10 +2085,13 @@ if(SEABASS_GUI AND Qt6_FOUND)
             # that slows them, whichever tests those are, so on Windows
             # they run with nothing beside them (_seabass_qml_serial_files,
             # below), with a bound of twice the figure alone.
+            # tst_CueTablePage was split in two on 2026-12-19, the rest in
+            # tst_PlaylistNames; both keep the bound it had.
             list(APPEND _seabass_qml_slow_files
                 tst_CueTablePage=1200
                 tst_JunkCuePage=1200
                 tst_LibraryHealthHub=2400
+                tst_PlaylistNames=1200
                 tst_RekordboxExportSyncPage=1200
                 tst_ScanLifetime=1200
                 tst_ScanPage=1200
@@ -2120,6 +2123,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 tst_OwnRecordings
                 tst_OwnRecordingsEdits
                 tst_PlayerBar
+                tst_PlaylistNames
                 tst_PlaylistSummary
                 tst_RekordboxExportSyncPage
                 tst_ScanLifetime
