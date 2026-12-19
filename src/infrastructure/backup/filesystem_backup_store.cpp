@@ -1670,7 +1670,9 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         const bool atFrom = existsAsWindowsSaysIt(longPathSafe(from), fromEc);
         const bool atTo = existsAsWindowsSaysIt(longPathSafe(to), toEc);
         if (fromEc || toEc) {
-            m_lastRestoreError = "could not tell whether " + pathToUtf8(fromEc ? from : to) + " is there";
+            m_lastRestoreError = "could not tell whether " + pathToUtf8(fromEc ? from : to) + " is there ("
+                                 + (fromEc ? fromEc : toEc).message() + "). It was not moved back; check that Seabass "
+                                 "may read that folder on the stick, then restore again";
             return false;
         }
         const auto listed = [&](const fs::path &path, const std::string &recorded) {

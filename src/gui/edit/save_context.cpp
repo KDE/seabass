@@ -1413,7 +1413,9 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
         if (!mayMove) {
             error = QStringLiteral("could not move %1 back: the stick is not there").arg(pathToQString(to));
         } else if (fromEc || toEc) {
-            error = QStringLiteral("could not tell whether %1 is there").arg(pathToQString(atFrom ? to : from));
+            error = QStringLiteral("could not tell whether %1 is there (%2). It was not moved back; check that Seabass "
+                                   "may read that folder on the stick, then undo again")
+                        .arg(pathToQString(fromEc ? from : to), QString::fromStdString((fromEc ? fromEc : toEc).message()));
         } else if (atFrom && !atTo) {
             continue;  // never moved
         } else if (!atFrom && !atTo && settled() && !infrastructure::existsAsWindowsSaysIt(from, fromEc)

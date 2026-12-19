@@ -125,7 +125,7 @@ int main()
     assert(backupRefused && "backup() must not skip an unexaminable file as if absent");
 
     assert(movedRestoreRefused && "restore must not go on past a moved note it could not examine");
-    assert(movedError.find("could not tell whether") != std::string::npos
+    assert(movedError.find("could not tell whether") != std::string::npos && movedError.find("restore again") != std::string::npos
            && "the restore error says it could not be told, not that the file is gone");
 
     fs::remove_all(root, ec);
