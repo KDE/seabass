@@ -4345,6 +4345,11 @@ if(TARGET seabass_edit)
     target_link_libraries(save_activity_test PRIVATE seabass_edit)
     add_test(NAME save_activity_test COMMAND save_activity_test)
 
+    add_executable(pulled_save_sweep_test tests/pulled_save_sweep_test.cpp)
+    target_include_directories(pulled_save_sweep_test PRIVATE src)
+    target_link_libraries(pulled_save_sweep_test PRIVATE seabass_edit)
+    add_test(NAME pulled_save_sweep_test COMMAND pulled_save_sweep_test)
+
     # The GUI sources several tests below need, compiled once each rather
     # than once per test. The GUI is one executable target, not a library,
     # so a test lists the GUI sources it needs; before these existed,
