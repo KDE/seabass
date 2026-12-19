@@ -524,9 +524,10 @@ TestCase {
         let summary = null;
         const done = (result) => { summary = result; };
         session.saveFinished.connect(done);
+        console.info("save: waiting on " + session);
         try {
             session.save();
-            tryVerify(() => summary !== null, 300000, "the save finishes");
+            waitForSave(() => summary !== null, session, findChild(page, "coverArtEditHost"));
         } finally {
             session.saveFinished.disconnect(done);
         }
@@ -548,6 +549,22 @@ TestCase {
         Item {
             property string said: ""
             function sayDone(text) { said = text; }
+        }
+    }
+
+    // Waits for a save's result like tryVerify, and when it does not come says where the save is
+    // (#144: on Tumbleweed it stopped for good without a word): what it was doing last, from the
+    // stage log, and which session objects the test and the page hold.
+    function waitForSave(isDone, session, host) {
+        const limit = 300000;
+        const started = Date.now();
+        while (!isDone() && Date.now() - started < limit) {
+            wait(50);
+        }
+        if (!isDone()) {
+            console.warn("save did not finish in " + limit / 1000 + " s. The save: " + (artworkFixture.saveActivity() || "(no save running)")
+                         + " | the test waits on " + session + ", the page's host has " + (host ? host.session : "no host"));
+            verify(false, "the save finishes");
         }
     }
 
@@ -577,9 +594,10 @@ TestCase {
         let summary = null;
         const done = (result) => { summary = result; };
         session.saveFinished.connect(done);
+        console.info("save: waiting on " + session + ", the page's host has " + host.session);
         try {
             unsaved.saveRequested();
-            tryVerify(() => summary !== null, 300000, "the save finishes");
+            waitForSave(() => summary !== null, session, host);
         } finally {
             session.saveFinished.disconnect(done);
         }

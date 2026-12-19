@@ -74,6 +74,7 @@
 #include "synth_track/synth_track.hpp"
 #include "gui/edit/stick_trouble_notes.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/save_activity.hpp"
 #include "gui/edit/library_edit_session.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -283,6 +284,11 @@ public:
         sqlite3_close(db);
         return ok ? library : QString();
     }
+
+    // What every running save is doing now (save_activity.hpp): for a test
+    // that gave up waiting for one to finish, so its failure says where the
+    // save stopped (#144).
+    Q_INVOKABLE QString saveActivity() const { return seabass::gui::save_activity::snapshot(); }
 
     // A copy whose imported art paths have their images beside it, under
     // the stick's own PIONEER/Artwork -- the one shape where the page has
