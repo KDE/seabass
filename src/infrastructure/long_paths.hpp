@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <system_error>
 
 namespace seabass::infrastructure
@@ -163,7 +164,32 @@ struct TreeRemoval
     std::error_code error;
     std::filesystem::path failedAt;
     bool ok() const { return !error; }
+    // Why the tree is not wholly gone, as one clause naming the entry, for
+    // a caller to start with what it was removing and end with what to do
+    // next. A refusal from removeTree(path, root) says it was a link, or
+    // the path not being inside the root. Empty when ok().
+    std::string why() const;
 };
+
+// Why removeTree(path, root) refused before removing anything. They come
+// back in TreeRemoval::error, in treeRemovalCategory(), with failedAt
+// naming the folder or the path concerned.
+//   ThroughLink   a folder between the root and the path is a link (on
+//                 Windows also a junction, a mount point or a cloud
+//                 placeholder), so the path leads somewhere else
+//   OutsideRoot   the path is not spelled as a name inside the root: it
+//                 is the root itself, starts elsewhere, or has ".", ".."
+//                 or an empty name on the way
+//   NameWindowsAlters  on Windows a folder on the way ends in a dot or a
+//                 space, or holds a colon (see foldersOnTheWay())
+enum class TreeRemovalRefusal
+{
+    ThroughLink = 1,
+    OutsideRoot,
+    NameWindowsAlters,
+};
+const std::error_category &treeRemovalCategory() noexcept;
+std::error_code make_error_code(TreeRemovalRefusal refusal) noexcept;
 
 // removeTreeBestEffort() with its failures told, for a caller that must
 // know the tree is gone (a delete the user asked for must not be reported
@@ -173,6 +199,31 @@ struct TreeRemoval
 // walk asks the system once per entry, and does not guard against another
 // program swapping a folder for a link while it runs.
 [[nodiscard]] TreeRemoval removeTree(const std::filesystem::path &path);
+
+// removeTree() for a path inside a folder Seabass trusts: the backup
+// store, the folder an archive lives in, a cache folder of its own.
+// Every folder between `root` and `path` must be a real folder, not a
+// link, or nothing is removed and the refusal is told (TreeRemovalRefusal).
+//
+// removeTree(path) alone takes a link *inside* the tree as a name, but a
+// link on the way *to* `path` is followed by the system before the walk
+// starts: with "door" a link, removeTree(root/door/victim) deletes
+// victim in the folder door leads to. Checking only the parent is not
+// enough (a link two folders up still leads out), and it would refuse a
+// root the user made a link, or /tmp on macOS.
+//
+// `root` itself may be a link: it is the place the caller chose, and a
+// backups folder the user moved elsewhere and linked back, or /var on
+// macOS, is still that place. `path` must be spelled as `root` followed
+// by names, the way callers build it (root / id); a trailing separator is
+// dropped, so a link at the end is still removed as a name. The check is
+// made once, from the top down; a second program swapping a folder for a
+// link between the check and the walk is not guarded against.
+[[nodiscard]] TreeRemoval removeTree(const std::filesystem::path &path, const std::filesystem::path &root);
+
+// removeTree(path, root) without the failure told: nothing is removed
+// through a link on the way, and the count is then 0.
+std::uintmax_t removeTreeBestEffort(const std::filesystem::path &path, const std::filesystem::path &root);
 
 // Total size of every regular file at or under `path`, listing through
 // DirectoryReader for the same reason removeTreeBestEffort does:
@@ -192,3 +243,8 @@ struct TreeRemoval
 std::uintmax_t directoryTreeSizeBytes(const std::filesystem::path &path);
 
 }  // namespace seabass::infrastructure
+
+template<>
+struct std::is_error_code_enum<seabass::infrastructure::TreeRemovalRefusal> : std::true_type
+{
+};

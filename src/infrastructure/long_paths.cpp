@@ -4,6 +4,11 @@
 
 #include "infrastructure/long_paths.hpp"
 
+#include "infrastructure/paths/utf8_path.hpp"
+
+#include <algorithm>
+#include <vector>
+
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -386,6 +391,136 @@ TreeRemoval removeTree(const fs::path &path)
 std::uintmax_t removeTreeBestEffort(const fs::path &path)
 {
     return removeTree(path).removed;
+}
+
+namespace
+{
+
+class TreeRemovalCategory final : public std::error_category
+{
+public:
+    const char *name() const noexcept override { return "seabass.tree-removal"; }
+    std::string message(int value) const override
+    {
+        switch (static_cast<TreeRemovalRefusal>(value)) {
+        case TreeRemovalRefusal::ThroughLink:
+            return "a folder on the way to it is a link, and Seabass never deletes through a link";
+        case TreeRemovalRefusal::OutsideRoot:
+            return "it is not inside the folder it may be removed from";
+        case TreeRemovalRefusal::NameWindowsAlters:
+            return "a folder on the way to it has a name Windows would change (a dot or a space at the end, or a colon)";
+        }
+        return "the removal was refused";
+    }
+};
+
+} // namespace
+
+const std::error_category &treeRemovalCategory() noexcept
+{
+    static const TreeRemovalCategory category;
+    return category;
+}
+
+std::error_code make_error_code(TreeRemovalRefusal refusal) noexcept
+{
+    return {static_cast<int>(refusal), treeRemovalCategory()};
+}
+
+std::string TreeRemoval::why() const
+{
+    if (!error) {
+        return {};
+    }
+    const std::string where = pathToUtf8(failedAt);
+    if (error == TreeRemovalRefusal::ThroughLink) {
+        return where + " is a link to another place, and Seabass never deletes anything reached through a link; "
+                       "nothing was removed";
+    }
+    if (error == TreeRemovalRefusal::OutsideRoot) {
+        return where + " is not inside the folder it may be removed from; nothing was removed";
+    }
+    return error.message() + " (" + where + ")";
+}
+
+TreeRemoval removeTree(const fs::path &path, const fs::path &root)
+{
+    TreeRemoval result;
+    const auto refuse = [&result](TreeRemovalRefusal why, const fs::path &at) {
+        result.error = why;
+        result.failedAt = at;
+        return result;
+    };
+    try {
+        // Counted, not compared by key, the way cleanup::foldersOnTheWay()
+        // does it: the path's first names must be the root's, as spelled,
+        // and every name after them but the last is a folder the system
+        // steps through, so each is looked at. A trailing separator ends
+        // in an empty name and is dropped, so the last name is removed as
+        // the name it is (lstat follows "link/").
+        std::vector<fs::path> parts(path.begin(), path.end());
+        std::vector<fs::path> rootParts(root.begin(), root.end());
+        while (!parts.empty() && parts.back().empty()) {
+            parts.pop_back();
+        }
+        while (!rootParts.empty() && rootParts.back().empty()) {
+            rootParts.pop_back();
+        }
+        if (rootParts.empty() || parts.size() <= rootParts.size()
+            || !std::equal(rootParts.begin(), rootParts.end(), parts.begin())) {
+            return refuse(TreeRemovalRefusal::OutsideRoot, path);
+        }
+        fs::path at;
+        for (std::size_t i = 0; i < rootParts.size(); ++i) {
+            at /= parts[i];
+        }
+        for (std::size_t i = rootParts.size(); i < parts.size(); ++i) {
+            const fs::path::string_type &name = parts[i].native();
+            // ".." after a link resolves from the link's target, and "."
+            // or an empty name means the spelling is not one callers build.
+            if (name.empty() || parts[i] == "." || parts[i] == "..") {
+                return refuse(TreeRemovalRefusal::OutsideRoot, path);
+            }
+#if defined(_WIN32)
+            // The system drops a trailing dot or space from a path without
+            // the \\?\ prefix, and longPathSafe() adds it by length: the
+            // folder checked and the folder removed could differ.
+            if (i + 1 < parts.size()
+                && (name.back() == L'.' || name.back() == L' ' || name.find(L':') != fs::path::string_type::npos)) {
+                return refuse(TreeRemovalRefusal::NameWindowsAlters, at / parts[i]);
+            }
+#endif
+        }
+        // From the top down, so the refusal names the first link.
+        for (std::size_t i = rootParts.size(); i + 1 < parts.size(); ++i) {
+            at /= parts[i];
+            std::error_code ec;
+            const FolderKind kind = folderKind(longPathSafe(at), ec);
+            if (ec) {
+                result.error = ec;
+                result.failedAt = at;
+                return result;
+            }
+            if (kind == FolderKind::Link) {
+                return refuse(TreeRemovalRefusal::ThroughLink, at);
+            }
+            if (kind != FolderKind::RealFolder) {
+                return result;  // nothing there, so nothing under it to remove
+            }
+        }
+        removeTreeInto(at / parts.back(), result);
+    } catch (...) {
+        if (!result.error) {
+            result.error = std::make_error_code(std::errc::not_enough_memory);
+            result.failedAt = path;
+        }
+    }
+    return result;
+}
+
+std::uintmax_t removeTreeBestEffort(const fs::path &path, const fs::path &root)
+{
+    return removeTree(path, root).removed;
 }
 
 std::uintmax_t directoryTreeSizeBytes(const fs::path &path)

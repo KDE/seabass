@@ -374,6 +374,83 @@ int main()
         std::cout << "case 7 (removeTree: link as top path, read-only file, nothing there, a held file is told) OK\n";
     }
 
+    // ---- removeTree(path, root): no link between the root and the path (#186) ----
+    // removeTree(path) takes a link inside the tree as a name, but the
+    // system follows a link on the way *to* the path before the walk
+    // starts. With "door" a link, root/door/victim/sub is a folder in the
+    // place door leads to; a check of the parent alone (root/door/victim, a
+    // real folder there) let that through. And the root itself may be a
+    // link: a backups folder the user moved and linked back, /tmp on macOS.
+    {
+        const fs::path root = freshRoot("remove_tree_anchored");
+        const fs::path outside = root / "outside";
+        fs::create_directories(outside / "victim" / "sub");
+        writeThrough(outside / "victim" / "sub" / "kept.mp3", "the user's own file");
+        writeThrough(outside / "victim" / "kept-too.mp3", "another");
+        const fs::path base = root / "base";
+        fs::create_directories(base);
+        makeLink(outside, base / "door");
+        std::error_code ec;
+
+        // A link in the middle, two folders up from the path and one up.
+        for (const fs::path &target : {base / "door" / "victim" / "sub", base / "door" / "victim",
+                                       base / "door" / "victim" / "sub" / ""}) {
+            const auto refused = removeTree(target, base);
+            assert(!refused.ok());
+            assert(refused.removed == 0);
+            assert(refused.error == TreeRemovalRefusal::ThroughLink);
+            assert(refused.failedAt == base / "door");
+            // The reason says it was a link, and which one.
+            const std::string why = refused.why();
+            assert(why.find("link") != std::string::npos);
+            assert(why.find(seabass::pathToUtf8(base / "door")) != std::string::npos);
+        }
+        assert(removeTreeBestEffort(base / "door" / "victim", base) == 0);
+        assert(bytesOf(outside / "victim" / "sub" / "kept.mp3") == "the user's own file");
+        assert(bytesOf(outside / "victim" / "kept-too.mp3") == "another");
+
+        // The link at the end of the path is still removed as a name, also
+        // spelled with a trailing separator (lstat follows "door/").
+        const auto lastIsLink = removeTree(base / "door" / "", base);
+        assert(lastIsLink.ok() && lastIsLink.removed == 1);
+        assert(!fs::exists(fs::symlink_status(base / "door", ec)));
+        assert(bytesOf(outside / "victim" / "sub" / "kept.mp3") == "the user's own file");
+
+        // Not inside the root: the root itself, a ".." on the way, elsewhere.
+        fs::create_directories(base / "a");
+        fs::create_directories(root / "sibling");
+        writeThrough(root / "sibling" / "kept.txt", "kept");
+        for (const fs::path &target : {base, base / "a" / ".." / ".." / "sibling", root / "sibling"}) {
+            const auto refused = removeTree(target, base);
+            assert(!refused.ok());
+            assert(refused.error == TreeRemovalRefusal::OutsideRoot);
+        }
+        assert(bytesOf(root / "sibling" / "kept.txt") == "kept");
+        assert(fs::is_directory(base / "a"));
+
+        // A root that is a link is the place the caller chose: what is in
+        // it goes, the link and the folder it leads to stay.
+        const fs::path realBase = root / "real-base";
+        fs::create_directories(realBase / "record" / "inner");
+        writeThrough(realBase / "record" / "inner" / "backup.zip", "zip");
+        makeLink(realBase, root / "linked-base");
+        const auto throughLinkedRoot = removeTree(root / "linked-base" / "record" / "inner", root / "linked-base");
+        assert(throughLinkedRoot.ok() && throughLinkedRoot.removed == 2);
+        const auto wholeRecord = removeTree(root / "linked-base" / "record", root / "linked-base");
+        assert(wholeRecord.ok() && wholeRecord.removed == 1);
+        assert(!fs::exists(realBase / "record", ec));
+        assert(fs::is_directory(realBase));
+        assert(fs::exists(fs::symlink_status(root / "linked-base", ec)));
+
+        // Nothing there is nothing to remove, as for removeTree(path).
+        const auto none = removeTree(base / "never" / "was", base);
+        assert(none.ok() && none.removed == 0);
+
+        removeTreeBestEffort(root);
+        std::cout << "case 9 (removeTree(path, root): a link on the way is refused and named, a linked root is "
+                     "not) OK\n";
+    }
+
 #if !defined(_WIN32)
     // ---- removeTree: a path past PATH_MAX is told, not swallowed (#186) ----
     // Here the long tree is the one thing the system cannot name in full, so
