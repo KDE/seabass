@@ -470,7 +470,18 @@ void allDoneMeansCapturesAreGone()
         // worker that had already run and let go left this thread holding
         // the last one, the destructor ran here, and it waited for good at
         // a latch only this thread opens.
-        request.start("a", {}, [capture = std::move(capture)](CancellationToken) { return 1; }, {});
+        // The worker does not return before start() has: std::function moves a small functor by copying it
+        // and destroying the source, and start()'s parameters live until it returns. A worker that was
+        // quicker let go first, this thread then held the last reference, and its destructor waited for
+        // good at a latch only this thread opens (a hang in about one run in forty).
+        auto startReturned = std::make_shared<Latch>();
+        request.start("a", {},
+                      [capture = std::move(capture), startReturned](CancellationToken) {
+                          startReturned->wait(CancellationToken{}, false);
+                          return 1;
+                      },
+                      {});
+        startReturned->release();
         check(pumpUntil([&] { return !request.busy(); }), "all done: the request ends while its capture is still alive");
     }
     check(pumpUntil([&] { return latch->arrived.load() == 1; }), "all done: the worker lets go of the capture");
