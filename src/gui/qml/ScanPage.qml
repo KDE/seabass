@@ -1301,10 +1301,12 @@ Page {
         property var outcome: ({})
         readonly property int analysed: outcome.analysed ?? 0
         readonly property int leftAlone: outcome.leftAlone ?? 0
+        // What Take back asks by: a key, never shown.
         readonly property string playlist: outcome.playlist ?? ""
         // What the headline calls it: the playlist, or "All tracks" for the
-        // whole library (an empty playlist).
-        readonly property string playlistName: playlist.length > 0 ? playlist : qsTr("All tracks")
+        // whole library.
+        readonly property string playlistName: (outcome.playlistName ?? "").length > 0
+            ? outcome.playlistName : qsTr("All tracks")
         // One track's run, from its row's menu: its file's name; "" for a
         // playlist's or the whole library's.
         readonly property string track: outcome.track ?? ""

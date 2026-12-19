@@ -1369,6 +1369,7 @@ int main(int argc, char **argv)
             std::cerr << "  by titles: own " << ownCount << ", another's " << othersCount << ", left after its take back "
                       << left << std::endl;
             assert(ownCount == 3 && othersCount == 0 && left == 3);
+            assert(controller.lastReanalysis().value("playlistName").toString() == path && "shown by its name");
             // The result's own Take back names the run by what it was given.
             controller.dropReanalysis(controller.lastReanalysis().value("playlist").toString());
             assert(session->pendingCount() == 0);

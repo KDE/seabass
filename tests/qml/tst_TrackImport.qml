@@ -2064,10 +2064,11 @@ TestCase {
         tryCompare(dialog, "visible", false);
 
         // Nothing analysed: said, no Take back.
-        fake.lastReanalysis = {playlist: "Peak", analysed: 0, leftAlone: 4};
+        // The playlist goes by its name: the key has characters nobody can read.
+        fake.lastReanalysis = {playlist: "\u001eOdd\u001eKid", playlistName: "Odd/Kid", analysed: 0, leftAlone: 4};
         fake.reanalysisReady();
         tryCompare(dialog, "opened", true);
-        compare(dialog.headline, "No track of \"Peak\" could be analysed again.");
+        compare(dialog.headline, "No track of \"Odd/Kid\" could be analysed again.");
         compare(dialog.detailText, "4 tracks left as they are.");
         compare(findChild(page, "reanalysisTakeBackButton").visible, false);
         dialog.close();

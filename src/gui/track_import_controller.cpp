@@ -1752,7 +1752,7 @@ void TrackImportController::onReanalysed()
     }
     const QString playlist =
         track.isEmpty() ? playlistReanalysisKey(m_reanalysingPlaylist, titles) : trackReanalysisKey(track);
-    m_reanalysingPlaylist.clear();
+    const QString playlistName = std::exchange(m_reanalysingPlaylist, {});
     m_reanalysingTrack.clear();
     m_reanalysisRunning = false;
     setErrorSource(QStringLiteral("reanalysis"));
@@ -1858,7 +1858,9 @@ void TrackImportController::onReanalysed()
     m_lastReanalysis = QVariantMap{
         {QStringLiteral("pioneerWithoutFiles"), pioneerWithoutFiles},
         {QStringLiteral("unreadableTracks"), static_cast<int>(m_unreadable.size())},
+        // The key, for Take back; on screen it is playlistName.
         {QStringLiteral("playlist"), playlist},
+        {QStringLiteral("playlistName"), playlistName},
         {QStringLiteral("track"),
          track.isEmpty() ? QString() : pathToQString(pathFromUtf8(track.toStdString()).filename())},
         {QStringLiteral("analysed"), static_cast<int>(prepared.changes.size())},
