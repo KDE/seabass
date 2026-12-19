@@ -271,8 +271,10 @@ void noteLeftAlone(SaveContext &ctx, const QString &changeId, const QString &sen
             if (landed == nullptr) {
                 return;
             }
+            // Once, however many tracks of one playlist it is said for.
+            std::set<QString> told;
             for (const auto &[id, said] : landed->notes) {
-                if (after.appliedIds.contains(id)) {
+                if (after.appliedIds.contains(id) && told.insert(said).second) {
                     ctx.addSummaryNote(said);
                 }
             }
@@ -1349,6 +1351,13 @@ PlaylistReach playlistReach(const PlaylistWhereabouts &where, const std::optiona
     return reach;
 }
 
+PlaylistReach trackEditReach(PlaylistWhereabouts where, const std::optional<domain::PlaylistPath> &wanted)
+{
+    where.folders.clear();
+    where.holdingOthers.clear();
+    return playlistReach(where, wanted);
+}
+
 PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string &path)
 {
     PlaylistPathsRead read;
@@ -2244,8 +2253,73 @@ std::vector<BackupTarget> AddToPlaylistChange::filesToBackup(SaveContext &ctx) c
     return targets;
 }
 
+namespace
+{
+// `libraries` less those where the path is another playlist than `only`
+// names, by the stick as the save has it now. Those are said in the log and
+// the save's summary. Throws when a library cannot be read.
+QStringList onlyWhereItIs(SaveContext &ctx, const QString &changeId, const QStringList &libraries,
+                          const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
+                          const OnlyPlaylist &only, const std::string &label)
+{
+    QStringList others;
+    // Without a "/" the path is one title: nothing else reads the same.
+    const bool oneReading = playlist.find('/') == std::string::npos;  // path-ok: only asks whether it can be two, never splits
+    if (only.path && !oneReading) {
+        const std::string pioneer = pioneerRoot.toStdString();
+        const auto &titles = only.path->titles();
+        // Titles of the node there; none when there is none.
+        const auto check = [&](const char *library, const std::vector<std::string> &there) {
+            if (!there.empty() && there != titles) {
+                others << QString::fromLatin1(library);
+            }
+        };
+        if (libraries.contains(QStringLiteral("rekordbox"))) {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
+            check("rekordbox", titlesAt(sharedPdbRows(ctx, session).playlistTree(), playlist));
+        }
+        if (libraries.contains(QStringLiteral("onelibrary"))) {
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), label);
+            check("onelibrary", titlesAt(sharedOneLibraryWriter(ctx, pioneer).playlistTree(), playlist));
+        }
+        if (libraries.contains(QStringLiteral("engine"))) {
+            FormatWriteSession &session =
+                sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), 1, label);
+            if (const auto id = engineListIdOf(session.writeRoot(), playlist)) {
+                const auto ours = infrastructure::engine::enginePlaylistIdsByTitles(session.writeRoot(), titles);
+                if (std::find(ours.begin(), ours.end(), *id) == ours.end()) {
+                    others << QStringLiteral("engine");
+                }
+            }
+        }
+    }
+    QStringList reached;
+    for (const QString &library : libraries) {
+        if (!others.contains(library)) {
+            reached << library;
+        }
+    }
+    others = leftAloneIn(others, only.others);
+    if (!others.isEmpty()) {
+        ctx.log().record("playlist-edit: \"" + playlist + "\" is another playlist in "
+                         + spokenLibraries(others).toStdString() + ", left as it is there");
+        noteLeftAlone(ctx, changeId,
+                      QStringLiteral("\"%1\" was left as it is in %2: there it is another playlist, with other folders "
+                                     "and another name that only read the same.")
+                          .arg(QString::fromStdString(playlist), spokenLibraries(others)));
+    }
+    return reached;
+}
+}  // namespace
+
 ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
 {
+    QStringList libraries;
+    try {
+        libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, AddLabel);
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int added = 0;
     std::vector<std::string> leftAlone;
@@ -2281,7 +2355,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         }
         return *engineList;
     };
-    const bool engineToo = m_libraries.contains(QStringLiteral("engine"));
+    const bool engineToo = libraries.contains(QStringLiteral("engine"));
     const std::string stickRoot = stickRootOfPioneer(m_pioneerRoot);
     std::optional<TracksChildren> children;
     bool childrenChanged = false;
@@ -2330,7 +2404,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         return child;
     };
     try {
-        if (m_libraries.contains(QStringLiteral("rekordbox"))) {
+        if (libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, AddLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             std::optional<std::uint32_t> playlist;
@@ -2398,7 +2472,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
-        if (m_libraries.contains(QStringLiteral("onelibrary"))) {
+        if (libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), AddLabel);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
             std::optional<std::int64_t> byTitles;
@@ -2498,7 +2572,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
-        if (m_libraries.contains(QStringLiteral("engine"))) {
+        if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, AddLabel);
             const auto ids = sharedEngineTrackFiles(ctx, session).idsForFile(m_filePath);
@@ -2624,6 +2698,12 @@ std::vector<BackupTarget> RemoveFromPlaylistChange::filesToBackup(SaveContext &)
 
 ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
 {
+    QStringList libraries;
+    try {
+        libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, RemoveLabel);
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
     const std::string pioneer = m_pioneerRoot.toStdString();
     size_t removed = 0;
     // #361: where Engine's playlist is a folder on the Pioneer side, its
@@ -2631,7 +2711,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
     // track comes out of that one too, in the same save. Only a pairing
     // Seabass can show is still its own (pairedChildIn()); any other is
     // left for Sync to ask about.
-    const bool engineToo = m_libraries.contains(QStringLiteral("engine"));
+    const bool engineToo = libraries.contains(QStringLiteral("engine"));
     const std::string stickRoot = stickRootOfPioneer(m_pioneerRoot);
     const auto pairedChild = [&](const std::string &format, std::int64_t folderId, const std::vector<TreeNode> &tree,
                                  const std::function<std::vector<std::string>(std::int64_t)> &filesOf)
@@ -2657,7 +2737,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
         return childId;
     };
     try {
-        if (m_libraries.contains(QStringLiteral("rekordbox"))) {
+        if (libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, RemoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             auto playlist = pdbPlaylistId(rows, m_playlist);
@@ -2679,7 +2759,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
-        if (m_libraries.contains(QStringLiteral("onelibrary"))) {
+        if (libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), RemoveLabel);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
             requireOneOneLibraryPlaylist(writer, m_playlist);
@@ -2712,7 +2792,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
                 // OneLibrary does not list the file: nothing to take out.
             }
         }
-        if (m_libraries.contains(QStringLiteral("engine"))) {
+        if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, RemoveLabel);
             const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
@@ -2802,11 +2882,17 @@ std::vector<BackupTarget> MoveInPlaylistChange::filesToBackup(SaveContext &) con
 
 ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
 {
+    QStringList libraries;
+    try {
+        libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, MoveLabel);
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int moved = 0;
     std::vector<std::string> leftAlone;
     try {
-        if (m_libraries.contains(QStringLiteral("rekordbox"))) {
+        if (libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, MoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto playlist = pdbPlaylistId(rows, m_playlist);
@@ -2827,7 +2913,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                 leftAlone.push_back(why);
             }
         }
-        if (m_libraries.contains(QStringLiteral("onelibrary"))) {
+        if (libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), MoveLabel);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
             requireOneOneLibraryPlaylist(writer, m_playlist);
@@ -2858,7 +2944,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
-        if (m_libraries.contains(QStringLiteral("engine"))) {
+        if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, MoveLabel);
             const auto listId = engineListIdOf(session.writeRoot(), m_playlist);
@@ -2981,12 +3067,18 @@ std::vector<BackupTarget> PlaceInPlaylistChange::filesToBackup(SaveContext &) co
 
 ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
 {
+    QStringList libraries;
+    try {
+        libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, MoveLabel);
+    } catch (const std::exception &e) {
+        return ChangeOutcome::failure(QString::fromStdString(e.what()));
+    }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int moved = 0;
     std::vector<std::string> leftAlone;
     const std::string notAll = " playlist does not hold each of the files once";
     try {
-        if (m_libraries.contains(QStringLiteral("rekordbox"))) {
+        if (libraries.contains(QStringLiteral("rekordbox"))) {
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, MoveLabel);
             infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
             const auto playlist = pdbPlaylistId(rows, m_playlist);
@@ -3013,7 +3105,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
                 leftAlone.push_back("rekordbox's" + notAll);
             }
         }
-        if (m_libraries.contains(QStringLiteral("onelibrary"))) {
+        if (libraries.contains(QStringLiteral("onelibrary"))) {
             ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), MoveLabel);
             auto &writer = sharedOneLibraryWriter(ctx, pioneer);
             requireOneOneLibraryPlaylist(writer, m_playlist);
@@ -3047,7 +3139,7 @@ ChangeOutcome PlaceInPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
-        if (m_libraries.contains(QStringLiteral("engine"))) {
+        if (libraries.contains(QStringLiteral("engine"))) {
             const std::string engine = m_enginePath.toStdString();
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", engine, 1, MoveLabel);
             const auto listId = engineListIdOf(session.writeRoot(), m_playlist);

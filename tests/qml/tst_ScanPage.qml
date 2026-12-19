@@ -201,7 +201,11 @@ TestCase {
             property bool lateStaging: false
             // The page's own refusal: the call answers false.
             property bool refuseNextAdd: false
-            function addToPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom) {
+            // The titles every edit of a playlist's tracks was asked with.
+            property var titlesAsked: []
+            function addToPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, titles,
+                                   moveFromTitles) {
+                titlesAsked.push(["add", titles, moveFromTitles]);
                 if (refuseNextAdd) {
                     refuseNextAdd = false;
                     return false;
@@ -250,7 +254,7 @@ TestCase {
                 pendingRevision++;
                 // A move's removal, staged after the add as the real one does.
                 if (moveFrom !== undefined && moveFrom.length > 0) {
-                    removeFromPlaylist(rekordboxPath, enginePath, moveFrom, filePath, title);
+                    removeFromPlaylist(rekordboxPath, enginePath, moveFrom, filePath, title, moveFromTitles);
                 }
                 return true;
             }
@@ -267,7 +271,8 @@ TestCase {
                 pendingRevision++;
                 return true;
             }
-            function removeFromPlaylist(rekordboxPath, enginePath, playlist, filePath, title) {
+            function removeFromPlaylist(rekordboxPath, enginePath, playlist, filePath, title, titles) {
+                titlesAsked.push(["remove", titles]);
                 calls.push(["remove", playlist, filePath, title]);
                 staged["r:" + playlist + "|" + filePath] = true;
                 pendingRevision++;
@@ -308,7 +313,8 @@ TestCase {
             }
             function isPlaylistStaged(playlist) { return staged["p:" + playlist] === true; }
             function isRemovalStaged(playlist, filePath) { return staged["r:" + playlist + "|" + filePath] === true; }
-            function moveInPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex) {
+            function moveInPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex, titles) {
+                titlesAsked.push(["move", titles]);
                 calls.push(["move", rekordboxPath, enginePath, playlist, filePath, title, toIndex]);
                 stageLater(() => {
                     const moves = Object.assign({}, pendingMoves);
@@ -492,6 +498,35 @@ TestCase {
                 JSON.stringify([["planWithTracks", "A / B/Kid", ["A / B", "Kid"]],
                                 ["deleteWithTracks", "A / B/Kid", 12, ["A / B", "Kid"]], ["keep"],
                                 ["delete", "A / B/Kid", ["A / B", "Kid"]]]));
+        cleanupExperimental();
+    }
+
+    // Nor is an edit of a playlist's tracks asked for by its path alone:
+    // a removal, an add, a move within and one out of another playlist.
+    function test_aTrackEditGoesWithThePlaylistsTitles() {
+        realAppSettings.experimentalFeaturesEnabled = false;
+        browseFixture.holdCues(0);
+        browseFixture.setPlaylistNodes([{path: "A / B", ownName: "A / B", depth: 0, folder: true},
+                                        {path: "A / B/Kid", ownName: "Kid", depth: 1, folder: false},
+                                        {path: "C/D", ownName: "C/D", depth: 0, folder: false}]);
+        const page = makePage();
+        const fake = createTemporaryObject(fakePlaylistEditComponent, testCase);
+        page.playlistEditController = fake;
+        tryCompare(findChild(page, "scanController"), "busy", false);
+        const row = createTemporaryObject(fakeRowComponent, testCase);
+        page.shownPlaylist = "A / B/Kid";
+        page.openTrackMenu(row, page);
+        tryCompare(findChild(page, "trackMenu"), "opened", true);
+        findChild(page, "removeFromPlaylistItem").triggered();
+        const drag = findChild(page, "trackDragItem");
+        drag.addChosen("C/D");
+        drag.moveChosen("C/D", "A / B/Kid");
+        drag.moveToEndChosen("A / B/Kid");
+        findChild(page, "playlistDropGap").moveRequested("/nonexistent/a.mp3", "A Track", 0);
+        const kid = ["A / B", "Kid"];
+        compare(JSON.stringify(fake.titlesAsked), JSON.stringify([["remove", kid], ["add", ["C/D"], []],
+                                                                  ["add", ["C/D"], kid], ["remove", kid], ["move", kid],
+                                                                  ["move", kid]]), "the fake takes a move out itself");
         cleanupExperimental();
     }
 

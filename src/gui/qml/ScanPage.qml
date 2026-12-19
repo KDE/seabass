@@ -613,10 +613,12 @@ Page {
                 return false;
             }
             return root.playlistEditController.addToPlaylistMakingItWhereMissing(
-                root.rekordboxPath, root.enginePath, playlist, filePath, title, toIndex, moveFrom);
+                root.rekordboxPath, root.enginePath, playlist, filePath, title, toIndex, moveFrom,
+                root.playlistTitles(moveFrom));
         }
         return root.playlistEditController.addToPlaylist(root.rekordboxPath, root.enginePath, playlist, filePath, title,
-                                                         toIndex, moveFrom);
+                                                         toIndex, moveFrom, root.playlistTitles(playlist),
+                                                         root.playlistTitles(moveFrom));
     }
     readonly property var sidebarFixedRows: [{kind: "all", name: "All tracks"}]
         .concat(root.ownRecordingsListed
@@ -3068,7 +3070,8 @@ Page {
                     root.playlistEditController.keepInPlaylist(root.shownPlaylist, trackMenu.filePath);
                 } else {
                     root.playlistEditController.removeFromPlaylist(root.rekordboxPath, root.enginePath, root.shownPlaylist,
-                                                                   trackMenu.filePath, trackMenu.row.title);
+                                                                   trackMenu.filePath, trackMenu.row.title,
+                                                                   root.playlistTitles(root.shownPlaylist));
                 }
             }
         }
@@ -6819,7 +6822,8 @@ Page {
                     onMoveRequested: (filePath, title, toIndex) => {
                         root.settle(dropGap.releasedIndex);
                         root.playlistEditController.moveInPlaylist(root.rekordboxPath, root.enginePath,
-                                                                   root.shownPlaylist, filePath, title, toIndex);
+                                                                   root.shownPlaylist, filePath, title, toIndex,
+                                                                   root.playlistTitles(root.shownPlaylist));
                     }
                 }
             }
@@ -7271,7 +7275,8 @@ Page {
             const count = (scanController.playlistTrackCounts[playlist] ?? 0)
                 + playlistSidebarList.trackCountChange(playlist);
             root.playlistEditController.moveInPlaylist(root.rekordboxPath, root.enginePath, playlist,
-                                                       trackDrag.filePath, trackDrag.title, Math.max(0, count - 1));
+                                                       trackDrag.filePath, trackDrag.title, Math.max(0, count - 1),
+                                                       root.playlistTitles(playlist));
         }
     }
 

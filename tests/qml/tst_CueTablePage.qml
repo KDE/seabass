@@ -1710,6 +1710,127 @@ TestCase {
         t.browse.discardLeftOverEdits(t.pioneer, t.engine);
     }
 
+    // The same two playlists, with the same three tracks in both and a
+    // fourth in no playlist of them, so an edit could land in either.
+    function stickWithTwoPlaylistsOfOneSpellingSharingTracks() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        const extra = stickFixture.plantPlaylist(stick, "Spare", ["rekordbox", "onelibrary"], 4)[3];
+        const inBoth = stickFixture.plantPlaylist(stick, "Crate/Own", ["rekordbox", "onelibrary"], 3, ["Crate/Own"]);
+        compare(inBoth.length, 3);
+        verify(extra && inBoth.indexOf(extra) < 0, "a fourth track");
+        verify(stickFixture.plantEnginePlaylistOf(stick, ["Crate", "Own"], inBoth, [extra]), "Engine's Own in Crate");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            compare(JSON.stringify(playlistFilesOf(stick, library, "Crate/Own")), JSON.stringify(inBoth),
+                    "precondition: " + library);
+        }
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const browse = createTemporaryObject(askingEditComponent, testCase);
+        browse.discardLeftOverEdits(pioneer, engine);
+        return {stick: stick, pioneer: pioneer, engine: engine, files: inBoth, extra: extra, session: session,
+                browse: browse};
+    }
+    // One edit of "Crate/Own", asked of `browse`, and the files then in it.
+    function trackEdit(browse, t, kind, titles) {
+        const [a, b, c] = t.files;
+        switch (kind) {
+        case "remove":
+            return {asked: edited(browse, browse.removeFromPlaylist(t.pioneer, t.engine, "Crate/Own", a, "A", titles)),
+                    then: [b, c]};
+        case "add":
+            return {asked: edited(browse, browse.addToPlaylist(t.pioneer, t.engine, "Crate/Own", t.extra, "X", -1, "",
+                                                               titles)), then: [a, b, c, t.extra]};
+        case "add at a place":
+            return {asked: edited(browse, browse.addToPlaylist(t.pioneer, t.engine, "Crate/Own", t.extra, "X", 0, "",
+                                                               titles)), then: [t.extra, a, b, c]};
+        default:
+            return {asked: edited(browse, browse.moveInPlaylist(t.pioneer, t.engine, "Crate/Own", a, "A", 2, titles)),
+                    then: [b, c, a]};
+        }
+    }
+
+    // A track taken out, added or moved in one of two playlists of one
+    // spelling leaves the other as it was, either way round, also when the
+    // edit was kept over a restart.
+    function test_aTrackEditLeavesAnotherPlaylistOfTheSameSpelling_data() {
+        const rows = [];
+        for (const kind of ["remove", "add", "add at a place", "move"]) {
+            rows.push({tag: kind, kind: kind, ofEngine: false, kept: false});
+        }
+        rows.push({tag: "remove from Engine's", kind: "remove", ofEngine: true, kept: false});
+        for (const kind of ["remove", "add at a place", "move"]) {
+            rows.push({tag: kind + ", kept", kind: kind, ofEngine: false, kept: true});
+        }
+        return rows;
+    }
+    function test_aTrackEditLeavesAnotherPlaylistOfTheSameSpelling(data) {
+        const t = stickWithTwoPlaylistsOfOneSpellingSharingTracks();
+        const notes = createTemporaryObject(noteSpyComponent, testCase, {target: t.browse});
+        const edit = trackEdit(t.browse, t, data.kind, data.ofEngine ? ["Crate", "Own"] : ["Crate/Own"]);
+        verify(edit.asked, t.browse.errorMessage);
+        const other = data.ofEngine ? "rekordbox and OneLibrary" : "Engine";
+        const told = notes.signalArguments.map(args => args[0]);
+        let browse = t.browse;
+        let session = t.session;
+        if (data.kept) {
+            browse.destroy();
+            wait(50);
+            EditSessionRegistry.discardAll();
+            browse = createTemporaryObject(askingEditComponent, testCase);
+            const kept = createTemporaryObject(keptSpyComponent, testCase, {target: browse});
+            verify(browse.keepLeftOverEdits(t.pioneer, t.engine), browse.errorMessage);
+            tryCompare(kept, "count", 1, 60000);
+            compare(kept.signalArguments[0][0], 1, JSON.stringify(kept.signalArguments[0][2]));
+            session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(t.pioneer));
+        }
+        const summary = saveAndWait(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            const edited = (library === "engine") === data.ofEngine;
+            compare(JSON.stringify(playlistFilesOf(t.stick, library, "Crate/Own")),
+                    JSON.stringify(edited ? edit.then : t.files), library + (edited ? " is edited" : " stays"));
+        }
+        compare(JSON.stringify(told), JSON.stringify(["In " + other + " \"Crate/Own\" is another playlist, with other "
+                + "folders and another name that only read the same, and it stays as it is."]), "told when staged");
+        verify(summary.notes.indexOf("\"Crate/Own\" was left as it is in " + other + ": there it is another playlist") >= 0,
+               summary.notes);
+        browse.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // Asked without titles, which of the two is meant is not known.
+    function test_aTrackEditThatCannotTellTwoPlaylistsOfOneSpellingIsRefused() {
+        const t = stickWithTwoPlaylistsOfOneSpellingSharingTracks();
+        for (const kind of ["remove", "add", "move"]) {
+            verify(!trackEdit(t.browse, t, kind, []).asked, kind + " is refused");
+            compare(t.browse.errorMessage, "\"Crate/Own\" is not changed: rekordbox, OneLibrary and Engine have different "
+                    + "playlists that read the same, and Seabass cannot tell which one you mean. Rename one of them "
+                    + "and Save, then try again.");
+        }
+        compare(t.session.pendingCount, 0, "nothing staged");
+        t.browse.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
+    // A track dragged out of one of the two into another playlist leaves
+    // the one asked for only.
+    function test_aTrackMovedOutLeavesAnotherPlaylistOfTheSameSpelling() {
+        const t = stickWithTwoPlaylistsOfOneSpellingSharingTracks();
+        stickFixture.plantPlaylist(t.stick, "Elsewhere", ["rekordbox", "onelibrary"], 0);
+        verify(stickFixture.playlistsIn(t.stick, "onelibrary").indexOf("Elsewhere") >= 0, "planted");
+        verify(edited(t.browse, t.browse.addToPlaylist(t.pioneer, t.engine, "Elsewhere", t.files[0], "A", -1, "Crate/Own",
+                                                       ["Elsewhere"], ["Crate/Own"])), t.browse.errorMessage);
+        const summary = saveAndWait(t.session);
+        compare(summary.error, "", JSON.stringify(summary));
+        for (const library of ["rekordbox", "onelibrary"]) {
+            compare(JSON.stringify(playlistFilesOf(t.stick, library, "Elsewhere")), JSON.stringify([t.files[0]]), library);
+            compare(JSON.stringify(playlistFilesOf(t.stick, library, "Crate/Own")), JSON.stringify(t.files.slice(1)), library);
+        }
+        compare(JSON.stringify(playlistFilesOf(t.stick, "engine", "Crate/Own")), JSON.stringify(t.files), "Engine's stays");
+        t.browse.discardLeftOverEdits(t.pioneer, t.engine);
+    }
+
     // Kept over a restart, a delete still knows which of the two it was.
     function test_aKeptDeleteLeavesAnotherPlaylistOfTheSameSpelling_data() {
         return [{tag: "plain", withTracks: false}, {tag: "with its tracks", withTracks: true}];

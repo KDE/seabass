@@ -44,6 +44,9 @@ struct StagedEditRequest
     int toIndex = -1;
     QString newName;
     bool anyway = false;
+    // For an edit of a playlist's tracks: the playlist's titles, from the
+    // top level down, joined by PlaylistFileSeparator; empty when not known.
+    QString titles;
 
     bool operator==(const StagedEditRequest &) const = default;
 };

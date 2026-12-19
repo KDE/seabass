@@ -138,6 +138,21 @@ struct PlaylistReach
     QStringList leftAlone() const { return folders + holding + others; }
 };
 PlaylistReach playlistReach(const PlaylistWhereabouts &where, const std::optional<domain::PlaylistPath> &wanted);
+// The same for an edit of the playlist's tracks, which a folder or a
+// playlist holding others does not stop here: `folders` and `holding` stay
+// empty, and the edit has rules of its own for those.
+PlaylistReach trackEditReach(PlaylistWhereabouts where, const std::optional<domain::PlaylistPath> &wanted);
+
+// Which one playlist an edit of its tracks is for, where a path can read
+// the same for two (#324): its titles, checked again at Save.
+struct OnlyPlaylist
+{
+    // None: by the path alone.
+    std::optional<domain::PlaylistPath> path;
+    // The libraries the stager left out because the path is another
+    // playlist there: the save's summary says so once the save lands.
+    QStringList others;
+};
 
 // The same, for the playlist these titles name from the top level down
 // (#347): a title may hold a "/", so "AC/DC" and a folder "AC" holding
@@ -600,6 +615,8 @@ public:
         Q_ASSERT_X(!m_toIndex, "AddToPlaylistChange::findByTitles", "placing at a toIndex goes by path");
         m_titles = std::move(titles);
     }
+    // Leaves a library alone where the path is another playlist by now.
+    void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
 private:
     QString m_pioneerRoot;
@@ -613,6 +630,7 @@ private:
     bool m_forImport = false;
     QStringList m_leftOutFolders;
     std::vector<std::string> m_titles;
+    OnlyPlaylist m_only;
 };
 
 // Takes one file out of a playlist in every library on the stick that has
@@ -641,6 +659,8 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
+    // Leaves a library alone where the path is another playlist by now.
+    void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
 private:
     QString m_pioneerRoot;
@@ -649,6 +669,7 @@ private:
     std::string m_filePath;
     QString m_title;
     QStringList m_libraries;
+    OnlyPlaylist m_only;
 };
 
 // Moves one file within a playlist to `toIndex` (from 0, its place in
@@ -684,6 +705,8 @@ public:
     bool sharesHeldWrites() const override { return true; }
 
     int toIndex() const { return m_toIndex; }
+    // Leaves a library alone where the path is another playlist by now.
+    void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
 private:
     QString m_pioneerRoot;
@@ -693,6 +716,7 @@ private:
     QString m_title;
     int m_toIndex = 0;
     QStringList m_libraries;
+    OnlyPlaylist m_only;
 };
 
 // The one playlist export.pdb has at `path` ("Folder/List"), which is not
@@ -791,6 +815,8 @@ public:
     // writes. False, nothing changed, when it is the last of the run,
     // which is then taken back whole instead.
     bool leaveOut(const std::string &file);
+    // Leaves a library alone where the path is another playlist by now.
+    void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
 private:
     QString m_pioneerRoot;
@@ -799,6 +825,7 @@ private:
     std::vector<std::string> m_files;
     int m_toIndex = 0;
     QStringList m_libraries;
+    OnlyPlaylist m_only;
 };
 
 // `order` with the ids of `run` taken out and put back together at

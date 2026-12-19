@@ -132,6 +132,16 @@ QString deleteRefusal(const QString &playlist, const DeleteReach &reach)
     return reach.libraries.isEmpty() ? QStringLiteral("\"%1\" is not deleted. %2").arg(playlist, reach.why) : QString();
 }
 
+// Why no track of `playlist` is edited, or "".
+QString trackEditRefusal(const QString &playlist, const PlaylistReach &reach)
+{
+    return reach.undecided.isEmpty()
+               ? QString()
+               : QStringLiteral("\"%1\" is not changed: %2 have different playlists that read the same, and Seabass "
+                                "cannot tell which one you mean. Rename one of them and Save, then try again.")
+                     .arg(playlist, spokenNames(reach.undecided));
+}
+
 // The tracks of `playlist` in every library on the stick, and what
 // deleting them comes to. From the catalogs as Browse has them (the cache
 // LibraryCatalogCache keeps, at its tracks-and-playlists stage), so a
@@ -1539,15 +1549,16 @@ bool PlaylistEditController::importMakes(const QString &playlist) const
 bool PlaylistEditController::addToPlaylistMakingItWhereMissing(const QString &rekordboxPath, const QString &enginePath,
                                                                const QString &playlist, const QString &filePath,
                                                                const QString &title, int toIndex,
-                                                               const QString &moveFrom)
+                                                               const QString &moveFrom, const QStringList &moveFromTitles)
 {
-    return requestAddWhereMissing(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, false);
+    return requestAddWhereMissing(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, false,
+                                  moveFromTitles);
 }
 
 bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath, const QString &enginePath,
                                                     const QString &playlist, const QString &filePath,
                                                     const QString &title, int toIndex, const QString &moveFrom,
-                                                    bool anyway)
+                                                    bool anyway, const QStringList &moveFromTitles)
 {
     setErrorMessage({});
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
@@ -1574,7 +1585,14 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
                 setErrorMessage(refusal);
                 return;
             }
+            const PlaylistReach reach = trackEditReach(where, std::nullopt);
+            if (const QString undecided = trackEditRefusal(playlist, reach); !undecided.isEmpty()) {
+                setErrorMessage(undecided);
+                return;
+            }
             PendingAdd add{rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, where.onStick, anyway};
+            add.moveFromTitles = moveFromTitles;
+            add.only.path = reach.path;
             add.whereMissing = true;
             add.having = where.having;
             if (!isNewPlaylistStaged(playlist)) {
@@ -1618,14 +1636,17 @@ QString PlaylistEditController::lastAddPlaylist() const
 
 bool PlaylistEditController::addToPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                            const QString &filePath, const QString &title, int toIndex,
-                                           const QString &moveFrom)
+                                           const QString &moveFrom, const QStringList &titles,
+                                           const QStringList &moveFromTitles)
 {
-    return requestAdd(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, false);
+    return requestAdd(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, false, titles,
+                      moveFromTitles);
 }
 
 bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                         const QString &filePath, const QString &title, int toIndex,
-                                        const QString &moveFrom, bool anyway)
+                                        const QString &moveFrom, bool anyway, const QStringList &titles,
+                                        const QStringList &moveFromTitles)
 {
     setErrorMessage({});
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
@@ -1668,6 +1689,7 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
         openSeabassSettings().setValue(QLatin1String(LastAddKey), playlist);
         emit lastAddPlaylistChanged();
     }
+    const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
     // Looked up by the path the stick has now, staged under the name shown
     // (see renamePlaylist); the file's rows in the same worker round.
     lookUp(
@@ -1689,10 +1711,18 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
             // tracks" playlist, which Save makes first in the folder. One
             // holding playlists only is a folder on both sides.
             const bool made = isNewPlaylistStaged(playlist);
+            const PlaylistReach reach = made ? PlaylistReach{} : trackEditReach(where, path);
+            if (const QString refusal = trackEditRefusal(playlist, reach); !refusal.isEmpty()) {
+                setErrorMessage(refusal);
+                return;
+            }
             const bool engineHolds = where.holdingTracks.contains(QLatin1String("engine"));
             QStringList libraries;
             QStringList folders;
             for (const QString &library : made ? where.onStick : where.having) {
+                if (reach.others.contains(library)) {
+                    continue;
+                }
                 (!made && !engineHolds && where.folders.contains(library) ? folders : libraries) << library;
             }
             if (libraries.isEmpty()) {
@@ -1710,6 +1740,10 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
             PendingAdd add{rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, libraries, anyway};
             add.folders = folders;
             add.madeAtLookup = made;
+            add.moveFromTitles = moveFromTitles;
+            if (!made) {
+                add.only = {titlesAtSave(playlist, titles, reach), reach.others};
+            }
             add.partial = std::any_of(where.onStick.begin(), where.onStick.end(),
                                       [&](const QString &library) { return !libraries.contains(library); });
             // Made by this Save where a library lacked it: the add goes by
@@ -1774,10 +1808,15 @@ void PlaylistEditController::stageAdd(const PendingAdd &add)
     const std::string file = add.filePath.toStdString();
     const std::optional<int> place = add.toIndex >= 0 ? std::optional<int>(add.toIndex) : std::nullopt;
     const auto remake = [rekordboxPath = add.rekordboxPath, enginePath = add.enginePath, file, title = add.title,
-                         libraries = add.libraries, folders = add.folders,
+                         libraries = add.libraries, folders = add.folders, only = add.only,
                          place](const std::string &named) -> std::unique_ptr<PendingChange> {
         auto change = std::make_unique<AddToPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries, place);
         change->sayLeftAlone(folders);  // said by the save's summary as well
+        // One made by this Save may be staged again under another name
+        // (renameNewPlaylist): its titles then are not these.
+        if (!only.path || only.path->shown() == named) {
+            change->onlyOf(only);
+        }
         return change;
     };
     if (!m_session->stage(remake(name))) {
@@ -1791,12 +1830,13 @@ void PlaylistEditController::stageAdd(const PendingAdd &add)
     m_additions.push_back({id, add.playlist, add.filePath, add.toIndex, ++m_sequence, remake, add.partial});
     // The add alone: the removal of a move is its own call, staged after.
     record(id, {add.whereMissing ? QStringLiteral("add-where-missing") : QStringLiteral("add"), add.playlist,
-                add.filePath, add.title, add.toIndex, QString(), add.anyway});
+                add.filePath, add.title, add.toIndex, QString(), add.anyway, joinedForKeeping(add.only.path)});
     ++m_pendingRevision;
     emit pendingChanged();
+    sayOthersStay(add.playlist, add.only.others);
     // The other half of a move, after the add: looked up in its turn.
     if (!add.moveFrom.isEmpty()) {
-        removeFromPlaylist(add.rekordboxPath, add.enginePath, add.moveFrom, add.filePath, add.title);
+        removeFromPlaylist(add.rekordboxPath, add.enginePath, add.moveFrom, add.filePath, add.title, add.moveFromTitles);
     }
 }
 
@@ -1926,7 +1966,7 @@ bool PlaylistEditController::isPlaylistEdited(const QString &playlist) const
 
 bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const QString &enginePath,
                                             const QString &playlist, const QString &filePath, const QString &title,
-                                            int toIndex)
+                                            int toIndex, const QStringList &titles)
 {
     setErrorMessage({});
     if (playlist.isEmpty() || filePath.isEmpty() || toIndex < 0 || !attachSession(rekordboxPath, enginePath)) {
@@ -1942,6 +1982,7 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
         return false;
     }
     const std::string name = playlist.toStdString();
+    const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
     lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
         if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
             setErrorMessage(refusal);
@@ -1949,7 +1990,13 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
         }
         // A playlist staged to be created holds only what is staged into
         // it, and is written in every library on the stick.
-        const QStringList libraries = isNewPlaylistStaged(playlist) ? where.onStick : where.having;
+        const bool made = isNewPlaylistStaged(playlist);
+        const PlaylistReach reach = made ? PlaylistReach{} : trackEditReach(where, path);
+        if (const QString refusal = trackEditRefusal(playlist, reach); !refusal.isEmpty()) {
+            setErrorMessage(refusal);
+            return;
+        }
+        const QStringList libraries = made ? where.onStick : reach.libraries;
         if (libraries.isEmpty()) {
             setErrorMessage(QStringLiteral("No library on the stick has a playlist \"%1\".").arg(playlist));
             return;
@@ -1959,8 +2006,12 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
             return;
         }
         const std::string file = filePath.toStdString();
+        const OnlyPlaylist only = made ? OnlyPlaylist{} : OnlyPlaylist{titlesAtSave(playlist, titles, reach), reach.others};
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
-            return std::make_unique<MoveInPlaylistChange>(rekordboxPath, enginePath, named, file, title, toIndex, libraries);
+            auto change =
+                std::make_unique<MoveInPlaylistChange>(rekordboxPath, enginePath, named, file, title, toIndex, libraries);
+            change->onlyOf(only);
+            return change;
         };
         if (!m_session->stage(remake(name))) {
             return;
@@ -1971,9 +2022,11 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
         m_staged.insert(id);
         std::erase_if(m_moves, [&](const Edit &m) { return m.id == id; });
         m_moves.push_back({id, playlist, filePath, toIndex, ++m_sequence, remake});
-        record(id, {QStringLiteral("move"), playlist, filePath, title, toIndex});
+        record(id, {QStringLiteral("move"), playlist, filePath, title, toIndex, QString(), false,
+                    joinedForKeeping(only.path)});
         ++m_pendingRevision;
         emit pendingChanged();
+        sayOthersStay(playlist, only.others);
     });
     return true;
 }
@@ -2364,7 +2417,8 @@ bool PlaylistEditController::isTrackDeleteStaged(const QString &filePath) const
 }
 
 bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, const QString &enginePath,
-                                                const QString &playlist, const QString &filePath, const QString &title)
+                                                const QString &playlist, const QString &filePath, const QString &title,
+                                                const QStringList &titles)
 {
     setErrorMessage({});
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
@@ -2380,12 +2434,18 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
         return false;
     }
     const std::string name = playlist.toStdString();
+    const std::optional<domain::PlaylistPath> path = stickTitlesOf(playlist, titles);
     lookUp(rekordboxPath, enginePath, stickPathOf(playlist).toStdString(), [=, this](const PlaylistWhereabouts &where) {
         if (const QString refusal = inFolderGoing(); !refusal.isEmpty()) {
             setErrorMessage(refusal);
             return;
         }
-        if (where.having.isEmpty()) {
+        const PlaylistReach reach = trackEditReach(where, path);
+        if (const QString refusal = trackEditRefusal(playlist, reach); !refusal.isEmpty()) {
+            setErrorMessage(refusal);
+            return;
+        }
+        if (reach.libraries.isEmpty()) {
             setErrorMessage(QStringLiteral("No library on the stick has a playlist \"%1\".").arg(playlist));
             return;
         }
@@ -2394,9 +2454,13 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
             return;
         }
         const std::string file = filePath.toStdString();
-        const QStringList libraries = where.having;
+        const QStringList libraries = reach.libraries;
+        const OnlyPlaylist only{titlesAtSave(playlist, titles, reach), reach.others};
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
-            return std::make_unique<RemoveFromPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries);
+            auto change =
+                std::make_unique<RemoveFromPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries);
+            change->onlyOf(only);
+            return change;
         };
         if (!m_session->stage(remake(name))) {
             return;
@@ -2406,9 +2470,11 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
             std::erase_if(m_removals, [&](const Edit &r) { return r.id == id; });
             m_removals.push_back({id, playlist, filePath, -1, ++m_sequence, remake});
         }
-        record(id, {QStringLiteral("remove"), playlist, filePath, title});
+        record(id, {QStringLiteral("remove"), playlist, filePath, title, -1, QString(), false,
+                    joinedForKeeping(only.path)});
         ++m_pendingRevision;
         emit pendingChanged();
+        sayOthersStay(playlist, only.others);
     });
     return true;
 }
@@ -2729,6 +2795,7 @@ void PlaylistEditController::renameNewPlaylist(const QString &playlist, const QS
             if (const auto asked = m_requests.find(e.id); asked != m_requests.end()) {
                 StagedEditRequest request = asked->second;
                 request.playlist = renamed;
+                request.titles.clear();
                 // Under its new name it is an ordinary playlist.
                 if (request.kind == QLatin1String("add-where-missing")) {
                     request.kind = QStringLiteral("add");
@@ -2890,7 +2957,11 @@ std::optional<domain::PlaylistPath> PlaylistEditController::titlesAtSave(const Q
 
 QString PlaylistEditController::keptTitles(const QString &shown, const QStringList &titles, const PlaylistReach &reach) const
 {
-    const auto path = titlesAtSave(shown, titles, reach);
+    return joinedForKeeping(titlesAtSave(shown, titles, reach));
+}
+
+QString PlaylistEditController::joinedForKeeping(const std::optional<domain::PlaylistPath> &path)
+{
     QStringList kept;
     if (path) {
         for (const std::string &title : path->titles()) {
@@ -2898,6 +2969,16 @@ QString PlaylistEditController::keptTitles(const QString &shown, const QStringLi
         }
     }
     return kept.join(PlaylistFileSeparator);
+}
+
+void PlaylistEditController::sayOthersStay(const QString &playlist, const QStringList &others)
+{
+    // Once while edits of the playlist wait, not for every track.
+    if (!others.isEmpty() && editsOfPlaylist(playlist).size() == 1) {
+        notify(QStringLiteral("In %1 \"%2\" is another playlist, with other folders and another name that only read "
+                              "the same, and it stays as it is.")
+                   .arg(spokenNames(others), playlist));
+    }
 }
 
 std::vector<QString> PlaylistEditController::editsUnder(const Rename &rename) const
@@ -3594,6 +3675,7 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
 {
     const QString &rb = m_replayRekordboxPath;
     const QString &en = m_replayEnginePath;
+    const QStringList titles = r.titles.split(PlaylistFileSeparator, Qt::SkipEmptyParts);
     if (r.kind == QLatin1String("create")) {
         return createPlaylist(rb, en, r.playlist);
     }
@@ -3608,16 +3690,16 @@ bool PlaylistEditController::issue(const StagedEditRequest &r)
                                         r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));
     }
     if (r.kind == QLatin1String("add")) {
-        return requestAdd(rb, en, r.playlist, r.file, r.title, r.toIndex, QString(), r.anyway);
+        return requestAdd(rb, en, r.playlist, r.file, r.title, r.toIndex, QString(), r.anyway, titles, {});
     }
     if (r.kind == QLatin1String("add-where-missing")) {
-        return requestAddWhereMissing(rb, en, r.playlist, r.file, r.title, r.toIndex, QString(), r.anyway);
+        return requestAddWhereMissing(rb, en, r.playlist, r.file, r.title, r.toIndex, QString(), r.anyway, {});
     }
     if (r.kind == QLatin1String("remove")) {
-        return removeFromPlaylist(rb, en, r.playlist, r.file, r.title);
+        return removeFromPlaylist(rb, en, r.playlist, r.file, r.title, titles);
     }
     if (r.kind == QLatin1String("move")) {
-        return moveInPlaylist(rb, en, r.playlist, r.file, r.title, r.toIndex);
+        return moveInPlaylist(rb, en, r.playlist, r.file, r.title, r.toIndex, titles);
     }
     if (r.kind == QLatin1String("rename")) {
         return renamePlaylist(rb, en, r.playlist, r.newName, r.title.split(PlaylistFileSeparator, Qt::SkipEmptyParts));

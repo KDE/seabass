@@ -127,7 +127,8 @@ public:
     Q_INVOKABLE bool addToPlaylistMakingItWhereMissing(const QString &rekordboxPath, const QString &enginePath,
                                                        const QString &playlist, const QString &filePath,
                                                        const QString &title, int toIndex = -1,
-                                                       const QString &moveFrom = QString());
+                                                       const QString &moveFrom = QString(),
+                                                       const QStringList &moveFromTitles = {});
     Q_INVOKABLE void dropNewPlaylist(const QString &name);
     Q_INVOKABLE bool isNewPlaylistStaged(const QString &name) const;
     // Staged by createPlaylistWhereMissing while some library has it.
@@ -187,8 +188,13 @@ public:
     // The file is one a playlist staged so takes with it, and no add
     // staged in this batch puts it into another playlist.
     Q_INVOKABLE bool isTrackDeleteStaged(const QString &filePath) const;
+    // `titles`, here and for addToPlaylist and moveInPlaylist: the
+    // playlist's, from the top level down, as shown. A library where the
+    // path is a playlist of other titles is left alone, which
+    // stagedWithNote says; without them, and the libraries holding two
+    // that read the same, the edit is refused (#324).
     Q_INVOKABLE bool removeFromPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                                        const QString &filePath, const QString &title);
+                                        const QString &filePath, const QString &title, const QStringList &titles = {});
     // The file at the end of `playlist` in every library on the stick
     // that has it (or will: one staged to be created), or at `toIndex`
     // (from 0, its place after the add) when one is given: one change
@@ -205,7 +211,8 @@ public:
     // at all.
     Q_INVOKABLE bool addToPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                    const QString &filePath, const QString &title, int toIndex = -1,
-                                   const QString &moveFrom = QString());
+                                   const QString &moveFrom = QString(), const QStringList &titles = {},
+                                   const QStringList &moveFromTitles = {});
     // The page's answers to additionNeedsLibraries, by the playlist and
     // file it named.
     Q_INVOKABLE void addAnyway(const QString &playlist, const QString &filePath);
@@ -219,7 +226,8 @@ public:
     // it, in every library on the stick that has the playlist. Moving it
     // again replaces the move staged before.
     Q_INVOKABLE bool moveInPlaylist(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                                    const QString &filePath, const QString &title, int toIndex);
+                                    const QString &filePath, const QString &title, int toIndex,
+                                    const QStringList &titles = {});
     Q_INVOKABLE void keepPositionInPlaylist(const QString &playlist, const QString &filePath);
     Q_INVOKABLE bool isMoveStaged(const QString &playlist, const QString &filePath) const;
     // Tracks staged into `playlist` less those staged out of it: what its
@@ -526,6 +534,10 @@ private:
     std::optional<domain::PlaylistPath> titlesAtSave(const QString &shown, const QStringList &titles,
                                                      const PlaylistReach &reach) const;
     QString keptTitles(const QString &shown, const QStringList &titles, const PlaylistReach &reach) const;
+    static QString joinedForKeeping(const std::optional<domain::PlaylistPath> &path);
+    // An edit of `playlist` was staged that leaves these libraries alone,
+    // where it is another playlist of the same spelling (#324).
+    void sayOthersStay(const QString &playlist, const QStringList &others);
     struct Rename;
     // The staged rename stickPathOf maps `shown` through, or none.
     const Rename *renameGiving(const QString &shown) const;
@@ -583,6 +595,10 @@ private:
         // Its create was staged when it was looked up: the libraries are
         // every one on the stick.
         bool madeAtLookup = false;
+        // Which playlist it is, where a path can read as two (#324), and
+        // the titles of moveFrom.
+        OnlyPlaylist only;
+        QStringList moveFromTitles;
     };
     void stageAdd(const PendingAdd &add);
     // Keeps `add` waiting and asks the page, unless the same playlist and
@@ -592,11 +608,12 @@ private:
     // addToPlaylist, with the page's answer to additionNeedsLibraries
     // given in advance when `anyway` (a kept add, see keepLeftOverEdits).
     bool requestAdd(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
-                    const QString &filePath, const QString &title, int toIndex, const QString &moveFrom, bool anyway);
+                    const QString &filePath, const QString &title, int toIndex, const QString &moveFrom, bool anyway,
+                    const QStringList &titles, const QStringList &moveFromTitles);
     // addToPlaylistMakingItWhereMissing, `anyway` as for requestAdd.
     bool requestAddWhereMissing(const QString &rekordboxPath, const QString &enginePath, const QString &playlist,
                                 const QString &filePath, const QString &title, int toIndex, const QString &moveFrom,
-                                bool anyway);
+                                bool anyway, const QStringList &moveFromTitles);
     // Why nothing may be made or added where `playlist` is missing now, ""
     // when it may: a staged delete or rename of it, or the import's create.
     QString whereMissingRefusal(const QString &playlist) const;

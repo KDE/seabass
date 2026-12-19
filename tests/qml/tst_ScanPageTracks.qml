@@ -196,7 +196,11 @@ TestCase {
             property bool lateStaging: false
             // The page's own refusal: the call answers false.
             property bool refuseNextAdd: false
-            function addToPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom) {
+            // The titles every edit of a playlist's tracks was asked with.
+            property var titlesAsked: []
+            function addToPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, titles,
+                                   moveFromTitles) {
+                titlesAsked.push(["add", titles, moveFromTitles]);
                 if (refuseNextAdd) {
                     refuseNextAdd = false;
                     return false;
@@ -245,7 +249,7 @@ TestCase {
                 pendingRevision++;
                 // A move's removal, staged after the add as the real one does.
                 if (moveFrom !== undefined && moveFrom.length > 0) {
-                    removeFromPlaylist(rekordboxPath, enginePath, moveFrom, filePath, title);
+                    removeFromPlaylist(rekordboxPath, enginePath, moveFrom, filePath, title, moveFromTitles);
                 }
                 return true;
             }
@@ -262,7 +266,8 @@ TestCase {
                 pendingRevision++;
                 return true;
             }
-            function removeFromPlaylist(rekordboxPath, enginePath, playlist, filePath, title) {
+            function removeFromPlaylist(rekordboxPath, enginePath, playlist, filePath, title, titles) {
+                titlesAsked.push(["remove", titles]);
                 calls.push(["remove", playlist, filePath, title]);
                 staged["r:" + playlist + "|" + filePath] = true;
                 pendingRevision++;
@@ -303,7 +308,8 @@ TestCase {
             }
             function isPlaylistStaged(playlist) { return staged["p:" + playlist] === true; }
             function isRemovalStaged(playlist, filePath) { return staged["r:" + playlist + "|" + filePath] === true; }
-            function moveInPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex) {
+            function moveInPlaylist(rekordboxPath, enginePath, playlist, filePath, title, toIndex, titles) {
+                titlesAsked.push(["move", titles]);
                 calls.push(["move", rekordboxPath, enginePath, playlist, filePath, title, toIndex]);
                 stageLater(() => {
                     const moves = Object.assign({}, pendingMoves);

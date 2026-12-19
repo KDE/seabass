@@ -2396,6 +2396,36 @@ public:
         return {};
     }
 
+    // An Engine playlist named by its titles, top level first, holding
+    // `files` (absolute, on the stick) in that order, each with a Track row
+    // made for it; `alsoRows` get a row and stay out. False on failure.
+    Q_INVOKABLE bool plantEnginePlaylistOf(const QString &stickRoot, const QStringList &titles, const QStringList &files,
+                                           const QStringList &alsoRows)
+    {
+        namespace engine = seabass::infrastructure::engine;
+        const std::string library = (stickRoot + QStringLiteral("/Engine Library")).toStdString();
+        const QVariantList ids = shareWithEngine(stickRoot, files + alsoRows);
+        if (ids.size() != files.size() + alsoRows.size()) {
+            return false;
+        }
+        try {
+            std::vector<std::string> spelled;
+            for (const QString &title : titles) {
+                spelled.push_back(title.toStdString());
+            }
+            const std::int64_t list = engine::createEnginePlaylist(library, spelled);
+            for (qsizetype i = 0; i < files.size(); ++i) {
+                if (!engine::addToEnginePlaylistById(library, list, ids.at(i).toLongLong())) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (const std::exception &e) {
+            qWarning() << "plantEnginePlaylistOf:" << e.what();
+        }
+        return false;
+    }
+
     // A Track row in the Engine library of a stick copy for each of
     // `files` (absolute, on the stick), in no playlist: the fixture's
     // Engine was anonymized apart from the other two libraries, so this is

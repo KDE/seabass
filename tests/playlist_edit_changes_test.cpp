@@ -2233,6 +2233,70 @@ int main(int argc, char **argv)
         assert(left.having == engineOnly && "Engine's stays");
         const PlaylistReach agreed = playlistReach(left, std::nullopt);
         assert(agreed.libraries == engineOnly && agreed.path == engines && "one library: its titles are the ones meant");
+
+        // Edits of its tracks, staged for both libraries: at Save the one
+        // of other titles is left as it is.
+        plantOnes();
+        const auto files = [&](const char *which) {
+            if (std::string(which) == "engine") {
+                return infrastructure::engine::engineTrackIdsInPlaylist(pathToUtf8(library), "G / H/Kid");
+            }
+            std::vector<std::int64_t> ids;
+            infrastructure::onelibrary::OneLibraryCueWriter writer(pathToUtf8(pioneer));
+            for (const auto &[content, sequence] : writer.playlistContentById(9320)) {
+                ids.push_back(content);
+            }
+            return ids;
+        };
+        const std::string kid = "G / H/Kid";
+        const QString tone = QStringLiteral("Tone");
+        // Made for either of the two; the summary says what stayed.
+        const auto landed = [&](const auto &make, const std::optional<domain::PlaylistPath> &path) {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, pioneerQ, libraryQ);
+            std::vector<std::shared_ptr<PendingChange>> changes;
+            for (const File &f : {A01, A02}) {
+                if (auto change = make(f)) {
+                    change->onlyOf({path, {}});
+                    changes.push_back(std::move(change));
+                }
+            }
+            const SaveLoopResult result = runSaveLoop(changes, ctx);
+            assert(result.error.isEmpty() && result.skippedIds.isEmpty());
+        };
+        const auto add = [&](const File &f) {
+            return std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, kid, file(f), tone, both);
+        };
+        const auto move = [&](const File &f) {
+            return f.pdbId == A01.pdbId ? std::make_shared<MoveInPlaylistChange>(pioneerQ, libraryQ, kid, file(f), tone, 1, both)
+                                        : nullptr;
+        };
+        const auto place = [&](const File &f) {
+            return f.pdbId == A01.pdbId ? std::make_shared<PlaceInPlaylistChange>(
+                                              pioneerQ, libraryQ, kid, std::vector<std::string>{file(A01), file(A02)}, 0, both)
+                                        : nullptr;
+        };
+        const auto remove = [&](const File &f) {
+            return std::make_shared<RemoveFromPlaylistChange>(pioneerQ, libraryQ, kid, file(f), tone, both);
+        };
+        landed(add, engines);
+        assert(files("engine").size() == 2 && files("onelibrary").empty() && "added to Engine's alone");
+        landed(add, ones);
+        const auto engineOrder = files("engine");
+        const auto oneOrder = files("onelibrary");
+        assert(engineOrder.size() == 2 && oneOrder.size() == 2);
+        const std::vector<std::int64_t> oneTurned{oneOrder[1], oneOrder[0]};
+        landed(move, ones);
+        assert(files("onelibrary") == oneTurned && files("engine") == engineOrder && "moved in OneLibrary's alone");
+        landed(place, ones);
+        assert(files("onelibrary") == oneOrder && files("engine") == engineOrder && "placed back, Engine's as it was");
+        landed(move, ones);
+        landed(move, engines);
+        const auto engineTurned = files("engine");
+        assert(engineTurned != engineOrder && files("onelibrary") == oneTurned);
+        landed(place, engines);
+        assert(files("engine") == engineOrder && files("onelibrary") == oneTurned && "OneLibrary's not placed");
+        landed(remove, ones);
+        assert(files("onelibrary").empty() && files("engine") == engineOrder && "Engine's keeps its tracks");
     }
     std::cout << "case 21 (a top-level Engine playlist named \"C / D\": found, deleted, not built as a folder chain) OK\n";
 
