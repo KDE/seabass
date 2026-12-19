@@ -228,6 +228,18 @@ void FormatUsbController::onDisks(std::vector<application::DetectedStick> &&foun
     }
 }
 
+// The walk of the drives threw: the page stops saying it is looking, and says what happened and what to do.
+// Its monitor asks again with the next plug-in or pull.
+void FormatUsbController::onDisksFailed(const QString &why)
+{
+    if (m_listing) {
+        m_listing = false;
+        emit listingChanged();
+    }
+    setErrorMessage(QStringLiteral("The drives could not be listed (%1). Plug the drive in again, or open this page again.")
+                        .arg(why));
+}
+
 void FormatUsbController::applyDisks(const std::vector<application::DetectedStick> &found)
 {
     QVariantList disks;

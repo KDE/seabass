@@ -64,7 +64,7 @@ int main(int argc, char **argv)
         std::atomic<bool> hold{true};
         std::atomic<int> ran{0};
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, 10s);
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, {}, 10s);
         asking.ask([&] { ++ran; while (hold) std::this_thread::sleep_for(2ms); return 1; });
         asking.ask([&] { ++ran; return 2; });
         asking.ask([&] { ++ran; return 3; });  // replaces the one before it
@@ -80,7 +80,7 @@ int main(int argc, char **argv)
     {
         std::atomic<bool> hold{true};
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, 200ms);
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, {}, 200ms);
         asking.ask([&] { while (hold) std::this_thread::sleep_for(2ms); return 1; });
         settle(300);  // out longer than stuckAfter
         asking.ask([] { return 2; });
@@ -96,7 +96,7 @@ int main(int argc, char **argv)
     {
         std::atomic<bool> hold{true};
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, 10s);
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, {}, 10s);
         asking.ask([&] { while (hold) std::this_thread::sleep_for(2ms); return 1; });
         settle(50);
         asking.dropOlder();
@@ -128,6 +128,11 @@ int main(int argc, char **argv)
     {
         std::vector<int> applied;
         LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); });
+        QString told;
+        LatestAnswer<int> telling(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); },
+                                  [&](const QString &why) { told = why; });
+        telling.ask([]() -> int { throw std::runtime_error("the drive is gone"); });
+        assert(waitUntil([&] { return !told.isEmpty(); }, 5000) && told.contains(QStringLiteral("the drive is gone")));
         asking.ask([]() -> int { throw std::runtime_error("the drive is gone"); });
         settle(200);
         assert(applied.empty());
@@ -142,7 +147,7 @@ int main(int argc, char **argv)
         std::atomic<int> started{0};
         std::atomic<int> concurrent{0};
         std::atomic<int> peak{0};
-        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&) {}, 50ms);
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&) {}, {}, 50ms);
         const auto stuckWork = [&] {
             ++started;
             const int now = ++concurrent;
@@ -174,7 +179,7 @@ int main(int argc, char **argv)
         std::atomic<bool> hold{true};
         std::atomic<bool> holdSide{true};
         std::vector<int> applied;
-        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, 50ms);
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); }, {}, 50ms);
         asking.ask([&] { while (hold) std::this_thread::sleep_for(2ms); return 1; });  // A: hangs
         settle(100);
         asking.ask([&] { while (holdSide) std::this_thread::sleep_for(2ms); return 2; });  // B: beside it

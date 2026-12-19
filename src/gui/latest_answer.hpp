@@ -59,7 +59,7 @@ inline QThreadPool *stickAskPool(AskKind kind)
 //   or asks again itself): the answers to those asks, and the ask kept for later, are dropped.
 // - `apply` runs on the GUI thread, with the newest answer. What does not fit the state then is the
 //   caller's to ask again, with the state it has then.
-// - An ask that throws is logged, and nothing is applied.
+// - An ask that throws is logged, `failed` is told, and nothing is applied.
 //
 // Not a QObject: the watchers are children of `owner`, and their finished signals are delivered to it.
 template <typename Result>
@@ -67,9 +67,14 @@ class LatestAnswer
 {
 public:
     using Apply = std::function<void(Result &&)>;
+    // Called on the GUI thread with what an ask that threw said, for a page that shows its drives as being
+    // looked for to end that state (#285).
+    using Failed = std::function<void(const QString &)>;
 
-    LatestAnswer(QObject *owner, AskKind kind, Apply apply, std::chrono::milliseconds stuckAfter = std::chrono::seconds(10))
-        : m_owner(owner), m_pool(stickAskPool(kind)), m_apply(std::move(apply)), m_stuckAfter(stuckAfter)
+    LatestAnswer(QObject *owner, AskKind kind, Apply apply, Failed failed = {},
+                 std::chrono::milliseconds stuckAfter = std::chrono::seconds(10))
+        : m_owner(owner), m_pool(stickAskPool(kind)), m_apply(std::move(apply)), m_failed(std::move(failed)),
+          m_stuckAfter(stuckAfter)
     {
     }
 
@@ -152,6 +157,9 @@ private:
         watcher->deleteLater();
         if (!thrown.isEmpty()) {
             qWarning().noquote() << "Asking the sticks failed:" << thrown;
+            if (m_failed && seq >= m_floor) {
+                m_failed(thrown);
+            }
         } else if (seq >= m_floor && seq > m_applied) {
             m_applied = seq;
             m_apply(std::move(answer));
@@ -167,6 +175,7 @@ private:
     QObject *m_owner;
     QThreadPool *m_pool;
     Apply m_apply;
+    Failed m_failed;
     std::chrono::milliseconds m_stuckAfter;
     std::map<std::uint64_t, Run> m_running;
     std::function<Result()> m_pending;

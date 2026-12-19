@@ -19,6 +19,7 @@
 #include <chrono>
 #include <functional>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -97,6 +98,26 @@ void check(const char *page)
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << page << ": a drive that does not answer does not stop the window OK\n";
 }
+// The walk throws (a stick pulled while it is asked): the page stops saying it is looking, says so, and a
+// later ask lists the drives.
+template <typename Controller>
+void checkThrow(const char *page)
+{
+    seabass::infrastructure::media::setStandInSticksForTesting(
+        []() -> std::vector<DetectedStick> { throw std::runtime_error("the drive went away"); });
+    Controller controller;
+    assert(controller.listing() && "the first walk is out");
+    assert(waitUntil([&] { return !controller.listing(); }, 5000) && "a walk that threw ends the looking");
+    assert(controller.disks().isEmpty());
+    assert(controller.errorMessage().contains(QStringLiteral("the drive went away")) && "and says why");
+    assert(controller.errorMessage().contains(QStringLiteral("again")) && "and what to do");
+    seabass::infrastructure::media::setStandInSticksForTesting([]() { return aHungDrive(); });
+    held = false;
+    controller.refresh();
+    assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 5000) && "a later ask lists the drives");
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    std::cout << page << ": a walk that throws ends the looking and says so OK\n";
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -105,6 +126,8 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     check<RestoreStickBackupController>("restore page");
     check<FormatUsbController>("format page");
+    checkThrow<RestoreStickBackupController>("restore page");
+    checkThrow<FormatUsbController>("format page");
     std::cout << "drive_refresh_hung_test: all passed\n";
     return 0;
 }

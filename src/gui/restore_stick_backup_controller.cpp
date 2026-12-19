@@ -217,6 +217,19 @@ void RestoreStickBackupController::onDisks(std::vector<application::DetectedStic
     }
 }
 
+// The walk of the drives threw (a stick pulled while it was asked, a system call that failed): the page
+// stops saying it is looking, says what happened and what to do, and asks again with the next plug-in or
+// when it is opened again.
+void RestoreStickBackupController::onDisksFailed(const QString &why)
+{
+    if (m_drivesListing) {
+        m_drivesListing = false;
+        emit listingChanged();
+    }
+    setErrorMessage(QStringLiteral("The drives could not be listed (%1). Plug the drive in again, or open this page again.")
+                        .arg(why));
+}
+
 void RestoreStickBackupController::setArchivePath(const QString &path)
 {
     const QString cleaned = localPathFromUrl(path);
