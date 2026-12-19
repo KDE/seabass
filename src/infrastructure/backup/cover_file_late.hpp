@@ -11,6 +11,7 @@
 #include <system_error>
 
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::infrastructure::backup
@@ -24,7 +25,8 @@ using ExistsProbe = bool (*)(const std::filesystem::path &, std::error_code &);
 
 inline bool fileExists(const std::filesystem::path &path, std::error_code &ec)
 {
-    return std::filesystem::exists(path, ec);
+    // As Windows says it: libstdc++ on MinGW calls a denied file absent (#238).
+    return infrastructure::existsAsWindowsSaysIt(path, ec);
 }
 
 // A file a command-line run is about to write or remove that its backup

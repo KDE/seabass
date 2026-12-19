@@ -4,6 +4,7 @@
 
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/database_read_copy.hpp"
+#include "infrastructure/paths/absence_check.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include <algorithm>
 #include <chrono>
@@ -2156,7 +2157,10 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                                         std::vector<std::string> &absent) {
             for (const std::string &file : wanted) {
                 std::error_code ec;
-                if (std::filesystem::exists(seabass::pathFromUtf8(file), ec)) {
+                // Absent only when Windows says so; a file that cannot be
+                // looked at goes to the backup as present, which then says
+                // what could not be read, instead of being noted as new.
+                if (seabass::infrastructure::existsAsWindowsSaysIt(seabass::pathFromUtf8(file), ec) || ec) {
                     present.insert(file);
                 } else {
                     absent.push_back(file);

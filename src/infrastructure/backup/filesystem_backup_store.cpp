@@ -684,7 +684,14 @@ void noteAbsentIn(Manifest &manifest, const std::vector<std::string> &filePaths,
     for (const std::string &file : filePaths) {
         const fs::path source = pathFromUtf8(file);
         std::error_code existsEc;
-        if (existsAsWindowsSaysIt(longPathSafe(source), existsEc) || existsEc) {
+        const bool there = existsAsWindowsSaysIt(longPathSafe(source), existsEc);
+        if (existsEc) {
+            // Not "is there": all that is known is that it could not be looked at.
+            throw std::runtime_error("could not tell whether " + pathToUtf8(source) + " is there (" + existsEc.message()
+                                     + "), so it is not noted as new. Nothing was written. Check that Seabass may "
+                                       "read this folder on the stick, then save again");
+        }
+        if (there) {
             throw std::runtime_error(pathToUtf8(source) + " is there, so it cannot be recorded as absent");
         }
         const std::string recorded = recordedPathFor(source);
@@ -849,7 +856,8 @@ FilesystemBackupStore::writeArchiveEntries(const fs::path &dir, const std::vecto
             if (!existsAsWindowsSaysIt(longPathSafe(source), ec)) {
                 if (ec) {
                     throw std::runtime_error("could not tell whether " + pathToUtf8(source) + " is there, to back it up: "
-                                             + ec.message());
+                                             + ec.message() + ". Nothing was written. Check that Seabass may read "
+                                             "this file and its folder on the stick, then save again");
                 }
                 // An absent file still counts its one unit, so a total
                 // counted from the files agrees with the ticks.
@@ -1659,8 +1667,8 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
         const fs::path to = resolveRecordedPath(note.to);
         std::error_code fromEc;
         std::error_code toEc;
-        const bool atFrom = fs::exists(longPathSafe(from), fromEc);
-        const bool atTo = fs::exists(longPathSafe(to), toEc);
+        const bool atFrom = existsAsWindowsSaysIt(longPathSafe(from), fromEc);
+        const bool atTo = existsAsWindowsSaysIt(longPathSafe(to), toEc);
         if (fromEc || toEc) {
             m_lastRestoreError = "could not tell whether " + pathToUtf8(fromEc ? from : to) + " is there";
             return false;

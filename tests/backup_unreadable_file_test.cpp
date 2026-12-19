@@ -111,6 +111,11 @@ int main()
         throws([&] { store.backup({pathToUtf8(plain)}, "second", {pathToUtf8(hidden)}); });
     const bool addRefused = throws([&] { store.addToArchive(record.id, {pathToUtf8(plain)}, {pathToUtf8(hidden)}); });
     const bool backupRefused = throws([&] { store.backup({pathToUtf8(hidden)}, "third"); });
+    // A moved note whose `to` cannot be looked at: undo must say so, not take
+    // it for gone (and not report the rollback complete).
+    store.recordMoved(record.id, pathToUtf8(root / "stick" / "PIONEER" / "moved-away.mp3"), pathToUtf8(hidden), 11);
+    const bool movedRestoreRefused = !store.restore(record.id);
+    const std::string movedError = store.lastRestoreError();
     letIn(locked, hidden);
 
     assert(fs::exists(hidden) && "the file is still on the stick");
@@ -118,6 +123,10 @@ int main()
     assert(backupAbsentRefused && "backup() must refuse an unexaminable file listed as absent");
     assert(addRefused && "addToArchive() must refuse an unexaminable file listed as absent");
     assert(backupRefused && "backup() must not skip an unexaminable file as if absent");
+
+    assert(movedRestoreRefused && "restore must not go on past a moved note it could not examine");
+    assert(movedError.find("could not tell whether") != std::string::npos
+           && "the restore error says it could not be told, not that the file is gone");
 
     fs::remove_all(root, ec);
     std::cout << "backup_unreadable_file_test passed\n";

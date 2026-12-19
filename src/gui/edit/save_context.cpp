@@ -1407,8 +1407,8 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
         const fs::path to = pathFromUtf8(it->to);
         std::error_code fromEc;
         std::error_code toEc;
-        const bool atFrom = fs::exists(from, fromEc);
-        const bool atTo = fs::exists(to, toEc);
+        const bool atFrom = infrastructure::existsAsWindowsSaysIt(from, fromEc);
+        const bool atTo = infrastructure::existsAsWindowsSaysIt(to, toEc);
         QString error;
         if (!mayMove) {
             error = QStringLiteral("could not move %1 back: the stick is not there").arg(pathToQString(to));
@@ -1416,7 +1416,8 @@ std::optional<QString> SaveContext::putBackMoves(std::vector<Move> &moves, int &
             error = QStringLiteral("could not tell whether %1 is there").arg(pathToQString(atFrom ? to : from));
         } else if (atFrom && !atTo) {
             continue;  // never moved
-        } else if (!atFrom && !atTo && settled() && !fs::exists(from, fromEc) && !fs::exists(to, toEc) && !fromEc
+        } else if (!atFrom && !atTo && settled() && !infrastructure::existsAsWindowsSaysIt(from, fromEc)
+                   && !infrastructure::existsAsWindowsSaysIt(to, toEc) && !fromEc
                    && !toEc) {
             // In neither place, with the stick there: somebody removed it,
             // and no Undo could move it either.
