@@ -866,6 +866,34 @@ int main(int argc, char **argv)
         std::cout << "case 12d (a first backup that comes to nothing removes the list of damaged files) OK\n";
     }
 
+    // ---- A kept first backup whose damage is in the manifest, not in an entry (review of #299) ----
+    // verifyArchiveTail names no damaged entry for "an entry the manifest does not list", yet the backup is
+    // kept whole all the same. The journal then stays beside it (recoverOnOpen is asked not to clear it), and
+    // a run that did not clear it itself would fail at begin() with "journal is not empty", on every backup of
+    // that stick from then on.
+    {
+        const fs::path manifestOnly = damagedDir / "first-manifest-only.zip";
+        BackupManifest withoutRows = *BackupManifest::parse(pristineManifestText);
+        withoutRows.rows.clear();
+        writeStoredArchiveOf(manifestOnly, fixturePioneer, withoutRows.serialize());
+        JournalRecord record;
+        record.preLength = 0;
+        record.preEocdOffset = 0;
+        {
+            PosixArchiveFile journalFile(journal::journalPathFor(manifestOnly), PosixArchiveFile::OpenMode::ReadWrite);
+            journal::write(journalFile, record);
+        }
+        for (int run = 1; run <= 2; ++run) {
+            const auto outcome = BackupStick::execute(backupOptionsFor(stick, manifestOnly));
+            if (outcome.status == seabass::application::BackupOutcomeStatus::Failed) {
+                std::cerr << "backup " << run << " of the kept first backup failed: " << outcome.message << "\n";
+            }
+            assert(outcome.status != seabass::application::BackupOutcomeStatus::Failed
+                   && "a kept first backup with manifest-only damage can be backed up again, every time");
+        }
+        std::cout << "case 12e (a kept first backup with damage in the manifest only: two backups in a row) OK\n";
+    }
+
     // ---- preLength 0, but the archive does not open: still cut to nothing ----
     {
         const fs::path garbagePath = damagedDir / "garbage.zip";

@@ -1466,7 +1466,7 @@ BackupStickOutcome BackupStick::execute(const BackupStickOptions &options, Progr
                                                      options.chunkSize);
     ArchiveUpdater &updater = *impl->updater;
     try {
-        if (!opened.damagedEntries.empty()) {
+        if (!opened.damagedEntries.empty() || opened.keptFirstBackup) {
             // Kept until here: a run that ended before this point (the stick not read, cancelled) leaves it for
             // the next. The update's own journal takes its place now, and the damaged files are in this run's plan.
             infrastructure::stick_backup::journal::clear(*opened.journal);
