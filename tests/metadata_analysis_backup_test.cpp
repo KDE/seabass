@@ -1494,6 +1494,39 @@ void historyCases(const Stick &s, const domain::Track &track, const local::Backe
                   "history, Engine, damaged: an unreadable older record pushes no readable one out ("
                       + std::to_string(history.size()) + " kept)");
         }
+        // The unreadable older record the newest of its analysis, a copy as
+        // full as the readable one: the readable one is what stays.
+        {
+            const StoredRow stored = storeTrack(s, track, "history-engine-older-damaged-newest");
+            local::MetadataStore store(stored.databasePath);
+            for (const auto &one : List{ea, eb}) {
+                store.storeAnalysis(stored.id, one);
+            }
+            // Kept beside eb as an older Seabass kept it: no cut of this
+            // build has made one of the two yet.
+            auto elsewhere = players(eb);
+            elsewhere.stickFile = "elsewhere";
+            store.storeAnalysis(stored.id, elsewhere);
+            check(sqlExec(stored.databasePath, "UPDATE analyses SET stick_file = (SELECT stick_file FROM analyses WHERE id "
+                                               "= (SELECT MIN(id) FROM analyses)) WHERE id = (SELECT MAX(id) FROM analyses)")
+                      && sqlText(stored.databasePath, "SELECT COUNT(*) FROM analyses") == "3",
+                  "history, Engine, damaged newest: the two copies side by side");
+            check(sqlExec(stored.databasePath, "UPDATE analyses SET analysis_sha = CASE WHEN id = (SELECT MIN(id) FROM "
+                                               "analyses) THEN 'older a' ELSE 'older b' END"),
+                  "history, Engine, damaged newest: shas as an older Seabass worked them out");
+            const std::string sha = sqlText(stored.databasePath, "SELECT sha FROM analysis_parts WHERE analysis_id = "
+                                                                 "(SELECT MAX(id) FROM analyses)");
+            check(fs::remove(store.analysisDir() / sha.substr(0, 2) / (sha + ".z")),
+                  "history, Engine, damaged newest: the newest copy's part gone");
+            store.storeAnalysis(stored.id, ec);
+            const auto history = store.analysisHistory(stored.id, local::AnalysisLibraryEngine);
+            const bool readableKept = std::any_of(history.begin(), history.end(), [&](const auto &one) {
+                return one.status == found() && one.analysis == eb;
+            });
+            check(readableKept && history.size() == 4,
+                  "history, Engine, damaged newest: the readable copy stays, the unreadable one through this cut ("
+                      + std::to_string(history.size()) + " kept)");
+        }
         // Seabass's grid, flagged on an older record only: the flag goes to
         // the record that is kept of its analysis, so the DJ's grid still
         // goes last.

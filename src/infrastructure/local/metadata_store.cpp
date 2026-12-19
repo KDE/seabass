@@ -2072,6 +2072,7 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
     {
         std::int64_t id = 0;
         std::set<std::string> held;
+        bool unreadable = false;  // worked out again in this cut and could not be read
     };
     struct Analysis
     {
@@ -2145,7 +2146,7 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
                 }
             }
             const auto parts = partsNotKeptOf(held);
-            row.record = {id, {parts.begin(), parts.end()}};
+            row.record = {id, {parts.begin(), parts.end()}, row.unreadable};
             row.sha = sha;
             row.audio = all.columnText(1);
             row.seabassGrid = !all.columnIsNull(6) && all.columnInt(6) != 0;
@@ -2205,7 +2206,11 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
         if (!isFirst(analysis) && others++ >= DifferentAnalysesKeptBesideTheFirst) {
             continue;
         }
-        const Record &newest = analysis.records.front();
+        // The newest that can be read: one that cannot is no copy of the
+        // analysis to keep in its place.
+        const auto readable = std::find_if(analysis.records.begin(), analysis.records.end(),
+                                           [](const Record &record) { return !record.unreadable; });
+        const Record &newest = readable != analysis.records.end() ? *readable : analysis.records.front();
         keep.insert(newest.id);
         const Record *fuller = nullptr;
         for (const Record &record : analysis.records) {
@@ -2217,6 +2222,15 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
         }
         if (fuller) {
             keep.insert(fuller->id);
+        }
+    }
+    // A record that could not be read in this cut stays through it: one
+    // failed read is no reason to take it away.
+    for (const Analysis &analysis : analyses) {
+        for (const Record &record : analysis.records) {
+            if (record.unreadable) {
+                keep.insert(record.id);
+            }
         }
     }
     for (const Analysis &analysis : analyses) {
