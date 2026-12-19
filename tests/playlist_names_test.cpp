@@ -65,6 +65,13 @@ int main()
         std::cout << "case 2 (four playlists of one path, four names) OK\n";
     }
     {
+        // Said in words, each is told from the others too (#324): C is in B
+        // in A, or in a folder called "A/B".
+        assert(playlistPlace({"A", "B", "C"}) == "\"C\" in the folder \"B\" in \"A\"");
+        assert(playlistPlace({"A/B", "C"}) == "\"C\" in the folder \"A/B\"");
+        std::cout << "case 2b (places in words) OK\n";
+    }
+    {
         // Titles not known: of the one playlist there is, or of neither.
         PlaylistNames names;
         names.count(in("A/B", {}));

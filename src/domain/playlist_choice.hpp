@@ -15,7 +15,8 @@ namespace seabass::domain
 {
 
 // Which of the playlists that read the same this one is, in words:
-// "B" in the folder "A", or "A/B" at the top level.
+// "B" in the folder "A", "C" in the folder "B" in "A", or "A/B" at the top
+// level. Each title on its own: a folder can be called "A/B" too.
 inline std::string playlistPlace(const std::vector<std::string> &titles)
 {
     if (titles.empty()) {
@@ -27,7 +28,7 @@ inline std::string playlistPlace(const std::vector<std::string> &titles)
     }
     place += " in the folder \"";
     for (std::size_t i = 0; i + 1 < titles.size(); ++i) {
-        place += (i == 0 ? "" : "/") + titles[i];
+        place += (i == 0 ? "" : "\" in \"") + titles[titles.size() - 2 - i];
     }
     return place + "\"";
 }
