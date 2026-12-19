@@ -314,8 +314,9 @@ void cutArchiveBackTo(const fs::path &dir, std::uint64_t length)
             file.barrier();
         }
     } catch (...) {
-        std::error_code removeEc;
-        fs::remove_all(dir, removeEc);
+        // A failure cleanup: no link is followed, and what stays is not
+        // told, the error being thrown or lost here matters more.
+        (void) removeTreeBestEffort(dir);
     }
 }
 
@@ -500,7 +501,13 @@ void sweepDeadRecords(const fs::path &base)
         if (hasManifest || !hasArchive) {
             continue;
         }
-        fs::remove_all(entry.path(), ec);
+        // An orphan record: no link is followed. What stays is told, and
+        // the next scan tries again.
+        (void) removeTreeBestEffort(entry.path());
+        std::error_code stayEc;
+        if (fs::exists(longPathSafe(entry.path()), stayEc)) {
+            std::fprintf(stderr, "backup store: could not remove the orphan record %s\n", pathToUtf8(entry.path()).c_str());
+        }
     }
 }
 
@@ -712,8 +719,9 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
             throw std::runtime_error("could not write the manifest of backup " + id + " under " + pathToUtf8(m_baseDirectory));
         }
     } catch (...) {
-        std::error_code removeEc;
-        fs::remove_all(dir, removeEc);
+        // A failure cleanup: no link is followed, and what stays is not
+        // told, the error being thrown or lost here matters more.
+        (void) removeTreeBestEffort(dir);
         throw;
     }
 
