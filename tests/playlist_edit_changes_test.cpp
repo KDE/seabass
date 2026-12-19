@@ -2278,6 +2278,17 @@ int main(int argc, char **argv)
         const auto remove = [&](const File &f) {
             return std::make_shared<RemoveFromPlaylistChange>(pioneerQ, libraryQ, kid, file(f), tone, both);
         };
+        // Told no titles, the save cannot tell the two apart: the edit is
+        // refused, and neither list changes.
+        const auto refused = [&](const auto &make) {
+            const auto engineBefore = files("engine");
+            const auto oneBefore = files("onelibrary");
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, pioneerQ, libraryQ);
+            const SaveLoopResult result = runSaveLoop({make(A01)}, ctx);
+            assert(result.error.contains(QStringLiteral("was not told which folders")) && result.appliedIds.isEmpty());
+            assert(files("engine") == engineBefore && files("onelibrary") == oneBefore && "neither is changed");
+        };
+        refused(add);
         landed(add, engines);
         assert(files("engine").size() == 2 && files("onelibrary").empty() && "added to Engine's alone");
         landed(add, ones);
@@ -2285,6 +2296,9 @@ int main(int argc, char **argv)
         const auto oneOrder = files("onelibrary");
         assert(engineOrder.size() == 2 && oneOrder.size() == 2);
         const std::vector<std::int64_t> oneTurned{oneOrder[1], oneOrder[0]};
+        refused(move);
+        refused(place);
+        refused(remove);
         landed(move, ones);
         assert(files("onelibrary") == oneTurned && files("engine") == engineOrder && "moved in OneLibrary's alone");
         landed(place, ones);

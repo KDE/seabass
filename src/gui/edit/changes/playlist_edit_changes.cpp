@@ -2257,7 +2257,9 @@ namespace
 {
 // `libraries` less those where the path is another playlist than `only`
 // names, by the stick as the save has it now. Those are said in the log and
-// the save's summary. Throws when a library cannot be read.
+// the save's summary. Throws when a library cannot be read, and when
+// `only` names no titles and the libraries hold different playlists at the
+// path: which is meant is not known then (#324).
 QStringList onlyWhereItIs(SaveContext &ctx, const QString &changeId, const QStringList &libraries,
                           const QString &pioneerRoot, const QString &enginePath, const std::string &playlist,
                           const OnlyPlaylist &only, const std::string &label)
@@ -2265,13 +2267,26 @@ QStringList onlyWhereItIs(SaveContext &ctx, const QString &changeId, const QStri
     QStringList others;
     // Without a "/" the path is one title: nothing else reads the same.
     const bool oneReading = playlist.find('/') == std::string::npos;  // path-ok: only asks whether it can be two, never splits
-    if (only.path && !oneReading) {
+    if (!oneReading && (only.path || libraries.size() > 1)) {
         const std::string pioneer = pioneerRoot.toStdString();
-        const auto &titles = only.path->titles();
-        // Titles of the node there; none when there is none.
+        std::vector<std::string> titles = only.path ? only.path->titles() : std::vector<std::string>{};
+        // Titles of the node there; none when there is none. Told none to
+        // look for, the first library's are what the others must have too.
         const auto check = [&](const char *library, const std::vector<std::string> &there) {
-            if (!there.empty() && there != titles) {
+            if (there.empty() || there == titles) {
+                return;
+            }
+            if (only.path) {
                 others << QString::fromLatin1(library);
+            } else if (titles.empty()) {
+                titles = there;
+            } else {
+                ctx.log().record("playlist-edit: \"" + playlist
+                                 + "\" refused before writing: no titles to tell it by, and the libraries have different ones");
+                throw std::runtime_error("\"" + playlist
+                                         + "\" is not changed: the save was not told which folders it lies in, and the "
+                                           "libraries have different playlists that read the same. Take this edit back, "
+                                           "scan the stick again, then make it again from the playlist's row in Browse.");
             }
         };
         if (libraries.contains(QStringLiteral("rekordbox"))) {
@@ -2285,7 +2300,14 @@ QStringList onlyWhereItIs(SaveContext &ctx, const QString &changeId, const QStri
         if (libraries.contains(QStringLiteral("engine"))) {
             FormatWriteSession &session =
                 sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), 1, label);
-            if (const auto id = engineListIdOf(session.writeRoot(), playlist)) {
+            const auto id = engineListIdOf(session.writeRoot(), playlist);
+            if (id && !only.path) {
+                for (const auto &node : infrastructure::engine::listEnginePlaylists(session.writeRoot())) {
+                    if (node.path == playlist) {
+                        check("engine", node.titles);
+                    }
+                }
+            } else if (id) {
                 const auto ours = infrastructure::engine::enginePlaylistIdsByTitles(session.writeRoot(), titles);
                 if (std::find(ours.begin(), ours.end(), *id) == ours.end()) {
                     others << QStringLiteral("engine");
@@ -2316,7 +2338,10 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
 {
     QStringList libraries;
     try {
-        libraries = onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist, m_only, AddLabel);
+        // An import's add finds the playlist by its titles in each library.
+        libraries = m_titles.empty() ? onlyWhereItIs(ctx, id(), m_libraries, m_pioneerRoot, m_enginePath, m_playlist,
+                                                     m_only, AddLabel)
+                                     : m_libraries;
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }

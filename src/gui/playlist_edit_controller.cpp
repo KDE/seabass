@@ -142,6 +142,18 @@ QString trackEditRefusal(const QString &playlist, const PlaylistReach &reach)
                      .arg(playlist, spokenNames(reach.undecided));
 }
 
+// The same for an edit of its tracks whose playlist's titles could not be
+// read (#324), or "": without a "/" the path can be no other playlist.
+QString trackEditUnknown(const QString &playlist, const OnlyPlaylist &only)
+{
+    if (only.path || !playlist.contains(QLatin1Char('/'))) {
+        return {};
+    }
+    return QStringLiteral("\"%1\" is not changed: Seabass could not read which folders it lies in, so it cannot tell it "
+                          "from another playlist that reads the same. Scan the stick again, then try again.")
+        .arg(playlist);
+}
+
 // The tracks of `playlist` in every library on the stick, and what
 // deleting them comes to. From the catalogs as Browse has them (the cache
 // LibraryCatalogCache keeps, at its tracks-and-playlists stage), so a
@@ -1593,6 +1605,11 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
             PendingAdd add{rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, where.onStick, anyway};
             add.moveFromTitles = moveFromTitles;
             add.only.path = reach.path;
+            if (const QString unknown = where.having.isEmpty() ? QString() : trackEditUnknown(playlist, add.only);
+                !unknown.isEmpty()) {
+                setErrorMessage(unknown);
+                return;
+            }
             add.whereMissing = true;
             add.having = where.having;
             if (!isNewPlaylistStaged(playlist)) {
@@ -1743,6 +1760,10 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
             add.moveFromTitles = moveFromTitles;
             if (!made) {
                 add.only = {titlesAtSave(playlist, titles, reach), reach.others};
+                if (const QString unknown = trackEditUnknown(playlist, add.only); !unknown.isEmpty()) {
+                    setErrorMessage(unknown);
+                    return;
+                }
             }
             add.partial = std::any_of(where.onStick.begin(), where.onStick.end(),
                                       [&](const QString &library) { return !libraries.contains(library); });
@@ -1813,10 +1834,11 @@ void PlaylistEditController::stageAdd(const PendingAdd &add)
         auto change = std::make_unique<AddToPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries, place);
         change->sayLeftAlone(folders);  // said by the save's summary as well
         // One made by this Save may be staged again under another name
-        // (renameNewPlaylist): its titles then are not these.
-        if (!only.path || only.path->shown() == named) {
-            change->onlyOf(only);
-        }
+        // (renameNewPlaylist): it is at the top level, so that name is its
+        // one title.
+        change->onlyOf(!only.path || only.path->shown() == named
+                           ? only
+                           : OnlyPlaylist{domain::PlaylistPath::of({named}), only.others});
         return change;
     };
     if (!m_session->stage(remake(name))) {
@@ -2007,6 +2029,10 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
         }
         const std::string file = filePath.toStdString();
         const OnlyPlaylist only = made ? OnlyPlaylist{} : OnlyPlaylist{titlesAtSave(playlist, titles, reach), reach.others};
+        if (const QString unknown = made ? QString() : trackEditUnknown(playlist, only); !unknown.isEmpty()) {
+            setErrorMessage(unknown);
+            return;
+        }
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
             auto change =
                 std::make_unique<MoveInPlaylistChange>(rekordboxPath, enginePath, named, file, title, toIndex, libraries);
@@ -2456,6 +2482,10 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
         const std::string file = filePath.toStdString();
         const QStringList libraries = reach.libraries;
         const OnlyPlaylist only{titlesAtSave(playlist, titles, reach), reach.others};
+        if (const QString unknown = trackEditUnknown(playlist, only); !unknown.isEmpty()) {
+            setErrorMessage(unknown);
+            return;
+        }
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
             auto change =
                 std::make_unique<RemoveFromPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries);
