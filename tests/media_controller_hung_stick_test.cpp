@@ -15,6 +15,8 @@
 // - case 2: a second plug-in while the first is out is answered by one run after it, not lost.
 // - case 3: the catalog stamps' check (checkCatalogStamps()) on a listed stick whose stat hangs.
 // - case 4: a locator that throws on the worker: the list stays, nothing terminates.
+// - case 5: an older background answer does not land over a newer detectNow().
+// - case 6: after a mount task ends the drives are asked off the GUI thread.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -149,26 +151,36 @@ int main(int argc, char **argv)
     assert(asked.load() == 2 && "two requests while one was out are answered by one more run, not two");
     std::cout << "case 2 (requests while one is out are answered by one more run) OK\n";
 
-    // ---- 3. the catalog stamps' check with a stat that hangs ---------------
-    seabass::infrastructure::media::setStandInSticksForTesting([&]() { return std::vector<DetectedStick>{aStick(mount)}; });
-    controller.detect();
-    assert(listed() == 1);
+    // ---- 3. a plug-in of a stick with both catalogs whose stat hangs --------
+    // The first read of the stick's sync badge stamps its catalogs; that stat runs on the read's own thread,
+    // not on the GUI thread that applies the answer, and not in the check every five seconds either.
+    fs::create_directories(scratch / "CAT" / "PIONEER" / "rekordbox");
+    fs::create_directories(scratch / "CAT" / "Engine Library" / "Database2");
+    DetectedStick withCatalogs = aStick(seabass::pathToUtf8(scratch / "CAT"));
+    withCatalogs.devicePath = "/dev/hung2";
+    withCatalogs.label = "CAT";
+    withCatalogs.rekordboxPath = seabass::pathToUtf8(scratch / "CAT");
+    withCatalogs.enginePath = seabass::pathToUtf8(scratch / "CAT" / "Engine Library");
+    seabass::infrastructure::media::setStandInSticksForTesting(
+        [withCatalogs]() { return std::vector<DetectedStick>{withCatalogs}; });
     held = true;
     MediaController::setCatalogStampForTesting([&]() { holdWhileHeld(); });
     QElapsedTimer asking;
     asking.start();
+    controller.detectInBackground();
+    const qint64 askedFor = asking.elapsed();
+    const int stampTicks = ticksIn(800);
+    if (askedFor > 200 || stampTicks < 30) {
+        std::cerr << "a plug-in of a stick whose catalogs do not answer: the call took " << askedFor << " ms, the window's timer went off "
+                  << stampTicks << " times in 800 ms\n";
+    }
+    assert(askedFor <= 200 && stampTicks >= 30 && "the GUI thread does not stat the new stick's catalogs");
+    asking.restart();
     controller.checkCatalogStampsForTesting();
-    if (asking.elapsed() > 500) {
-        std::cerr << "the check of the catalogs' stamps held the calling (GUI) thread for " << asking.elapsed() << " ms\n";
-    }
-    assert(asking.elapsed() <= 500 && "the check does not wait for the stat on the GUI thread");
-    const int stampTicks = ticksIn(400);
-    if (stampTicks < 15) {
-        std::cerr << "the window's timer went off " << stampTicks << " times in 400 ms while a catalog was being stat'ed\n";
-    }
-    assert(stampTicks >= 15 && "the event loop keeps running while a catalog's stat does not answer");
+    assert(asking.elapsed() <= 200 && "the check of the stamps does not wait for the stat on the GUI thread");
     held = false;
-    ticksIn(100);
+    assert(waitUntil([&] { return listed() == 1; }, 5000));
+    ticksIn(200);
     MediaController::setCatalogStampForTesting({});
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << "case 3 (a catalog stat that hangs does not stop the window) OK\n";
@@ -180,6 +192,61 @@ int main(int argc, char **argv)
     assert(listed() == 1 && "a refresh that could not ask the drives leaves the list as it was, and the program running");
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << "case 4 (a locator that throws leaves the list as it was) OK\n";
+
+    // ---- 5. an older answer does not land over a newer detectNow() ----------
+    // E.g. after an eject: the stick is gone in the list made in place, and an ask that began while it was
+    // still there must not bring it back (a save waiting for it would be told it returned).
+    seabass::infrastructure::media::setStandInSticksForTesting([&]() { return std::vector<DetectedStick>{}; });
+    controller.detectNow();
+    assert(listed() == 0);
+    held = true;
+    seabass::infrastructure::media::setStandInSticksForTesting([&]() {
+        holdWhileHeld();
+        return std::vector<DetectedStick>{aStick(mount)};
+    });
+    controller.detectInBackground();
+    ticksIn(100);  // the worker is inside the walk now, with the stick still there
+    seabass::infrastructure::media::setStandInSticksForTesting([&]() { return std::vector<DetectedStick>{}; });
+    controller.detectNow();
+    assert(listed() == 0);
+    held = false;
+    ticksIn(500);
+    if (listed() != 0) {
+        std::cerr << "rows after the stale answer landed: " << listed() << "\n";
+    }
+    assert(listed() == 0 && "a background answer older than the last detectNow() is not applied");
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    std::cout << "case 5 (an older answer does not land over a newer one) OK\n";
+
+    // ---- 6. after a mount or an eject the drives are asked off the GUI thread -
+    // onTaskFinished() used to walk and scan in place; now it asks like a plug-in does.
+    MediaController::setMediaTaskForTesting([](bool, const QString &) {
+        seabass::gui::MediaTaskResult done;
+        done.success = true;
+        done.mountedHere = true;
+        return done;
+    });
+    held = true;
+    seabass::infrastructure::media::setStandInSticksForTesting([&]() {
+        holdWhileHeld();
+        return std::vector<DetectedStick>{aStick(mount)};
+    });
+    DetectedStick unmounted = aStick(std::string());
+    unmounted.mounted = false;
+    controller.mountStick(QString::fromStdString(unmounted.devicePath));
+    QElapsedTimer afterMount;
+    afterMount.start();
+    const int mountTicks = ticksIn(600);
+    if (mountTicks < 25) {
+        std::cerr << "after a mount task the window's timer went off " << mountTicks << " times in 600 ms (" << afterMount.elapsed()
+                  << " ms)\n";
+    }
+    assert(mountTicks >= 25 && "a finished mount does not walk the drives on the GUI thread");
+    held = false;
+    ticksIn(300);
+    MediaController::setMediaTaskForTesting({});
+    seabass::infrastructure::media::setStandInSticksForTesting({});
+    std::cout << "case 6 (a finished mount asks the drives off the GUI thread) OK\n";
 
     std::cout << "media_controller_hung_stick_test: all passed\n";
     return 0;

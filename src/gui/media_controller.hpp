@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 #include "application/ports/cancellation_token.hpp"
@@ -26,6 +27,7 @@
 #include "application/ports/removable_media_monitor.hpp"
 #include "application/ports/removable_media_mounter.hpp"
 #include "domain/stick_trouble.hpp"
+#include "gui/latest_answer.hpp"
 #include "domain/stick_write_speed.hpp"
 
 namespace seabass::gui
@@ -331,11 +333,14 @@ public:
     Q_INVOKABLE void noteEjectHeldForTesting(const QString &devicePath, const QString &label, const QString &holder,
                                              bool djSoftware);
 
+    // Asks the drives again: on a thread of their own, the answer applied here when it comes (#285), so a
+    // stick that does not answer cannot hold the window up. What a plug-in, a pull, a finished mount or
+    // eject and a write that changed a stick start. Asks made while one is out give one more run.
     Q_INVOKABLE void detect();
-    // As detect(), with the drives asked on a thread of their own and the answer applied here when it
-    // comes: what a plug-in or a pull starts, so a stick that does not answer cannot hold the window up
-    // (#285). A call while one is out is answered by one more run after it.
     void detectInBackground();
+    // As detect(), the answer in place before it returns: for what must have the list at once (the
+    // constructor, opening and closing a folder) and for tests. It walks the drives on the calling thread.
+    Q_INVOKABLE void detectNow();
     // Re-asks every stick row whether the player would offer the rekordbox
     // import (DetectedStickListModel::SyncNeededRole); after a save.
     // Also restarts every stick's engine-update request (EngineUpdateRole):
@@ -569,7 +574,8 @@ public:
     void checkCatalogStampsForTesting() { checkCatalogStamps(); }
     static CatalogStamp catalogStampOf(const application::DetectedStick &stick);
     void checkCatalogStamps();
-    void onStampsFinished();
+    using Stamps = std::vector<std::pair<std::string, CatalogStamp>>;
+    bool onStamps(Stamps &&stamps);
     // What the ask of the drives came to, kept apart from the model so it can be made off this thread.
     struct Detected
     {
@@ -579,12 +585,12 @@ public:
     };
     static Detected gather(const std::optional<application::DetectedStick> &openedFolder);
     void applyDetected(Detected found);
-    void onDetectFinished();
-    QFutureWatcher<Detected> m_detectWatcher;
-    bool m_detectRunning = false;
-    bool m_detectAgain = false;
-    QFutureWatcher<std::vector<std::pair<std::string, CatalogStamp>>> m_stampWatcher;
-    bool m_stampsRunning = false;
+    bool onDetected(Detected &&found);
+    LatestAnswer<Detected> m_detected{this, [this](Detected &&found) { return onDetected(std::move(found)); }};
+    LatestAnswer<Stamps> m_stampsAsk{this, [this](Stamps &&stamps) { return onStamps(std::move(stamps)); }};
+    // The sticks whose catalogs are watched for a change from outside: asked about, whether their stamp
+    // is in m_catalogStamps yet or not.
+    std::set<std::string> m_watched;
 
     // The opened folder survives a restart: nothing re-detects it, so
     // forgetting it on quit would mean opening a backup again every time.

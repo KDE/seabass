@@ -14,9 +14,11 @@
 
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "gui/async_request.hpp"
+#include "gui/latest_answer.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/removable_media_locator.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
@@ -35,6 +37,8 @@ class RestoreStickBackupController : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QVariantList disks READ disks NOTIFY disksChanged)
+    // True until the first walk of the drives has answered.
+    Q_PROPERTY(bool listing READ listing NOTIFY listingChanged)
     Q_PROPERTY(QString archivePath READ archivePath WRITE setArchivePath NOTIFY archivePathChanged)
     Q_PROPERTY(QString defaultBackupDirectory READ defaultBackupDirectory WRITE setDefaultBackupDirectory NOTIFY
                    defaultBackupDirectoryChanged)
@@ -67,6 +71,7 @@ public:
     ~RestoreStickBackupController() override;
 
     QVariantList disks() const { return m_disks; }
+    bool listing() const { return m_drivesListing; }
     QString archivePath() const { return m_archivePath; }
     void setArchivePath(const QString &path);
     QString defaultBackupDirectory() const { return m_defaultBackupDirectory; }
@@ -127,6 +132,7 @@ public:
 
 signals:
     void disksChanged();
+    void listingChanged();
     void archivePathChanged();
     void defaultBackupDirectoryChanged();
     void knownBackupsChanged();
@@ -205,11 +211,15 @@ private:
     application::CancellationToken m_cancel;
     QFutureWatcher<std::shared_ptr<RestoreResult>> m_restoreWatcher;
     QFutureWatcher<QVariantList> m_listWatcher;
-    // The walk of the drives, on its own thread (#285): one at a time, and one more after it if asked.
-    QFutureWatcher<std::vector<application::DetectedStick>> m_disksWatcher;
-    bool m_disksRunning = false;
-    bool m_disksAgain = false;
-    void onDisksFinished();
+    // The walk of the drives, on its own thread (#285).
+    bool onDisks(std::vector<application::DetectedStick> &&found);
+    LatestAnswer<std::vector<application::DetectedStick>> m_disksAsk{
+        this, [this](std::vector<application::DetectedStick> &&found) { return onDisks(std::move(found)); }};
+    // True until the first answer: the list is empty then because it was not asked for yet, not because
+    // there are no drives (the page says it is looking).
+    bool m_drivesListing = true;
+    // The device a mount ended on, and the mount point it gave: told to the page once the list after it is in.
+    std::optional<std::pair<QString, QString>> m_mountedDevice;
     bool m_listing = false;
     // A refresh asked for while a listing ran: one more pass once it lands.
     bool m_refreshAgain = false;

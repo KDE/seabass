@@ -394,6 +394,7 @@ Page {
                         color: Theme.textMuted
                         text: root.disks.length > 0
                             ? "Every removable drive Seabass can see, formatted or not."
+                            : root.controller.listing === true ? "Looking for drives..."
                             : "No removable drives found. Plug one in and it will appear here."
                     }
 

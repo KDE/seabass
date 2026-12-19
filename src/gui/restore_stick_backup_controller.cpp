@@ -140,8 +140,6 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
             &RestoreStickBackupController::onListFinished);
     connect(&m_mountWatcher, &QFutureWatcher<std::shared_ptr<MountResult>>::finished, this,
             &RestoreStickBackupController::onMountFinished);
-    connect(&m_disksWatcher, &QFutureWatcher<std::vector<application::DetectedStick>>::finished, this,
-            &RestoreStickBackupController::onDisksFinished);
     refresh();
 }
 
@@ -183,33 +181,41 @@ RestoreStickBackupController::~RestoreStickBackupController()
 void RestoreStickBackupController::refresh()
 {
     // The drives are asked on a thread of their own (#285): one that does not answer holds the walk up, and
-    // the window must not wait with it. One walk at a time; a refresh asked for while one is out is
-    // answered by one more after it.
-    if (m_disksRunning) {
-        m_disksAgain = true;
-        return;
-    }
-    m_disksRunning = true;
-    m_disksAgain = false;
-    m_disksWatcher.setFuture(QtConcurrent::run([]() { return walkDrives(); }));
+    // the window must not wait with it (LatestAnswer: asks made while one is out give one more run, and one
+    // that hangs does not stop the next).
+    m_disksAsk.ask([]() { return walkDrives(); });
 }
 
-void RestoreStickBackupController::onDisksFinished()
+bool RestoreStickBackupController::onDisks(std::vector<application::DetectedStick> &&found)
 {
-    m_disksRunning = false;
-    QString thrown;
-    const std::vector<application::DetectedStick> found = takeResult(m_disksWatcher, &thrown);
-    if (thrown.isEmpty()) {
-        QVariantList disks;
-        for (const auto &disk : found) {
-            disks.push_back(diskToVariant(disk));
+    QVariantList disks;
+    for (const auto &disk : found) {
+        disks.push_back(diskToVariant(disk));
+    }
+    m_disks = std::move(disks);
+    emit disksChanged();
+    if (m_drivesListing) {
+        m_drivesListing = false;
+        emit listingChanged();
+    }
+    // A mount that ended: the list this answer made is of the time after it, so it knows the stick, and
+    // the page finds it there (a list from before the mount does not).
+    if (m_mountedDevice) {
+        QString mountPoint = m_mountedDevice->second;
+        if (mountPoint.isEmpty()) {
+            // udisksctl's reply may omit the mount point; the fresh disk list knows it either way.
+            for (const QVariant &disk : m_disks) {
+                const QVariantMap map = disk.toMap();
+                if (map["devicePath"].toString() == m_mountedDevice->first) {
+                    mountPoint = map["mountPoint"].toString();
+                    break;
+                }
+            }
         }
-        m_disks = std::move(disks);
-        emit disksChanged();
+        m_mountedDevice.reset();
+        emit driveMounted(mountPoint);
     }
-    if (m_disksAgain) {
-        refresh();
-    }
+    return true;
 }
 
 void RestoreStickBackupController::setArchivePath(const QString &path)
@@ -344,20 +350,10 @@ void RestoreStickBackupController::onMountFinished()
         emit actionFeedback(m_errorMessage, true, QString());
         return;
     }
+    // The page is told when the list that knows the stick has come, not now: its own list is from before.
+    m_mountedDevice = std::make_pair(result->devicePath, result->mountPoint);
+    m_disksAsk.dropOlder();
     refresh();
-    // udisksctl's reply may omit the mount point; the fresh disk list
-    // knows it either way.
-    QString mountPoint = result->mountPoint;
-    if (mountPoint.isEmpty()) {
-        for (const QVariant &disk : m_disks) {
-            const QVariantMap map = disk.toMap();
-            if (map["devicePath"].toString() == result->devicePath) {
-                mountPoint = map["mountPoint"].toString();
-                break;
-            }
-        }
-    }
-    emit driveMounted(mountPoint);
 }
 
 void RestoreStickBackupController::analyze(const QString &targetRoot)

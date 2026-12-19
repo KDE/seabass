@@ -1567,7 +1567,7 @@ int main(int argc, char **argv)
             });
         {
             seabass::gui::MediaController media;
-            media.detect();
+            media.detectNow();
             EditSessionRegistry registry(lockStoreIn(locks));
             registry.setMediaController(&media);
             const QString id = QStringLiteral("lib-queued-eject");

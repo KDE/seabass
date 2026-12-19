@@ -161,7 +161,7 @@ Item {
         }
         // The sticks go in before the walk, as though they were in when
         // the app started: MediaController sees them on its first detect.
-        runner.media.detect();
+        runner.media.detectNow();
         runner.waitFor(() => runner.media.sticks.count === runner.stickCount, 5000, ok => {
             if (!ok) {
                 runner.fail("MediaController listed " + runner.media.sticks.count + " of the "

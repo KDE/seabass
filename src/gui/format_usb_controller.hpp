@@ -5,8 +5,6 @@
 #pragma once
 
 #include <QFutureWatcher>
-#include "application/ports/removable_media_locator.hpp"
-#include <vector>
 #include <QHash>
 #include <QObject>
 #include <QQmlEngine>
@@ -15,11 +13,14 @@
 
 #include <functional>
 #include <memory>
+#include <vector>
 
+#include "application/ports/removable_media_locator.hpp"
 #include "application/ports/removable_media_monitor.hpp"
 #include "application/stick_identity.hpp"
-#include "gui/qt_progress_reporter.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/latest_answer.hpp"
+#include "gui/qt_progress_reporter.hpp"
 
 namespace seabass::gui
 {
@@ -42,6 +43,8 @@ class FormatUsbController : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QVariantList disks READ disks NOTIFY disksChanged)
+    // True until the first walk of the drives has answered.
+    Q_PROPERTY(bool listing READ listing NOTIFY listingChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
@@ -58,6 +61,7 @@ public:
     explicit FormatUsbController(QObject *parent = nullptr);
     ~FormatUsbController() override;
 
+    bool listing() const { return m_listing; }
     QVariantList disks() const { return m_disks; }
     bool busy() const { return m_busy; }
     QString errorMessage() const { return m_errorMessage; }
@@ -95,6 +99,7 @@ public:
 
 signals:
     void disksChanged();
+    void listingChanged();
     void busyChanged();
     void errorMessageChanged();
     void statusMessageChanged();
@@ -109,7 +114,7 @@ signals:
 
 private:
     void onFormatFinished();
-    void onRefreshFinished();
+    bool onDisks(std::vector<application::DetectedStick> &&found);
     void applyDisks(const std::vector<application::DetectedStick> &found);
     void setBusy(bool busy);
     void setErrorMessage(const QString &message);
@@ -117,10 +122,11 @@ private:
     void setDisks(QVariantList disks);
 
     QFutureWatcher<FormatUsbTaskResult> m_watcher;
-    // The walk of the drives, on its own thread (#285): one at a time, and one more after it if asked.
-    QFutureWatcher<std::vector<application::DetectedStick>> m_refreshWatcher;
-    bool m_refreshRunning = false;
-    bool m_refreshAgain = false;
+    // The walk of the drives, on its own thread (#285).
+    LatestAnswer<std::vector<application::DetectedStick>> m_disksAsk{
+        this, [this](std::vector<application::DetectedStick> &&found) { return onDisks(std::move(found)); }};
+    // True until the first answer: the list is empty then because it was not asked for yet.
+    bool m_listing = true;
     std::unique_ptr<application::RemovableMediaMonitor> m_monitor;
     QTimer m_debounceTimer;
     QVariantList m_disks;

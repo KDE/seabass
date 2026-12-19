@@ -147,8 +147,6 @@ FormatUsbController::FormatUsbController(QObject *parent) : QObject(parent)
 {
     connect(&m_watcher, &QFutureWatcher<FormatUsbTaskResult>::finished, this,
             &FormatUsbController::onFormatFinished);
-    connect(&m_refreshWatcher, &QFutureWatcher<std::vector<application::DetectedStick>>::finished, this,
-            &FormatUsbController::onRefreshFinished);
 
     auto formatter = infrastructure::media::createUsbFormatter();
     if (auto cap = formatter->maxSizeFor(UsbFilesystem::Fat32)) {
@@ -210,35 +208,25 @@ void FormatUsbController::refresh()
     if (m_busy) {
         return;
     }
-    // The drives are asked on a thread of its own (#285): one that does not answer holds the walk up, and
-    // the window must not wait with it. One walk at a time; a refresh asked for while one is out is
-    // answered by one more after it.
-    if (m_refreshRunning) {
-        m_refreshAgain = true;
-        return;
-    }
-    m_refreshRunning = true;
-    m_refreshAgain = false;
-    m_refreshWatcher.setFuture(QtConcurrent::run([]() { return walkDrives(); }));
+    // The drives are asked on a thread of their own (#285): one that does not answer holds the walk up, and
+    // the window must not wait with it (LatestAnswer: asks made while one is out give one more run, and one
+    // that hangs does not stop the next).
+    m_disksAsk.ask([]() { return walkDrives(); });
 }
 
-void FormatUsbController::onRefreshFinished()
+bool FormatUsbController::onDisks(std::vector<application::DetectedStick> &&found)
 {
-    m_refreshRunning = false;
-    QString thrown;
-    const std::vector<application::DetectedStick> found = takeResult(m_refreshWatcher, &thrown);
     // A format began while the drives were asked: it has the drives to itself, and asks again when it is
     // done (onFormatFinished()).
-    if (!thrown.isEmpty() || m_busy) {
-        if (m_refreshAgain && !m_busy) {
-            refresh();
-        }
-        return;
+    if (m_busy) {
+        return true;
     }
     applyDisks(found);
-    if (m_refreshAgain) {
-        refresh();
+    if (m_listing) {
+        m_listing = false;
+        emit listingChanged();
     }
+    return true;
 }
 
 void FormatUsbController::applyDisks(const std::vector<application::DetectedStick> &found)
@@ -387,6 +375,7 @@ void FormatUsbController::onFormatFinished()
     m_chosenPath.clear();
     m_chosenIdentity = {};
     emit chosenDriveWentAway();
+    m_disksAsk.dropOlder();
     refresh();
 }
 

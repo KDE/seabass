@@ -254,10 +254,10 @@ int main(int argc, char **argv)
         MediaController controller;
         assert(controller.openFolder(pathToQString(vanishing)).isEmpty());
         fs::rename(vanishing / "PIONEER", scratch / "goes-away-PIONEER");
-        controller.detect();
+        controller.detectNow();
         assert(rowForMountPoint(*controller.sticksModel(), pathToUtf8(vanishing)) < 0);
         fs::rename(scratch / "goes-away-PIONEER", vanishing / "PIONEER");
-        controller.detect();
+        controller.detectNow();
         assert(rowForMountPoint(*controller.sticksModel(), pathToUtf8(vanishing)) >= 0);
         std::cout << "case 7 (folder without a library is not listed, and returns with it) OK\n";
     }
@@ -399,27 +399,27 @@ int main(int argc, char **argv)
         const auto rekordboxBefore = catalogs.invalidationCount("rekordbox", blipsPioneer);
         const auto oneLibraryBefore = catalogs.invalidationCount("onelibrary", blipsPioneer);
         const auto engineBefore = catalogs.invalidationCount("engine", blipsEngine);
-        controller.detect();
+        controller.detectNow();
         assert(catalogs.invalidationCount("rekordbox", blipsPioneer) == rekordboxBefore
                && "a refresh with nothing gone must leave the cache alone");
 
         fs::remove_all(blips);
-        controller.detect();
+        controller.detectNow();
         assert(removed == 1 && returned == 0);
         assert(catalogs.invalidationCount("rekordbox", blipsPioneer) == rekordboxBefore + 1);
         assert(catalogs.invalidationCount("onelibrary", blipsPioneer) == oneLibraryBefore + 1);
         assert(catalogs.invalidationCount("engine", blipsEngine) == engineBefore + 1);
         // Still away: announced once, not once per refresh.
-        controller.detect();
-        controller.detect();
+        controller.detectNow();
+        controller.detectNow();
         assert(removed == 1);
         assert(catalogs.invalidationCount("rekordbox", blipsPioneer) == rekordboxBefore + 1);
 
         makeStickShapedFolder(blips, true, false);
-        controller.detect();
+        controller.detectNow();
         assert(returned == 1 && "coming back must be announced, or the dialog cannot be dismissed");
         assert(rowForMountPoint(*controller.sticksModel(), pathToUtf8(blips)) >= 0);
-        controller.detect();
+        controller.detectNow();
         assert(returned == 1);
         std::cout << "case 10 (going and returning are announced as a pair, and the catalogs are dropped) OK\n";
     }

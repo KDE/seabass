@@ -67,7 +67,10 @@ TestCase {
             function retryLockedAction() {}
             function cancel() {}
             function clearResult() { result = ({}); errorMessage = ""; statusMessage = ""; clearCalls += 1; }
-            function mount(devicePath) {}
+            property var mountCalls: []
+            property bool listing: false
+            signal driveMounted(string mountPoint)
+            function mount(devicePath) { mountCalls = mountCalls.concat([devicePath]); }
             function archivePathForLabel(label) { return defaultBackupDirectory + "/" + label + ".zip"; }
         }
     }
@@ -1200,6 +1203,30 @@ TestCase {
         var selected = makePage([makeDisk({}), mounted], {}, {preselectedDevicePath: "/dev/sdc1"});
         compare(selected.controller.mountCalls.length, 0);
         compare(selected.selectedIndex, 1);
+    }
+
+    // The drive list comes from a thread of its own, so it is empty when the page opens (#285). The stick
+    // handed over by its device path is then mounted when the list arrives, no other stick is selected in
+    // its place meanwhile (a blank one would take a restore without a typed confirmation), and the
+    // selection follows it once the list after the mount names it.
+    function test_preselectedDeviceIsMountedAndSelectedWhenTheListComesLate() {
+        var other = makeDisk({});
+        var unmounted = makeDisk({label: "NEW", mountPoint: "", devicePath: "/dev/sdc1", mounted: false, usable: false});
+        var controller = createTemporaryObject(liveDisksControllerComponent, testCase, {listing: true});
+        var page = createTemporaryObject(pageComponent, testCase,
+                                         {controller: controller, appSettingsController: fakeAppSettings(),
+                                          preselectedDevicePath: "/dev/sdc1"});
+        compare(page.selectedIndex, -1, "nothing is selected before the list is there");
+        controller.disks = [other, unmounted];
+        controller.listing = false;
+        compare(controller.mountCalls.length, 1, "the stick handed over is mounted once its row is known");
+        compare(controller.mountCalls[0], "/dev/sdc1");
+        compare(page.selectedIndex, -1, "no other stick is selected while the one asked for mounts");
+        var mounted = makeDisk({label: "NEW", mountPoint: "/media/NEW", devicePath: "/dev/sdc1"});
+        controller.disks = [other, mounted];
+        compare(page.selectedIndex, -1, "nor when the list after the mount comes");
+        controller.driveMounted("/media/NEW");
+        compare(page.selectedIndex, 1, "the stick that was mounted is the one selected");
     }
 
     // A formatted stick that is not mounted (fresh from Format USB Stick)

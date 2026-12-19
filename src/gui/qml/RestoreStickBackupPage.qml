@@ -210,12 +210,15 @@ Page {
             root.controller.archivePath = root.defaultArchivePath();
             archiveChanged = true;
         }
+        // The stick handed over by its device path first: another is not picked in its place.
+        if (root.mountPreselectedDrive()) {
+            return;
+        }
         if (root.selectedIndex < 0 && !root.driveEverChosen) {
             root.applySelection(root.pickDefaultDrive());
         } else if (archiveChanged && root.selectedDisk !== null) {
             root.analyzeSelectedDrive();
         }
-        root.mountPreselectedDrive();
     }
 
     // The date of the library in a backup: after an unfinished update that is
@@ -261,22 +264,36 @@ Page {
         }
     }
 
+    // The stick handed over by its device path (a stick of Home's list that is not mounted, one fresh from
+    // Format): mounted, or selected if it is mounted already. True when it is dealt with here, so the
+    // default pick does not put another stick in its place. The drive list is made on a thread of its own
+    // and is empty when the page opens, so this runs again with each list until the stick is in it, and
+    // nothing is selected meanwhile (#285).
+    property bool preselectDone: false
+    // A mount asked for is running: no other drive is picked for the user until it has ended.
+    property bool awaitingMount: false
     function mountPreselectedDrive() {
-        if (root.preselectedMountPoint.length > 0 || root.preselectedDevicePath.length === 0 || !root.controller.mount) {
-            return;
+        if (root.preselectDone || root.preselectedMountPoint.length > 0 || root.preselectedDevicePath.length === 0
+                || !root.controller.mount) {
+            return false;
         }
         for (var i = 0; i < root.disks.length; ++i) {
             var disk = root.disks[i];
             if (disk.devicePath !== root.preselectedDevicePath) {
                 continue;
             }
+            root.preselectDone = true;
             if (disk.mounted !== true && disk.hasNoFilesystem !== true) {
+                root.awaitingMount = true;
                 root.controller.mount(disk.devicePath);
+                return true;
             } else if (disk.usable === true) {
                 root.applySelection(i);
+                return true;
             }
-            return;
+            return false;
         }
+        return false;
     }
     // After every refresh of the drive list. The chosen drive is kept
     // wherever it is now, and analysed again only when the list describes
@@ -286,6 +303,9 @@ Page {
     // picked as when the page opened; once one has, only the user picks.
     function reconcileDriveChoice(forceAnalysis) {
         if (root.chosenDrive === null) {
+            if (root.awaitingMount) {
+                return;  // the stick asked for is being mounted: no other one in its place
+            }
             if (!root.driveEverChosen) {
                 root.applySelection(root.pickDefaultDrive());
             } else if (forceAnalysis && root.controller.analyze) {
@@ -306,6 +326,9 @@ Page {
     onDisksChanged: {
         const force = root.freshPreviewWanted;
         root.freshPreviewWanted = false;
+        if (root.mountPreselectedDrive()) {
+            return;
+        }
         root.reconcileDriveChoice(force);
     }
 
@@ -340,6 +363,9 @@ Page {
             lockedDialog.openFor(libraryId, holder);
         }
         function onActionFeedback(message, isError, title) {
+            if (isError) {
+                root.awaitingMount = false;
+            }
             messagePopup.show(message, isError, root.feedbackTitle(isError, title),
                               !isError && (root.controller.result || {}).filesUnreadable > 0);
         }
@@ -349,6 +375,7 @@ Page {
             targetChangedDialog.open();
         }
         function onDriveMounted(mountPoint) {
+            root.awaitingMount = false;
             for (var i = 0; i < root.disks.length; ++i) {
                 if (root.disks[i].mountPoint === mountPoint && root.disks[i].usable === true) {
                     root.applySelection(i);
@@ -718,6 +745,7 @@ Page {
                         color: Theme.textMuted
                         text: root.disks.length > 0
                             ? "Every removable drive Seabass can see. A drive must be formatted and mounted to receive a restore."
+                            : root.controller.listing === true ? "Looking for drives..."
                             : "No removable drives found. Plug one in and it will appear here."
                     }
                     Label {

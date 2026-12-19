@@ -5560,6 +5560,11 @@ if(TARGET seabass_edit)
     add_executable(media_controller_hung_stick_test tests/media_controller_hung_stick_test.cpp)
     target_include_directories(media_controller_hung_stick_test PRIVATE src tests)
     target_link_libraries(media_controller_hung_stick_test PRIVATE seabass_gui_media_testing seabass_catalog_cache_testing seabass_core Qt6::Core Qt6::Concurrent Qt6::Qml)
+    add_executable(latest_answer_test tests/latest_answer_test.cpp)
+    target_include_directories(latest_answer_test PRIVATE src tests)
+    target_link_libraries(latest_answer_test PRIVATE seabass_core Qt6::Core Qt6::Concurrent)
+    add_test(NAME latest_answer_test COMMAND latest_answer_test)
+
     add_test(NAME media_controller_hung_stick_test COMMAND media_controller_hung_stick_test)
 
     # #285 again, for the two pages that list the drives themselves: Restore a stick backup and Format a USB

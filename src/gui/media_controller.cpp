@@ -648,18 +648,15 @@ MediaController::MediaController(QObject *parent) : QObject(parent)
     m_debounceTimer.setSingleShot(true);
     m_debounceTimer.setInterval(500);
     connect(&m_debounceTimer, &QTimer::timeout, this, &MediaController::detectInBackground);
-    connect(&m_detectWatcher, &QFutureWatcher<Detected>::finished, this, &MediaController::onDetectFinished);
     // A write finished after its page had gone (see StickEvents).
-    connect(&StickEvents::instance(), &StickEvents::stickContentsChanged, this, &MediaController::detect,
+    connect(&StickEvents::instance(), &StickEvents::stickContentsChanged, this, &MediaController::detectInBackground,
             Qt::QueuedConnection);
 
-    connect(&m_stampWatcher, &QFutureWatcher<std::vector<std::pair<std::string, CatalogStamp>>>::finished, this,
-            &MediaController::onStampsFinished);
     m_stampTimer.setInterval(CatalogStampIntervalMs);
     connect(&m_stampTimer, &QTimer::timeout, this, &MediaController::checkCatalogStamps);
 
     loadOpenedFolder();
-    detect();
+    detectNow();
 
     m_monitor = infrastructure::media::createRemovableMediaMonitor();
     m_monitor->start([this]() {
@@ -970,49 +967,48 @@ MediaController::CatalogStamp MediaController::catalogStampOf(const application:
 void MediaController::checkCatalogStamps()
 {
     // Asked of the stick on a thread of its own: a catalog that does not answer holds the stat up, and the
-    // window must not wait with it (#285). One round at a time; the next tick finds it finished.
-    if (m_stampsRunning) {
-        return;
+    // window must not wait with it (#285).
+    std::vector<application::DetectedStick> sticks;
+    for (const application::DetectedStick &stick : m_model.sticks()) {
+        if (m_watched.count(stick.mountPoint) != 0) {
+            sticks.push_back(stick);
+        }
     }
-    m_stampsRunning = true;
-    std::vector<application::DetectedStick> sticks = m_model.sticks();
-    m_stampWatcher.setFuture(QtConcurrent::run([sticks = std::move(sticks)]() {
-        std::vector<std::pair<std::string, CatalogStamp>> stamps;
+    m_stampsAsk.ask([sticks = std::move(sticks)]() {
+        Stamps stamps;
         for (const application::DetectedStick &stick : sticks) {
             stamps.emplace_back(stick.mountPoint, catalogStampOf(stick));
         }
         return stamps;
-    }));
+    });
 }
 
-void MediaController::onStampsFinished()
+bool MediaController::onStamps(Stamps &&stamps)
 {
-    m_stampsRunning = false;
-    QString thrown;
-    const auto stamps = takeResult(m_stampWatcher, &thrown);
-    if (!thrown.isEmpty()) {
-        return;  // not stat'ed this time; the next tick asks again
-    }
     for (const application::DetectedStick &stick : m_model.sticks()) {
         const auto known = m_catalogStamps.find(stick.mountPoint);
         if (known == m_catalogStamps.end()) {
-            continue;
+            continue;  // its first read is out and takes the stamp
         }
-        const auto now = std::find_if(stamps.begin(), stamps.end(), [&](const auto &entry) { return entry.first == stick.mountPoint; });
+        const auto now = std::find_if(stamps.begin(), stamps.end(),
+                                      [&](const auto &entry) { return entry.first == stick.mountPoint; });
         if (now != stamps.end() && known->second != now->second) {
             requestEngineUpdate(stick, true);
         }
     }
+    return true;
 }
 
 void MediaController::requestEngineUpdate(const application::DetectedStick &stick, bool restart)
 {
     if (!stick.mounted || stick.mountPoint.empty() || !stick.rekordboxPath || !stick.enginePath) {
         m_catalogStamps.erase(stick.mountPoint);  // nothing to watch
+        m_watched.erase(stick.mountPoint);
         return;
     }
-    // Before the read: a write during it shows on the next tick.
-    m_catalogStamps[stick.mountPoint] = catalogStampOf(stick);
+    // The stamp is taken by the read's own thread, before it reads (a write during the read shows on the
+    // next tick), and put in m_catalogStamps when the read ends: not statted here, on the GUI thread (#285).
+    m_watched.insert(stick.mountPoint);
     if (!m_stampTimer.isActive()) {
         m_stampTimer.start();
     }
@@ -1049,12 +1045,17 @@ void MediaController::requestEngineUpdate(const application::DetectedStick &stic
     if (!ticket->admitted()) {
         return;
     }
-    auto work = [rekordboxPath, enginePath, ticket, yield](application::CancellationToken cancel) {
+    auto stamp = std::make_shared<CatalogStamp>();
+    auto work = [rekordboxPath, enginePath, ticket, yield, stamp, stickCopy = stick](application::CancellationToken cancel) {
         ticket->workingHere();
+        *stamp = catalogStampOf(stickCopy);
         return readEngineUpdate(rekordboxPath, enginePath, application::CancellationToken::either(cancel, yield));
     };
     AsyncRequest<EngineUpdateReading>::Ending ending{
-        [this, mountPoint](EngineUpdateReading &&reading) {
+        [this, mountPoint, stamp](EngineUpdateReading &&reading) {
+            if (m_watched.count(mountPoint) != 0) {
+                m_catalogStamps[mountPoint] = *stamp;
+            }
             if (!reading.error.isEmpty()) {
                 qInfo("Sync after Rekordbox Export: no badge answer for %s: %s", mountPoint.c_str(),
                       qUtf8Printable(reading.error));
@@ -1131,46 +1132,33 @@ MediaController::Detected MediaController::gather(const std::optional<applicatio
 
 void MediaController::detect()
 {
+    detectInBackground();
+}
+
+void MediaController::detectNow()
+{
+    // What was asked before is out of date once this is in place.
+    m_detected.dropOlder();
     applyDetected(gather(m_openedFolder));
 }
 
 // What the refresh after a plug-in or a pull is: the drives are asked on a thread of their own, and the
-// answer applied here when it comes. A request that comes while one is out is answered by one more run
-// after it, not by one each.
+// answer applied here when it comes (LatestAnswer: asks made while one is out give one more run, one that
+// hangs does not stop the next).
 void MediaController::detectInBackground()
 {
-    if (m_detectRunning) {
-        m_detectAgain = true;
-        return;
-    }
-    m_detectRunning = true;
-    m_detectAgain = false;
-    m_detectWatcher.setFuture(QtConcurrent::run([folder = m_openedFolder]() { return gather(folder); }));
+    m_detected.ask([folder = m_openedFolder]() { return gather(folder); });
 }
 
-void MediaController::onDetectFinished()
+bool MediaController::onDetected(Detected &&found)
 {
-    m_detectRunning = false;
-    QString thrown;
-    Detected found = takeResult(m_detectWatcher, &thrown);
-    if (!thrown.isEmpty()) {
-        // The drives could not be asked: the list stays as it was, and the next plug-in or pull asks again.
-        qWarning().noquote() << "Asking the drives failed:" << thrown;
-        if (m_detectAgain) {
-            detectInBackground();
-        }
-        return;
-    }
     // A folder opened or closed while the drives were asked: this answer is of the folder before it.
     const std::optional<std::string> now = m_openedFolder ? std::optional<std::string>(m_openedFolder->mountPoint) : std::nullopt;
     if (found.openedFolder != now) {
-        detectInBackground();
-        return;
+        return false;
     }
     applyDetected(std::move(found));
-    if (m_detectAgain) {
-        detectInBackground();
-    }
+    return true;
 }
 
 void MediaController::applyDetected(Detected found)
@@ -1203,6 +1191,7 @@ void MediaController::applyDetected(Detected found)
         m_model.forgetSlowWrite(mountPoint);
         m_model.forgetTrouble(mountPoint);
         m_catalogStamps.erase(mountPoint);
+        m_watched.erase(mountPoint);
         if (const auto request = m_engineUpdateRequests.find(mountPoint); request != m_engineUpdateRequests.end()) {
             request->second->cancel();
         }
@@ -1230,7 +1219,7 @@ void MediaController::applyDetected(Detected found)
             requestTrouble(stick, false);
         }
     }
-    if (m_catalogStamps.empty()) {
+    if (m_watched.empty()) {
         m_stampTimer.stop();  // no stick with both catalogs to watch
     }
     std::vector<application::StickIdentity> present;
@@ -1358,7 +1347,7 @@ QString MediaController::openFolder(const QString &path, const QString &label)
     }
     m_openedFolder = std::move(folder);
     saveOpenedFolder();
-    detect();
+    detectNow();
     return {};
 }
 
@@ -1416,7 +1405,7 @@ void MediaController::closeFolder(const QString &path)
     m_openedFolder.reset();
     m_openedFolderListed = false;
     saveOpenedFolder();
-    detect();
+    detectNow();
 }
 
 void MediaController::announceOpenedFolder(const application::DetectedStick &folder, bool listed)
