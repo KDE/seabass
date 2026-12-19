@@ -72,8 +72,8 @@ public:
     ChangeOutcome apply(SaveContext &) override
     {
         for (const fs::path &file : m_files) {
-            if (!seabass::infrastructure::writeFileDurablyAtomic(pathToUtf8(file), "NEW bytes of " + file.filename().string())) {
-                return ChangeOutcome::failure("the stick did not take " + QString::fromStdString(file.filename().string()));
+            if (!seabass::infrastructure::writeFileDurablyAtomic(pathToUtf8(file), "NEW bytes of " + pathToUtf8(file.filename()))) {
+                return ChangeOutcome::failure("the stick did not take " + QString::fromStdString(pathToUtf8(file.filename())));
             }
         }
         return ChangeOutcome::success();
@@ -149,7 +149,7 @@ int main()
         seabass::infrastructure::setDurableStepFailureForTests({});
         assert(result.error.isEmpty() && result.appliedIds.size() == 3 && "the save lands whole with no pull");
         for (const fs::path &file : stick.files) {
-            assert(readAll(file) == "NEW bytes of " + file.filename().string());
+            assert(readAll(file) == "NEW bytes of " + pathToUtf8(file.filename()));
         }
     }
     std::cout << "the save has " << steps << " durable steps under the stick\n";
@@ -202,11 +202,11 @@ int main()
             }
         }
         for (const fs::path &file : changed) {
-            const std::string name = "PIONEER/rekordbox/" + file.filename().string();
+            const std::string name = "PIONEER/rekordbox/" + pathToUtf8(file.filename());
             const auto it = kept.find(name);
             if (it == kept.end() || it->second != stick.original.at(file)) {
                 ++changedWithoutCopy;
-                std::cerr << "pull at step " << pullAt << ": " << file.filename().string()
+                std::cerr << "pull at step " << pullAt << ": " << pathToUtf8(file.filename())
                           << " is not as it was and the undo copy does not hold its original bytes\n";
             }
         }
