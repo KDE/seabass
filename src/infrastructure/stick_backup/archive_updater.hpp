@@ -146,7 +146,9 @@ private:
 // the manifest describes exactly the archive's entries is told there too,
 // also when entries are damaged (the answer for `error` stays the first
 // entry failure then): damage in entries only is what a first backup is
-// kept for (recoverOnOpen).
+// kept for (recoverOnOpen). The size and CRC of a file named as damaged
+// are not compared there: its central directory record may be what is
+// damaged, and the manifest right.
 bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std::string *error = nullptr,
                        const application::CancellationToken *cancel = nullptr,
                        std::vector<std::string> *damagedEntries = nullptr, bool *manifestAgrees = nullptr);

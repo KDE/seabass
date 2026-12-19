@@ -6,6 +6,7 @@
 
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 #include "infrastructure/stick_backup/backup_bench_hooks.hpp"
@@ -289,6 +290,7 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
         for (const ManifestRow &row : manifest->rows) {
             listed.emplace(row.kind == ManifestRow::Kind::Directory ? row.path + "/" : row.path, &row);
         }
+        const std::unordered_set<std::string> damagedNames(damaged.begin(), damaged.end());
         for (std::size_t i = 0; i < reader->entries().size(); ++i) {
             const CentralEntry &entry = reader->entries()[i];
             if (i == *manifestIndex || isArchiveMetadataEntry(entry.name)) {
@@ -299,8 +301,12 @@ bool verifyArchiveTail(const ArchiveFile &archive, std::uint64_t fromOffset, std
                 return ("entry not in manifest: " + entry.name);
             }
             const ManifestRow &row = *it->second;
-            if ((row.kind == ManifestRow::Kind::Directory) != entry.isDirectory || row.size != entry.size
-                || row.mtimeUnix != entry.mtimeUnix || (!entry.isDirectory && row.crc32 != entry.crc32)) {
+            // A damaged file's size and CRC may differ because its central
+            // directory record is the damaged part: the row is right then,
+            // and the file is already named in `damaged`.
+            const bool knownDamaged = !entry.isDirectory && damagedNames.contains(entry.name);
+            if ((row.kind == ManifestRow::Kind::Directory) != entry.isDirectory || row.mtimeUnix != entry.mtimeUnix
+                || (!knownDamaged && (row.size != entry.size || (!entry.isDirectory && row.crc32 != entry.crc32)))) {
                 return ("manifest row disagrees with the entry: " + entry.name);
             }
             listed.erase(it);

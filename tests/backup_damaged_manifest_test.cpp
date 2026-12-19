@@ -131,6 +131,18 @@ std::string withDataByteFlipped(const std::string &bytes, const Zip64Reader &rea
     return out;
 }
 
+// One byte of the CRC in the entry's central directory record changed: the
+// entry's data and its manifest row are right, the record is not.
+std::string withDirectoryCrcFlipped(const std::string &bytes, const Zip64Reader &reader, std::size_t index)
+{
+    std::string out = bytes;
+    const std::size_t name = out.find(reader.entries()[index].name, static_cast<std::size_t>(reader.layout().centralDirectoryOffset));
+    assert(name != std::string::npos && out.compare(name - 46, 4, "PK\x01\x02") == 0);
+    const std::size_t at = name - 46 + 16;
+    out[at] = static_cast<char>(static_cast<unsigned char>(out[at]) ^ 0x01);
+    return out;
+}
+
 struct CueDigest
 {
     std::string trackSourceId;
@@ -776,8 +788,13 @@ int main(int argc, char **argv)
     // The kept first backup's damaged entry is not carried over as a good one: the stick is unchanged, the
     // damaged file is read from it again, and every entry of the archive verifies afterwards. Also when a
     // restore opened the backup first, which must not use up what says which entries are damaged.
-    for (const bool restoreFirst : {false, true}) {
-        const fs::path againPath = damagedDir / (restoreFirst ? "first-restored-then-backed-up.zip" : "first-backed-up-again.zip");
+    // The changed byte is in the file's data, or in the CRC its central directory record states: then the record
+    // also disagrees with the file's manifest row, which is right.
+    for (const int variant : {0, 1, 2, 3}) {
+        const bool restoreFirst = variant % 2 == 1;
+        const bool inDirectory = variant >= 2;
+        const fs::path againPath = damagedDir / (std::string(restoreFirst ? "first-restored-then-backed-up" : "first-backed-up-again")
+                                                 + (inDirectory ? "-directory" : "") + ".zip");
         writeFile(againPath, pristine);
         std::size_t victimIndex = pristineReader->entries().size();
         for (std::size_t i = 0; i < pristineReader->entries().size(); ++i) {
@@ -786,7 +803,8 @@ int main(int argc, char **argv)
             }
         }
         assert(victimIndex != pristineReader->entries().size());
-        writeFile(againPath, withDataByteFlipped(readFile(againPath), *pristineReader, victimIndex, 10));
+        writeFile(againPath, inDirectory ? withDirectoryCrcFlipped(pristine, *pristineReader, victimIndex)
+                                         : withDataByteFlipped(pristine, *pristineReader, victimIndex, 10));
         JournalRecord record;  // a first backup begins from nothing
         record.preLength = 0;
         record.preEocdOffset = 0;
@@ -795,15 +813,21 @@ int main(int argc, char **argv)
             journal::write(journalFile, record);
         }
         if (restoreFirst) {
-            const fs::path target = scratch / "target-first-then-backup";
+            const fs::path target = scratch / (inDirectory ? "target-first-then-backup-directory" : "target-first-then-backup");
             fs::create_directories(target);
             seabass::application::RestoreOptions ro;
             ro.archivePath = againPath;
             ro.targetRoot = target;
             ro.exact = false;
             ro.freeSpaceMarginBytes = 0;
-            const auto summary = RestoreStickBackup::execute(ro);
-            assert(summary.status == seabass::application::RestoreSummary::Status::RestoredWithProblems);
+            if (inDirectory) {
+                // The preview decides by the same rule, without the minutes a second whole restore can take.
+                const auto preview = RestoreStickBackup::preview(ro);
+                assert(preview.error.empty() && !preview.rollsBackUnfinishedUpdate && preview.filesToWrite > 0);
+            } else {
+                const auto summary = RestoreStickBackup::execute(ro);
+                assert(summary.status == seabass::application::RestoreSummary::Status::RestoredWithProblems);
+            }
         }
         const auto outcome = BackupStick::execute(backupOptionsFor(stick, againPath));
         if (outcome.status == seabass::application::BackupOutcomeStatus::Failed) {
@@ -826,15 +850,19 @@ int main(int argc, char **argv)
         }
         assert(unverified == 0 && "the next backup read the damaged file from the stick again");
         assert(readFile(journal::journalPathFor(againPath)).empty() && "and the journal is gone after it");
-        std::cout << "case 12b (" << (restoreFirst ? "a restore, then " : "") << "the next backup mends the kept first backup) OK\n";
+        std::cout << "case 12b (" << (restoreFirst ? (inDirectory ? "a restore preview, then " : "a restore, then ") : "") << "the next backup mends the kept first backup"
+                  << (inDirectory ? ", damaged in the central directory" : "") << ") OK\n";
     }
 
     // ---- A mending run that does not finish leaves the next one knowing (review of #299) ----
     // The damaged files of a kept first backup are known from the journal and from nothing else, and the
     // mending run replaces the journal with its own. Cancelled and discarded, or stopped by a crash after
     // its first write, it leaves the backup as it was: the next run must still read the damaged file again.
-    for (const bool crash : {false, true}) {
-        const fs::path unfinishedPath = damagedDir / (crash ? "first-mend-crashed.zip" : "first-mend-cancelled.zip");
+    for (const int variant : {0, 1, 2, 3}) {
+        const bool crash = variant % 2 == 1;
+        const bool inDirectory = variant >= 2;
+        const fs::path unfinishedPath = damagedDir / (std::string(crash ? "first-mend-crashed" : "first-mend-cancelled")
+                                                      + (inDirectory ? "-directory" : "") + ".zip");
         writeFile(unfinishedPath, pristine);
         std::size_t victimIndex = pristineReader->entries().size();
         for (std::size_t i = 0; i < pristineReader->entries().size(); ++i) {
@@ -843,7 +871,8 @@ int main(int argc, char **argv)
             }
         }
         assert(victimIndex != pristineReader->entries().size());
-        writeFile(unfinishedPath, withDataByteFlipped(readFile(unfinishedPath), *pristineReader, victimIndex, 10));
+        writeFile(unfinishedPath, inDirectory ? withDirectoryCrcFlipped(pristine, *pristineReader, victimIndex)
+                                              : withDataByteFlipped(pristine, *pristineReader, victimIndex, 10));
         JournalRecord record;
         record.preLength = 0;
         record.preEocdOffset = 0;
@@ -878,6 +907,7 @@ int main(int argc, char **argv)
             std::cout << "the mending run ended with: " << e.what() << "\n";  // a crash as far as the files go
         }
         seabass::application::archiveWriteForTesting = {};
+        assert(fs::file_size(unfinishedPath) >= pristine.size() && "the kept first backup is still there");
 
         const auto again = BackupStick::execute(backupOptionsFor(stick, unfinishedPath));
         assert(again.status != seabass::application::BackupOutcomeStatus::Failed);
@@ -900,7 +930,8 @@ int main(int argc, char **argv)
             assert(!fs::exists(journal::damagedListPathFor(unfinishedPath)) && "a deleted backup leaves no list of damaged files");
         }
         std::cout << "case 12c (" << (crash ? "a crash after the first write" : "a cancelled and discarded run")
-                  << " does not make the next backup forget the damaged file) OK\n";
+                  << " does not make the next backup forget the damaged file"
+                  << (inDirectory ? ", damaged in the central directory" : "") << ") OK\n";
     }
 
     // ---- A first backup that comes to nothing takes a stale list of damaged files with it (review of #299) ----
