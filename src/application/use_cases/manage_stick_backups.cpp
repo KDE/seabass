@@ -12,6 +12,7 @@
 #include "application/use_cases/vacuum_stick_backup.hpp"
 #include "domain/library_fingerprint.hpp"
 #include "infrastructure/backup/stick_write_lock.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 
@@ -140,7 +141,19 @@ DeleteStickBackupResult ManageStickBackups::remove(const fs::path &archivePath)
     fs::remove(journalPath, ignored);
     fs::remove(infrastructure::stick_backup::journal::damagedListPathFor(archivePath), ignored);  // its list of damaged files too
     fs::remove(VacuumStickBackup::temporaryPathFor(archivePath), ignored);
-    fs::remove_all(VacuumStickBackup::workingPathFor(archivePath), ignored);
+    // Never through a link: removed as a name in the archive's own folder,
+    // taken from the absolute path (a relative name has an empty parent,
+    // which would make this a silent no-op).
+    const fs::path archiveAbsolute = fs::absolute(archivePath, ignored);
+    const fs::path workDir = VacuumStickBackup::workingPathFor(archiveAbsolute);
+    const infrastructure::TreeRemoval workRemoval =
+        ignored ? infrastructure::TreeRemoval{0, ignored, archivePath}
+                : infrastructure::removeTree(workDir, archiveAbsolute.parent_path());
+    if (!workRemoval.ok()) {
+        result.message = "The backup was deleted, but a vacuum's working folder beside it stayed: " + workRemoval.why()
+                         + ". Delete " + pathToUtf8(VacuumStickBackup::workingPathFor(archivePath).filename())
+                         + " yourself if it is still there.";
+    }
     // The lock file stays. Removing a lock file is how two writers end up
     // holding "the" lock at once -- one on the unlinked file, one on a new
     // one -- and on Windows a held lock file cannot be removed at all. The

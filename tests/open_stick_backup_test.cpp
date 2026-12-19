@@ -364,6 +364,33 @@ int main(int argc, char **argv)
         std::cout << "case 5g (a cache folder that is a link still has its leftovers cleared) OK\n";
     }
 
+    // A cache path given relative to the working folder has an empty
+    // parent as it stands; the leftovers beside it are still cleared,
+    // never refused or skipped without a word (#186).
+    {
+        const fs::path origin = fs::current_path();
+        fs::current_path(browseCache);
+        const fs::path relative = "open-backup-test-relative";
+        const auto first = OpenStickBackup::execute(archivePath, relative);
+        const fs::path retired = browseCache / "open-backup-test-relative.old";
+        const fs::path partial = browseCache / "open-backup-test-relative.partial";
+        for (const fs::path &leftover : {retired, partial}) {
+            fs::create_directories(leftover / "inner");
+            std::ofstream(leftover / "inner" / "stale.txt") << "stale";
+        }
+        const auto reopened = OpenStickBackup::execute(archivePath, relative);
+        fs::current_path(origin);
+        if (!reopened.error.empty()) {
+            std::cerr << "open with a relative cache path: " << reopened.error << "\n";
+        }
+        assert(first.error.empty());
+        assert(reopened.error.empty());
+        assert(!fs::exists(retired));
+        assert(!fs::exists(partial));
+        seabass::infrastructure::removeTreeBestEffort(browseCache / relative);
+        std::cout << "case 5h (a relative cache path still has its leftovers cleared) OK\n";
+    }
+
     // The marker names the directory it was written for. Copy the cache
     // somewhere else, marker and all, and it is an ordinary folder: the
     // reader looks for USBANLZ beside the databases, finds none, and the

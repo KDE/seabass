@@ -1715,6 +1715,50 @@ int main()
                      "still removes) OK\n";
     }
 
+    // Every function that takes a record id keeps it to one name in the
+    // store, the way remove() does: "../x" must not write a description
+    // beside the store, nor answer for, restore or add to a record in
+    // another folder (#186).
+    {
+        fs::remove_all(backupsDir);
+        const fs::path otherBase = backupsDir.parent_path() / "other-backups";
+        fs::remove_all(otherBase);
+        // A file of its own: m.db is gone by now.
+        const fs::path ownFile = root / "case26.db";
+        writeFile(ownFile, "case 26");
+        FilesystemBackupStore other(pathToUtf8(otherBase));
+        const auto foreign = other.backup({pathToUtf8(ownFile)}, "foreign");
+        assert(other.isRestorable(foreign.id));
+        const fs::path escape = backupsDir.parent_path() / "escape";
+        fs::remove_all(escape);
+        fs::create_directories(escape);
+        FilesystemBackupStore store(pathToUtf8(backupsDir));
+        store.backup({pathToUtf8(ownFile)}, "own");
+        const std::string outward = "../other-backups/" + foreign.id;
+
+        store.setDescription("../escape", "written outside the store");
+        assert(!fs::exists(escape / ".description") && "setDescription stays inside the store");
+        assert(!store.isRestorable(outward) && "a record in another folder is not this store's");
+        assert(!store.restore(outward) && !store.lastRestoreError().empty());
+        assert(!store.restoreSpaceNeeded(outward).has_value());
+        bool added = true;
+        try {
+            store.addToArchive(outward, {pathToUtf8(ownFile)}, {});
+        } catch (const std::exception &) {
+            added = false;
+        }
+        assert(!added && "nothing is added to a record in another folder");
+        for (const std::string &bad : {std::string(""), std::string("."), std::string(".."), std::string("a/b")}) {
+            assert(!store.isRestorable(bad));
+            assert(!store.remove(bad));
+        }
+        assert(store.list().size() == 1 && other.list().size() == 1);
+        fs::remove_all(escape);
+        fs::remove_all(otherBase);
+        fs::remove(ownFile);
+        std::cout << "case 26 (every function taking an id refuses one that leads out of the store) OK\n";
+    }
+
     std::cout << "all cases passed\n";
     return 0;
 }

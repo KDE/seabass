@@ -534,10 +534,35 @@ void tellRecordStayed(const std::string &id, const TreeRemoval &removal)
     if (removal.ok()) {
         return;
     }
-    std::fprintf(stderr,
-                 "backup store: backup %s was not removed: %s. Remove it yourself in the backups folder if it should "
-                 "go.\n",
-                 id.c_str(), removal.why().c_str());
+    // The next step differs: through a link it is the link that is out of
+    // place (what it leads to is the user's and stays), and a name outside
+    // the store is no backup of it at all.
+    std::string next = "Remove it yourself in the backups folder if it should go.";
+    if (removal.error == TreeRemovalRefusal::ThroughLink) {
+        next = "If the backup should go, remove the link " + pathToUtf8(removal.failedAt)
+               + " itself, not what it leads to, and remove the backup again.";
+    } else if (removal.error.category() == treeRemovalCategory()) {
+        next = "It is not a backup in this store; nothing needs doing.";
+    }
+    std::fprintf(stderr, "backup store: backup %s was not removed: %s. %s\n", id.c_str(), removal.why().c_str(),
+                 next.c_str());
+}
+
+// The folder of record `id`, or an empty path when `id` is not the name
+// of one: a record id is one name inside the store, never "", "." or
+// "..", and never holds a separator (Windows also takes '\\' and a
+// drive's ':'). Every function taking an id goes through this, so
+// setDescription("../x") cannot write beside the store and
+// remove("door/victim") cannot reach through a link. An empty path is
+// not a directory, so each caller's "no such backup" answer applies.
+fs::path recordDirFor(const fs::path &base, const std::string &id)
+{
+    if (id.empty() || id == "." || id == ".." || id.find('/') != std::string::npos
+        || id.find('\\') != std::string::npos || id.find(':') != std::string::npos
+        || id.find('\0') != std::string::npos) {
+        return {};
+    }
+    return base / pathFromUtf8(id);
 }
 }  // namespace
 
@@ -1087,7 +1112,7 @@ BackupRecord FilesystemBackupStore::addToArchive(const std::string &id, const st
                                                 const std::vector<std::string> &absentPaths)
 {
     m_lastArchiveRepair.clear();
-    fs::path dir = m_baseDirectory / pathFromUtf8(id);
+    fs::path dir = recordDirFor(m_baseDirectory, id);
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         throw std::runtime_error("no backup with id " + id + " to add to");
@@ -1200,7 +1225,7 @@ void FilesystemBackupStore::recordAbsent(const std::string &id, const std::vecto
     if (filePaths.empty()) {
         return;
     }
-    const fs::path dir = m_baseDirectory / pathFromUtf8(id);
+    const fs::path dir = recordDirFor(m_baseDirectory, id);
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         throw std::runtime_error("no backup with id " + id + " to note an absent file in");
@@ -1221,7 +1246,7 @@ void FilesystemBackupStore::recordAbsent(const std::string &id, const std::vecto
 void FilesystemBackupStore::recordMoved(const std::string &id, const std::string &from, const std::string &to,
                                         std::uintmax_t sizeBytes)
 {
-    const fs::path dir = m_baseDirectory / pathFromUtf8(id);
+    const fs::path dir = recordDirFor(m_baseDirectory, id);
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         throw std::runtime_error("no backup with id " + id + " to note a moved file in");
@@ -1526,7 +1551,7 @@ std::uint64_t FilesystemBackupStore::releaseAutomaticBackups(std::uint64_t bytes
 
 void FilesystemBackupStore::setDescription(const std::string &id, const std::string &description)
 {
-    fs::path dir = m_baseDirectory / pathFromUtf8(id);
+    fs::path dir = recordDirFor(m_baseDirectory, id);
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         return;
@@ -1537,7 +1562,7 @@ void FilesystemBackupStore::setDescription(const std::string &id, const std::str
 
 bool FilesystemBackupStore::isRestorable(const std::string &id) const
 {
-    const fs::path dir = m_baseDirectory / pathFromUtf8(id);
+    const fs::path dir = recordDirFor(m_baseDirectory, id);
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         return false;
@@ -1571,7 +1596,7 @@ bool FilesystemBackupStore::restore(const std::string &id)
 
 bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
 {
-    fs::path dir = m_baseDirectory / pathFromUtf8(id);
+    fs::path dir = recordDirFor(m_baseDirectory, id);
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         m_lastRestoreError = "backup " + id + " is not on the stick";
@@ -2054,7 +2079,10 @@ std::uint64_t FilesystemBackupStore::restoreSpaceNeeded(const std::vector<std::p
 
 std::optional<std::uint64_t> FilesystemBackupStore::restoreSpaceNeeded(const std::string &id) const
 {
-    const fs::path dir = m_baseDirectory / pathFromUtf8(id);
+    const fs::path dir = recordDirFor(m_baseDirectory, id);
+    if (dir.empty()) {
+        return std::nullopt;
+    }
     const Manifest manifest = readManifest(dir);
     OpenedArchive opened;
     std::string ignored;
@@ -2066,7 +2094,14 @@ std::optional<std::uint64_t> FilesystemBackupStore::restoreSpaceNeeded(const std
 
 bool FilesystemBackupStore::remove(const std::string &id)
 {
-    fs::path dir = m_baseDirectory / pathFromUtf8(id);
+    fs::path dir = recordDirFor(m_baseDirectory, id);
+    if (dir.empty()) {
+        std::fprintf(stderr,
+                     "backup store: \"%s\" was not removed: it is not the name of a backup in this store (a separator, "
+                     "\".\" or \"..\" in it, or empty). Nothing needs doing.\n",
+                     id.c_str());
+        return false;
+    }
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) {
         return false;
@@ -2075,9 +2110,9 @@ bool FilesystemBackupStore::remove(const std::string &id)
     // report a removal that did not happen. discardBackupsTakenThisSave()
     // counts what it removed against what stayed, and both sides of that
     // count came from here. removeTree() tells the failure, and does not
-    // follow a link out of the record. Nor into one: `id` comes from the
-    // caller, and "door/victim" with door a link, or "../x", names a
-    // folder outside the store; removeTree(dir, base) refuses both.
+    // follow a link out of the record. Nor into one: recordDirFor() keeps
+    // an id to one name in the store, and removeTree(dir, base) refuses a
+    // link on the way should anything else ever build the path.
     const auto removal = removeTree(dir, m_baseDirectory);
     if (!removal.ok()) {
         tellRecordStayed(id, removal);

@@ -59,9 +59,19 @@ bool OpenStickBackup::isCatalogEntry(const std::string &entryName)
     return false;
 }
 
-OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs::path &cacheRoot)
+OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs::path &cacheRootAsGiven)
 {
     OpenedStickBackup result;
+    // Absolute, so the folder the leftovers are removed in is a real one:
+    // a bare relative name has an empty parent, and every removal below
+    // would be refused, the best-effort one at the end without a word.
+    std::error_code absoluteEc;
+    const fs::path cacheRoot = fs::absolute(cacheRootAsGiven, absoluteEc);
+    if (absoluteEc || cacheRoot.empty()) {
+        result.error = "Could not tell where to open the backup (" + pathToUtf8(cacheRootAsGiven)
+                       + "): " + absoluteEc.message() + ". Restart Seabass and open the backup again.";
+        return result;
+    }
 
     // First, before the archive is so much as opened: a leftover from an
     // interrupted swap. If the real cache is missing, the leftover is

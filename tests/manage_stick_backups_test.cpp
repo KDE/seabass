@@ -22,6 +22,8 @@
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/stick_backup/archive_journal.hpp"
 #include "scratch_path.hpp"
+// Last: on Windows it brings in windows.h.
+#include "folder_link.hpp"
 
 using namespace seabass::application;
 namespace fs = std::filesystem;
@@ -110,6 +112,14 @@ int main()
         // never got renamed over, and a .vacuum-work folder.
         writeFile(seabass::application::VacuumStickBackup::temporaryPathFor(main), "half-written");
         writeFile(seabass::application::VacuumStickBackup::workingPathFor(main) / "set-0" / "m.db", "unpacked");
+        // A link inside the working folder goes as a name; what it leads to
+        // stays (#186). Red only where remove_all follows one (MinGW: a
+        // junction); libstdc++ on Linux and libc++ do not.
+        const fs::path outside = root / "outside-the-work-folder";
+        writeFile(outside / "kept.txt", "the user's own file");
+        assert(seabass::testing::linkFolder(outside, seabass::application::VacuumStickBackup::workingPathFor(main)
+                                                         / "set-0" / "to-outside")
+                   .empty());
         const DeleteStickBackupResult deleted = ManageStickBackups::remove(main);
         assert(deleted.status == DeleteStickBackupResult::Status::Deleted);
         assert(!fs::exists(main));
@@ -119,6 +129,8 @@ int main()
         assert(!fs::exists(seabass::application::VacuumStickBackup::workingPathFor(main))
                && "the .vacuum-work folder goes with it");
         assert(fs::exists(spare) && "nothing else is touched");
+        assert(fs::exists(outside / "kept.txt") && "a link in the working folder is not followed");
+        assert(deleted.message.empty() && "nothing stayed, so there is no note");
 
         assert(ManageStickBackups::remove(broken).status == DeleteStickBackupResult::Status::Deleted
                && "an unreadable backup can be deleted too");

@@ -129,10 +129,19 @@ VacuumOutcome VacuumStickBackup::execute(const VacuumStickBackupOptions &options
         return outcome;
     }
     const fs::path tempPath = temporaryPathFor(options.archivePath);
-    const fs::path workDir = workingPathFor(options.archivePath);
     // The working folder sits beside the archive; it is removed only as a
-    // name in the archive's folder, never through a link on the way.
-    const fs::path workParent = options.archivePath.parent_path();
+    // name in the archive's folder, never through a link on the way. That
+    // folder is taken from the absolute path: a bare relative name has an
+    // empty parent, and every best-effort removal would quietly do nothing.
+    std::error_code absoluteEc;
+    const fs::path archiveAbsolute = fs::absolute(options.archivePath, absoluteEc);
+    if (absoluteEc || archiveAbsolute.empty()) {
+        outcome.message = "Could not tell which folder the backup " + pathToUtf8(options.archivePath)
+                          + " is in: " + absoluteEc.message() + ". Nothing was changed; try again.";
+        return outcome;
+    }
+    const fs::path workDir = workingPathFor(archiveAbsolute);
+    const fs::path workParent = archiveAbsolute.parent_path();
     std::error_code ec;
     fs::remove(tempPath, ec);      // a previous attempt that never finished
     (void) infrastructure::removeTreeBestEffort(workDir, workParent);   // one that crashed mid-unpack

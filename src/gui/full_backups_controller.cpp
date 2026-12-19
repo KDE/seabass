@@ -272,7 +272,13 @@ void FullBackupsController::onDeleteFinished()
     if (!thrown.isEmpty()) {
         setMessages(QStringLiteral("Could not delete the backup: ") + thrown, {});
     } else if (result.status == application::DeleteStickBackupResult::Status::Deleted) {
-        setMessages({}, QStringLiteral("Deleted %1.").arg(QFileInfo(path).fileName()));
+        // A deleted backup can still carry a note: a leftover beside it
+        // that stayed, said with why and what to do.
+        QString deleted = QStringLiteral("Deleted %1.").arg(QFileInfo(path).fileName());
+        if (!result.message.empty()) {
+            deleted += QLatin1Char(' ') + QString::fromStdString(result.message);
+        }
+        setMessages({}, deleted);
         emit backupDeleted(canonical(path));
     } else {
         setMessages(QString::fromStdString(result.message), {});
