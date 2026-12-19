@@ -100,7 +100,8 @@ inline constexpr bool KeepTheDatWhereASiblingIsDamaged = true;
 //   other, different analyses seen last. An older analysis that returns is
 //   the newest again, not stored twice. Two records are the same analysis
 //   where only the DJ's own work in them differs (the cue lists, the row's
-//   tempo, key and grid lock), or where one lacks a part (the .EXT, the
+//   tempo, key and grid lock; and Engine's bpmAnalyzed, which a player
+//   writes from the grid, #242), or where one lacks a part (the .EXT, the
 //   .2EX, Engine's overview file): neither a cue edit nor a poorer copy
 //   pushes an analysis out. Where the newest record of an analysis lacks a
 //   part an older one has, the fuller one is kept beside it.

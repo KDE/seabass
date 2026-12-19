@@ -1897,9 +1897,15 @@ std::string unpackedEngineBlob(const std::string &bytes)
 // analysis to the history (DifferentAnalysesKeptBesideTheFirst). Of a set,
 // the .DAT's sections but the cue lists and the audio file's path (PPTH);
 // the .EXT and .2EX come from the same analysis. Of an Engine row, the beat
-// data, the track data, the overview column, the tempo the analysis found
-// and the timeline the beats are on (#50), not the bpm, key and lock the DJ
-// sets, nor the overview file. A file that does not parse counts whole.
+// data, the track data, the overview column and the timeline the beats are
+// on (#50), not the bpm, key and lock the DJ sets, nor the overview file.
+// Nor bpmAnalyzed, as the writer's analysisColumnParts(): a Denon player
+// writes its grid's first stretch tempo over it when it loads the track
+// (#242). An Engine one starts with EngineAnalysisShaPrefix, which those
+// worked out with bpmAnalyzed have not. A file that does not parse counts
+// whole.
+constexpr const char *EngineAnalysisShaPrefix = "engine 2 ";
+
 std::string analysisShaOf(const BackedUpAnalysis &analysis)
 {
     constexpr std::uint32_t Ppth = 0x50505448;  // "PPTH"
@@ -1922,7 +1928,6 @@ std::string analysisShaOf(const BackedUpAnalysis &analysis)
     }
     if (analysis.engineColumns) {
         bare.engineColumns.emplace();
-        bare.engineColumns->bpmAnalyzed = analysis.engineColumns->bpmAnalyzed;
         bare.engineColumns->beatData = analysis.engineColumns->beatData;
         bare.engineColumns->trackData = analysis.engineColumns->trackData;
         bare.engineColumns->overviewWaveFormData = analysis.engineColumns->overviewWaveFormData;
@@ -1935,7 +1940,8 @@ std::string analysisShaOf(const BackedUpAnalysis &analysis)
     for (const auto &[name, bytes] : partsOf(bare)) {
         named.emplace_back(name, hashing::toHex(hashing::Sha256::of(bytes)));
     }
-    return contentShaOf(named, bare);
+    const std::string sha = contentShaOf(named, bare);
+    return analysis.engineColumns ? EngineAnalysisShaPrefix + sha : sha;
 }
 
 // What a record holds of its analysis, as the table keeps it: "2EX,DAT,EXT",
@@ -2099,9 +2105,11 @@ void cutAnalysisHistory(sqlite3 *db, const fs::path &dir, std::int64_t trackId, 
             const std::int64_t id = all.columnInt64(0);
             std::string sha = all.columnText(9);
             std::string held = all.columnText(11);
-            if (sha.empty()) {
-                // A record of the tables' version 1. One that cannot be read
-                // is told by its content.
+            if (sha.empty() || (library == AnalysisLibraryEngine && !sha.starts_with(EngineAnalysisShaPrefix))) {
+                // A record of the tables' version 1, or an Engine one worked
+                // out with bpmAnalyzed (before #242), which would split one
+                // analysis in two. One that cannot be read is told by its
+                // content.
                 const auto lookup = lookupRecord(db, dir, id, library, all);
                 if (lookup.status == MetadataStore::AnalysisLookup::Status::Found) {
                     sha = analysisShaOf(lookup.analysis);

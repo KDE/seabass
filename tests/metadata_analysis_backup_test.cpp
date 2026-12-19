@@ -1431,6 +1431,43 @@ void historyCases(const Stick &s, const domain::Track &track, const local::Backe
         packed.engineColumns->beatData = blob(std::string(400, 'c'), 0);
         check(!(packed == ec) && after("history-engine-packed", {ea, eb, ec, packed}) == List{packed, eb, ea},
               "history, Engine: the same beats packed another way are the same analysis");
+        // #242: a Prime 4 writes its grid's first stretch tempo over
+        // bpmAnalyzed when it loads the track. Analyse again twice with the
+        // player between: the earlier analysis stays.
+        const auto players = [](local::BackedUpAnalysis one) {
+            one.engineColumns->bpmAnalyzed = application::EngineSqlValue::ofReal(105.104);
+            return one;
+        };
+        check(after("history-engine-players-tempo", {ea, eb, players(eb), ec, players(ec)})
+                  == List{players(ec), players(eb), ea},
+              "history, Engine: the player's bpmAnalyzed makes no other analysis");
+        {
+            // Records an older Seabass kept, their analysis worked out its
+            // way (bpmAnalyzed in it): worked out again, so a poorer copy of
+            // one still pushes nothing out.
+            const StoredRow stored = storeTrack(s, track, "history-engine-older-sha");
+            {
+                local::MetadataStore store(stored.databasePath);
+                store.storeAnalysis(stored.id, ea);
+                store.storeAnalysis(stored.id, eb);
+            }
+            check(sqlExec(stored.databasePath, "UPDATE analyses SET analysis_sha = 'older ' || id"),
+                  "history, Engine: shas as an older Seabass worked them out");
+            List kept;
+            {
+                local::MetadataStore store(stored.databasePath);
+                auto poorerB = eb;
+                poorerB.engineColumns->overviewFile.reset();
+                store.storeAnalysis(stored.id, ec);
+                store.storeAnalysis(stored.id, poorerB);
+                for (const auto &one : store.analysisHistory(stored.id, local::AnalysisLibraryEngine)) {
+                    kept.push_back(one.analysis);
+                }
+                check(kept.size() == 4 && kept[2] == eb,
+                      "history, Engine: an older record's analysis is worked out again, its fuller copy kept ("
+                          + std::to_string(kept.size()) + " kept)");
+            }
+        }
     }
 }
 
@@ -2826,7 +2863,8 @@ void engineCases(const fs::path &fixture)
     // 11 (#242). A Prime 4 writes the tempo of a followed grid's first
     // stretch over bpmAnalyzed when it loads the track. Restore Metadata
     // offers nothing for it: the backed-up grid and waveforms are the
-    // stick's. Another bpmAnalyzed, or the grid changed, is still offered.
+    // stick's. bpmAnalyzed is no part of the analysis; the grid changed is
+    // still offered.
     {
         check(local::writeBackEngineAnalysis(s.engine, id, *kept, &error), "players tempo: the row as kept " + error);
         const auto rowNow = infrastructure::engine::readEngineAnalysisRow(engineDatabase(s), id, &error);
@@ -2890,7 +2928,7 @@ void engineCases(const fs::path &fixture)
               "players tempo: the first stretch's tempo over bpmAnalyzed is no other analysis, got "
                   + std::to_string(static_cast<int>(players.kind)) + " \"" + players.refusal + "\"");
         check(setTempo(99.5), "players tempo: another bpmAnalyzed");
-        check(offer().kind != Kind::Nothing, "players tempo: another bpmAnalyzed is still offered");
+        check(offer().kind == Kind::Nothing, "players tempo: nor is any other bpmAnalyzed beside the same grid");
         Blob moved = followed;
         moved.adjusted_beat_grid[2].sample_offset += rate * 0.01;
         moved.default_beat_grid = moved.adjusted_beat_grid;
