@@ -19,6 +19,7 @@
 #include <vector>
 
 #if !defined(_WIN32)
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -465,8 +466,8 @@ int main()
         fs::create_directories(base / "door" / "victim");
         writeThrough(base / "door" / "victim" / "gone.txt", "ours");
         bool swapped = false;
-        setTreeRemovalGapForTesting([&](const fs::path &at) {
-            if (!swapped && at == base / "door") {
+        setTreeRemovalGapForTesting([&](const fs::path &at, TreeGap gap) {
+            if (!swapped && gap == TreeGap::BeforeRemoval && at == base / "door") {
                 swapped = true;
                 fs::rename(base / "door", base / "door-moved");
                 makeLink(outside, base / "door");
@@ -481,6 +482,10 @@ int main()
                       << result.removed << " removed\n";
         }
         assert(kept && "what the swapped-in link leads to is not removed");
+        // And what is done instead is said: the removal goes on in the folder that was held open (what the
+        // path led to when it was checked), so the victim there is gone and the result is ok.
+        assert(result.ok() && result.removed == 2);  // gone.txt and victim
+        assert(!fs::exists(base / "door-moved" / "victim") && "the folder that was checked is the one removed from");
         removeTreeBestEffort(root);
         std::cout << "case 10 (removeTree(path, root): a folder on the way swapped for a link in the gap is not followed) OK\n";
     }
@@ -496,8 +501,8 @@ int main()
         writeThrough(base / "record" / "sub" / "gone.txt", "ours");
         writeThrough(base / "record" / "top.txt", "ours");
         bool swapped = false;
-        setTreeRemovalGapForTesting([&](const fs::path &at) {
-            if (!swapped && at == base / "record" / "sub") {
+        setTreeRemovalGapForTesting([&](const fs::path &at, TreeGap gap) {
+            if (!swapped && gap == TreeGap::BeforeListing && at == base / "record" / "sub") {
                 swapped = true;
                 fs::remove_all(base / "record" / "sub");
                 makeLink(outside / "stuff", base / "record" / "sub");
@@ -514,6 +519,77 @@ int main()
         assert(result.ok() && !fs::exists(base / "record") && "the rest of the tree, the link as a name, is gone");
         removeTreeBestEffort(root);
         std::cout << "case 11 (removeTree: a folder of the tree swapped for a link before it is listed is removed as the link) OK\n";
+    }
+
+    // ---- removeTree(path, root): a folder on the way swapped for a link just before it is opened (#186) ----
+    {
+        const fs::path root = freshRoot("remove_tree_gap_eloop");
+        const fs::path outside = root / "outside";
+        fs::create_directories(outside / "victim");
+        writeThrough(outside / "victim" / "kept.txt", "the user's own file");
+        const fs::path base = root / "base";
+        fs::create_directories(base / "door" / "victim");
+        writeThrough(base / "door" / "victim" / "ours.txt", "ours");
+        bool swapped = false;
+        setTreeRemovalGapForTesting([&](const fs::path &at, TreeGap gap) {
+            if (!swapped && gap == TreeGap::OnTheWay && at == base / "door") {
+                swapped = true;
+                fs::remove_all(base / "door");
+                makeLink(outside, base / "door");
+            }
+        });
+        const auto result = removeTree(base / "door" / "victim", base);
+        setTreeRemovalGapForTesting({});
+        assert(swapped && "the hook ran in the gap");
+        assert(!result.ok() && result.error == TreeRemovalRefusal::ThroughLink && result.removed == 0);
+        assert(result.failedAt == base / "door");
+        assert(fs::exists(outside / "victim" / "kept.txt") && "what the link leads to is not removed");
+        removeTreeBestEffort(root);
+        std::cout << "case 12 (removeTree(path, root): a folder swapped for a link just before it is opened is refused as a link) OK\n";
+    }
+
+    // ---- removeTree(path, root): a folder that may be entered but not read still works (#186) ----
+    // The old walk reached the folders on the way by path, which needs search (x) and not read (r).
+    {
+        const fs::path root = freshRoot("remove_tree_search_only");
+        fs::create_directories(root / "base" / "record");
+        writeThrough(root / "base" / "record" / "a.txt", "a");
+        fs::permissions(root / "base", fs::perms::owner_write | fs::perms::owner_exec, fs::perm_options::replace);
+        const auto result = removeTree(root / "base" / "record", root / "base");
+        fs::permissions(root / "base", fs::perms::owner_all, fs::perm_options::replace);
+        if (!result.ok()) {
+            std::cerr << "a folder this user may enter but not read: " << result.why() << "\n";
+        }
+        assert(result.ok() && result.removed == 2 && !fs::exists(root / "base" / "record"));
+        removeTreeBestEffort(root);
+        std::cout << "case 13 (removeTree(path, root): a root that may be entered but not read still works) OK\n";
+    }
+
+    // ---- removeTree(path, root): a tree deeper than the descriptors of the process is told (#186) ----
+    {
+        const fs::path root = freshRoot("remove_tree_deep_fds");
+        fs::path at = root / "base";
+        for (int i = 0; i < 60; ++i) {
+            at /= "d";
+        }
+        fs::create_directories(at);
+        writeThrough(at / "kept-until-the-end.txt", "x");
+        struct rlimit before;
+        assert(::getrlimit(RLIMIT_NOFILE, &before) == 0);
+        struct rlimit low = before;
+        low.rlim_cur = 40;
+        assert(::setrlimit(RLIMIT_NOFILE, &low) == 0);
+        const auto result = removeTree(root / "base" / "d", root / "base");
+        assert(::setrlimit(RLIMIT_NOFILE, &before) == 0);
+        if (result.ok()) {
+            std::cerr << "a tree 60 levels deep with 40 descriptors was reported removed\n";
+        }
+        assert(!result.ok() && !result.failedAt.empty() && "a tree deeper than the descriptors is told with its entry");
+        assert(fs::exists(at / "kept-until-the-end.txt") && "and what was not reached is still there");
+        const auto done = removeTree(root / "base" / "d", root / "base");
+        assert(done.ok() && !fs::exists(root / "base" / "d"));
+        removeTreeBestEffort(root);
+        std::cout << "case 14 (removeTree(path, root): too many levels for the descriptors is told, not half silently) OK\n";
     }
 
     // ---- removeTree: a path past PATH_MAX is told, not swallowed (#186) ----

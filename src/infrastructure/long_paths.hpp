@@ -222,16 +222,27 @@ std::error_code make_error_code(TreeRemovalRefusal refusal) noexcept;
 // on the way, and every folder of the tree, is opened with O_NOFOLLOW
 // relative to the one above it, and the removal is relative to the folder
 // held open, so a second program swapping a folder for a link between the
-// check and the removal changes nothing about what is removed (#186). On
+// check and the removal changes nothing about what is removed (#186); the
+// price is one descriptor held per level, so a tree deeper than the limit of
+// the process (256 by default on macOS) is told as an error with its entry,
+// not removed half and silently. On
 // Windows the check and the removal are two steps, and a junction swapped in
 // between is not guarded against.
 [[nodiscard]] TreeRemoval removeTree(const std::filesystem::path &path, const std::filesystem::path &root);
 
 // Test seam (#186): called between a folder having been looked at and used, so a test can swap it for a
-// link in that very gap, as another program could. With `path` the folder concerned: the last folder on the
-// way to the path removeTree(path, root) is to remove, and every folder of the tree before it is listed.
+// link in that very gap, as another program could. `folder` is the one concerned, `gap` which gap:
+//   OnTheWay       a folder on the way to the path, looked at, about to be opened
+//   BeforeRemoval  the last folder on the way, held open, before the removal begins
+//   BeforeListing  a folder of the tree, looked at, about to be opened to be listed
 // Never set outside tests.
-void setTreeRemovalGapForTesting(std::function<void(const std::filesystem::path &)> hook);
+enum class TreeGap
+{
+    OnTheWay,
+    BeforeRemoval,
+    BeforeListing,
+};
+void setTreeRemovalGapForTesting(std::function<void(const std::filesystem::path &folder, TreeGap gap)> hook);
 
 // removeTree(path, root) without the failure told: nothing is removed
 // through a link on the way, and the count is then 0.

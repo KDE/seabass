@@ -333,9 +333,9 @@ bool removeOneName(const fs::path &full, std::error_code &ec) noexcept
 #endif
 }
 
-std::function<void(const fs::path &)> &treeRemovalGap()
+std::function<void(const fs::path &, TreeGap)> &treeRemovalGap()
 {
-    static std::function<void(const fs::path &)> hook;
+    static std::function<void(const fs::path &, TreeGap)> hook;
     return hook;
 }
 
@@ -359,7 +359,7 @@ void removeTreeInto(const fs::path &path, TreeRemoval &result)
     }
     if (kind == FolderKind::RealFolder) {
         if (const auto &gap = treeRemovalGap()) {
-            gap(path);
+            gap(path, TreeGap::BeforeListing);
         }
         DirectoryReader reader(full, ec);
         if (ec) {
@@ -384,6 +384,30 @@ void removeTreeInto(const fs::path &path, TreeRemoval &result)
 }
 
 #if !defined(_WIN32)
+// How a folder that is only passed through is opened: for search alone where the system has it (O_PATH on
+// Linux, O_SEARCH on macOS), so a folder this user may enter but not read still works, as it did when the
+// removal went by path. Only a folder that is listed needs to be read. O_PATH with O_NOFOLLOW on a link
+// gives ENOTDIR with O_DIRECTORY, which the callers take for a swap, as they take ELOOP.
+#if defined(O_PATH)
+constexpr int PassThrough = O_PATH;
+#elif defined(O_SEARCH)
+constexpr int PassThrough = O_SEARCH;
+#else
+constexpr int PassThrough = O_RDONLY;
+#endif
+
+// Opens the folder `name` in `parentFd` (AT_FDCWD: `name` is a path) to pass through it, for search alone
+// where the system has that, and for reading where it does not (EINVAL: an older macOS knows no O_SEARCH).
+int openToPassThrough(int parentFd, const char *name, int extraFlags)
+{
+    const int flags = O_DIRECTORY | O_CLOEXEC | extraFlags;
+    int fd = ::openat(parentFd, name, PassThrough | flags);
+    if (fd < 0 && errno == EINVAL && PassThrough != O_RDONLY) {
+        fd = ::openat(parentFd, name, O_RDONLY | flags);
+    }
+    return fd;
+}
+
 // A file descriptor that closes with its owner.
 class Fd
 {
@@ -452,7 +476,7 @@ void removeNameAt(int parentFd, const std::string &name, const fs::path &shown, 
         return;
     }
     if (const auto &gap = treeRemovalGap()) {
-        gap(shown);
+        gap(shown, TreeGap::BeforeListing);
     }
     Fd folder(::openat(parentFd, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (folder.get() < 0) {
@@ -461,6 +485,7 @@ void removeNameAt(int parentFd, const std::string &name, const fs::path &shown, 
             return;
         }
         fail(errno, shown);
+        return;  // not listed, so not empty: nothing more to try
     } else {
         DIR *dir = ::fdopendir(folder.get());
         if (dir == nullptr) {
@@ -533,7 +558,7 @@ public:
 
 } // namespace
 
-void setTreeRemovalGapForTesting(std::function<void(const fs::path &)> hook)
+void setTreeRemovalGapForTesting(std::function<void(const fs::path &, TreeGap)> hook)
 {
     treeRemovalGap() = std::move(hook);
 }
@@ -634,7 +659,7 @@ TreeRemoval removeTree(const fs::path &path, const fs::path &root)
         // Windows has no openat: the check above and the removal are two steps, and a program that swaps a
         // folder for a junction between them is not guarded against.
         if (const auto &gap = treeRemovalGap()) {
-            gap(at);
+            gap(at, TreeGap::BeforeRemoval);
         }
         removeTreeInto(at / parts.back(), result);
 #else
@@ -642,7 +667,7 @@ TreeRemoval removeTree(const fs::path &path, const fs::path &root)
         // relative to the one above it, and kept open, so a folder swapped for a link after it was looked
         // at is not the one removed from. The root itself may be a link (open() follows it): it is the place
         // the caller chose.
-        Fd folder(::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        Fd folder(openToPassThrough(AT_FDCWD, root.c_str(), 0));
         if (folder.get() < 0) {
             if (errno != ENOENT && errno != ENOTDIR) {
                 result.error = std::error_code(errno, std::generic_category());
@@ -667,12 +692,17 @@ TreeRemoval removeTree(const fs::path &path, const fs::path &root)
             if (!S_ISDIR(info.st_mode)) {
                 return result;
             }
-            Fd next(::openat(folder.get(), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+            if (const auto &gap = treeRemovalGap()) {
+                gap(at, TreeGap::OnTheWay);
+            }
+            Fd next(openToPassThrough(folder.get(), name.c_str(), O_NOFOLLOW));
             if (next.get() < 0) {
-                if (errno == ELOOP) {
-                    return refuse(TreeRemovalRefusal::ThroughLink, at);  // swapped for a link since it was looked at
+                // It was a folder a moment ago: a link (ELOOP, or ENOTDIR with O_PATH) or a file now is a swap,
+                // and the path no longer leads where it did.
+                if (errno == ELOOP || errno == ENOTDIR) {
+                    return refuse(TreeRemovalRefusal::ThroughLink, at);
                 }
-                if (errno != ENOENT && errno != ENOTDIR) {
+                if (errno != ENOENT) {
                     result.error = std::error_code(errno, std::generic_category());
                     result.failedAt = at;
                 }
@@ -681,7 +711,7 @@ TreeRemoval removeTree(const fs::path &path, const fs::path &root)
             folder = std::move(next);
         }
         if (const auto &gap = treeRemovalGap()) {
-            gap(at);
+            gap(at, TreeGap::BeforeRemoval);
         }
         removeNameAt(folder.get(), parts.back().native(), at / parts.back(), result);
 #endif
