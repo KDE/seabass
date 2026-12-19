@@ -135,6 +135,24 @@ TestCase {
         tryCompare(note, "text", "");
     }
 
+    // A track without a tempo: neither dashes nor a "BPM" on its own.
+    function test_aMissingTempoIsLeftOut() {
+        const page = createTemporaryObject(pageComponent, testCase, {
+            scanController: testCase.makeFakeScanController(
+                [testCase.fakeTracks[0], Object.assign({}, testCase.fakeTracks[1], {bpm: 0})]),
+            trackIndex: 0,
+            format: "rekordbox",
+            libraryPath: "/tmp/library",
+            playbackController: testCase.fakePlaybackController,
+            appSettingsController: testCase.fakeAppSettingsController,
+        });
+        verify(page !== null);
+        const tempo = findChild(page, "trackPageTempo");
+        compare(tempo.text, "120 BPM");
+        page.trackIndex = 1;
+        tryCompare(tempo, "text", "");
+    }
+
     readonly property string cueOffsetsRoot: {
         const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
         return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));

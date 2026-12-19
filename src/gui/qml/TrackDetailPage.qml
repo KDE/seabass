@@ -56,7 +56,7 @@ Page {
     }
     function formatBpm(bpm) {
         if (bpm <= 0) {
-            return "--";
+            return "";
         }
         var oneDecimal = bpm.toFixed(1);
         return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
@@ -187,7 +187,12 @@ Page {
                         keyName: root.track ? root.track.key : ""
                         notation: root.appSettingsController.keyNotation
                     }
-                    Label { text: root.track ? (root.formatBpm(root.track.bpm) + " BPM") : "" }
+                    Label {
+                        objectName: "trackPageTempo"
+                        // A track without a tempo says nothing of one.
+                        visible: text.length > 0
+                        text: root.track && root.track.bpm > 0 ? root.formatBpm(root.track.bpm) + " BPM" : ""
+                    }
                     Label {
                         text: root.track ? root.formatDuration(root.track.durationSeconds) : ""
                         color: Theme.textMuted

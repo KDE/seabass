@@ -702,6 +702,17 @@ TestCase {
         realPlayback.stop();
     }
 
+    // A track without a tempo has an empty cell, as in Browse.
+    function test_aMissingTempoIsLeftEmpty() {
+        const item = rowItem(openScanned(), 0);
+        const cell = findChild(item, "rowCell_bpm");
+        const track = item.track;
+        item.track = Object.assign({}, track, {bpm: 128});
+        compare(cell.text, "128");
+        item.track = Object.assign({}, track, {bpm: 0});
+        compare(cell.text, "");
+    }
+
     // A row is drawn as Browse draws one: the cover, which plays the track
     // while the row is hovered and stays while it is the track playing, and
     // the key beside the title.

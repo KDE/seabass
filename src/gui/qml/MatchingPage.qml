@@ -263,7 +263,7 @@ ColumnLayout {
     // pull this from instead.
     function formatBpm(bpm) {
         if (bpm <= 0) {
-            return "--";
+            return "";
         }
         var oneDecimal = bpm.toFixed(1);
         return oneDecimal.endsWith(".0") ? oneDecimal.slice(0, -2) : oneDecimal;
@@ -499,6 +499,8 @@ ColumnLayout {
                         }
                     }
                     Label {
+                        objectName: "anchorTempo"
+                        visible: text.length > 0
                         text: root.formatBpm(root.anchorBpm)
                         font.family: Theme.dataFamily
                         color: Theme.textMuted
@@ -1162,6 +1164,7 @@ ColumnLayout {
                     HoverHandler { id: grooveNoneHover }
                 }
                 Label {
+                    objectName: "candidateTempo"
                     text: root.formatBpm(candidateDelegate.modelData.bpm)
                     font.family: Theme.dataFamily
                     color: Theme.textMuted
@@ -1216,6 +1219,7 @@ ColumnLayout {
     // play, not one you're just considering adding).
     PanelPopup {
         id: candidateInfoPopup
+        objectName: "candidateInfoPopup"
         modal: true
         focus: true
         // Centred on the window, like every dialog.
@@ -1291,13 +1295,17 @@ ColumnLayout {
                             additionalText: candidateInfoPopup.infoKeyRelation
                         }
                         Label {
-                            text: root.formatBpm(candidateInfoPopup.infoBpm) + " BPM"
+                            objectName: "candidateInfoTempo"
+                            visible: text.length > 0
+                            text: candidateInfoPopup.infoBpm > 0 ? root.formatBpm(candidateInfoPopup.infoBpm) + " BPM" : ""
                             font.family: Theme.dataFamily
                             color: Theme.textMuted
                         }
                         Label {
                             visible: candidateInfoPopup.infoKeyRelation.length > 0
-                            text: "· " + candidateInfoPopup.infoKeyRelation
+                            objectName: "candidateInfoRelation"
+                            // The dot parts it from the tempo before it.
+                            text: (candidateInfoPopup.infoBpm > 0 ? "· " : "") + candidateInfoPopup.infoKeyRelation
                             color: Theme.textMuted
                         }
                     }

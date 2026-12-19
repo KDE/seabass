@@ -102,6 +102,33 @@ TestCase {
         compare(spy.count, 1, "a streaming track's cover does not");
     }
 
+    // A track without a tempo has nothing in its place: not on the track
+    // matched against, a candidate's row or its details.
+    function test_aMissingTempoIsLeftOut() {
+        const page = createTemporaryObject(pageComponent, testCase);
+        const none = Object.assign(candidate("2", "Bloom", ""), {bpm: 0});
+        page.candidates = [none];
+        tryVerify(() => findChild(page, "candidateTempo") !== null, 2000, "the candidate's row");
+        compare(findChild(page, "candidateTempo").text, "");
+        compare(findChild(page, "anchorTempo").text, "128");
+        page.anchorBpm = 0;
+        compare(findChild(page, "anchorTempo").text, "");
+
+        const popup = findChild(page, "candidateInfoPopup");
+        popup.showFor(none);
+        tryCompare(popup, "opened", true);
+        const tempo = findChild(popup.contentItem, "candidateInfoTempo");
+        const relation = findChild(popup.contentItem, "candidateInfoRelation");
+        compare(tempo.visible, false);
+        compare(tempo.text, "");
+        compare(relation.text, "Same key", "no dot with nothing before it");
+        popup.showFor(candidate("2", "Bloom", ""));
+        compare(tempo.visible, true);
+        compare(tempo.text, "128 BPM");
+        compare(relation.text, "· Same key");
+        popup.close();
+    }
+
     // ---- This Playlist's combo: blank rows (Sebastian's testing), a row
     // now and then an empty gap, the right height and no text. ----
 
