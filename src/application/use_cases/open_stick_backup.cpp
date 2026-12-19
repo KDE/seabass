@@ -251,7 +251,7 @@ OpenedStickBackup OpenStickBackup::execute(const fs::path &archivePath, const fs
         // Best effort: a file still open in the retired tree just delays
         // its removal to the next open; the live cache is complete either
         // way.
-        fs::remove_all(retired, ec);
+        (void) infrastructure::removeTreeBestEffort(retired);
     }
 
     result.libraryRoot = cacheRoot;
