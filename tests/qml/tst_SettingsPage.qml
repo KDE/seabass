@@ -224,6 +224,11 @@ TestCase {
         const session = EditSessionRegistry.sessionFor(libraryId);
         verify(session !== null, "staging opened the session");
         tryCompare(session, "pendingCount", 1, 5000);
+        // The session measures the stick's room on a worker thread, a walk
+        // of PIONEER/USBANLZ. On Windows a folder being walked cannot be
+        // moved, so the tests that pull the stick by moving PIONEER wait
+        // for that walk first (#218, MinGW).
+        tryCompare(session, "stickSpaceMeasured", true, 10000);
         return {stick: stick, pioneer: pioneer, page: page, controller: controller, target: target,
                 libraryId: libraryId, session: session};
     }
