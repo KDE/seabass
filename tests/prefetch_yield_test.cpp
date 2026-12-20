@@ -282,6 +282,7 @@ const QString Waiting = QStringLiteral("Waiting for Seabass to finish reading");
 
 int main(int argc, char **argv)
 {
+    seabass::testing::everyScratchFolderIsAStick();
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path scratch = seabass::testing::scratchRoot() / "seabass_prefetch_yield_test";

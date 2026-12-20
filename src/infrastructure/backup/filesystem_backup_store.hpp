@@ -37,7 +37,8 @@ namespace seabass::infrastructure::backup
 class FilesystemBackupStore : public application::BackupStore
 {
 public:
-    explicit FilesystemBackupStore(std::string baseDirectory);
+    // `stickRoot`: the stick the records are on; their folders are made only while that is a stick root (#308).
+    explicit FilesystemBackupStore(std::string baseDirectory, std::string stickRoot = {});
 
     application::BackupRecord backup(const std::vector<std::string> &filePaths, const std::string &label,
                                      application::BackupOrigin origin
@@ -288,6 +289,7 @@ private:
     std::filesystem::path resolveRecordedPath(const std::string &recorded) const;
 
     std::filesystem::path m_baseDirectory;
+    std::filesystem::path m_stickRoot;  // empty: not on a stick
     std::string m_lastRestoreError;
     std::string m_lastArchiveRepair;
     std::function<void(const std::string &)> m_archiveRepairLog;

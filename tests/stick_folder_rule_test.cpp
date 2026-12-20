@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// #308: no writer makes folders where a stick was.
+//
+// A stick that was pulled has no root any more, and a writer that makes its folders with create_directories()
+// makes the root again, at the mount point, with its files in it, on the computer's own disk; or, where the
+// mount point stays (an fstab line, a stale empty folder), makes the stick's "Seabass" folder in it. One
+// rule for every writer (paths::makeFolderOnStick): the root must be a stick root now, a folder that holds a
+// library ("PIONEER" or "Engine Library") or is a mount of its own.
+//
+// - case 1: the rule itself: a root with a library, a root without any, a root that is gone, a folder that is not
+//   on a stick (no root given).
+// - case 2: the stick's operation log, the pending deletions list and the backup store make
+//   nothing under a root that is gone, nor under a mount point that stays (no library in it), and still make
+//   their folders on a stick that is there. (The write lock is shared with local stores and keeps
+//   create_directories(): see the list in the commit that made this rule.)
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <system_error>
+
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/logging/file_operation_log.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+
+#include "scratch_path.hpp"
+
+namespace fs = std::filesystem;
+using namespace seabass::infrastructure;
+using seabass::pathToUtf8;
+
+namespace
+{
+void touch(const fs::path &file)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file) << "x";
+}
+}  // namespace
+
+int main()
+{
+    const fs::path scratch = seabass::testing::scratchRoot() / "seabass_stick_folder_rule";
+    std::error_code ec;
+    fs::remove_all(scratch, ec);
+    fs::create_directories(scratch);
+
+    // ---- 1. the rule --------------------------------------------------------
+    {
+        const fs::path withLibrary = scratch / "A";
+        fs::create_directories(withLibrary / "PIONEER");
+        assert(paths::isStickRoot(withLibrary, ec) && "a root with a rekordbox library");
+        const fs::path withEngine = scratch / "B";
+        fs::create_directories(withEngine / "Engine Library");
+        assert(paths::isStickRoot(withEngine, ec) && "a root with an Engine library");
+        const fs::path bare = scratch / "C";
+        fs::create_directories(bare);
+        assert(!paths::isStickRoot(bare, ec) && "an empty mount point that stayed is not a stick root");
+        assert(!paths::isStickRoot(scratch / "gone", ec) && "a root that is gone");
+
+        assert(paths::makeFolderOnStick(withLibrary / "Seabass" / "backups", withLibrary, ec) && fs::is_directory(withLibrary / "Seabass" / "backups"));
+        assert(!paths::makeFolderOnStick(bare / "Seabass" / "backups", bare, ec) && ec == std::errc::no_such_device);
+        assert(!fs::exists(bare / "Seabass") && "nothing is made in a mount point that stayed");
+        assert(!paths::makeFolderOnStick(scratch / "gone" / "Seabass" / "backups", scratch / "gone", ec));
+        assert(!fs::exists(scratch / "gone") && "nothing is made where the stick was");
+        assert(paths::makeFolderOnStick(scratch / "not-a-stick" / "deep" / "folder", {}, ec) && "a folder that is not on a stick is made as ever");
+        std::cout << "case 1 (the rule: a root with a library, one without, one that is gone, a path off the stick) OK\n";
+    }
+
+    // ---- 2. the writers --------------------------------------------------------
+    for (const std::string &kind : {std::string("gone"), std::string("stays")}) {
+        const fs::path root = scratch / ("stick-" + kind);
+        if (kind == "stays") {
+            fs::create_directories(root);  // the mount point, no library in it
+        }
+        const fs::path seabass = root / "Seabass";
+
+        {
+            logging::FileOperationLog log(pathToUtf8(paths::stickOperationLog(root)), pathToUtf8(root));
+            log.record("wrote export.pdb");
+        }
+        assert(!fs::exists(seabass) && "the log made nothing on a stick that is not there");
+
+        {
+            cleanup::PendingDeletionManifest manifest(pathToUtf8(paths::stickPendingDeletions(root)), pathToUtf8(root));
+            cleanup::PendingDeletion entry;
+            entry.filePath = pathToUtf8(root / "Contents" / "a.mp3");
+            bool told = false;
+            try {
+                manifest.append(entry);
+            } catch (const std::exception &) {
+                told = true;
+            }
+            assert(told && "an entry that cannot be recorded is told, not lost");
+        }
+        assert(!fs::exists(seabass) && "the pending deletions list made nothing on a stick that is not there");
+
+        {
+            backup::FilesystemBackupStore store(pathToUtf8(paths::stickBackupsDir(root)), pathToUtf8(root));
+            touch(scratch / "outside" / "file.txt");
+            bool told = false;
+            try {
+                store.backup({pathToUtf8(scratch / "outside" / "file.txt")}, "write");
+            } catch (const std::exception &) {
+                told = true;
+            }
+            assert(told && "a backup that cannot be made is told, and the save does not go on");
+        }
+        assert(!fs::exists(seabass) && "the backup store made nothing on a stick that is not there");
+
+        std::cout << "case 2 (" << kind << ": log, pending deletions and backup store make nothing where the stick was) OK\n";
+    }
+
+    // The same writers on a stick that is there.
+    {
+        const fs::path root = scratch / "stick-there";
+        fs::create_directories(root / "PIONEER");
+        logging::FileOperationLog log(pathToUtf8(paths::stickOperationLog(root)), pathToUtf8(root));
+        log.record("wrote export.pdb");
+        assert(fs::exists(paths::stickOperationLog(root)));
+        cleanup::PendingDeletionManifest manifest(pathToUtf8(paths::stickPendingDeletions(root)), pathToUtf8(root));
+        cleanup::PendingDeletion entry;
+        entry.filePath = pathToUtf8(root / "Contents" / "a.mp3");
+        manifest.append(entry);
+        assert(manifest.list().size() == 1);
+        backup::FilesystemBackupStore store(pathToUtf8(paths::stickBackupsDir(root)), pathToUtf8(root));
+        const auto record = store.backup({pathToUtf8(scratch / "outside" / "file.txt")}, "write");
+        assert(!record.id.empty());
+        std::cout << "case 3 (on a stick that is there they make their folders as before) OK\n";
+    }
+
+    std::cout << "stick_folder_rule_test: all passed\n";
+    return 0;
+}

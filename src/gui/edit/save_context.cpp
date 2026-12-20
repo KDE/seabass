@@ -109,7 +109,7 @@ application::OperationLog &SaveContext::log()
 {
     if (!m_log) {
         m_log = std::make_unique<infrastructure::logging::FileOperationLog>(
-            infrastructure::backup::operationLogForStickRoot(stickRoot()));
+            infrastructure::backup::operationLogForStickRoot(stickRoot()), stickRoot());
     }
     return *m_log;
 }
@@ -189,7 +189,7 @@ infrastructure::backup::FilesystemBackupStore &SaveContext::archiveStore()
     }
     if (!m_backupStore) {
         m_backupStore = std::make_unique<infrastructure::backup::FilesystemBackupStore>(
-            infrastructure::backup::backupDirForStickRoot(stickRoot()));
+            infrastructure::backup::backupDirForStickRoot(stickRoot()), stickRoot());
         m_backupStore->setArchiveRepairLog([this](const std::string &note) { log().record("save: " + note); });
     }
     return *m_backupStore;

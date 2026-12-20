@@ -141,6 +141,7 @@ Stick makeStick(const std::string &name, int count = 5)
     Stick stick;
     stick.root = seabass::testing::scratchRoot() / name;
     removeStick(stick.root);
+    fs::create_directories(stick.root / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
     for (int i = 0; i < count; ++i) {
         const std::string file =
             writeFile(stick.root / "Contents" / ("track" + std::to_string(i) + ".mp3"), "audio " + std::to_string(i));

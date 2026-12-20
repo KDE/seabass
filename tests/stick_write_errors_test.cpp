@@ -77,6 +77,7 @@ private:
 
 int main(int argc, char **argv)
 {
+    seabass::testing::everyScratchFolderIsAStick();
     tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path dir = testing::scratchRoot() / "seabass_stick_write_errors_test";

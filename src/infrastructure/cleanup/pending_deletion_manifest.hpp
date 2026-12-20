@@ -42,7 +42,8 @@ struct PendingDeletion
 class PendingDeletionManifest
 {
 public:
-    explicit PendingDeletionManifest(std::string manifestPath);
+    // `stickRoot`: the stick the list is on; its folder is made only while that is a stick root (#308).
+    explicit PendingDeletionManifest(std::string manifestPath, std::string stickRoot = {});
 
     // Sets entry.timestampUtc to now and appends it as one line.
     //
@@ -101,6 +102,7 @@ private:
     // old contents are still there, untouched.
     bool rewrite(const std::string &contents) const;
 
+    std::string m_stickRoot;
     std::string m_manifestPath;
 };
 

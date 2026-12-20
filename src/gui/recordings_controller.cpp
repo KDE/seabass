@@ -252,7 +252,7 @@ RecordingsRunResult runTask(QString stickRootQt, std::vector<std::string> paths,
         // Seabass assumes one writer on a stick at a time.
         infrastructure::backup::StickWriteLock lock(pathFromUtf8(infrastructure::backup::writeLockPathForBackupDir(
             infrastructure::backup::backupDirForStickRoot(pathToUtf8(stickRoot)))));
-        infrastructure::logging::FileOperationLog log(pathToUtf8(infrastructure::paths::stickOperationLog(stickRoot)));
+        infrastructure::logging::FileOperationLog log(pathToUtf8(infrastructure::paths::stickOperationLog(stickRoot)), pathToUtf8(stickRoot));
 
         // No full stick backup, no pending-deletions entry and no copy, on
         // purpose: see the class comment in recordings_controller.hpp.

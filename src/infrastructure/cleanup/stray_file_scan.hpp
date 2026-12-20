@@ -144,7 +144,7 @@ inline StrayFileScanResult scanStrayFiles(const std::string &stickRoot, const ap
         // here would re-offer every file Clean Up already scheduled, with
         // a confident count. A manifest that cannot be read makes this
         // scan incomplete, and the page says so.
-        if (!PendingDeletionManifest(pathToUtf8(paths::stickPendingDeletions(root))).readAll(pending)) {
+        if (!PendingDeletionManifest(pathToUtf8(paths::stickPendingDeletions(root)), pathToUtf8(root)).readAll(pending)) {
             result.walkIncomplete = true;
             result.pendingDeletionsUnreadable = true;
         }

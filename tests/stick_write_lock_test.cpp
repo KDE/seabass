@@ -22,9 +22,11 @@ namespace fs = std::filesystem;
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();
     fs::path root = seabass::testing::scratchRoot() / "seabass_stick_write_lock_test";
     fs::remove_all(root);
     fs::create_directories(root);
+    fs::create_directories(root / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
     std::string lockPath = seabass::pathToUtf8(root / "Seabass" / "backups" / ".write.lock");
 
     // Windows (#83): a holder with the lock file open and no sharing makes
@@ -109,6 +111,7 @@ int main()
     // each other, or a write to one stick would needlessly block a write
     // to an unrelated one.
     {
+        fs::create_directories(root / "other-stick");  // the stick itself is there; its Seabass folder is not yet
         std::string otherLockPath = seabass::pathToUtf8(root / "other-stick" / "Seabass" / "backups" / ".write.lock");
         StickWriteLock a(lockPath);
         StickWriteLock b(otherLockPath);  // would throw if locks weren't scoped per-path

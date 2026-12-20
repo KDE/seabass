@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 
+#include "../src/infrastructure/paths/seabass_paths.hpp"
 #include "../src/infrastructure/paths/utf8_path.hpp"
 
 #if defined(QT_CORE_LIB)
@@ -276,6 +277,19 @@ inline std::string incompressible(std::size_t size, std::uint64_t seed = 0x243F6
         out[i] = static_cast<char>(x & 0xff);
     }
     return out;
+}
+
+
+// Fake sticks made of bare folders in the scratch area count as sticks for the writers that make folders
+// only on a stick's root (paths::makeFolderOnStick, #308): a test that builds many of them calls this once.
+// Not for a test of the rule itself, nor of what happens where a stick was.
+inline void everyScratchFolderIsAStick()
+{
+    seabass::infrastructure::paths::setStickRootRuleForTesting([](const std::filesystem::path &root) {
+        std::error_code ec;
+        const std::filesystem::path relative = std::filesystem::relative(root, scratchRoot(), ec);
+        return !ec && !relative.empty() && *relative.begin() != "..";
+    });
 }
 
 }  // namespace seabass::testing

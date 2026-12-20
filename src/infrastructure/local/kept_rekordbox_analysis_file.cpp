@@ -537,7 +537,7 @@ void StickKeptRekordboxAnalysisStore::keep(const KeptRekordboxAnalysis &entry, c
     if (m_beforeChange) {
         m_beforeChange(name);
     }
-    fs::create_directories(file.parent_path(), ec);
+    paths::makeFolderOnStick(file.parent_path(), m_stickRoot, ec);
     if (ec) {
         throw std::runtime_error("cannot create " + pathToUtf8(file.parent_path()) + " (" + ec.message() + ")");
     }
@@ -567,7 +567,7 @@ void StickKeptRekordboxAnalysisStore::keepRecord(const KeptRekordboxRecord &reco
     if (m_beforeChange) {
         m_beforeChange(name);
     }
-    fs::create_directories(file.parent_path(), ec);
+    paths::makeFolderOnStick(file.parent_path(), m_stickRoot, ec);
     if (ec) {
         throw std::runtime_error("cannot create " + pathToUtf8(file.parent_path()) + " (" + ec.message() + ")");
     }

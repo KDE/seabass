@@ -83,9 +83,9 @@ int main()
     // line of that save's record went nowhere.
     {
         const fs::path logFile = root / "stick" / "Seabass" / "operations.log";
-        fs::create_directories(root / "stick", ec);
+        fs::create_directories(root / "stick" / "PIONEER", ec);  // a stick: it holds a library
         assert(!fs::exists(logFile.parent_path()));
-        FileOperationLog log(seabass::pathToUtf8(logFile));
+        FileOperationLog log(seabass::pathToUtf8(logFile), seabass::pathToUtf8(root / "stick"));
         log.record("wrote export.pdb");
 
         assert(fs::exists(logFile));
@@ -100,7 +100,7 @@ int main()
     // dropped without failing anything (#308).
     {
         const fs::path logFile = root / "pulled-stick" / "Seabass" / "seabass.log";
-        FileOperationLog log(seabass::pathToUtf8(logFile));
+        FileOperationLog log(seabass::pathToUtf8(logFile), seabass::pathToUtf8(root / "pulled-stick"));
         log.record("wrote export.pdb");
         if (fs::exists(root / "pulled-stick")) {
             std::cerr << "the log made the root of a stick that is not there\n";

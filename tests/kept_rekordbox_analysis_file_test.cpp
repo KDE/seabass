@@ -158,6 +158,7 @@ int main()
     const fs::path stick = testing::scratchRoot() / "kept_rekordbox_analysis_file_test";
     fs::remove_all(stick);
     fs::create_directories(stick);
+    fs::create_directories(stick / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
 
     // 1.
     {
@@ -456,6 +457,7 @@ int main()
     // released: the note is stale and is not stored.
     {
         const fs::path stickRoot = stick / "n199";
+        fs::create_directories(stickRoot / "PIONEER");  // a stick: it holds a library
         const fs::path keptDir = infrastructure::paths::stickKeptRekordboxAnalysisDir(stickRoot);
         fs::create_directories(keptDir);
         const std::string entry = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tsv.gz";
@@ -486,6 +488,7 @@ int main()
     // carries the stick's root: the note's own root reset must not drop it.
     {
         const fs::path stickRoot = stick / "n199-fresh";
+        fs::create_directories(stickRoot / "PIONEER");  // a stick: it holds a library
         const fs::path keptDir = infrastructure::paths::stickKeptRekordboxAnalysisDir(stickRoot);
         fs::create_directories(keptDir);
         const std::string entry = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tsv.gz";

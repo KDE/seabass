@@ -3458,6 +3458,7 @@ void runMatrix(const DataSet &set, const fs::path &scratch, const Catalogs &cata
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();
     auto sets = discoverSets();
     if (sets.empty()) {
         std::cout << "no data sets found\n";

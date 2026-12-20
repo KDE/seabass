@@ -46,11 +46,14 @@ void setWriterCommit(std::string commit);
 class FileOperationLog : public application::OperationLog
 {
 public:
-    explicit FileOperationLog(std::string logFilePath);
+    // `stickRoot`, when the log is a stick's: its folder is made only while that is a stick root
+    // (paths::makeFolderOnStick, #308).
+    explicit FileOperationLog(std::string logFilePath, std::string stickRoot = {});
 
     void record(const std::string &message) override;
 
 private:
+    std::string m_stickRoot;
     std::string m_logFilePath;
     std::ofstream m_out;
 };

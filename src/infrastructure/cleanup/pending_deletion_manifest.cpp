@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 #include "infrastructure/paths/utf8_path.hpp"
 
@@ -122,7 +123,10 @@ std::string serializeLine(const PendingDeletion &entry)
 
 }  // namespace
 
-PendingDeletionManifest::PendingDeletionManifest(std::string manifestPath) : m_manifestPath(std::move(manifestPath)) {}
+PendingDeletionManifest::PendingDeletionManifest(std::string manifestPath, std::string stickRoot)
+    : m_manifestPath(std::move(manifestPath)), m_stickRoot(std::move(stickRoot))
+{
+}
 
 void PendingDeletionManifest::append(PendingDeletion entry)
 {
@@ -135,7 +139,7 @@ void PendingDeletionManifest::append(PendingDeletion entry)
     // create it -- an unopened stream drops the record of what is waiting
     // to be deleted, which is the one thing this file exists to keep.
     std::error_code dirEc;
-    std::filesystem::create_directories(pathFromUtf8(m_manifestPath).parent_path(), dirEc);
+    paths::makeFolderOnStick(pathFromUtf8(m_manifestPath).parent_path(), pathFromUtf8(m_stickRoot), dirEc);
     // Was a buffered ofstream whose result nobody read, which failed in
     // two ways at once. It said nothing when the line did not arrive: on
     // a full stick, a read-only mount, or with a folder that could not
@@ -221,7 +225,7 @@ bool PendingDeletionManifest::removeForBackups(const std::set<std::string> &back
 bool PendingDeletionManifest::rewrite(const std::string &contents) const
 {
     std::error_code dirEc;
-    std::filesystem::create_directories(pathFromUtf8(m_manifestPath).parent_path(), dirEc);
+    paths::makeFolderOnStick(pathFromUtf8(m_manifestPath).parent_path(), pathFromUtf8(m_stickRoot), dirEc);
     return infrastructure::writeFileDurablyAtomic(m_manifestPath, contents);
 }
 

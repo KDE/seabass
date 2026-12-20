@@ -749,8 +749,8 @@ PendingDeletionApplyResult runDeletePendingTask(QString format, QString path,
         infrastructure::backup::StickWriteLock lock(pathFromUtf8(infrastructure::backup::writeLockPathForBackupDir(
             infrastructure::backup::backupDirForStickRoot(pathToUtf8(stickRoot)))));
         infrastructure::cleanup::PendingDeletionManifest manifest(
-            pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)));
-        infrastructure::logging::FileOperationLog log(pathToUtf8(infrastructure::paths::stickOperationLog(stickRoot)));
+            pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)), pathToUtf8(stickRoot));
+        infrastructure::logging::FileOperationLog log(pathToUtf8(infrastructure::paths::stickOperationLog(stickRoot)), pathToUtf8(stickRoot));
 
         // Every catalog on the stick, not just the one this page is
         // working in. The same audio file routinely lives in rekordbox,
@@ -932,7 +932,7 @@ StaleBackupsPruneResult runPruneStaleBackupsTask(QString path, std::set<std::str
         infrastructure::backup::StickWriteLock lock(
             pathFromUtf8(infrastructure::backup::writeLockPathForBackupDir(backupDir)));
         infrastructure::logging::FileOperationLog log(
-            pathToUtf8(infrastructure::paths::stickOperationLog(pathFromUtf8(stickRoot))));
+            pathToUtf8(infrastructure::paths::stickOperationLog(pathFromUtf8(stickRoot))), stickRoot);
         infrastructure::backup::FilesystemBackupStore store(backupDir);
 
         std::vector<application::BackupRecord> stale;
@@ -1802,7 +1802,7 @@ void CleanupController::refreshPendingDeletions()
     }
     fs::path stickRoot = pathFromQString(m_path).parent_path();
     infrastructure::cleanup::PendingDeletionManifest manifest(
-        pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)));
+        pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot)), pathToUtf8(stickRoot));
 
     // Every entry on the stick, whichever catalog's cleanup orphaned the
     // file (PendingDeletion::format says which, and the page shows it).

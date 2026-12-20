@@ -3,6 +3,11 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/paths/seabass_paths.hpp"
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <cerrno>
+#endif
 #include "application/path_key.hpp"
 #include "infrastructure/paths/file_times.hpp"
 #include "infrastructure/file_clock.hpp"
@@ -351,6 +356,71 @@ bool spelledAlike(const std::string &a, const std::string &b)
     try {
         return pathToGenericUtf8(pathFromUtf8(a)) == pathToGenericUtf8(pathFromUtf8(b));
     } catch (const std::exception &) {
+        return false;
+    }
+}
+
+namespace
+{
+std::function<bool(const fs::path &)> &stickRootTestRule()
+{
+    static std::function<bool(const fs::path &)> rule;
+    return rule;
+}
+}  // namespace
+
+void setStickRootRuleForTesting(std::function<bool(const fs::path &root)> accepts)
+{
+    stickRootTestRule() = std::move(accepts);
+}
+
+bool isStickRoot(const fs::path &root, std::error_code &ec) noexcept
+{
+    ec.clear();
+    try {
+        if (!fs::is_directory(root, ec) || ec) {
+            return false;
+        }
+        if (const auto &rule = stickRootTestRule(); rule && rule(root)) {
+            return true;
+        }
+        std::error_code library;
+        if (fs::is_directory(root / "PIONEER", library) || fs::is_directory(root / "Engine Library", library)) {
+            return true;
+        }
+#if defined(_WIN32)
+        return root == root.root_path();
+#else
+        struct stat inside;
+        struct stat above;
+        const fs::path parent = root.parent_path().empty() ? fs::path("/") : root.parent_path();
+        if (::stat(root.c_str(), &inside) != 0 || ::stat(parent.c_str(), &above) != 0) {
+            ec = std::error_code(errno, std::generic_category());
+            return false;
+        }
+        return inside.st_dev != above.st_dev;
+#endif
+    } catch (...) {
+        ec = std::make_error_code(std::errc::not_enough_memory);
+        return false;
+    }
+}
+
+bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::error_code &ec) noexcept
+{
+    ec.clear();
+    try {
+        if (!stickRoot.empty()) {
+            std::error_code rootEc;
+            if (!isStickRoot(stickRoot, rootEc)) {
+                ec = rootEc ? rootEc : std::make_error_code(std::errc::no_such_device);
+                return false;
+            }
+        }
+        fs::create_directories(folder, ec);
+        return !ec && fs::is_directory(folder, ec);
+    } catch (...) {
+        ec = std::make_error_code(std::errc::not_enough_memory);
         return false;
     }
 }

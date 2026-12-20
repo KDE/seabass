@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/logging/file_operation_log.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/utc_timestamp.hpp"
 #include "seabass_version.hpp"
@@ -55,20 +56,22 @@ void setWriterCommit(std::string commit)
     writerCommit() = std::move(commit);
 }
 
-FileOperationLog::FileOperationLog(std::string logFilePath) : m_logFilePath(std::move(logFilePath)) {}
+FileOperationLog::FileOperationLog(std::string logFilePath, std::string stickRoot)
+    : m_logFilePath(std::move(logFilePath)), m_stickRoot(std::move(stickRoot))
+{
+}
 
 void FileOperationLog::record(const std::string &message)
 {
     if (!m_out.is_open()) {
         // The log lives under <stick>/Seabass now: ofstream will not
         // create the directory, and an unopened log drops every line
-        // without saying so. Only that one folder is made, not the
-        // folders above it: a stick that was pulled has no root any more,
-        // and making the root again would put a folder with a log in it
-        // at the mount point, on the computer's own disk (#308).
+        // without saying so. Not while the stick's root is gone (or is
+        // only a mount point that stayed): making it again would put a
+        // folder with a log in it on the computer's own disk (#308).
         const std::filesystem::path file = pathFromUtf8(m_logFilePath);
         std::error_code ec;
-        std::filesystem::create_directory(file.parent_path(), ec);
+        paths::makeFolderOnStick(file.parent_path(), pathFromUtf8(m_stickRoot), ec);
         m_out.open(file, std::ios::app);
         if (m_out) {
             m_out << timestampNow() << "  " << writerLine() << "\n";

@@ -2748,6 +2748,11 @@ add_test(NAME no_raw_future_reads_test COMMAND no_raw_future_reads_test)
 add_executable(no_narrow_path_conversions_test tests/no_narrow_path_conversions_test.cpp)
 target_compile_definitions(no_narrow_path_conversions_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_narrow_path_conversions_test COMMAND no_narrow_path_conversions_test)
+
+add_executable(no_stick_create_directories_test tests/no_stick_create_directories_test.cpp)
+target_compile_definitions(no_stick_create_directories_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_include_directories(no_stick_create_directories_test PRIVATE src)
+add_test(NAME no_stick_create_directories_test COMMAND no_stick_create_directories_test)
 add_executable(no_playlist_path_split_test tests/no_playlist_path_split_test.cpp)
 target_compile_definitions(no_playlist_path_split_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_playlist_path_split_test COMMAND no_playlist_path_split_test)
@@ -7066,6 +7071,12 @@ target_link_libraries(long_paths_test PRIVATE seabass_core_testing)
 target_include_directories(long_paths_test PRIVATE src)
 add_test(NAME long_paths_test COMMAND long_paths_test)
 
+# #308: no writer makes folders where a stick was (paths::makeFolderOnStick).
+add_executable(stick_folder_rule_test tests/stick_folder_rule_test.cpp)
+target_link_libraries(stick_folder_rule_test PRIVATE seabass_core)
+target_include_directories(stick_folder_rule_test PRIVATE src tests)
+add_test(NAME stick_folder_rule_test COMMAND stick_folder_rule_test)
+
 add_executable(stat_diff_test tests/stat_diff_test.cpp)
 target_link_libraries(stat_diff_test PRIVATE seabass_core_testing)
 target_include_directories(stat_diff_test PRIVATE src)
@@ -8554,7 +8565,7 @@ foreach(_lint_test
         no_em_dashes_test no_file_clock_conversions_test
         no_product_name_spelling_test
         no_float_charconv_test no_large_temp_files_test
-        no_manual_file_urls_test no_narrow_path_conversions_test
+        no_manual_file_urls_test no_narrow_path_conversions_test no_stick_create_directories_test
         no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test
         no_playlist_path_split_test no_qt_audio_decoder_test no_raw_future_reads_test
         no_raw_icon_toolbuttons_test no_silent_toggles_test

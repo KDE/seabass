@@ -348,6 +348,7 @@ void waitForSave(QSignalSpy &finished, const seabass::gui::LibraryEditSession *s
 
 int main(int argc, char **argv)
 {
+    seabass::testing::everyScratchFolderIsAStick();
     seabass::tests::assumeNothingElseRunning();
     // No real stick may reach the MediaController this test builds, and
     // no setting it writes may reach the developer's own.
@@ -833,7 +834,7 @@ int main(int argc, char **argv)
         // with nothing taken. The stick it read is written to.
         {
             const fs::path mount = scratch / "direct-a3";
-            fs::create_directories(mount);
+            fs::create_directories(mount / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
             std::ofstream(mount / ".test-stick-id") << "strong:Y";
             seabass::gui::DirectWriteHold stale;
             const auto refused = stale.acquire({QStringLiteral("lib-direct")}, QStringLiteral("A3"), {},
@@ -862,7 +863,7 @@ int main(int argc, char **argv)
         {
             const fs::path mount = scratch / "weak-then-strong";
             fs::remove_all(mount);
-            fs::create_directories(mount);
+            fs::create_directories(mount / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
             std::ofstream(mount / ".test-stick-id") << "weak:A3-16000000000";
             EditSessionRegistry registry(lockStoreIn(locks));
             const QString id = QStringLiteral("lib-weak-strong");
@@ -889,7 +890,7 @@ int main(int argc, char **argv)
         {
             const fs::path mount = scratch / "weak-return";
             fs::remove_all(mount);
-            fs::create_directories(mount);
+            fs::create_directories(mount / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
             std::ofstream(mount / ".test-stick-id") << "strong:X";
             seabass::gui::MediaController media;
             EditSessionRegistry registry(lockStoreIn(locks));

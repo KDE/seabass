@@ -325,7 +325,7 @@ ChangeOutcome DeleteTracksChange::apply(SaveContext &ctx)
         const std::filesystem::path stickRoot = pioneer.empty() ? pathFromUtf8(engine).parent_path() : pathFromUtf8(pioneer).parent_path();
         const std::string manifestPath = pathToUtf8(infrastructure::paths::stickPendingDeletions(stickRoot));
         ctx.protectForThisChange(manifestPath);
-        infrastructure::cleanup::PendingDeletionManifest manifest(manifestPath);
+        infrastructure::cleanup::PendingDeletionManifest manifest(manifestPath, pathToUtf8(stickRoot));
 
         bool pdbChanged = false;
         std::vector<std::int64_t> engineIds;

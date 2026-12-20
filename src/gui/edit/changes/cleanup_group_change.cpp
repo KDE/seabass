@@ -453,7 +453,8 @@ ChangeOutcome CleanupGroupChange::apply(SaveContext &ctx)
 
     if (!writesToCatalog(plan)) {
         infrastructure::cleanup::PendingDeletionManifest manifest(
-            pathToUtf8(infrastructure::paths::stickPendingDeletions(pathFromQString(m_path).parent_path())));
+            pathToUtf8(infrastructure::paths::stickPendingDeletions(pathFromQString(m_path).parent_path())),
+            pathToUtf8(pathFromQString(m_path).parent_path()));
         recordStrayFilesForDeletion(manifest, plan, m_format.toStdString(), ctx.log());
         return ChangeOutcome::success();
     }

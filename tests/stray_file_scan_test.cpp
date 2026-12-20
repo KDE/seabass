@@ -100,9 +100,11 @@ std::string bytesOf(const fs::path &file)
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();
     fs::path root = seabass::testing::scratchRoot() / "seabass_stray_file_scan_test";
     fs::remove_all(root);
     fs::create_directories(root);
+    fs::create_directories(root / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
 
     // 40 frames is ~1.04 s; the grouping tolerance is 2 s, so two files
     // of the same frame count are the same length as far as the finder

@@ -190,6 +190,7 @@ int main()
     // so one interrupted run would hang every later run of this file.
     seabass::infrastructure::removeTreeBestEffort(root);
     fs::create_directories(root);
+    fs::create_directories(root / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
     fs::path manifestPath = root / "Seabass" / "orphaned" / "pending-deletions.jsonl";
 
     // A real file on disk is actually deleted, and cleared from the

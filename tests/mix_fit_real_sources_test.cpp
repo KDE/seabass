@@ -163,6 +163,7 @@ MixFitController::Library libraryOf(const std::string &format, const std::string
 
 int main(int argc, char **argv)
 {
+    seabass::testing::everyScratchFolderIsAStick();
     seabass::tests::assumeNothingElseRunning();
     // Never the user's own lock directory, run outside ctest as well.
     if (qEnvironmentVariableIsEmpty("SEABASS_HOME")) {

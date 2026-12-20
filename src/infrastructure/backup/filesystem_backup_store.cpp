@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 #include "infrastructure/backup/stick_space.hpp"
 #include "application/path_key.hpp"
@@ -610,7 +611,10 @@ fs::path FilesystemBackupStore::resolveRecordedPath(const std::string &recorded)
     return (stickRoot() / path).lexically_normal();
 }
 
-FilesystemBackupStore::FilesystemBackupStore(std::string baseDirectory) : m_baseDirectory(pathFromUtf8(baseDirectory)) {}
+FilesystemBackupStore::FilesystemBackupStore(std::string baseDirectory, std::string stickRoot)
+    : m_baseDirectory(pathFromUtf8(baseDirectory)), m_stickRoot(pathFromUtf8(stickRoot))
+{
+}
 
 namespace
 {
@@ -746,7 +750,12 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
         id = baseId + "-" + std::to_string(suffix);
         dir = m_baseDirectory / pathFromUtf8(id);
     }
-    fs::create_directories(dir);
+    {
+        std::error_code madeEc;
+        if (!paths::makeFolderOnStick(dir, m_stickRoot, madeEc)) {
+            throw fs::filesystem_error("could not make the folder of the backup", dir, madeEc);
+        }
+    }
 
     // A backup that fails part-way -- the stick ran out of space while
     // the archive was being written, as the release rig's full-stick

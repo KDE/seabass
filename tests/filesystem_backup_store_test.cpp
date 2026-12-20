@@ -80,9 +80,11 @@ struct PulledStick
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();
     fs::path root = seabass::testing::scratchRoot() / "seabass_filesystem_backup_store_test";
     fs::remove_all(root);
     fs::create_directories(root);
+    fs::create_directories(root / "PIONEER");  // a stick: it holds a library (paths::isStickRoot)
 
     fs::path backupsDir = root / "Seabass" / "backups";
     fs::path targetFile = root / "m.db";

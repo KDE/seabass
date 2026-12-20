@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -39,6 +40,25 @@ namespace seabass::infrastructure::paths
 {
 
 namespace fs = std::filesystem;
+
+// ---- making folders on a stick (#308) -------------------------------
+// Whether `root` is a stick's root as it is now: a folder that holds a library ("PIONEER" or
+// "Engine Library"), or is a mount of its own (another device than the folder it is in; on Windows a drive
+// root). A mount point that stays after the stick went (an fstab line, a stale empty folder) is neither.
+// The one rule for every writer that makes folders on a stick.
+bool isStickRoot(const fs::path &root, std::error_code &ec) noexcept;
+
+// Test seam: roots this accepts count as sticks, when they are folders, whatever they hold. A test whose
+// fake sticks are bare folders in its scratch area installs one (testing::everyScratchFolderIsAStick()).
+void setStickRootRuleForTesting(std::function<bool(const fs::path &root)> accepts);
+
+// Makes `folder` and the folders above it, as create_directories() does, for a folder on the stick whose root
+// is `stickRoot`, and only while that is a stick root (isStickRoot()): a stick that was pulled has no root any
+// more, and making it again would put folders, and the files that follow, on the computer's own disk, at the
+// mount point, where the next mount of the stick is meant to find nothing. Refused with no_such_device then.
+// An empty `stickRoot` says the folder is not on a stick, and it is made as ever (a local folder). Returns
+// true when `folder` is there afterwards.
+bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::error_code &ec) noexcept;
 
 // ---- on the stick -------------------------------------------------
 // A catalog path is the "PIONEER" or "Engine Library" folder; the stick
