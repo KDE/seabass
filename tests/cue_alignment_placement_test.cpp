@@ -20,14 +20,19 @@
 //           keeps its alignment when the placement is taken back
 //   tick    the row's tick is its staging (#225): ticking stages,
 //           unticking takes it back with any placement, a placed cue
-//           ticks its row, Move All Onto Nearest Beat stages every row
-//
+//           ticks its row, Select All stages every row
+//   refresh saved, what was written is off the list at once, before the
+//           read that follows, and stays off it after; one the save left
+//           alone stays listed
+//   playlist narrows the list only: Select All, Select None and the save
+//           take in what it does not show//
 // usage: cue_alignment_placement_test FIXTURE_DIR CASE
 
 #include <QCoreApplication>
 #include <QSignalSpy>
 #include <QVariantList>
 #include <QVariantMap>
+#include <sqlite3.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -232,7 +237,7 @@ void testPlace()
           "the cue is as listed");
 }
 
-void saveAndWait(const Stick &stick)
+void saveAndWait(const Stick &stick, int written = 2)
 {
     LibraryEditSession *session = sessionOf(stick);
     // As the page's EditSessionHost tells it.
@@ -246,7 +251,8 @@ void saveAndWait(const Stick &stick)
     const QVariantMap summary = finished.takeFirst().at(0).toMap();
     check(summary.value(QStringLiteral("error")).toString().isEmpty(),
           "saved without error: " + summary.value(QStringLiteral("error")).toString().toStdString());
-    check(summary.value(QStringLiteral("written")).toInt() == 2, "two tracks written");
+    check(summary.value(QStringLiteral("written")).toInt() == written,
+          std::to_string(written) + " written, said " + std::to_string(summary.value(QStringLiteral("written")).toInt()));
 }
 
 void testSave()
@@ -361,12 +367,104 @@ void testTick()
     p = firstPoint(c, key);
     check(!p.value("placed").toBool() && p.value("targetMs").toDouble() < 0, "the cue is as listed");
 
-    c.moveAllOntoNearestBeat();
+    c.tickAll(true);
     check(c.stagedCount() == c.tickableCount() && c.tickableCount() == 3, "every row that can be is staged");
     check(session->pendingCount() == 3, "one change a row");
     check(c.tickedCount() == 3, "and ticked");
     c.unstage();
-    check(c.stagedCount() == 0 && c.tickedCount() == 0 && session->pendingCount() == 0, "Unstage All takes all back");
+    check(c.stagedCount() == 0 && c.tickedCount() == 0 && session->pendingCount() == 0, "Select None takes all back");
+}
+
+// Saved, the list is read again: what was aligned is no longer on it, and
+// what is left is as it was.
+void testRefresh()
+{
+    const Stick stick = copyStick("placement_refresh");
+    CueAlignmentController c;
+    open(c, stick);
+    const int listed = c.tracks()->count();
+    c.tickAll(true);
+    QStringList aligned;
+    int points = 0;
+    for (int i = 0; i < listed; ++i) {
+        const QVariantMap row = c.tracks()->get(i);
+        if (row.value(QStringLiteral("staged")).toBool()) {
+            aligned << row.value(QStringLiteral("key")).toString();
+            points += row.value(QStringLiteral("offCount")).toInt();
+        }
+    }
+    check(aligned.size() == 3, "three rows staged");
+    saveAndWait(stick, points);
+    // Before the read after the save is in: its place then is not where
+    // the cue is now.
+    check(c.busy(), "the stick is being read again");
+    for (const QString &key : std::as_const(aligned)) {
+        check(rowOf(c, key) < 0, key.toStdString() + " is off the list at once");
+    }
+    c.cancelScan();
+    check(c.tracks()->count() == listed - aligned.size(), "and stays off it when that read is cancelled");
+    c.scan(stick.pioneer(), stick.engine());
+    waitIdle(c);
+    for (const QString &key : std::as_const(aligned)) {
+        check(rowOf(c, key) < 0, key.toStdString() + " is off the list");
+    }
+    check(c.tracks()->count() == listed - aligned.size(), "the others stay");
+    check(c.stagedCount() == 0 && c.tickedCount() == 0, "nothing staged or ticked");
+}
+
+// The playlist chosen narrows what is shown, not what is ticked or saved.
+void testPlaylist()
+{
+    const Stick stick = copyStick("placement_playlist");
+    // The fixture's one playlist holds every track: one listed track taken
+    // out of it in Engine, so that it holds only part of the list.
+    sqlite3 *db = nullptr;
+    check(sqlite3_open(pathToUtf8(stick.root / "Engine Library" / "Database2" / "m.db").c_str(), &db) == SQLITE_OK,
+          "the Engine library opens");
+    const int done = sqlite3_exec(db, "DELETE FROM PlaylistEntity WHERE trackId = 107", nullptr, nullptr, nullptr);
+    check(done == SQLITE_OK && sqlite3_changes(db) == 1, "a track out of the playlist");
+    sqlite3_close(db);
+    CueAlignmentController c;
+    open(c, stick);
+    const int all = c.tracks()->count();
+    for (const QString &name : c.playlistNames()) {
+        std::cout << "  playlist: " << name.toStdString() << " " << c.playlistTrackCounts().value(name).toInt() << "\n";
+    }
+    check(!c.playlistNames().isEmpty(), "the listed tracks' playlists are offered");
+    QString some;
+    for (const QString &name : c.playlistNames()) {
+        const int count = c.playlistTrackCounts().value(name).toInt();
+        if (count > 0 && count < all) {
+            some = name;
+        }
+    }
+    check(!some.isEmpty(), "one of them holds only part of the list");
+    c.setPlaylistName(some);
+    check(c.tracks()->count() == c.playlistTrackCounts().value(some).toInt() && c.tracks()->count() == all - 1
+              && rowOf(c, QStringLiteral("engine:107")) < 0,
+          "its tracks are listed, the one out of it is not");
+    c.tickAll(true);
+    const int ticked = c.stagedCount();
+    check(ticked > 1 && ticked == c.tickableCount() && ticked == c.tickedCount(), "Select All ticks every track");
+    check(c.hiddenTickedCount() == 1, "the one not shown with them, and says so");
+    check(sessionOf(stick)->pendingCount() == ticked, "all of them to be saved");
+    c.setPlaylistName({});
+    check(c.tracks()->count() == all && c.hiddenTickedCount() == 0, "All tracks lists every one again");
+    check(c.tracks()->get(rowOf(c, QStringLiteral("engine:107"))).value("ticked").toBool(),
+          "the one not shown has its tick");
+    check(c.tickedCount() == ticked, "and no tick is lost");
+    c.setPlaylistName(some);
+    c.tickAll(false);
+    check(c.stagedCount() == 0 && c.hiddenTickedCount() == 0 && sessionOf(stick)->pendingCount() == 0,
+          "Select None unticks those not shown too");
+    c.tickAll(true);
+    int written = 0;
+    const auto conn = QObject::connect(sessionOf(stick), &LibraryEditSession::changeApplied,
+                                       [&](const QString &id) { written += id == QStringLiteral("align-cues:engine:107"); });
+    saveAndWait(stick, ticked);
+    QObject::disconnect(conn);
+    check(written == 1, "Align writes the one not shown as well");
+    waitIdle(c);
 }
 
 }  // namespace
@@ -375,7 +473,7 @@ int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
     if (argc < 3) {
-        std::cerr << "usage: cue_alignment_placement_test FIXTURE_DIR points|place|save|mixed|tick\n";
+        std::cerr << "usage: cue_alignment_placement_test FIXTURE_DIR points|place|save|mixed|tick|refresh|playlist\n";
         return 2;
     }
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
@@ -398,6 +496,10 @@ int main(int argc, char **argv)
         testMixed();
     } else if (which == "tick") {
         testTick();
+    } else if (which == "refresh") {
+        testRefresh();
+    } else if (which == "playlist") {
+        testPlaylist();
     } else {
         std::cerr << "unknown case " << which << "\n";
         return 2;

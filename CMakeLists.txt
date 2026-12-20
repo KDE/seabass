@@ -5471,7 +5471,7 @@ if(TARGET seabass_edit)
     if(TARGET seabass_taglib)
         target_link_libraries(cue_alignment_placement_test PRIVATE seabass_taglib)
     endif()
-    foreach(_placement_case points place save mixed tick)
+    foreach(_placement_case points place save mixed tick refresh playlist)
         add_test(NAME cue_alignment_placement_${_placement_case}_test COMMAND cue_alignment_placement_test
             ${CMAKE_SOURCE_DIR}/tests/fixtures/cue-offsets ${_placement_case})
         set_tests_properties(cue_alignment_placement_${_placement_case}_test PROPERTIES LABELS "integration"

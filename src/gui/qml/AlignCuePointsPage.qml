@@ -21,15 +21,15 @@ import SeabassGui
 //
 // A row's tick is its staging (#225): ticked, its listed cue points are
 // staged onto their nearest beats; a cue placed by hand ticks its row.
-// Its highlight is the selection, apart from the tick: Stage Selected
-// stages the highlighted rows.
+// A checklist: the ticks are the only selection, and Select All and Select
+// None set them. No row is highlighted. The playlist picker only chooses
+// what is shown: the ticks, and what Align writes, go over every playlist.
 //
 // A row opens (#203; a click anywhere on its line, #225) to show each listed cue point on the track's own
 // beat grid (AlignCueTile), where a click places it on a beat, staged with
 // the rest. The focus, and so what the arrow keys do, is in one of two
 // places. On a row: Space opens or closes it, Right opens it, Left closes
-// it, Up and Down go to the row before or after (Shift extends the
-// highlight, Ctrl+Space toggles it). Tab walks the row's tick, then the
+// it, Up and Down go to the row before or after. Tab walks the row's tick, then the
 // tiles of an open row, then the next row's tick; Shift+Tab walks back.
 // On the tick, Right and Left open and close the row too. In a tile: Left
 // and Right pick a beat, Enter places the cue on it, Delete takes that
@@ -64,6 +64,12 @@ Page {
         rekordboxPath: root.rekordboxPath
         enginePath: root.enginePath
     }
+
+    readonly property string playlistName: root.controller.playlistName ?? ""
+    // The picker's list: every track, then the playlists of tracks listed.
+    readonly property var playlistPickerModel: [{name: "All tracks", count: ""}].concat(
+        (root.controller.playlistNames ?? []).map(n =>
+            ({name: n, count: root.controller.playlistTrackCounts[n] ?? 0})))
 
     function formatLabel(format) { return FormatLabels.label(format); }
     function plural(n, one, many) {
@@ -106,78 +112,9 @@ Page {
         }
         root.expandedKeys = keys;
     }
-    // The highlighted rows, by key (#225): what Stage Selected stages.
-    // Not the tick: highlighting stages nothing. A click highlights one
-    // row, Ctrl+click adds or drops one, Shift+click takes the range from
-    // the last row clicked; Up and Down move it, Shift+Up and Shift+Down
-    // extend it, Ctrl+Space toggles the focused row.
-    property var selectedKeys: ({})
-    property int selectionAnchor: -1
-    function isSelected(key) {
-        return root.selectedKeys[key] === true;
-    }
-    function keyAt(index) {
-        return root.controller.tracks.get(index).key;
-    }
-    function selectOnly(index) {
-        const keys = {};
-        keys[root.keyAt(index)] = true;
-        root.selectedKeys = keys;
-        root.selectionAnchor = index;
-    }
-    function toggleSelected(index) {
-        const keys = Object.assign({}, root.selectedKeys);
-        const key = root.keyAt(index);
-        if (keys[key] === true) {
-            delete keys[key];
-        } else {
-            keys[key] = true;
-        }
-        root.selectedKeys = keys;
-        root.selectionAnchor = index;
-    }
-    function selectRange(index) {
-        const from = root.selectionAnchor >= 0 ? root.selectionAnchor : index;
-        const keys = {};
-        for (let i = Math.min(from, index); i <= Math.max(from, index); ++i) {
-            keys[root.keyAt(i)] = true;
-        }
-        root.selectedKeys = keys;
-    }
-    function selectAll() {
-        const keys = {};
-        for (let i = 0; i < alignList.count; ++i) {
-            keys[root.keyAt(i)] = true;
-        }
-        root.selectedKeys = keys;
-    }
-    function selectNone() {
-        root.selectedKeys = {};
-        root.selectionAnchor = -1;
-    }
-    readonly property var selectedRows: {
-        const keys = root.selectedKeys;
-        const out = [];
-        for (let i = 0; i < alignList.count; ++i) {
-            if (keys[root.keyAt(i)] === true) {
-                out.push(i);
-            }
-        }
-        return out;
-    }
-    // Up or Down from a row: the highlight goes with the focus, or with
-    // Shift grows from where it started.
-    function stepTo(index, extend) {
-        if (index < 0 || index >= alignList.count) {
-            return;
-        }
-        if (extend) {
-            root.selectRange(index);
-        } else {
-            root.selectOnly(index);
-        }
-        root.focusRow(index);
-    }
+    // The focused row is framed for the keyboard only: a click puts the
+    // focus on its row too, and is no reason to mark it.
+    property bool focusByKeyboard: true
 
     function focusRow(index) {
         if (index < 0 || index >= alignList.count) {
@@ -272,20 +209,37 @@ Page {
                 wrapMode: Text.WordWrap
                 font.bold: true
                 text: alignList.count === 0
-                    ? "No cue point is off its beat by " + root.controller.toleranceMs + " ms or less."
+                    ? "No cue point " + (root.playlistName.length > 0 ? "in \"" + root.playlistName + "\" " : "")
+                      + "is off its beat by " + root.controller.toleranceMs + " ms or less."
                     : root.plural(root.controller.cuePointCount, "cue point", "cue points") + " off the beat in "
                       + root.plural(alignList.count, "track", "tracks")
                       + (root.controller.tickedCount > 0 ? ", " + root.controller.tickedCount + " ticked" : "")
+                      + ((root.controller.hiddenTickedCount ?? 0) > 0
+                         ? " (" + root.controller.hiddenTickedCount + " not shown)" : "")
+            }
+            PlaylistPickerCombo {
+                objectName: "playlistPicker"
+                visible: count > 1
+                Layout.minimumWidth: 140
+                enabled: !root.controller.busy && !root.controller.writing
+                model: root.playlistPickerModel
+                currentIndex: {
+                    const at = (root.controller.playlistNames ?? []).indexOf(root.playlistName);
+                    return at < 0 ? 0 : at + 1;
+                }
+                ToolTip.visible: hovered
+                ToolTip.text: "Show the tracks of one playlist. Align still moves everything ticked, shown or not."
+                onPlaylistPicked: (index, modelData) => {
+                    root.controller.playlistName = index === 0 ? "" : modelData.name;
+                }
             }
         }
 
-        // Five buttons, each its own (#225): the highlight (Select All,
-        // Select None), the highlighted rows (Stage Selected), every row
-        // (Move All Onto Nearest Beat, Unstage All).
+        // Select All and Select None: every track, shown or not.
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.tightSpacing
-            visible: root.controller.checked && alignList.count > 0
+            visible: root.controller.checked && (alignList.count > 0 || root.playlistName.length > 0)
             Button {
                 objectName: "expandAllButton"
                 flat: true
@@ -296,56 +250,24 @@ Page {
             Item { Layout.fillWidth: true }
             Button {
                 objectName: "selectAllButton"
-                flat: true
                 text: "Select All"
-                enabled: root.selectedRows.length < alignList.count
+                enabled: !root.controller.busy && !root.controller.writing
+                    && root.controller.tickedCount < root.controller.tickableCount
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
-                ToolTip.text: "Highlight every row, for Stage Selected. Nothing is ticked or staged."
-                onClicked: root.selectAll()
+                ToolTip.text: "Tick every track that can be aligned, in every playlist. Align moves their cue points "
+                    + "onto the nearest beats, backed up first."
+                onClicked: root.controller.tickAll(true)
             }
             Button {
                 objectName: "selectNoneButton"
                 flat: true
                 text: "Select None"
-                enabled: root.selectedRows.length > 0
-                ToolTip.visible: hovered
-                ToolTip.delay: 400
-                ToolTip.text: "Take the highlight off every row. What is ticked stays ticked."
-                onClicked: root.selectNone()
-            }
-            Button {
-                objectName: "stageSelectedButton"
-                text: "Stage Selected"
-                enabled: !root.controller.busy && !root.controller.writing && root.selectedRows.length > 0
-                ToolTip.visible: hovered
-                ToolTip.delay: 400
-                ToolTip.text: "Stage the listed cue points of the highlighted rows onto their nearest beats. A cue point "
-                    + "placed by hand stays where it was placed."
-                onClicked: root.controller.moveRowsOntoNearestBeat(root.selectedRows)
-            }
-            Button {
-                objectName: "moveAllButton"
-                text: "Move All Onto Nearest Beat"
-                highlighted: root.controller.stagedCount === 0
-                enabled: !root.controller.busy && !root.controller.writing
-                    && root.controller.tickedCount < root.controller.tickableCount
-                ToolTip.visible: hovered
-                ToolTip.delay: 400
-                ToolTip.text: "Stage every listed cue point onto its nearest beat, in every track that can be moved, "
-                    + "highlighted or not. A cue point placed by hand stays where it was placed. Align writes it, "
-                    + "backed up first."
-                onClicked: root.controller.moveAllOntoNearestBeat()
-            }
-            Button {
-                objectName: "unstageAllButton"
-                flat: true
-                text: "Unstage All"
                 enabled: !root.controller.busy && !root.controller.writing && root.controller.stagedCount > 0
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
-                ToolTip.text: "Take back everything staged here, in every row. Nothing was written."
-                onClicked: root.controller.unstage()
+                ToolTip.text: "Untick every track. Nothing was written."
+                onClicked: root.controller.tickAll(false)
             }
         }
 
@@ -405,10 +327,8 @@ Page {
                 width: ListView.view ? ListView.view.width : 0
                 height: rowColumn.implicitHeight + 2 * Theme.tightSpacing
                 radius: Theme.cornerRadius
-                readonly property bool highlighted: root.isSelected(key)
-                color: alignRow.highlighted ? Theme.mix(Theme.surface, Theme.accent, 0.22)
-                    : rowHover.hovered || alignRow.expanded ? Theme.rowHover : Theme.surface
-                border.width: alignRow.activeFocus ? 2 : 0
+                color: rowHover.hovered || alignRow.expanded ? Theme.rowHover : Theme.surface
+                border.width: alignRow.activeFocus && root.focusByKeyboard ? 2 : 0
                 border.color: Theme.accent
                 // Tab meets the row's tick (and its tiles), not the row: the
                 // tick opens (Right) and closes (Left) the row too.
@@ -449,18 +369,17 @@ Page {
                     return false;
                 }
                 Keys.onPressed: (event) => {
-                    if (event.key === Qt.Key_Space && (event.modifiers & Qt.ControlModifier)) {
-                        root.toggleSelected(alignRow.index);
-                    } else if (event.key === Qt.Key_Space) {
+                    root.focusByKeyboard = true;
+                    if (event.key === Qt.Key_Space) {
                         root.setExpanded(alignRow.key, !alignRow.expanded);
                     } else if (event.key === Qt.Key_Right) {
                         root.setExpanded(alignRow.key, true);
                     } else if (event.key === Qt.Key_Left) {
                         root.setExpanded(alignRow.key, false);
                     } else if (event.key === Qt.Key_Down) {
-                        root.stepTo(alignRow.index + 1, (event.modifiers & Qt.ShiftModifier) !== 0);
+                        root.focusRow(alignRow.index + 1);
                     } else if (event.key === Qt.Key_Up) {
-                        root.stepTo(alignRow.index - 1, (event.modifiers & Qt.ShiftModifier) !== 0);
+                        root.focusRow(alignRow.index - 1);
                     } else if (event.key === Qt.Key_Tab) {
                         // The row's own boxes first (its tick, then its tiles).
                         if (!(rowTickBox.enabled && rowTickBox.visible)
@@ -487,16 +406,10 @@ Page {
                     width: parent.width
                     height: rowColumn.y + rowLayout.height
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: (mouse) => {
+                    onClicked: {
+                        root.focusByKeyboard = false;
                         alignRow.forceActiveFocus();
-                        if (mouse.modifiers & Qt.ControlModifier) {
-                            root.toggleSelected(alignRow.index);
-                        } else if (mouse.modifiers & Qt.ShiftModifier) {
-                            root.selectRange(alignRow.index);
-                        } else {
-                            root.selectOnly(alignRow.index);
-                            root.setExpanded(alignRow.key, !alignRow.expanded);
-                        }
+                        root.setExpanded(alignRow.key, !alignRow.expanded);
                     }
                 }
 
@@ -646,7 +559,10 @@ Page {
                                 playbackController: root.playbackController
                                 controller: root.controller
                                 placeable: !alignRow.sameOffset && !root.controller.writing
-                                onBackRequested: alignRow.forceActiveFocus()
+                                onBackRequested: {
+                                    root.focusByKeyboard = true;
+                                    alignRow.forceActiveFocus();
+                                }
                                 onTabRequested: (forward) => alignList.focusNextBox(alignRow.index, forward ? 1 : -1)
                             }
                         }
@@ -661,8 +577,11 @@ Page {
                 iconName: "checkmark"
                 tone: "good"
                 text: root.controller.tracksMeasured === 0 ? "No track here has both cue points and a beat grid."
-                                                           : "Every cue point is on its beat, or far from one."
+                    : root.playlistName.length > 0 ? "Every cue point in this playlist is on its beat, or far from one."
+                    : "Every cue point is on its beat, or far from one."
                 detail: root.controller.tracksMeasured === 0 ? ""
+                    : root.playlistName.length > 0 ? "Only \"" + root.playlistName + "\" is shown. "
+                      + "Choose All tracks to see the rest."
                     : root.plural(root.controller.tracksMeasured, "track", "tracks") + " with cue points checked. "
                       + "Move the slider to look further from the beat."
             }

@@ -20,6 +20,8 @@
 
 #include "application/path_key.hpp"
 #include "application/phased_progress.hpp"
+#include "domain/mp3_lead_in.hpp"
+#include "domain/playlist_names.hpp"
 #include "gui/edit/changes/align_cues_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
 #include "gui/edit/edit_session_registry.hpp"
@@ -28,7 +30,6 @@
 #include "gui/main_thread_shared.hpp"
 #include "gui/qt_progress_reporter.hpp"
 #include "gui/seabass_settings.hpp"
-#include "domain/mp3_lead_in.hpp"
 #include "infrastructure/audio/mp3_lead_in_reader.hpp"
 #include "infrastructure/engine/engine_library_layout.hpp"
 #include "infrastructure/engine/libdjinterop_beat_grid_reader.hpp"
@@ -156,7 +157,7 @@ std::optional<double> placedBeatMs(const MeasuredTrack &measured, int point, int
 }
 
 // The track's cues on its grid's timeline, as a staged change hands them
-// over: with Stage Selected every listed point on its own beat, then each
+// over: with its tick every listed point on its own beat, then each
 // placed point on the beat it was placed on. A loop whose start moves
 // keeps its length unless its end was moved too. Nullopt when a placement
 // would put a cue before the track's start or a loop's end before its
@@ -601,16 +602,40 @@ void CueAlignmentController::setToleranceMs(int ms)
     relist();
 }
 
+void CueAlignmentController::setPlaylistName(const QString &name)
+{
+    if (name == m_playlistName) {
+        return;
+    }
+    m_playlistName = name;
+    relist();
+}
+
 void CueAlignmentController::relist()
 {
     std::vector<CueAlignmentListModel::Row> rows;
-    QSet<QString> listed;
+    m_hidden.clear();
+    domain::PlaylistNames names;
+    std::map<QString, int> counts;
     if (m_result) {
+        for (const MeasuredTrack &measured : m_result->tracks) {
+            for (const domain::PlaylistMembership &playlist : measured.track.playlists) {
+                names.count(playlist);
+            }
+        }
+        const std::string chosen = m_playlistName.toStdString();
         for (std::size_t i = 0; i < m_result->tracks.size(); ++i) {
             const MeasuredTrack &measured = m_result->tracks[i];
+            if (m_written.contains(measured.key)) {
+                continue;
+            }
             const std::vector<domain::CueBeatDistance> off = domain::offBeatWithin(measured.alignment, m_toleranceMs);
             if (off.empty()) {
                 continue;
+            }
+            const std::set<std::string> in = names.named(measured.track.playlists);
+            for (const std::string &playlist : in) {
+                ++counts[QString::fromStdString(playlist)];
             }
             CueAlignmentListModel::Row row;
             row.track = i;
@@ -634,11 +659,25 @@ void CueAlignmentController::relist()
             row.staged = m_staged.contains(measured.key);
             row.placed = m_placed.value(measured.key);
             row.alignAll = m_alignAll.contains(measured.key);
-            listed.insert(measured.key);
-            rows.push_back(std::move(row));
+            (chosen.empty() || in.count(chosen) > 0 ? rows : m_hidden).push_back(std::move(row));
         }
     }
+    if (!m_playlistName.isEmpty()) {
+        // Still the one chosen with none of its tracks left to align.
+        counts.try_emplace(m_playlistName, 0);
+    }
+    QStringList playlistNames;
+    QVariantMap playlistTrackCounts;
+    for (const auto &[name, count] : counts) {
+        playlistNames << name;
+        playlistTrackCounts.insert(name, count);
+    }
     m_model.reset(m_result, std::move(rows));
+    if (playlistNames != m_playlistNames || playlistTrackCounts != m_playlistTrackCounts) {
+        m_playlistNames = std::move(playlistNames);
+        m_playlistTrackCounts = std::move(playlistTrackCounts);
+        emit playlistNamesChanged();
+    }
     emit listChanged();
 }
 
@@ -653,23 +692,26 @@ int CueAlignmentController::cuePointCount() const
 
 int CueAlignmentController::tickableCount() const
 {
-    return static_cast<int>(std::count_if(m_model.rows().begin(), m_model.rows().end(), [this](const auto &row) {
-        return !m_model.trackOf(row).held();
-    }));
+    const auto tickable = [this](const auto &row) { return !m_model.trackOf(row).held(); };
+    return static_cast<int>(std::count_if(m_model.rows().begin(), m_model.rows().end(), tickable)
+                            + std::count_if(m_hidden.begin(), m_hidden.end(), tickable));
 }
 
 namespace
 {
 
-// The audio files of the listed rows, held back or not.
-std::set<std::string> songsOf(const CueAlignmentListModel &model, bool held)
+// The audio files of the model's rows and the hidden ones, held back or not.
+std::set<std::string> songsOf(const CueAlignmentListModel &model,
+                              const std::vector<CueAlignmentListModel::Row> &hidden, bool held)
 {
     std::set<std::string> songs;
-    for (const auto &row : model.rows()) {
-        const MeasuredTrack &measured = model.trackOf(row);
-        if (measured.held() == held) {
-            songs.insert(measured.track.filePath.empty() ? measured.key.toStdString()
-                                                         : application::normalizedPathKey(measured.track.filePath));
+    for (const auto *rows : {&model.rows(), &hidden}) {
+        for (const auto &row : *rows) {
+            const MeasuredTrack &measured = model.trackOf(row);
+            if (measured.held() == held) {
+                songs.insert(measured.track.filePath.empty() ? measured.key.toStdString()
+                                                             : application::normalizedPathKey(measured.track.filePath));
+            }
         }
     }
     return songs;
@@ -679,15 +721,15 @@ std::set<std::string> songsOf(const CueAlignmentListModel &model, bool held)
 
 int CueAlignmentController::alignableSongCount() const
 {
-    return static_cast<int>(songsOf(m_model, false).size());
+    return static_cast<int>(songsOf(m_model, m_hidden, false).size());
 }
 
 int CueAlignmentController::heldSongCount() const
 {
     // A song one library can align is counted there, not here as well.
-    const std::set<std::string> alignable = songsOf(m_model, false);
+    const std::set<std::string> alignable = songsOf(m_model, m_hidden, false);
     int count = 0;
-    for (const std::string &song : songsOf(m_model, true)) {
+    for (const std::string &song : songsOf(m_model, m_hidden, true)) {
         count += alignable.count(song) == 0 ? 1 : 0;
     }
     return count;
@@ -695,7 +737,14 @@ int CueAlignmentController::heldSongCount() const
 
 int CueAlignmentController::tickedCount() const
 {
-    return static_cast<int>(std::count_if(m_model.rows().begin(), m_model.rows().end(), [](const auto &row) { return row.staged; }));
+    return hiddenTickedCount()
+        + static_cast<int>(std::count_if(m_model.rows().begin(), m_model.rows().end(),
+                                         [](const auto &row) { return row.staged; }));
+}
+
+int CueAlignmentController::hiddenTickedCount() const
+{
+    return static_cast<int>(std::count_if(m_hidden.begin(), m_hidden.end(), [](const auto &row) { return row.staged; }));
 }
 
 int CueAlignmentController::stagedCount() const
@@ -724,6 +773,7 @@ void CueAlignmentController::scan(const QString &rekordboxPath, const QString &e
     AsyncRequest<std::shared_ptr<const CueAlignmentScan>>::Ending ending;
     ending.result = [this](std::shared_ptr<const CueAlignmentScan> &&result) {
         m_result = std::move(result);
+        m_written.clear();
         emit scanChanged();
         relist();
     };
@@ -816,44 +866,37 @@ void CueAlignmentController::setTicked(int row, bool ticked)
 
 void CueAlignmentController::tickAll(bool ticked)
 {
-    if (ticked) {
-        moveAllOntoNearestBeat();
-    } else {
+    if (!ticked) {
         unstage();
+        return;
     }
-}
-
-void CueAlignmentController::moveAllOntoNearestBeat()
-{
-    QVariantList rows;
-    for (int i = 0; i < m_model.count(); ++i) {
-        rows.append(i);
-    }
-    moveRowsOntoNearestBeat(rows);
-}
-
-void CueAlignmentController::moveRowsOntoNearestBeat(const QVariantList &rows)
-{
     setErrorMessage({});
     if (!m_result || !sessionToStageIn()) {
         return;
     }
-    for (const QVariant &value : rows) {
-        const int i = value.toInt();
-        if (i < 0 || i >= m_model.count()) {
-            continue;
-        }
-        const CueAlignmentListModel::Row &row = m_model.rows()[static_cast<std::size_t>(i)];
+    // False when the session would not take it; it said why (another
+    // page's edits are staged).
+    const auto tick = [this](const CueAlignmentListModel::Row &row, const auto &stage) {
         const MeasuredTrack &measured = m_model.trackOf(row);
         if (row.alignAll || measured.held()) {
-            continue;
+            return true;
         }
         m_alignAll.insert(measured.key);
-        if (!stageRow(i)) {
-            // The session said why (another page's edits are staged).
+        if (!stage()) {
             m_alignAll.remove(measured.key);
-            break;
+            return false;
         }
+        return true;
+    };
+    bool taken = true;
+    for (int i = 0; taken && i < m_model.count(); ++i) {
+        taken = tick(m_model.rows()[static_cast<std::size_t>(i)], [&] { return stageRow(i); });
+    }
+    for (std::size_t i = 0; taken && i < m_hidden.size(); ++i) {
+        CueAlignmentListModel::Row &row = m_hidden[i];
+        taken = tick(row, [&] { return stageTrack(row); });
+        row.staged = m_staged.contains(m_model.trackOf(row).key);
+        row.alignAll = m_alignAll.contains(m_model.trackOf(row).key);
     }
     emit listChanged();
 }
@@ -888,24 +931,32 @@ void CueAlignmentController::attachSession()
     connect(m_session, &LibraryEditSession::stateChanged, this, &CueAlignmentController::writingChanged);
     connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
         const QString prefix = QStringLiteral("align-cues:");
-        if (changeId.startsWith(prefix) && m_staged.remove(changeId.mid(prefix.size()))) {
-            m_placed.remove(changeId.mid(prefix.size()));
-            m_alignAll.remove(changeId.mid(prefix.size()));
+        const QString key = changeId.startsWith(prefix) ? changeId.mid(prefix.size()) : QString();
+        if (!key.isEmpty() && m_staged.remove(key)) {
+            m_placed.remove(key);
+            m_alignAll.remove(key);
             m_rescanAfterSave = true;
+            m_written.insert(key);
         }
         // A save undone puts the cue points back where they were.
         if (changeId == QStringLiteral("undo:last-save")) {
+            m_written.clear();
             m_rescanAfterSave = true;
         }
     });
     connect(m_session, &LibraryEditSession::saveFinished, this, [this](const QVariantMap &) {
         // What was written is read again: the cues are where they went,
-        // and the list says what is left.
+        // and the list says what is left. At once without what was
+        // written: that read takes a while on a stick, may be cancelled
+        // or fail, and the old places are not where the cues are now.
+        // A track the save left alone is where it was.
+        for (const QString &id : m_session->lastSkippedIds()) {
+            m_written.remove(id.mid(QStringLiteral("align-cues:").size()));
+        }
+        relist();
         if (m_rescanAfterSave) {
             m_rescanAfterSave = false;
             scan(m_rekordboxPath, m_enginePath);
-        } else {
-            relist();
         }
     });
     connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
@@ -921,6 +972,16 @@ void CueAlignmentController::attachSession()
 bool CueAlignmentController::stageRow(int row)
 {
     const CueAlignmentListModel::Row &r = m_model.rows()[static_cast<std::size_t>(row)];
+    if (!stageTrack(r)) {
+        return false;
+    }
+    const QString key = m_model.trackOf(r).key;
+    m_model.setPlacement(row, m_placed.value(key), m_alignAll.contains(key), true);
+    return true;
+}
+
+bool CueAlignmentController::stageTrack(const CueAlignmentListModel::Row &r)
+{
     const MeasuredTrack &measured = m_model.trackOf(r);
     const bool alignAll = m_alignAll.contains(measured.key);
     const std::map<int, int> placed = m_placed.value(measured.key);
@@ -940,7 +1001,6 @@ bool CueAlignmentController::stageRow(int row)
         return false;
     }
     m_staged.insert(measured.key);
-    m_model.setPlacement(row, placed, alignAll, true);
     return true;
 }
 

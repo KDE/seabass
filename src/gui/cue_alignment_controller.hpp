@@ -124,8 +124,8 @@ public:
         std::vector<int> listed;
         // Points put on a beat by hand: point -> beats from its own.
         std::map<int, int> placed;
-        // Staged by Stage Selected: every listed point onto its own beat
-        // unless placed.
+        // Staged by its tick: every listed point onto its own beat unless
+        // placed.
         bool alignAll = false;
     };
 
@@ -180,18 +180,28 @@ class CueAlignmentController : public QObject
     // milliseconds, 2 to maximumToleranceMs. Kept in the settings.
     Q_PROPERTY(int toleranceMs READ toleranceMs WRITE setToleranceMs NOTIFY toleranceChanged)
     Q_PROPERTY(int maximumToleranceMs READ maximumToleranceMs CONSTANT)
+    // The playlist the list shows, "" for every track. Only a view:
+    // Select All, Select None and the save take in every track off its
+    // beat, shown or not, and a tick holds when another playlist is shown.
+    Q_PROPERTY(QString playlistName READ playlistName WRITE setPlaylistName NOTIFY listChanged)
+    // The playlists with a track listed at the tolerance set (and the one
+    // chosen, whatever is left of it), and how many each has.
+    Q_PROPERTY(QStringList playlistNames READ playlistNames NOTIFY playlistNamesChanged)
+    Q_PROPERTY(QVariantMap playlistTrackCounts READ playlistTrackCounts NOTIFY playlistNamesChanged)
     // Over every library read: tracks with cue points, and those of them
     // with a beat grid to measure against.
     Q_PROPERTY(int tracksWithCues READ tracksWithCues NOTIFY scanChanged)
     Q_PROPERTY(int tracksMeasured READ tracksMeasured NOTIFY scanChanged)
-    // Of the tracks listed: the cue points listed, the tracks that can be
-    // ticked (not the ones whose cues are all off by one amount), and the
-    // ticked and staged ones.
+    // The cue points listed. Over every track at the tolerance set, shown
+    // or not: those that can be ticked (not the ones whose cues are all off
+    // by one amount), the ticked and staged ones, and how many of the
+    // ticked the playlist chosen leaves out of sight.
     Q_PROPERTY(int cuePointCount READ cuePointCount NOTIFY listChanged)
     Q_PROPERTY(int tickableCount READ tickableCount NOTIFY listChanged)
     Q_PROPERTY(int tickedCount READ tickedCount NOTIFY listChanged)
+    Q_PROPERTY(int hiddenTickedCount READ hiddenTickedCount NOTIFY listChanged)
     Q_PROPERTY(int stagedCount READ stagedCount NOTIFY listChanged)
-    // The same listed rows counted in audio files, for Library Health's
+    // The same rows, shown or not, counted in audio files, for Library Health's
     // card: one song is a row in every library that holds it, and a count
     // of rows read as two or three times the problem there is. Songs that
     // can be aligned; songs whose every row is held back (a shifted grid,
@@ -222,11 +232,16 @@ public:
     int toleranceMs() const { return m_toleranceMs; }
     void setToleranceMs(int ms);
     int maximumToleranceMs() const { return MaximumToleranceMs; }
+    QString playlistName() const { return m_playlistName; }
+    void setPlaylistName(const QString &name);
+    QStringList playlistNames() const { return m_playlistNames; }
+    QVariantMap playlistTrackCounts() const { return m_playlistTrackCounts; }
     int tracksWithCues() const { return m_result ? m_result->tracksWithCues : 0; }
     int tracksMeasured() const { return m_result ? m_result->tracksMeasured : 0; }
     int cuePointCount() const;
     int tickableCount() const;
     int tickedCount() const;
+    int hiddenTickedCount() const;
     int stagedCount() const;
     int alignableSongCount() const;
     int heldSongCount() const;
@@ -240,20 +255,15 @@ public:
     // placed); unticked, nothing of it is staged, placements included.
     // A row with a cue placed by hand is ticked too.
     Q_INVOKABLE void setTicked(int row, bool ticked);
-    // Every row that can be ticked, or none.
+    // Select All and Select None: every track that can be ticked, shown
+    // or not, or none. A cue point placed by hand stays where it was placed.
     Q_INVOKABLE void tickAll(bool ticked);
-    // "Move All Onto Nearest Beat": every row that can be moved staged
-    // with its listed cue points on their own beats.
-    Q_INVOKABLE void moveAllOntoNearestBeat();
-    // "Stage Selected": the same for the rows given (the page's
-    // highlighted ones); a held row among them is left alone.
-    Q_INVOKABLE void moveRowsOntoNearestBeat(const QVariantList &rows);
     // Takes back everything this page staged.
     Q_INVOKABLE void unstage();
     // One listed cue point (`point`, as cuePoints names it) of a row put
     // on a beat by hand (#203): its own beat, or up to
     // MaximumPlacementBeats either side. The track is staged at once,
-    // with any other point placed or, if Stage Selected staged it, on
+    // with any other point placed or, if its tick staged it, on
     // its own beat. False, with nothing changed, for a held row, a point
     // not listed, a beat past the reach, or a session that will not take
     // it (errorMessage says why).
@@ -267,6 +277,7 @@ signals:
     void writingChanged();
     void scanChanged();
     void listChanged();
+    void playlistNamesChanged();
     void toleranceChanged();
     void errorMessageChanged();
     void scanProgressChanged();
@@ -276,11 +287,13 @@ private:
     void setErrorMessage(const QString &message);
     std::shared_ptr<QtProgressReporter> makeReporter();
     void setScanProgress(int current, int total, const QString &label);
-    // The rows the scan gives at the tolerance set, ticks and staged marks
-    // kept for the tracks still listed.
+    // The rows the scan gives at the tolerance set, of the playlist chosen,
+    // ticks and staged marks kept for the tracks still listed.
     void relist();
-    // Stages the row's track as its placements and Stage Selected say;
+    // Stages the track of a row, shown or not, as its placements and its tick say;
     // false when the session would not take it.
+    bool stageTrack(const CueAlignmentListModel::Row &row);
+    // That for a row shown, and the row with it.
     bool stageRow(int row);
     // Takes the row's staged change back, placements and all.
     void unstageRow(int row);
@@ -297,9 +310,17 @@ private:
     int m_toleranceMs = DefaultToleranceMs;
     std::shared_ptr<const CueAlignmentScan> m_result;
     CueAlignmentListModel m_model;
+    // The rows the playlist chosen leaves out of m_model.
+    std::vector<CueAlignmentListModel::Row> m_hidden;
     QSet<QString> m_staged;  // keys
     QHash<QString, std::map<int, int>> m_placed;  // key -> point -> beats from its own
-    QSet<QString> m_alignAll;                     // keys staged by Stage Selected
+    QSet<QString> m_alignAll;                     // keys staged by their tick
+    // Keys a save wrote since the last read: off the list at once, until
+    // the read after it says where their cues are.
+    QSet<QString> m_written;
+    QString m_playlistName;
+    QStringList m_playlistNames;
+    QVariantMap m_playlistTrackCounts;
     QPointer<LibraryEditSession> m_session;
     bool m_rescanAfterSave = false;
     AsyncRequest<std::shared_ptr<const CueAlignmentScan>> m_scan{this, [this] { emit busyChanged(); }};

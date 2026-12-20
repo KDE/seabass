@@ -219,8 +219,8 @@ TestCase {
         compare(o.c.stagedCount, 2);
         compare(JSON.stringify(rows(o.c)), stagedRows);
 
-        mouseClick(findChild(o.page, "unstageAllButton"));
-        compare(o.c.stagedCount, 0, "Unstage All");
+        mouseClick(findChild(o.page, "selectNoneButton"));
+        compare(o.c.stagedCount, 0, "Select None");
         o.c.scan(stick + "/PIONEER", stick + "/Engine Library");
         tryVerify(() => o.c.checked && !o.c.busy && o.c.toleranceMs === 10, 120000,
                   "with nothing staged the saved tolerance is taken");
@@ -230,21 +230,21 @@ TestCase {
     // Ticked, staged and saved: the listed cue points of the ticked tracks
     // are on their beats when the stick is read again, in rekordbox's
     // analysis file and in Engine's row, and what was not ticked is as it
-    // was. Staged, the tolerance holds still; Unstage All takes it back
+    // was. Staged, the tolerance holds still; Select None takes it back
     // with nothing written.
     function test_stagedTracksAreAlignedBySave() {
         const o = openOn(freshStick());
         o.c.toleranceMs = 100;
         const before = byKey(o.c);
-        const unstageAll = findChild(o.page, "unstageAllButton");
-        compare(unstageAll.enabled, false, "nothing staged");
+        const selectNone = findChild(o.page, "selectNoneButton");
+        compare(selectNone.enabled, false, "nothing staged");
         const index = key => rows(o.c).findIndex(row => row.key === key);
         o.c.setTicked(index("rekordbox:102"), true);
         o.c.setTicked(index("engine:107"), true);
         compare(o.c.tickedCount, 2);
         compare(o.c.stagedCount, 2);
         compare(o.c.errorMessage, "");
-        compare(unstageAll.enabled, true);
+        compare(selectNone.enabled, true);
         const session = EditSessionRegistry.sessionFor(o.libraryId);
         compare(session.pendingCount, 2);
         compare(byKey(o.c)["engine:107"].staged, true);
@@ -252,8 +252,8 @@ TestCase {
         o.c.toleranceMs = 10;
         compare(o.c.toleranceMs, 100);
 
-        mouseClick(unstageAll);
-        compare(o.c.stagedCount, 0, "Unstage All");
+        mouseClick(selectNone);
+        compare(o.c.stagedCount, 0, "Select None");
         compare(session.pendingCount, 0);
         compare(o.c.tickedCount, 0, "and unticked");
         o.c.setTicked(index("rekordbox:102"), true);
@@ -1083,14 +1083,14 @@ TestCase {
         verify(Math.abs(wave.viewSpanMs - 4 * beatMs) < 1);
     }
 
-    // #225 (4): Move All Onto Nearest Beat stages every cue of every row
+    // #225 (4): Select All stages every cue of every row
     // that can be moved, and the Align count says so.
-    function test_moveAllStagesEveryCue() {
+    function test_selectAllStagesEveryCue() {
         const o = openOn(freshStick());
         o.c.toleranceMs = 100;
-        const button = findChild(o.page, "moveAllButton");
+        const button = findChild(o.page, "selectAllButton");
         verify(button !== null);
-        compare(button.text, "Move All Onto Nearest Beat");
+        compare(button.text, "Select All");
         mouseClick(button);
         compare(o.c.stagedCount, o.c.tickableCount);
         compare(o.c.stagedCount, 3);
@@ -1105,7 +1105,7 @@ TestCase {
                 }
             }
         }
-        mouseClick(findChild(o.page, "unstageAllButton"));
+        mouseClick(findChild(o.page, "selectNoneButton"));
         compare(o.c.stagedCount, 0);
         compare(findChild(o.page, "saveOverlay").pendingCount, 0);
     }
@@ -1156,127 +1156,112 @@ TestCase {
         compare(findChild(o.page, "saveOverlay").pendingCount, 1);
     }
 
-    // The five buttons (#225, Sebastian): selection is the row's
-    // highlight, apart from its tick. Select All and Select None set the
-    // highlight only; Stage Selected stages the highlighted rows; Move
-    // All Onto Nearest Beat and Unstage All act on every row.
-    function highlightedKeys(o) {
-        return rows(o.c).map(r => r.key).filter(key => o.page.isSelected(key)).sort();
-    }
     function tickedKeys(o) {
         return rows(o.c).filter(r => r.ticked).map(r => r.key).sort();
     }
 
-    // A click highlights one row, Ctrl+click adds or drops one,
-    // Shift+click takes the range; Up and Down move it, with Shift they
-    // extend it, Ctrl+Space toggles the focused row. None of it ticks.
-    function test_rowsAreHighlightedByClicksAndKeys() {
+    // A checklist: Select All ticks every row that can be, Select None
+    // unticks them. A cue placed by hand keeps its place.
+    function test_selectAllAndNoneSetTheTicks() {
+        const o = openOn(freshStick());
+        o.c.toleranceMs = 100;
+        const all = findChild(o.page, "selectAllButton");
+        const none = findChild(o.page, "selectNoneButton");
+        compare(none.enabled, false, "nothing to untick");
+        const placed = byKey(o.c)["rekordbox:102"].cuePoints[0];
+        verify(o.c.placeCue(rows(o.c).findIndex(r => r.key === "rekordbox:102"), placed.point, 1));
+        verify(waitForPolish(testCase.Window.window));
+        mouseClick(all);
+        compare(tickedKeys(o), ["engine:107", "rekordbox:102", "rekordbox:105"], "every row that can be aligned");
+        for (const key of tickedKeys(o)) {
+            compare(findChild(rowItem(o, key), "rowTick").checked, true, key + " shows its tick");
+        }
+        compare(byKey(o.c)["rekordbox:102"].cuePoints[0].placedBeats, 1, "the placed cue keeps its place");
+        compare(findChild(o.page, "saveOverlay").pendingCount, 3);
+        compare(all.enabled, false, "no more to tick");
+        mouseClick(none);
+        compare(tickedKeys(o), []);
+        compare(findChild(o.page, "saveOverlay").pendingCount, 0);
+    }
+
+    // A click opens the row and marks nothing: no highlight, no frame.
+    // The frame is the keyboard's.
+    function test_aClickHighlightsNothing() {
         const o = openOn(freshStick());
         o.c.toleranceMs = 100;
         const keys = rows(o.c).map(r => r.key);
-        verify(keys.length >= 4);
+        const row = rowItem(o, keys[0]);
         verify(waitForPolish(testCase.Window.window));
-        mouseClick(findChild(rowItem(o, keys[0]), "rowTitle"));
-        compare(highlightedKeys(o), [keys[0]].sort(), "a click highlights the row");
-        compare(rowItem(o, keys[0]).highlighted, true);
+        mouseClick(findChild(row, "rowTitle"));
+        compare(row.expanded, true);
+        verify(Qt.colorEqual(row.color, Theme.rowHover), "the open row's own colour: " + row.color);
+        compare(row.border.width, 0);
         verify(waitForPolish(testCase.Window.window));
-        mouseClick(findChild(rowItem(o, keys[2]), "rowTitle"), 5, 5, Qt.LeftButton, Qt.ControlModifier);
-        compare(highlightedKeys(o), [keys[0], keys[2]].sort(), "Ctrl+click adds one");
-        compare(rowItem(o, keys[2]).expanded, false, "and does not open it");
-        verify(waitForPolish(testCase.Window.window));
-        mouseClick(findChild(rowItem(o, keys[0]), "rowTitle"), 5, 5, Qt.LeftButton, Qt.ControlModifier);
-        compare(highlightedKeys(o), [keys[2]], "Ctrl+click drops one");
-        verify(waitForPolish(testCase.Window.window));
-        // The row last clicked (keys[0]) is where a range starts.
-        mouseClick(findChild(rowItem(o, keys[2]), "rowTitle"), 5, 5, Qt.LeftButton, Qt.ShiftModifier);
-        compare(highlightedKeys(o), [keys[0], keys[1], keys[2]].sort(), "Shift+click takes the range");
-        rowItem(o, keys[0]).forceActiveFocus();
+        mouseClick(findChild(row, "rowTitle"));
+        mouseMove(o.page, 2, 2);
+        tryVerify(() => Qt.colorEqual(row.color, Theme.surface), 2000, "closed, as before it was clicked: " + row.color);
+        compare(row.border.width, 0);
         keyClick(Qt.Key_Down);
-        compare(highlightedKeys(o), [keys[1]], "Down moves the highlight");
-        keyClick(Qt.Key_Down, Qt.ShiftModifier);
-        compare(highlightedKeys(o), [keys[1], keys[2]].sort(), "Shift+Down extends it");
-        keyClick(Qt.Key_Space, Qt.ControlModifier);
-        compare(highlightedKeys(o), [keys[1]], "Ctrl+Space toggles the focused row");
-        compare(o.c.stagedCount, 0, "highlighting ticks nothing");
+        compare(rowItem(o, keys[1]).activeFocus, true, "the keys go on from the row clicked");
+        compare(rowItem(o, keys[1]).border.width, 2, "framed for the keyboard");
     }
 
-    function test_selectAllHighlightsEveryRowAndTicksNone() {
+    // Saved, the aligned track leaves the list at once, while the stick is
+    // still being read again.
+    function test_anAlignedTrackLeavesTheListWithTheSave() {
         const o = openOn(freshStick());
         o.c.toleranceMs = 100;
-        const button = findChild(o.page, "selectAllButton");
-        verify(button !== null);
-        compare(button.text, "Select All");
-        mouseClick(button);
-        compare(highlightedKeys(o), rows(o.c).map(r => r.key).sort(), "every row highlighted");
-        compare(o.c.stagedCount, 0, "nothing ticked or staged");
-        compare(findChild(o.page, "saveOverlay").pendingCount, 0);
+        o.c.setTicked(rows(o.c).findIndex(r => r.key === "rekordbox:102"), true);
+        const before = o.list.count;
+        // As the save ends: the read after it has not come in yet.
+        let atOnce = -1;
+        const look = () => { atOnce = o.list.count; };
+        const session = EditSessionRegistry.sessionFor(o.libraryId);
+        session.saveFinished.connect(look);
+        saveAndWait(o);
+        session.saveFinished.disconnect(look);
+        compare(atOnce, before - 1, "gone as the save ends");
+        tryVerify(() => !o.c.busy, 120000);
+        compare(o.list.count, before - 1, "and after the read");
+        compare(byKey(o.c)["rekordbox:102"], undefined);
     }
 
-    function test_selectNoneClearsTheHighlightAndKeepsTheTicks() {
-        const o = openOn(freshStick());
-        o.c.toleranceMs = 100;
-        const index = key => rows(o.c).findIndex(row => row.key === key);
-        o.c.setTicked(index("rekordbox:102"), true);
-        mouseClick(findChild(o.page, "selectAllButton"));
-        const button = findChild(o.page, "selectNoneButton");
-        verify(button !== null);
-        compare(button.text, "Select None");
-        mouseClick(button);
-        compare(highlightedKeys(o), [], "nothing highlighted");
-        compare(tickedKeys(o), ["rekordbox:102"], "the tick stays");
-        compare(findChild(o.page, "saveOverlay").pendingCount, 1);
-    }
-
-    function test_stageSelectedStagesTheHighlightedRows() {
-        const o = openOn(freshStick());
-        o.c.toleranceMs = 100;
-        const index = key => rows(o.c).findIndex(row => row.key === key);
-        // A cue placed by hand first: Stage Selected keeps its place.
-        const placed = byKey(o.c)["rekordbox:102"].cuePoints[0];
-        verify(o.c.placeCue(index("rekordbox:102"), placed.point, 1));
-        verify(waitForPolish(testCase.Window.window));
-        mouseClick(findChild(rowItem(o, "rekordbox:102"), "rowTitle"), 5, 5, Qt.LeftButton, Qt.ControlModifier);
-        mouseClick(findChild(rowItem(o, "engine:107"), "rowTitle"), 5, 5, Qt.LeftButton, Qt.ControlModifier);
-        compare(highlightedKeys(o), ["engine:107", "rekordbox:102"]);
-        const button = findChild(o.page, "stageSelectedButton");
-        verify(button !== null);
-        compare(button.text, "Stage Selected");
-        mouseClick(button);
-        compare(tickedKeys(o), ["engine:107", "rekordbox:102"], "the highlighted rows, and no others");
-        compare(findChild(o.page, "saveOverlay").pendingCount, 2);
-        const p107 = byKey(o.c)["engine:107"].cuePoints[0];
-        compare(p107.targetMs, p107.beatMs, "onto its nearest beat");
-        const p102 = byKey(o.c)["rekordbox:102"].cuePoints[0];
-        compare(p102.placedBeats, 1, "the placed cue keeps its place");
-        compare(p102.targetMs, p102.beats[p102.nearest + 1]);
-    }
-
-    function test_unstageAllTakesBackEveryRowAndKeepsTheHighlight() {
-        const o = openOn(freshStick());
-        o.c.toleranceMs = 100;
-        mouseClick(findChild(o.page, "selectAllButton"));
-        mouseClick(findChild(o.page, "moveAllButton"));
-        compare(findChild(o.page, "saveOverlay").pendingCount, 3);
-        const button = findChild(o.page, "unstageAllButton");
-        compare(button.text, "Unstage All");
-        mouseClick(button);
-        compare(o.c.stagedCount, 0);
-        compare(tickedKeys(o), [], "every row unticked");
-        compare(findChild(o.page, "saveOverlay").pendingCount, 0);
-        compare(highlightedKeys(o), rows(o.c).map(r => r.key).sort(), "the highlight is not the tick");
-    }
-
-    // Move All Onto Nearest Beat does not look at the highlight.
-    function test_moveAllIgnoresTheHighlight() {
-        const o = openOn(freshStick());
-        o.c.toleranceMs = 100;
-        verify(waitForPolish(testCase.Window.window));
-        mouseClick(findChild(rowItem(o, "rekordbox:102"), "rowTitle"));
-        compare(highlightedKeys(o), ["rekordbox:102"]);
-        mouseClick(findChild(o.page, "moveAllButton"));
-        compare(o.c.stagedCount, o.c.tickableCount, "every row that can be moved");
-        compare(o.c.stagedCount, 3);
-        compare(highlightedKeys(o), ["rekordbox:102"], "and the highlight is as it was");
+    // The picker offers the controller's playlists, hands it the one picked
+    // (which tracks that lists: cue_alignment_placement_playlist_test), and
+    // says how many ticked tracks are not shown.
+    function test_thePlaylistPickerLimitsTheList() {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase);
+        fake.playlistNames = ["Sets/Friday", "Warm-up"];
+        fake.playlistTrackCounts = {"Sets/Friday": 2, "Warm-up": 5};
+        for (let i = 0; i < 5; ++i) {
+            fake.tracks.append(fakeTrackRow(i, false));
+        }
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake,
+                                            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        const picker = findChild(page, "playlistPicker");
+        verify(picker.visible && picker.enabled);
+        compare(picker.count, 3);
+        compare(picker.displayText, "All tracks");
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/AlignCuePointsPage-picker.png");
+        }
+        picker.playlistPicked(2, picker.model[2]);
+        compare(fake.playlistName, "Warm-up");
+        compare(picker.currentIndex, 2);
+        fake.stagedCount = fake.tickedCount = 7;
+        fake.hiddenTickedCount = 4;
+        compare(picker.enabled, true, "a view: ticks do not hold it");
+        verify(findChild(page, "alignSummary").text.endsWith(", 7 ticked (4 not shown)"),
+               findChild(page, "alignSummary").text);
+        fake.tracks.clear();
+        tryCompare(findChild(page, "alignSummary"), "text", "No cue point in \"Warm-up\" is off its beat by 20 ms or less.");
+        compare(findChild(page, "selectNoneButton").visible, true, "what is ticked can still be unticked");
+        picker.playlistPicked(0, picker.model[0]);
+        compare(fake.playlistName, "", "All tracks");
+        compare(picker.currentIndex, 0);
     }
 
     function test_theSaveButtonSaysAlign() {
@@ -1301,8 +1286,12 @@ TestCase {
             property int cuePointCount: 60
             property int tickableCount: 60
             property int tickedCount: 0
+            property int hiddenTickedCount: 0
             property int tracksMeasured: 60
             property string errorMessage: ""
+            property string playlistName: ""
+            property var playlistNames: []
+            property var playlistTrackCounts: ({})
             property int scanCurrent: 0
             property int scanTotal: 0
             property string scanLabel: ""
@@ -1407,7 +1396,7 @@ TestCase {
         verify(list !== null);
         tryVerify(() => list.count === 60 && list.contentHeight > list.height + 1, 5000, "a long list");
         tryVerify(() => list.itemAtIndex(0) !== null, 2000, "the first row is made");
-        const above = TabWalk.findButton(page, "Move All Onto Nearest Beat");
+        const above = TabWalk.findButton(page, "Select All");
         verify(above !== null && above.visible && above.enabled, "the control above the list");
         const below = createTemporaryObject(belowButtonComponent, testCase, {});
         verify(below !== null);
