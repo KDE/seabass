@@ -1205,6 +1205,14 @@ void MediaController::detectInBackground()
     m_detected.ask([folder = m_openedFolder]() { return gather(folder); });
 }
 
+void MediaController::onDetectFailed()
+{
+    if (m_listing) {
+        m_listing = false;
+        emit listingChanged();
+    }
+}
+
 void MediaController::onDetected(Detected &&found)
 {
     // A folder opened or closed while the drives were asked: this answer is of the folder before it, and

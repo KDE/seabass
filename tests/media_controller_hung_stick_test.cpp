@@ -353,6 +353,17 @@ int main(int argc, char **argv)
         std::cout << "case 9 (the constructor does not wait for a drive that does not answer) OK\n";
     }
 
+    // ---- 10. a first walk that throws ---------------------------------------
+    {
+        seabass::infrastructure::media::setStandInSticksForTesting(
+            []() -> std::vector<DetectedStick> { throw std::runtime_error("the drive is gone"); });
+        MediaController failing;
+        assert(waitUntil([&] { return !failing.listing(); }, 5000) && "a walk that throws ends the looking, it is not shown for good");
+        assert(failing.sticksModel()->sticks().empty());
+        seabass::infrastructure::media::setStandInSticksForTesting({});
+        std::cout << "case 10 (a first walk that throws does not leave the list looking for ever) OK\n";
+    }
+
     std::cout << "media_controller_hung_stick_test: all passed\n";
     return 0;
 }

@@ -604,7 +604,11 @@ public:
     void detectAfterFolderChange();
     void applyDetected(Detected found, bool answersTheDrives = true);
     void onDetected(Detected &&found);
-    LatestAnswer<Detected> m_detected{this, AskKind::Drives, [this](Detected &&found) { onDetected(std::move(found)); }};
+    void onDetectFailed();
+    // A walk that throws is logged by LatestAnswer; the list then stops being "looked for" (what it shows is
+    // what it had), so a first walk that fails does not leave the page saying so for good (#285).
+    LatestAnswer<Detected> m_detected{this, AskKind::Drives, [this](Detected &&found) { onDetected(std::move(found)); },
+                                      [this](const QString &) { onDetectFailed(); }};
     LatestAnswer<Stamps> m_stampsAsk{this, AskKind::Stamps, [this](Stamps &&stamps) { onStamps(std::move(stamps)); }};
     // The sticks whose catalogs are watched for a change from outside: asked about, whether their stamp
     // is in m_catalogStamps yet or not.
