@@ -1055,6 +1055,17 @@ std::string backupDirFor(const ResolvedLibraryPaths &resolved)
 // to, the library at `catalogPath`. Writing underneath it would race
 // that save. Returns true when the write must be skipped; --force only
 // warns. Read-only commands never call this.
+// The library folder a run was given must still be there when its locks, backup records and log are made
+// (#308): a stick pulled while the run waited for the confirmation leaves a mount point (an fstab line, a
+// stale folder) that is empty, and its Seabass folder would be made on the computer's own disk.
+static void requireLibraryFolderThere(const std::string &catalogPath)
+{
+    std::error_code ec;
+    if (!std::filesystem::is_directory(seabass::pathFromUtf8(catalogPath), ec)) {
+        throw std::runtime_error(catalogPath + " is no longer there (was the stick pulled?): nothing was changed");
+    }
+}
+
 bool refuseIfLockedByGui(const std::string &catalogPath, bool force)
 {
     namespace local = seabass::infrastructure::local;
@@ -2103,6 +2114,17 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         if (hasRekordbox) {
             lockDirs.push_back(seabass::infrastructure::backup::backupDirForCatalogPath(*resolved.rekordboxPath));
         }
+        try {
+            if (hasEngine) {
+                requireLibraryFolderThere(*resolved.enginePath);
+            }
+            if (hasRekordbox) {
+                requireLibraryFolderThere(*resolved.rekordboxPath);
+            }
+        } catch (const std::exception &e) {
+            Console::error(e.what());
+            return 1;
+        }
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(lockDirs);
 
         // A store and a log per stick root, created only where there is a
@@ -2695,6 +2717,7 @@ int runEngineAnalysisWayBack(const seabass::application::BeatGridCopyPlan &plan,
     Counts result;
     bool ledgerWriteFailed = false;
     try {
+        requireLibraryFolderThere(enginePath);
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(
             {seabass::infrastructure::backup::backupDirForCatalogPath(enginePath)});
         seabass::infrastructure::backup::FilesystemBackupStore backupStore(
@@ -3156,6 +3179,7 @@ int runCopyBeatGridsCommand(const std::optional<std::string> &rekordboxPathArg,
     app::AnalysisCopyResult result;
     bool ledgerWriteFailed = false;
     try {
+        requireLibraryFolderThere(enginePath);
         auto stickLocks = seabass::infrastructure::backup::acquireStickLocks(
             {seabass::infrastructure::backup::backupDirForCatalogPath(enginePath)});
         seabass::infrastructure::backup::FilesystemBackupStore backupStore(
@@ -3835,6 +3859,7 @@ int main(int argc, char **argv)
                 continue;  // the report is out; only the consolidation offer is skipped
             }
             auto takeLocks = [path = target.path]() {
+                requireLibraryFolderThere(path);
                 return seabass::infrastructure::backup::acquireStickLocks(
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
             };
@@ -3844,8 +3869,8 @@ int main(int argc, char **argv)
             seabass::infrastructure::backup::FilesystemBackupStore backupStore(
                 seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)), seabass::pathToUtf8(stickRoot));
             seabass::infrastructure::logging::FileOperationLog log(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(stickRoot)), seabass::pathToUtf8(stickRoot));
-        backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
-        log.holdRootAsGiven();
+            backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
+            log.holdRootAsGiven();
             std::string pioneerRoot = target.path;
             // export.pdb and exportLibrary.db are one library in two formats,
             // so a cue copied in one belongs in the other, as in sync and in
@@ -3967,6 +3992,7 @@ int main(int argc, char **argv)
                 continue;
             }
             auto takeLocks = [path = target.path]() {
+                requireLibraryFolderThere(path);
                 return seabass::infrastructure::backup::acquireStickLocks(
                     {seabass::infrastructure::backup::backupDirForCatalogPath(path)});
             };
@@ -3976,8 +4002,8 @@ int main(int argc, char **argv)
             seabass::infrastructure::backup::FilesystemBackupStore backupStore(
                 seabass::pathToUtf8(seabass::infrastructure::paths::stickBackupsDir(stickRoot)), seabass::pathToUtf8(stickRoot));
             seabass::infrastructure::logging::FileOperationLog log(seabass::pathToUtf8(seabass::infrastructure::paths::stickOperationLog(stickRoot)), seabass::pathToUtf8(stickRoot));
-        backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
-        log.holdRootAsGiven();
+            backupStore.holdRootAsGiven();  // the root the user named on the command line (#308)
+            log.holdRootAsGiven();
             std::string engineDbFile = seabass::pathToUtf8(seabass::pathFromUtf8(target.path) / "Database2" / "m.db");
             auto filesToBackUpFor = [engineDbFile](const std::string &) -> std::vector<std::string> {
                 return {engineDbFile};

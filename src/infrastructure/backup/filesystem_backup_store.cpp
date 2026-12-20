@@ -754,8 +754,8 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
         std::error_code madeEc;
         if (!paths::makeFolderOnStick(dir, m_stickRoot, madeEc, &m_rootAsGiven)) {
             if (madeEc == std::errc::no_such_device) {
-                throw std::runtime_error("the stick is no longer there, so the backup could not be made: plug it in again and "
-                                         "save again");
+                throw std::runtime_error("the stick or folder is no longer there, or no longer the one it was, so the backup could not be "
+                                         "made: put it back (plug the stick in again) and save again");
             }
             throw fs::filesystem_error("could not make the folder of the backup", dir, madeEc);
         }
