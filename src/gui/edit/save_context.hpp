@@ -621,6 +621,11 @@ public:
         const auto it = m_playlistEditsOnly.find(format);
         return it != m_playlistEditsOnly.end() && it->second;
     }
+    // The changes that write a playlist's order to every library: for each
+    // playlist the last in the save that asks for it
+    // (PendingChange::ordersPlaylist()), set by the save loop.
+    void setPlaylistOrderers(QStringList changeIds) { m_playlistOrderers = std::move(changeIds); }
+    bool ordersPlaylist(const QString &changeId) const { return m_playlistOrderers.contains(changeId); }
     const QStringList &summaryNotes() const { return m_summaryNotes; }
     // Informational, not something to act on (the unused cover rows a
     // Cover Art repair removed): `sentence` for the summary dialog when it
@@ -819,6 +824,7 @@ private:
     bool m_afterCommitRan = false;
     bool m_baselineRecordedBySave = false;
     QStringList m_summaryNotes;
+    QStringList m_playlistOrderers;
     QStringList m_oneLibraryWrittenUnchecked;
     QStringList m_summaryInfo;
     QStringList m_summaryInfoClauses;

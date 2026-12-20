@@ -144,6 +144,12 @@ public:
     // names one (LibraryEditSession::playlistsEdited), so a user who only
     // moved tracks between playlists is told what Save writes.
     virtual QString playlistEdited() const { return {}; }
+    // Whether the playlist edited is to be in one order in every library
+    // once the save is through. The last such change of a playlist in a
+    // save writes it (SaveContext::ordersPlaylist()): until then each
+    // library has its own order with the edits made in it, which is what
+    // Browse showed for each.
+    virtual bool ordersPlaylist() const { return false; }
     // Whether apply() may write anything but the playlist tables of the
     // catalogs it touches: tracks, cues, artwork, any other row. After a
     // save the catalog cache re-reads a catalog whole when any change

@@ -113,7 +113,8 @@ bool StagedEditsStore::write(const StagedEdits &edits, const QString &mountPoint
                                 {QStringLiteral("toIndex"), r.toIndex},
                                 {QStringLiteral("newName"), r.newName},
                                 {QStringLiteral("anyway"), r.anyway},
-                                {QStringLiteral("titles"), r.titles}});
+                                {QStringLiteral("titles"), r.titles},
+                                {QStringLiteral("shown"), r.shown}});
     }
     const QJsonObject root{{QStringLiteral("libraryId"), edits.libraryId},
                            {QStringLiteral("stickLabel"), edits.stickLabel},
@@ -177,6 +178,7 @@ std::optional<StagedEdits> StagedEditsStore::read(const QString &libraryId, cons
         r.newName = o.value(QStringLiteral("newName")).toString();
         r.anyway = o.value(QStringLiteral("anyway")).toBool();
         r.titles = o.value(QStringLiteral("titles")).toString();
+        r.shown = o.value(QStringLiteral("shown")).toString();
         if (!r.kind.isEmpty()) {
             edits.requests.push_back(r);
         }

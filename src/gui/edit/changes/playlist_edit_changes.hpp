@@ -626,10 +626,12 @@ public:
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
     // The library Browse showed the playlist in as it was edited
-    // ("rekordbox", "onelibrary", "engine"): after the edit every other
-    // library edited has the playlist in that one's order, whole
-    // (followShownOrder() in the .cpp). Empty: each keeps its own.
+    // ("rekordbox", "onelibrary", "engine"): after the save's last edit of
+    // the playlist every other library edited has it in the order of the
+    // one that edit names, whole (followShownOrder() in the .cpp). Empty:
+    // each keeps its own.
     void shownIn(QString format) { m_shownIn = std::move(format); }
+    bool ordersPlaylist() const override { return !m_shownIn.isEmpty(); }
 
 private:
     QString m_pioneerRoot;
@@ -677,10 +679,12 @@ public:
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
     // The library Browse showed the playlist in as it was edited
-    // ("rekordbox", "onelibrary", "engine"): after the edit every other
-    // library edited has the playlist in that one's order, whole
-    // (followShownOrder() in the .cpp). Empty: each keeps its own.
+    // ("rekordbox", "onelibrary", "engine"): after the save's last edit of
+    // the playlist every other library edited has it in the order of the
+    // one that edit names, whole (followShownOrder() in the .cpp). Empty:
+    // each keeps its own.
     void shownIn(QString format) { m_shownIn = std::move(format); }
+    bool ordersPlaylist() const override { return !m_shownIn.isEmpty(); }
 
 private:
     QString m_pioneerRoot;
@@ -730,10 +734,12 @@ public:
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
     // The library Browse showed the playlist in as it was edited
-    // ("rekordbox", "onelibrary", "engine"): after the edit every other
-    // library edited has the playlist in that one's order, whole
-    // (followShownOrder() in the .cpp). Empty: each keeps its own.
+    // ("rekordbox", "onelibrary", "engine"): after the save's last edit of
+    // the playlist every other library edited has it in the order of the
+    // one that edit names, whole (followShownOrder() in the .cpp). Empty:
+    // each keeps its own.
     void shownIn(QString format) { m_shownIn = std::move(format); }
+    bool ordersPlaylist() const override { return !m_shownIn.isEmpty(); }
 
 private:
     QString m_pioneerRoot;

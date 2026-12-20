@@ -2363,12 +2363,25 @@ namespace
 // the tracks it holds (domain::orderFollowing). One that cannot be put in
 // order is left as it is, and the save's summary says so. Returns how many
 // libraries were written.
-int followShownOrder(SaveContext &ctx, const QString &shownIn, const QStringList &libraries, const QString &pioneerRoot,
+int followShownOrder(SaveContext &ctx, const QString &changeId, const QString &shownIn, const QStringList &libraries, const QString &pioneerRoot,
                      const QString &enginePath, const std::string &playlist, const char *label)
 {
-    if (shownIn.isEmpty() || libraries.size() < 2 || !libraries.contains(shownIn)) {
+    // Another edit of the playlist is still to come in this save: that one
+    // writes the order.
+    if (shownIn.isEmpty() || !ctx.ordersPlaylist(changeId) || libraries.size() < 2) {
         return 0;
     }
+    if (!libraries.contains(shownIn)) {
+        ctx.log().record(std::string(label) + ": \"" + playlist + "\" was edited in " + shownIn.toStdString()
+                         + ", which this edit does not reach, so each library keeps its order");
+        return 0;
+    }
+    const auto note = [&](const QString &text) {
+        ctx.log().record(std::string(label) + ": " + text.toStdString());
+        if (!ctx.summaryNotes().contains(text)) {
+            ctx.addSummaryNote(text);
+        }
+    };
     const std::string pioneer = pioneerRoot.toStdString();
     const std::string stickRoot = ctx.stickRoot();
     // An entry whose file is not known is like no other.
@@ -2419,9 +2432,23 @@ int followShownOrder(SaveContext &ctx, const QString &shownIn, const QStringList
         engineSession = &sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), 1, label);
         engineList = engineListIdOf(engineSession->writeRoot(), playlist);
         if (engineList) {
-            engineTracks = infrastructure::engine::engineTrackIdsInPlaylistById(engineSession->writeRoot(), *engineList);
+            try {
+                engineTracks = infrastructure::engine::engineTrackIdsInPlaylistById(engineSession->writeRoot(), *engineList);
+            } catch (const std::exception &e) {
+                // The edit itself may not have touched Engine: it stands.
+                ctx.log().record(std::string(label) + ": " + e.what());
+                note(QStringLiteral("\"%1\" was not put in the same order in every library: Engine DJ's list of its tracks "
+                                    "is damaged. Open the playlist in Engine DJ, or make it again there, then edit it "
+                                    "here again.")
+                         .arg(QString::fromStdString(playlist)));
+                engineList.reset();
+            }
+        }
+        if (engineList) {
             // Engine's rows by the files the other two list: a track they
-            // have none of stays beside its neighbour.
+            // have none of stays beside its neighbour. An entry of another
+            // database is read by its track id all the same: its place may
+            // be that track's, nothing of it is lost.
             std::map<std::int64_t, std::string> fileOf;
             auto &index = sharedEngineTrackFiles(ctx, *engineSession);
             for (const std::string &file : files) {
@@ -2441,7 +2468,7 @@ int followShownOrder(SaveContext &ctx, const QString &shownIn, const QStringList
     }
     const auto shown = keys.find(shownIn);
     if (shown == keys.end()) {
-        ctx.log().record(std::string(label) + ": \"" + playlist + "\" is not in " + shownIn.toStdString()
+        ctx.log().record(std::string(label) + ": no list of \"" + playlist + "\" to follow in " + shownIn.toStdString()
                          + ", so the other libraries keep their order");
         return 0;
     }
@@ -2479,13 +2506,9 @@ int followShownOrder(SaveContext &ctx, const QString &shownIn, const QStringList
         const std::vector<std::int64_t> wanted = inOrder(QStringLiteral("engine"), engineTracks);
         if (std::set<std::int64_t>(engineTracks.begin(), engineTracks.end()).size() != engineTracks.size()) {
             if (wanted != engineTracks) {
-                const QString note = QStringLiteral("\"%1\" keeps its own order in Engine DJ: it lists a track more than "
-                                                    "once there. Remove the second one in Engine DJ, then move a track "
-                                                    "here again.")
-                                         .arg(QString::fromStdString(playlist));
-                if (!ctx.summaryNotes().contains(note)) {
-                    ctx.addSummaryNote(note);
-                }
+                note(QStringLiteral("\"%1\" keeps its own order in Engine DJ: it lists a track more than once there. "
+                                    "Remove the second one in Engine DJ, then edit the playlist here again.")
+                         .arg(QString::fromStdString(playlist)));
             }
         } else if (infrastructure::engine::reorderEnginePlaylistById(engineSession->writeRoot(), *engineList, wanted)) {
             engineSession->noteItemApplied();
@@ -2509,6 +2532,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int added = 0;
+    int aligned = 0;  // in another order before: the whole of it written
     std::vector<std::string> leftAlone;
     // The libraries where the node at that path is a folder: said in the
     // save's summary too.
@@ -2794,9 +2818,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         if (childrenChanged) {
             stageTracksChildren(ctx, stickRoot, children->pairs);
         }
-        if (added > 0) {
-            followShownOrder(ctx, m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, AddLabel);
-        }
+        aligned = followShownOrder(ctx, id(), m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, AddLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
@@ -2818,7 +2840,7 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         ctx.log().record("playlist-add: \"" + m_filePath + "\" added to \"" + m_playlist + "\" but not placed there: "
                          + why);
     }
-    if (added == 0) {
+    if (added == 0 && aligned == 0) {
         ctx.log().record("playlist-add: \"" + m_filePath + "\" added to \"" + m_playlist + "\" nowhere, skipped");
         return ChangeOutcome::skip();
     }
@@ -2896,6 +2918,7 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
     size_t removed = 0;
+    int aligned = 0;  // in another order before: the whole of it written
     // #361: where Engine's playlist is a folder on the Pioneer side, its
     // own tracks are in the folder's paired "<name> tracks" playlist: the
     // track comes out of that one too, in the same save. Only a pairing
@@ -2998,13 +3021,11 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
-        if (removed > 0) {
-            followShownOrder(ctx, m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, RemoveLabel);
-        }
+        aligned = followShownOrder(ctx, id(), m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, RemoveLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
-    if (removed == 0) {
+    if (removed == 0 && aligned == 0) {
         ctx.log().record("playlist-remove: \"" + m_filePath + "\" is not in \"" + m_playlist + "\" any more, skipped");
         return ChangeOutcome::skip();
     }
@@ -3168,7 +3189,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
-        aligned = followShownOrder(ctx, m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, MoveLabel);
+        aligned = followShownOrder(ctx, id(), m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, MoveLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
@@ -3180,7 +3201,8 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
         return ChangeOutcome::skip();
     }
     ctx.log().record("playlist-move: moved \"" + m_filePath + "\" to position " + std::to_string(m_toIndex + 1) + " in \""
-                     + m_playlist + "\" in " + std::to_string(moved) + " libraries");
+                     + m_playlist + "\" in " + std::to_string(moved) + " libraries"
+                     + (aligned > 0 ? ", and put " + std::to_string(aligned) + " in the order shown" : std::string()));
     return ChangeOutcome::success();
 }
 

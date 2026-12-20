@@ -687,6 +687,73 @@ int main(int argc, char **argv)
             save(shownMove("rekordbox", f, at));
         }
         assertOrder({A05, A02, A04, A01, A03}, "as case 10 wants it");
+
+        // A track rekordbox's copy lacks: it is not added there, and stays
+        // after its neighbour in the others.
+        const auto pdbOrder = [&] {
+            infrastructure::rekordbox::PdbRowWriter rows(pdbPath);
+            for (const auto &n : rows.playlistTree()) {
+                if (n.name == "Q1") {
+                    return rows.playlistTrackIds(n.id);
+                }
+            }
+            return std::vector<uint32_t>{};
+        };
+        const auto pdbIds = [&](const std::vector<File> &files) {
+            std::vector<uint32_t> ids;
+            for (const File &f : files) {
+                ids.push_back(pdbIdOf(f));
+            }
+            return ids;
+        };
+        const QStringList onlyPdb{QStringLiteral("rekordbox")};
+        assert(save(std::make_shared<RemoveFromPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A04), QStringLiteral("Tone"), onlyPdb))
+                   .appliedIds.size() == 1);
+        only("rekordbox", A05, 3);
+        save(shownMove("engine", A03, 0));
+        assert(engineMembers(library, "Q1") == engineOrder({A03, A05, A02, A04, A01}));
+        assert(pdbOrder() == pdbIds({A03, A05, A02, A01}) && "Engine's order, without the track rekordbox lacks");
+        only("engine", A04, 0);
+        save(shownMove("rekordbox", A01, 0));
+        assert(pdbOrder() == pdbIds({A01, A03, A05, A02}));
+        assert(engineMembers(library, "Q1") == engineOrder({A01, A04, A03, A05, A02}) && "after the one it followed");
+        assert(save(std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A04), QStringLiteral("Tone"), onlyPdb))
+                   .appliedIds.size() == 1);
+
+        // Engine's list is damaged, and Engine has no row for the file
+        // added: the add stands, and the summary says what was not done.
+        const std::string inList = " WHERE listId = " + list + " AND trackId = ";
+        sql("CREATE TABLE test_kept AS SELECT id, nextEntityId AS next FROM PlaylistEntity WHERE listId = " + list + ";"
+            "UPDATE PlaylistEntity SET nextEntityId = 0" + inList + std::to_string(engineId[A04.relative]) + ";"
+            "UPDATE Track SET path = path || '.gone' WHERE id = " + std::to_string(engineId[B01.relative]) + ";");
+        auto beside = std::make_shared<AddToPlaylistChange>(pioneerQ, libraryQ, "Q1", file(B01), QStringLiteral("Tone"), all);
+        beside->shownIn(QStringLiteral("rekordbox"));
+        result = save(beside);
+        assert(result.error.isEmpty() && result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+        assert(result.notes.size() == 1 && result.notes.front().contains(QStringLiteral("Engine DJ's list of its tracks is damaged")));
+        sql("UPDATE PlaylistEntity SET nextEntityId = (SELECT next FROM test_kept k WHERE k.id = PlaylistEntity.id) WHERE listId = "
+            + list + "; DROP TABLE test_kept; UPDATE Track SET path = substr(path, 1, length(path) - 5) WHERE id = "
+            + std::to_string(engineId[B01.relative]) + ";");
+        assert(save(std::make_shared<RemoveFromPlaylistChange>(pioneerQ, libraryQ, "Q1", file(B01), QStringLiteral("Tone"), all))
+                   .appliedIds.size() == 1);
+        for (const auto &[f, at] : std::vector<std::pair<File, int>>{{A05, 0}, {A02, 1}, {A04, 2}, {A01, 3}}) {
+            save(shownMove("engine", f, at));
+        }
+        assertOrder({A05, A02, A04, A01, A03}, "as case 10 wants it, again");
+
+        // Edited in two views in one save: the last one's order, with
+        // every edit made in it, as that view showed it.
+        only("engine", A05, 4);  // Engine: a02 a04 a01 a03 a05
+        {
+            SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult two = runSaveLoop({shownMove("rekordbox", A03, 0), shownMove("engine", A01, 1)}, ctx);
+            assert(two.error.isEmpty() && two.appliedIds.size() == 2);
+        }
+        assertOrder({A03, A01, A02, A04, A05}, "the order of the view edited last");
+        for (const auto &[f, at] : std::vector<std::pair<File, int>>{{A05, 0}, {A02, 1}, {A04, 2}, {A01, 3}}) {
+            save(shownMove("engine", f, at));
+        }
+        assertOrder({A05, A02, A04, A01, A03}, "as case 10 wants it, once more");
     }
     {
         // The rule itself: which places, in the shown order.

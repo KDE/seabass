@@ -1611,6 +1611,7 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
                                                     bool anyway, const QStringList &moveFromTitles)
 {
     const QString moveFrom = pathListedAs(moveFromListed, moveFromTitles);
+    const QString shown = shownForEdit();
     setErrorMessage({});
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
@@ -1642,6 +1643,7 @@ bool PlaylistEditController::requestAddWhereMissing(const QString &rekordboxPath
                 return;
             }
             PendingAdd add{rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, where.onStick, anyway};
+            add.shown = shown;
             add.moveFromTitles = moveFromTitles;
             add.only.path = reach.path;
             if (const QString unknown = where.having.isEmpty() ? QString() : trackEditUnknown(playlist, add.only);
@@ -1706,6 +1708,7 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
 {
     const QString playlist = pathListedAs(listed, titles);
     const QString moveFrom = pathListedAs(moveFromListed, moveFromTitles);
+    const QString shown = shownForEdit();
     setErrorMessage({});
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
@@ -1796,6 +1799,7 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
                 return;
             }
             PendingAdd add{rekordboxPath, enginePath, playlist, filePath, title, toIndex, moveFrom, libraries, anyway};
+            add.shown = shown;
             add.folders = folders;
             add.madeAtLookup = made;
             add.moveFromTitles = moveFromTitles;
@@ -1871,7 +1875,7 @@ void PlaylistEditController::stageAdd(const PendingAdd &add)
     const std::optional<int> place = add.toIndex >= 0 ? std::optional<int>(add.toIndex) : std::nullopt;
     const auto remake = [rekordboxPath = add.rekordboxPath, enginePath = add.enginePath, file, title = add.title,
                          libraries = add.libraries, folders = add.folders, only = add.only,
-                         place, shown = m_libraryShown](const std::string &named) -> std::unique_ptr<PendingChange> {
+                         place, shown = add.shown](const std::string &named) -> std::unique_ptr<PendingChange> {
         auto change = std::make_unique<AddToPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries, place);
         change->sayLeftAlone(folders);  // said by the save's summary as well
         change->shownIn(shown);
@@ -1894,7 +1898,7 @@ void PlaylistEditController::stageAdd(const PendingAdd &add)
     m_additions.push_back({id, add.playlist, add.filePath, add.toIndex, ++m_sequence, remake, add.partial});
     // The add alone: the removal of a move is its own call, staged after.
     record(id, {add.whereMissing ? QStringLiteral("add-where-missing") : QStringLiteral("add"), add.playlist,
-                add.filePath, add.title, add.toIndex, QString(), add.anyway, joinedForKeeping(add.only.path)});
+                add.filePath, add.title, add.toIndex, QString(), add.anyway, joinedForKeeping(add.only.path), add.shown});
     ++m_pendingRevision;
     emit pendingChanged();
     sayOthersStay(add.playlist, add.only.others);
@@ -2033,6 +2037,7 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
                                             int toIndex, const QStringList &titles)
 {
     const QString playlist = pathListedAs(listed, titles);
+    const QString shown = shownForEdit();
     setErrorMessage({});
     if (playlist.isEmpty() || filePath.isEmpty() || toIndex < 0 || !attachSession(rekordboxPath, enginePath)) {
         return false;
@@ -2076,7 +2081,6 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
             setErrorMessage(unknown);
             return;
         }
-        const QString shown = m_libraryShown;
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
             auto change =
                 std::make_unique<MoveInPlaylistChange>(rekordboxPath, enginePath, named, file, title, toIndex, libraries);
@@ -2094,7 +2098,7 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
         std::erase_if(m_moves, [&](const Edit &m) { return m.id == id; });
         m_moves.push_back({id, playlist, filePath, toIndex, ++m_sequence, remake});
         record(id, {QStringLiteral("move"), playlist, filePath, title, toIndex, QString(), false,
-                    joinedForKeeping(only.path)});
+                    joinedForKeeping(only.path), shown});
         ++m_pendingRevision;
         emit pendingChanged();
         sayOthersStay(playlist, only.others);
@@ -2495,6 +2499,7 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
                                                 const QStringList &titles)
 {
     const QString playlist = pathListedAs(listed, titles);
+    const QString shown = shownForEdit();
     setErrorMessage({});
     if (playlist.isEmpty() || filePath.isEmpty() || !attachSession(rekordboxPath, enginePath)) {
         return false;
@@ -2535,7 +2540,6 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
             setErrorMessage(unknown);
             return;
         }
-        const QString shown = m_libraryShown;
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
             auto change =
                 std::make_unique<RemoveFromPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries);
@@ -2552,7 +2556,7 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
             m_removals.push_back({id, playlist, filePath, -1, ++m_sequence, remake});
         }
         record(id, {QStringLiteral("remove"), playlist, filePath, title, -1, QString(), false,
-                    joinedForKeeping(only.path)});
+                    joinedForKeeping(only.path), shown});
         ++m_pendingRevision;
         emit pendingChanged();
         sayOthersStay(playlist, only.others);
@@ -3670,6 +3674,11 @@ void PlaylistEditController::notify(const QString &message)
     if (!m_replaying) {
         emit stagedWithNote(message);
     }
+}
+
+QString PlaylistEditController::shownForEdit() const
+{
+    return m_replaying ? m_replayCurrent.shown : m_libraryShown;
 }
 
 void PlaylistEditController::record(const QString &changeId, StagedEditRequest request)

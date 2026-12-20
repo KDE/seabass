@@ -607,7 +607,12 @@ private:
         // the titles of moveFrom.
         OnlyPlaylist only;
         QStringList moveFromTitles;
+        // The library shown as it was asked for (shownForEdit()).
+        QString shown;
     };
+    // The library an edit asked for now is made in: the one shown, or for
+    // a kept edit made again the one it was made in then.
+    QString shownForEdit() const;
     void stageAdd(const PendingAdd &add);
     // Keeps `add` waiting and asks the page, unless the same playlist and
     // file are waiting already.

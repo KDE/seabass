@@ -47,6 +47,11 @@ struct StagedEditRequest
     // For an edit of a playlist's tracks: the playlist's titles, from the
     // top level down, joined by PlaylistFileSeparator; empty when not known.
     QString titles;
+    // For the same: the library Browse showed as the edit was made
+    // ("rekordbox", "onelibrary", "engine"), whose order Save writes in
+    // every library. Empty, as in batches kept before it was: each keeps
+    // its own order.
+    QString shown;
 
     bool operator==(const StagedEditRequest &) const = default;
 };

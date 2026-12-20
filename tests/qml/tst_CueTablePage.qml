@@ -587,13 +587,15 @@ TestCase {
     // A playlist whose order differs between the libraries, edited in one:
     // after Save all three have it in that one's order, whole.
     function test_anEditedPlaylistIsInTheOrderShownInEveryLibrary_data() {
-        return [{tag: "engine"}, {tag: "rekordbox"}, {tag: "onelibrary"}];
+        return [{tag: "engine"}, {tag: "rekordbox"}, {tag: "onelibrary"},
+                {tag: "engine, kept over a crash", shown: "engine", crash: true}];
     }
     function test_anEditedPlaylistIsInTheOrderShownInEveryLibrary(data) {
         const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
         const stick = stickFixture.wholeStickCopy(
             decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1")));
         verify(stick.length > 0, "the fixture must copy");
+        const shownLibrary = data.shown ?? data.tag;
         const pioneer = stick + "/PIONEER";
         const engine = stick + "/Engine Library";
         const order = format => {
@@ -608,16 +610,29 @@ TestCase {
             return files;
         };
         const names = files => files.map(file => file.split(/[\/\\]/).pop()).join(" ");
-        const at = order(data.tag);
+        const at = order(shownLibrary);
         verify(at.length > 4, "tracks: " + at.length);
-        verify(stickFixture.moveInOneLibrary(stick, data.tag, "probe50", at[0], at.length - 1));
-        const shown = order(data.tag);
-        const other = data.tag === "engine" ? "rekordbox" : "engine";
+        verify(stickFixture.moveInOneLibrary(stick, shownLibrary, "probe50", at[0], at.length - 1));
+        const shown = order(shownLibrary);
+        const other = shownLibrary === "engine" ? "rekordbox" : "engine";
         verify(names(order(other)) !== names(shown), "the libraries differ before");
 
-        const browse = createTemporaryObject(playlistEditComponent, testCase, {libraryShown: data.tag});
+        const browse = createTemporaryObject(playlistEditComponent, testCase, {libraryShown: shownLibrary});
         verify(edited(browse, browse.moveInPlaylist(pioneer, engine, "probe50", shown[2], "Moving", 0)), browse.errorMessage);
-        const summary = saveAndWait(EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer)));
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        if (data.crash === true) {
+            // The page opens on another library after the restart: the edit
+            // still belongs to the one it was made in.
+            browse.destroy();
+            wait(50);
+            EditSessionRegistry.discardAll();
+            compare(session.pendingCount, 0);
+            const later = createTemporaryObject(playlistEditComponent, testCase, {libraryShown: other});
+            verify(later.keepLeftOverEdits(pioneer, engine), later.errorMessage);
+            tryCompare(session, "pendingCount", 1, 60000);
+            tryCompare(later, "busy", false, 60000);
+        }
+        const summary = saveAndWait(session);
         compare(summary.error, "", JSON.stringify(summary));
         const wanted = names([shown[2], shown[0], shown[1]].concat(shown.slice(3)));
         for (const format of ["rekordbox", "onelibrary", "engine"]) {

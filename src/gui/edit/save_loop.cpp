@@ -342,6 +342,19 @@ SaveLoopResult runSaveLoop(const std::vector<std::shared_ptr<PendingChange>> &ch
             ctx.setPlaylistEditsOnly(format, count > 0 && playlistEdits[format] == count);
         }
     }
+    {
+        std::map<QString, QString> last;
+        for (const auto &change : changes) {
+            if (change->ordersPlaylist()) {
+                last[change->playlistEdited()] = change->id();
+            }
+        }
+        QStringList ids;
+        for (const auto &[playlist, id] : last) {
+            ids << id;
+        }
+        ctx.setPlaylistOrderers(ids);
+    }
     for (const auto &change : changes) {
         change->beforeSave(ctx);
     }
