@@ -141,10 +141,23 @@ RestoreStickBackupController::RestoreStickBackupController(QObject *parent) : QO
     connect(&m_mountWatcher, &QFutureWatcher<std::shared_ptr<MountResult>>::finished, this,
             &RestoreStickBackupController::onMountFinished);
     refresh();
+
+    // A stick plugged in or pulled while this page is open lists again (and a listing that failed is tried
+    // again): one scan for a burst of events, as the format page and the stick list do it.
+    m_debounceTimer.setSingleShot(true);
+    m_debounceTimer.setInterval(500);
+    connect(&m_debounceTimer, &QTimer::timeout, this, &RestoreStickBackupController::refresh);
+    m_monitor = infrastructure::media::createRemovableMediaMonitor();
+    m_monitor->start([this]() {
+        QMetaObject::invokeMethod(this, [this]() { m_debounceTimer.start(); }, Qt::QueuedConnection);
+    });
 }
 
 RestoreStickBackupController::~RestoreStickBackupController()
 {
+    if (m_monitor) {
+        m_monitor->stop();
+    }
     // A restore still going is asked to stop (it rolls back) and waited
     // for, freeze or not (docs/async-requests.md, "Writes are
     // different"), and then what its finished handler would have done
@@ -194,11 +207,17 @@ void RestoreStickBackupController::onDisks(std::vector<application::DetectedStic
     }
     m_disks = std::move(disks);
     emit disksChanged();
+    // A listing that worked takes its own error away, and no other (a restore's, a mount's).
+    if (!m_listError.isEmpty() && m_errorMessage == m_listError) {
+        setErrorMessage({});
+    }
+    m_listError.clear();
     if (m_drivesListing) {
         m_drivesListing = false;
         emit listingChanged();
     }
-    // A mount that ended: the list this answer made is of the time after it, so it knows the stick, and
+    // A mount that ended (if the walk after it fails, this stays set: the page is told with the next listing
+    // that works): the list this answer made is of the time after it, so it knows the stick, and
     // the page finds it there (a list from before the mount does not).
     if (m_mountedDevice) {
         QString mountPoint = m_mountedDevice->second;
@@ -218,16 +237,17 @@ void RestoreStickBackupController::onDisks(std::vector<application::DetectedStic
 }
 
 // The walk of the drives threw (a stick pulled while it was asked, a system call that failed): the page
-// stops saying it is looking, says what happened and what to do, and asks again with the next plug-in or
-// when it is opened again.
+// stops saying it is looking and says what happened. The monitor asks again with the next plug-in or pull,
+// and a later good listing takes the message away.
 void RestoreStickBackupController::onDisksFailed(const QString &why)
 {
     if (m_drivesListing) {
         m_drivesListing = false;
         emit listingChanged();
     }
-    setErrorMessage(QStringLiteral("The drives could not be listed (%1). Plug the drive in again, or open this page again.")
-                        .arg(why));
+    m_listError = QStringLiteral("The drives could not be listed (%1). Plug the drive in again, or open this page again.")
+                      .arg(why);
+    setErrorMessage(m_listError);
 }
 
 void RestoreStickBackupController::setArchivePath(const QString &path)

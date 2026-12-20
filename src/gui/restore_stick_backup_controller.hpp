@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -21,6 +22,7 @@
 #include "gui/latest_answer.hpp"
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/removable_media_locator.hpp"
+#include "application/ports/removable_media_monitor.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/edit/direct_write_hold.hpp"
 
@@ -217,6 +219,10 @@ private:
     LatestAnswer<std::vector<application::DetectedStick>> m_disksAsk{
         this, AskKind::Pages, [this](std::vector<application::DetectedStick> &&found) { onDisks(std::move(found)); },
         [this](const QString &why) { onDisksFailed(why); }};
+    QTimer m_debounceTimer;
+    std::unique_ptr<application::RemovableMediaMonitor> m_monitor;
+    // What the page says when the drives could not be listed, while it is the message shown.
+    QString m_listError;
     // True until the first answer: the list is empty then because it was not asked for yet, not because
     // there are no drives (the page says it is looking).
     bool m_drivesListing = true;

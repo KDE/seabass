@@ -222,22 +222,37 @@ void FormatUsbController::onDisks(std::vector<application::DetectedStick> &&foun
         return;
     }
     applyDisks(found);
+    clearListError();
     if (m_listing) {
         m_listing = false;
         emit listingChanged();
     }
 }
 
+// A listing that worked takes its own error away, and no other (a format's, a mount's).
+void FormatUsbController::clearListError()
+{
+    if (!m_listError.isEmpty() && m_errorMessage == m_listError) {
+        setErrorMessage({});
+    }
+    m_listError.clear();
+}
+
 // The walk of the drives threw: the page stops saying it is looking, and says what happened and what to do.
 // Its monitor asks again with the next plug-in or pull.
 void FormatUsbController::onDisksFailed(const QString &why)
 {
+    // A format began while the drives were asked: it has them to itself, and asks again when it is done.
+    if (m_busy) {
+        return;
+    }
     if (m_listing) {
         m_listing = false;
         emit listingChanged();
     }
-    setErrorMessage(QStringLiteral("The drives could not be listed (%1). Plug the drive in again, or open this page again.")
-                        .arg(why));
+    m_listError = QStringLiteral("The drives could not be listed (%1). Plug the drive in again, or open this page again.")
+                      .arg(why);
+    setErrorMessage(m_listError);
 }
 
 void FormatUsbController::applyDisks(const std::vector<application::DetectedStick> &found)

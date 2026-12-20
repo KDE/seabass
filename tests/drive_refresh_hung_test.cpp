@@ -111,10 +111,12 @@ void checkThrow(const char *page)
     assert(controller.disks().isEmpty());
     assert(controller.errorMessage().contains(QStringLiteral("the drive went away")) && "and says why");
     assert(controller.errorMessage().contains(QStringLiteral("again")) && "and what to do");
+    // The next plug-in lists again (the page's monitor), with no refresh() called from here.
     seabass::infrastructure::media::setStandInSticksForTesting([]() { return aHungDrive(); });
     held = false;
-    controller.refresh();
-    assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 5000) && "a later ask lists the drives");
+    seabass::infrastructure::media::announceMediaChangeForTesting();
+    assert(waitUntil([&] { return !controller.disks().isEmpty(); }, 8000) && "a plug-in lists the drives again");
+    assert(!controller.errorMessage().contains(QStringLiteral("could not be listed")) && "and takes the error away");
     seabass::infrastructure::media::setStandInSticksForTesting({});
     std::cout << page << ": a walk that throws ends the looking and says so OK\n";
 }

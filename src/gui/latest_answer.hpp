@@ -157,7 +157,9 @@ private:
         watcher->deleteLater();
         if (!thrown.isEmpty()) {
             qWarning().noquote() << "Asking the sticks failed:" << thrown;
-            if (m_failed && seq >= m_floor) {
+            // Only an ask that is still the newest: a hung walk that throws late, after a side ask has
+            // been applied, says nothing about the list that is shown now.
+            if (m_failed && seq >= m_floor && seq > m_applied) {
                 m_failed(thrown);
             }
         } else if (seq >= m_floor && seq > m_applied) {

@@ -14,6 +14,7 @@
 // - case 6: once one ask is stuck, one more runs beside it, not one for every ask (a dead stick takes two
 //   threads, not the pool).
 // - case 7: an ask made while that side run is out waits for it and runs, it is not stranded.
+// - case 8: a failure of an ask older than the one applied is not told.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -192,6 +193,26 @@ int main(int argc, char **argv)
         settle(200);
         assert(applied == (std::vector<int>{2, 3}) && "the hung ask's late answer is older and is not applied");
         std::cout << "case 7 (the newest ask is not stranded by a side run) OK\n";
+    }
+
+    // ---- 8. a stale failure is not told ------------------------------------
+    {
+        std::atomic<bool> hold{true};
+        std::vector<int> applied;
+        QString told;
+        LatestAnswer<int> asking(&owner, AskKind::Drives, [&](int &&answer) { applied.push_back(answer); },
+                                 [&](const QString &why) { told = why; }, 50ms);
+        asking.ask([&]() -> int {  // A: hangs, then throws
+            while (hold) std::this_thread::sleep_for(2ms);
+            throw std::runtime_error("late failure");
+        });
+        settle(100);
+        asking.ask([] { return 2; });  // B: beside it, answered and applied
+        assert(waitUntil([&] { return applied.size() == 1; }, 5000));
+        hold = false;
+        settle(400);
+        assert(told.isEmpty() && "a failure of an ask older than the one applied is not told");
+        std::cout << "case 8 (a failure of an older ask, after a newer was applied, is not told) OK\n";
     }
 
     std::cout << "latest_answer_test: all passed\n";

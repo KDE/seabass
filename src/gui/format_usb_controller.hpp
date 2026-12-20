@@ -116,6 +116,9 @@ private:
     void onFormatFinished();
     void onDisks(std::vector<application::DetectedStick> &&found);
     void onDisksFailed(const QString &why);
+    void clearListError();
+    // What the page says when the drives could not be listed, while it is the message shown.
+    QString m_listError;
     void applyDisks(const std::vector<application::DetectedStick> &found);
     void setBusy(bool busy);
     void setErrorMessage(const QString &message);
