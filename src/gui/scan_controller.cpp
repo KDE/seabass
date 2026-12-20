@@ -2653,6 +2653,12 @@ void ScanController::setPlaylistsRead(const QString &error)
     }
     m_playlistsUnreadable = unreadable;
     m_playlistReadError = error;
+    if (unreadable) {
+        // The tree is the players' order and its folders: without it the
+        // list is the names the tracks carry, by name. Said, so a list in
+        // the wrong order is not a mystery (#350).
+        qWarning("Playlist tree not read, listing the playlists by name: %s", qUtf8Printable(error));
+    }
     emit playlistNamesChanged();
 }
 

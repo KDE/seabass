@@ -149,6 +149,7 @@
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <set>
 #include <mutex>
 #include <memory>
 #include <stdexcept>
@@ -2149,6 +2150,87 @@ public:
                                                          file.toStdString(), file, toIndex, QStringList{library})},
             ctx);
         return result.error.isEmpty() && result.appliedIds.size() == 1 && result.skippedIds.isEmpty();
+    }
+
+    // Playlists made in one library of a stick copy in the order given, each
+    // last among its siblings, so the library's own order is the order given
+    // (#350). A path with one "/" is "<folder>/<playlist>": the folder is made
+    // when it is not there. Written straight to the file, outside any edit
+    // session. False on failure.
+    Q_INVOKABLE bool plantPlaylistsInOrder(const QString &stickRoot, const QString &library, const QStringList &paths)
+    {
+        namespace rb = seabass::infrastructure::rekordbox;
+        const std::string pioneer = (stickRoot + QStringLiteral("/PIONEER")).toStdString();
+        try {
+            std::set<std::string> folders;
+            const auto split = [](const QString &path) {
+                const qsizetype slash = path.indexOf(QLatin1Char('/'));
+                return slash < 0 ? std::pair<std::string, std::string>{std::string(), path.toStdString()}
+                                 : std::pair<std::string, std::string>{path.left(slash).toStdString(), path.mid(slash + 1).toStdString()};
+            };
+            if (library == QStringLiteral("rekordbox")) {
+                rb::PdbRowWriter rows(pioneer + "/rekordbox/export.pdb");
+                std::map<std::string, uint32_t> folderIds;
+                for (const QString &path : paths) {
+                    const auto [folder, title] = split(path);
+                    uint32_t parent = 0;
+                    if (!folder.empty()) {
+                        if (!folderIds.count(folder)) {
+                            folderIds[folder] = rows.createPlaylist(0, folder, true);
+                        }
+                        parent = folderIds[folder];
+                    }
+                    rows.createPlaylist(parent, title, false);
+                }
+                return rows.commit();
+            }
+            if (library == QStringLiteral("onelibrary")) {
+                seabass::infrastructure::onelibrary::OneLibraryCueWriter w(pioneer);
+                for (const QString &path : paths) {
+                    const auto [folder, title] = split(path);
+                    if (!folder.empty() && folders.insert(folder).second) {
+                        w.createPlaylist("", folder, true);
+                    }
+                    w.createPlaylist(folder, title, false);
+                }
+                return true;
+            }
+            if (library == QStringLiteral("engine")) {
+                for (const QString &path : paths) {
+                    const auto [folder, title] = split(path);
+                    std::vector<std::string> titles;
+                    if (!folder.empty()) {
+                        titles.push_back(folder);
+                    }
+                    titles.push_back(title);
+                    seabass::infrastructure::engine::createEnginePlaylist(
+                        (stickRoot + QStringLiteral("/Engine Library")).toStdString(), titles);
+                }
+                return true;
+            }
+        } catch (const std::exception &e) {
+            qWarning() << "plantPlaylistsInOrder:" << e.what();
+        }
+        return false;
+    }
+
+    // The OneLibrary playlist tree made unreadable (the column its sibling
+    // order is kept in renamed), the tracks left readable: the playlists
+    // then come from what the tracks name. False on failure.
+    Q_INVOKABLE bool breakOneLibraryPlaylistTree(const QString &stickRoot)
+    {
+        try {
+            namespace ol = seabass::infrastructure::onelibrary;
+            const std::string db = ol::OneLibraryCueWriter::dbPathFor((stickRoot + QStringLiteral("/PIONEER")).toStdString());
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(ol::oneLibraryKeyPragma(db));
+            conn.exec("ALTER TABLE playlist RENAME COLUMN sequenceNo TO sequenceNoGone");
+            return true;
+        } catch (const std::exception &e) {
+            qWarning() << "breakOneLibraryPlaylistTree:" << e.what();
+            return false;
+        }
     }
 
     // A folder `name` at the top level of one library of a stick copy
