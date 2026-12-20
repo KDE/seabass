@@ -160,8 +160,9 @@ T.ComboBox {
         }
     }
 
-    // Return/Enter inside the open popup is the ComboBox's own path, not
-    // the delegate's onClicked, so it needs routing too.
+    // A click on an entry and Return/Enter in the open popup both end
+    // here. No onClicked in the delegate as well: under org.kde.desktop
+    // that asked the page twice for one click.
     onActivated: (index) => root.selectEntry(index)
 
     function stepTo(delta) {
@@ -333,7 +334,5 @@ T.ComboBox {
                 Layout.fillWidth: true
             }
         }
-
-        onClicked: root.selectEntry(index)
     }
 }

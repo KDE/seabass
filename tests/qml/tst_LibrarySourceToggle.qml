@@ -113,6 +113,25 @@ TestCase {
         compare(spy.signalArguments[0][0], "engine");
     }
 
+    // One click, one request, also where the page does not switch at once
+    // (it asks about unsaved edits first, or is still reading).
+    function test_aClickAsksOnce() {
+        const toggle = createTemporaryObject(toggleComponent, testCase, {current: "engine"});
+        const spy = createTemporaryObject(spyComponent, testCase, {target: toggle, signalName: "sourceRequested"});
+        waitForRendering(toggle);
+        mouseClick(toggle, toggle.width / 2, toggle.height / 2);
+        tryCompare(toggle.popup, "opened", true);
+        const list = toggle.popup.contentItem;
+        tryVerify(() => list.itemAtIndex(1) !== null);
+        waitForRendering(list);
+        const entry = list.itemAtIndex(1);
+        mouseClick(entry, entry.width / 2, entry.height / 2);
+        tryCompare(toggle.popup, "visible", false);
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][0], "rekordbox");
+        compare(toggle.currentValue, "engine", "still what the page shows");
+    }
+
     function test_everyCatalogCarriesItsOwnTooltip() {
         var toggle = createTemporaryObject(toggleComponent, testCase, {});
         waitForRendering(toggle);
