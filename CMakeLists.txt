@@ -7315,7 +7315,7 @@ target_include_directories(backup_restore_test PRIVATE src)
 target_link_libraries(backup_restore_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_restore_test COMMAND backup_restore_test)
 
-# #386: A full restore flushes the drive once at the end, not per file or per folder.
+# #386: A full restore flushes the drive in groups (about 2000 files or 64 MB) and once more at the end, not per file or per folder.
 add_executable(restore_flush_count_test tests/restore_flush_count_test.cpp)
 target_include_directories(restore_flush_count_test PRIVATE src tests)
 target_link_libraries(restore_flush_count_test PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3)

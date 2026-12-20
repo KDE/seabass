@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// A full restore flushes the drive once at the end, not once per file or
-// per folder (#386): a stick's analysis files are two or three small files
+// A full restore flushes the drive in groups (about 2000 files or 64 MB)
+// and once more at the end, not once per file or per folder (#386): a stick's analysis files are two or three small files
 // in each of thousands of folders, its artwork thousands more, and on a
 // FAT32 stick every flush rewrites the FAT and a directory entry. Counted,
 // not timed: the count is the same on every machine. The restore is still
@@ -242,10 +242,14 @@ int main()
         std::size_t wentBack = 0;
         std::size_t reports = 0;
         std::size_t firstFull = 0;  // 1-based number of the first report that shows the bar full
+        std::size_t flushingReports = 0;
+        RestoreProgress::Phase lastPhase = RestoreProgress::Phase::Writing;
         options.onProgress = [&](const RestoreProgress &p) {
+            lastPhase = p.phase;
             if (p.phase != RestoreProgress::Phase::Writing && p.phase != RestoreProgress::Phase::Flushing) {
                 return;
             }
+            flushingReports += p.phase == RestoreProgress::Phase::Flushing ? 1 : 0;
             wentBack += p.bytesDone < last ? 1 : 0;
             moves += p.bytesDone > last ? 1 : 0;
             last = std::max(last, p.bytesDone);
@@ -262,7 +266,40 @@ int main()
         assert(moves >= 3);
         // Full only in the very last report, after the last flush returned.
         assert((fullWhileWriting == 1 && firstFull == reports) && "the bar is not full while the last group is still on its way to the drive");
-        std::cout << "case progress (monotonic, not full before the last flush) OK\n";
+        assert(flushingReports >= 2 && "the last files going out to the drive are shown as their own phase");
+        assert(lastPhase == RestoreProgress::Phase::Flushing && "and nothing but the end follows it");
+        std::cout << "case progress (monotonic, not full before the last flush, Flushing shown) OK\n";
+    }
+
+    // ---- The drive goes before the last flush returns: that is the drive gone, not a restore with problems ----
+    {
+        Fixture f("final-flush-drive-gone", 20, 10);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        RestoreOptions options = f.restore;
+        const std::string prefix = seabass::pathToUtf8(f.target);
+        bool pulled = false;
+        seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep step) {
+            if (step != seabass::infrastructure::DurableStep::Flush || path.rfind(prefix, 0) != 0) {
+                return 0;
+            }
+            if (!pulled) {
+                pulled = true;
+                std::error_code ec;
+                fs::remove_all(f.target, ec);  // the stick leaves
+            }
+            return EIO;
+        });
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        seabass::infrastructure::setDurableStepFailureForTests({});
+        std::error_code ec;
+        if (fs::exists(f.target, ec)) {
+            std::cout << "case final-flush-drive-gone not run here (the folder cannot be removed with a file open)\n";
+        } else {
+            assert(summary.status == RestoreSummary::Status::Failed && "a last flush that fails with the drive gone is the drive gone");
+            assert(summary.driveRemoved);
+            assert(summary.message.find("not confirmed") != std::string::npos && "and the files whose flush failed are not told as complete");
+            std::cout << "case final-flush-drive-gone OK\n";
+        }
     }
 
     // ---- Files replaced: only the backup's bytes, whatever was there ----

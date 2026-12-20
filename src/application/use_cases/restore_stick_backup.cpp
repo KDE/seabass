@@ -1172,9 +1172,9 @@ std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned,
                 fs::rename(longPathSafe(temp), longPathSafe(destination), ec);
             }
             if (ec) {
-                const std::string why = ec.message();
-                fs::remove(longPathSafe(temp), ec);
-                return "could not replace " + entry.name + ": " + why;
+                // The old file is gone by now: the temporary file is the one copy left, and stays.
+                return "could not replace " + entry.name + ": " + ec.message() + "; the restored copy was left as "
+                       + pathToUtf8(temp.filename());
             }
         }
         fs::last_write_time(longPathSafe(destination), fromUnixSeconds(entry.mtimeUnix), ec);
@@ -1682,16 +1682,19 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     report(RestoreProgress::Phase::Writing);
     reporter.start("Restoring files", progress.filesTotal);
     bool targetLost = false;  // the target went during the restore: no file after that is written
-    const auto driveGone = [&]() {
+    // `unconfirmed`: files written whose flush did not come back, so they are not told as complete.
+    const auto driveGone = [&](std::size_t unconfirmed) {
         summary.status = RestoreSummary::Status::Failed;
         summary.driveRemoved = true;
+        const std::size_t complete = summary.filesWritten - std::min(summary.filesWritten, unconfirmed);
         // Read under the popup's title "The drive was removed", and
         // on its own as the page's status line, so it names the drive.
-        summary.message = std::to_string(summary.filesWritten)
-                          + (summary.filesWritten == 1 ? " file was" : " files were")
-                          + " restored before the drive went; "
-                          + (summary.filesWritten == 1 ? "that one is" : "those are")
-                          + " complete. Reconnect it and restore again to continue where this left off.";
+        summary.message = std::to_string(complete) + (complete == 1 ? " file was" : " files were")
+                          + " restored before the drive went; " + (complete == 1 ? "that one is" : "those are") + " complete."
+                          + (unconfirmed > 0 ? " " + std::to_string(unconfirmed) + (unconfirmed == 1 ? " more was" : " more were")
+                                                   + " written but not confirmed on the drive."
+                                             : std::string())
+                          + " Reconnect it and restore again to continue where this left off.";
     };
     for (const PlannedEntry &file : plan.files) {
         if (options.cancel.cancelled()) {
@@ -1805,8 +1808,9 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             if (!fs::is_directory(options.targetRoot, ec)) {
                 ec.clear();
                 reporter.finish();
-                flushWritten();  // what got there before the drive went, if it is still there to take it
-                driveGone();
+                const std::size_t onItsWay = written.size() - flushedFiles;
+                // What got there before the drive went, if it is still there to take it.
+                driveGone(flushWritten().empty() ? 0 : onItsWay);
                 return summary;
             }
         } else {
@@ -1838,7 +1842,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                 summary.writeErrors.push_back("the restored files could not all be written out to the drive: " + groupError);
                 if (!fs::is_directory(options.targetRoot, ec)) {
                     ec.clear();
-                    driveGone();
+                    driveGone(written.size() - flushedFiles);
                 } else {
                     summary.status = RestoreSummary::Status::Failed;
                     summary.message = "the drive did not take the files written to it (" + groupError
@@ -2225,8 +2229,16 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // the records too, on the drive before it says it is done.
     progress.currentFile.clear();
     report(RestoreProgress::Phase::Flushing);
+    const std::size_t lastOnItsWay = written.size() - flushedFiles;
     if (std::string flushError = flushWritten(); !flushError.empty()) {
         summary.writeErrors.push_back(std::move(flushError));
+        if (!fs::is_directory(options.targetRoot, ec)) {
+            // The drive went before the last files reached it: that is the drive being gone, not a restore with problems.
+            ec.clear();
+            reporter.finish();
+            driveGone(lastOnItsWay);
+            return summary;
+        }
     }
     wrote(bytesPassed);
     report(RestoreProgress::Phase::Flushing);
