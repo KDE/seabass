@@ -561,8 +561,9 @@ ChangeOutcome RestoreBackedUpAnalysisChange::apply(SaveContext &ctx)
             }
             for (auto &[analyzePath, cues] : cuesBefore) {
                 const auto dat = datCues.find(analyzePath);
-                std::vector<domain::CuePoint> onStick = dat != datCues.end() ? std::move(dat->second) : cues;
-                noteCuesBeforePutBack(ctx, analyzePath, std::move(cues), std::move(onStick));
+                const bool extGone = dat != datCues.end();
+                std::vector<domain::CuePoint> onStick = extGone ? std::move(dat->second) : cues;
+                noteCuesBeforePutBack(ctx, analyzePath, std::move(cues), std::move(onStick), extGone);
             }
             catalogs.invalidateWithOneLibraryMirror("rekordbox", pioneer);
             done.push_back(std::to_string(files.size()) + " analysis file(s) put back");

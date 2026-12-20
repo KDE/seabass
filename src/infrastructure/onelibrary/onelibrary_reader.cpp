@@ -168,7 +168,10 @@ void OneLibraryReader::readAnalysis(std::vector<Track> &tracks, application::Pro
             // player has to go on.
             try {
                 auto cues = rekordbox::readAnalysisFileCues(*source, track.analysisFile, &track.cueLists,
-                                                            &track.cuesDamaged);
+                                                            &track.cuesDamaged, &track.datCues);
+                if (track.datCues) {
+                    track.datCuesFile = track.analysisFile;
+                }
                 if (!cues && !track.cuesDamaged) {
                     track.cueFileMissing = true;
                     // Said, not passed over: the row names a file that is

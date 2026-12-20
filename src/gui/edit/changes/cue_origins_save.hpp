@@ -131,9 +131,9 @@ std::vector<domain::CuePoint> cuesForRecord(SaveContext &ctx, const std::string 
 // that set goes by those. A place only the backup knows is no place the
 // stick had.
 // `onStick` is what cuesOnStickNow() gives for the set: `cues`, or those of
-// the .DAT alone where the .EXT was gone.
+// the .DAT alone where the .EXT was gone (`extGone`).
 void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std::vector<domain::CuePoint> cues,
-                           std::vector<domain::CuePoint> onStick);
+                           std::vector<domain::CuePoint> onStick, bool extGone = false);
 
 // The cues `row` holds on the stick at this point of the save, on
 // rekordbox's timeline, as a scan would read them: what earlier changes of
@@ -161,11 +161,20 @@ enum class CueListTimeline {
 // library's own timeline. For an Engine row `engine` is the writer that
 // will write it. Throws as recordCueMoves() does, and when the row's cues
 // cannot be read: the change then writes no cue of the track.
+//
+// `datAtBackup`: the .DAT's list a Metadata Backup kept beside `after`
+// (#377). Onto a set this save put back where the .EXT was gone, the cues
+// before are then those of domain::placesBeforeByDat(), so a hot cue the
+// DJ moved since gets its line; without it, none were there. Only when
+// `datAtBackupFile`, the analysis file that list was read from, is the
+// one the row names: another file's .DAT says nothing of this one.
 void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     std::vector<domain::CuePoint> after, const std::string &movedBy,
                     infrastructure::engine::LibdjinteropEngineCueWriter *engine = nullptr,
                     CueListTimeline timeline = CueListTimeline::Rekordbox,
-                    const domain::BackedUpCueOrigins *backedUp = nullptr);
+                    const domain::BackedUpCueOrigins *backedUp = nullptr,
+                    const std::optional<std::vector<domain::CuePoint>> *datAtBackup = nullptr,
+                    const std::string &datAtBackupFile = {});
 
 // The summary note and the log line of a change that leaves a track alone
 // because recordCueWrite() threw: "\"<title>\" was left alone: where its

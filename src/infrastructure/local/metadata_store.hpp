@@ -187,6 +187,9 @@ public:
     int trackCount(const std::string &search = "");
     std::vector<domain::CuePoint> cuesFor(std::int64_t trackId, const std::string &table = "cues");
     std::vector<domain::CuePoint> engineCuesFor(std::int64_t trackId, const std::vector<domain::CuePoint> &cues, double bpm);
+    // Track::datCues as kept (#377): nothing for a track whose .DAT list
+    // was not kept. `analysisFile`, if given, gets Track::datCuesFile.
+    std::optional<std::vector<domain::CuePoint>> datCuesFor(std::int64_t trackId, std::string *analysisFile = nullptr);
     std::vector<domain::PlaylistMembership> playlistsFor(std::int64_t trackId);
 
     // Which stick each stored row was last seen on, by row id.
@@ -534,6 +537,9 @@ private:
                                            const std::map<std::string, int> &countByFallbackKey);
     // The row's whole cue list replaced by `cues`.
     void replaceCues(std::int64_t trackId, const std::vector<domain::CuePoint> &cues, const std::string &table = "cues");
+    // Track::datCues with Track::datCuesFile, or none kept (#377).
+    void replaceDatCues(std::int64_t trackId, const std::optional<std::vector<domain::CuePoint>> &cues,
+                        const std::string &analysisFile);
     void openAndMigrate();
 
     std::filesystem::path m_databasePath;

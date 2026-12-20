@@ -593,6 +593,7 @@ struct CuesBeforePutBack
     {
         std::vector<domain::CuePoint> cues;
         std::vector<domain::CuePoint> onStick;
+        bool extGone = false;
     };
     std::map<std::string, Set> sets;
 };
@@ -601,10 +602,10 @@ constexpr const char *CuesBeforePutBackKey = "cue-origins:before-put-back";
 }  // namespace
 
 void noteCuesBeforePutBack(SaveContext &ctx, const std::string &analyzePath, std::vector<domain::CuePoint> cues,
-                           std::vector<domain::CuePoint> onStick)
+                           std::vector<domain::CuePoint> onStick, bool extGone)
 {
     ctx.sharedForWholeSave<CuesBeforePutBack>(CuesBeforePutBackKey, [] { return std::make_unique<CuesBeforePutBack>(); })
-        .sets[application::normalizedPathKey(analyzePath)] = {std::move(cues), std::move(onStick)};
+        .sets[application::normalizedPathKey(analyzePath)] = {std::move(cues), std::move(onStick), extGone};
 }
 
 std::optional<std::vector<domain::CuePoint>> cuesOnStickNow(SaveContext &ctx, const std::string &catalogPath,
@@ -647,7 +648,9 @@ std::optional<std::vector<domain::CuePoint>> cuesOnStickNow(SaveContext &ctx, co
 void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const domain::Track &row,
                     std::vector<domain::CuePoint> after, const std::string &movedBy,
                     infrastructure::engine::LibdjinteropEngineCueWriter *engine, CueListTimeline timeline,
-                    const domain::BackedUpCueOrigins *backedUp)
+                    const domain::BackedUpCueOrigins *backedUp,
+                    const std::optional<std::vector<domain::CuePoint>> *datAtBackup,
+                    const std::string &datAtBackupFile)
 {
     std::vector<domain::CuePoint> before = cuesForRecord(ctx, catalogPath, row, engine);
     // A row handed over without its analysis file (another catalog's row
@@ -665,7 +668,10 @@ void recordCueWrite(SaveContext &ctx, const std::string &catalogPath, const doma
         // Once: after this write the files hold what was written.
         if (auto *putBack = ctx.sharedForWholeSaveIfPresent<CuesBeforePutBack>(CuesBeforePutBackKey)) {
             if (auto was = putBack->sets.extract(application::normalizedPathKey(named.analysisFile))) {
-                before = std::move(was.mapped().cues);
+                const auto &set = was.mapped();
+                const bool sameDat = datAtBackup && *datAtBackup && application::samePath(datAtBackupFile, named.analysisFile);
+                before = set.extGone && sameDat ? domain::placesBeforeByDat(after, set.onStick, **datAtBackup)
+                             : std::move(was.mapped().cues);
             }
         }
     }

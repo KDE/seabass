@@ -66,9 +66,14 @@
 // 30. An .EXT lost beside a whole .DAT, beat grid and cues together: a
 //     memory cue in the first second, which only the .DAT still has, stays
 //     (#264).
+// 31. Only the .EXT lost, and hot cue 1 moved on a player since the backup
+//     (#377): the restore compares the stick's .DAT with the .DAT list the
+//     backup kept, so the cue's line starts at the DJ's place.
+// 32. Case 31 from a backup that kept no .DAT list: no line, as before.
 //
 // To run one alone, the test takes its place in main()'s list: one more
-// than the number here for 3 to 28, its number for 30.
+// than the number here for 3 to 28, its number for 30, 33 and 34 for 31
+// and 32.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -1637,6 +1642,101 @@ void earlyCueOfTheDat()
     check(hasEarly(), "30: and the early cue is still there");
 }
 
+enum class DatList { Kept, Unkept, OfAnotherFile };
+
+void extLostCueMovedSince(DatList kept)
+{
+    const bool keptList = kept == DatList::Kept;
+    const std::string at = kept == DatList::Kept ? "31" : kept == DatList::Unkept ? "32" : "33";
+    Case c(kept == DatList::Kept ? "ext-moved" : kept == DatList::Unkept ? "ext-moved-unkept" : "ext-moved-other");
+    const Picked lost = c.picked[0];
+    std::string analyzePath;
+    std::vector<domain::CuePoint> cues;
+    for (auto &track : c.tracks) {
+        if (track.filePath != lost.file) {
+            continue;
+        }
+        check(track.datCues.has_value(), at + ": the scan read the .DAT's list beside the cues");
+        check(application::samePath(track.datCuesFile, track.analysisFile), at + ": of the file the track names");
+        if (kept == DatList::Unkept) {
+            track.datCues.reset();
+        } else if (kept == DatList::OfAnotherFile) {
+            // A list kept of another analysis file says nothing of this
+            // one's .DAT: no comparison, as with none.
+            track.datCuesFile = "/PIONEER/USBANLZ/P000/00000000/ANLZ0000.DAT";
+        }
+        for (const auto &row : track.catalogRows) {
+            if (row.format == Rekordbox) {
+                analyzePath = row.analysisFile;
+                cues = row.cues;
+            }
+        }
+    }
+    const auto hotCue = [](std::vector<domain::CuePoint> &list) {
+        return std::find_if(list.begin(), list.end(),
+                            [](const auto &cue) { return cue.kind == domain::CuePoint::Kind::Hot && cue.hotCueNumber == 1; });
+    };
+    if (hotCue(cues) == cues.end()) {
+        check(false, at + ": the track has a hot cue 1");
+        return;
+    }
+    const double first = hotCue(cues)->positionMs;
+    c.backUp(true);
+    // On a player since: both files have it three seconds on.
+    hotCue(cues)->positionMs = first + 3000.0;
+    for (const char *extension : {"DAT", "EXT"}) {
+        writeFile(lost.part(extension), readFile(lost.part(extension)));
+    }
+    infrastructure::rekordbox::RekordboxCueWriter(pathToUtf8(c.root / "PIONEER")).writeCuesToAnalysisFile(analyzePath, cues);
+    lost.lose({"EXT"});
+    c.scan();
+    c.choose();
+    c.controller->stage(c.rowOf(lost));
+    check(c.model->isMetadataStaged(c.indexOf(lost)) && c.model->isAnalysisStaged(c.indexOf(lost)), at + ": both ticked");
+    const QVariantMap summary = c.save();
+    bool back = false;
+    domain::Track row;
+    for (auto &track : tracksOf(c.root)) {
+        for (auto &ref : track.catalogRows) {
+            if (track.filePath == lost.file && ref.format == Rekordbox) {
+                back = hotCue(ref.cues) != ref.cues.end() && std::abs(hotCue(ref.cues)->positionMs - first) < 2.0;
+                row = track;
+            }
+        }
+    }
+    check(back, at + ": the backup's cue is back: " + summary.value(QStringLiteral("notes")).toString().toStdString());
+    row.format = Rekordbox;
+    const auto record = local::StickCueOriginsStore(c.root).find(local::cueOriginsKeyOf(pathToUtf8(c.root / "PIONEER"), row));
+    int fromTheDjs = 0;
+    for (const auto &line : record.record.cues) {
+        if (line.library == Engine) {
+            continue;
+        }
+        if (std::abs(line.origin.positionMs - first - 3000.0) < 2.0 && std::abs(line.lastMs - first) < 2.0) {
+            ++fromTheDjs;
+            continue;
+        }
+        check(false, at + ": no line of a place the stick did not have: " + line.library + " "
+                         + std::to_string(line.origin.positionMs) + " -> " + std::to_string(line.lastMs));
+    }
+    check(fromTheDjs == (keptList ? 1 : 0), at + ": lines from the DJ's place to the backup's: " + std::to_string(fromTheDjs));
+}
+
+void extLostCueMovedSinceKept()
+{
+    extLostCueMovedSince(DatList::Kept);
+}
+
+void extLostCueMovedSinceUnkept()
+{
+    extLostCueMovedSince(DatList::Unkept);
+}
+
+void extLostCueMovedSinceListOfAnotherFile()
+{
+    extLostCueMovedSince(DatList::OfAnotherFile);
+}
+
 int main(int argc, char **argv)
 {
     seabass::tests::assumeNothingElseRunning();
@@ -1663,7 +1763,9 @@ int main(int argc, char **argv)
         engineCuesARoundingAway, lostDatBesideAnUnreadableExt, cueOriginsComeBack,
         cueOriginsOfAnotherStick, cueOriginsOfTheSticksOwn, cueOriginsOverADamagedOne,
         cueOriginsOfANewerSeabass, cueOriginsMovedSinceTheBackup,
-        cueOriginsOfALibraryGone, earlyCueOfTheDat, cueOriginsUnderTheOldName, cueOriginsOfTwoSticks};
+        cueOriginsOfALibraryGone, earlyCueOfTheDat, cueOriginsUnderTheOldName, cueOriginsOfTwoSticks,
+        extLostCueMovedSinceKept, extLostCueMovedSinceUnkept,
+        extLostCueMovedSinceListOfAnotherFile};
     const int only = argc > 2 ? std::atoi(argv[2]) : 0;
     for (std::size_t i = 0; i < cases.size(); ++i) {
         if (only == 0 || static_cast<std::size_t>(only) == i + 1) {

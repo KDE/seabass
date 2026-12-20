@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "application/path_key.hpp"
+#include "domain/cue_origins.hpp"
 #include "domain/junk_cue.hpp"
 #include "domain/metadata_merge.hpp"
 #include "domain/track_matching.hpp"
@@ -700,6 +701,27 @@ void MetadataStore::openAndMigrate()
             loop_end_ms REAL NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS engine_cues_track ON engine_cues(track_id);
+    )sql");
+    // Track::datCues (#377), with no version of their own either, for the
+    // same reason. A track with a row in dat_cue_lists had its .DAT list
+    // kept, empty or not; one without (every backup made before) did not,
+    // and its restore goes without the comparison.
+    exec(m_db, R"sql(
+        CREATE TABLE IF NOT EXISTS dat_cue_lists (
+            track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+            analysis_file TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dat_cues (
+            track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            hot_number INTEGER NOT NULL DEFAULT 0,
+            position_ms REAL NOT NULL,
+            color TEXT NOT NULL DEFAULT '',
+            comment TEXT NOT NULL DEFAULT '',
+            is_loop INTEGER NOT NULL DEFAULT 0,
+            loop_end_ms REAL NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS dat_cues_track ON dat_cues(track_id);
     )sql");
     exec(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS playlists (
@@ -1488,6 +1510,11 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             shift.bindInt64(2, id);
             shift.run();
             replaceCues(id, incomingCues);
+            // The .DAT's list goes with the cues it was read beside, and
+            // only with them: cues from anywhere else leave none, as a
+            // list from an older reading would say the DJ moved what
+            // differs between two sources.
+            replaceDatCues(id, track.datCues, track.datCuesFile);
             summary.cuesStored += static_cast<int>(incomingCues.size());
         }
 
@@ -1497,6 +1524,17 @@ MetadataBackupSummary MetadataStore::store(const std::vector<Track> &tracks, con
             shift.run();
             replaceCues(id, *retimedCues);
             newShift.reset();
+            replaceDatCues(id, std::nullopt, {});
+        }
+
+        // A reading that finds the stored cues as they are (within the
+        // 1 ms of a cue origin, not the merge rule's half beat) brings the
+        // .DAT list of those very cues: kept, so a backup made before the
+        // list was kept gets one without a cue having to change first.
+        // A reading the stored cues only resemble leaves the list alone.
+        if (!writeCues && !retimedCues && track.datCues && !incomingCues.empty() &&
+            domain::cueSetsEqual(domain::withoutJunkCues(storedCues), incomingCues, domain::CueOriginWithinMs)) {
+            replaceDatCues(id, track.datCues, track.datCuesFile);
         }
 
         // cue_engine_shift_ms is for both lists, so Engine's own cues go
@@ -1591,6 +1629,40 @@ void MetadataStore::replaceCues(std::int64_t trackId, const std::vector<CuePoint
         insert.bind(8, cue.loopEndMs);
         insert.run();
     }
+}
+
+void MetadataStore::replaceDatCues(std::int64_t trackId, const std::optional<std::vector<CuePoint>> &cues,
+                                   const std::string &analysisFile)
+{
+    // A list whose file is not known is not kept: nothing could tell
+    // which .DAT to compare it with.
+    const bool keep = cues && !analysisFile.empty();
+    replaceCues(trackId, keep ? *cues : std::vector<CuePoint>{}, "dat_cues");
+    Stmt clear(m_db, "DELETE FROM dat_cue_lists WHERE track_id = ?");
+    clear.bindInt64(1, trackId);
+    clear.run();
+    if (keep) {
+        Stmt mark(m_db, "INSERT INTO dat_cue_lists (track_id, analysis_file) VALUES (?, ?)");
+        mark.bindInt64(1, trackId);
+        mark.bind(2, analysisFile);
+        mark.run();
+    }
+}
+
+std::optional<std::vector<CuePoint>> MetadataStore::datCuesFor(std::int64_t trackId, std::string *analysisFile)
+{
+    Stmt kept(m_db, "SELECT analysis_file FROM dat_cue_lists WHERE track_id = ?");
+    kept.bindInt64(1, trackId);
+    if (!kept.step()) {
+        if (analysisFile) {
+            analysisFile->clear();
+        }
+        return std::nullopt;
+    }
+    if (analysisFile) {
+        *analysisFile = kept.columnText(0);
+    }
+    return cuesFor(trackId, "dat_cues");
 }
 
 std::vector<CuePoint> MetadataStore::cuesFor(std::int64_t trackId, const std::string &table)
@@ -3311,6 +3383,7 @@ std::vector<Track> MetadataStore::readAll()
     for (auto &track : tracks) {
         track.cues = cuesFor(std::stoll(track.sourceId));
         track.engineCues = engineCuesFor(std::stoll(track.sourceId), track.cues, track.bpm);
+        track.datCues = datCuesFor(std::stoll(track.sourceId), &track.datCuesFile);
     }
 
     // Playlist membership, in one query rather than one per track.

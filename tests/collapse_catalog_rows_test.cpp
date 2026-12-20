@@ -415,5 +415,23 @@ int main()
         std::cout << "case 18 (two playlists that read the same stay two) OK\n";
     }
 
+    // #377: a folded track keeps a .DAT list only of the analysis file it
+    // names (the first row's). A OneLibrary row naming another file brings
+    // none; one naming the same file, spelled otherwise, fills the gap.
+    for (const bool sameFile : {false, true}) {
+        Track rb = row("rekordbox", "rb1", "/stick/Contents/a.mp3", "Sorry", 200.0, 320);
+        Track one = row("onelibrary", "ol1", "/stick/Contents/a.mp3", "Sorry", 200.0, 320);
+        rb.analysisFile = "/PIONEER/USBANLZ/P016/0000875E/ANLZ0000.DAT";
+        one.analysisFile = sameFile ? "/PIONEER/USBANLZ/p016/0000875e/ANLZ0000.DAT"
+                                    : "/PIONEER/USBANLZ/P02B/00011D3A/ANLZ0000.DAT";
+        one.datCues = std::vector<domain::CuePoint>{};
+        one.datCuesFile = one.analysisFile;
+        const auto files = application::collapseCatalogRows({rb, one});
+        assert(files.size() == 1 && files[0].analysisFile == rb.analysisFile);
+        assert(files[0].datCues.has_value() == sameFile);
+        assert(files[0].datCuesFile == (sameFile ? one.analysisFile : std::string()));
+    }
+    std::cout << "case 20 (a .DAT list only of the file the folded track names) OK\n";
+
     return 0;
 }

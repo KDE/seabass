@@ -424,13 +424,36 @@ std::unordered_map<uint32_t, std::vector<domain::PlaylistMembership>> playlistMe
     return playlistsByTrackId;
 }
 
+// The .DAT's own (legacy) lists, of its bytes; nothing where they do not
+// read whole.
+std::optional<std::vector<domain::CuePoint>> legacyCuesOfDat(const std::string &bytes)
+{
+    if (bytes.empty() || cutShort(bytes)) {
+        return std::nullopt;
+    }
+    try {
+        std::istringstream stream(bytes, std::ios::binary);
+        kaitai::kstream ks(&stream);
+        Anlz dat(&ks);
+        std::vector<domain::CuePoint> cues;
+        appendLegacyCues(dat, cues);
+        return cues;
+    } catch (const std::exception &) {
+        return std::nullopt;
+    }
+}
+
 }  // namespace
 
 std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource &source,
                                                                  const std::string &analyzePath,
                                                                  domain::Track::CueListsCheck *cueLists,
-                                                                 bool *cuesDamaged)
+                                                                 bool *cuesDamaged,
+                                                                 std::optional<std::vector<domain::CuePoint>> *datCues)
 {
+    if (datCues) {
+        datCues->reset();
+    }
     using CueListsCheck = domain::Track::CueListsCheck;
     // Set by the source when a file is there but its bytes will not read:
     // damage, not a missing file, so the cues it holds are reported as
@@ -498,6 +521,9 @@ std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource
         } else if (legacyUnread) {
             throw std::runtime_error("a legacy cue list could not be read");
         }
+        if (datCues && datBytes && !legacyUnread && !damaged) {
+            *datCues = legacyCuesOfDat(*datBytes);
+        }
         return cues;
     } catch (const std::exception &e) {
         if (cuesDamaged) {
@@ -511,19 +537,10 @@ std::vector<domain::CuePoint> readDatCues(AnlzByteSource &source, const std::str
 {
     bool damaged = false;
     const auto bytes = source.read(anlzRelativePath(analyzePath, /*wantExt=*/false), &damaged);
-    if (damaged || !bytes || bytes->empty() || cutShort(*bytes)) {
+    if (damaged || !bytes) {
         return {};
     }
-    try {
-        std::istringstream stream(*bytes, std::ios::binary);
-        kaitai::kstream ks(&stream);
-        Anlz dat(&ks);
-        std::vector<domain::CuePoint> cues;
-        appendLegacyCues(dat, cues);
-        return cues;
-    } catch (const std::exception &) {
-        return {};
-    }
+    return legacyCuesOfDat(*bytes).value_or(std::vector<domain::CuePoint>{});
 }
 
 std::optional<std::int64_t> analysisFileModifiedAt(const std::string &pioneerRoot, const std::string &analyzePath)
@@ -921,8 +938,12 @@ void KaitaiRekordboxReader::readAnalysis(std::vector<domain::Track> &tracks, app
             // names it. It used to abort the read of every other track in
             // the library.
             try {
-                if (auto cues = readAnalysisFileCues(*m_anlzSource, analyzePath, &track.cueLists, &track.cuesDamaged)) {
+                if (auto cues = readAnalysisFileCues(*m_anlzSource, analyzePath, &track.cueLists, &track.cuesDamaged,
+                                                     &track.datCues)) {
                     track.cues = std::move(*cues);
+                    if (track.datCues) {
+                        track.datCuesFile = analyzePath;
+                    }
                 } else if (!track.cuesDamaged) {
                     // Damaged is not missing: an analysis file that is
                     // there but unreadable is not "nothing analysed it".

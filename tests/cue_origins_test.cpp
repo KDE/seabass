@@ -14,6 +14,10 @@
 //                    place is the new first one, and a restore before the
 //                    second move leaves the DJ's place alone
 //   unmoved          a write that moves nothing records nothing
+//   before-by-dat    where the hot cues stood before a restore onto a set
+//                    whose .EXT was gone, told from the .DAT against the
+//                    .DAT list the backup kept (#377): rekordbox's own
+//                    offset between the files cancels
 //   file             the file's round trip, a damaged file refused, the
 //                    store's hook called before the write
 //   align-rekordbox  Align Cue Points on a DeviceLibrary row writes the
@@ -300,6 +304,49 @@ void playerEdit()
         history = history || (line.origin.kind == CuePoint::Kind::Hot && closeTo(line.origin.positionMs, 1000.0));
     }
     check(history, "the first line of the hot cue is still in the record: " + describe(twice));
+}
+
+// rekordbox has every pad of one real track 52 ms apart between the .DAT
+// and the .EXT: the backup's cues are the .EXT's, its .DAT list the .DAT's.
+void beforeByDat()
+{
+    const std::vector<CuePoint> written = {hot(1, 1000.0), hot(2, 4000.0), memory(2000.0), loop(3, 6000.0, 8000.0),
+                                           hot(4, 9000.0), hot(5, 10000.0)};
+    const std::vector<CuePoint> datAtBackup = {hot(1, 1052.0), hot(2, 4052.0), memory(2052.0), loop(3, 6052.0, 8052.0),
+                                               hot(4, 9052.0)};
+    // Since the backup: pad 2 moved on a player, the loop's end too, the
+    // memory cue as well; pad 1 only half a millisecond.
+    std::vector<CuePoint> datNow = datAtBackup;
+    datNow[0].positionMs += 0.5;
+    datNow[1].positionMs += 1500.0;
+    datNow[2].positionMs += 700.0;
+    datNow[3].loopEndMs += 250.0;
+    const std::vector<CuePoint> before = domain::placesBeforeByDat(written, datNow, datAtBackup);
+    check(before.size() == written.size(), "before-by-dat: every written cue: " + describe(before));
+    check(exactly(before[0], written[0]), "before-by-dat: rekordbox's 52 ms is no move: " + describe(before));
+    check(closeTo(before[1].positionMs, 5500.0) && before[1].hotCueNumber == 2,
+          "before-by-dat: the pad moved on a player stood where the player put it: " + describe(before));
+    check(exactly(before[2], written[2]), "before-by-dat: a memory cue is not told by the .DAT: " + describe(before));
+    check(closeTo(before[3].positionMs, 6000.0) && closeTo(before[3].loopEndMs, 8250.0),
+          "before-by-dat: a loop whose end moved: " + describe(before));
+    check(exactly(before[4], written[4]) && exactly(before[5], written[5]),
+          "before-by-dat: a pad the .DAT has as it was, or one no list has: " + describe(before));
+    // A cue written where the .DAT has it now (a start cue the stick
+    // keeps) stands there.
+    std::vector<CuePoint> kept = written;
+    kept[1].positionMs = datNow[1].positionMs;
+    check(exactly(domain::placesBeforeByDat(kept, datNow, datAtBackup)[1], kept[1]),
+          "before-by-dat: a cue written where the .DAT has it is no move");
+    // Two of a pad in a list: nothing to tell which.
+    std::vector<CuePoint> twice = datNow;
+    twice.push_back(hot(2, 7000.0));
+    check(exactly(domain::placesBeforeByDat(written, twice, datAtBackup)[1], written[1]),
+          "before-by-dat: a pad a list holds twice is told nothing");
+    // Through the rule: one line, the player's place, nothing for the 52 ms.
+    const CueOrigins record = domain::withCueMoves(CueOrigins{"key", "/Contents/a.mp3", {}}, "rekordbox", before,
+                                                   written, "restore-metadata", 100);
+    check(record.cues.size() == 2 && closeTo(record.cues[0].origin.positionMs, 5500.0),
+          "before-by-dat: lines for the pad and the loop the player moved, none else: " + describe(record));
 }
 
 void unmoved()
@@ -4490,6 +4537,8 @@ int main(int argc, char **argv)
         playerEdit();
     } else if (which == "unmoved") {
         unmoved();
+    } else if (which == "before-by-dat") {
+        beforeByDat();
     } else if (which == "file") {
         file();
     } else if (which == "align-rekordbox") {

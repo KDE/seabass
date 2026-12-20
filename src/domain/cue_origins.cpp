@@ -662,4 +662,50 @@ std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, con
     return out;
 }
 
+std::vector<CuePoint> placesBeforeByDat(const std::vector<CuePoint> &written, const std::vector<CuePoint> &datNow,
+                                        const std::vector<CuePoint> &datAtBackup)
+{
+    // The one hot cue of `pad` in `list`; none where it has none or two.
+    const auto onlyHotCue = [](const std::vector<CuePoint> &list, int pad) -> const CuePoint * {
+        const CuePoint *found = nullptr;
+        for (const CuePoint &cue : list) {
+            if (cue.kind != CuePoint::Kind::Hot || cue.hotCueNumber != pad) {
+                continue;
+            }
+            if (found) {
+                return nullptr;
+            }
+            found = &cue;
+        }
+        return found;
+    };
+    std::vector<CuePoint> before = written;
+    for (CuePoint &cue : before) {
+        if (cue.kind != CuePoint::Kind::Hot || !onlyHotCue(written, cue.hotCueNumber)) {
+            continue;
+        }
+        const CuePoint *now = onlyHotCue(datNow, cue.hotCueNumber);
+        const CuePoint *then = onlyHotCue(datAtBackup, cue.hotCueNumber);
+        if (!now || !then || now->isLoop != then->isLoop || now->isLoop != cue.isLoop) {
+            continue;
+        }
+        // Written where the .DAT has it (a cue in the first second stays
+        // where the stick holds it, #264): that is where it stands.
+        if (std::abs(cue.positionMs - now->positionMs) <= CueOriginWithinMs
+            && (!cue.isLoop || std::abs(cue.loopEndMs - now->loopEndMs) <= CueOriginWithinMs)) {
+            continue;
+        }
+        const double startMoved = now->positionMs - then->positionMs;
+        const double endMoved = now->isLoop ? now->loopEndMs - then->loopEndMs : 0.0;
+        if (std::abs(startMoved) <= CueOriginWithinMs && std::abs(endMoved) <= CueOriginWithinMs) {
+            continue;
+        }
+        cue.positionMs += startMoved;
+        if (cue.isLoop) {
+            cue.loopEndMs += endMoved;
+        }
+    }
+    return before;
+}
+
 }  // namespace seabass::domain

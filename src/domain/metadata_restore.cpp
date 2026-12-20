@@ -676,6 +676,8 @@ std::vector<MetadataRestoreProposal> planMetadataRestore(const std::vector<Track
             stickCues = cuesEngineHolds(std::move(stickCues), 0.0);
         }
         proposal.engineCues = withoutJunkCues(stored->engineCues);
+        proposal.datCues = stored->datCues;
+        proposal.datCuesFile = stored->datCuesFile;
         proposal.storedAt = storedAt;
         proposal.stickModifiedAt = stickModifiedAt;
         // Half a beat when both copies know the tempo, else the fallback;

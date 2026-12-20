@@ -243,4 +243,26 @@ struct CueOriginLineState
 std::vector<CueOriginLineState> cueOriginStandings(const CueOrigins &record, const std::string &library,
                                                    const std::vector<CuePoint> &now);
 
+// Where the hot cues of `written` stood on the stick before a restore put
+// them back onto a set whose .EXT was gone (#377): the .DAT still holds
+// hot cues, but rekordbox writes one cue in the .DAT and the .EXT at
+// different places (52 ms on every pad of one real track), so the .DAT
+// is not compared with `written` itself. It is compared with
+// `datAtBackup`, the .DAT's list the Metadata Backup kept beside the cues
+// it restores: the offset is in both and cancels. A hot cue whose pad the
+// two lists hold once each, alike in being a loop or not, and whose start
+// or loop end moved by more than CueOriginWithinMs, stands that much away
+// from where `written` puts it. Every other cue (memory cues, a pad a list
+// lacks or holds twice, a cue written where the .DAT now has it) stands
+// where `written` puts it: no move to record.
+//
+// Known limit: Seabass's own cue writer puts a cue at one place in both
+// files. A set Seabass rewrote after the backup holds a .DAT without
+// rekordbox's offset, so a cue moved by that write gets a line whose
+// first place is off by the offset (tens of ms) from the real one. A cue
+// the write left where the backup has it is caught by the rule above
+// (written where the .DAT now has it) and gets no line.
+std::vector<CuePoint> placesBeforeByDat(const std::vector<CuePoint> &written, const std::vector<CuePoint> &datNow,
+                                        const std::vector<CuePoint> &datAtBackup);
+
 }  // namespace seabass::domain

@@ -117,6 +117,13 @@ struct MetadataRestoreProposal
     std::vector<CuePoint> cues;
     // Track::engineCues of the backup.
     std::vector<CuePoint> engineCues;
+    // Track::datCues of the backup: the .DAT's list as it was when the
+    // backup kept `cues`, for a restore onto a set whose .EXT is gone to
+    // tell the hot cues the DJ moved since (#377). Nothing from a backup
+    // that did not keep it.
+    std::optional<std::vector<CuePoint>> datCues;
+    // Track::datCuesFile of the backup: the analysis file datCues is of.
+    std::string datCuesFile;
     enum class PadAnswer { Open, Rekordbox, Engine };
     PadAnswer answer = PadAnswer::Open;
     std::int64_t storedAt = 0;

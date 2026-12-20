@@ -61,6 +61,13 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     // One row's unread cues are the file's: removing it loses them (#263).
     into.cuesDamaged = into.cuesDamaged || from.cuesDamaged;
     into.cueFileMissing = into.cueFileMissing || from.cueFileMissing;
+    // A .DAT list only from a row naming the analysis file the folded
+    // track names (the first row's): another file's list would compare
+    // the wrong .DAT at a restore (#377).
+    if (!into.datCues && from.datCues && samePath(from.datCuesFile, into.analysisFile)) {
+        into.datCues = from.datCues;
+        into.datCuesFile = from.datCuesFile;
+    }
 
     // Playlist membership is the union by name, first position kept.
     // A file is in a playlist if any format says so: the formats are

@@ -697,7 +697,8 @@ ChangeOutcome RestoreMetadataChange::apply(SaveContext &ctx)
             }
             recordCueWrite(ctx, m_path.toStdString(), row, cues, "restore-metadata", engine,
                            asStored ? CueListTimeline::AsStored : CueListTimeline::Rekordbox,
-                           m_proposal.cueOrigins ? &*m_proposal.cueOrigins : nullptr);
+                           m_proposal.cueOrigins ? &*m_proposal.cueOrigins : nullptr, &m_proposal.datCues,
+                           m_proposal.datCuesFile);
         } catch (const infrastructure::engine::DamagedEngineRowError &) {
             throw;  // the save's own answer for a damaged row (save_loop.cpp)
         } catch (const std::exception &e) {

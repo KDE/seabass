@@ -273,6 +273,16 @@ struct Track
     std::vector<CuePoint> cues;
     // In a backup: what Engine alone has (domain::splitCues, #280, #282).
     std::vector<CuePoint> engineCues;
+    // The .DAT's own (legacy) cue list, read with `cues` from the same pair
+    // of analysis files (rekordbox and OneLibrary rows). Metadata Backup
+    // keeps it beside `cues`, so a restore of a set whose .EXT is lost can
+    // tell a hot cue the DJ moved since from rekordbox's own offset between
+    // the two files (#377). Nothing: not read, or a backup that did not
+    // keep it.
+    std::optional<std::vector<CuePoint>> datCues;
+    // The analysis file datCues was read from, as its catalog spells it:
+    // a list is only ever held against that file (#377).
+    std::string datCuesFile;
     // True for an Engine row whose catalog records no sample rate (the
     // player has not analysed it): its cues are stored as sample offsets,
     // so their times are at the reader's 44.1 kHz guess, or at the rate

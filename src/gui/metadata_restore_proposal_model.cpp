@@ -665,6 +665,8 @@ void RestoreProposalListModel::setAnalysisOffers(std::vector<MetadataRestoreProp
                 proposal.cues = offer.cues;
                 proposal.cuesEngineShiftMs = offer.cuesEngineShiftMs;
                 proposal.engineCues = offer.engineCues;
+                proposal.datCues = offer.datCues;
+                proposal.datCuesFile = offer.datCuesFile;
                 proposal.answer = offer.answer;
                 proposal.cuesOffered = true;
                 proposal.cuesOfferedWithAnalysis = offer.cuesOfferedWithAnalysis;

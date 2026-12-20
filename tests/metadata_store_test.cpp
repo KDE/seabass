@@ -2195,5 +2195,96 @@ int main()
         std::cout << "case 37 (a cover whose read stops partway is not kept, and is taken whole later) OK\n";
     }
 
+    // ---- case 38: the .DAT cue list is kept with the cues it came with (#377)
+    //
+    // rekordbox writes one cue at different places in the .DAT and the
+    // .EXT. A restore after the .EXT alone is lost compares the .DAT now
+    // with the .DAT list kept at backup time, so the list must belong to
+    // the very cues stored: written with them, added by a reading that
+    // finds them as they are, and left alone by any other reading.
+    {
+        const fs::path datDb = root / "dat-cue-list" / "metadata.db";
+        Track track = sampleTrack(stick, "Contents/Kalte Nacht/Liste.mp3", "Liste");
+        const std::vector<CuePoint> ext = {hotCue(1, 32000.0), hotCue(2, 60000.0)};
+        const std::vector<CuePoint> dat = {hotCue(1, 31948.0), hotCue(2, 59948.0)};
+        const std::string datFile = "PIONEER/USBANLZ/P01A/0000ABCD/ANLZ0000.DAT";
+        std::string keptFile;
+        const auto keptList = [&] {
+            MetadataStore metadata(datDb);
+            const auto rows = metadata.browse("Liste", 10, 0);
+            assert(rows.size() == 1);
+            const auto list = metadata.datCuesFor(rows[0].id, &keptFile);
+            const auto all = metadata.readAll();
+            assert(all.size() == 1 && all[0].datCues.has_value() == list.has_value());
+            assert(all[0].datCuesFile == keptFile);
+            assert(list.has_value() != keptFile.empty() && "a kept list names its file, and only a kept one");
+            if (list) {
+                assert(all[0].datCues->size() == list->size());
+            }
+            return list;
+        };
+        const auto backUp = [&](const Track &now, std::int64_t at) {
+            MetadataStore metadata(datDb);
+            store(metadata, {now}, sourceFor(stick, "RV2", at));
+        };
+
+        // Stored without a list (a backup of an older build, or a reading
+        // without a .DAT): none is made up.
+        track.cues = ext;
+        backUp(track, CatalogMid);
+        assert(!keptList().has_value() && "no list without a marker");
+
+        // A list that does not say which analysis file it was read from
+        // is not kept: no restore could tell which .DAT to compare.
+        track.datCues = dat;
+        backUp(track, CatalogMid);
+        assert(!keptList().has_value() && "no list without its file");
+
+        // The same cues read again, now with the list and its file: it is
+        // added, with the file.
+        track.datCuesFile = datFile;
+        backUp(track, CatalogMid);
+        auto list = keptList();
+        assert(list && list->size() == 2 && std::abs(list->at(0).positionMs - 31948.0) < 0.5);
+        assert(keptFile == datFile);
+
+        // A reading the cues only resemble (40 ms off, inside half a
+        // beat): the stored cues stay, and so does their list.
+        Track near = track;
+        near.cues = {hotCue(1, 32040.0), hotCue(2, 60040.0)};
+        near.datCues = std::vector<CuePoint>{hotCue(1, 31000.0), hotCue(2, 59000.0)};
+        backUp(near, CatalogNew);
+        list = keptList();
+        assert(list && std::abs(list->at(0).positionMs - 31948.0) < 0.5 && "a resembling reading leaves the list");
+
+        // A reading without a list leaves the one kept.
+        Track bare = track;
+        bare.datCues.reset();
+        backUp(bare, CatalogNew);
+        assert(keptList().has_value());
+
+        // Cues that change take their own list along...
+        Track moved = track;
+        moved.cues = {hotCue(1, 45000.0), hotCue(2, 60000.0)};
+        moved.datCues = std::vector<CuePoint>{hotCue(1, 44948.0), hotCue(2, 59948.0)};
+        backUp(moved, CatalogNewest);
+        list = keptList();
+        assert(list && std::abs(list->at(0).positionMs - 44948.0) < 0.5);
+        {
+            MetadataStore metadata(datDb);
+            const auto rows = metadata.browse("Liste", 10, 0);
+            assert(std::abs(metadata.cuesFor(rows[0].id).at(0).positionMs - 45000.0) < 0.5);
+        }
+
+        // ...and when the new reading has none, the old list goes, as it
+        // belongs to cues no longer stored.
+        Track movedBare = moved;
+        movedBare.cues = {hotCue(1, 50000.0), hotCue(2, 60000.0)};
+        movedBare.datCues.reset();
+        backUp(movedBare, CatalogNewest + 1000);
+        assert(!keptList().has_value() && "a list of cues no longer stored is dropped");
+        std::cout << "case 38 (the .DAT cue list is kept with the cues it came with) OK\n";
+    }
+
     return 0;
 }

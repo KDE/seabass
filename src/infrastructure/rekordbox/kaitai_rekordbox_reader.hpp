@@ -60,10 +60,16 @@ public:
 // With `cueLists`, also compares the two generations of cue list in the
 // bytes just read, the way the cue list audit does
 // (compareCueSections), and says what it found there: no file read twice.
+//
+// With `datCues`, also the .DAT's own (legacy) lists alone, from the same
+// bytes, as readDatCues() gives them: what Metadata Backup keeps beside the
+// cues (#377). Left unset where the .DAT is not there or its lists do not
+// read whole.
 std::optional<std::vector<domain::CuePoint>> readAnalysisFileCues(AnlzByteSource &source,
                                                                  const std::string &analyzePath,
                                                                  domain::Track::CueListsCheck *cueLists = nullptr,
-                                                                 bool *cuesDamaged = nullptr);
+                                                                 bool *cuesDamaged = nullptr,
+                                                                 std::optional<std::vector<domain::CuePoint>> *datCues = nullptr);
 
 // The cues in the .DAT's own (legacy) lists, for a pair whose .EXT is gone:
 // readAnalysisFileCues() gives none then. Empty where there is no .DAT or
