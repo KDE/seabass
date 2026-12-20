@@ -116,6 +116,7 @@ bool endsWith(const QString &path, const char *fileName)
 
 int main(int argc, char **argv)
 {
+    seabass::testing::everyScratchFolderIsAStick();  // the fake sticks are bare scratch folders
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
     const fs::path scratch = seabass::testing::scratchRoot() / "stick_backup_name_test";

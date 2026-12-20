@@ -1429,10 +1429,26 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         return summary;
     }
 
+    // The folders of what is restored are made only while the target is there: a target pulled during the
+    // restore (a stick, or a folder that went with it) must not be made again at its place, with the rest of
+    // the files written there, on the computer's own disk, and the restore reported as done (#308). A target
+    // that is a stick must also still be a stick root (infrastructure::paths::isStickRoot); one that was not
+    // there at the start is made as ever.
+    const bool targetWasThere = fs::is_directory(longPathSafe(options.targetRoot), ec);
+    ec.clear();
+    const auto makeTargetFolder = [&](const fs::path &folder, std::error_code &madeEc) {
+        if (targetWasThere && !fs::is_directory(longPathSafe(options.targetRoot), madeEc)) {
+            madeEc = madeEc ? madeEc : std::make_error_code(std::errc::no_such_device);
+            return false;
+        }
+        return infrastructure::paths::makeFolderOnStick(
+            longPathSafe(folder), targetWasThere && options.targetIsStick ? options.targetRoot : fs::path(), madeEc);
+    };
+
     for (const PlannedEntry &dir : plan.directories) {
         fs::path target = options.targetRoot / dir.relative;
         if (!fs::is_directory(target, ec)) {
-            if (fs::create_directories(longPathSafe(target), ec) && !ec) {
+            if (makeTargetFolder(target, ec) && !ec) {
                 ++summary.directoriesCreated;
             } else if (ec) {
                 summary.writeErrors.push_back(dir.name + ": " + ec.message());
@@ -1565,7 +1581,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         }
         progress.currentFile = file.name;
         fs::path destination = options.targetRoot / file.relative;
-        fs::create_directories(longPathSafe(destination.parent_path()), ec);
+        makeTargetFolder(destination.parent_path(), ec);  // refused with the target gone: the write below says so
         ec.clear();
         auto rowIt = rowsByPath.find(file.name);
         const ManifestRow *row = rowIt == rowsByPath.end() ? nullptr : rowIt->second;

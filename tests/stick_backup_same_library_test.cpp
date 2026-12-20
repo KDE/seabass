@@ -145,6 +145,7 @@ bool cancellingScan(const std::string &)
 
 int main(int argc, char **argv)
 {
+    seabass::testing::everyScratchFolderIsAStick();  // the fake sticks are bare scratch folders
     assert(argc == 2);
     seabass::tests::assumeNothingElseRunning();
     qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");

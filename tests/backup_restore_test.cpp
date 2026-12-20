@@ -125,6 +125,7 @@ struct Fixture
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();  // the fake sticks are bare scratch folders
     // ---- Sanitizer ----
     {
         std::string reason;

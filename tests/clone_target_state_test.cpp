@@ -178,6 +178,7 @@ struct Fixture
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();  // the fake sticks are bare scratch folders
     // The record of what a restore wrote stays on its stick: never in a
     // backup, never an extra.
     assert(sb::isExcludedFromBackup(sb::RestoredDatabasesPath, false));

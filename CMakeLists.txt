@@ -7230,6 +7230,12 @@ target_include_directories(backup_restore_test PRIVATE src)
 target_link_libraries(backup_restore_test PRIVATE ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME backup_restore_test COMMAND backup_restore_test)
 
+# #308: Restore a stick backup with the target pulled at every durable step, then asked again.
+add_executable(pulled_restore_sweep_test tests/pulled_restore_sweep_test.cpp)
+target_include_directories(pulled_restore_sweep_test PRIVATE src tests)
+target_link_libraries(pulled_restore_sweep_test PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME pulled_restore_sweep_test COMMAND pulled_restore_sweep_test)
+
 add_executable(archive_write_lock_test tests/archive_write_lock_test.cpp)
 target_link_libraries(archive_write_lock_test PRIVATE seabass_core_testing)
 target_include_directories(archive_write_lock_test PRIVATE src)

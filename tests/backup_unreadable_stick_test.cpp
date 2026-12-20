@@ -492,6 +492,7 @@ void aCloneSaysSo()
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();  // the fake sticks are bare scratch folders
     stickWaitForTesting = [] {};
     theStickIsGone();
     theStickGoesDuringTheWalk();

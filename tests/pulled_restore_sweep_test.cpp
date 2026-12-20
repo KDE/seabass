@@ -1,0 +1,190 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// #308, slice 6: Restore a stick backup with the target pulled at every durable write step.
+//
+// A backup of a small stick is restored onto an empty target once to count its progress reports (one per
+// file and per stage), then again with the target's folder renamed away at the Nth report and put back after,
+// as a pull and a replug do. The restore writes through its own files (PosixArchiveFile), not through the
+// durable write layer that the save sweeps pull with, so there is no EIO-from-step-N style here: the pull
+// points are the progress reports. Whatever the pull catches:
+//   - the restore returns, and says so unless it finished (it never reports Restored for part of the stick);
+//   - every file on the target is whole (the backup's bytes) or not there, never torn or empty;
+//   - nothing is made at the place of the target while it was gone;
+//   - the same restore asked again finishes, and every file is as the backup holds it (#85: Restore resumes).
+
+#include <cassert>
+#include <cerrno>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "stick_fixture.hpp"
+
+#include "scratch_path.hpp"
+
+using namespace seabass::application;
+using namespace seabass::test_fixture;
+using seabass::pathToUtf8;
+namespace fs = std::filesystem;
+
+namespace
+{
+std::string readAll(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+std::map<std::string, std::string> filesUnder(const fs::path &root)
+{
+    std::map<std::string, std::string> files;
+    std::error_code ec;
+    if (!fs::exists(root, ec)) {
+        return files;
+    }
+    for (const auto &entry : fs::recursive_directory_iterator(root, ec)) {
+        if (entry.is_regular_file(ec)) {
+            files[seabass::pathToGenericUtf8(fs::relative(entry.path(), root))] = readAll(entry.path());
+        }
+    }
+    return files;
+}
+}  // namespace
+
+int main()
+{
+    const fs::path root = seabass::testing::scratchRoot() / "seabass_pulled_restore_sweep";
+    fs::remove_all(root);
+    const fs::path stick = root / "stick";
+    const fs::path archive = root / "Seabass Backups" / "STICK.zip";
+    const fs::path target = root / "target";
+    const fs::path away = root / "target.gone";
+
+    writeFile(stick / "Contents" / "a.mp3", pseudoRandom(90'000, 1), 1'700'000'000);
+    writeFile(stick / "Contents" / "Sub" / "b.mp3", pseudoRandom(40'000, 2), 1'700'000'001);
+    writeFile(stick / "PIONEER" / "rekordbox" / "export.pdb", pseudoRandom(4096, 4), 1'700'000'003);
+    writeFile(stick / "notes.txt", "a few words", 1'700'000'004);
+    createEngineDb(stick / "Engine Library" / "Database2" / "m.db");
+
+    BackupStickOptions backup;
+    backup.stickRoot = stick;
+    backup.archivePath = archive;
+    backup.stickIdentifier = "uuid";
+    backup.stickLabel = "STICK";
+    assert(BackupStick::execute(backup).status == BackupOutcomeStatus::Complete);
+    const auto original = filesUnder(stick);
+    assert(original.size() == 5);
+
+    const auto restoreOnto = [&]() {
+        RestoreOptions options;
+        options.archivePath = archive;
+        options.targetRoot = target;
+        return RestoreStickBackup::execute(options);
+    };
+
+    // The progress reports of a restore with no pull.
+    std::size_t steps = 0;
+    {
+        fs::remove_all(target);
+        fs::create_directories(target);
+        RestoreOptions options;
+        options.archivePath = archive;
+        options.targetRoot = target;
+        options.onProgress = [&](const RestoreProgress &) { ++steps; };
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        assert(summary.status == RestoreSummary::Status::Restored && "the restore finishes with no pull");
+        assert(filesUnder(target) == original);
+    }
+    std::cout << "the restore reports progress " << steps << " times\n";
+    assert(steps >= 5);
+
+    std::size_t pulledMidRestore = 0;
+    std::size_t halfRestored = 0;
+    std::size_t problems = 0;
+    for (std::size_t pullAt = 0; pullAt <= steps + 1; ++pullAt) {
+        fs::remove_all(target);
+        fs::remove_all(away);
+        fs::create_directories(target);
+        std::size_t seen = 0;
+        bool taken = false;
+        RestoreOptions options;
+        options.archivePath = archive;
+        options.targetRoot = target;
+        options.onProgress = [&](const RestoreProgress &) {
+            if (!taken && seen++ == pullAt) {
+                taken = true;
+                std::error_code ec;
+                fs::rename(target, away, ec);
+                assert(!ec);
+            }
+        };
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        std::error_code ec;
+        if (taken) {
+            if (fs::exists(target, ec)) {
+                ++problems;
+                std::cerr << "pull at report " << pullAt << ": the restore made " << pathToUtf8(target) << " where the target was\n";
+                fs::remove_all(target, ec);
+            }
+            fs::rename(away, target, ec);
+            assert(!ec);
+        }
+        const bool finished = summary.status == RestoreSummary::Status::Restored;
+        if (!finished) {
+            ++pulledMidRestore;
+        }
+        // Whole or not there.
+        const auto now = filesUnder(target);
+        std::size_t present = 0;
+        for (const auto &[name, bytes] : now) {
+            if (name.size() > 20 && name.compare(name.size() - 20, 20, ".seabass-restore-tmp") == 0) {
+                continue;  // a half-written file of the pulled restore: the restore asked again clears it
+            }
+            const auto was = original.find(name);
+            if (was == original.end() || was->second != bytes) {
+                ++problems;
+                std::cerr << "pull at report " << pullAt << ": " << name << " on the target is not as the backup holds it ("
+                          << bytes.size() << " bytes)\n";
+            } else {
+                ++present;
+            }
+        }
+        if (finished && present != original.size()) {
+            ++problems;
+            std::cerr << "pull at report " << pullAt << ": reported Restored with " << present << " of " << original.size()
+                      << " files there\n";
+        }
+        halfRestored += (!finished && present > 0 && present < original.size()) ? 1 : 0;
+        // And asked again, it finishes (#85).
+        if (!finished) {
+            RestoreOptions again;
+            again.archivePath = archive;
+            again.targetRoot = target;
+            const RestoreSummary resumed = RestoreStickBackup::execute(again);
+            if (resumed.status != RestoreSummary::Status::Restored) {
+                ++problems;
+                std::cerr << "pull at report " << pullAt << ": the restore asked again does not finish\n";
+            }
+            if (filesUnder(target) != original) {
+                ++problems;
+                std::cerr << "pull at report " << pullAt << ": after the restore asked again the files are not the backup's\n";
+            }
+        }
+    }
+    std::cout << pulledMidRestore << " of " << steps + 2 << " pulls caught the restore before it finished, " << halfRestored
+              << " left the target half restored\n";
+    assert(pulledMidRestore > 0 && "the sweep pulls the target mid-restore somewhere");
+    assert(halfRestored > 0 && "the sweep meets a restore that is part done, or it proves nothing about resuming it");
+    assert(problems == 0 && "every pull leaves whole files and the restore can be asked again until it is done");
+    std::cout << "pulled_restore_sweep: a restore pulled at every step leaves whole files and resumes\n";
+    return 0;
+}

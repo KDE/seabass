@@ -64,6 +64,7 @@ struct Fixture
 
 int main()
 {
+    seabass::testing::everyScratchFolderIsAStick();  // the fake sticks are bare scratch folders
     // ---- First clone onto an empty target: archive created, target equals source ----
     {
         Fixture f("first");
