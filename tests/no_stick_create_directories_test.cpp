@@ -54,7 +54,7 @@ const std::map<std::string, int> Listed = {
     {"src/gui/stick_backup_controller.cpp", 1},
     {"src/gui/track_analysis_cache.cpp", 1},
     {"src/gui/track_import_controller.cpp", 1},
-    {"src/infrastructure/backup/stick_write_lock.cpp", 2},
+    {"src/infrastructure/backup/stick_write_lock.cpp", 1},
     {"src/infrastructure/database_read_copy.hpp", 1},
     {"src/infrastructure/engine/engine_artwork.cpp", 1},
     {"src/infrastructure/engine/libdjinterop_engine_anonymizer.cpp", 1},

@@ -26,8 +26,10 @@
 
 #include "infrastructure/backup/filesystem_backup_store.hpp"
 #include "infrastructure/backup/stick_locks.hpp"
+#include "infrastructure/backup/stick_write_lock.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/logging/file_operation_log.hpp"
+#include "infrastructure/long_paths.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/stick_backup/restored_databases.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -248,8 +250,29 @@ int main()
             deep /= "a-long-folder-name";
         }
         assert(pathToUtf8(deep).size() > 240);
-        assert(paths::makeFolderOnStick(deep, root, ec) && fs::is_directory(deep));
+        // Both with the long-path prefix, as the restore gives them: a plain path of this length is past MAX_PATH
+        // for Windows, which the folder made is not.
+        assert(paths::makeFolderOnStick(longPathSafe(deep), root, ec) && fs::is_directory(longPathSafe(deep)));
         std::cout << "case 9 (a long folder below a stick's root is made) OK\n";
+    }
+
+    // ---- 10. the write lock of a stick that is gone makes nothing (#308) ----------------------------------------
+    {
+        const fs::path gone = scratch / "gone-stick";
+        bool threw = false;
+        try {
+            backup::StickWriteLock lock(paths::stickBackupsDir(gone) / backup::WriteLockName);
+        } catch (const std::runtime_error &) {
+            threw = true;
+        }
+        assert(threw && "a lock for a stick that is gone is refused");
+        assert(!fs::exists(gone) && "and makes none of its folders on the computer's own disk");
+        fs::create_directories(gone);
+        {
+            backup::StickWriteLock lock(paths::stickBackupsDir(gone) / backup::WriteLockName);
+        }
+        assert(fs::is_directory(paths::stickBackupsDir(gone)) && "a stick that is there gets its lock folder as ever");
+        std::cout << "case 10 (the write lock of a stick that is gone makes nothing) OK\n";
     }
 
     std::cout << "stick_folder_rule_test: all passed\n";

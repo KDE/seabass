@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "stick_write_lock.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 #include <filesystem>
 #include <mutex>
@@ -79,14 +80,32 @@ bool windowsLockOpenErrorMeansBusy(unsigned long windowsError)
     return windowsError == kWindowsErrorSharingViolation || windowsError == kWindowsErrorLockViolation;
 }
 
+namespace
+{
+// The folder of the lock. A lock for a backups folder on a stick (<root>/Seabass/backups) is not made again
+// at a stick that is gone: with the root not there (a pulled stick, a folder that went with it), the folders
+// above would be made on the computer's own disk (#308). A stick that went and left an empty mount point is
+// the callers' to find out (the CLI checks that the library folder is there; a session checks the stick). The
+// lock is shared with the local backups folder (~/Seabass/backups), which is made as ever.
+void makeLockFolder(const fs::path &lockFilePath)
+{
+    const fs::path folder = lockFilePath.parent_path();
+    if (folder.filename() == "backups" && folder.parent_path().filename() == "Seabass" && folder != paths::localBackupsDir()) {
+        const fs::path root = folder.parent_path().parent_path();
+        std::error_code ec;
+        if (!root.empty() && !fs::is_directory(root, ec)) {
+            throw std::runtime_error("Could not open stick lock file: the stick is no longer there (" + pathToUtf8(root) + ")");
+        }
+    }
+    fs::create_directories(folder);
+}
+}  // namespace
+
 #if defined(__linux__) || defined(__APPLE__)
 
 StickWriteLock::StickWriteLock(const fs::path &lockFilePath) : m_fd(-1), m_path(lockFilePath)
 {
-    // Not makeFolderOnStick(): the lock is shared with stores that are not on a stick, and it makes its folder
-    // only at the start of a save, while the stick is there (a pulled stick has no folder to make by then, and
-    // the lock refuses the save with the error below).
-    fs::create_directories(lockFilePath.parent_path());
+    makeLockFolder(lockFilePath);
     m_fd = ::open(lockFilePath.c_str(), O_CREAT | O_RDWR, 0644);
     if (m_fd < 0) {
         throw std::runtime_error("Could not open stick lock file: " + pathToUtf8(lockFilePath));
@@ -168,7 +187,7 @@ static_assert(kWindowsErrorLockViolation == ERROR_LOCK_VIOLATION);
 // process, correctly contend for the same lock.
 StickWriteLock::StickWriteLock(const fs::path &lockFilePath) : m_handle(nullptr), m_path(lockFilePath)
 {
-    fs::create_directories(lockFilePath.parent_path());
+    makeLockFolder(lockFilePath);
     HANDLE handle = ::CreateFileW(lockFilePath.c_str(), GENERIC_READ | GENERIC_WRITE,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
                                    FILE_ATTRIBUTE_NORMAL, nullptr);
