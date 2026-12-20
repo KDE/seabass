@@ -696,6 +696,56 @@ int main(int argc, char **argv)
         std::cout << "case 10b (the same stick back by hardware identity closes the notice by itself) OK\n";
     }
 
+    // Case 10c (#232): a save that was cut off halfway left an interrupted
+    // save to undo. The same stick back by hardware identity does not
+    // close that notice by itself: "your staged changes are still there"
+    // would hide the half-written save.
+    {
+        const fs::path stick = scratch / "quiet-return-interrupted";
+        fs::remove_all(stick);
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P001";
+        fs::create_directories(anlz);
+        const fs::path both = anlz / "ANLZ0000.DAT";
+        const fs::path blocked = anlz / "ANLZ0000.EXT";
+        std::ofstream(both, std::ios::binary) << "before the click";
+        std::ofstream(blocked, std::ios::binary) << "before the click";
+        seabass::gui::MediaController media;
+        EditSessionRegistry registry(lockStoreIn(locks));
+        registry.setMediaController(&media);
+        const QString id = QStringLiteral("lib-quiet-interrupted");
+        LibraryEditSession *session =
+            registry.openSession(id, QStringLiteral("QUIETI"), seabass::gui::pathToQString(stick / "PIONEER"));
+        const auto block = [&] {
+            fs::remove(blocked);
+            fs::create_directories(blocked);
+            std::ofstream(blocked / "in-the-way") << "x";
+        };
+        assert(session->stage(std::make_unique<WritesChange>(QStringLiteral("test:first-half"),
+                                                             std::vector<fs::path>{both}, "written by the first half")));
+        assert(session->stage(std::make_unique<TreeWritesThenFailsChange>(
+            QStringLiteral("test:second-half"), std::vector<fs::path>{both, blocked}, block)));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        waitForSave(finished, session);
+        assert(finished.count() == 1);
+        assert(session->interruptedSave() && "precondition: the save was cut off halfway");
+        assert((session->lockHeld() || session->dirty()) && "precondition: the pull flags this session");
+        QSignalSpy quiet(&registry, &EditSessionRegistry::stickReturnedQuietly);
+
+        emit media.stickRemoved(id, QStringLiteral("QUIETI"));
+        assert(registry.stickRemovedSession() == session);
+        emit media.stickReturned(id, QStringLiteral("hardware"), seabass::gui::pathToQString(stick));
+        assert(registry.stickRemovedSession() == session && "an interrupted save keeps the notice");
+        assert(quiet.count() == 0);
+
+        registry.acknowledgeStickReturned();
+        session->discard();
+        registry.closeSession(id);
+        registry.setMediaController(nullptr);
+        fs::remove_all(blocked);
+        std::cout << "case 10c (an interrupted save keeps the notice when the stick returns) OK\n";
+    }
+
     // Case 11: where a library path puts the stick root, and the quit
     // flag's signal.
     {
