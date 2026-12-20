@@ -832,9 +832,9 @@ Page {
                         currentItem: root.controller.currentFile
                         cancellable: true
                         onCancelRequested: root.controller.cancel()
-                        // What Cancel does, said beside it on the same
-                        // line (the report's remainingText slot).
-                        remainingText: root.controller.backingUp === true ? "Stops after the current file." : ""
+                        // What Cancel does, on its tooltip rather than as
+                        // text beside it (#389).
+                        cancelToolTip: root.controller.backingUp === true ? "Stops after the current file." : ""
                     }
 
                     Label {

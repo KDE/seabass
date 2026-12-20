@@ -279,10 +279,13 @@ TestCase {
         var progressRight = progress.mapToItem(page, progress.width, 0).x;
         verify(Math.abs(cancelRight - progressRight) <= 1,
                "Cancel must sit at the progress display's right edge: " + cancelRight + " vs " + progressRight);
-        // The hint that says what Cancel does, beside it on the same line.
+        // What Cancel does is on the button's tooltip now, not as text
+        // beside it on the same line (#389).
         var hint = findChild(progress, "remainingLabel");
         verify(hint !== null);
-        compare(hint.text, "Stops after the current file.");
+        compare(hint.text, "", "no hint text beside Cancel while a backup runs");
+        compare(cancel.ToolTip.text, "Stops after the current file.");
+        compare(cancel.Accessible.description, "Stops after the current file.");
         if (screenshotDir && screenshotDir.length > 0) {
             grabImage(page).save(screenshotDir + "/stick-backup-running.png");
         }
@@ -291,10 +294,10 @@ TestCase {
         compare(findChild(page, "restoreButton").enabled, false);
     }
 
-    // The hint beside Cancel ("Stops after the current file.") sits in a
-    // muted eliding label left of the button. At the page's minimum width
-    // it must still be whole, not "Stops after the current…" (#355).
-    function test_runningBackupHintIsNotCutOffAtThePagesMinimumWidth() {
+    // What Cancel does ("Stops after the current file.") is on the button's
+    // tooltip, so no width can cut it off: a tooltip never elides (#389).
+    // At the page's minimum width the button itself must still fit.
+    function test_runningBackupCancelTooltipIsWholeAtThePagesMinimumWidth() {
         var page = makePage({busy: true, backingUp: true, activity: "backup", phase: "reading",
                              filesDone: 441, filesTotal: 1161, bytesDone: 500, bytesTotal: 1000});
         var progress = findChild(page, "backupProgress");
@@ -302,7 +305,8 @@ TestCase {
         var hint = findChild(progress, "remainingLabel");
         var cancel = findChild(progress, "cancelButton");
         verify(hint !== null && cancel !== null);
-        compare(hint.text, "Stops after the current file.");
+        compare(hint.text, "");
+        compare(cancel.ToolTip.text, "Stops after the current file.");
         waitForRendering(page);
         // The page's minimum width, measured rather than assumed: squeezed
         // below it, the page's own rows keep their minimum widths and
@@ -323,16 +327,15 @@ TestCase {
         verify(pageMin > 200, "the page has a minimum width above the probe width: " + pageMin);
         // At the page's minimum width -- the window cannot be narrower than
         // its layout's minimum, and this page's is part of it -- the whole
-        // bottom line fits and the hint is not elided.
+        // bottom line fits and the tooltip's line is still whole.
         page.width = pageMin;
         waitForPolish(page);
         wait(50);
         verify(cancel.mapToItem(page, cancel.width, 0).x <= page.width + 1,
                "Cancel still fits at the minimum width: " + cancel.mapToItem(page, cancel.width, 0).x
                + " vs " + page.width);
-        compare(hint.truncated, false, "at the page's minimum width " + pageMin + " the hint is not cut off");
-        verify(hint.width >= hint.implicitWidth - 1,
-               "the label keeps its whole text: " + hint.width + " vs " + hint.implicitWidth);
+        compare(cancel.ToolTip.text, "Stops after the current file.",
+               "the tooltip keeps its whole text at the minimum width " + pageMin);
     }
 
     // Keep for later / discard both route to the controller; the dialog

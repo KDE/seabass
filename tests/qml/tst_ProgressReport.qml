@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 import QtQuick
+import QtQuick.Controls
 import QtTest
 import SeabassGui
 
@@ -85,5 +86,26 @@ TestCase {
                                              {width: 400, unitName: "files", unitsDone: 3, unitsTotal: 10});
         verify(report);
         compare(findChild(report, "unitsLabel").text, "3 / 10 files");
+    }
+
+    // What Cancel does can be said on its tooltip instead of as text in the
+    // remaining line: the slot lands on the button, and the remaining line
+    // stays empty (#389).
+    function test_theCancelToolTipLandsOnTheButton() {
+        const report = createTemporaryObject(reportComponent, testCase,
+                                             {width: 400, cancellable: true,
+                                              cancelToolTip: "Stops after the current file."});
+        verify(report);
+        const cancel = findChild(report, "cancelButton");
+        verify(cancel, "the cancel button");
+        compare(cancel.ToolTip.text, "Stops after the current file.");
+        compare(cancel.Accessible.description, "Stops after the current file.");
+        compare(findChild(report, "remainingLabel").text, "", "nothing said as text beside Cancel");
+        // Empty says nothing: no tooltip text, no description.
+        const plain = createTemporaryObject(reportComponent, testCase, {width: 400, cancellable: true});
+        verify(plain);
+        const plainCancel = findChild(plain, "cancelButton");
+        compare(plainCancel.ToolTip.text, "");
+        compare(plainCancel.Accessible.description, "");
     }
 }

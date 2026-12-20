@@ -58,6 +58,10 @@ ColumnLayout {
     property bool cancellable: false
     property bool cancelEnabled: true
     property string cancelButtonObjectName: "cancelButton"
+    // What Cancel does, said on the button's tooltip when hovered rather
+    // than as text beside it ("Stops after the current file."). Empty shows
+    // no tooltip.
+    property string cancelToolTip: ""
     signal cancelRequested()
 
     // How much longer, already worded ("~2m 10s remaining"), for a caller
@@ -228,6 +232,12 @@ ColumnLayout {
             visible: report.cancellable
             enabled: report.cancelEnabled
             text: "Cancel"
+            // The tooltip is also the accessible description, so the hint
+            // is not lost to a screen reader with the text gone (#389).
+            Accessible.description: report.cancelToolTip
+            ToolTip.visible: hovered && report.cancelToolTip.length > 0
+            ToolTip.delay: 400
+            ToolTip.text: report.cancelToolTip
             onClicked: report.cancelRequested()
         }
     }
