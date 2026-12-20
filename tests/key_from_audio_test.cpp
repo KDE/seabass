@@ -68,13 +68,14 @@ double midiHz(double midi, double cents = 0.0)
     return 440.0 * std::pow(2.0, (midi - 69.0 + cents / 100.0) / 12.0);
 }
 
-// Twelve seconds of four chords, a bar each, with a bass note under each:
-// I, IV, V, I in major (tonic, subdominant, dominant) or i, iv, V, i in
-// minor, the tonic an octave below middle C's octave plus `tonic`
-// semitones. Twelve seconds is six whole turns of the four chords, which
-// is what the detector is asked to read; a minute of it only made the
-// test slow.
-std::vector<float> progression(int tonic, bool minor, int rate, double cents = 0.0, double seconds = 12.0)
+// Sixteen seconds of four chords, a bar each, with a bass note under
+// each: I, IV, V, I in major (tonic, subdominant, dominant) or i, iv, V,
+// i in minor, the tonic an octave below middle C's octave plus `tonic`
+// semitones. Two whole turns of the four chords (eight bars of two
+// seconds), as balanced as a minute of them: the tonic four bars, IV and
+// V two each. That is what the detector is asked to read; a minute of it
+// only made the test slow.
+std::vector<float> progression(int tonic, bool minor, int rate, double cents = 0.0, double seconds = 16.0)
 {
     std::vector<float> audio(static_cast<std::size_t>(seconds * rate), 0.0f);
     const int third = minor ? 3 : 4;
@@ -284,15 +285,18 @@ void nothingToReadAKeyFrom()
     slipped[90000] = std::numeric_limits<float>::infinity();
     check(found(slipped, rate) == "Am", "A minor with two samples that are no number: found " + found(slipped, rate));
     // Digital silence after the music adds nothing: every frame counts
-    // the same, but one with nothing in it counts for nothing.
+    // the same, but one with nothing in it counts for nothing. As much
+    // silence as there is music: half of all frames are silent and the
+    // key still reads, so nothing is read from the silence.
     std::vector<float> thenSilence = progression(4, true, rate);
-    thenSilence.resize(thenSilence.size() + static_cast<std::size_t>(rate) * 12, 0.0f);
+    thenSilence.resize(thenSilence.size() + static_cast<std::size_t>(rate) * 16, 0.0f);
     check(found(thenSilence, rate) == "Em", "E minor and then as much silence again: found " + found(thenSilence, rate));
     // A sample rate too low for the five octaves is said to be one.
     const KeyAnalysis slow = analyzeKey(std::vector<float>(40000, 0.1f), 4000);
     check(!slow.key && slow.error == musicanalyze::AnalysisError::SampleRateTooLow, "4 kHz: no key, and an error that says why");
     check(!analyzeKey(std::vector<float>(40000, 0.1f), 4000).pitchProfile.has_value(), "4 kHz: no picture");
     const KeyAnalysis sure = analyzeKey(progression(9, true, rate), rate);
+    std::cout << "the margin of the clear A minor: " << sure.margin << "\n";
     check(sure.margin > 0.0, "the margin of a clear key is above zero");
 }
 
