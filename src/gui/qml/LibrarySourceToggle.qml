@@ -160,10 +160,20 @@ T.ComboBox {
         }
     }
 
-    // A click on an entry and Return/Enter in the open popup both end
-    // here. No onClicked in the delegate as well: under org.kde.desktop
-    // that asked the page twice for one click.
-    onActivated: (index) => root.selectEntry(index)
+    // A click on an entry ends in the delegate's onClicked, with the
+    // delegate's own index. The ComboBox's activated comes with it for
+    // that click (under org.kde.desktop and Qt 6.8.3 both; in 6.8.3 with
+    // the index of the CURRENT entry, not the one clicked, so a click
+    // asked for nothing when only activated was listened to), and alone
+    // for Return/Enter in the open popup. So activated waits one turn of
+    // the event loop and asks only if no click just did: one request per
+    // click on every style and Qt version.
+    property double lastClickMs: 0
+    onActivated: (index) => Qt.callLater(() => {
+        if (Date.now() - root.lastClickMs > 250) {
+            root.selectEntry(index);
+        }
+    })
 
     function stepTo(delta) {
         for (var n = 1; n <= root.entries.length; ++n) {
@@ -220,7 +230,9 @@ T.ComboBox {
     // word in it -- a text field, as far as a reader is concerned, with
     // nothing saying the other two catalogs are behind it. Breeze's
     // arrow, the same one the expandable rows use.
-    rightPadding: 24
+    // The arrow and its 8 px either side: its size follows the icon scale, which is larger on a Mac than the
+    // fixed 24 px this was, and the name ran 5 px under the arrow there.
+    rightPadding: indicator.width + 16
     indicator: SeabassIcon {
         x: root.width - width - 8
         y: Theme.snap(root.topPadding + (root.availableHeight - height) / 2)
@@ -333,6 +345,11 @@ T.ComboBox {
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
+        }
+
+        onClicked: {
+            root.lastClickMs = Date.now();
+            root.selectEntry(index);
         }
     }
 }
