@@ -793,6 +793,33 @@ int main(int argc, char **argv)
         std::cout << "case 10d (a lock held with nothing staged returns without claiming staged changes) OK\n";
     }
 
+    // Case 10e (#232): a session that cannot say where its stick was (no
+    // catalog paths, no mount point known) cannot tell the stick came
+    // back at the same place, so the notice stays rather than closing
+    // for a stick that turned up somewhere else.
+    {
+        seabass::gui::MediaController media;
+        EditSessionRegistry registry(lockStoreIn(locks));
+        registry.setMediaController(&media);
+        const QString id = QStringLiteral("lib-quiet-nowhere");
+        LibraryEditSession *session = registry.openSession(id, QStringLiteral("NOWHERE"));
+        assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:nowhere"))));
+        assert(session->dirty() && !session->writing() && !session->interruptedSave() && "precondition");
+        QSignalSpy quiet(&registry, &EditSessionRegistry::stickReturnedQuietly);
+
+        emit media.stickRemoved(id, QStringLiteral("NOWHERE"));
+        assert(registry.stickRemovedSession() == session);
+        emit media.stickReturned(id, QStringLiteral("hardware"), seabass::gui::pathToQString(scratch / "elsewhere"));
+        assert(registry.stickRemovedSession() == session && "no known place: the notice stays");
+        assert(quiet.count() == 0);
+
+        registry.acknowledgeStickReturned();
+        session->discard();
+        registry.closeSession(id);
+        registry.setMediaController(nullptr);
+        std::cout << "case 10e (a stick back with no known place keeps the notice) OK\n";
+    }
+
     // Case 11: where a library path puts the stick root, and the quit
     // flag's signal.
     {

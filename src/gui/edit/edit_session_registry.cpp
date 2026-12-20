@@ -859,7 +859,13 @@ void EditSessionRegistry::onStickReturned(const QString &libraryId, const QStrin
     // weaker identity, or another place, keeps the notice and its question.
     // So does a save cut off halfway: there is an interrupted save to
     // undo, and "the staged changes are still there" would hide it.
-    if (session == m_stickRemovedSession && identityStrength == QLatin1String("hardware")
+    // "Where it was" must be known: a session with no catalog paths has
+    // only the mount point it opened at, and without either a stick at
+    // another place would pass as back where it was.
+    const QString place = !session->stickRoot().isEmpty() ? session->stickRoot() : session->mountPoint();
+    const bool backWhereItWas = !place.isEmpty() && !mountPoint.isEmpty()
+        && application::samePath(place.toStdString(), mountPoint.toStdString());
+    if (session == m_stickRemovedSession && identityStrength == QLatin1String("hardware") && backWhereItWas
         && !session->stickBackElsewhere() && !session->writing() && !session->interruptedSave()) {
         // A session may only hold the lock with nothing staged; then the
         // notice must not promise staged changes.
