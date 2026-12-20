@@ -100,7 +100,7 @@ TestCase {
 
     // withCovers: every Engine track names one real cover on the copy
     // (StickFixture::stickCopyWithEngineCovers). fresh: a copy of its own,
-    // for a test that saves to the stick -- every other test shares one
+    // for a test that saves to the stick, and every other test shares one
     // copy per variant, so the process-wide catalog cache serves each
     // analysis after the first from RAM instead of re-reading the stick
     // (a copy of the fixture costs several seconds here, and this file
