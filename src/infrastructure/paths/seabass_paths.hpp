@@ -7,6 +7,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <set>
@@ -52,13 +53,30 @@ bool isStickRoot(const fs::path &root, std::error_code &ec) noexcept;
 // fake sticks are bare folders in its scratch area installs one (testing::everyScratchFolderIsAStick()).
 void setStickRootRuleForTesting(std::function<bool(const fs::path &root)> accepts);
 
+// Which folder a path was when it was looked at: the device and the node on it (Windows: the volume serial and
+// the file index). Equal again later: it is still that very folder, not another one at the same place (a mount
+// point that stays after the stick went is another folder than the stick's root was).
+struct FolderIdentity
+{
+    std::uint64_t device = 0;
+    std::uint64_t node = 0;
+    bool known = false;  // false: the folder could not be looked at
+    bool operator==(const FolderIdentity &) const = default;
+};
+FolderIdentity folderIdentityOf(const fs::path &folder) noexcept;
+
 // Makes `folder` and the folders above it, as create_directories() does, for a folder on the stick whose root
 // is `stickRoot`, and only while that is a stick root (isStickRoot()): a stick that was pulled has no root any
 // more, and making it again would put folders, and the files that follow, on the computer's own disk, at the
 // mount point, where the next mount of the stick is meant to find nothing. Refused with no_such_device then.
 // An empty `stickRoot` says the folder is not on a stick, and it is made as ever (a local folder). Returns
 // true when `folder` is there afterwards.
-bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::error_code &ec) noexcept;
+//
+// `sameFolder`: for a root the user named (a CLI argument, a folder chosen as a library), which need not look
+// like a stick (no PIONEER or "Engine Library" in it): the rule is then that the root is still that folder,
+// as it was looked at (folderIdentityOf), not that it looks like a stick.
+bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::error_code &ec,
+                       const FolderIdentity *sameFolder = nullptr) noexcept;
 
 // ---- on the stick -------------------------------------------------
 // A catalog path is the "PIONEER" or "Engine Library" folder; the stick

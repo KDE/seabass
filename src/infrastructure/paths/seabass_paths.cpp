@@ -128,15 +128,18 @@ namespace
 // of one place have the same names. The path itself elsewhere.
 fs::path withoutLongPathPrefix(const fs::path &path)
 {
-#if defined(_WIN32)
-    const std::wstring &native = path.native();
-    if (native.rfind(L"\\\\?\\UNC\\", 0) == 0) {
-        return fs::path(L"\\\\" + native.substr(8));
+    using Char = fs::path::value_type;
+    const fs::path::string_type &native = path.native();
+    const auto slash = [](Char c) { return c == Char('\\') || c == Char('/'); };
+    // The prefix is \\?\ (or //?/), and only a path that is not a UNC one has it stripped.
+    if (native.size() >= 4 && slash(native[0]) && slash(native[1]) && native[2] == Char('?') && slash(native[3])) {
+        const bool unc = native.size() >= 8 && (native[4] == Char('U') || native[4] == Char('u'))
+                         && (native[5] == Char('N') || native[5] == Char('n')) && (native[6] == Char('C') || native[6] == Char('c'))
+                         && slash(native[7]);
+        if (!unc) {
+            return fs::path(native.substr(4));
+        }
     }
-    if (native.rfind(L"\\\\?\\", 0) == 0) {
-        return fs::path(native.substr(4));
-    }
-#endif
     return path;
 }
 
@@ -406,22 +409,59 @@ bool isStickRoot(const fs::path &root, std::error_code &ec) noexcept
     }
 }
 
-bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::error_code &ec) noexcept
+FolderIdentity folderIdentityOf(const fs::path &folder) noexcept
+{
+    FolderIdentity identity;
+#if defined(_WIN32)
+    HANDLE handle = ::CreateFileW(infrastructure::longPathSafe(folder).c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                  nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION info;
+        if (::GetFileInformationByHandle(handle, &info)) {
+            identity.device = info.dwVolumeSerialNumber;
+            identity.node = (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+            identity.known = true;
+        }
+        ::CloseHandle(handle);
+    }
+#else
+    struct stat info;
+    if (::stat(folder.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) {
+        identity.device = static_cast<std::uint64_t>(info.st_dev);
+        identity.node = static_cast<std::uint64_t>(info.st_ino);
+        identity.known = true;
+    }
+#endif
+    return identity;
+}
+
+bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::error_code &ec,
+                       const FolderIdentity *sameFolder) noexcept
 {
     ec.clear();
     try {
         if (stickRoot.empty()) {
-            fs::create_directories(folder, ec);
-            return !ec && fs::is_directory(folder, ec);
+            fs::create_directories(infrastructure::longPathSafe(folder), ec);
+            return !ec && fs::is_directory(infrastructure::longPathSafe(folder), ec);
         }
-        std::error_code rootEc;
-        if (!isStickRoot(stickRoot, rootEc)) {
-            ec = rootEc ? rootEc : std::make_error_code(std::errc::no_such_device);
-            return false;
+        if (sameFolder != nullptr && sameFolder->known) {
+            // A root the user named: it is still that folder, or nothing is made in it.
+            if (!(folderIdentityOf(stickRoot) == *sameFolder)) {
+                ec = std::make_error_code(std::errc::no_such_device);
+                return false;
+            }
+        } else {
+            std::error_code rootEc;
+            if (!isStickRoot(stickRoot, rootEc)) {
+                ec = rootEc ? rootEc : std::make_error_code(std::errc::no_such_device);
+                return false;
+            }
         }
         // Level by level below the root, never the root itself: a stick that goes between the check above and
-        // the first folder made cannot have its root made again at the mount point.
-        const fs::path relative = folder.lexically_relative(stickRoot);
+        // the first folder made cannot have its root made again at the mount point. Both spelled the same way
+        // (no \\?\ prefix on either) before they are compared: the restore gives a long folder with the prefix
+        // and its root without.
+        const fs::path relative = withoutLongPathPrefix(folder).lexically_relative(withoutLongPathPrefix(stickRoot));
         if (relative.empty() || *relative.begin() == "..") {
             ec = std::make_error_code(std::errc::invalid_argument);  // not below the root
             return false;
@@ -433,16 +473,16 @@ bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::e
             }
             at /= part;
             std::error_code madeEc;
-            if (fs::create_directory(at, madeEc) || !madeEc) {
+            if (fs::create_directory(infrastructure::longPathSafe(at), madeEc) || !madeEc) {
                 continue;  // made, or there already
             }
-            if (fs::is_directory(at, ec)) {
+            if (fs::is_directory(infrastructure::longPathSafe(at), ec)) {
                 continue;
             }
             ec = madeEc;
             return false;
         }
-        return fs::is_directory(folder, ec);
+        return fs::is_directory(infrastructure::longPathSafe(folder), ec);
     } catch (...) {
         ec = std::make_error_code(std::errc::not_enough_memory);
         return false;

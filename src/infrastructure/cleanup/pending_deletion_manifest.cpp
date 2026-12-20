@@ -128,6 +128,11 @@ PendingDeletionManifest::PendingDeletionManifest(std::string manifestPath, std::
 {
 }
 
+void PendingDeletionManifest::holdRootAsGiven()
+{
+    m_rootAsGiven = paths::folderIdentityOf(pathFromUtf8(m_stickRoot));
+}
+
 void PendingDeletionManifest::append(PendingDeletion entry)
 {
     entry.timestampUtc = isoTimestampUtc();
@@ -139,7 +144,7 @@ void PendingDeletionManifest::append(PendingDeletion entry)
     // create it -- an unopened stream drops the record of what is waiting
     // to be deleted, which is the one thing this file exists to keep.
     std::error_code dirEc;
-    paths::makeFolderOnStick(pathFromUtf8(m_manifestPath).parent_path(), pathFromUtf8(m_stickRoot), dirEc);
+    paths::makeFolderOnStick(pathFromUtf8(m_manifestPath).parent_path(), pathFromUtf8(m_stickRoot), dirEc, &m_rootAsGiven);
     // Was a buffered ofstream whose result nobody read, which failed in
     // two ways at once. It said nothing when the line did not arrive: on
     // a full stick, a read-only mount, or with a folder that could not
@@ -225,7 +230,7 @@ bool PendingDeletionManifest::removeForBackups(const std::set<std::string> &back
 bool PendingDeletionManifest::rewrite(const std::string &contents) const
 {
     std::error_code dirEc;
-    paths::makeFolderOnStick(pathFromUtf8(m_manifestPath).parent_path(), pathFromUtf8(m_stickRoot), dirEc);
+    paths::makeFolderOnStick(pathFromUtf8(m_manifestPath).parent_path(), pathFromUtf8(m_stickRoot), dirEc, &m_rootAsGiven);
     return infrastructure::writeFileDurablyAtomic(m_manifestPath, contents);
 }
 

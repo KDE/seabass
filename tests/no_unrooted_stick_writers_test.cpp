@@ -60,8 +60,10 @@ int main()
     // A construction: the type, then a name and "(" (a declaration), or "<...>(" (make_unique), or the name of
     // a std::optional of it and ".emplace(".
     const std::regex construction(
-        R"((FilesystemBackupStore|FileOperationLog|PendingDeletionManifest)\s+\w+\s*\(|(FilesystemBackupStore|FileOperationLog|PendingDeletionManifest)>\s*\()"
-        R"(|\w*(?:BackupStore|Log|Manifest)Opt\.emplace\()");
+        R"((FilesystemBackupStore|FileOperationLog|PendingDeletionManifest)\s+\w+\s*[({])"   // a declaration, also with braces
+        R"(|(FilesystemBackupStore|FileOperationLog|PendingDeletionManifest)>\s*\()"           // make_unique, make_shared
+        R"(|(FilesystemBackupStore|FileOperationLog|PendingDeletionManifest)\s*[({])"            // a temporary
+        R"(|\w*(?:BackupStore|Log|Manifest)Opt\.emplace\()");                                  // an optional's emplace
     const std::regex stickPath(R"(stickBackupsDir|stickOperationLog|stickPendingDeletions|backupDirForStickRoot|operationLogForStickRoot|backupDirForCatalogPath|stickOrphanedDir)");
     int problems = 0;
     int seen = 0;
@@ -79,6 +81,9 @@ int main()
         const std::string body = text.str();
         for (std::sregex_iterator it(body.begin(), body.end(), construction), end; it != end; ++it) {
             const std::size_t open = static_cast<std::size_t>(it->position() + it->length() - 1);
+            if (body[open] != '(' && body[open] != '{') {
+                continue;
+            }
             std::string arguments;
             int commas = 0;
             if (!argumentsAt(body, open, arguments, commas)) {

@@ -61,6 +61,11 @@ FileOperationLog::FileOperationLog(std::string logFilePath, std::string stickRoo
 {
 }
 
+void FileOperationLog::holdRootAsGiven()
+{
+    m_rootAsGiven = paths::folderIdentityOf(pathFromUtf8(m_stickRoot));
+}
+
 void FileOperationLog::record(const std::string &message)
 {
     if (!m_out.is_open()) {
@@ -74,7 +79,7 @@ void FileOperationLog::record(const std::string &message)
         if (m_stickRoot.empty()) {
             std::filesystem::create_directory(file.parent_path(), ec);  // its own folder, not the ones above it
         } else {
-            paths::makeFolderOnStick(file.parent_path(), pathFromUtf8(m_stickRoot), ec);
+            paths::makeFolderOnStick(file.parent_path(), pathFromUtf8(m_stickRoot), ec, &m_rootAsGiven);
         }
         m_out.open(file, std::ios::app);
         if (m_out) {

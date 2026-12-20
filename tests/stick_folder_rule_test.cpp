@@ -188,6 +188,70 @@ int main()
         std::cout << "case 6 (the record of restored databases is made only on a stick) OK\n";
     }
 
+    // ---- 7. a root the user named: still that folder, whatever it holds ---------------------------------------
+    // The CLI is given a folder (a copy of a stick, a fixture) that need not hold PIONEER or Engine Library at
+    // its root; for it the rule is that it is still the folder it was when the run began.
+    {
+        const fs::path named = scratch / "named" / "folder";
+        fs::create_directories(named / "rekordbox");  // no PIONEER, no Engine Library: not a stick to the rule
+        std::error_code idEc;
+        assert(!paths::isStickRoot(named, idEc));
+        const paths::FolderIdentity id = paths::folderIdentityOf(named);
+        assert(id.known);
+        assert(paths::makeFolderOnStick(named / "Seabass" / "backups", named, ec, &id) && "a root as given works while it is that folder");
+        // Another folder at the same place (a mount point that stays after the stick went): refused.
+        fs::rename(named, scratch / "named" / "moved");
+        fs::create_directories(named);
+        assert(!paths::makeFolderOnStick(named / "Seabass" / "backups", named, ec, &id) && ec == std::errc::no_such_device);
+        assert(!fs::exists(named / "Seabass") && "nothing is made in the folder that took its place");
+        fs::remove_all(named);
+        assert(!paths::makeFolderOnStick(named / "Seabass" / "backups", named, ec, &id) && "gone: refused");
+        assert(!fs::exists(named) && "and not made again");
+        std::cout << "case 7 (a root the user named: the same folder, whatever it holds) OK\n";
+    }
+    {
+        const fs::path named = scratch / "held" / "folder";
+        fs::create_directories(named / "rekordbox");
+        touch(scratch / "outside" / "file.txt");
+        backup::FilesystemBackupStore store(pathToUtf8(paths::stickBackupsDir(named)), pathToUtf8(named));
+        bool refusedUnheld = false;
+        try {
+            store.backup({pathToUtf8(scratch / "outside" / "file.txt")}, "write");
+        } catch (const std::exception &) {
+            refusedUnheld = true;  // not a stick to the rule, and not held as given
+        }
+        assert(refusedUnheld && "a root that does not look like a stick is refused unless it is held as given");
+        store.holdRootAsGiven();
+        assert(!store.backup({pathToUtf8(scratch / "outside" / "file.txt")}, "write").id.empty() && "held as given, it works");
+        fs::rename(named, scratch / "held" / "moved");
+        fs::create_directories(named);
+        bool refusedSwapped = false;
+        try {
+            store.backup({pathToUtf8(scratch / "outside" / "file.txt")}, "write");
+        } catch (const std::exception &) {
+            refusedSwapped = true;
+        }
+        assert(refusedSwapped && !fs::exists(named / "Seabass") && "and refused once another folder is in its place");
+        std::cout << "case 8 (a store holds the root as given: works for the folder, refused for another in its place) OK\n";
+    }
+
+    // ---- 9. a long folder below a stick's root ---------------------------------------------------------------------
+    // The restore passes a long folder with the long-path prefix on Windows and its root without: makeFolderOnStick
+    // strips it from both before they are compared. Not shown here on POSIX, where the folder is as long as ever
+    // and is made as ever.
+    {
+        // A deep folder (more than 240 characters) below a stick's root is made.
+        const fs::path root = scratch / "deep-stick";
+        fs::create_directories(root / "PIONEER");
+        fs::path deep = root;
+        for (int i = 0; i < 30; ++i) {
+            deep /= "a-long-folder-name";
+        }
+        assert(pathToUtf8(deep).size() > 240);
+        assert(paths::makeFolderOnStick(deep, root, ec) && fs::is_directory(deep));
+        std::cout << "case 9 (a long folder below a stick's root is made) OK\n";
+    }
+
     std::cout << "stick_folder_rule_test: all passed\n";
     return 0;
 }

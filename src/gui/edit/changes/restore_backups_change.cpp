@@ -259,7 +259,12 @@ ChangeOutcome RestoreBackupsChange::apply(SaveContext &ctx)
         // destroyed by the stale lines either -- Free Up Space
         // re-checks every entry against the catalogs first and leaves a
         // file that a row still names alone.
-        if (!infrastructure::cleanup::PendingDeletionManifest(pendingPath).removeForBackups(ids)) {
+        // On the stick the records are on (its root as the records carry it, or as their folder's spelling gives it).
+        const std::string manifestRoot = m_backups.empty() ? std::string()
+            : !m_backups.front().stickRoot.isEmpty()
+                ? m_backups.front().stickRoot.toStdString()
+                : infrastructure::backup::stickRootForBackupDir(m_backups.front().backupDir.toStdString());
+        if (!infrastructure::cleanup::PendingDeletionManifest(pendingPath, manifestRoot).removeForBackups(ids)) {
             ctx.log().record("undo: the list of files waiting to be deleted could not be updated; it still names "
                              "files this undo put back, which a later pass will leave alone");
             ctx.onFinish([](bool ok) {

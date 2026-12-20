@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "application/ports/backup_store.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 namespace seabass::infrastructure::backup
 {
@@ -39,6 +40,9 @@ class FilesystemBackupStore : public application::BackupStore
 public:
     // `stickRoot`: the stick the records are on; their folders are made only while that is a stick root (#308).
     explicit FilesystemBackupStore(std::string baseDirectory, std::string stickRoot = {});
+    // The root is one the user named (a CLI argument, a folder chosen as a library), not a stick Seabass found:
+    // it need not look like a stick; folders are made in it while it is still the folder it is now (#308).
+    void holdRootAsGiven() { m_rootAsGiven = infrastructure::paths::folderIdentityOf(m_stickRoot); }
 
     application::BackupRecord backup(const std::vector<std::string> &filePaths, const std::string &label,
                                      application::BackupOrigin origin
@@ -290,6 +294,7 @@ private:
 
     std::filesystem::path m_baseDirectory;
     std::filesystem::path m_stickRoot;  // empty: not on a stick
+    infrastructure::paths::FolderIdentity m_rootAsGiven;
     std::string m_lastRestoreError;
     std::string m_lastArchiveRepair;
     std::function<void(const std::string &)> m_archiveRepairLog;

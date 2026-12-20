@@ -5,6 +5,8 @@
 #pragma once
 
 #include <fstream>
+
+#include "infrastructure/paths/seabass_paths.hpp"
 #include <string>
 
 #include "application/ports/operation_log.hpp"
@@ -49,11 +51,14 @@ public:
     // `stickRoot`, when the log is a stick's: its folder is made only while that is a stick root
     // (paths::makeFolderOnStick, #308).
     explicit FileOperationLog(std::string logFilePath, std::string stickRoot = {});
+    // As FilesystemBackupStore::holdRootAsGiven().
+    void holdRootAsGiven();
 
     void record(const std::string &message) override;
 
 private:
     std::string m_stickRoot;
+    paths::FolderIdentity m_rootAsGiven;
     std::string m_logFilePath;
     std::ofstream m_out;
 };

@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstdint>
+
+#include "infrastructure/paths/seabass_paths.hpp"
 #include <istream>
 #include <set>
 #include <string>
@@ -44,6 +46,8 @@ class PendingDeletionManifest
 public:
     // `stickRoot`: the stick the list is on; its folder is made only while that is a stick root (#308).
     explicit PendingDeletionManifest(std::string manifestPath, std::string stickRoot = {});
+    // As FilesystemBackupStore::holdRootAsGiven().
+    void holdRootAsGiven();
 
     // Sets entry.timestampUtc to now and appends it as one line.
     //
@@ -103,6 +107,7 @@ private:
     bool rewrite(const std::string &contents) const;
 
     std::string m_stickRoot;
+    paths::FolderIdentity m_rootAsGiven;
     std::string m_manifestPath;
 };
 

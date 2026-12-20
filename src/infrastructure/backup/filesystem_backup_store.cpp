@@ -752,7 +752,7 @@ BackupRecord FilesystemBackupStore::makeRecord(const std::vector<std::string> &f
     }
     {
         std::error_code madeEc;
-        if (!paths::makeFolderOnStick(dir, m_stickRoot, madeEc)) {
+        if (!paths::makeFolderOnStick(dir, m_stickRoot, madeEc, &m_rootAsGiven)) {
             if (madeEc == std::errc::no_such_device) {
                 throw std::runtime_error("the stick is no longer there, so the backup could not be made: plug it in again and "
                                          "save again");
@@ -1313,7 +1313,7 @@ bool FilesystemBackupStore::restoreFromArchive(const fs::path &recordDir, const 
             return false;
         }
         const fs::path target = resolveRecordedPath(originalPath);
-        paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec);  // refused: the write below says so
+        paths::makeFolderOnStick(target.parent_path(), m_stickRoot, ec, &m_rootAsGiven);  // refused: the write below says so
         if (!writeFileDurablyAtomic(pathToUtf8(target), contents)) {
             // A write, not a read: the archive was fine, the volume was not.
             // Nor the volume when another program has the file open: the
@@ -1945,7 +1945,7 @@ bool FilesystemBackupStore::restoreUnguarded(const std::string &id)
             break;
         }
         std::error_code moveEc;
-        paths::makeFolderOnStick(move.from.parent_path(), m_stickRoot, moveEc);
+        paths::makeFolderOnStick(move.from.parent_path(), m_stickRoot, moveEc, &m_rootAsGiven);
         moveEc.clear();  // refused or not, the move below says what came of it
         if (!retryWhileOpen(pathToUtf8(move.to), [&] {
                 fs::rename(move.to, move.from, moveEc);
