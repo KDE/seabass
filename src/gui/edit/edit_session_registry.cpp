@@ -854,15 +854,19 @@ void EditSessionRegistry::onStickReturned(const QString &libraryId, const QStrin
     }
     // The same stick, proven by its hardware identity, back where it was
     // (#232): nothing is left to ask, so the notice closes by itself and
-    // the window says in a short note that the staged changes are kept. A
+    // the window says in a short note that it is back (and that the staged
+    // changes are kept, if there are any). A
     // weaker identity, or another place, keeps the notice and its question.
     // So does a save cut off halfway: there is an interrupted save to
     // undo, and "the staged changes are still there" would hide it.
     if (session == m_stickRemovedSession && identityStrength == QLatin1String("hardware")
         && !session->stickBackElsewhere() && !session->writing() && !session->interruptedSave()) {
+        // A session may only hold the lock with nothing staged; then the
+        // notice must not promise staged changes.
         const QString label = session->stickLabel();
+        const bool staged = session->dirty();
         acknowledgeStickReturned();
-        emit stickReturnedQuietly(label);
+        emit stickReturnedQuietly(label, staged);
     }
 }
 

@@ -688,7 +688,15 @@ int main(int argc, char **argv)
         assert(registry.stickRemovedSession() == nullptr && "the notice closes by itself");
         assert(quiet.count() == 1);
         assert(quiet.first().first().toString() == QStringLiteral("QUIET"));
+        assert(quiet.first().at(1).toBool() && "the notice says the staged changes are there");
         assert(session->dirty() && "the staged changes are still there");
+
+        // A weak identity (no hardware id at all) keeps asking too.
+        emit media.stickRemoved(id, QStringLiteral("QUIET"));
+        emit media.stickReturned(id, QStringLiteral("weak"), seabass::gui::pathToQString(was));
+        assert(registry.stickRemovedSession() == session && "a weak identity keeps asking");
+        assert(quiet.count() == 1);
+        registry.acknowledgeStickReturned();
 
         session->discard();
         registry.closeSession(id);
@@ -742,8 +750,47 @@ int main(int argc, char **argv)
         session->discard();
         registry.closeSession(id);
         registry.setMediaController(nullptr);
-        fs::remove_all(blocked);
+        fs::remove_all(stick);
         std::cout << "case 10c (an interrupted save keeps the notice when the stick returns) OK\n";
+    }
+
+    // Case 10d (#232): a session that only holds the lock, with nothing
+    // staged (its page is open after a save), closes the notice by itself
+    // too, but does not claim staged changes.
+    {
+        const fs::path stick = scratch / "quiet-return-clean";
+        fs::remove_all(stick);
+        const fs::path anlz = stick / "PIONEER" / "USBANLZ" / "P001";
+        fs::create_directories(anlz);
+        const fs::path file = anlz / "ANLZ0000.DAT";
+        std::ofstream(file, std::ios::binary) << "before the click";
+        seabass::gui::MediaController media;
+        EditSessionRegistry registry(lockStoreIn(locks));
+        registry.setMediaController(&media);
+        const QString id = QStringLiteral("lib-quiet-clean");
+        LibraryEditSession *session =
+            registry.openSession(id, QStringLiteral("QUIETC"), seabass::gui::pathToQString(stick / "PIONEER"));
+        assert(session->stage(std::make_unique<WritesChange>(QStringLiteral("test:saved"),
+                                                             std::vector<fs::path>{file}, "saved")));
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->save();
+        waitForSave(finished, session);
+        assert(finished.count() == 1);
+        assert(!session->dirty() && !session->interruptedSave() && "precondition: saved cleanly");
+        assert(session->lockHeld() && "precondition: the open page keeps the lock");
+        QSignalSpy quiet(&registry, &EditSessionRegistry::stickReturnedQuietly);
+
+        emit media.stickRemoved(id, QStringLiteral("QUIETC"));
+        assert(registry.stickRemovedSession() == session);
+        emit media.stickReturned(id, QStringLiteral("hardware"), seabass::gui::pathToQString(stick));
+        assert(registry.stickRemovedSession() == nullptr && "the notice closes by itself");
+        assert(quiet.count() == 1);
+        assert(!quiet.first().at(1).toBool() && "nothing staged: the notice does not claim staged changes");
+
+        registry.closeSession(id);
+        registry.setMediaController(nullptr);
+        fs::remove_all(stick);
+        std::cout << "case 10d (a lock held with nothing staged returns without claiming staged changes) OK\n";
     }
 
     // Case 11: where a library path puts the stick root, and the quit

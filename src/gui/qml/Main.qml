@@ -306,9 +306,9 @@ ApplicationWindow {
     // notice above closed by itself (#232); this says so, briefly.
     Connections {
         target: EditSessionRegistry
-        function onStickReturnedQuietly(stickLabel) {
-            window.sayDone((stickLabel.length > 0 ? "USB stick " + stickLabel : "The USB stick")
-                           + " is back. Your staged changes are still there.");
+        function onStickReturnedQuietly(stickLabel, staged) {
+            window.sayDone((stickLabel.length > 0 ? "USB Stick " + stickLabel : "The USB Stick")
+                           + " is back." + (staged ? " Your staged changes are still there." : ""));
         }
     }
 
