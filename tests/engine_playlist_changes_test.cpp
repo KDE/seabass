@@ -194,7 +194,7 @@ int main(int argc, char **argv)
 
     // 4. One path, two playlists: every change refuses it.
     {
-        (void)infrastructure::engine::createEnginePlaylist(library, "Twice/Child");
+        (void)infrastructure::engine::createEnginePlaylist(library, std::vector<std::string>{"Twice", "Child"});
         {
             auto db = djinterop::engine::load_database(library);
             db.create_root_playlist("Twice/Child");
@@ -343,7 +343,7 @@ int main(int argc, char **argv)
         using Titles = std::vector<std::string>;
         (void)infrastructure::engine::createEnginePlaylist(library, Titles{"Turn"});
         const std::int64_t read = infrastructure::engine::createEnginePlaylist(library, Titles{"Turn", "Kid"});
-        infrastructure::engine::deleteEnginePlaylist(library, "Turn/Kid");
+        infrastructure::engine::deleteEnginePlaylistById(library, infrastructure::engine::resolveEnginePlaylistId(library, std::vector<std::string>{"Turn", "Kid"}));
         const std::int64_t now = infrastructure::engine::createEnginePlaylist(library, Titles{"Turn/Kid"});
         assert(now != read);
         const auto renamed = [&](const char *from, const char *to, const Titles &titles, std::int64_t id) {

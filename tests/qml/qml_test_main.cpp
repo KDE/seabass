@@ -2125,7 +2125,8 @@ public:
             }
             if (library == QStringLiteral("engine")) {
                 seabass::infrastructure::engine::createEnginePlaylist(
-                    (stickRoot + QStringLiteral("/Engine Library")).toStdString(), name.toStdString() + "/Inside");
+                    (stickRoot + QStringLiteral("/Engine Library")).toStdString(),
+                    std::vector<std::string>{name.toStdString(), "Inside"});
                 return true;
             }
         } catch (const std::exception &e) {
@@ -2355,11 +2356,11 @@ public:
         sqlite3_close(db);
         int added = 0;
         try {
-            if (engine::enginePlaylistCountAtPath(library, name.toStdString()) == 0) {
-                engine::createEnginePlaylist(library, name.toStdString());
-            }
+            const std::int64_t list = engine::enginePlaylistCountAtPath(library, name.toStdString()) == 0
+                                          ? engine::createEnginePlaylist(library, std::vector<std::string>{name.toStdString()})
+                                          : engine::resolveEnginePlaylistId(library, std::vector<std::string>{name.toStdString()});
             for (const std::int64_t id : ids) {
-                added += engine::insertIntoEnginePlaylist(library, name.toStdString(), id, std::nullopt) ? 1 : 0;
+                added += engine::insertIntoEnginePlaylistById(library, list, id, std::nullopt) ? 1 : 0;
             }
         } catch (const std::exception &e) {
             qWarning() << "fillEnginePlaylist:" << e.what();
@@ -2484,8 +2485,13 @@ public:
     {
         QVariantList out;
         try {
-            for (const std::int64_t id : seabass::infrastructure::engine::engineTrackIdsInPlaylist(
-                     (stickRoot + QStringLiteral("/Engine Library")).toStdString(), path.toStdString())) {
+            namespace engine = seabass::infrastructure::engine;
+            const std::string library = (stickRoot + QStringLiteral("/Engine Library")).toStdString();
+            const std::vector<std::int64_t> spelledBy = engine::enginePlaylistIdsAtPath(library, path.toStdString());
+            if (spelledBy.size() != 1) {
+                return out;
+            }
+            for (const std::int64_t id : engine::engineTrackIdsInPlaylistById(library, spelledBy.front())) {
                 out << QVariant::fromValue(static_cast<qint64>(id));
             }
         } catch (const std::exception &e) {

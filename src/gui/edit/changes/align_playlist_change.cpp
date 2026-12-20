@@ -390,12 +390,23 @@ ChangeOutcome AlignPlaylistChange::apply(SaveContext &ctx)
         }
         // Engine's playlist is found once and written by id (#324). The
         // reference's titles tell it from another that spells the same
-        // path; without them the path is one title. Found before any
+        // path; without them the whole spelling must name one. Found before any
         // library is written, unless this save creates it below.
         std::optional<std::int64_t> engineListId;
         const auto resolveEngineListByName = [&](const std::string &root) {
             if (!engineByTitles()) {
-                return infrastructure::engine::resolveEnginePlaylistId(root, m_playlist);
+                const std::vector<std::int64_t> ids = infrastructure::engine::enginePlaylistIdsAtPath(root, m_playlist);
+                if (ids.empty()) {
+                    throw std::runtime_error("engine: no playlist \"" + m_playlist
+                                             + "\" (it may have been renamed or removed since it was read); scan the "
+                                               "stick again and retry");
+                }
+                if (ids.size() > 1) {
+                    throw std::runtime_error("engine: " + std::to_string(ids.size()) + " playlists spell \"" + m_playlist
+                                             + "\"; refusing to pick one. Scan the stick again, or rename one of them "
+                                               "in Engine DJ");
+                }
+                return ids.front();
             }
             return infrastructure::engine::resolveEnginePlaylistId(root, m_referenceTitles);
         };

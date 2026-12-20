@@ -62,11 +62,11 @@ private:
     int m_itemCountHint = 1;
 };
 
-// Renames the playlist at `from` to `to` (renameEnginePlaylist): a new
+// Renames the playlist at `from` to `to` (renameEnginePlaylistById): a new
 // title in place, or a move under the existing playlist `to`'s parent path
 // names, last there. It keeps its id, its entries in their order and its
 // children. Already done (no playlist at `from`, exactly one at `to`) is a
-// skip; every other refusal of renameEnginePlaylist fails the change.
+// skip; every other refusal of renameEnginePlaylistById fails the change.
 // Afterwards `from` must name none and `to` exactly one.
 class RenameEnginePlaylistChange : public PendingChange
 {

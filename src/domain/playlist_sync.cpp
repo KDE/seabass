@@ -324,7 +324,7 @@ std::vector<PlaylistAlignment> alignTo(const PlaylistDifference &difference, con
         // Added in the reference's relative order. Where they land in an
         // existing playlist is the writers' business: all three append at
         // the end (appendPlaylistEntries, addToPlaylist,
-        // addToEnginePlaylist); existing members are never moved.
+        // addToEnginePlaylistById); existing members are never moved.
         // A file the reference lists twice is one member, at its first
         // position (unchanged).
         for (const auto &[k, track] : inListOrder(*ref, difference.name)) {

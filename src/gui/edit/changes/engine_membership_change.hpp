@@ -28,13 +28,13 @@ namespace seabass::gui
 // change made.
 //
 // An add goes right after its anchor, the member before it in rekordbox's
-// playlist that Engine holds (insertIntoEnginePlaylist), or first when it
-// has none (insertAtStartOfEnginePlaylist; MembershipEdit's empty
+// playlist that Engine holds (insertIntoEnginePlaylistById), or first when it
+// has none (insertAtStartOfEnginePlaylistById; MembershipEdit's empty
 // afterPathKey). It is appended when the anchor is missing at apply time:
 // the anchor's file has no Engine row (its add was left unticked) or that
 // row is not in the playlist. A track already in the playlist stays where
 // it is and counts as already there. A remove takes the track's entries
-// out (removeFromEnginePlaylist); the row and its other playlists stay.
+// out (removeFromEnginePlaylistById); the row and its other playlists stay.
 // Each insert and remove reads its list back as one chain in the order
 // asked before it commits.
 //

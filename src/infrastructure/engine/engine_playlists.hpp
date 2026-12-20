@@ -70,34 +70,28 @@ RepointedPlaylistEntries repointUnresolvedPlaylistEntries(const std::string &eng
 
 // A playlist's membership in the library at `engineLibraryPath` (a write
 // root: the stick's library or a save's scratch copy), the playlist named
-// by its full path as the Engine reader spells it ("Folder/List"). Add
+// by its Engine id (resolveEnginePlaylistId below). Add
 // appends at the end unless the track is already a member; remove takes
 // the track out. Throw when the playlist or the track does not exist.
 // Return whether anything changed.
 //
 // Remove deletes the track's PlaylistEntity rows in one transaction and
 // commits only when the rest of the list still walks as one chain in its
-// old order (refusing a list whose chain is already broken, or a path two
-// playlists spell). It does not use libdjinterop's playlist::remove_track,
+// old order (refusing a list whose chain is already broken). It does not use libdjinterop's playlist::remove_track,
 // which deletes by the entry's own id while handed the track's (the note
 // in libdjinterop_engine_cleanup_writer.cpp). m.db keeps one entry per
 // (list, databaseUuid, track), so a track sits in a list once per
 // databaseUuid; remove takes out every one.
 //
-// Add is insertIntoEnginePlaylist without an anchor. Every entry Seabass
+// Add is insertIntoEnginePlaylistById without an anchor. Every entry Seabass
 // writes carries the track's originDatabaseUuid, or the library's own
 // uuid for a track without one, never simply the library's: the two can
 // differ (a restored stick whose Information.uuid was renewed since, see
 // entityUuidFor in the .cpp), and the player resolves an entry by
 // (databaseUuid, trackId) against the tracks' (originDatabaseUuid,
 // originTrackId), so an entry with the library's uuid is not shown.
-bool addToEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath, std::int64_t trackId);
-bool removeFromEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
-                              std::int64_t trackId);
-
-// Whether the library at `engineLibraryPath` has a playlist at
-// playlistPath ("Folder/List"). False when the library cannot be opened.
-bool enginePlaylistExists(const std::string &engineLibraryPath, const std::string &playlistPath);
+bool addToEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId);
+bool removeFromEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId);
 
 // The ids of the tracks whose file is `filePath` (absolute), read from the
 // library at `databaseRoot` (a write root, maybe a scratch copy), by the
@@ -216,21 +210,6 @@ int enginePlaylistCountAtPath(const std::string &engineLibraryPath, const std::s
 int enginePlaylistTracksAtPath(const std::string &engineLibraryPath, const std::string &playlistPath,
                                ReadFor purpose = ReadFor::Writing);
 
-// The path `playlistPath` would spell with its leaf renamed to `newName`,
-// from the tree's own parent links: a title that itself holds a "/" makes
-// the last '/' of the spelled path not the segment separator, so cutting
-// the string there would land inside the name (#317). Throws when no
-// playlist spells `playlistPath`. Read live by default, as
-// enginePlaylistCountAtPath() is.
-std::string engineRenamedPathOf(const std::string &engineLibraryPath, const std::string &playlistPath,
-                                const std::string &newName, ReadFor purpose = ReadFor::Writing);
-
-// The same, as titles from the top level down: the titles of the
-// playlist's parents and newName last, for renameEnginePlaylist's titles
-// form. A "/" inside a parent's title stays inside that title.
-std::vector<std::string> engineRenamedTitlesOf(const std::string &engineLibraryPath, const std::string &playlistPath,
-                                               const std::string &newName, ReadFor purpose = ReadFor::Writing);
-
 // Every playlist and folder in the library, depth first in Engine's
 // order, each with its path as the Engine reader spells it, whether it
 // has children (Engine's only notion of a folder), and how many
@@ -292,29 +271,27 @@ std::vector<std::int64_t> engineTracksInAnyPlaylist(const std::string &engineLib
 // when the database cannot be written.
 int removeEngineTracks(const std::string &engineLibraryPath, const std::vector<std::int64_t> &trackIds);
 
-// Deletes the playlist at playlistPath ("Folder/List") with every playlist
-// below it, from the library at `engineLibraryPath` (a write root). Each
+// Deletes the playlist with this id with every playlist below it, from the library at `engineLibraryPath` (a write root). Each
 // playlist's entries are cleared first: m.db only cascades them with
 // foreign keys on, which nothing guarantees. Tracks stay. Returns how many
 // playlists went (0 when there is no such playlist); throws when the
 // database cannot be written or an entry survives.
-int deleteEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath);
+int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId);
 
 // Creating, renaming and ordered inserting, for a sync that follows
 // rekordbox's playlist tree. Like the writers above they work on a write
 // root (the stick's library or a save's scratch copy), name a playlist by
-// the path the Engine reader spells ("Folder/List", titles joined by
-// "/"), and throw std::runtime_error for every refusal, before anything
-// is written, as well as when the database cannot be written or a write
-// does not read back as asked.
+// its Engine id or by its list of titles from the top down, never by one
+// joined "Folder/List" spelling, and throw std::runtime_error for every
+// refusal, before anything is written, as well as when the database
+// cannot be written or a write does not read back as asked.
 //
-// A path must name exactly one playlist to be used. m.db keeps titles
-// unique within one parent (C_NAME_UNIQUE_FOR_PARENT), so two playlists
-// spell one path only when a title holds a "/": a root playlist titled
-// "A/B" and a list "B" in a folder "A" both read as "A/B". These functions
-// count every playlist that spells a path (enginePlaylistCountAtPath's
-// reading) and refuse when it is not exactly one; a write that would make
-// a path ambiguous is refused the same way.
+// m.db keeps titles unique within one parent (C_NAME_UNIQUE_FOR_PARENT),
+// so two playlists read the same only when a title holds a "/": a root
+// playlist titled "A/B" and a list "B" in a folder "A" both read as "A/B".
+// Titles tell them apart. Creating and renaming still count the playlists
+// that would read as the new spelling (enginePlaylistCountAtPath's
+// reading) and refuse a write that would make two read the same.
 //
 // How the chains stay walkable. Engine orders playlists and their entries
 // as linked lists: Playlist.nextListId among the children of one parent,
@@ -336,7 +313,7 @@ int deleteEnginePlaylist(const std::string &engineLibraryPath, const std::string
 //   Engine's own triggers (trigger_before_insert_List and
 //   trigger_after_insert_List) point the parent's previous last child at
 //   it, as create_root_playlist and create_sub_playlist do.
-// - renameEnginePlaylist within one parent changes the title only. A move
+// - renameEnginePlaylistById within one parent changes the title only. A move
 //   runs playlist_table::update's four statements with nextListId 0 (Engine
 //   has no UPDATE trigger for this): the playlist is unlinked from its old
 //   siblings and appended to the new parent's children. It is not
@@ -344,7 +321,7 @@ int deleteEnginePlaylist(const std::string &engineLibraryPath, const std::string
 //   that was not its old parent's last child points into the old folder
 //   from the new one and is missing from the new folder's children
 //   (engine_playlists_test pins it).
-// - insertIntoEnginePlaylist adds the entry with the anchor's old
+// - insertIntoEnginePlaylistById adds the entry with the anchor's old
 //   nextEntityId (or 0 to append) and points the one entry that had that
 //   next (the anchor, or the old last entry) at it, as add_track_after and
 //   add_track_back do through playlist_entity_table::add. Entries have no
@@ -355,73 +332,58 @@ int deleteEnginePlaylist(const std::string &engineLibraryPath, const std::string
 // head, and throws (rolling the transaction back) when one does not reach
 // every row or the result is not what was asked.
 
-// Creates the playlist at playlistPath ("A/B/C"), and every playlist above
-// it that does not exist yet, as an empty folder. In Engine a folder is
-// any playlist with children, so an existing playlist with entries can
-// hold the new one. Each new playlist goes last among its siblings.
-// Refuses an empty path or segment, a title with ";" (Engine will not
-// take one), a path that already names a playlist, a prefix that names
-// more than one, and a missing prefix some playlist already spells
-// further down (creating it would make that spelling ambiguous). Returns
-// the new playlist's id.
-std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath);
-
-// The same, given the titles from the top level down instead of a path:
-// a title may hold a "/" and stays one playlist ({"A / B"} is one
-// playlist at the top, never "A " holding " B"). Each level is found by
-// its parent and its own title. A stopgap for #324's playlist path type.
-// spellingMayRepeat is for a caller that finds every playlist by its
-// titles (#347's export): it skips the refusals that keep the joined
-// spelling unique ("AC/DC" beside a folder "AC" holding "DC" are two
-// playlists then); the same title twice in one folder is still refused.
+// Creates the playlist named by these titles from the top level down, and
+// every playlist above it that does not exist yet, as an empty folder. A
+// title may hold a "/" and stays one playlist ({"A / B"} is one playlist
+// at the top, never "A " holding " B"); each level is found by its parent
+// and its own title. In Engine a folder is any playlist with children, so
+// an existing playlist with entries can hold the new one. Each new
+// playlist goes last among its siblings. Refuses no titles or an empty
+// one, a title with ";" (Engine will not take one), titles that already
+// name a playlist, a prefix that names more than one, and a missing
+// prefix some playlist already spells further down (creating it would
+// make that spelling ambiguous). spellingMayRepeat is for a caller that
+// finds every playlist by its titles (#347's export): it skips the
+// refusals that keep the joined spelling unique ("AC/DC" beside a folder
+// "AC" holding "DC" are two playlists then); the same title twice in one
+// folder is still refused. Returns the new playlist's id.
 std::int64_t createEnginePlaylist(const std::string &engineLibraryPath, const std::vector<std::string> &titles,
                                   bool spellingMayRepeat = false);
 
-// Renames the playlist at fromPath to toPath: a new title within the same
-// parent, or a move into the existing playlist named by toPath's parent
-// path (moved last among its new siblings). The playlist keeps its id,
+// Renames the playlist with this id to toTitles, from the top level down:
+// a new title within the same parent, or a move into the existing
+// playlist those titles' parent names (moved last among its new
+// siblings). A title may hold a "/" and stays one playlist ({"A / B"}
+// renames to one top-level playlist, never to " B" in a folder "A "). The
+// new parent of a move is found level by level, by its parent and its own
+// title, and its spelling must name it alone. The playlist keeps its id,
 // its entries in their order, and its own children, which move with it.
-// Refuses a fromPath that does not name exactly one playlist, a toPath
-// that already names one, for a move a new parent that does not exist or
-// is ambiguous (the sync creates parents first, through create rows the
-// rename depends on), a move into the playlist itself or below it, and a
-// rename that would make one of its children's paths ambiguous. A toPath
-// that only changes the last title is a rename in place: the playlist
-// keeps its own parent, whatever else spells that parent's path. Returns
-// false when fromPath and toPath are the same, true when it renamed.
-// toPath is cut at every "/": a stopgap for callers that know no titles.
-bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath, const std::string &toPath);
-
-// The same, given the new place as titles from the top level down: a
-// title may hold a "/" and stays one playlist ({"A / B"} renames to one
-// top-level playlist, never to " B" in a folder "A "). The new parent of
-// a move is found level by level, by its parent and its own title, and
-// its spelling must name it alone. fromPath is matched whole against the
-// spelled paths, never cut. A stopgap for #324's playlist path type.
-// Where the titles name no playlist and a spelling decided instead (a
-// rename in place by the old parent's spelling, #331, or the one folder
-// spelled like the titles' parent, a library made before #327), a line
-// saying so goes to `notes` for the caller's save log; to std::cerr when
-// notes is null.
-bool renameEnginePlaylist(const std::string &engineLibraryPath, const std::string &fromPath,
-                          const std::vector<std::string> &toTitles, std::vector<std::string> *notes = nullptr);
+// Refuses toTitles that already name a playlist, for a move a new parent
+// that does not exist or is ambiguous (the sync creates parents first,
+// through create rows the rename depends on), a move into the playlist
+// itself or below it, and a rename that would make one of its children's
+// paths ambiguous. Titles that only change the last one are a rename in
+// place: the playlist keeps its own parent. Returns false when nothing
+// changes, true when it renamed. Where the titles name no playlist and a
+// spelling decided instead (a rename in place by the old parent's
+// spelling, #331, or the one folder spelled like the titles' parent, a
+// library made before #327), a line saying so goes to `notes` for the
+// caller's save log; to std::cerr when notes is null.
+bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                              const std::vector<std::string> &toTitles, std::vector<std::string> *notes = nullptr);
 
 // How many smart playlists (the Smartlist table, Engine 3) are filed by
-// a path at or below playlistPath: Engine keeps a smart playlist's place
+// a path at or below the playlist with this id, found by its parent chain: Engine keeps a smart playlist's place
 // as its parent's and its next sibling's paths, titles joined by ";"
 // with one after the last (the PlaylistPath view's spelling), not by id.
 // Renaming that playlist would leave them pointing at a path that is gone,
-// which renameEnginePlaylist does not follow; a caller leaves the library
-// alone instead. playlistPath is matched against each playlist's real
-// titles, so a "/" inside a title stays part of that title. 0 for a
-// library with no Smartlist table.
-int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, const std::string &playlistPath);
-// The same for the playlist with this id, found by its parent chain: a "/"
-// in a title cannot make another playlist's smart playlists count here.
-// Throws when the id is no playlist any more.
+// which renameEnginePlaylistById does not follow; a caller leaves the
+// library alone instead. A "/" in a title cannot make another playlist's
+// smart playlists count here. 0 for a library with no Smartlist table;
+// throws when the id is no playlist any more.
 int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, std::int64_t playlistId);
 
-// What renameEnginePlaylist(fromPath, toPath) would refuse that a caller can
+// What renameEnginePlaylistById(..., toTitles) would refuse that a caller can
 // know before writing anything: a title Engine cannot store, or a child of
 // the renamed playlist whose new spelling would already belong to a playlist
 // outside it (a nested name clash). Empty when it would not refuse for those
@@ -429,26 +391,22 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, std::int64_
 // then have two playlists named ..."). A path that spells no single playlist
 // is left to the caller's own counts: empty. RenamePlaylistChange::apply
 // refuses a new name holding a ';' before it gets here, so from there the
-// ';' answer is never reached; it is for other callers.
-std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
-                                const std::string &toPath);
-
-// The same, for renameEnginePlaylist's titles form: a "/" in a title is
-// part of the title.
+// ';' answer is never reached; it is for other callers. fromPath is
+// matched whole against the spelled paths, never cut; a "/" in one of
+// toTitles is part of that title.
 std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
                                 const std::vector<std::string> &toTitles);
 
-// Puts the track into the playlist at playlistPath right after the entry
+// Puts the track into the playlist with this id right after the entry
 // for afterTrackId. With no anchor, or an anchor that is not in the list
 // (the plan's rule: a writer appends when its anchor is missing), it goes
 // last. A track already in the list stays where it is and false is
-// returned, as addToEnginePlaylist does: m.db cannot hold a track twice in
+// returned, as addToEnginePlaylistById does: m.db cannot hold a track twice in
 // one list (C_NAME_UNIQUE_FOR_LIST), so there is no duplicate to ask for.
-// Refuses a playlist path that does not name exactly one playlist, a
-// track id with no track, and a list whose entry chain is already broken
+// Refuses a track id with no track, and a list whose entry chain is already broken
 // (an insert would hide or lose part of it). Returns true when it added.
-bool insertIntoEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
-                              std::int64_t trackId, std::optional<std::int64_t> afterTrackId);
+bool insertIntoEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
+                                  std::optional<std::int64_t> afterTrackId);
 
 // Every playlist entry for doomedTrackId, in every list, given to
 // survivorTrackId instead, for Clean Up merging two copies of a track: an
@@ -461,55 +419,51 @@ bool insertIntoEnginePlaylist(const std::string &engineLibraryPath, const std::s
 int reassignEnginePlaylistEntries(const std::string &engineLibraryPath, std::int64_t doomedTrackId,
                                   std::int64_t survivorTrackId);
 
-// Puts the track first in the playlist at playlistPath: what a sync asks
+// Puts the track first in the playlist with this id: what a sync asks
 // for when no member before it in rekordbox's playlist is in Engine's
-// (MembershipEdit's empty anchor), which insertIntoEnginePlaylist cannot
+// (MembershipEdit's empty anchor), which insertIntoEnginePlaylistById cannot
 // say, since it appends without an anchor. The new entry points at the
 // old head and no entry points at it. Into an empty list it is the one
 // entry. A member stays where it is and false is returned. Refuses as
-// insertIntoEnginePlaylist does. Returns true when it added.
-bool insertAtStartOfEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath,
-                                   std::int64_t trackId);
+// insertIntoEnginePlaylistById does. Returns true when it added.
+bool insertAtStartOfEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                                       std::int64_t trackId);
 
-// The track ids of the playlist at playlistPath in its order, walking the
+// The track ids of the playlist with this id in its order, walking the
 // entry chain from the head; a track Engine lists under two databaseUuids
-// is there twice. Throws when the path does not name exactly one playlist
-// or the chain does not walk.
-std::vector<std::int64_t> engineTrackIdsInPlaylist(const std::string &engineLibraryPath, const std::string &playlistPath);
+// is there twice. Throws when the chain does not walk.
+std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId);
 
-// Moves the track's entry in the playlist at playlistPath to right after
+// Moves the track's entry in the playlist with this id to right after
 // the entry for afterTrackId, or first with no anchor: Browse's move
 // within a playlist. The entry is relinked in place, with the pointer
-// updates insertIntoEnginePlaylist and Engine's delete trigger make, in
+// updates insertIntoEnginePlaylistById and Engine's delete trigger make, in
 // one transaction, so the row keeps its id, databaseUuid and
 // membershipReference (a player's own entry stays the player's) and the
-// list is never left without it. Refuses as insertIntoEnginePlaylist
+// list is never left without it. Refuses as insertIntoEnginePlaylistById
 // does, and a track the list does not hold exactly once, an anchor it
 // does not hold, or the track as its own anchor. Returns false, writing
 // nothing, when the track is there already.
-bool moveInEnginePlaylist(const std::string &engineLibraryPath, const std::string &playlistPath, std::int64_t trackId,
-                          std::optional<std::int64_t> afterTrackId);
+bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
+                              std::optional<std::int64_t> afterTrackId);
 
 // Writing by the playlist's Engine id (#324). A spelled path is a poor
 // address: two playlists in different folders may spell one path when a
 // title holds a "/", and a caller that cut the path itself would cut a
 // title in two. The caller resolves once, at staging, and writes by id:
 // the functions below take the Playlist.id the resolver returns, name no
-// path, and throw std::runtime_error when the id is no playlist any more.
-// The string forms above stay as thin wrappers (resolve, then write by id)
-// for callers that only have a spelling.
+// path, and throw std::runtime_error when the id is no playlist any more;
+// a message names the path the id spells now. There are no forms taking a
+// joined "Folder/List" spelling: cutting one at "/" would cut a title.
 //
 // The playlist's id from the titles that name it, from the top level
 // down, each level found among the children of the one above (a "/" in a
-// title stays in that title), or from a spelled path ("Folder/List").
+// title stays in that title).
 // Refuses, before anything is written, when no playlist matches (it may
 // have been renamed or removed since it was read: scan the stick again)
-// and when more than one does (rename one in Engine DJ; or give the
-// titles, which tell two same-named playlists in different folders
-// apart). Needs a write root: they open m.db read-write (BEGIN IMMEDIATE,
+// and when more than one does (rename one in Engine DJ). Needs a write root: they open m.db read-write (BEGIN IMMEDIATE,
 // rolled back), as the writers do; so does enginePlaylistIdsAtPath below.
 std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
-std::int64_t resolveEnginePlaylistId(const std::string &engineLibraryPath, const std::string &playlistPath);
 // Every playlist these titles name (none, one, or more), never throwing
 // for a count. Needs a write root, as resolveEnginePlaylistId does.
 std::vector<std::int64_t> enginePlaylistIdsByTitles(const std::string &engineLibraryPath, const std::vector<std::string> &titles);
@@ -526,25 +480,6 @@ std::vector<std::string> enginePlaylistTitlesOfId(const std::string &engineLibra
 // parent chain and not by path prefix: a top-level "A/B" is not below the
 // folder A. Throws when the id is no playlist any more.
 std::vector<std::string> enginePlaylistPathsBelowId(const std::string &engineLibraryPath, std::int64_t playlistId);
-
-// deleteEnginePlaylist, renameEnginePlaylist (titles form),
-// addToEnginePlaylist, removeFromEnginePlaylist, insertIntoEnginePlaylist,
-// insertAtStartOfEnginePlaylist, engineTrackIdsInPlaylist and
-// moveInEnginePlaylist, for the playlist with this id. Same refusals,
-// results and messages, the path in a message being the one the id
-// spells now.
-int deleteEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId);
-bool renameEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
-                              const std::vector<std::string> &toTitles, std::vector<std::string> *notes = nullptr);
-bool addToEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId);
-bool removeFromEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId);
-bool insertIntoEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
-                                  std::optional<std::int64_t> afterTrackId);
-bool insertAtStartOfEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
-                                       std::int64_t trackId);
-std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId);
-bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
-                              std::optional<std::int64_t> afterTrackId);
 
 // Moves the playlist (or folder) with this id into `newParentId` (0 = the
 // top level), before the sibling `beforeId` or last. Same parent: a

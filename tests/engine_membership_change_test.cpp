@@ -206,7 +206,7 @@ int main(int argc, char **argv)
             assert(testing::fileBytes(pathFromUtf8(stick.db)) == bytes && "nothing written");
         };
         const EngineMembershipChange::Add one{fileOf(outsiders[0]), std::nullopt, "one"};
-        (void)infrastructure::engine::createEnginePlaylist(library, "Twice/Child");
+        (void)infrastructure::engine::createEnginePlaylist(library, std::vector<std::string>{"Twice", "Child"});
         {
             auto db = djinterop::engine::load_database(library);
             db.create_root_playlist("Twice/Child");

@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
-// createEnginePlaylist, renameEnginePlaylist, insertIntoEnginePlaylist
-// and removeFromEnginePlaylist over a copy of the committed anonymized fixture's Engine library: 33
+// createEnginePlaylist, renameEnginePlaylistById, insertIntoEnginePlaylistById
+// and removeFromEnginePlaylistById over a copy of the committed anonymized fixture's Engine library: 33
 // root playlists "Playlist 000" (id 231, 100 entries) to "Playlist 032",
 // no folders, 2074 entries, 8 of them dangling in "Playlist 002".
 //
@@ -337,25 +337,25 @@ int main(int argc, char **argv)
 
     // --- create ---------------------------------------------------------
     std::cout << "create\n";
-    const std::int64_t top = createEnginePlaylist(library, "Sync Top");
+    const std::int64_t top = createEnginePlaylist(library, std::vector<std::string>{"Sync Top"});
     assert(top == playlistId(db, "Sync Top", 0));
-    assert(enginePlaylistExists(library, "Sync Top") && enginePlaylistCountAtPath(library, "Sync Top") == 1);
+    assert((enginePlaylistCountAtPath(library, "Sync Top") > 0) && enginePlaylistCountAtPath(library, "Sync Top") == 1);
     assert(playlistChains(db).at(0).back() == top);
     assert(scalar(db, "SELECT count(*) FROM PlaylistEntity WHERE listId = " + std::to_string(top) + ";") == 0);
     unchangedApartFrom({}, {0});
     assert(playlists.at(0).size() == 34);
 
-    const std::int64_t newList = createEnginePlaylist(library, "New Folder/New List");
+    const std::int64_t newList = createEnginePlaylist(library, std::vector<std::string>{"New Folder", "New List"});
     const std::int64_t folder = playlistId(db, "New Folder", 0);
     assert(newList == playlistId(db, "New List", folder));
-    assert(enginePlaylistExists(library, "New Folder") && enginePlaylistExists(library, "New Folder/New List"));
+    assert((enginePlaylistCountAtPath(library, "New Folder") > 0) && (enginePlaylistCountAtPath(library, "New Folder/New List") > 0));
     assert(enginePlaylistCountAtPath(library, "New Folder") == 1);
     assert(enginePlaylistCountAtPath(library, "New Folder/New List") == 1);
     unchangedApartFrom({}, {0, folder});
     assert(playlists.at(0).size() == 35 && playlists.at(0).back() == folder);
     assert(playlists.at(folder) == std::vector<std::int64_t>{newList});
 
-    const std::int64_t second = createEnginePlaylist(library, "New Folder/Second List");
+    const std::int64_t second = createEnginePlaylist(library, std::vector<std::string>{"New Folder", "Second List"});
     assert(second == playlistId(db, "Second List", folder));
     assert(enginePlaylistCountAtPath(library, "New Folder/Second List") == 1);
     unchangedApartFrom({}, {folder});
@@ -363,15 +363,13 @@ int main(int argc, char **argv)
 
     // A playlist with entries holds a child the same way (a folder in
     // Engine is any playlist with children).
-    const std::int64_t inside = createEnginePlaylist(library, "Playlist 031/Inside");
+    const std::int64_t inside = createEnginePlaylist(library, std::vector<std::string>{"Playlist 031", "Inside"});
     assert(inside == playlistId(db, "Inside", playlistId(db, "Playlist 031", 0)));
     unchangedApartFrom({}, {playlistId(db, "Playlist 031", 0)});
 
-    assert(throws([&] { createEnginePlaylist(library, "Playlist 001"); }, "exists"));
-    assert(throws([&] { createEnginePlaylist(library, "New Folder/New List"); }, "exists in a folder"));
-    assert(throws([&] { createEnginePlaylist(library, ""); }, "empty path"));
-    assert(throws([&] { createEnginePlaylist(library, "A//B"); }, "empty title"));
-    assert(throws([&] { createEnginePlaylist(library, "Semi;colon"); }, "a ';'"));
+    assert(throws([&] { createEnginePlaylist(library, std::vector<std::string>{"Playlist 001"}); }, "exists"));
+    assert(throws([&] { createEnginePlaylist(library, std::vector<std::string>{"New Folder", "New List"}); }, "exists in a folder"));
+    assert(throws([&] { createEnginePlaylist(library, std::vector<std::string>{"Semi;colon"}); }, "a ';'"));
     unchangedApartFrom({}, {});
 
     // Plant the ambiguity: a root playlist titled "New Folder/New List".
@@ -384,10 +382,10 @@ int main(int argc, char **argv)
     const std::int64_t plantedGhost = playlistId(db, "Ghost/Child", 0);
     assert(enginePlaylistCountAtPath(library, "New Folder/New List") == 2);
     unchangedApartFrom({}, {0});
-    assert(throws([&] { createEnginePlaylist(library, "New Folder/New List/Deeper"); }, "ambiguous prefix"));
+    assert(throws([&] { createEnginePlaylist(library, std::vector<std::string>{"New Folder", "New List", "Deeper"}); }, "ambiguous prefix"));
     // "Ghost" is missing, but "Ghost/Child" already reads as one playlist:
     // creating Ghost and Child would make it two.
-    assert(throws([&] { createEnginePlaylist(library, "Ghost/Child/Leaf"); }, "missing prefix spelled below"));
+    assert(throws([&] { createEnginePlaylist(library, std::vector<std::string>{"Ghost", "Child", "Leaf"}); }, "missing prefix spelled below"));
     unchangedApartFrom({}, {});
 
     // By titles (#327, a stopgap until #324): each title is one node, a
@@ -409,34 +407,18 @@ int main(int argc, char **argv)
 
     // Smart playlists filed under a playlist (#331): Engine spells the path
     // of "A / B" as "A / B;" (one title), and "Fold / er" holds "Kid".
-    assert(engineSmartlistsFiledUnder(library, "A / B") == 0);
+    assert(engineSmartlistsFiledUnder(library, resolveEnginePlaylistId(library, std::vector<std::string>{"A / B"})) == 0);
     assert(exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
                     "VALUES ('u-slash', 'Smart', 'A / B;', '', '', ''), "
                     "('u-kid', 'Smart 2', 'Fold / er;Kid;', '', '', '');"));
-    assert(engineSmartlistsFiledUnder(library, "A / B") == 1 && "a slash-titled playlist is found by its title");
-    assert(engineSmartlistsFiledUnder(library, "Fold / er/Kid") == 1);
-    assert(engineSmartlistsFiledUnder(library, "Fold / er") == 1 && "a folder counts what is filed below it");
-    assert(engineSmartlistsFiledUnder(library, "Kid") == 0 && "a title that is not the top is not it");
-    assert(engineSmartlistsFiledUnder(library, "Playlist 000") == 0);
+    assert(engineSmartlistsFiledUnder(library, resolveEnginePlaylistId(library, std::vector<std::string>{"A / B"})) == 1 && "a slash-titled playlist is found by its title");
+    assert(engineSmartlistsFiledUnder(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Fold / er", "Kid"})) == 1);
+    assert(engineSmartlistsFiledUnder(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Fold / er"})) == 1 && "a folder counts what is filed below it");
+    assert(throws([&] { resolveEnginePlaylistId(library, std::vector<std::string>{"Kid"}); }, "a title that is not the top is not it"));
+    assert(engineSmartlistsFiledUnder(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 000"})) == 0);
     assert(exec(db, "DELETE FROM Smartlist;"));
 
-    // Twin paths: the folder "New Folder" holding "New List" (spelled
-    // "New Folder;New List;") and the root playlist titled "New Folder/New
-    // List" (spelled "New Folder/New List;") both read "New Folder/New List".
-    // The guard counts the most any one of them holds, so smart playlists
-    // filed under either keep the path guarded, and it never adds them up.
     assert(enginePlaylistCountAtPath(library, "New Folder/New List") == 2);
-    assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 0);
-    assert(exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
-                    "VALUES ('u-twin-a', 'Twin A', 'New Folder/New List;', '', '', '');"));
-    assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 1 && "filed under the slash-titled twin only");
-    assert(exec(db, "INSERT INTO Smartlist (listUuid, title, parentPlaylistPath, nextPlaylistPath, nextListUuid, rules) "
-                    "VALUES ('u-twin-b1', 'Twin B1', 'New Folder;New List;', '', '', ''), "
-                    "('u-twin-b2', 'Twin B2', 'New Folder;New List;', 'New Folder;New List;Twin B1;', '', '');"));
-    assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 2 && "the most one twin holds, not the sum");
-    assert(exec(db, "DELETE FROM Smartlist WHERE listUuid = 'u-twin-a';"));
-    assert(engineSmartlistsFiledUnder(library, "New Folder/New List") == 2 && "filed under the folder twin only");
-    assert(exec(db, "DELETE FROM Smartlist;"));
     // By id, each twin counts only what is filed under itself (#324).
     {
         const std::int64_t slashTwin = playlistId(db, "New Folder/New List", 0);
@@ -462,10 +444,10 @@ int main(int argc, char **argv)
     std::cout << "rename\n";
     const auto list231 = entries.at(231);
     const auto roots = playlists.at(0);
-    assert(!renameEnginePlaylist(library, "Playlist 000", "Playlist 000"));
-    assert(renameEnginePlaylist(library, "Playlist 000", "Playlist 000 renamed"));
+    assert(!renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 000"}), std::vector<std::string>{"Playlist 000"}));
+    assert(renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 000"}), std::vector<std::string>{"Playlist 000 renamed"}));
     assert(playlistId(db, "Playlist 000 renamed", 0) == 231);
-    assert(!enginePlaylistExists(library, "Playlist 000"));
+    assert(!(enginePlaylistCountAtPath(library, "Playlist 000") > 0));
     assert(enginePlaylistCountAtPath(library, "Playlist 000 renamed") == 1);
     unchangedApartFrom({}, {});
     assert(entries.at(231) == list231);
@@ -478,9 +460,9 @@ int main(int argc, char **argv)
     assert(moved == 250 && roots.front() != moved && roots.back() != moved);
     const auto list250 = entries.at(moved);
     assert(list250.size() == 129);
-    assert(renameEnginePlaylist(library, "Playlist 005", "New Folder/Moved 005"));
+    assert(renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 005"}), std::vector<std::string>{"New Folder", "Moved 005"}));
     assert(playlistId(db, "Moved 005", folder) == moved);
-    assert(!enginePlaylistExists(library, "Playlist 005"));
+    assert(!(enginePlaylistCountAtPath(library, "Playlist 005") > 0));
     assert(enginePlaylistCountAtPath(library, "New Folder/Moved 005") == 1);
     unchangedApartFrom({}, {0, folder});
     assert(entries.at(moved) == list250);
@@ -495,37 +477,37 @@ int main(int argc, char **argv)
         assert(d.root_playlists().size() == rootsWithout.size());
     }
 
-    assert(throws([&] { renameEnginePlaylist(library, "Playlist 001", "Playlist 002"); }, "target exists"));
-    assert(throws([&] { renameEnginePlaylist(library, "Playlist 001", "No Such/Playlist 001"); }, "no new parent"));
-    assert(throws([&] { renameEnginePlaylist(library, "New Folder", "New Folder/Second List/Folder"); }, "into itself"));
-    assert(throws([&] { renameEnginePlaylist(library, "Playlist 404", "Playlist 405"); }, "no source"));
-    assert(throws([&] { renameEnginePlaylist(library, "New Folder/New List", "Elsewhere"); }, "ambiguous source"));
-    assert(throws([&] { renameEnginePlaylist(library, "Playlist 001", "Ghost/Child"); }, "target spelled by a title"));
+    assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 001"}), std::vector<std::string>{"Playlist 002"}); }, "target exists"));
+    assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 001"}), std::vector<std::string>{"No Such", "Playlist 001"}); }, "no new parent"));
+    assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"New Folder"}), std::vector<std::string>{"New Folder", "Second List", "Folder"}); }, "into itself"));
+    assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 404"}), std::vector<std::string>{"Playlist 405"}); }, "no source"));
+    assert(enginePlaylistCountAtPath(library, "New Folder/New List") == 2 && "the joined spelling still names two");
+    assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 001"}), std::vector<std::string>{"Ghost", "Child"}); }, "target spelled by a title"));
     // The check a caller makes before writing anything says what the move
     // would throw on while writing: a new parent that is missing, or the
     // playlist itself. A good move and a rename in place say nothing.
     {
-        const std::string missing = engineRenameRefusal(library, "Playlist 001", "No Such/Playlist 001");
+        const std::string missing = engineRenameRefusal(library, "Playlist 001", std::vector<std::string>{"No Such", "Playlist 001"});
         assert(missing.find("no playlist or folder \"No Such\"") != std::string::npos && "a missing new parent is said");
         assert(missing.find("create that folder first") != std::string::npos && "and what to do next");
-        const std::string itself = engineRenameRefusal(library, "New Folder", "New Folder/Second List/Folder");
+        const std::string itself = engineRenameRefusal(library, "New Folder", std::vector<std::string>{"New Folder", "Second List", "Folder"});
         assert(itself.find("into itself") != std::string::npos && "a move into itself is said");
-        assert(engineRenameRefusal(library, "Playlist 001", "New Folder/New List/X").find("more than one") != std::string::npos
+        assert(engineRenameRefusal(library, "Playlist 001", std::vector<std::string>{"New Folder", "New List", "X"}).find("more than one") != std::string::npos
                && "a parent spelled by two playlists");
-        const std::string taken = engineRenameRefusal(library, "Playlist 001", "Playlist 002");
+        const std::string taken = engineRenameRefusal(library, "Playlist 001", std::vector<std::string>{"Playlist 002"});
         assert(taken.find("already has a playlist named \"Playlist 002\"") != std::string::npos && "a taken name is said");
         assert(taken.find("rename or move that one first") != std::string::npos && "and what to do next");
-        const std::string emptyTitle = engineRenameRefusal(library, "Playlist 001", "New Folder//X");
+        const std::string emptyTitle = engineRenameRefusal(library, "Playlist 001", std::vector<std::string>{"New Folder", "", "X"});
         assert(emptyTitle.find("without a name") != std::string::npos && "an empty title is said, not thrown");
-        assert(engineRenameRefusal(library, "Playlist 001", "New Folder/Moved 001").empty() && "a good move");
-        assert(engineRenameRefusal(library, "Playlist 001", "Playlist 001 renamed").empty() && "a rename in place");
+        assert(engineRenameRefusal(library, "Playlist 001", std::vector<std::string>{"New Folder", "Moved 001"}).empty() && "a good move");
+        assert(engineRenameRefusal(library, "Playlist 001", std::vector<std::string>{"Playlist 001 renamed"}).empty() && "a rename in place");
     }
     // Renaming "New Folder" to "Ghost" would respell its "Child"-less
     // children only, so make one that collides: "Ghost/Child" is taken.
-    createEnginePlaylist(library, "New Folder/Child");
+    createEnginePlaylist(library, std::vector<std::string>{"New Folder", "Child"});
     const std::int64_t child = playlistId(db, "Child", folder);
     unchangedApartFrom({}, {folder});
-    assert(throws([&] { renameEnginePlaylist(library, "New Folder", "Ghost"); }, "a child would become ambiguous"));
+    assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"New Folder"}), std::vector<std::string>{"Ghost"}); }, "a child would become ambiguous"));
     unchangedApartFrom({}, {});
 
     // By titles: a "/" in the new name, or in a title on the way, is part of
@@ -533,10 +515,10 @@ int main(int argc, char **argv)
     {
         const std::int64_t id011 = playlistId(db, "Playlist 011", 0);
         assert(engineRenameRefusal(library, "Playlist 011", Titles{"Iranian Chillout / Isfahan"}).empty());
-        assert(renameEnginePlaylist(library, "Playlist 011", Titles{"Iranian Chillout / Isfahan"}));
+        assert(renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 011"}), Titles{"Iranian Chillout / Isfahan"}));
         assert(playlistId(db, "Iranian Chillout / Isfahan", 0) == id011 && "renamed in place, same id");
-        assert(!enginePlaylistExists(library, "Playlist 011"));
-        assert(!renameEnginePlaylist(library, "Iranian Chillout / Isfahan", Titles{"Iranian Chillout / Isfahan"}));
+        assert(!(enginePlaylistCountAtPath(library, "Playlist 011") > 0));
+        assert(!renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Iranian Chillout / Isfahan"}), Titles{"Iranian Chillout / Isfahan"}));
         unchangedApartFrom({}, {});
 
         const std::int64_t slashKid = createEnginePlaylist(library, Titles{"F", "A / B"});
@@ -546,18 +528,18 @@ int main(int argc, char **argv)
         const std::int64_t g = playlistId(db, "G", 0);
         unchangedApartFrom({}, {0});
         assert(engineRenameRefusal(library, "F/A / B", Titles{"G", "A / B"}).empty());
-        assert(renameEnginePlaylist(library, "F/A / B", Titles{"G", "A / B"}));
+        assert(renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"F", "A / B"}), Titles{"G", "A / B"}));
         assert(playlistId(db, "A / B", g) == slashKid && "moved into G, same id");
         assert(enginePlaylistCountAtPath(library, "F/A / B") == 0);
         assert(playlistId(db, "A / B", 0) == slashTop && "the top-level \"A / B\" untouched");
         unchangedApartFrom({}, {f, g});
 
         const std::int64_t id012 = playlistId(db, "Playlist 012", 0);
-        assert(renameEnginePlaylist(library, "Playlist 012", Titles{"Fold / er", "Moved 012"}));
+        assert(renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 012"}), Titles{"Fold / er", "Moved 012"}));
         assert(playlistId(db, "Moved 012", slashFolder) == id012 && "moved into a folder with a \"/\" in its title");
         unchangedApartFrom({}, {0, slashFolder});
 
-        assert(renameEnginePlaylist(library, "Fold / er/Kid", Titles{"Fold / er", "Kid / Two"}));
+        assert(renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Fold / er", "Kid"}), Titles{"Fold / er", "Kid / Two"}));
         assert(playlistId(db, "Kid / Two", slashFolder) == kid && "renamed in place inside \"Fold / er\"");
         unchangedApartFrom({}, {});
 
@@ -566,26 +548,26 @@ int main(int argc, char **argv)
         assert(engineRenameRefusal(library, "Playlist 013", Titles{"New Folder/New List", "X"}).find("more than one")
                    != std::string::npos
                && "a parent spelled by two playlists, by titles too");
-        assert(throws([&] { renameEnginePlaylist(library, "Playlist 013", Titles{"No Such", "X"}); }, "titles: no new parent"));
-        assert(throws([&] { renameEnginePlaylist(library, "Playlist 013", Titles{}); }, "titles: none"));
-        assert(throws([&] { renameEnginePlaylist(library, "Playlist 013", Titles{"G", ""}); }, "titles: empty title"));
+        assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 013"}), Titles{"No Such", "X"}); }, "titles: no new parent"));
+        assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 013"}), Titles{}); }, "titles: none"));
+        assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 013"}), Titles{"G", ""}); }, "titles: empty title"));
         unchangedApartFrom({}, {});
 
         // A library made before #327: Engine has the folder chain Chain,
         // Link where rekordbox has one folder "Chain/Link". The one folder
         // spelled so is the one meant, as before titles.
-        createEnginePlaylist(library, "Chain/Link");
+        createEnginePlaylist(library, std::vector<std::string>{"Chain", "Link"});
         const std::int64_t chain = playlistId(db, "Chain", 0);
         const std::int64_t link = playlistId(db, "Link", chain);
         unchangedApartFrom({}, {0, chain});
         const std::int64_t id013 = playlistId(db, "Playlist 013", 0);
         assert(engineRenameRefusal(library, "Playlist 013", Titles{"Chain/Link", "Moved 013"}).empty()
                && "the preflight agrees with the write");
-        assert(renameEnginePlaylist(library, "Playlist 013", Titles{"Chain/Link", "Moved 013"}));
+        assert(renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 013"}), Titles{"Chain/Link", "Moved 013"}));
         assert(playlistId(db, "Moved 013", link) == id013 && "moved into the folder its spelling names");
         unchangedApartFrom({}, {0, link});
         // Titles that name nothing and a spelling two playlists have: still refused.
-        createEnginePlaylist(library, "Tri/Two/One");
+        createEnginePlaylist(library, std::vector<std::string>{"Tri", "Two", "One"});
         const std::int64_t tri = playlistId(db, "Tri", 0);
         const std::int64_t two = playlistId(db, "Two", tri);
         {
@@ -596,14 +578,14 @@ int main(int argc, char **argv)
         unchangedApartFrom({}, {0, tri, two});
         assert(engineRenameRefusal(library, "Playlist 014", Titles{"Tri/Two", "One", "X"}).find("more than one")
                != std::string::npos);
-        assert(throws([&] { renameEnginePlaylist(library, "Playlist 014", Titles{"Tri/Two", "One", "X"}); },
+        assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 014"}), Titles{"Tri/Two", "One", "X"}); },
                       "titles: spelling names two"));
         unchangedApartFrom({}, {});
         // Titles that find one parent (the chain) and a spelling two
         // playlists have: refused as ambiguous too.
         assert(engineRenameRefusal(library, "Playlist 014", Titles{"Tri", "Two", "One", "X"}).find("more than one")
                != std::string::npos);
-        assert(throws([&] { renameEnginePlaylist(library, "Playlist 014", Titles{"Tri", "Two", "One", "X"}); },
+        assert(throws([&] { renameEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 014"}), Titles{"Tri", "Two", "One", "X"}); },
                       "titles: one by titles, two by spelling"));
         unchangedApartFrom({}, {});
     }
@@ -614,6 +596,7 @@ int main(int argc, char **argv)
     // --- insert ---------------------------------------------------------
     std::cout << "insert\n";
     const std::string renamed = "Playlist 000 renamed";
+    const std::int64_t renamedId = resolveEnginePlaylistId(library, std::vector<std::string>{renamed});
     const auto before = entries.at(231);
     std::set<std::int64_t> members(before.begin(), before.end());
     std::vector<std::int64_t> outsiders;
@@ -625,7 +608,7 @@ int main(int argc, char **argv)
     assert(outsiders.size() >= 4);
     const std::int64_t anchor = before.at(9);
 
-    assert(insertIntoEnginePlaylist(library, renamed, outsiders[0], anchor));
+    assert(insertIntoEnginePlaylistById(library, renamedId, outsiders[0], anchor));
     std::vector<std::int64_t> expected = before;
     expected.insert(expected.begin() + 10, outsiders[0]);
     unchangedApartFrom({231}, {});
@@ -635,14 +618,14 @@ int main(int argc, char **argv)
 
     // An anchor that is not a member: appended.
     assert(!members.count(outsiders[3]));
-    assert(insertIntoEnginePlaylist(library, renamed, outsiders[1], outsiders[3]));
+    assert(insertIntoEnginePlaylistById(library, renamedId, outsiders[1], outsiders[3]));
     expected.push_back(outsiders[1]);
     unchangedApartFrom({231}, {});
     assert(entries.at(231) == expected);
     assert(djinteropTracks(library, {renamed}) == expected);
 
     // No anchor: appended.
-    assert(insertIntoEnginePlaylist(library, renamed, outsiders[2], std::nullopt));
+    assert(insertIntoEnginePlaylistById(library, renamedId, outsiders[2], std::nullopt));
     expected.push_back(outsiders[2]);
     unchangedApartFrom({231}, {});
     assert(entries.at(231) == expected);
@@ -652,40 +635,36 @@ int main(int argc, char **argv)
     // At the start: ahead of the old head, which keeps every entry after
     // it; a member stays where it is.
     assert(outsiders.size() >= 5 && !members.count(outsiders[4]));
-    assert(insertAtStartOfEnginePlaylist(library, renamed, outsiders[4]));
+    assert(insertAtStartOfEnginePlaylistById(library, renamedId, outsiders[4]));
     expected.insert(expected.begin(), outsiders[4]);
     unchangedApartFrom({231}, {});
     assert(entries.at(231) == expected);
     assert(entries.at(231).at(0) == outsiders[4] && entries.at(231).at(1) == before.at(0));
     assert(djinteropTracks(library, {renamed}) == expected);
-    assert(!insertAtStartOfEnginePlaylist(library, renamed, before.at(50)));
-    assert(!insertAtStartOfEnginePlaylist(library, renamed, outsiders[4]));
+    assert(!insertAtStartOfEnginePlaylistById(library, renamedId, before.at(50)));
+    assert(!insertAtStartOfEnginePlaylistById(library, renamedId, outsiders[4]));
     unchangedApartFrom({}, {});
     assert(expected.size() == 104);
 
     // A member stays where it is, whatever the anchor.
-    assert(!insertIntoEnginePlaylist(library, renamed, outsiders[0], before.at(50)));
-    assert(!insertIntoEnginePlaylist(library, renamed, before.at(0), std::nullopt));
+    assert(!insertIntoEnginePlaylistById(library, renamedId, outsiders[0], before.at(50)));
+    assert(!insertIntoEnginePlaylistById(library, renamedId, before.at(0), std::nullopt));
     unchangedApartFrom({}, {});
 
     // An empty list; an anchor at the tail; an anchor with an entry
     // after it.
-    assert(insertIntoEnginePlaylist(library, "New Folder/Second List", outsiders[0], std::nullopt));
-    assert(insertIntoEnginePlaylist(library, "New Folder/Second List", outsiders[1], outsiders[0]));
-    assert(insertIntoEnginePlaylist(library, "New Folder/Second List", outsiders[2], outsiders[0]));
+    assert(insertIntoEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"New Folder", "Second List"}), outsiders[0], std::nullopt));
+    assert(insertIntoEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"New Folder", "Second List"}), outsiders[1], outsiders[0]));
+    assert(insertIntoEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"New Folder", "Second List"}), outsiders[2], outsiders[0]));
     // And at its start, ahead of the first.
-    assert(insertAtStartOfEnginePlaylist(library, "New Folder/Second List", outsiders[3]));
+    assert(insertAtStartOfEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"New Folder", "Second List"}), outsiders[3]));
     unchangedApartFrom({second}, {});
     assert((entries.at(second) == std::vector<std::int64_t>{outsiders[3], outsiders[0], outsiders[2], outsiders[1]}));
     assert(djinteropTracks(library, {"New Folder", "Second List"}) == entries.at(second));
 
-    assert(throws([&] { insertIntoEnginePlaylist(library, renamed, 999999, std::nullopt); }, "no track"));
-    assert(throws([&] { insertIntoEnginePlaylist(library, "New Folder/New List", outsiders[0], std::nullopt); },
-                  "ambiguous list"));
-    assert(throws([&] { insertIntoEnginePlaylist(library, "Playlist 404", outsiders[0], std::nullopt); }, "no list"));
-    assert(throws([&] { insertAtStartOfEnginePlaylist(library, renamed, 999999); }, "no track at the start"));
-    assert(throws([&] { insertAtStartOfEnginePlaylist(library, "New Folder/New List", outsiders[0]); },
-                  "ambiguous list at the start"));
+    assert(throws([&] { insertIntoEnginePlaylistById(library, renamedId, 999999, std::nullopt); }, "no track"));
+    assert(throws([&] { insertIntoEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 404"}), outsiders[0], std::nullopt); }, "no list"));
+    assert(throws([&] { insertAtStartOfEnginePlaylistById(library, renamedId, 999999); }, "no track at the start"));
     unchangedApartFrom({}, {});
 
     // A list whose chain is already broken is refused: unlink the head of
@@ -696,7 +675,7 @@ int main(int argc, char **argv)
                                      + std::to_string(list246) + ");");
     assert(broken.size() == 1);
     assert(exec(db, "UPDATE PlaylistEntity SET nextEntityId = 0 WHERE id = " + std::to_string(broken[0][0]) + ";"));
-    assert(throws([&] { insertIntoEnginePlaylist(library, "Playlist 001", outsiders[0], std::nullopt); },
+    assert(throws([&] { insertIntoEnginePlaylistById(library, resolveEnginePlaylistId(library, std::vector<std::string>{"Playlist 001"}), outsiders[0], std::nullopt); },
                   "broken chain"));
     assert(exec(db, "UPDATE PlaylistEntity SET nextEntityId = " + std::to_string(broken[0][1])
                         + " WHERE id = " + std::to_string(broken[0][0]) + ";"));
@@ -786,7 +765,7 @@ int main(int argc, char **argv)
         expected.erase(expected.begin() + 42);
         bool removed = false;
         try {
-            removed = removeFromEnginePlaylist(lib, "Playlist 000", victim);
+            removed = removeFromEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Playlist 000"}), victim);
         } catch (const std::exception &e) {
             std::cerr << "remove mid-list member " << victim << " threw: " << e.what() << "\n";
         }
@@ -796,7 +775,7 @@ int main(int argc, char **argv)
             assert(e.at(231) == expected && "the other 99 remain, in order (walked both ways)");
             assert(djinteropTracks(lib, {"Playlist 000"}) == expected);
         }
-        assert(!removeFromEnginePlaylist(lib, "Playlist 000", victim));
+        assert(!removeFromEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Playlist 000"}), victim));
         othersUnchanged(231);
 
         // An entry whose own id is another member's track id. Planted:
@@ -825,7 +804,7 @@ int main(int argc, char **argv)
 
         removed = false;
         try {
-            removed = removeFromEnginePlaylist(lib, "Playlist 000", coincidence);
+            removed = removeFromEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Playlist 000"}), coincidence);
         } catch (const std::exception &e) {
             std::cerr << "remove member " << coincidence << " threw: " << e.what() << "\n";
         }
@@ -845,16 +824,16 @@ int main(int argc, char **argv)
                == outsider);
 
         // Head and tail too.
-        assert(removeFromEnginePlaylist(lib, "Playlist 000", expected.front()));
+        assert(removeFromEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Playlist 000"}), expected.front()));
         expected.erase(expected.begin());
-        assert(removeFromEnginePlaylist(lib, "Playlist 000", expected.back()));
+        assert(removeFromEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Playlist 000"}), expected.back()));
         expected.pop_back();
         assert(othersUnchanged(231).at(231) == expected);
         assert(djinteropTracks(lib, {"Playlist 000"}) == expected);
 
         // Refusals change nothing.
-        assert(throws([&] { removeFromEnginePlaylist(lib, "Playlist 000", 999999); }, "no track"));
-        assert(throws([&] { removeFromEnginePlaylist(lib, "Playlist 404", expected.front()); }, "no list"));
+        assert(throws([&] { removeFromEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Playlist 000"}), 999999); }, "no track"));
+        assert(throws([&] { removeFromEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Playlist 404"}), expected.front()); }, "no list"));
         assert(othersUnchanged(231).at(231) == expected);
     }
 
@@ -899,35 +878,35 @@ int main(int argc, char **argv)
                              "WHERE p.title = '" + list + "' AND e.trackId = " + std::to_string(track) + ";");
         };
 
-        createEnginePlaylist(lib, "Uuid List");
-        assert(insertIntoEnginePlaylist(lib, "Uuid List", a, std::nullopt));
+        createEnginePlaylist(lib, std::vector<std::string>{"Uuid List"});
+        assert(insertIntoEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Uuid List"}), a, std::nullopt));
         assert(uuidOf("Uuid List", a) == "fb65ee77-0000-4000-8000-00000000000a" && "insert: the track's origin uuid");
-        assert(insertAtStartOfEnginePlaylist(lib, "Uuid List", b));
+        assert(insertAtStartOfEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Uuid List"}), b));
         assert(uuidOf("Uuid List", b) == "fb65ee77-0000-4000-8000-00000000000b" && "first: the track's origin uuid");
-        assert(addToEnginePlaylist(lib, "Uuid List", none));
+        assert(addToEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Uuid List"}), none));
         assert(uuidOf("Uuid List", none) == own && "a track naming no origin: the library's own");
-        createEnginePlaylist(lib, "Add List");
-        assert(addToEnginePlaylist(lib, "Add List", b));
+        createEnginePlaylist(lib, std::vector<std::string>{"Add List"});
+        assert(addToEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Add List"}), b));
         assert(uuidOf("Add List", b) == "fb65ee77-0000-4000-8000-00000000000b" && "add: the track's origin uuid too");
-        assert((engineTrackIdsInPlaylist(lib, "Uuid List") == std::vector<std::int64_t>{b, a, none}));
+        assert((engineTrackIdsInPlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Uuid List"})) == std::vector<std::int64_t>{b, a, none}));
         assert((djinteropTracks(lib, {"Uuid List"}) == std::vector<std::int64_t>{b, a, none})
                && "the reader lists entries whatever their uuid");
-        assert(moveInEnginePlaylist(lib, "Uuid List", a, std::nullopt));
+        assert(moveInEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Uuid List"}), a, std::nullopt));
         assert(uuidOf("Uuid List", a) == "fb65ee77-0000-4000-8000-00000000000a" && "a move keeps the entry's uuid");
-        assert((engineTrackIdsInPlaylist(lib, "Uuid List") == std::vector<std::int64_t>{a, b, none}));
+        assert((engineTrackIdsInPlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Uuid List"})) == std::vector<std::int64_t>{a, b, none}));
 
         // Clean Up's merge: a's entry handed to c where it stands, with
         // c's uuid; the others untouched, uuid and all. In a list that
         // holds both, a's entry goes.
-        createEnginePlaylist(lib, "Both");
-        assert(insertIntoEnginePlaylist(lib, "Both", c, std::nullopt));
-        assert(insertIntoEnginePlaylist(lib, "Both", a, std::nullopt));
+        createEnginePlaylist(lib, std::vector<std::string>{"Both"});
+        assert(insertIntoEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Both"}), c, std::nullopt));
+        assert(insertIntoEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Both"}), a, std::nullopt));
         assert(reassignEnginePlaylistEntries(lib, a, c) == 2);
-        assert((engineTrackIdsInPlaylist(lib, "Uuid List") == std::vector<std::int64_t>{c, b, none}));
+        assert((engineTrackIdsInPlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Uuid List"})) == std::vector<std::int64_t>{c, b, none}));
         assert(uuidOf("Uuid List", c) == "fb65ee77-0000-4000-8000-00000000000c" && "repointed with the survivor's uuid");
         assert(uuidOf("Uuid List", b) == "fb65ee77-0000-4000-8000-00000000000b" && "the others keep theirs");
         assert(uuidOf("Uuid List", none) == own);
-        assert((engineTrackIdsInPlaylist(lib, "Both") == std::vector<std::int64_t>{c}));
+        assert((engineTrackIdsInPlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Both"})) == std::vector<std::int64_t>{c}));
         assert(dangling(lib).size() == 1 && "nothing new left dangling");
 
         // Entries the player cannot see, as WHALESHARK3 had 120 of: b's in
@@ -940,15 +919,15 @@ int main(int argc, char **argv)
                              + " AND listId = (SELECT id FROM Playlist WHERE title = 'Uuid List');"));
         assert(exec(udb, "UPDATE Track SET originDatabaseUuid = 'fb65ee77-0000-4000-8000-00000000000d', originTrackId = "
                              "999999 WHERE id = " + std::to_string(d) + ";"));
-        createEnginePlaylist(lib, "Odd");
-        assert(insertIntoEnginePlaylist(lib, "Odd", d, std::nullopt));
+        createEnginePlaylist(lib, std::vector<std::string>{"Odd"});
+        assert(insertIntoEnginePlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Odd"}), d, std::nullopt));
         assert(exec(udb, "UPDATE PlaylistEntity SET databaseUuid = '" + own + "' WHERE trackId = " + std::to_string(d) + ";"));
         const std::string both = "(SELECT id FROM Playlist WHERE title = 'Both')";
         assert(exec(udb, "INSERT INTO PlaylistEntity (listId, trackId, databaseUuid, nextEntityId, membershipReference) "
                          "VALUES (" + both + ", " + std::to_string(c) + ", '" + own + "', 0, 0);"));
         assert(exec(udb, "UPDATE PlaylistEntity SET nextEntityId = (SELECT max(id) FROM PlaylistEntity) WHERE listId = "
                              + both + " AND nextEntityId = 0 AND id <> (SELECT max(id) FROM PlaylistEntity);"));
-        assert((engineTrackIdsInPlaylist(lib, "Both") == std::vector<std::int64_t>{c, c}));
+        assert((engineTrackIdsInPlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Both"})) == std::vector<std::int64_t>{c, c}));
         std::map<std::string, int> found;
         for (const auto &u : unresolvedPlaylistEntries(lib)) {
             found[u.playlist] = u.entries;
@@ -961,8 +940,8 @@ int main(int argc, char **argv)
         const RepointedPlaylistEntries repointed = repointUnresolvedPlaylistEntries(lib);
         assert(repointed.repointed == 1 && repointed.removed == 1 && repointed.leftAlone == 1);
         assert(uuidOf("Uuid List", b) == "fb65ee77-0000-4000-8000-00000000000b" && "repointed to the track's origin");
-        assert((engineTrackIdsInPlaylist(lib, "Uuid List") == std::vector<std::int64_t>{c, b, none}) && "in its order");
-        assert((engineTrackIdsInPlaylist(lib, "Both") == std::vector<std::int64_t>{c}) && "the copy nobody saw goes");
+        assert((engineTrackIdsInPlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Uuid List"})) == std::vector<std::int64_t>{c, b, none}) && "in its order");
+        assert((engineTrackIdsInPlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"Both"})) == std::vector<std::int64_t>{c}) && "the copy nobody saw goes");
         assert(uuidOf("Both", c) == "fb65ee77-0000-4000-8000-00000000000c" && "the one that showed stays");
         assert(uuidOf("Odd", d) == own && "left alone");
         found.clear();
@@ -993,7 +972,7 @@ int main(int argc, char **argv)
         assert(xInA != xInB);
         assert(resolveEnginePlaylistId(lib, Titles{"IdFolder A", "Same"}) == xInA);
         assert(resolveEnginePlaylistId(lib, Titles{"IdFolder B", "Same"}) == xInB);
-        assert(resolveEnginePlaylistId(lib, std::string("IdFolder B/Same")) == xInB);
+        assert((enginePlaylistIdsAtPath(lib, "IdFolder B/Same") == std::vector<std::int64_t>{xInB}));
         assert(addToEnginePlaylistById(lib, xInA, t1));
         assert(addToEnginePlaylistById(lib, xInB, t2));
         assert(insertIntoEnginePlaylistById(lib, xInB, t1, std::nullopt));
@@ -1003,14 +982,14 @@ int main(int argc, char **argv)
         assert(moveInEnginePlaylistById(lib, xInB, t1, std::nullopt));
         assert((engineTrackIdsInPlaylistById(lib, xInB) == std::vector<std::int64_t>{t1, t3, t2}));
         assert(removeFromEnginePlaylistById(lib, xInB, t3));
-        assert((engineTrackIdsInPlaylist(lib, "IdFolder B/Same") == std::vector<std::int64_t>{t1, t2}));
+        assert((engineTrackIdsInPlaylistById(lib, resolveEnginePlaylistId(lib, std::vector<std::string>{"IdFolder B", "Same"})) == std::vector<std::int64_t>{t1, t2}));
         assert((engineTrackIdsInPlaylistById(lib, xInA) == std::vector<std::int64_t>{t1}) && "the other is untouched");
 
         // A title holding a "/" at the top level, and a folder chain that
         // spells the same path: the spelling is ambiguous, the titles are not.
         const std::int64_t slashed = createEnginePlaylist(lib, Titles{"Id/Slash"});
         assert(resolveEnginePlaylistId(lib, Titles{"Id/Slash"}) == slashed);
-        assert(resolveEnginePlaylistId(lib, std::string("Id/Slash")) == slashed);
+        assert((enginePlaylistIdsAtPath(lib, "Id/Slash") == std::vector<std::int64_t>{slashed}));
         assert(addToEnginePlaylistById(lib, slashed, t2));
         std::vector<std::string> notes;
         assert(renameEnginePlaylistById(lib, slashed, Titles{"Id/Renamed"}, &notes));
@@ -1034,7 +1013,6 @@ int main(int argc, char **argv)
 
         // The resolver refuses none and two.
         assert(throws([&] { resolveEnginePlaylistId(lib, Titles{"IdFolder B", "No Such"}); }, "resolver: none (titles)"));
-        assert(throws([&] { resolveEnginePlaylistId(lib, std::string("No Such Path")); }, "resolver: none (path)"));
         assert(throws([&] { resolveEnginePlaylistId(lib, Titles{}); }, "resolver: no titles"));
         createEnginePlaylist(lib, Titles{"Twin", "Part"});
         {
@@ -1043,10 +1021,8 @@ int main(int argc, char **argv)
             d.create_root_playlist("Twin/Part");
         }
         assert(enginePlaylistIdsAtPath(lib, "Twin/Part").size() == 2);
-        assert(throws([&] { resolveEnginePlaylistId(lib, std::string("Twin/Part")); }, "resolver: two spell it"));
         // The titles tell the two apart.
         assert(resolveEnginePlaylistId(lib, Titles{"Twin/Part"}) != resolveEnginePlaylistId(lib, Titles{"Twin", "Part"}));
-        assert(throws([&] { addToEnginePlaylist(lib, "Twin/Part", t1); }, "string form still refuses two"));
         const std::int64_t twinFlat = resolveEnginePlaylistId(lib, Titles{"Twin/Part"});
         assert(addToEnginePlaylistById(lib, twinFlat, t1) && "by id, the ambiguous spelling is written");
         // Rename one twin by id: the other twin spelling the new path or
@@ -1058,16 +1034,17 @@ int main(int argc, char **argv)
         assert(throws([&] { renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Part"}, &notes); },
                       "rename by id: back onto a spelling the folder chain holds"));
         assert(!renameEnginePlaylistById(lib, twinFlat, Titles{"Twin/Renamed"}, &notes) && "same titles: nothing to do");
-        // A title that ends in "/" is one playlist the path names: written
-        // and read by path, never refused for an empty piece (#324).
+        // A title that ends in "/" is one playlist: written and read by
+        // id, never refused for an empty piece (#324).
         const std::int64_t warmup = createEnginePlaylist(lib, Titles{"Warmup/"});
-        assert(resolveEnginePlaylistId(lib, std::string("Warmup/")) == warmup);
-        assert(insertIntoEnginePlaylist(lib, "Warmup/", t1, std::nullopt));
-        assert(insertAtStartOfEnginePlaylist(lib, "Warmup/", t2));
-        assert((engineTrackIdsInPlaylist(lib, "Warmup/") == std::vector<std::int64_t>{t2, t1}));
-        assert(moveInEnginePlaylist(lib, "Warmup/", t2, t1));
-        assert((engineTrackIdsInPlaylist(lib, "Warmup/") == std::vector<std::int64_t>{t1, t2}));
-        assert(removeFromEnginePlaylist(lib, "Warmup/", t1));
+        assert(resolveEnginePlaylistId(lib, Titles{"Warmup/"}) == warmup);
+        assert((enginePlaylistIdsAtPath(lib, "Warmup/") == std::vector<std::int64_t>{warmup}));
+        assert(insertIntoEnginePlaylistById(lib, warmup, t1, std::nullopt));
+        assert(insertAtStartOfEnginePlaylistById(lib, warmup, t2));
+        assert((engineTrackIdsInPlaylistById(lib, warmup) == std::vector<std::int64_t>{t2, t1}));
+        assert(moveInEnginePlaylistById(lib, warmup, t2, t1));
+        assert((engineTrackIdsInPlaylistById(lib, warmup) == std::vector<std::int64_t>{t1, t2}));
+        assert(removeFromEnginePlaylistById(lib, warmup, t1));
         assert((engineTrackIdsInPlaylistById(lib, warmup) == std::vector<std::int64_t>{t2}));
         // A root "Id/Slash" moved into the folder "Twin" as "Slash": a
         // different place though the spelling "Id/Slash" is what a path says.
@@ -1144,7 +1121,7 @@ int main(int argc, char **argv)
         fs::copy(lib360Path / "Database2" / "m.db", mdbBefore / "m.db");
         // No mark: an empty playlist reads as a playlist, as the player
         // sees it too.
-        const std::int64_t freshId = createEnginePlaylist(lib360, "Fresh");
+        const std::int64_t freshId = createEnginePlaylist(lib360, std::vector<std::string>{"Fresh"});
         std::int64_t reused = 0;
         assert(engineMarkedFolderIds(lib360).empty());
         assert(local::readEngineFolderMarks(marksStick, uuid).empty());
@@ -1200,7 +1177,7 @@ int main(int argc, char **argv)
             infrastructure::setLastWriteTime(file, infrastructure::toFileClock(sys_seconds{seconds{1700000000}}));
             const auto stamp = infrastructure::lastWriteTime(file);
             const std::int64_t trackId = static_cast<std::int64_t>(scalar(db360, "SELECT id FROM Track LIMIT 1;"));
-            insertIntoEnginePlaylist(lib360, "Fresh", trackId, std::nullopt);
+            insertIntoEnginePlaylistById(lib360, resolveEnginePlaylistId(lib360, std::vector<std::string>{"Fresh"}), trackId, std::nullopt);
             for (int round = 0; round < 3; ++round) {  // a red check of times repeats
                 (void)listEnginePlaylists(lib360);
                 (void)listEnginePlaylistsInPlayerOrder(lib360);
@@ -1227,7 +1204,7 @@ int main(int argc, char **argv)
         // A reused id is not a folder: the mark names the row's title and
         // parent, and a new row that took the id over does not match.
         {
-            assert(renameEnginePlaylist(lib360, "Fresh", "Taken Over"));
+            assert(renameEnginePlaylistById(lib360, resolveEnginePlaylistId(lib360, std::vector<std::string>{"Fresh"}), std::vector<std::string>{"Taken Over"}));
             assert(engineMarkedFolderIds(lib360).empty() && "the row's title moved on: the mark no longer matches");
             {
                 const auto infos = listEnginePlaylists(lib360);
@@ -1250,7 +1227,7 @@ int main(int argc, char **argv)
             assert(local::readEngineFolderMarks(marksStick, uuid) == std::set<local::EngineFolderMark>{mark});
             // The next playlist made takes the id over (sqlite_sequence went
             // back with the restore): not a folder.
-            reused = createEnginePlaylist(lib360, "Reused");
+            reused = createEnginePlaylist(lib360, std::vector<std::string>{"Reused"});
             assert(reused == freshId && "the id was reused, the case the mark must survive");
             assert(engineMarkedFolderIds(lib360).empty() && "a reused id is not a folder");
             {

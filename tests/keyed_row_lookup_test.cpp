@@ -279,7 +279,9 @@ void enginePlaylist(const Stick &stick, const std::string &name, const std::vect
 
 std::vector<std::int64_t> engineEntries(const Stick &stick, const std::string &name)
 {
-    return infrastructure::engine::engineTrackIdsInPlaylist(stick.at.engineUtf8(), name);
+    namespace engine = infrastructure::engine;
+    return engine::engineTrackIdsInPlaylistById(
+        stick.at.engineUtf8(), engine::resolveEnginePlaylistId(stick.at.engineUtf8(), std::vector<std::string>{name}));
 }
 
 SaveLoopResult save(const Stick &stick, const std::vector<std::shared_ptr<PendingChange>> &changes)

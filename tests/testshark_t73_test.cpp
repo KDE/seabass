@@ -3770,7 +3770,7 @@ void testFolderRenameWithEmptyPlaylist()
     assert(testing::sqlExec(stick.db, "UPDATE Playlist SET title = 'Old Folder' WHERE title = 'T73 Folder';"));
     for (const auto &row : testing::sqlRows(stick.db, "SELECT DISTINCT e.trackId FROM PlaylistEntity e JOIN Playlist p "
                                                       "ON p.id = e.listId WHERE p.title = 'T73 New';")) {
-        seabass::infrastructure::engine::removeFromEnginePlaylist(enginePath, "Old Folder/T73 New", std::stoll(row[0]));
+        seabass::infrastructure::engine::removeFromEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"Old Folder", "T73 New"}), std::stoll(row[0]));
     }
     assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM PlaylistEntity e JOIN Playlist p ON p.id = e.listId "
                                         "WHERE p.title = 'T73 New';")
@@ -3995,8 +3995,8 @@ void testReusedInRenamedFolder()
     assert(seabass::infrastructure::local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {},
                                                                     &error));
     const std::string enginePath = pathToUtf8(stick.engine);
-    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Folder/T73 Old") > 0);
-    assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, "T73 Folder/T73 Old",
+    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Folder", "T73 Old"}) > 0);
+    assert(seabass::infrastructure::engine::addToEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Folder", "T73 Old"}),
                                                                 trackIdOf(stick, "B01")));
 
     RekordboxExportSyncController controller;
@@ -4329,9 +4329,9 @@ void testDeleteUnderChainedRenames()
         assert(seabass::infrastructure::local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {},
                                                                         &error));
         const std::string enginePath = pathToUtf8(stick.engine);
-        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Folder/T73 Sub") > 0);
-        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Folder/T73 Sub/T73 Deep") > 0);
-        assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, "T73 Folder/T73 Sub/T73 Deep",
+        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Folder", "T73 Sub"}) > 0);
+        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Folder", "T73 Sub", "T73 Deep"}) > 0);
+        assert(seabass::infrastructure::engine::addToEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Folder", "T73 Sub", "T73 Deep"}),
                                                                     trackIdOf(stick, "B01")));
 
         RekordboxExportSyncController controller;
@@ -4438,7 +4438,9 @@ void testDeleteBesideRenamedFolder(bool withCreate)
                                                                     &error));
     const std::string enginePath = pathToUtf8(stick.engine);
     assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{top}, true) > 0);
-    assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, top, trackIdOf(stick, "B01")));
+    assert(seabass::infrastructure::engine::addToEnginePlaylistById(
+        enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{top}),
+        trackIdOf(stick, "B01")));
     const std::string topTitle = "SELECT count(*) FROM Playlist WHERE title = 'T73 Folder/T73 Top';";
     assert(testing::sqlScalar(stick.db, topTitle) == 1);
 
@@ -4526,7 +4528,7 @@ void testCreateInConflictedFolder()
         assert(pdb.commit());
     }
     const std::string enginePath = pathToUtf8(stick.engine);
-    assert(seabass::infrastructure::engine::deleteEnginePlaylist(enginePath, "T73 Folder") > 0);
+    assert(seabass::infrastructure::engine::deleteEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Folder"})) > 0);
     assert(testing::sqlScalar(stick.db, "SELECT count(*) FROM Playlist WHERE title LIKE 'T73 Folder%';") == 0);
 
     const std::string folderKey = "playlist:" + std::to_string(folderId);
@@ -4674,9 +4676,9 @@ void testReusedAfterPulledRename()
     assert(seabass::infrastructure::local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {},
                                                                     &error));
     const std::string enginePath = pathToUtf8(stick.engine);
-    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Other") > 0);
-    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Folder/T73 Old") > 0);
-    assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, "T73 Folder/T73 Old",
+    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Other"}) > 0);
+    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Folder", "T73 Old"}) > 0);
+    assert(seabass::infrastructure::engine::addToEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Folder", "T73 Old"}),
                                                                 trackIdOf(stick, "B01")));
 
     RekordboxExportSyncController controller;
@@ -4768,11 +4770,11 @@ std::pair<std::uint32_t, std::uint32_t> recordOldHome(const testing::EngineChang
     const std::uint32_t orderId = order->id;
     const std::uint32_t homeId = highest + 100;
     const std::string enginePath = pathToUtf8(stick.engine);
-    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old Home") > 0);
+    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Old Home"}) > 0);
     if (moved) {
         order->path = "T73 Old Home/T73 Order";
         order->parentId = homeId;
-        assert(seabass::infrastructure::engine::renameEnginePlaylist(enginePath, "T73 Order", "T73 Old Home/T73 Order"));
+        assert(seabass::infrastructure::engine::renameEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Order"}), std::vector<std::string>{"T73 Old Home", "T73 Order"}));
     }
     record->playlists.push_back(d::BaselinePlaylist{homeId, 0, true, "T73 Old Home", {}});
     assert(seabass::infrastructure::local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {},
@@ -4896,8 +4898,8 @@ void testFolderDeleteHoldingEngineOwn()
         const auto ids = recordOldHome(stick, false);
         const std::uint32_t homeId = ids.first;
         const std::string enginePath = pathToUtf8(stick.engine);
-        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old Home/T73 Mine") > 0);
-        assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, "T73 Old Home/T73 Mine",
+        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Old Home", "T73 Mine"}) > 0);
+        assert(seabass::infrastructure::engine::addToEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Old Home", "T73 Mine"}),
                                                                     trackIdOf(stick, "B01")));
         RekordboxExportSyncController controller;
         analyze(controller, stick);
@@ -4960,7 +4962,7 @@ void testFolderDeleteHoldingEngineOwn()
         LibraryEditSession *session = sessionOf(stick);
         // Made after the analysis: what the plan could not see.
         const std::string enginePath = pathToUtf8(stick.engine);
-        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old Home/T73 Mine") > 0);
+        assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Old Home", "T73 Mine"}) > 0);
         QSignalSpy finished(session, &LibraryEditSession::saveFinished);
         session->save();
         for (int i = 0; i < 1200 && finished.isEmpty(); ++i) {
@@ -5015,7 +5017,7 @@ void testReusedAtAPathEngineHas()
     }
     assert(seabass::infrastructure::local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {},
                                                                     &error));
-    assert(seabass::infrastructure::engine::createEnginePlaylist(pathToUtf8(stick.engine), "T73 Renamed") > 0);
+    assert(seabass::infrastructure::engine::createEnginePlaylist(pathToUtf8(stick.engine), std::vector<std::string>{"T73 Renamed"}) > 0);
     const std::string oldKey = "reused:" + std::to_string(renamedId) + ":T73 Delete Me";
 
     RekordboxExportSyncController controller;
@@ -5084,9 +5086,9 @@ void testKindChangedRefused()
     assert(seabass::infrastructure::local::writeRekordboxBaseline(stick.root, *record, [](const std::string &) {},
                                                                     &error));
     const std::string enginePath = pathToUtf8(stick.engine);
-    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, "T73 Old") > 0);
-    assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, "T73 Old", trackIdOf(stick, "B01")));
-    assert(seabass::infrastructure::engine::addToEnginePlaylist(enginePath, "T73 Old", trackIdOf(stick, "B02")));
+    assert(seabass::infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"T73 Old"}) > 0);
+    assert(seabass::infrastructure::engine::addToEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Old"}), trackIdOf(stick, "B01")));
+    assert(seabass::infrastructure::engine::addToEnginePlaylistById(enginePath, seabass::infrastructure::engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{"T73 Old"}), trackIdOf(stick, "B02")));
 
     RekordboxExportSyncController controller;
     for (int round = 0; round < 2; ++round) {

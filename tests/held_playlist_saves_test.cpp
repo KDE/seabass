@@ -576,7 +576,7 @@ public:
         ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(m_pioneer), "test-fails");
         sharedOneLibraryWriter(ctx, m_pioneer).createPlaylist("", "Ghost", false);
         FormatWriteSession &engine = sharedFormatWriteSession(ctx, "engine", m_library, 1, "test-fails");
-        infrastructure::engine::createEnginePlaylist(engine.writeRoot(), std::string("Ghost"));
+        infrastructure::engine::createEnginePlaylist(engine.writeRoot(), std::vector<std::string>{"Ghost"});
         engine.noteItemApplied();
         return ChangeOutcome::failure(QStringLiteral("failed on purpose after writing"));
     }

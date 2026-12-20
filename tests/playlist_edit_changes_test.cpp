@@ -751,8 +751,8 @@ int main(int argc, char **argv)
             w.createPlaylist("", "Crate", true);
             w.createPlaylist("Crate", "Inside", false);
             w.addToPlaylist("Crate/Inside", file(A02));
-            infrastructure::engine::createEnginePlaylist(pathToUtf8(library), "Crate/Inside");
-            infrastructure::engine::insertIntoEnginePlaylist(pathToUtf8(library), "Crate/Inside", engineId[A02.relative],
+            infrastructure::engine::createEnginePlaylist(pathToUtf8(library), std::vector<std::string>{"Crate", "Inside"});
+            infrastructure::engine::insertIntoEnginePlaylistById(pathToUtf8(library), infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(library), std::vector<std::string>{"Crate", "Inside"}), engineId[A02.relative],
                                                              std::nullopt);
         }
         assert(playlistWhereabouts(pioneerQ, libraryQ, "Crate/Inside").having == all);
@@ -1560,7 +1560,7 @@ int main(int argc, char **argv)
     //      what, why and what next, and m.db is not touched (#324).
     {
         const std::string engineRoot = pathToUtf8(library);
-        (void)infrastructure::engine::createEnginePlaylist(engineRoot, "Twice/Child");
+        (void)infrastructure::engine::createEnginePlaylist(engineRoot, std::vector<std::string>{"Twice", "Child"});
         {
             auto db = djinterop::engine::load_database(engineRoot);
             db.create_root_playlist("Twice/Child");
@@ -1607,9 +1607,9 @@ int main(int argc, char **argv)
             w.createPlaylist("", name, true);
             w.createPlaylist(name, "Kept", false);
             w.addToPlaylist(name + "/Kept", file(A01));
-            infrastructure::engine::createEnginePlaylist(pathToUtf8(library), name);
+            infrastructure::engine::createEnginePlaylist(pathToUtf8(library), std::vector<std::string>{name});
         }
-        infrastructure::engine::createEnginePlaylist(pathToUtf8(library), "Parent/Child");
+        infrastructure::engine::createEnginePlaylist(pathToUtf8(library), std::vector<std::string>{"Parent", "Child"});
         const QStringList pioneerSide{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")};
         const auto keptIn = [&](const std::string &folder) {
             const auto where = playlistWhereabouts(pioneerQ, libraryQ, folder + "/Kept");
@@ -2152,7 +2152,7 @@ int main(int argc, char **argv)
         const QStringList engineOnly{QStringLiteral("engine")};
         const QStringList oneAndEngine{QStringLiteral("onelibrary"), QStringLiteral("engine")};
         // The import's question: which libraries have it.
-        assert(infrastructure::engine::enginePlaylistExists(enginePath, "C / D") && "Engine has the playlist");
+        assert((infrastructure::engine::enginePlaylistCountAtPath(enginePath, "C / D") > 0) && "Engine has the playlist");
         assert(playlistWhereabouts(pioneerQ, libraryQ, "C / D").having == oneAndEngine);
         // Delete in Engine alone: gone, and the save says it did it.
         {
@@ -2239,7 +2239,7 @@ int main(int argc, char **argv)
         plantOnes();
         const auto files = [&](const char *which) {
             if (std::string(which) == "engine") {
-                return infrastructure::engine::engineTrackIdsInPlaylist(pathToUtf8(library), "G / H/Kid");
+                return infrastructure::engine::engineTrackIdsInPlaylistById(pathToUtf8(library), infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(library), std::vector<std::string>{"G / H", "Kid"}));
             }
             std::vector<std::int64_t> ids;
             infrastructure::onelibrary::OneLibraryCueWriter writer(pathToUtf8(pioneer));
@@ -2371,11 +2371,11 @@ int main(int argc, char **argv)
         const auto count = [](const PlaylistPathsRead &read, const std::string &path) {
             return std::count(read.paths.begin(), read.paths.end(), path);
         };
-        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Zulu");
-        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Alpha");
-        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Mike");
-        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Zulu/Child B");
-        infrastructure::engine::createEnginePlaylist(enginePath, "Ord Zulu/Child A");
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"Ord Zulu"});
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"Ord Alpha"});
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"Ord Mike"});
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"Ord Zulu", "Child B"});
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"Ord Zulu", "Child A"});
         PlaylistPathsRead engine = playlistPathsIn("engine", enginePath);
         assert(engine.error.empty());
         // "Ord Zulu" holds only children, so it is a folder and no playlist to list.
@@ -2546,7 +2546,7 @@ int main(int argc, char **argv)
         const auto everywhere = [&](const std::string &name) {
             pdbPlaylist(name);
             oneLibraryPlaylist(name);
-            infrastructure::engine::createEnginePlaylist(enginePath, name);
+            infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{name});
             assert(playlistWhereabouts(pioneerQ, libraryQ, name).having == all);
         };
         const auto saveRename = [&](const std::string &from, const std::string &to) {
@@ -2572,7 +2572,7 @@ int main(int argc, char **argv)
         refusedBy("rekordbox only", "R23", "R23 New", QStringLiteral("rekordbox"), pdbPlaylist);
         refusedBy("OneLibrary only", "O23", "O23 New", QStringLiteral("onelibrary"), oneLibraryPlaylist);
         refusedBy("Engine only", "E23", "E23 New", QStringLiteral("engine"),
-                  [&](const std::string &name) { infrastructure::engine::createEnginePlaylist(enginePath, name); });
+                  [&](const std::string &name) { infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{name}); });
 
         // Engine has a smart playlist filed under the old name.
         {
@@ -2628,7 +2628,7 @@ int main(int argc, char **argv)
         // so in plain words and rekordbox and OneLibrary are not renamed.
         {
             everywhere("W23");
-            infrastructure::engine::createEnginePlaylist(enginePath, "W23/Kid");
+            infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"W23", "Kid"});
             djinterop::engine::load_database(enginePath).create_root_playlist("V23/Kid");
             const SaveLoopResult result = saveRename("W23", "V23");
             expect(!result.error.isEmpty() && result.error.contains(QStringLiteral("\"W23\" is not renamed: Engine DJ would "
@@ -2661,7 +2661,7 @@ int main(int argc, char **argv)
                 w.createPlaylist("P23", "Q23", true);
                 w.createPlaylist("P23/Q23", "K23", false);
             }
-            infrastructure::engine::createEnginePlaylist(enginePath, "P23/Q23/K23");
+            infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"P23", "Q23", "K23"});
             djinterop::engine::load_database(enginePath).create_root_playlist("P23/Q23");
             assert(having("P23/Q23/K23") == all);
             assert(infrastructure::engine::enginePlaylistCountAtPath(enginePath, "P23/Q23") == 2);
@@ -2696,9 +2696,9 @@ int main(int argc, char **argv)
                 w.createPlaylist("", "F23", true);
                 w.createPlaylist("F23", "Z23", false);
             }
-            infrastructure::engine::createEnginePlaylist(enginePath, "F23/X23");
-            infrastructure::engine::createEnginePlaylist(enginePath, "F23/Y23");
-            infrastructure::engine::createEnginePlaylist(enginePath, "F23/Z23");
+            infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"F23", "X23"});
+            infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"F23", "Y23"});
+            infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"F23", "Z23"});
             const auto engineExec = [&](const char *sql) {
                 sqlite3 *db = nullptr;
                 assert(sqlite3_open(mdb.c_str(), &db) == SQLITE_OK);
@@ -2730,7 +2730,7 @@ int main(int argc, char **argv)
             expect(having("G23 New") == all && having("G23").isEmpty(), "ordinary rename: renamed in all three");
         }
         // A title Engine cannot store is said by the check, not thrown by the write.
-        expect(infrastructure::engine::engineRenameRefusal(enginePath, "G23 New", "G23 New;x")
+        expect(infrastructure::engine::engineRenameRefusal(enginePath, "G23 New", std::vector<std::string>{"G23 New;x"})
                    == "does not take a ';' in a playlist name",
                "unwritable title: the check names it");
         assert(ok && "case 23: see above");
@@ -2753,7 +2753,7 @@ int main(int argc, char **argv)
             infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
             w.createPlaylist("", "P24", false);
         }
-        infrastructure::engine::createEnginePlaylist(enginePath, "P24");
+        infrastructure::engine::createEnginePlaylist(enginePath, std::vector<std::string>{"P24"});
         SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
         const SaveLoopResult result =
             runSaveLoop({std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "P24", "P24 New", all)}, ctx);

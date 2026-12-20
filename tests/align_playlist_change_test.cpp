@@ -197,7 +197,9 @@ public:
     {
         FormatWriteSession &session = sharedFormatWriteSession(ctx, "engine", m_enginePath.toStdString(), 100000, "test");
         assert(session.usesScratch() && "the case needs the save's writes off the stick");
-        assert(infrastructure::engine::renameEnginePlaylist(session.writeRoot(), m_from, m_to));
+        assert(infrastructure::engine::renameEnginePlaylistById(
+            session.writeRoot(), infrastructure::engine::resolveEnginePlaylistId(session.writeRoot(), std::vector<std::string>{m_from}),
+            std::vector<std::string>{m_to}));
         session.noteItemApplied();
         return ChangeOutcome::success();
     }

@@ -185,7 +185,7 @@ ChangeOutcome EngineMembershipChange::apply(SaveContext &ctx)
                 added = infrastructure::engine::insertAtStartOfEnginePlaylistById(root, listId, *id);
             } else {
                 // A missing anchor (no row for its file, or a row not in
-                // the playlist) appends: insertIntoEnginePlaylist does
+                // the playlist) appends: insertIntoEnginePlaylistById does
                 // the second itself.
                 const auto anchor = onlyRow(*a.afterFilePath);
                 if (!ambiguity.isEmpty()) {

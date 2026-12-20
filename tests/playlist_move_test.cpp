@@ -893,7 +893,7 @@ int main(int argc, char **argv)
             check(rows.commit(), "clash: export.pdb F2/P2 made");
             infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(k.pioneer));
             w.createPlaylist("F2", "P2", false);
-            infrastructure::engine::createEnginePlaylist(pathToUtf8(k.library), "F2/P2");
+            infrastructure::engine::createEnginePlaylist(pathToUtf8(k.library), std::vector<std::string>{"F2", "P2"});
         }
         expectRefused(k, "a same-title sibling", {move(k, "P2", "F2", "")},
                       {"rekordbox already has a \"P2\" in \"F2\"; rename one of them first",
@@ -1153,7 +1153,7 @@ int main(int argc, char **argv)
         // playlist: its flag still decides for Engine's empty row.
         const Stick k = stick("engine-ol-lacking", Libs{false, true, true});
         made.push_back(k.root);
-        infrastructure::engine::createEnginePlaylist(pathToUtf8(k.library), "OnlyEngine");
+        infrastructure::engine::createEnginePlaylist(pathToUtf8(k.library), std::vector<std::string>{"OnlyEngine"});
         expectRefused(k, "OneLibrary lacking the playlist, into its playlist P3", {move(k, "OnlyEngine", "P3", "")},
                       {"OneLibrary has \"P3\" as a playlist, and that decides for Engine DJ's empty \"P3\"; choose "
                        "a folder"});
@@ -1449,7 +1449,7 @@ int main(int argc, char **argv)
     {
         const Stick k = stick("del-engine-tracks");
         made.push_back(k.root);
-        check(infrastructure::engine::insertIntoEnginePlaylist(pathToUtf8(k.library), "F2",
+        check(infrastructure::engine::insertIntoEnginePlaylistById(pathToUtf8(k.library), infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(k.library), std::vector<std::string>{"F2"}),
                                                                k.engineId.at(A01.relative), std::nullopt),
               "Engine tracks: a01 listed in F2");
         expectRefused(k, "delete a folder whose Engine row lists tracks", {dropFolder(k, "F2")},
@@ -1573,7 +1573,7 @@ int main(int argc, char **argv)
         made.push_back(k.root);
         const auto guard = guardFor(k, "F1");
         guard->playlistIds << DeletePlaylistChange::idFor("F1/F1A") << DeletePlaylistChange::idFor("F1/F1B");
-        check(infrastructure::engine::insertIntoEnginePlaylist(pathToUtf8(k.library), "F1",
+        check(infrastructure::engine::insertIntoEnginePlaylistById(pathToUtf8(k.library), infrastructure::engine::resolveEnginePlaylistId(pathToUtf8(k.library), std::vector<std::string>{"F1"}),
                                                                k.engineId.at(A01.relative), std::nullopt),
               "guarded Engine tracks: a01 listed in F1");
         expectRefused(k, "guarded first half over a folder row that gained tracks",

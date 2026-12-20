@@ -223,7 +223,7 @@ int main(int argc, char **argv)
     const std::string one = std::to_string(scalar(file, "SELECT min(id) FROM Track"));
 
     std::string error = whileRead(
-        file, [&] { engine::deleteEnginePlaylist(root, "Playlist 001"); });
+        file, [&] { engine::deleteEnginePlaylistById(root, engine::resolveEnginePlaylistId(root, std::vector<std::string>{"Playlist 001"})); });
     check(error.empty(), "a playlist is deleted: " + error);
     check(scalar(file, "SELECT count(*) FROM Playlist WHERE title = 'Playlist 001'") == 0, "and is gone");
 
@@ -245,7 +245,7 @@ int main(int argc, char **argv)
         const auto started = Clock::now();
         std::string refused;
         try {
-            engine::deleteEnginePlaylist(root, "Playlist 003");
+            engine::deleteEnginePlaylistById(root, engine::resolveEnginePlaylistId(root, std::vector<std::string>{"Playlist 003"}));
         } catch (const std::exception &e) {
             refused = e.what();
         }

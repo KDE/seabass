@@ -1454,10 +1454,10 @@ void testReusedPlaylistId(const fs::path &fixture, ReusedSave how)
     assert(testing::sqlExec(stick.db, "UPDATE Playlist SET title = '" + oldName + "' WHERE title = '" + newName
                                           + "' AND parentListId = 0;"));
     for (const std::int64_t track : testing::rootPlaylistTracks(stick.db, oldName)) {
-        engine::removeFromEnginePlaylist(enginePath, oldName, track);
+        engine::removeFromEnginePlaylistById(enginePath, engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{oldName}), track);
     }
     for (const auto &member : q) {
-        engine::addToEnginePlaylist(enginePath, oldName, engineIdByKey.at(member));
+        engine::addToEnginePlaylistById(enginePath, engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{oldName}), engineIdByKey.at(member));
     }
     assert(testing::rootPlaylistTracks(stick.db, oldName).size() == q.size());
 
@@ -2458,8 +2458,8 @@ void testReusedAtASharedPath(const fs::path &fixture)
         it = item && item->playlistId == id ? baseline->declined.erase(it) : std::next(it);
     }
     testing::plantBaseline(stick, *baseline);
-    assert(engine::createEnginePlaylist(enginePath, oldName) > 0);
-    assert(engine::addToEnginePlaylist(enginePath, oldName, engineIdByKey.at(q)));
+    assert(engine::createEnginePlaylist(enginePath, std::vector<std::string>{oldName}) > 0);
+    assert(engine::addToEnginePlaylistById(enginePath, engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{oldName}), engineIdByKey.at(q)));
 
     analyze(controller, stick);
     const std::string oldKey = d::reusedPlaylistItemKey(id, oldName);
@@ -2646,14 +2646,14 @@ void testUnsureReuse(const fs::path &fixture, UnsureSave how)
     assert(testing::sqlExec(stick.db, "UPDATE Playlist SET title = '" + oldName + "' WHERE title = '" + newName
                                           + "' AND parentListId = 0;"));
     for (const std::int64_t track : testing::rootPlaylistTracks(stick.db, oldName)) {
-        engine::removeFromEnginePlaylist(enginePath, oldName, track);
+        engine::removeFromEnginePlaylistById(enginePath, engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{oldName}), track);
     }
     for (const auto &member : old) {
-        engine::addToEnginePlaylist(enginePath, oldName, engineIdByKey.at(member));
+        engine::addToEnginePlaylistById(enginePath, engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{oldName}), engineIdByKey.at(member));
     }
     assert(testing::rootPlaylistTracks(stick.db, oldName).size() == old.size());
     if (engineAdded) {
-        engine::addToEnginePlaylist(enginePath, oldName, engineIdByKey.at(xKey));
+        engine::addToEnginePlaylistById(enginePath, engine::resolveEnginePlaylistId(enginePath, std::vector<std::string>{oldName}), engineIdByKey.at(xKey));
     }
 
     analyze(controller, stick);

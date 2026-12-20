@@ -395,7 +395,7 @@ int main(int argc, char **argv)
             assert(rows.commit());
             infrastructure::onelibrary::OneLibraryCueWriter writer(pathToUtf8(foldered.pioneer));
             writer.createPlaylist("", "Sets", true);
-            infrastructure::engine::createEnginePlaylist(foldered.engineUtf8(), "Sets/Inner");
+            infrastructure::engine::createEnginePlaylist(foldered.engineUtf8(), std::vector<std::string>{"Sets", "Inner"});
         }
         ImportTarget there{pathToQString(foldered.root), foldered.pioneerPath(), foldered.enginePath(), AllThree};
         assert(playlistWhereabouts(foldered.pioneerPath(), foldered.enginePath(), "Sets").having.size() == 3
