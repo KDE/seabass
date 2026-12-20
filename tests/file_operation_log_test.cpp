@@ -83,6 +83,7 @@ int main()
     // line of that save's record went nowhere.
     {
         const fs::path logFile = root / "stick" / "Seabass" / "operations.log";
+        fs::create_directories(root / "stick", ec);
         assert(!fs::exists(logFile.parent_path()));
         FileOperationLog log(seabass::pathToUtf8(logFile));
         log.record("wrote export.pdb");
@@ -92,6 +93,19 @@ int main()
         assert(lines.size() == 2);
         assert(looksLikeARecordOf(lines[0], writerLine()));
         assert(looksLikeARecordOf(lines[1], "wrote export.pdb"));
+    }
+
+    // A stick that was pulled has no root any more: the log makes nothing at its place (the folder would be
+    // on the computer's own disk, where the next mount of the stick is meant to be), and the record is
+    // dropped without failing anything (#308).
+    {
+        const fs::path logFile = root / "pulled-stick" / "Seabass" / "seabass.log";
+        FileOperationLog log(seabass::pathToUtf8(logFile));
+        log.record("wrote export.pdb");
+        if (fs::exists(root / "pulled-stick")) {
+            std::cerr << "the log made the root of a stick that is not there\n";
+        }
+        assert(!fs::exists(root / "pulled-stick") && "no folder is made where the stick was");
     }
 
     // Which Seabass wrote: its version, channel and system, before the

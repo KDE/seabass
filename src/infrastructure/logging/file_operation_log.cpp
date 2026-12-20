@@ -62,10 +62,13 @@ void FileOperationLog::record(const std::string &message)
     if (!m_out.is_open()) {
         // The log lives under <stick>/Seabass now: ofstream will not
         // create the directory, and an unopened log drops every line
-        // without saying so.
+        // without saying so. Only that one folder is made, not the
+        // folders above it: a stick that was pulled has no root any more,
+        // and making the root again would put a folder with a log in it
+        // at the mount point, on the computer's own disk (#308).
         const std::filesystem::path file = pathFromUtf8(m_logFilePath);
         std::error_code ec;
-        std::filesystem::create_directories(file.parent_path(), ec);
+        std::filesystem::create_directory(file.parent_path(), ec);
         m_out.open(file, std::ios::app);
         if (m_out) {
             m_out << timestampNow() << "  " << writerLine() << "\n";

@@ -176,44 +176,77 @@ int main()
     std::cout << "the copy has " << steps << " durable steps under the stick\n";
     assert(steps >= 4 && "the analysis files and both libraries are written durably");
 
-    std::size_t pulledMidSave = 0;
-    std::size_t changedWithoutCopy = 0;
-    for (std::size_t pullAt = 0; pullAt <= steps + 1; ++pullAt) {
-        pioneer = freshCopy(scratch);
-        const Files before = snapshot(pioneer);
-        std::size_t seen = 0;
-        seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
-            if (path.rfind(prefix, 0) != 0) {
-                return 0;
+    // Two ways to pull: every write from step N on fails with EIO (the stick is there and refuses), or the
+    // whole stick folder is renamed away at step N (it is gone: reads fail as well, and so do the steps
+    // that follow, with no such file). Either way the folder is put back afterwards, as a replug would, and
+    // the undo copy must hold the original bytes of every file that is not as it was.
+    for (const bool folderGone : {false, true}) {
+        std::size_t pulledMidSave = 0;
+        std::size_t changedWithoutCopy = 0;
+        const fs::path away = fs::path(scratch.native() + ".gone");
+        for (std::size_t pullAt = 0; pullAt <= steps + 1; ++pullAt) {
+            pioneer = freshCopy(scratch);
+            const Files before = snapshot(pioneer);
+            std::size_t seen = 0;
+            bool taken = false;
+            seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
+                if (path.rfind(prefix, 0) != 0) {
+                    return 0;
+                }
+                if (seen++ < pullAt) {
+                    return 0;
+                }
+                if (folderGone && !taken) {
+                    taken = true;
+                    std::error_code ec;
+                    fs::remove_all(away, ec);
+                    fs::rename(scratch, away, ec);
+                    assert(!ec && "the stick folder can be moved away");
+                }
+                return EIO;
+            });
+            const SaveLoopResult result = copyThroughSave(pioneer, op);
+            seabass::infrastructure::setDurableStepFailureForTests({});
+            if (taken) {
+                std::error_code ec;
+                // Nothing was made at the place of the stick after it was gone (on a real computer that is the
+                // mount point, a folder of the internal disk, which the next mount must find as it was).
+                if (fs::exists(scratch, ec)) {
+                    for (const auto &entry : fs::recursive_directory_iterator(scratch, ec)) {
+                        std::cerr << "  at step " << pullAt << ", after the stick was gone, the save made " << entry.path() << "\n";
+                    }
+                }
+                assert(!fs::exists(scratch, ec) && "a save does not make folders where the stick was");
+                fs::rename(away, scratch, ec);  // the replug
+                assert(!ec && "the stick folder comes back");
             }
-            return seen++ >= pullAt ? EIO : 0;
-        });
-        const SaveLoopResult result = copyThroughSave(pioneer, op);
-        seabass::infrastructure::setDurableStepFailureForTests({});
 
-        const bool finished = result.error.isEmpty() && result.appliedIds.size() == 1;
-        if (!finished) {
-            ++pulledMidSave;
-            assert(!result.error.isEmpty() && "a save the pull stopped says so");
-        }
-        const Files after = snapshot(pioneer);
-        const Files kept = keptBy(result);
-        for (const auto &[name, original] : before) {
-            const auto now = after.find(name);
-            if (now != after.end() && now->second == original) {
-                continue;
+            const bool finished = result.error.isEmpty() && result.appliedIds.size() == 1;
+            if (!finished) {
+                ++pulledMidSave;
+                assert(!result.error.isEmpty() && "a save the pull stopped says so");
             }
-            const auto copy = kept.find(name);
-            if (copy == kept.end() || copy->second != original) {
-                ++changedWithoutCopy;
-                std::cerr << "pull at step " << pullAt << ": " << name
-                          << (now == after.end() ? " is gone" : " is not as it was") << " and the undo copy does not hold its original bytes\n";
+            const Files after = snapshot(pioneer);
+            const Files kept = keptBy(result);
+            for (const auto &[name, original] : before) {
+                const auto now = after.find(name);
+                if (now != after.end() && now->second == original) {
+                    continue;
+                }
+                const auto copy = kept.find(name);
+                if (copy == kept.end() || copy->second != original) {
+                    ++changedWithoutCopy;
+                    std::cerr << (folderGone ? "folder gone" : "EIO") << " at step " << pullAt << ": " << name
+                              << (now == after.end() ? " is gone" : " is not as it was")
+                              << " and the undo copy does not hold its original bytes\n";
+                }
             }
         }
+        std::cout << (folderGone ? "folder renamed away: " : "EIO: ") << pulledMidSave << " of " << steps + 2
+                  << " pulls caught the save before it finished\n";
+        assert(pulledMidSave > 0 && "the sweep pulls the stick mid-save somewhere");
+        assert(changedWithoutCopy == 0 && "no file is changed without its original in the undo copy");
     }
-    std::cout << pulledMidSave << " of " << steps + 2 << " pulls caught the save before it finished\n";
-    assert(pulledMidSave > 0 && "the sweep pulls the stick mid-save somewhere");
-    assert(changedWithoutCopy == 0 && "no file is changed without its original in the undo copy");
     std::cout << "pulled_save_sweep_rekordbox: every pull point of a Copy Cues save leaves Undo able to put every changed file back\n";
     return 0;
 }
