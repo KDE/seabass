@@ -2051,7 +2051,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         // A record on the stick that did not read (another version, a bad
         // line) is replaced, or taken away when there is nothing to say.
         const bool rewrite = record != before || (record.empty() && recordFileThere);
-        if (rewrite && !infrastructure::stick_backup::writeRestoredDatabases(options.targetRoot, record)) {
+        if (rewrite && !infrastructure::stick_backup::writeRestoredDatabases(options.targetRoot, record, options.targetIsStick)) {
             summary.warnings.push_back(
                 "could not note on this drive what the restore wrote into its " + std::string(domain::product_names::kEngineDjLibrary) + ", so it may read as "
                 "behind its backup and be offered the same update again");

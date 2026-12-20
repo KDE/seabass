@@ -29,6 +29,7 @@
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/logging/file_operation_log.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/stick_backup/restored_databases.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 #include "scratch_path.hpp"
@@ -172,6 +173,19 @@ int main()
         assert(backup::stickRootForBackupDir(backups + "//") == pathToUtf8(root));
         assert(backup::stickRootForBackupDir(pathToUtf8(scratch / "elsewhere" / "backups")).empty() && "not spelled so: not known");
         std::cout << "case 5 (the stick root of a backups folder, a trailing separator too) OK\n";
+    }
+
+    // ---- 6. the record of the databases a restore wrote is made only on a stick ---------------------------
+    {
+        const fs::path mountPoint = scratch / "record-mountpoint";  // a mount point that stays: no library in it
+        fs::create_directories(mountPoint);
+        stick_backup::RestoredDatabases record;
+        record["Engine Library/Database2/m.db"] = {"a", "b", {}, "c", "SOURCE"};
+        assert(!stick_backup::writeRestoredDatabases(mountPoint, record, /*onStick=*/true) && "refused in a mount point that stays");
+        assert(!fs::exists(mountPoint / "Seabass") && "and nothing is made there");
+        assert(stick_backup::writeRestoredDatabases(mountPoint, record, /*onStick=*/false) && "a folder that is not a stick's is as ever");
+        assert(fs::exists(mountPoint / "Seabass" / "restored-databases.tsv"));
+        std::cout << "case 6 (the record of restored databases is made only on a stick) OK\n";
     }
 
     std::cout << "stick_folder_rule_test: all passed\n";

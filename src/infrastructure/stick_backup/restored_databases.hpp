@@ -95,7 +95,11 @@ RestoredDatabases vouchedRestoredDatabases(const std::filesystem::path &stickRoo
 // the caller warns, since a stale record is never wrong in the dangerous
 // direction (it names a state the stick no longer has) but a missing one
 // makes the clone read as not current.
-bool writeRestoredDatabases(const std::filesystem::path &stickRoot, const RestoredDatabases &record);
+//
+// `onStick`: the root is a stick's, and the record's folder is made only while it is a stick root now
+// (paths::makeFolderOnStick, #308); a stick that went leaves nothing here. A folder that is not a stick's
+// (a restore onto a plain folder) has it made as ever.
+bool writeRestoredDatabases(const std::filesystem::path &stickRoot, const RestoredDatabases &record, bool onStick = false);
 
 // Whether a database on a stick with `liveFingerprint` holds the backup
 // database recorded as `archiveFingerprint`: the same fingerprint, or the

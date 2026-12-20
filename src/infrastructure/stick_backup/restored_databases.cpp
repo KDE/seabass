@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "infrastructure/stick_backup/restored_databases.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -242,7 +243,7 @@ RestoredDatabases vouchedRestoredDatabases(const fs::path &stickRoot, const std:
     return record;
 }
 
-bool writeRestoredDatabases(const fs::path &stickRoot, const RestoredDatabases &record)
+bool writeRestoredDatabases(const fs::path &stickRoot, const RestoredDatabases &record, bool onStick)
 {
     const fs::path path = recordPath(stickRoot);
     std::error_code ec;
@@ -271,7 +272,9 @@ bool writeRestoredDatabases(const fs::path &stickRoot, const RestoredDatabases &
             out << "file\t" << database << '\t' << file << '\n';
         }
     }
-    fs::create_directories(longPathSafe(path.parent_path()), ec);
+    if (!paths::makeFolderOnStick(longPathSafe(path.parent_path()), onStick ? stickRoot : fs::path(), ec)) {
+        return false;
+    }
     return writeFileDurablyAtomic(pathToUtf8(path), out.str());
 }
 
