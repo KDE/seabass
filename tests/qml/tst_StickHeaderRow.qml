@@ -557,7 +557,9 @@ TestCase {
     function test_textInsetIsWhereTheNameIs() {
         const row = makeRow(makeStick({}));
         const name = named(row, "stickLabel");
-        compare(Math.round(name.mapToItem(row, 0, 0).x), Math.round(row.textInset));
+        // Within a pixel: with a font whose icon size or spacing is
+        // fractional the two round apart (78.5 as 78 and 79).
+        fuzzyCompare(name.mapToItem(row, 0, 0).x, row.textInset, 1);
     }
 
     function test_aLongMountPointElidesInsteadOfPushingTheRowWide() {
