@@ -1,0 +1,238 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// A full restore flushes the drive once at the end, not once per file or
+// per folder (#386): a stick's analysis files are two or three small files
+// in each of thousands of folders, its artwork thousands more, and on a
+// FAT32 stick every flush rewrites the FAT and a directory entry. Counted,
+// not timed: the count is the same on every machine. The restore is still
+// byte for byte the backup's, mtimes included, and a file it replaces holds
+// only the backup's bytes.
+
+#include <cassert>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <map>
+#include <string>
+
+#include "application/use_cases/backup_stick.hpp"
+#include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/stick_backup/stick_tree_walker.hpp"
+#include "infrastructure/stick_backup/zip_format.hpp"
+#include "infrastructure/work_counters.hpp"
+#include "stick_fixture.hpp"
+
+#include "infrastructure/paths/utf8_path.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass::application;
+using namespace seabass::infrastructure::stick_backup;
+using seabass::infrastructure::WorkCounters;
+using seabass::infrastructure::WorkCountersSnapshot;
+namespace fs = std::filesystem;
+using namespace seabass::test_fixture;
+
+namespace
+{
+
+struct Fixture
+{
+    fs::path root;
+    fs::path stick;
+    fs::path archive;
+    fs::path target;
+    BackupStickOptions backup;
+    RestoreOptions restore;
+
+    // `analysisFolders` track folders of ANLZ0000.DAT/.EXT/.2EX under
+    // PIONEER/USBANLZ/Pxxx/xxxxxxxx/, `artwork` files 100 to a folder under
+    // PIONEER/Artwork/NNNNN/, two tracks over a megabyte and an Engine
+    // database set: what a stick holds, in small.
+    Fixture(const std::string &name, int analysisFolders, int artwork)
+        : root(seabass::testing::scratchRoot() / ("seabass_restore_flush_count_test_" + name)), stick(root / "stick"),
+          archive(root / "Seabass Backups" / "STICK.zip"), target(root / "target")
+    {
+        fs::remove_all(root);
+        std::int64_t mtime = 1'700'000'000;
+        std::uint64_t seed = 1;
+        for (int i = 0; i < analysisFolders; ++i) {
+            char folder[64];
+            std::snprintf(folder, sizeof folder, "P%03X/%08X", i % 0x200, 0x1000u + static_cast<unsigned>(i) * 7919u);
+            const fs::path dir = stick / "PIONEER" / "USBANLZ" / folder;
+            writeFile(dir / "ANLZ0000.DAT", pseudoRandom(1'500 + (i % 7) * 300, ++seed), ++mtime);
+            writeFile(dir / "ANLZ0000.EXT", pseudoRandom(4'000 + (i % 5) * 900, ++seed), ++mtime);
+            if (i % 3 != 0) {
+                writeFile(dir / "ANLZ0000.2EX", pseudoRandom(9'000 + (i % 11) * 700, ++seed), ++mtime);
+            }
+        }
+        for (int i = 0; i < artwork; ++i) {
+            char file[64];
+            std::snprintf(file, sizeof file, "%05d/a%d.jpg", i / 100 + 1, i);
+            writeFile(stick / "PIONEER" / "Artwork" / file, pseudoRandom(3'000 + (i % 13) * 800, ++seed), ++mtime);
+        }
+        writeFile(stick / "Contents" / "one.mp3", pseudoRandom(2'500'000, ++seed), ++mtime);
+        writeFile(stick / "Contents" / "Sub" / "two.mp3", pseudoRandom(1'200'000, ++seed), ++mtime);
+        createEngineDb(stick / "Engine Library" / "Database2" / "m.db");
+        fs::create_directories(target);
+        backup.stickRoot = stick;
+        backup.archivePath = archive;
+        backup.stickIdentifier = "uuid";
+        backup.stickLabel = "STICK";
+        restore.archivePath = archive;
+        restore.targetRoot = target;
+    }
+    ~Fixture()
+    {
+        std::error_code ec;
+        fs::remove_all(root, ec);
+    }
+};
+
+// Every file and folder of `a` in `b` with the same bytes and mtime, and
+// nothing more.
+void assertSameTree(const fs::path &a, const fs::path &b)
+{
+    const auto left = snapshot(a);
+    const auto right = snapshot(b);
+    if (left != right) {
+        std::cerr << "trees differ: " << left.size() << " vs " << right.size() << " entries\n";
+        for (const auto &[path, content] : left) {
+            auto it = right.find(path);
+            if (it == right.end() || it->second != content) {
+                std::cerr << "  " << path << "\n";
+            }
+        }
+    }
+    assert(left == right);
+    for (const auto &[path, content] : left) {
+        if (content == "<dir>") {
+            continue;
+        }
+        // To the second: what a zip entry holds.
+        const auto when = [](const fs::path &p) {
+            return std::chrono::floor<std::chrono::seconds>(fs::last_write_time(p).time_since_epoch()).count();
+        };
+        assert(when(a / seabass::pathFromUtf8(path)) == when(b / seabass::pathFromUtf8(path)));
+    }
+}
+
+struct Counted
+{
+    WorkCountersSnapshot counts;
+    double seconds = 0;
+    RestoreSummary summary;
+};
+
+Counted restoreCounted(const RestoreOptions &options)
+{
+    WorkCounters::instance().reset();
+    const auto start = std::chrono::steady_clock::now();
+    Counted out;
+    out.summary = RestoreStickBackup::execute(options);
+    out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    out.counts = WorkCounters::instance().snapshot();
+    return out;
+}
+
+void print(const std::string &what, const Counted &c)
+{
+    std::cout << what << ": " << c.summary.filesWritten << " files written, " << c.counts.fileFlushes
+              << " file flushes, " << c.counts.directorySyncs << " directory flushes, " << c.counts.filesystemFlushes
+              << " filesystem flushes, " << c.seconds << " s" << std::endl;
+}
+
+}  // namespace
+
+int main()
+{
+    // ---- Timing, for the report: not asserted ----
+    if (const char *where = std::getenv("SEABASS_RESTORE_TIMING_DIR"); where != nullptr && *where != '\0') {
+        Fixture f("timing", 1500, 2000);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        RestoreOptions options = f.restore;
+        options.targetRoot = fs::path(where) / "seabass_restore_timing";
+        std::error_code ec;
+        fs::remove_all(options.targetRoot, ec);
+        fs::create_directories(options.targetRoot);
+        for (int run = 0; run < 3; ++run) {
+            fs::remove_all(options.targetRoot, ec);
+            fs::create_directories(options.targetRoot);
+            print("timing run " + std::to_string(run + 1) + " on " + seabass::pathToUtf8(options.targetRoot),
+                  restoreCounted(options));
+        }
+        fs::remove_all(options.targetRoot, ec);
+    }
+
+    // ---- A small stick and a big one: the same flushes ----
+    {
+        Fixture small("small", 20, 30);
+        assert(BackupStick::execute(small.backup).status == BackupOutcomeStatus::Complete);
+        const Counted few = restoreCounted(small.restore);
+        print("small restore", few);
+        assert(few.summary.status == RestoreSummary::Status::Restored);
+        assertSameTree(small.stick, small.target);
+
+        // 1500 analysis folders and 2000 covers: about 5500 files in about
+        // 1520 folders.
+        Fixture big("big", 1500, 2000);
+        assert(BackupStick::execute(big.backup).status == BackupOutcomeStatus::Complete);
+        const Counted many = restoreCounted(big.restore);
+        print("big restore", many);
+        assert(many.summary.status == RestoreSummary::Status::Restored);
+        assert(many.summary.filesWritten > 5000);
+        assertSameTree(big.stick, big.target);
+
+        // Not one more flush of any kind for 5000 more files in 1500 more
+        // folders: the drive is flushed at the end, the database set the
+        // same way however big the rest is.
+        assert(many.counts.fileFlushes == few.counts.fileFlushes);
+        assert(many.counts.directorySyncs == few.counts.directorySyncs);
+        assert(many.counts.filesystemFlushes == few.counts.filesystemFlushes);
+        assert(many.counts.fileFlushes + many.counts.directorySyncs + many.counts.filesystemFlushes < 20);
+#if !defined(_WIN32)
+        // Where the whole filesystem can be flushed, it is, once.
+        assert(many.counts.filesystemFlushes >= 1);
+#endif
+        std::cout << "case flush-count (the same flushes for 5500 files as for 100) OK\n";
+    }
+
+    // ---- Files replaced: only the backup's bytes, whatever was there ----
+    {
+        Fixture f("replace", 10, 10);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        // A longer file where the backup has a shorter one: no tail of the
+        // old bytes may survive the write. And a shorter one.
+        const fs::path longer = f.target / "PIONEER" / "Artwork" / "00001" / "a3.jpg";
+        writeFile(longer, pseudoRandom(200'000, 99), 1'600'000'000);
+        const fs::path shorter = f.target / "Contents" / "one.mp3";
+        writeFile(shorter, pseudoRandom(10, 98), 1'600'000'000);
+#if !defined(_WIN32)
+        // A link at a file's name is replaced, never written through: the
+        // file it points to is outside the restore.
+        const fs::path outside = f.root / "outside.bin";
+        writeFile(outside, "not the restore's", 1'600'000'000);
+        const fs::path linked = f.target / "PIONEER" / "Artwork" / "00001" / "a5.jpg";
+        fs::remove(linked);
+        fs::create_symlink(outside, linked);
+#endif
+        RestoreOptions options = f.restore;
+        options.exact = true;
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assertSameTree(f.stick, f.target);
+#if !defined(_WIN32)
+        assert(readFile(outside) == "not the restore's");
+        assert(!fs::is_symlink(linked));
+#endif
+        // Nothing beside the files: no temp of any kind.
+        for (const auto &entry : fs::recursive_directory_iterator(f.target)) {
+            assert(seabass::pathToUtf8(entry.path().filename()).find(".seabass-restore") == std::string::npos);
+        }
+        std::cout << "case replace (a longer, a shorter and a linked file hold only the backup's bytes) OK\n";
+    }
+
+    return 0;
+}

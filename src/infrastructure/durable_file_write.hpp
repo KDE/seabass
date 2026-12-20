@@ -382,6 +382,17 @@ bool flushFilesystemOf(const std::string &path);
 enum class FilesystemFlush { Done, Unsupported, Failed };
 FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_code &error);
 
+// Puts files written without a flush apiece on the device, and what was
+// removed or renamed under `root` with them: each filesystem among `root`
+// and the files' folders flushed once (on Linux with one file of it, or
+// the folder, flushed after, for the device's write cache, which syncfs()
+// leaves alone on vfat and exFAT), and where the platform has no flush of
+// a whole filesystem (Windows) each file on its own. For a writer that
+// writes thousands of small files and says "done" only once they are all
+// on the stick: a constant number of flushes, not one per file or folder.
+// False, with `error` naming what could not be flushed and why.
+bool flushWrittenFiles(const std::string &root, const std::vector<std::string> &files, std::string &error);
+
 // For tests only: stands in for the system's flush, answering as
 // flushFilesystemOfChecked() does. {} puts the real one back. Set only
 // while no save runs.

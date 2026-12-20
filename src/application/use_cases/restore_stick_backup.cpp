@@ -52,6 +52,7 @@
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/stick_backup/zip64_reader.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
+#include "infrastructure/work_counters.hpp"
 
 namespace seabass::application
 {
@@ -784,7 +785,8 @@ bool extraIsBackupFile(const fs::path &targetRoot, const fs::path &extraPath, co
 
 using infrastructure::backup::availableBytes;
 
-// Streams one entry to `destination` via a temporary sibling, verifying
+// Streams one database set member to `destination` via a temporary
+// sibling (every other file goes through writeInPlace()), verifying
 // both the CRC from the central directory and the SHA-256 from the
 // manifest on what was read, flushing, then renaming into place and
 // restoring the mtime. With `replaceSidecars` (a database main file), the
@@ -795,8 +797,7 @@ using infrastructure::backup::availableBytes;
 // empty.
 std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
                        const fs::path &destination, std::size_t chunkSize,
-                       const std::function<void(std::uint64_t)> &progress, std::set<fs::path> *placedIn,
-                       bool replaceSidecars = false, std::vector<std::string> *warnings = nullptr)
+                       const std::function<void(std::uint64_t)> &progress, bool replaceSidecars = false, std::vector<std::string> *warnings = nullptr)
 {
     const CentralEntry &entry = reader.entries()[planned.index];
     if (row == nullptr) {
@@ -852,6 +853,7 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             damaged = sums.crc32 != entry.crc32 || written != entry.size || sums.sha256 != row->sha256;
             if (!damaged) {
                 out.barrier();
+                infrastructure::WorkCounters::instance().noteFileFlush();
             }
         }
         if (damaged) {
@@ -1070,11 +1072,89 @@ std::string writeEntry(const Zip64Reader &reader, const PlannedEntry &planned, c
             || infrastructure::isEngineDbPath(pathToUtf8(destination))) {
             infrastructure::noteAnalysisFileWritten(pathToUtf8(destination));
         }
-        if (placedIn != nullptr) {
-            placedIn->insert(destination.parent_path());
-        }
     } catch (const std::exception &e) {
         fs::remove(longPathSafe(temp), ec);
+        return "could not write " + entry.name + ": " + e.what();
+    }
+    return {};
+}
+
+// Streams one entry straight to `destination`, under its own name, and
+// leaves it to the cache: the drive is flushed once, at the end of the
+// restore (#386). A restore stopped part-way is a restore to run again,
+// not a stick to use, so a file here owes no temp, rename or flush of its
+// own; thousands of small analysis and artwork files paid one of each, and
+// on a FAT32 stick every flush rewrites the FAT and a directory entry.
+//
+// What the end result needs stays. The file is truncated on open, so one
+// that was longer keeps none of its old bytes; a link at the name is
+// replaced, never written through. CRC-32, SHA-256 and size are checked on
+// what was read, and a file that does not match, or whose write failed, is
+// taken away again, so no wrong bytes stay at the name. The mtime is the
+// backup's. A database set member never comes here: its old -wal, -journal
+// and -shm must be moved aside before it is in place (writeEntry()).
+// Returns an error message or empty.
+std::string writeInPlace(const Zip64Reader &reader, const PlannedEntry &planned, const ManifestRow *row,
+                         const fs::path &destination, std::size_t chunkSize,
+                         const std::function<void(std::uint64_t)> &progress)
+{
+    const CentralEntry &entry = reader.entries()[planned.index];
+    if (row == nullptr) {
+        return entry.name + " is not described by the backup's manifest; not restored";
+    }
+    std::error_code ec;
+    if (fs::is_symlink(fs::symlink_status(longPathSafe(destination), ec))) {
+        fs::remove(longPathSafe(destination), ec);
+    }
+    bool damaged = false;
+    try {
+        {
+            PosixArchiveFile out(longPathSafe(destination), PosixArchiveFile::OpenMode::ReadWrite);
+            // ReadWrite opens without truncating (O_CREAT / OPEN_ALWAYS):
+            // a file that was there and longer would keep its tail.
+            out.truncate(0);
+            // As in writeEntry(): a small entry is hashed inline, a big one
+            // on a second thread while this one writes.
+            constexpr std::uint64_t HashOnThreadFrom = 1u << 20;
+            const bool big = entry.size >= HashOnThreadFrom;
+            infrastructure::hashing::BackgroundChecksum checksum(
+                8u << 20, infrastructure::hashing::Sha256::Implementation::Automatic, big);
+            std::uint64_t written = 0;
+            reader.readEntry(
+                planned.index,
+                [&](std::span<const std::byte> piece) {
+                    checksum.feed(piece);
+                    out.append(piece);
+                    written += piece.size();
+                    // A track is sent on to the stick as it is written, at
+                    // the stick's pace (no flush: data only, no FAT or
+                    // directory entry): the bar then says what is on its
+                    // way, and the flush at the end does not wait for
+                    // gigabytes the cache held back.
+                    if (big) {
+                        out.settle();
+                    }
+                    if (progress) {
+                        progress(written);
+                    }
+                },
+                chunkSize);
+            const infrastructure::hashing::Checksums sums = checksum.finish();
+            damaged = sums.crc32 != entry.crc32 || written != entry.size || sums.sha256 != row->sha256;
+        }
+        if (damaged) {
+            // Removed once `out` is closed: Windows cannot remove an open file.
+            fs::remove(longPathSafe(destination), ec);
+            return "backup data for " + entry.name + " is damaged (checksum mismatch); not restored";
+        }
+        fs::last_write_time(longPathSafe(destination), fromUnixSeconds(entry.mtimeUnix), ec);
+        if (infrastructure::isAnalysisFilePath(pathToUtf8(destination))
+            || infrastructure::isExportPdbPath(pathToUtf8(destination))
+            || infrastructure::isEngineDbPath(pathToUtf8(destination))) {
+            infrastructure::noteAnalysisFileWritten(pathToUtf8(destination));
+        }
+    } catch (const std::exception &e) {
+        fs::remove(longPathSafe(destination), ec);
         return "could not write " + entry.name + ": " + e.what();
     }
     return {};
@@ -1508,28 +1588,20 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
                      extras.end());
     }
 
-    // Every directory a file was renamed into, fsynced once before this
-    // reports anything as complete.
-    //
-    // writeEntry() does its own rename, and fsyncDirectoryContaining() is
-    // the second half of that pattern -- its header says so and names
-    // callers that do their own rename as the reason it is exposed.
-    // Without it the directory entry can sit in write-back on POSIX, so
-    // a stick pulled straight after a restore comes back with files
-    // missing or zero length, while the cancel and drive-gone paths both
-    // tell the user the files already restored are complete.
-    //
-    // Once per directory rather than once per file: the guarantee is the
-    // same and a restore of ten thousand tracks does not pay ten
-    // thousand fsyncs.
-    // Paths, not strings: path::string() narrows through the ANSI code
-    // page on Windows and throws for a folder name outside it.
-    std::set<fs::path> placedIn;
-    auto flushDirectories = [&placedIn]() {
-        for (const fs::path &dir : placedIn) {
-            infrastructure::fsyncDirectoryContaining(seabass::pathToUtf8(dir / "x"));
+    // Every file this run wrote, flushed together once it is done
+    // (flushWrittenFiles()): what it reports as restored is on the drive,
+    // the cancel and drive-gone paths included, and a restore of ten
+    // thousand files in thousands of folders pays a few flushes, not one
+    // per file and folder (#386). In the order written, so folder by
+    // folder. UTF-8, by the rule in utf8_path.hpp.
+    std::vector<std::string> written;
+    const auto flushWritten = [&written, &options]() -> std::string {
+        std::string error;
+        if (!infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), written, error)) {
+            return "the restored files could not all be written out to the drive: " + error;
         }
-        placedIn.clear();
+        written.clear();
+        return {};
     };
 
     // Measured against the whole backup (see RestoreProgress): what is
@@ -1570,7 +1642,9 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     for (const PlannedEntry &file : plan.files) {
         if (options.cancel.cancelled()) {
             reporter.finish();
-            flushDirectories();
+            if (std::string flushError = flushWritten(); !flushError.empty()) {
+                summary.writeErrors.push_back(std::move(flushError));
+            }
             summary.status = RestoreSummary::Status::Cancelled;
             summary.message = "cancelled; files already restored are complete, nothing half-written was left behind";
             return summary;
@@ -1657,13 +1731,14 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         // database. The set's own -wal or -journal from the backup, if it
         // has one, is written right after the main file.
         const bool replaceSidecars = file.databaseMember && file.setMainPath == file.name;
-        std::string error = writeEntry(
-            *opened.reader, file, row, destination, options.chunkSize,
-            [&](std::uint64_t bytes) {
-                wrote(bytesPassed + bytes);
-                report(RestoreProgress::Phase::Writing);
-            },
-            &placedIn, replaceSidecars, &summary.warnings);
+        const auto wroteSoFar = [&](std::uint64_t bytes) {
+            wrote(bytesPassed + bytes);
+            report(RestoreProgress::Phase::Writing);
+        };
+        std::string error = file.databaseMember
+                                ? writeEntry(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar,
+                                             replaceSidecars, &summary.warnings)
+                                : writeInPlace(*opened.reader, file, row, destination, options.chunkSize, wroteSoFar);
         if (!error.empty()) {
             summary.writeErrors.push_back(error);
             if (file.databaseMember) {
@@ -1674,7 +1749,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             if (!fs::is_directory(options.targetRoot, ec)) {
                 ec.clear();
                 reporter.finish();
-                flushDirectories();
+                flushWritten();  // what got there before the drive went, if it is still there to take it
                 summary.status = RestoreSummary::Status::Failed;
                 summary.driveRemoved = true;
                 // Read under the popup's title "The drive was removed", and
@@ -1688,6 +1763,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             }
         } else {
             ++summary.filesWritten;
+            written.push_back(pathToUtf8(destination));
             summary.filesRepaired += file.content == OnTarget::Differs ? 1 : 0;
             summary.filesUnreadable += file.content == OnTarget::Unreadable ? 1 : 0;
             summary.bytesWritten += opened.reader->entries()[file.index].size;
@@ -1695,9 +1771,6 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         passFile(file);
     }
     reporter.finish();
-    // Before anything below can remove an extra or report a result: the
-    // renames above are not durable until their directories are.
-    flushDirectories();
 
     // What an earlier restore that stopped part-way left behind: a
     // partly written file (it can be most of a track), a database's old
@@ -2067,6 +2140,12 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             }
             ec.clear();
         }
+    }
+
+    // The one flush of the restore: everything above, the removals and
+    // the records too, on the drive before it says it is done.
+    if (std::string flushError = flushWritten(); !flushError.empty()) {
+        summary.writeErrors.push_back(std::move(flushError));
     }
 
     if (options.libraryCheck) {

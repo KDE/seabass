@@ -1591,6 +1591,99 @@ FilesystemFlush flushFilesystemOfChecked(const std::string &path, std::error_cod
 #endif
 }
 
+bool flushWrittenFiles(const std::string &root, const std::vector<std::string> &files, std::string &error)
+{
+    error.clear();
+    // The files by filesystem: the root's first, then any other a folder
+    // under it is the mount point of. One group on Windows, which has no
+    // filesystem to flush as a whole and flushes the files one by one.
+    struct Group
+    {
+        std::string folder;
+        std::vector<std::string> files;
+#if !defined(_WIN32)
+        dev_t device = 0;
+#endif
+    };
+    std::vector<Group> groups;
+    const auto groupOf = [&groups](const std::string &folder) -> Group * {
+#if defined(_WIN32)
+        if (groups.empty()) {
+            groups.push_back(Group{folder, {}});
+        }
+        return &groups.front();
+#else
+        struct stat st {};
+        if (::stat(pathFromUtf8(folder).c_str(), &st) != 0) {
+            return nullptr;
+        }
+        for (Group &group : groups) {
+            if (group.device == st.st_dev) {
+                return &group;
+            }
+        }
+        groups.push_back(Group{folder, {}, st.st_dev});
+        return &groups.back();
+#endif
+    };
+    if (groupOf(root) == nullptr) {
+        error = "could not flush " + root + ": " + std::error_code(errno, std::generic_category()).message();
+        return false;
+    }
+    std::string lastFolder;
+    Group *lastGroup = nullptr;
+    for (const std::string &file : files) {
+        // Files come folder by folder: one stat per folder, not per file.
+        const std::string folder = pathToUtf8(pathFromUtf8(file).parent_path());
+        if (lastGroup == nullptr || folder != lastFolder) {
+            lastGroup = groupOf(folder);
+            lastFolder = folder;
+        }
+        if (lastGroup == nullptr) {
+            error = "could not flush " + file + ": " + std::error_code(errno, std::generic_category()).message();
+            return false;
+        }
+        lastGroup->files.push_back(file);
+    }
+    for (const Group &group : groups) {
+        std::error_code flushError;
+        const FilesystemFlush flushed = flushFilesystemOfChecked(group.folder, flushError);
+        if (flushed == FilesystemFlush::Failed) {
+            noteDeviceWriteError(pathFromUtf8(group.folder) / "entry", flushError);
+            error = "could not flush " + group.folder + ": " + flushError.message();
+            return false;
+        }
+        if (flushed == FilesystemFlush::Unsupported) {
+            for (const std::string &file : group.files) {
+                std::error_code fileError;
+                if (!flushWrittenFile(pathFromUtf8(file), fileError)) {
+                    error = "could not flush " + file + ": " + fileError.message();
+                    return false;
+                }
+            }
+            continue;
+        }
+#if !defined(_WIN32) && !defined(__APPLE__)
+        // syncfs() wrote it all out; one fsync then for the device's write
+        // cache, which vfat and exFAT flush only from a file's fsync.
+        if (!group.files.empty()) {
+            std::error_code fileError;
+            if (!flushWrittenFile(pathFromUtf8(group.files.back()), fileError)) {
+                error = "could not flush " + group.files.back() + ": " + fileError.message();
+                return false;
+            }
+        } else {
+            std::error_code folderError;
+            if (!fsyncDirectoryContaining(pathToUtf8(pathFromUtf8(group.folder) / "x"), &folderError)) {
+                error = "could not flush " + group.folder + ": " + folderError.message();
+                return false;
+            }
+        }
+#endif
+    }
+    return true;
+}
+
 namespace
 {
 
