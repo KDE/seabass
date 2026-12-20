@@ -29,7 +29,12 @@ inline std::filesystem::path longPathSafe(const std::filesystem::path &absolute)
 #if defined(_WIN32)
     std::wstring native = absolute.native();
     if (native.size() > 240 && native.rfind(L"\\\\?\\", 0) != 0) {
-        return std::filesystem::path(L"\\\\?\\" + std::filesystem::path(native).lexically_normal().native());
+        const std::wstring normal = std::filesystem::path(native).lexically_normal().native();
+        // A share, \\server\share\..., is \\?\UNC\server\share\... with the prefix, not \\?\\server\share.
+        if (normal.size() > 2 && normal[0] == L'\\' && normal[1] == L'\\') {
+            return std::filesystem::path(L"\\\\?\\UNC\\" + normal.substr(2));
+        }
+        return std::filesystem::path(L"\\\\?\\" + normal);
     }
 #endif
     return absolute;

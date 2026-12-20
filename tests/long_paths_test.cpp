@@ -665,6 +665,22 @@ int main()
     }
 #endif
 
+#if defined(_WIN32)
+    // ---- a long share path is \\?\UNC\server\share\..., not \\?\\server\share\... ----
+    {
+        const std::wstring tail = L"\\" + std::wstring(100, L'a') + L"\\" + std::wstring(100, L'b') + L"\\" + std::wstring(60, L'c') + L"\\t.mp3";
+        const fs::path share = fs::path(L"\\\\server\\share" + tail);
+        assert(longPathSafe(share).native() == L"\\\\?\\UNC\\server\\share" + tail);
+        const fs::path drive = fs::path(L"C:" + tail);
+        assert(longPathSafe(drive).native() == L"\\\\?\\C:" + tail);
+        const fs::path prefixed = fs::path(L"\\\\?\\UNC\\server\\share" + tail);
+        assert(longPathSafe(prefixed).native() == prefixed.native());
+        const fs::path shortShare = fs::path(L"\\\\server\\share\\t.mp3");
+        assert(longPathSafe(shortShare).native() == shortShare.native());
+        std::cout << "case 9 (longPathSafe: a long UNC path gets \\\\?\\UNC\\) OK\n";
+    }
+#endif
+
     std::cout << "all cases passed\n";
     return 0;
 }
