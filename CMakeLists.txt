@@ -1238,6 +1238,23 @@ if(TARGET Qt6::Multimedia)
             pkg_check_modules(SEABASS_FFMPEG QUIET IMPORTED_TARGET
                 "libavformat>=59.27.100" "libavcodec>=59.37.100" "libavutil>=57.28.100")
         endif()
+        if(MSVC AND SEABASS_FFMPEG_FOUND)
+            # pkg-config may find a MinGW FFmpeg (an MSYS2 tree on PATH): its
+            # headers include MinGW's own float.h and corecrt.h ahead of the
+            # compiler's (uintptr_t, __declspec(nothrow), __asm__ do not
+            # compile) and its libavutil.a is MinGW code (__stack_chk_guard
+            # does not link). Only FFmpeg built for MSVC (avutil.lib) counts.
+            set(_seabass_ffmpeg_msvc FALSE)
+            foreach(_dir IN LISTS SEABASS_FFMPEG_LIBRARY_DIRS)
+                if(EXISTS "${_dir}/avutil.lib")
+                    set(_seabass_ffmpeg_msvc TRUE)
+                endif()
+            endforeach()
+            if(NOT _seabass_ffmpeg_msvc)
+                message(STATUS "FFmpeg found by pkg-config is not built for MSVC (no avutil.lib in ${SEABASS_FFMPEG_LIBRARY_DIRS}): not used")
+                set(SEABASS_FFMPEG_FOUND FALSE)
+            endif()
+        endif()
     endif()
     if(SEABASS_FFMPEG_DECODER AND SEABASS_FFMPEG_FOUND)
         add_library(seabass_audio_ffmpeg STATIC
