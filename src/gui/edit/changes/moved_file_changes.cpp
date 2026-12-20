@@ -124,10 +124,29 @@ QString movedFileChangeId(const std::string &expectedPath)
 
 std::string rekordboxPathOnStick(const std::string &pioneerRoot, const std::string &filePath)
 {
+    // From the strings, as OneLibrary's setTrackPath() stores the same
+    // file (#187): through fs::relative() a link inside the stick gave
+    // its target's spelling here and the link's there.
+    return infrastructure::paths::spellingBelowStickRoot(
+               infrastructure::paths::normalStickRootForCatalogPath(pioneerRoot), filePath)
+        .value_or(filePath);
+}
+
+namespace
+{
+
+// "/Contents/..." as the filesystem spells `filePath` below the stick:
+// the disk's letters on a disk that does not tell case apart, a link's
+// target where links are followed. Only a lookup's second try (see
+// rekordboxLookupSpellings); never stored.
+std::string diskPathOnStick(const std::string &pioneerRoot, const std::string &filePath)
+{
     std::error_code ec;
     const auto relative = fs::relative(pathFromUtf8(filePath), pathFromUtf8(pioneerRoot).parent_path(), ec);
     return ec || relative.empty() ? filePath : "/" + pathToGenericUtf8(relative);
 }
+
+}  // namespace
 
 std::vector<std::string> rekordboxLookupSpellings(const std::string &pioneerRoot, const std::string &filePath)
 {
@@ -138,7 +157,7 @@ std::vector<std::string> rekordboxLookupSpellings(const std::string &pioneerRoot
     if (!text.empty() && text != "." && text.rfind("..", 0) != 0) {
         spellings.push_back("/" + text);
     }
-    const std::string disk = rekordboxPathOnStick(pioneerRoot, filePath);
+    const std::string disk = diskPathOnStick(pioneerRoot, filePath);
     if (spellings.empty() || spellings.front() != disk) {
         spellings.push_back(disk);
     }

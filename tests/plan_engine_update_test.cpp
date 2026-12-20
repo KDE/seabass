@@ -59,6 +59,15 @@ void testStickRelativePath()
     assert(stickRelativePathOf("/media/me/STICK", "/media/me/STICK").empty());
     assert(stickRelativePathOf("", "/media/me/STICK").empty());
     assert(stickRelativePathOf("/media/me/STICK/a.mp3", "").empty());
+    // The root compared as spellingBelowStickRoot() compares it (#187):
+    // by key, so a stick root handed over in other letters is the stick,
+    // and the file keeps its own letters below it.
+    assert(stickRelativePathOf("/media/me/STICK/Contents/A/b.mp3", "/media/me/stick") == "Contents/A/b.mp3");
+    assert(stickRelativePathOf("/media/me/STICK2/a.mp3", "/media/me/STICK").empty());
+#if defined(_WIN32)
+    assert(stickRelativePathOf("\\\\?\\D:\\Contents\\a.mp3", "D:\\") == "Contents/a.mp3");
+    assert(stickRelativePathOf("d:\\Contents\\a.mp3", "D:") == "Contents/a.mp3");
+#endif
 }
 
 void testPathFunctionsAndFacts()

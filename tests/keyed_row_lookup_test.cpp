@@ -93,6 +93,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -1153,6 +1154,43 @@ int main(int argc, char **argv)
                 "15: OneLibrary's rows of the file through the link are its own spelling's, row "
                     + std::to_string(oneLibraryRows[1]) + " (the target's is " + std::to_string(oneLibraryRows[0])
                     + "), not " + listed(oneLibrarySeen) + disk);
+    }
+
+    // 16. OneLibrary points no row at a file beside the stick (#187):
+    // setTrackPath() stored it as "/../<path>", a row no player can
+    // follow, where addTrack() refuses the same file.
+    if (run(16)) {
+        const std::string beside = pathToUtf8(stick.at.root.parent_path() / "Beside" / "b.mp3");
+        std::int64_t row = -1;
+        std::string stored;
+        std::string file;
+        std::string refused;
+        {
+            infrastructure::onelibrary::OneLibraryCueWriter writer(stick.pioneerUtf8());
+            const std::string stickRoot = infrastructure::paths::normalStickRootForCatalogPath(stick.pioneerUtf8());
+            for (const auto &[id, path] : writer.contentPaths()) {
+                if (!path.empty()) {
+                    row = id;
+                    stored = path;
+                    file = infrastructure::rekordbox::trackFilePathOnStick(stickRoot, path);
+                    break;
+                }
+            }
+            require(row >= 0, "16: a OneLibrary row");
+            try {
+                writer.setTrackPath(file, beside);
+            } catch (const std::invalid_argument &e) {
+                refused = e.what();
+            }
+        }
+        require(refused.find("not on the stick") != std::string::npos,
+                "16: a file beside the stick refused, as addTrack() refuses it: \"" + refused + "\"");
+        infrastructure::onelibrary::OneLibraryCueWriter writer(stick.pioneerUtf8());
+        for (const auto &[id, path] : writer.contentPaths()) {
+            if (id == row) {
+                require(path == stored, "16: the row keeps its path \"" + stored + "\", not \"" + path + "\"");
+            }
+        }
     }
 
     std::cout << "keyed_row_lookup_test: all checks passed\n";

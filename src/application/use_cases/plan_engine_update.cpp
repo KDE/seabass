@@ -6,11 +6,13 @@
 #include "domain/product_names.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <system_error>
 #include <utility>
 
 #include "application/path_key.hpp"
 #include "application/use_cases/sync_libraries.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 
 namespace seabass::application
@@ -21,15 +23,10 @@ std::string stickRelativePathOf(const std::string &filePath, const std::string &
     if (filePath.empty() || stickRoot.empty()) {
         return {};
     }
-    const std::filesystem::path relative =
-        pathFromUtf8(filePath).lexically_normal().lexically_relative(pathFromUtf8(stickRoot).lexically_normal());
-    const std::string text = pathToGenericUtf8(relative);
-    // lexically_relative climbs out with ".." for a path elsewhere, and
-    // answers "" for one on another root name (another drive letter).
-    if (text.empty() || text == "." || text.rfind("..", 0) == 0) {
-        return {};
-    }
-    return text;
+    // One lexical rule for every catalog (#187): the root's names by key,
+    // the long-path prefix taken off, the file's own letters below it.
+    const std::optional<std::string> below = infrastructure::paths::spellingBelowStickRoot(stickRoot, filePath);
+    return below ? below->substr(1) : std::string();
 }
 
 std::function<bool(const std::string &)> fileExistsUnder(const std::string &stickRoot)

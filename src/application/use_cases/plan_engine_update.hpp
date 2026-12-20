@@ -70,9 +70,11 @@ void foldEngineUpdateTracksChildren(std::vector<domain::Track> &rekordbox, Engin
 
 // `filePath` relative to `stickRoot`, with forward slashes, worked out
 // on the strings alone (no filesystem access, so it answers the same for
-// a stick that is gone). Empty when either is empty or the file is not
-// under the root: such a row has no key, and baselineFrom reports it
-// rather than keying it on its bare filename.
+// a stick that is gone): infrastructure::paths::spellingBelowStickRoot()
+// without its leading "/", so the root is compared as that compares it.
+// Empty when either is empty or the file is not under the root: such a
+// row has no key, and baselineFrom reports it rather than keying it on
+// its bare filename.
 std::string stickRelativePathOf(const std::string &filePath, const std::string &stickRoot);
 
 // A fileExists predicate for the stick at `stickRoot`: a stat per call,

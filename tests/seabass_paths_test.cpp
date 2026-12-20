@@ -133,6 +133,21 @@ int main()
         expect("E:\\sticks\\STICK", "E:\\sticks\\STICK2\\a.mp3", none);
         expect("E:\\sticks\\STICK", "E:\\sticks\\STICK\\..\\OTHER\\a.mp3", none);
         expect("E:\\sticks\\STICK\\", "E:\\sticks\\STICK", none);
+        // A stick on a network share (#187): the server and share are the
+        // root's, compared by key; the long-path form of a share is
+        // "\\?\UNC\server\share".
+        expect("\\\\server\\share", "\\\\server\\share\\Contents\\a.mp3", "/Contents/a.mp3");
+        expect("\\\\server\\share\\", "\\\\SERVER\\Share\\Contents\\A.mp3", "/Contents/A.mp3");
+        expect("//server/share", "\\\\server\\share\\Contents\\a.mp3", "/Contents/a.mp3");
+        expect("\\\\?\\UNC\\server\\share", "\\\\server\\share\\Contents\\a.mp3", "/Contents/a.mp3");
+        expect("\\\\server\\share", "\\\\?\\UNC\\server\\share\\Contents\\a.mp3", "/Contents/a.mp3");
+        expect("\\\\server\\share\\sticks\\STICK", "\\\\server\\share\\sticks\\STICK\\Contents\\a.mp3", "/Contents/a.mp3");
+        expect("\\\\server\\share", "\\\\server\\share2\\a.mp3", none);
+        expect("\\\\server\\share", "\\\\other\\share\\a.mp3", none);
+        expect("\\\\server\\share", "D:\\share\\a.mp3", none);
+        expect("D:\\", "\\\\server\\share\\a.mp3", none);
+        expect("\\\\server\\share\\", "\\\\server\\share", none);
+        expect("\\\\server\\share", "\\\\server\\share\\..\\other\\a.mp3", none);
 #else
         expect("/media/dj/RV2", "/media/dj/RV2/Contents/Abba/a.mp3", "/Contents/Abba/a.mp3");
         // The caller's letters below the root, whatever the root's are.

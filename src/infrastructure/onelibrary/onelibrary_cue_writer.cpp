@@ -84,6 +84,16 @@ std::string toContentPath(const std::string &stickRoot, const std::string &track
     return "/.." + std::string(spelled.empty() || spelled.front() != '/' ? "/" : "") + spelled;
 }
 
+// A file beside the stick comes out of toContentPath() as
+// "/../somewhere": a row no player can follow. Throws
+// std::invalid_argument naming `filePath` for one.
+void refuseBesideStick(const std::string &contentPath, const std::string &filePath)
+{
+    if (("/" + contentPath + "/").find("/../") != std::string::npos) {
+        throw std::invalid_argument("onelibrary: " + filePath + " is not on the stick");
+    }
+}
+
 }  // namespace
 
 namespace
@@ -2438,11 +2448,7 @@ int64_t OneLibraryCueWriter::addTrack(const NewTrack &track)
         throw std::invalid_argument(refusal);
     }
     const std::string contentPath = toContentPath(m_stickRoot, track.filePath);
-    // A file beside the stick comes out of toContentPath() as
-    // "/../somewhere": a row no player can follow.
-    if (("/" + contentPath + "/").find("/../") != std::string::npos) {
-        throw std::invalid_argument("onelibrary: " + track.filePath + " is not on the stick");
-    }
+    refuseBesideStick(contentPath, track.filePath);
     {
         std::error_code ec;
         if (!fs::is_regular_file(pathFromUtf8(track.filePath), ec)) {
@@ -3407,6 +3413,9 @@ int OneLibraryCueWriter::setTrackPath(const std::string &filePath, const std::st
 
     const std::string contentPath = toContentPath(m_stickRoot, filePath);
     const std::string newContentPath = toContentPath(m_stickRoot, newFilePath);
+    // As addTrack() refuses it (#187): relink's new path comes from the
+    // stick's own scan today, so this guards a caller still to come.
+    refuseBesideStick(newContentPath, newFilePath);
     // content.fileName too: the reader takes a track's file name from it,
     // so a row pointed at a file under another name would show the old one.
     const std::string newFileName = pathToUtf8(pathFromUtf8(newContentPath).filename());

@@ -721,8 +721,8 @@ int main(int argc, char **argv)
 #if defined(_WIN32) && defined(__GLIBCXX__)
         // libstdc++ on Windows (a MinGW build) does not ask Windows for a
         // path's final spelling: canonical() keeps the letters it was
-        // given, so rekordboxPathOnStick() answers in the row's own
-        // spelling and there is no second one to try. A limit of the
+        // given, so the filesystem's spelling is the row's own and there
+        // is no second one to try. A limit of the
         // product built so, asserted to see the day it changes (#185).
         // MSVC's canonical() asks Windows for the final path, the disk's
         // spelling, as on every other platform.
@@ -1456,6 +1456,34 @@ int main(int argc, char **argv)
             write(file, good);
         }
         std::cout << "case 17 (a relinked file keeps the first places of its cue points) OK\n";
+    }
+
+    // 18. export.pdb stores a relinked file as OneLibrary stores it, from
+    //     the strings (#187): through a link inside the stick, the link's
+    //     spelling, where fs::relative() stored its target's.
+    if (runs(18)) {
+        const ScratchStick scratch(seabass::testing::scratchRoot() / "seabass_moved_file_spelled");
+        const fs::path &stick = scratch.path;
+        const fs::path pioneer = stick / "PIONEER";
+        write(pioneer / "rekordbox" / "export.pdb", "pdb");
+        write(stick / "Contents" / "Spelled" / "Track.mp3", "audio bytes");
+        const std::string notLinked =
+            seabass::testing::linkFolder(stick / "Contents" / "Spelled", stick / "Contents" / "SpelledLink");
+        if (!notLinked.empty()) {
+            std::cerr << notLinked << "\n";
+        }
+        assert(notLinked.empty() && "a check that cannot make its link has checked nothing");
+        const std::string stored =
+            rekordboxPathOnStick(pathToUtf8(pioneer), pathToUtf8(stick / "Contents" / "SpelledLink" / "Track.mp3"));
+        const std::string notUnlinked = seabass::testing::unlinkFolder(stick / "Contents" / "SpelledLink");
+        assert(notUnlinked.empty());
+        if (stored != "/Contents/SpelledLink/Track.mp3") {
+            std::cerr << "export.pdb would store \"" << stored << "\"\n";
+        }
+        assert(stored == "/Contents/SpelledLink/Track.mp3" && "the spelling asked for, not the link's target's");
+        assert(rekordboxPathOnStick(pathToUtf8(pioneer), pathToUtf8(stick / "Contents" / "A" / "b.mp3"))
+               == "/Contents/A/b.mp3");
+        std::cout << "case 18 (export.pdb stores a relinked file's own spelling, as OneLibrary does) OK\n";
     }
 
     std::cout << "moved_file_change_test: all cases OK\n";
