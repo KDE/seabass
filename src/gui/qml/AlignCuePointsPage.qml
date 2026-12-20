@@ -263,13 +263,56 @@ Page {
             }
             Button {
                 objectName: "selectNoneButton"
-                flat: true
                 text: "Select None"
                 enabled: !root.controller.busy && !root.controller.writing && root.controller.stagedCount > 0
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
                 ToolTip.text: "Untick every track. Nothing was written."
                 onClicked: root.controller.tickAll(false)
+            }
+        }
+
+        // Every row shown is one Align leaves alone: its tick is greyed and
+        // Select All has nothing to take, so the page says why and what
+        // does put it right.
+        Label {
+            objectName: "alignNothingTickable"
+            Layout.fillWidth: true
+            visible: root.controller.checked && !root.controller.busy && text.length > 0
+            wrapMode: Text.WordWrap
+            color: Theme.warnText
+            text: {
+                const count = alignList.count;
+                void root.controller.tickableCount;
+                if (count === 0) {
+                    return "";
+                }
+                let library = 0;
+                for (let i = 0; i < count; ++i) {
+                    const t = root.controller.tracks.get(i);
+                    if (!t || !t.sameOffset) {
+                        return "";
+                    }
+                    if (t.libraryOffset) {
+                        ++library;
+                    }
+                }
+                const opening = count === 1 ? "This track cannot be ticked: " : "None of these tracks can be ticked: ";
+                if (library === count) {
+                    return opening + (count === 1 ? "its cue points are" : "their cue points are")
+                        + " off by exactly what the MP3 sits apart in " + FormatLabels.rekordbox + " and in "
+                        + FormatLabels.engineDj + ". Sync Cue Points puts that right; moving them to the nearest beat "
+                        + "would not.";
+                }
+                if (library === 0) {
+                    return opening + (count === 1 ? "its cue points are" : "each one's cue points are")
+                        + " all off by the same amount, so the beat grid is more likely shifted than the cue points "
+                        + "misplaced. Analyse the track again, or copy " + FormatLabels.rekordbox + "'s beat grid in "
+                        + "Beat Grids & Waveforms.";
+                }
+                return opening + "some are off by the MP3's offset between " + FormatLabels.rekordbox + " and "
+                    + FormatLabels.engineDj + ", which Sync Cue Points puts right, and the others have every cue point "
+                    + "off by the same amount, which points at a shifted beat grid. Each row's badge says which.";
             }
         }
 

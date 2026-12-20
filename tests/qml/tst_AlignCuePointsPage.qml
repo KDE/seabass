@@ -1331,6 +1331,53 @@ TestCase {
                 durationMs: 0, cuePoints: []};
     }
 
+    // Select All and Select None look alike. Where no row shown can be
+    // ticked, the page says why, and what puts it right, instead of
+    // offering greyed ticks and buttons alone.
+    function test_nothingTickableIsSaid_data() {
+        const none = "None of these tracks can be ticked: ";
+        return [{tag: "beat grid", library: [false, false],
+                 says: none + "each one's cue points are all off by the same amount, so the beat grid is more likely "
+                       + "shifted than the cue points misplaced. Analyse the track again, or copy rekordbox's beat "
+                       + "grid in Beat Grids & Waveforms."},
+                {tag: "MP3 offset", library: [true, true],
+                 says: none + "their cue points are off by exactly what the MP3 sits apart in rekordbox and in Engine "
+                       + "DJ. Sync Cue Points puts that right; moving them to the nearest beat would not."},
+                {tag: "both", library: [true, false],
+                 says: none + "some are off by the MP3's offset between rekordbox and Engine DJ, which Sync Cue Points "
+                       + "puts right, and the others have every cue point off by the same amount, which points at a "
+                       + "shifted beat grid. Each row's badge says which."},
+                {tag: "one", library: [true],
+                 says: "This track cannot be ticked: its cue points are off by exactly what the MP3 sits apart in "
+                       + "rekordbox and in Engine DJ. Sync Cue Points puts that right; moving them to the nearest beat "
+                       + "would not."},
+                {tag: "one tickable", library: [true, null], says: ""}];
+    }
+    function test_nothingTickableIsSaid(data) {
+        const fake = createTemporaryObject(fakeControllerComponent, testCase, {tickableCount: 0});
+        data.library.forEach((library, i) => {
+            const row = fakeTrackRow(i, library !== null);
+            row.libraryOffset = library === true;
+            fake.tracks.append(row);
+        });
+        const page = createTemporaryObject(pageComponent, testCase,
+                                           {controllerForTesting: fake,
+                                            rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
+                                            enginePath: "/nonexistent/TESTSTICK/Engine Library"});
+        verify(page !== null, "the page must instantiate");
+        tryCompare(findChild(page, "alignList"), "count", data.library.length);
+        const note = findChild(page, "alignNothingTickable");
+        if (data.says.length === 0) {
+            compare(note.visible, false, note.text);
+        } else {
+            verify(note.visible, "said on the page");
+            compare(note.text, data.says);
+        }
+        compare(findChild(page, "selectAllButton").flat, findChild(page, "selectNoneButton").flat, "the two look alike");
+        page.destroy();
+        wait(0);
+    }
+
     // Tab and Shift+Tab reach every row of a list longer than the page,
     // in order, with the focused control checked after every key press
     // and fully in view, and at either end the focus leaves the list
