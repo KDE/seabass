@@ -1247,28 +1247,30 @@ Page {
                                     root.openZoom(trackRow.analysisId, "both");
                                 }
                             }
-                            // The waveform's file is damaged (#366): the
-                            // badge on the row's own waveform, as on the
-                            // lane above.
-                            DamagedWaveformBadge {
-                                objectName: "rowWaveformDamagedBadge"
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                damageState: {
-                                    DamagedAnalysisMarks.revision;
-                                    const t = trackRow.playTrack;
-                                    return !rowWaveform.hasWaveform && (t.filePath || "").length > 0
-                                        ? DamagedAnalysisMarks.stateFor(t.format || "rekordbox",
-                                                                        t.libraryPath || root.rekordboxPath, t.filePath)
-                                        : "";
-                                }
-                                filePath: trackRow.playTrack.filePath || ""
-                                rekordboxPath: root.rekordboxPath
-                                enginePath: root.enginePath
-                                repairer: damagedRepairer
-                                experimental: root.appSettingsController !== null
-                                    && root.appSettingsController.experimentalFeaturesEnabled === true
+                        }
+                        // The waveform's file is damaged (#366): the badge
+                        // on the row's own waveform, as on the lane above.
+                        // Beside the waveform view, not in it: the view is
+                        // invisible while it draws no waveform, and a child
+                        // of an invisible item never shows.
+                        DamagedWaveformBadge {
+                            objectName: "rowWaveformDamagedBadge"
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            damageState: {
+                                DamagedAnalysisMarks.revision;
+                                const t = trackRow.playTrack;
+                                return !rowWaveform.hasWaveform && (t.filePath || "").length > 0
+                                    ? DamagedAnalysisMarks.stateFor(t.format || "rekordbox",
+                                                                    t.libraryPath || root.rekordboxPath, t.filePath)
+                                    : "";
                             }
+                            filePath: trackRow.playTrack.filePath || ""
+                            rekordboxPath: root.rekordboxPath
+                            enginePath: root.enginePath
+                            repairer: damagedRepairer
+                            experimental: root.appSettingsController !== null
+                                && root.appSettingsController.experimentalFeaturesEnabled === true
                         }
                     },
                     Label {

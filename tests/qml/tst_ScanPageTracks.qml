@@ -2411,4 +2411,52 @@ TestCase {
 
     // The handler sits on the list's contentItem: the pointer's place in it
     // is not its place in the view once the list is scrolled.
+    // The Damaged badge on a row's waveform strip (#366) is wired to the
+    // page's own import controller: it is in the row, asks that controller,
+    // and shows once the damaged track's check has landed. With the badge
+    // deleted from ScanPage.qml this test fails on the missing badge.
+    function test_theRowDamagedBadgeIsWiredToThePagesController() {
+        const url = Qt.resolvedUrl("../fixtures/testshark_t73").toString();
+        const fixtureRoot = decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+        const stick = stickFixture.t73StickCopy(fixtureRoot, "m-after-R1b.db");
+        verify(stick.length > 0, "the TESTSHARK stick must assemble");
+        const pioneer = stick + "/PIONEER";
+        const ids = stickFixture.rekordboxTrackIds(pioneer, 2);
+        verify(ids.length === 2, "two track ids");
+        verify(stickFixture.damageAnalysisFile(pioneer, ids[0], ".DAT"), "the first track's .DAT is damaged, so no waveform is drawn for it");
+
+        // Extra large rows, behind the experimental setting: only they ask
+        // for the overview waveform the badge sits on.
+        realAppSettings.experimentalFeaturesEnabled = true;
+        const page = createTemporaryObject(pageComponent, testCase, {
+            width: 1000, height: 700, stickLabel: "TESTSHARK",
+            rekordboxPath: pioneer, enginePath: stick + "/Engine Library",
+            playbackController: realPlayback, appSettingsController: realAppSettings});
+        verify(page !== null);
+        page.setRowSizeStop(4);
+        compare(page.rowSizeStop, 4, "Extra large rows, with their waveform strip");
+        const list = findChild(page, "trackListView");
+        tryVerify(() => list.count > 0, 120000, "the tracks were read");
+
+        // The damaged track's row, scrolled into view.
+        const index = findChild(page, "scanController").tracks.indexOfSourceId(ids[0]);
+        verify(index >= 0, "the damaged track is listed");
+        list.positionViewAtIndex(index, ListView.Contain);
+        verify(waitForPolish(page.Window.window));
+        let row = null;
+        tryVerify(() => {
+            row = list.itemAtIndex(index);
+            if (row === null || row === undefined) {
+                return false;
+            }
+            const top = row.mapToItem(list, 0, 0).y;
+            return top >= 0 && top + row.height <= list.height;
+        }, 5000, "the damaged track's row is in view");
+
+        const badge = findChild(row, "rowDamagedWaveformBadge");
+        verify(badge !== null, "the row's waveform strip carries its Damaged badge");
+        compare(badge.repairer, page.trackImportController, "wired to the page's own import controller");
+        tryVerify(() => badge.visible, 60000, "the badge shows on the page's row once its check lands");
+        compare(badge.damageState, "damaged");
+    }
 }

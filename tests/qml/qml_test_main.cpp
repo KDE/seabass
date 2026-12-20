@@ -1292,8 +1292,11 @@ public:
     // A check of analysis files waits at the first one it reads.
     Q_INVOKABLE void holdAnalysisReads(bool held) { seabass::tests::AnalysisReadHold::instance().set(held); }
 
-    // The track's .EXT in a stick copy, damaged: its cues cannot be read.
-    Q_INVOKABLE bool damageAnalysisFile(const QString &pioneerRoot, const QString &trackId)
+    // One of the track's analysis files in a stick copy, damaged:
+    // ".EXT" (the default) leaves its cues unreadable, ".DAT" leaves its
+    // waveform undrawable, so no view that draws one starts no check.
+    Q_INVOKABLE bool damageAnalysisFile(const QString &pioneerRoot, const QString &trackId,
+                                        const QString &suffix = QStringLiteral(".EXT"))
     {
         try {
             const auto analyze = seabass::infrastructure::rekordbox::findAnlzPathForTrackId(
@@ -1302,7 +1305,8 @@ public:
                 return false;
             }
             const std::filesystem::path target = seabass::pathFromUtf8(pioneerRoot.toStdString())
-                / seabass::pathFromUtf8(seabass::infrastructure::rekordbox::anlzSiblingRelativePath(*analyze, ".EXT"));
+                / seabass::pathFromUtf8(seabass::infrastructure::rekordbox::anlzSiblingRelativePath(*analyze,
+                                                                                                suffix.toStdString()));
             // Unlinked first: see plantScrollWaveform().
             std::error_code ec;
             if (!std::filesystem::remove(target, ec) || std::filesystem::exists(target)) {

@@ -546,4 +546,63 @@ TestCase {
         controller.stageComment(track.filePath, "other words");
         compare(panel.shownComment, "other words", "staged again with another text");
     }
+
+    Component {
+        id: scanComponent
+        ScanController {}
+    }
+
+    Component {
+        id: fakeRepairerComponent
+        QtObject {
+            property var asked: []
+            function analyseTrackAgain(rekordboxPath, enginePath, filePath) {
+                asked = asked.concat([[rekordboxPath, enginePath, filePath]]);
+                return true;
+            }
+        }
+    }
+
+    // The Damaged badge on the panel's waveform (#366) is wired to the
+    // panel's repairer: it is there, asks that repairer, and shows once the
+    // damaged track's check has landed. With the badge deleted from
+    // TrackDetailPanel.qml this test fails on the missing badge.
+    function test_theDamagedBadgeIsWiredToThePanelsRepairer() {
+        const url = Qt.resolvedUrl("../fixtures/testshark_t73").toString();
+        const fixtureRoot = decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+        const stick = stickFixture.t73StickCopy(fixtureRoot, "m-after-R1b.db");
+        verify(stick.length > 0, "the TESTSHARK stick must assemble");
+        const pioneer = stick + "/PIONEER";
+        const ids = stickFixture.rekordboxTrackIds(pioneer, 2);
+        verify(ids.length === 2, "two track ids");
+        // The catalog the badge's check reads, filled as a scan fills it.
+        const scan = createTemporaryObject(scanComponent, testCase);
+        scan.scan("rekordbox", pioneer);
+        tryVerify(() => !scan.busy && !scan.cuesPending && scan.tracks.trackCount() > 0, 120000, "scanned");
+        let filePath = "";
+        for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+            const r = scan.tracks.trackAt(i);
+            if (r.sourceId === ids[0]) {
+                filePath = r.filePath;
+            }
+        }
+        verify(filePath.length > 0, "the damaged track's row has its file");
+        verify(stickFixture.damageAnalysisFile(pioneer, ids[0]), "its analysis file is damaged");
+
+        const repairer = createTemporaryObject(fakeRepairerComponent, testCase);
+        const panel = makePanel();
+        panel.repairer = repairer;
+        panel.format = "rekordbox";
+        panel.libraryPath = pioneer;
+        panel.rekordboxPath = pioneer;
+        panel.enginePath = stick + "/Engine Library";
+        const track = makeDelegate();
+        track.filePath = filePath;
+        panel.showFor(track);
+        const badge = findChild(panel, "trackDetailDamagedWaveformBadge");
+        verify(badge !== null, "the panel's waveform carries its Damaged badge");
+        compare(badge.repairer, repairer, "wired to the panel's repairer");
+        tryVerify(() => badge.visible, 60000, "the badge shows on the panel's waveform once its check lands");
+        compare(badge.damageState, "damaged");
+    }
 }

@@ -1873,6 +1873,41 @@ TestCase {
     // The page's own controller, for contrast, does work out its previews.
     // A playlist whose lists differ has rows in conflict, which have no
     // state; "Select only" once read their state and aborted.
+    // The Damaged badges on the page's waveforms (#366) are wired to the
+    // page's own repair controller: the row waveform's badge and the open
+    // row's lane badge are there, ask that controller, and show once the
+    // damaged track's check has landed. With the badges deleted from the
+    // page this test fails on the missing badge.
+    function test_theDamagedBadgesAreWiredToThePagesRepairer() {
+        const stick = t73();
+        const pioneer = stick + "/PIONEER";
+        const ids = stickFixture.rekordboxTrackIds(pioneer, 2);
+        verify(ids.length === 2, "two track ids");
+        verify(stickFixture.damageAnalysisFile(pioneer, ids[0], ".DAT"), "the first track's .DAT is damaged, so no waveform is drawn for it");
+        const o = openOn(stick);
+        waitSettled(o.c);
+        const repairer = findChild(o.page, "damagedRepairer");
+        verify(repairer !== null, "the page has its repair controller");
+
+        const id = ids[0];
+        verify(o.c.tracks.indexOf(id) >= 0, "the damaged track is listed");
+        const row = delegateInView(o.page, id);
+        const rowBadge = findChild(row, "rowWaveformDamagedBadge");
+        verify(rowBadge !== null, "the row's waveform carries its Damaged badge");
+        compare(rowBadge.repairer, repairer, "wired to the page's repair controller");
+        tryVerify(() => rowBadge.visible, 60000, "the badge shows on the page's row waveform once its check lands");
+        compare(rowBadge.damageState, "damaged");
+
+        // The open row's rekordbox lane carries the same badge, wired the same.
+        clickOn(findChild(row, "rowTitle"));
+        compare(row.expanded, true, "the row opens");
+        const laneBadge = findChild(row, "rekordboxLaneDamagedBadge");
+        verify(laneBadge !== null, "the lane carries its Damaged badge");
+        compare(laneBadge.repairer, repairer, "wired to the page's repair controller too");
+        tryVerify(() => laneBadge.visible, 60000, "the badge shows on the lane");
+        compare(laneBadge.damageState, "damaged");
+    }
+
     // The badge's repair is read on the page (#366 review): while it runs
     // the page says so, a refusal is shown with what happened and why, and
     // a run that lands says its outcome. With the page's Connections to its
