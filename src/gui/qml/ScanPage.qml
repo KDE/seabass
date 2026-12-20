@@ -2554,7 +2554,7 @@ Page {
             }
             if (engineMissing) {
                 lines.push(qsTr("Run Sync after %1 Export first to bring the track into the %2.")
-                    .arg(FormatLabels.rekordbox, FormatLabels.engineDjLibrary));
+                    .arg(FormatLabels.rekordbox).arg(FormatLabels.engineDjLibrary));
             }
             if (pioneerMissing) {
                 lines.push(qsTr("Export the track to this stick from rekordbox first to bring it into %1.")
