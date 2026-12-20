@@ -92,6 +92,34 @@ std::vector<seabass::domain::Track> tracksOf(const std::vector<std::pair<std::st
     return out;
 }
 
+// "DC" in the folder "AC" and a top-level "AC/DC" have one path and are two
+// playlists (#324): each is listed, with its own tracks, and they compare.
+void testTwoPlaylistsOfOnePath()
+{
+    auto tracks = tracksOf({{"AC/DC", {"x", "y"}}, {"Other", {"x"}}});
+    for (auto &track : tracks) {
+        for (auto &membership : track.playlists) {
+            if (membership.name == "Other") {
+                membership.titles = {"Other"};
+            } else if (track.sourceId == "x") {
+                membership.titles = {"AC", "DC"};
+            } else {
+                membership.titles = {"AC/DC"};
+            }
+        }
+    }
+    const QString inFolder = QStringLiteral("AC/DC (DC in AC)");
+    const QString atTop = QStringLiteral("AC/DC (top level)");
+    PlaylistDiffController controller;
+    controller.setTracksForTesting(std::move(tracks));
+    assert((controller.playlistNamesA() == QStringList{inFolder, atTop, QStringLiteral("Other")}));
+    controller.setPlaylistA(inFolder);
+    controller.setPlaylistB(atTop);
+    assert(controller.onlyInAText() == QStringLiteral("Artist x - Title x"));
+    assert(controller.onlyInBText() == QStringLiteral("Artist y - Title y"));
+    assert(controller.sharedCount() == 0);
+}
+
 // Duplicate entries, common in rekordbox playlists: an extra copy on B's
 // side is a track only B has, never a silent move.
 void testExtraCopyInB()
@@ -605,6 +633,7 @@ int main(int argc, char **argv)
     assert(controller.onlyACount() == 0 && controller.onlyBCount() == 0 && controller.movedCount() == 0);
 
     testAcrossCatalogs(pioneer, engineLibrary);
+    testTwoPlaylistsOfOnePath();
     testExtraCopyInB();
     testExtraCopyInAAndPartners();
     testLongPlaylistsDiffOffTheGuiThread();

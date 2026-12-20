@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "application/path_key.hpp"
+#include "domain/playlist_names.hpp"
 #include "domain/track_matching.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/library_catalog_cache.hpp"
@@ -447,13 +448,16 @@ void PlaylistDiffController::resolveIdentities(std::map<QString, Catalog> &catal
 
 // A playlist is the tracks that name it, in membership order. The same
 // rule Browse Library's list uses: an empty playlist has no track to
-// name it, so it is not here.
+// name it, so it is not here. Two that read the same are two, by the names
+// every picker gives them (#324).
 void PlaylistDiffController::indexPlaylists(Catalog &catalog)
 {
     std::map<QString, std::vector<std::pair<int, int>>> positioned;  // name -> (position, track index)
+    domain::PlaylistNames names;
+    names.count(catalog.tracks);
     for (int i = 0; i < static_cast<int>(catalog.tracks.size()); ++i) {
         for (const auto &membership : catalog.tracks[static_cast<std::size_t>(i)].playlists) {
-            positioned[QString::fromStdString(membership.name)].emplace_back(membership.position, i);
+            positioned[QString::fromStdString(names.of(membership))].emplace_back(membership.position, i);
         }
     }
     catalog.playlists.clear();
