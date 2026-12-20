@@ -10,6 +10,7 @@
 #include "gui/stick_events.hpp"
 
 #include <QFuture>
+#include <QScopeGuard>
 
 #include <atomic>
 
@@ -104,7 +105,11 @@ void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &ide
     // may read the stick, and a stick that hangs must meet the time limit.
     // It is asked of the armed place: the stick came back at the same one.
     runRead([check = m_check, libraryIdAt = m_libraryIdAt, mountPoint = m_mountPoint,
-             libraryId = m_libraryId, rekordbox, engine, clearWhenGone] {
+             libraryId = m_libraryId, rekordbox, engine, clearWhenGone, running] {
+        // Done as soon as it returns, not only once its thread lets go of
+        // it: a return right after a check that just ended is checked, not
+        // answered "not in time".
+        const auto done = qScopeGuard([running] { *running = false; });
         if (libraryIdAt && !libraryId.isEmpty()) {
             const QString now = libraryIdAt(mountPoint);
             if (now.isEmpty()) {

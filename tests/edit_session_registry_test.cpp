@@ -820,6 +820,56 @@ int main(int argc, char **argv)
         std::cout << "case 10e (a stick back with no known place keeps the notice) OK\n";
     }
 
+    // Case 10f (#232): with no catalog paths the place is the mount point
+    // the session opened at: back there, the notice closes by itself;
+    // back at another place, it stays.
+    {
+        const fs::path stick = scratch / "quiet-mounted";
+        fs::remove_all(stick);
+        fs::create_directories(stick);
+        const QString id = QStringLiteral("lib-quiet-mounted");
+        seabass::application::DetectedStick fake;
+        fake.devicePath = "/dev/seabass-test-quiet-mounted";
+        fake.mountPoint = seabass::pathToUtf8(stick);
+        fake.label = "MOUNTED";
+        fake.mounted = true;
+        fake.identity.explicitLibraryId = id.toStdString();
+        seabass::infrastructure::media::setStandInSticksForTesting(
+            [fake] { return std::vector<seabass::application::DetectedStick>{fake}; });
+        {
+            seabass::gui::MediaController media;
+            media.detectNow();
+            EditSessionRegistry registry(lockStoreIn(locks));
+            registry.setMediaController(&media);
+            LibraryEditSession *session = registry.openSession(id, QStringLiteral("MOUNTED"));
+            assert(session->stickRoot().isEmpty() && "precondition: no catalog paths");
+            assert(seabass::application::samePath(session->mountPoint().toStdString(), seabass::pathToUtf8(stick))
+                   && "precondition: the session knows where the stick was mounted");
+            assert(session->stage(std::make_unique<NoopChange>(QStringLiteral("test:mounted"))));
+            QSignalSpy quiet(&registry, &EditSessionRegistry::stickReturnedQuietly);
+
+            emit media.stickRemoved(id, QStringLiteral("MOUNTED"));
+            assert(registry.stickRemovedSession() == session);
+            emit media.stickReturned(id, QStringLiteral("hardware"), seabass::gui::pathToQString(scratch / "elsewhere"));
+            assert(registry.stickRemovedSession() == session && "another place: the notice stays");
+            assert(quiet.count() == 0);
+            registry.acknowledgeStickReturned();
+
+            emit media.stickRemoved(id, QStringLiteral("MOUNTED"));
+            assert(registry.stickRemovedSession() == session);
+            emit media.stickReturned(id, QStringLiteral("hardware"), seabass::gui::pathToQString(stick));
+            assert(registry.stickRemovedSession() == nullptr && "back where it was mounted: the notice closes");
+            assert(quiet.count() == 1 && quiet.first().at(1).toBool());
+
+            session->discard();
+            registry.closeSession(id);
+            registry.setMediaController(nullptr);
+        }
+        seabass::infrastructure::media::setStandInSticksForTesting(nullptr);
+        fs::remove_all(stick);
+        std::cout << "case 10f (with no catalog paths the place is where the stick was mounted) OK\n";
+    }
+
     // Case 11: where a library path puts the stick root, and the quit
     // flag's signal.
     {
