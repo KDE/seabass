@@ -124,6 +124,46 @@ TestCase {
         verify(!findChild(unmounted, "syncNeededBadge").visible);
     }
 
+    // A slow stick or port the user can do something about (#351): the same
+    // role, with an advice. Each kind says what to do, a click opens USB
+    // Stick Performance, and "Writes slowly" (the stick against its own
+    // past) takes the place of any of them.
+    function test_speedAdviceBadges() {
+        const none = makeRow(makeStick({slowWrite: {}}));
+        verify(!findChild(none, "speedAdviceBadge").visible, "no advice: no badge");
+        verify(!findChild(makeRow(makeStick({})), "speedAdviceBadge").visible, "no answer yet: no badge");
+
+        const kinds = [
+            {advice: "slowStick", label: "Slow stick",
+             tip: "This stick writes about 10 MB/s, so saves and backups onto it take long. A faster stick helps."},
+            {advice: "usbTwoStick", label: "USB 2 stick",
+             tip: "This is a USB 2 stick and writes about 10 MB/s, so saves and backups onto it take long. "
+                  + "A USB 3 stick can be much faster on this computer."},
+            {advice: "slowPort", label: "Slow port",
+             tip: "Connected at USB 2 speed. Another port on this computer is faster."}];
+        for (const kind of kinds) {
+            const row = makeRow(makeStick({slowWrite: {advice: kind.advice, adviceMBps: 10.0}}));
+            const badge = findChild(row, "speedAdviceBadge");
+            verify(badge.visible, kind.advice);
+            compare(badge.label, kind.label);
+            compare(badge.tooltipText, kind.tip + "\n\nClick to open USB Stick Performance.");
+            verify(!/[\u2013\u2014]|--/.test(badge.tooltipText), "no dashes on screen");
+            verify(!findChild(row, "slowWriteBadge").visible, kind.advice + ": not the stick's own past");
+            const spy = createTemporaryObject(spyComponent, testCase, {target: row, signalName: "stickPerformanceRequested"});
+            mouseClick(badge);
+            tryCompare(spy, "count", 1, 2000);
+            compare(spy.signalArguments[0][3], "/media/MAIN");
+        }
+        // Slower than it was: that warning, and no advice beside it.
+        const both = makeRow(makeStick({slowWrite: {nowMBps: 4.3, wasMBps: 11, untilMonth: "November",
+                                                    advice: "slowStick", adviceMBps: 4.3}}));
+        verify(findChild(both, "slowWriteBadge").visible);
+        verify(!findChild(both, "speedAdviceBadge").visible, "the stick's own past wins");
+        // Not mounted: nothing to say about its speed.
+        const gone = makeRow(makeStick({mounted: false, slowWrite: {advice: "slowPort", adviceMBps: 0}}));
+        verify(!findChild(gone, "speedAdviceBadge").visible, "no badge for an unmounted stick");
+    }
+
     // "Writes slowly" (SlowWriteRole): saves in this port write at half
     // its usual speed or less. The tooltip says how slow, since when, what
     // the other port still does when there is one, and what a stick this

@@ -839,6 +839,28 @@ QVariantMap MediaController::slowWriteBadge(const domain::SlowWriteWarning &warn
     return badge;
 }
 
+QVariantMap MediaController::speedAdviceBadge(domain::StickSpeedAdvice advice, double medianBytesPerSec)
+{
+    QString kind;
+    switch (advice) {
+    case domain::StickSpeedAdvice::SlowStick:
+        kind = QStringLiteral("slowStick");
+        break;
+    case domain::StickSpeedAdvice::UsbTwoStick:
+        kind = QStringLiteral("usbTwoStick");
+        break;
+    case domain::StickSpeedAdvice::SlowPort:
+        kind = QStringLiteral("slowPort");
+        break;
+    case domain::StickSpeedAdvice::None:
+        return {};
+    }
+    QVariantMap badge;
+    badge.insert(QStringLiteral("advice"), kind);
+    badge.insert(QStringLiteral("adviceMBps"), std::round(medianBytesPerSec / 1e5) / 10.0);
+    return badge;
+}
+
 void MediaController::requestSlowWrite(const application::DetectedStick &stick, bool restart)
 {
     if (!m_slowWriteLookup || !stick.mounted || stick.isFolder || stick.mountPoint.empty()) {
@@ -853,8 +875,9 @@ void MediaController::requestSlowWrite(const application::DetectedStick &stick, 
     // Off the GUI thread: the stick's hardware is read from sysfs and the
     // history from a local file.
     auto work = [lookup = m_slowWriteLookup, mountPoint, label = stick.label](application::CancellationToken) {
-        const auto warning = lookup(mountPoint, label);
-        return warning ? slowWriteBadge(*warning, QDate::currentDate().year()) : QVariantMap();
+        const domain::StickSpeedAnswer answer = lookup(mountPoint, label);
+        return answer.warning ? slowWriteBadge(*answer.warning, QDate::currentDate().year())
+                              : speedAdviceBadge(answer.advice, answer.medianBytesPerSec);
     };
     AsyncRequest<QVariantMap>::Ending ending{
         [this, mountPoint](QVariantMap &&badge) { m_model.setSlowWrite(mountPoint, std::move(badge)); },

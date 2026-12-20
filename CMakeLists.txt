@@ -6192,6 +6192,12 @@ if(TARGET seabass_edit)
     set_tests_properties(artwork_repair_not_read_whole_test PROPERTIES LABELS "integration"
         ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1")
 
+    add_executable(stick_speed_answer_test tests/stick_speed_answer_test.cpp)
+    target_include_directories(stick_speed_answer_test PRIVATE src tests)
+    target_link_libraries(stick_speed_answer_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent
+        Qt6::Qml Qt6::Test)
+    add_test(NAME stick_speed_answer_test COMMAND stick_speed_answer_test)
+
     add_executable(stick_write_errors_test tests/stick_write_errors_test.cpp)
     target_include_directories(stick_write_errors_test PRIVATE src tests)
     target_link_libraries(stick_write_errors_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent

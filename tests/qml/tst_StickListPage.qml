@@ -431,6 +431,26 @@ TestCase {
         }
     }
 
+    // The speed advice (#351) comes the same way: through the page's copy of
+    // the model's row, at load and when it lands later.
+    function test_theSpeedAdviceBadgeFollowsTheModel() {
+        const advice = {advice: "slowPort", adviceMBps: 0};
+        for (const make of [makeStick, noLibrary]) {
+            const there = make({slowWrite: advice});
+            const loaded = makePage(makeModel([there]), {});
+            verify(findRowObject(loaded, there.mountPoint, "speedAdviceBadge").visible, there.label + ": at load");
+
+            const late = make({slowWrite: {}});
+            const model = makeModel([late]);
+            const page = makePage(model, {});
+            const badge = () => findRowObject(page, late.mountPoint, "speedAdviceBadge");
+            verify(badge() !== null);
+            compare(badge().visible, false, late.label + ": no answer yet");
+            model.set(0, {slowWrite: advice});
+            tryCompare(badge(), "visible", true, 2000, late.label + ": the answer landed");
+        }
+    }
+
     // A card below the fold is scrolled into view before a test clicks
     // it (Live.scrollIntoView): a click at the centre of a card outside
     // the pane lands on nothing. A short window, as a laptop with the

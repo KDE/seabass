@@ -59,7 +59,8 @@ std::optional<StickWriteKey> stickWriteKeyFor(const std::string &stickRoot, cons
     if (info.identifierIsFallback || info.stickIdentifier.empty()) {
         return std::nullopt;
     }
-    return StickWriteKey{info.stickIdentifier, domain::StickPort{info.usbPort, info.usbSpeedMbps}};
+    return StickWriteKey{info.stickIdentifier, domain::StickPort{info.usbPort, info.usbSpeedMbps}, info.usbGeneration,
+                         info.computerHasFasterPort};
 }
 
 SaveContext::StickWriteCosts loadStickWriteCosts(const StickWriteKey &key)
@@ -135,6 +136,29 @@ std::optional<domain::SlowWriteWarning> slowWriteWarningFor(const StickWriteKey 
         qCWarning(lcWriteSpeed) << "could not read the write speed history:" << e.what();
         return std::nullopt;
     }
+}
+
+domain::StickSpeedAnswer stickSpeedAnswerFor(const StickWriteKey &key)
+{
+    domain::StickSpeedAnswer answer;
+    try {
+        const auto samples = infrastructure::local::StickWriteSpeedHistory().forStick(key.stickIdentifier);
+        answer.warning = domain::slowWriteWarningFor(samples, key.where, nowUtc());
+        domain::StickSpeedFacts facts;
+        facts.linkMbps = key.where.usbSpeedMbps;
+        facts.stick = key.generation;
+        facts.computerHasFasterPort = key.computerHasFasterPort;
+        facts.slowerThanItWas = answer.warning.has_value();
+        int saves = 0;
+        facts.medianBytesPerSec = domain::recentMedian(samples, key.where, domain::WriteSpeedSample::kWrite,
+                                                       domain::kWriteSpeedMedianOf, &saves);
+        facts.saves = saves;
+        answer.advice = domain::stickSpeedAdviceFor(facts);
+        answer.medianBytesPerSec = facts.medianBytesPerSec.value_or(0.0);
+    } catch (const std::exception &e) {
+        qCWarning(lcWriteSpeed) << "could not read the write speed history:" << e.what();
+    }
+    return answer;
 }
 
 }  // namespace seabass::gui

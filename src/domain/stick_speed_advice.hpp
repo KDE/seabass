@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "domain/stick_performance.hpp"
+#include "domain/stick_write_speed.hpp"
 
 namespace seabass::domain
 {
@@ -64,5 +65,15 @@ constexpr double kSlowSaveBytesPerSec = 15.0e6;
 // Saves needed before a stick's median says anything.
 constexpr int kSlowSaveMinSaves = 3;
 StickSpeedAdvice stickSpeedAdviceFor(const StickSpeedFacts &facts);
+
+// What the stick card is told of a stick's speed: the stick against its own
+// past (the "Writes slowly" warning), else the advice, with the median the
+// saves wrote at for its text.
+struct StickSpeedAnswer
+{
+    std::optional<SlowWriteWarning> warning;
+    StickSpeedAdvice advice = StickSpeedAdvice::None;
+    double medianBytesPerSec = 0.0;
+};
 
 }  // namespace seabass::domain

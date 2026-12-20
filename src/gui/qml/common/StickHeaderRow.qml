@@ -110,6 +110,30 @@ Rectangle {
             + "\n\nClick to open USB Stick Performance.";
         return text;
     }
+    // A slow stick or port the user can do something about (#351): the same
+    // role holds it when the stick is not slower than it was, with
+    // advice "slowStick", "usbTwoStick" or "slowPort" and adviceMBps.
+    readonly property string speedAdvice: root.hasRow && root.row.slowWrite && root.row.slowWrite.advice !== undefined
+        && root.slowWrite === null ? String(root.row.slowWrite.advice) : ""
+    readonly property string speedAdviceLabel: root.speedAdvice === "slowStick" ? "Slow stick"
+        : root.speedAdvice === "usbTwoStick" ? "USB 2 stick" : root.speedAdvice === "slowPort" ? "Slow port" : ""
+    readonly property string speedAdviceTooltip: {
+        const mbps = root.hasRow && root.row.slowWrite && root.row.slowWrite.adviceMBps !== undefined
+            ? Number(root.row.slowWrite.adviceMBps).toFixed(0) : "";
+        if (root.speedAdvice === "slowStick") {
+            return "This stick writes about " + mbps + " MB/s, so saves and backups onto it take long. A faster stick helps."
+                + "\n\nClick to open USB Stick Performance.";
+        }
+        if (root.speedAdvice === "usbTwoStick") {
+            return "This is a USB 2 stick and writes about " + mbps + " MB/s, so saves and backups onto it take long. "
+                + "A USB 3 stick can be much faster on this computer.\n\nClick to open USB Stick Performance.";
+        }
+        if (root.speedAdvice === "slowPort") {
+            return "Connected at USB 2 speed. Another port on this computer is faster."
+                + "\n\nClick to open USB Stick Performance.";
+        }
+        return "";
+    }
     readonly property bool isSdCard: root.hasRow && root.row.isSdCard === true
     // "", "switch", "filesystem" or "worn": DetectedStickListModel's
     // TroubleRole (#364).
@@ -397,6 +421,18 @@ Rectangle {
                                 onClicked: root.libraryHealthRequested(
                                     root.label, root.hasRow ? String(root.row.rekordboxPath || "") : "",
                                     root.hasRow ? String(root.row.enginePath || "") : "")
+                            }
+                            StatusBadge {
+                                objectName: "speedAdviceBadge"
+                                visible: root.mounted && root.speedAdvice.length > 0
+                                label: root.speedAdviceLabel
+                                badgeColor: Theme.warnIcon
+                                iconName: "dialog-warning"
+                                clickable: true
+                                tooltipText: root.speedAdviceTooltip
+                                onClicked: root.stickPerformanceRequested(
+                                    root.label, root.hasRow ? String(root.row.rekordboxPath || "") : "",
+                                    root.hasRow ? String(root.row.enginePath || "") : "", root.mountPoint)
                             }
                             StatusBadge {
                                 objectName: "slowWriteBadge"

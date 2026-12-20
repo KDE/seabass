@@ -253,7 +253,7 @@ void EditSessionRegistry::setMediaController(QObject *controller)
         // "Writes slowly" on the stick card, from what saves measured.
         m_mediaController->setSlowWriteLookup([](const std::string &stickRoot, const std::string &stickLabel) {
             const auto key = stickWriteKeyFor(stickRoot, stickLabel);
-            return key ? slowWriteWarningFor(*key) : std::nullopt;
+            return key ? stickSpeedAnswerFor(*key) : domain::StickSpeedAnswer();
         });
         m_mediaController->setStickTroubleLookup(stickTroubleNow);
     }

@@ -67,6 +67,20 @@ int main(int argc, char **argv)
         check(!badge.contains("otherMBps"), "no other port, no otherMBps");
     }
 
+    std::cout << "speedAdviceBadge: one kind each, nothing for none\n";
+    {
+        using seabass::domain::StickSpeedAdvice;
+        const QVariantMap slowStick = MediaController::speedAdviceBadge(StickSpeedAdvice::SlowStick, 9.96e6);
+        check(slowStick.value("advice").toString() == "slowStick", "slow stick");
+        check(slowStick.value("adviceMBps").toDouble() == 10.0, "9.96 MB/s reads 10.0");
+        check(!slowStick.contains("nowMBps"), "not mistaken for the stick's own past");
+        check(MediaController::speedAdviceBadge(StickSpeedAdvice::UsbTwoStick, 8.0e6).value("advice").toString() == "usbTwoStick",
+              "USB 2 stick");
+        check(MediaController::speedAdviceBadge(StickSpeedAdvice::SlowPort, 0.0).value("advice").toString() == "slowPort",
+              "slow port");
+        check(MediaController::speedAdviceBadge(StickSpeedAdvice::None, 5.0e6).isEmpty(), "none: no badge");
+    }
+
     std::cout << "slowWriteBadge: another year, another port\n";
     {
         SlowWriteWarning w;

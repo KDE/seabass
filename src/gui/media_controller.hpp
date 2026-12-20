@@ -28,6 +28,7 @@
 #include "application/ports/removable_media_mounter.hpp"
 #include "domain/stick_trouble.hpp"
 #include "gui/latest_answer.hpp"
+#include "domain/stick_speed_advice.hpp"
 #include "domain/stick_write_speed.hpp"
 
 namespace seabass::gui
@@ -352,8 +353,8 @@ public:
     // the edit library, so the edit session registry hands it in. Until
     // then, and for a stick the lookup knows nothing of, no badge. Setting
     // it asks every listed stick.
-    using SlowWriteLookup = std::function<std::optional<domain::SlowWriteWarning>(const std::string &stickRoot,
-                                                                                 const std::string &stickLabel)>;
+    using SlowWriteLookup =
+        std::function<domain::StickSpeedAnswer(const std::string &stickRoot, const std::string &stickLabel)>;
     void setSlowWriteLookup(SlowWriteLookup lookup);
     // What is wrong with a stick that takes no writes
     // (gui/edit/stick_trouble_notes.hpp), handed in the same way. Called
@@ -369,6 +370,10 @@ public:
     // the year when that is not `currentYear`: "November 2025"). Public
     // for tests.
     static QVariantMap slowWriteBadge(const domain::SlowWriteWarning &warning, int currentYear);
+    // The advice's badge (#351): "advice" is "slowStick", "usbTwoStick" or
+    // "slowPort", "adviceMBps" what the saves wrote at (one decimal place);
+    // empty for none. Public for tests.
+    static QVariantMap speedAdviceBadge(domain::StickSpeedAdvice advice, double medianBytesPerSec);
     // How often a listed stick's export.pdb and m.db are stat'ed for a
     // change made outside Seabass while it stays mounted (rekordbox
     // exported onto it, a player wrote m.db): a change restarts that
