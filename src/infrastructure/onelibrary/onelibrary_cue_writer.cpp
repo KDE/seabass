@@ -1933,16 +1933,6 @@ bool OneLibraryCueWriter::addToPlaylist(const std::string &playlistPath, const s
 bool OneLibraryCueWriter::addToPlaylistById(int64_t playlistId, const std::string &filePath)
 {
     checkNotStale();
-    {
-        SqlCipherStatement there(writeConnection(), "SELECT attribute FROM playlist WHERE playlist_id = ?");
-        there.bindInt64(1, playlistId);
-        if (!there.step()) {
-            throw std::runtime_error("onelibrary: no playlist " + std::to_string(playlistId));
-        }
-        if (there.columnInt64(0) == 1) {
-            throw std::runtime_error("onelibrary: playlist " + std::to_string(playlistId) + " is a folder");
-        }
-    }
     return appendToPlaylist(playlistId, filePath);
 }
 
@@ -1950,6 +1940,17 @@ bool OneLibraryCueWriter::appendToPlaylist(int64_t playlistId, const std::string
 {
     const std::string contentPath = toContentPath(m_stickRoot, filePath);
     SqlCipherDb &db = writeConnection();
+    {
+        // A folder takes no tracks, whichever way the caller found it (#361).
+        SqlCipherStatement there(db, "SELECT attribute, coalesce(name, '') FROM playlist WHERE playlist_id = ?");
+        there.bindInt64(1, playlistId);
+        if (!there.step()) {
+            throw std::runtime_error("onelibrary: no playlist " + std::to_string(playlistId));
+        }
+        if (there.columnInt64(0) == 1) {
+            throw std::runtime_error("onelibrary: \"" + there.columnText(1) + "\" is a folder, so no track was added to it");
+        }
+    }
     const std::vector<int64_t> contentIds = contentIdsAt(db, contentPath);
     if (contentIds.empty()) {
         throw OneLibraryRowMissing("onelibrary: no content row lists " + filePath);

@@ -165,6 +165,19 @@ int main(int argc, char **argv)
         }
         assert(refused);
     }
+    // A folder takes no tracks, by its path as by its id (#361): refused,
+    // and no entry written against it (the comparison below covers both).
+    for (const bool byId : {false, true}) {
+        bool refused = false;
+        try {
+            const std::string f = file("Nouvel Artiste", "Nouvel Album", "b01.mp3");
+            (void)(byId ? w.addToPlaylistById(3, f) : w.addToPlaylist("F1", f));
+        } catch (const std::runtime_error &e) {
+            refused = std::string(e.what()).find("\"F1\" is a folder") != std::string::npos;
+        }
+        assert(refused && "a folder takes no tracks");
+        assert(w.playlistContentById(3).empty() && "nothing written against the folder");
+    }
     assert(same(describe(w), expected.at(3), 3));
     std::cout << "step 3 (a folder with a playlist; duplicates and non-folders refused) OK\n";
 
