@@ -206,7 +206,7 @@ int main()
                   << " pulls caught the undo before it finished\n";
         assert(pulledMidUndo > 0 && "the sweep pulls the stick mid-undo somewhere");
         std::cout << "  " << halfUndone << " of those left the stick half undone, which the second undo then finished\n";
-        assert(halfUndone > 0 && "the sweep meets an undo that is part done, or it proves nothing about repeating it");
+        assert(halfUndone > 0 && "the sweep meets an undo that is part done, or it proves nothing about repeating it; this pins today's behaviour (a pulled stick leaves the undo half done): relax it if Undo becomes atomic");
         assert(problems == 0 && "every pull leaves whole files, and Undo can be repeated until it is done");
     }
     std::cout << "pulled_undo_sweep: an undo pulled at every step leaves whole files and can be repeated\n";
