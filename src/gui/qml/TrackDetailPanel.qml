@@ -199,6 +199,10 @@ Pane {
     property var trackEditController: null
     property string rekordboxPath: ""
     property string enginePath: ""
+    // Analyse again for the waveform's Damaged badge (#366), staged into the
+    // same session and written by the page's Save. Optional: without it the
+    // badge offers nothing to do.
+    property var repairer: null
     readonly property bool canEditTrack: panel.trackEditController !== null && panel.trackFilePath.length > 0
         && panel.trackStreamingSource.length === 0
     // What the pane shows: the staged value when there is one.
@@ -968,6 +972,27 @@ Pane {
                 // Loops always need a hot slot -- see the
                 // combo's own visibility below.
                 cueKindCombo.currentIndex = 0;
+            }
+            // The waveform's file is damaged (#366): the badge on the
+            // waveform, but only where none is drawn, so a track with a
+            // waveform never starts a check.
+            DamagedWaveformBadge {
+                objectName: "trackDetailDamagedWaveformBadge"
+                anchors.right: parent.right
+                anchors.top: parent.top
+                state: {
+                    DamagedAnalysisMarks.revision;
+                    return !waveformView.hasWaveform && panel.trackFilePath.length > 0
+                        ? DamagedAnalysisMarks.stateFor(panel.trackFormat || "", panel.trackLibraryPath || "",
+                                                       panel.trackFilePath)
+                        : "";
+                }
+                filePath: panel.trackFilePath
+                rekordboxPath: panel.rekordboxPath
+                enginePath: panel.enginePath
+                repairer: panel.repairer
+                experimental: panel.appSettingsController !== null
+                    && panel.appSettingsController.experimentalFeaturesEnabled === true
             }
         }
 

@@ -282,6 +282,10 @@ ApplicationWindow {
             // The save may have rewritten the stick's analysis ledger: the
             // damaged-audio patches on the rows open now are asked again.
             DamagedAudioMarks.refresh();
+            // The save may have rewritten analysis files (Analyse again,
+            // Restore original analysis): the Damaged badges on the waveforms
+            // open now are asked again.
+            DamagedAnalysisMarks.refresh();
             if (EditSessionRegistry.quitAfterSave && !EditSessionRegistry.anyWriting) {
                 quitSummaryDialog.show(summary);
             }

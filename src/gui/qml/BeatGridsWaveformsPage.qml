@@ -60,6 +60,14 @@ Page {
         id: realController
         objectName: "beatGridsController"
     }
+    // Analyse again for a waveform's Damaged badge (#366), staged into the
+    // same session as the page's other changes and written by its Save.
+    // Experimental, as Analyse again is; the app's setting is bound here.
+    TrackImportController {
+        id: repairer
+        experimentalEnabled: root.appSettingsController !== null
+            && root.appSettingsController.experimentalFeaturesEnabled === true
+    }
 
     Component.onCompleted: root.controller.load(root.rekordboxPath, root.enginePath)
     // Back in front after another page saved to this stick (the link below
@@ -964,6 +972,29 @@ Page {
                                     root.openZoom(trackRow.analysisId, "rekordbox");
                                 }
                             }
+                            // The waveform's file is damaged (#366): the
+                            // badge on the lane, but only where no waveform
+                            // is drawn, so a lane with one never starts a
+                            // check.
+                            DamagedWaveformBadge {
+                                objectName: "rekordboxLaneDamagedBadge"
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                state: {
+                                    DamagedAnalysisMarks.revision;
+                                    const t = trackRow.playTrack;
+                                    return !rekordboxLane.hasWaveform && (t.filePath || "").length > 0
+                                        ? DamagedAnalysisMarks.stateFor(t.format || "rekordbox",
+                                                                        t.libraryPath || root.rekordboxPath, t.filePath)
+                                        : "";
+                                }
+                                filePath: trackRow.playTrack.filePath || ""
+                                rekordboxPath: root.rekordboxPath
+                                enginePath: root.enginePath
+                                repairer: repairer
+                                experimental: root.appSettingsController !== null
+                                    && root.appSettingsController.experimentalFeaturesEnabled === true
+                            }
                         }
                         Label {
                             Layout.fillWidth: true
@@ -1121,6 +1152,28 @@ Page {
                                 if (rowWaveform.opensZoom) {
                                     root.openZoom(trackRow.analysisId, "both");
                                 }
+                            }
+                            // The waveform's file is damaged (#366): the
+                            // badge on the row's own waveform, as on the
+                            // lane above.
+                            DamagedWaveformBadge {
+                                objectName: "rowWaveformDamagedBadge"
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                state: {
+                                    DamagedAnalysisMarks.revision;
+                                    const t = trackRow.playTrack;
+                                    return !rowWaveform.hasWaveform && (t.filePath || "").length > 0
+                                        ? DamagedAnalysisMarks.stateFor(t.format || "rekordbox",
+                                                                        t.libraryPath || root.rekordboxPath, t.filePath)
+                                        : "";
+                                }
+                                filePath: trackRow.playTrack.filePath || ""
+                                rekordboxPath: root.rekordboxPath
+                                enginePath: root.enginePath
+                                repairer: repairer
+                                experimental: root.appSettingsController !== null
+                                    && root.appSettingsController.experimentalFeaturesEnabled === true
                             }
                         }
                     },

@@ -4905,6 +4905,20 @@ if(TARGET seabass_edit)
     add_test(NAME damaged_audio_view_test COMMAND damaged_audio_view_test)
     set_tests_properties(damaged_audio_view_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # What the waveform views' Damaged badge asks of a track's analysis files
+    # (#366), read off the GUI thread and kept per track until a save.
+    add_executable(damaged_analysis_view_test
+        src/gui/damaged_analysis_view.hpp
+        src/gui/damaged_analysis_view.cpp
+        tests/damaged_analysis_view_test.cpp
+    )
+    target_include_directories(damaged_analysis_view_test PRIVATE src tests)
+    target_compile_definitions(damaged_analysis_view_test PRIVATE SEABASS_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\")
+    target_link_libraries(damaged_analysis_view_test PRIVATE seabass_gui_stick_events_testing seabass_edit Qt6::Core
+        Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME damaged_analysis_view_test COMMAND damaged_analysis_view_test)
+    set_tests_properties(damaged_analysis_view_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     add_executable(playlist_diff_controller_test
         src/gui/playlist_diff_controller.cpp
         tests/playlist_diff_controller_test.cpp

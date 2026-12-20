@@ -50,6 +50,17 @@ struct AnlzScanResult
     bool stickGone = false;
 };
 
+// `file` if it is broken. `mayBeMissing`: not there is no fault. Exposed for
+// a single file's check (a track's waveform badge, #366); scanAnlzFiles()
+// uses the same.
+std::optional<BrokenAnlzFile> brokenAnlzFile(const std::filesystem::path &file, bool mayBeMissing,
+                                             std::size_t &filesRead);
+
+// One named analysis file (a .DAT path under the stick) with its siblings:
+// the broken ones among its .DAT, .EXT and .2EX. An .EXT or .2EX that is
+// not there beside its .DAT is none: many exports have none.
+std::vector<BrokenAnlzFile> brokenAnlzSiblingsOf(const std::filesystem::path &dat, std::size_t &filesRead);
+
 // Reads every analysis file the rows of `libraries` (those of one stick,
 // mounted at `stickRoot`) name, each once, and says which are broken. An
 // .EXT or .2EX that is not there beside its .DAT is none: many exports have

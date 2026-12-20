@@ -21,11 +21,8 @@ namespace seabass::infrastructure::rekordbox
 
 namespace fs = std::filesystem;
 
-namespace
-{
-
 // `file` if it is broken. `mayBeMissing`: not there is no fault.
-std::optional<BrokenAnlzFile> brokenAnlz(const fs::path &file, bool mayBeMissing, std::size_t &filesRead)
+std::optional<BrokenAnlzFile> brokenAnlzFile(const fs::path &file, bool mayBeMissing, std::size_t &filesRead)
 {
     using State = BrokenAnlzFile::State;
     const std::string path = pathToUtf8(file);
@@ -49,7 +46,18 @@ std::optional<BrokenAnlzFile> brokenAnlz(const fs::path &file, bool mayBeMissing
     return BrokenAnlzFile{path, State::Damaged, {}};
 }
 
-}  // namespace
+std::vector<BrokenAnlzFile> brokenAnlzSiblingsOf(const fs::path &dat, std::size_t &filesRead)
+{
+    std::vector<BrokenAnlzFile> broken;
+    for (const char *extension : {"DAT", "EXT", "2EX"}) {
+        const bool isDat = extension[0] == 'D';
+        const fs::path file = isDat ? dat : fs::path(dat).replace_extension(extension);
+        if (auto one = brokenAnlzFile(file, !isDat, filesRead)) {
+            broken.push_back(std::move(*one));
+        }
+    }
+    return broken;
+}
 
 AnlzScanResult scanAnlzFiles(const std::vector<const std::vector<domain::Track> *> &libraries,
                              const fs::path &stickRoot, const std::function<bool()> &stop,
@@ -87,12 +95,8 @@ AnlzScanResult scanAnlzFiles(const std::vector<const std::vector<domain::Track> 
         }
         TrackWithBrokenAnlz found;
         for (const fs::path &dat : track.dats) {
-            for (const char *extension : {"DAT", "EXT", "2EX"}) {
-                const bool isDat = extension[0] == 'D';
-                const fs::path file = isDat ? dat : fs::path(dat).replace_extension(extension);
-                if (auto broken = brokenAnlz(file, !isDat, result.filesRead)) {
-                    found.files.push_back(std::move(*broken));
-                }
+            for (BrokenAnlzFile &broken : brokenAnlzSiblingsOf(dat, result.filesRead)) {
+                found.files.push_back(std::move(broken));
             }
         }
         if (!found.files.empty()) {

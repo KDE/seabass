@@ -6644,6 +6644,28 @@ Page {
                                     revision: playbackController.analysisRevision
                                     cues: trackDelegate.cues
                                 }
+                                // The waveform's file is damaged (#366): the
+                                // badge on the lane, but only where a
+                                // waveform is wanted and none was drawn, so a
+                                // row with a waveform never starts a check.
+                                DamagedWaveformBadge {
+                                    objectName: "rowDamagedWaveformBadge"
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    state: {
+                                        DamagedAnalysisMarks.revision;
+                                        return waveStrip.wanted && !waveStrip.ready
+                                            && trackDelegate.filePath.length > 0
+                                            ? DamagedAnalysisMarks.stateFor(root.format, root.currentPath(),
+                                                                           trackDelegate.filePath)
+                                            : "";
+                                    }
+                                    filePath: trackDelegate.filePath
+                                    rekordboxPath: root.rekordboxPath
+                                    enginePath: root.enginePath
+                                    repairer: root.trackImportController
+                                    experimental: root.trackImportEnabled
+                                }
                             }
                         }
 
@@ -7124,6 +7146,7 @@ Page {
             addCueController: addCueController
             playbackController: root.playbackController
             trackEditController: root.hasTrackEditing ? root.trackEditController : null
+            repairer: root.trackImportController
             rekordboxPath: root.rekordboxPath
             enginePath: root.enginePath
             format: root.format

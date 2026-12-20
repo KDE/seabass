@@ -81,6 +81,7 @@ set(SEABASS_GUI_QML_FILES
     qml/common/Heartbeat.qml
     qml/common/InfoButton.qml
     qml/common/DamagedAudioBadge.qml
+    qml/common/DamagedWaveformBadge.qml
     qml/common/MessageDialog.qml
     qml/common/MetadataListToolbar.qml
     qml/common/MetadataTrackDelegate.qml
@@ -327,6 +328,8 @@ set(SEABASS_GUI_SOURCES
     original_analysis_view.cpp
     damaged_audio_view.hpp
     damaged_audio_view.cpp
+    damaged_analysis_view.hpp
+    damaged_analysis_view.cpp
     library_consistency_controller.hpp
     library_consistency_controller.cpp
     beat_grids_controller.hpp
