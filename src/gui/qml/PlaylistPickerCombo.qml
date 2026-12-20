@@ -177,7 +177,11 @@ ComboBox {
         font: root.font
         text: root.currentText
     }
-    ToolTip.visible: root.hovered && !root.popup.visible && fieldName.advanceWidth > root.contentItem.width
+    // A HoverHandler, as the rows have: the ComboBox's own hovered follows the platform's "use hover effects"
+    // hint, which is off under the offscreen platform on a Mac (and for a touch screen), and the name then
+    // never showed whole.
+    HoverHandler { id: fieldHover }
+    ToolTip.visible: fieldHover.hovered && !root.popup.visible && fieldName.advanceWidth > root.contentItem.width
     ToolTip.delay: 400
     ToolTip.text: root.currentText
     displayText: root.typedFilter.length > 0 ? qsTr("Filter: %1").arg(root.typedFilter) : root.currentText
