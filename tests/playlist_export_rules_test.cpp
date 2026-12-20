@@ -228,6 +228,12 @@ void twinsRefused()
     const FoundPlaylist one = findPlaylist({{"rekordbox", {node({"A"}, true), node({"A", "B"})}}}, "A/B");
     require(one.refusal.empty() && one.titles == std::vector<std::string>{"A", "B"} && one.holding.count("rekordbox"),
             "one playlist of the name: found by its titles");
+    // Named as Browse lists two of one path, it says which one (#324).
+    const FoundPlaylist top = findPlaylist({{"engine", {node({"A"}, true), node({"A", "B"}, false, 1), node({"A/B"}, false, 2)}}},
+                                           "A/B (top level)");
+    require(top.refusal.empty() && top.titles == std::vector<std::string>{"A/B"} && top.ids.count("engine") == 1
+                && top.ids.at("engine") == 2,
+            "listed with its place: that one is found");
     std::cout << "two playlists of one name: refused OK\n";
 }
 

@@ -20,6 +20,7 @@
 #include "application/ports/track_tag_reader.hpp"
 #include "application/use_cases/collapse_catalog_rows.hpp"
 #include "domain/cue_tolerance.hpp"
+#include "domain/playlist_choice.hpp"
 #include "domain/product_names.hpp"
 #include "domain/stick_track_matching.hpp"
 #include "domain/sync_planning.hpp"
@@ -143,7 +144,9 @@ FoundPlaylist findPlaylist(const std::vector<std::pair<std::string, std::vector<
     for (const auto &[format, nodes] : nodesBy) {
         std::vector<const PlaylistPathsRead::Node *> named;
         for (const PlaylistPathsRead::Node &node : nodes) {
-            if (node.path == playlist && !(node.folder && format != "engine")) {
+            // Listed by its path and its place, it is that one of several.
+            if ((node.path == playlist || domain::playlistPathListedAs(playlist, node.titles) != playlist)
+                && !(node.folder && format != "engine")) {
                 named.push_back(&node);
             }
         }
@@ -586,6 +589,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     }
     prepared.playlistTitles = found.titles;
     const std::set<std::string> &holding = found.holding;
+    const std::string foundPath = domain::playlistPathListedAs(request.playlist, found.titles);
     for (const std::string &format : found.otherTitles) {
         prepared.warnings.push_back(domain::catalogDisplayName(format) + " has a different playlist that also reads \""
                                     + request.playlist
@@ -612,7 +616,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 for (const domain::PlaylistMembership &membership : row.playlists) {
                     const bool ofThisNode = membership.playlistId != 0
                                                 ? membership.playlistId == found.ids.at(format)
-                                                : membership.name == request.playlist;
+                                                : membership.titles.empty() ? membership.name == foundPath
+                                                                            : membership.titles == found.titles;
                     if (ofThisNode) {
                         entries.emplace_back(membership.position, row.filePath);
                     }

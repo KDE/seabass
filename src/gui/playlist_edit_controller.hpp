@@ -470,7 +470,8 @@ private:
     // caller that staged something ahead of it takes that back there.
     void lookUp(const QString &rekordboxPath, const QString &enginePath, const std::string &playlist,
                 const std::string &also, std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then,
-                bool withReach = false, std::function<void(const QString &)> refused = {});
+                bool withReach = false, std::function<void(const QString &)> refused = {},
+                const std::optional<domain::PlaylistPath> &path = {});
     // The same for a folder: what it holds (PlaylistWhereabouts::folder).
     void lookUpFolder(const QString &rekordboxPath, const QString &enginePath, const std::vector<std::string> &titles,
                       std::function<void(const PlaylistWhereabouts &)> then);
@@ -549,7 +550,8 @@ private:
     // edit of it may have been staged under.
     QStringList namesOf(const QString &shown) const;
     // Whether `path` is `folder` or spelled below it. The spelling alone:
-    // a title may hold "/", so a match only refuses, it never acts.
+    // a title may hold "/", so a match refuses an edit, or at most takes
+    // back one that waits for Save. What Save writes never goes by it.
     static bool within(const QString &path, const QString &folder);
     // The edits staged under a name at or spelled below `path`.
     std::vector<QString> editsAddressing(const QString &path) const;
@@ -648,7 +650,10 @@ private:
         std::string file;  // asked of the first path (PlaylistWhereabouts::withFile)
         std::function<void(const PlaylistWhereabouts &, const PlaylistWhereabouts &)> then;
         bool withTracks = false;  // read the first path's tracks too (PlaylistWhereabouts::tracks)
-        std::optional<domain::PlaylistPath> path;  // with them: which playlist, when its titles are known
+        // With the tracks or the reach: which playlist, when its titles are
+        // known. A rename's is the one it finds, also beside another of
+        // that path in one library.
+        std::optional<domain::PlaylistPath> path;
         bool withReach = false;  // read what a rename to `also` takes along (PlaylistWhereabouts::reach)
         std::vector<std::string> folderTitles;  // not empty: read what this folder holds instead
         std::function<void(const QString &)> refused;  // the lookup ended without `then` (see lookUp)
@@ -738,12 +743,15 @@ private:
     // The same for every removal and every move staged.
     std::vector<Edit> m_removals;
     std::vector<Edit> m_moves;
-    // Every rename staged: its change id, the path on the stick, the new.
+    // Every rename staged: its change id, the name Browse lists the
+    // playlist by, the new path, and the path on the stick: `from`, unless
+    // another playlist has that path (domain::PlaylistNames).
     struct Rename
     {
         QString id;
         QString from;
         QString to;
+        QString path;
         // The stick's paths of the playlists its tree holds in it
         // (RenameReach::inside): the ones shown under the new name too.
         // As the stick was when the rename was staged: nothing else writes

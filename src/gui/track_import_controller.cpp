@@ -24,6 +24,7 @@
 #include <memory>
 #include <utility>
 
+#include "domain/playlist_choice.hpp"
 #include "domain/track_import_plan.hpp"
 #include "gui/edit/changes/import_track_change.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
@@ -893,9 +894,17 @@ bool TrackImportController::attachSession(const QString &rekordboxPath, const QS
 }
 
 bool TrackImportController::importFiles(const QString &rekordboxPath, const QString &enginePath,
-                                        const QVariantList &files, const QString &playlist, bool create, int atIndex,
+                                        const QVariantList &files, const QString &listed, bool create, int atIndex,
                                         const QStringList &titles)
 {
+    // Browse may list it by its path and its place, beside another of that
+    // path (domain::PlaylistNames).
+    std::vector<std::string> itsTitles;
+    for (const QString &title : titles) {
+        itsTitles.push_back(title.toStdString());
+    }
+    const QString playlist =
+        create ? listed : QString::fromStdString(domain::playlistPathListedAs(listed.toStdString(), itsTitles));
     ImportRequest request;
     if (!requestFor(files, request)) {
         return false;
@@ -910,11 +919,7 @@ bool TrackImportController::importFiles(const QString &rekordboxPath, const QStr
             into.atIndex = atIndex;
         }
         if (!create && !titles.isEmpty() && titles.join(QLatin1Char('/')) == playlist) {
-            std::vector<std::string> wanted;
-            for (const QString &title : titles) {
-                wanted.push_back(title.toStdString());
-            }
-            into.wanted = domain::PlaylistPath::of(std::move(wanted));
+            into.wanted = domain::PlaylistPath::of(itsTitles);
         }
         request.playlist = into;
     }

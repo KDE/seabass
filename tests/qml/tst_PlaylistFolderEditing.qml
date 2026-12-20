@@ -1271,6 +1271,87 @@ TestCase {
         compare(scan.playlistOwnName(top), "AC/DC");
     }
 
+    // By the names the sidebar has for them: either of the two can be
+    // renamed, which is the way out, and any other edit says so and stages
+    // nothing. The rename is of that row alone, also when it is kept over a
+    // crash (#324).
+    function test_oneOfTwoPlaylistsOfOnePathIsRenamed() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantEngineSlashTwin(stick, "AC", "DC", true), "two playlists spell AC/DC");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const scan = createTemporaryObject(twinScanComponent, testCase);
+        const read = () => {
+            scan.scan("engine", engine);
+            tryCompare(scan, "busy", false, 60000);
+        };
+        const inside = "AC/DC (DC in AC)";
+        const top = "AC/DC (top level)";
+        read();
+        const file = scan.folderTracks([top])[0].filePath;
+        const refused = call => {
+            call();
+            tryCompare(edits, "busy", false, 60000);
+            verify(edits.errorMessage.indexOf("More than one playlist is called \"AC/DC\" (in Engine DJ)") === 0,
+                   edits.errorMessage);
+            compare(session.pendingCount, 0);
+        };
+        refused(() => edits.addToPlaylist(pioneer, engine, inside, file, "T", -1, "", ["AC", "DC"]));
+        refused(() => edits.removeFromPlaylist(pioneer, engine, top, file, "T", ["AC/DC"]));
+        refused(() => edits.moveInPlaylist(pioneer, engine, inside, file, "T", 0, ["AC", "DC"]));
+        refused(() => edits.deletePlaylist(pioneer, engine, top, ["AC/DC"]));
+        refused(() => edits.deletePlaylistWithTracks(pioneer, engine, top, -1, ["AC/DC"]));
+        refused(() => edits.planDeleteWithTracks(pioneer, engine, inside, ["AC", "DC"]));
+
+        const renamed = (name, to, titles) => {
+            edits.renamePlaylist(pioneer, engine, name, to, titles);
+            tryCompare(edits, "busy", false, 60000);
+        };
+        renamed(top, "Volt", ["AC/DC"]);
+        compare(edits.errorMessage, "");
+        compare(session.pendingCount, 1);
+        compare(JSON.stringify(edits.pendingRenames), JSON.stringify({[top]: "Volt"}));
+        verify(edits.isRenameStaged(top) && !edits.isRenameStaged(inside), "the rename is of one row");
+        scan.setPlaylistAliases(edits.pendingRenames);
+        compare(scan.playlistNames.filter(n => n === "Volt" || n === inside || n === top).sort().join("|"),
+                [inside, "Volt"].sort().join("|"));
+        // The other one would take its place in the list of edits.
+        renamed(inside, "Ohm", ["AC", "DC"]);
+        verify(edits.errorMessage.indexOf("Save that first") > 0, edits.errorMessage);
+        compare(JSON.stringify(edits.pendingRenames), JSON.stringify({[top]: "Volt"}));
+        // Named again, and back.
+        renamed("Volt", "Ampere", ["Volt"]);
+        compare(edits.errorMessage, "");
+        compare(JSON.stringify(edits.pendingRenames), JSON.stringify({[top]: "Ampere"}));
+
+        // Kept over a crash: the same one.
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        compare(session.pendingCount, 0);
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        compare(JSON.stringify(edits.pendingRenames), JSON.stringify({[top]: "Ampere"}));
+
+        session.save();
+        tryCompare(session, "writing", true, 5000);
+        tryVerify(() => !session.writing, 120000, "the save finishes");
+        compare(session.pendingCount, 0);
+        read();
+        compare(scan.playlistNames.filter(n => n.indexOf("AC/DC") === 0 || n === "Ampere").sort().join("|"), "AC/DC|Ampere",
+                "one playlist is left of that path, and goes by it");
+        compare(scan.playlistTrackCounts["AC/DC"], 2, "the one in the folder, with its tracks");
+        compare(scan.playlistTrackCounts["Ampere"], 1);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     // Two Engine playlists spelling "AC/DC" (one named so, one "DC" in a
     // folder "AC"): a move of that path, or into it, would have to guess
     // which one, so it is refused when asked, as a delete is, and nothing

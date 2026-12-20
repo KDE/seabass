@@ -796,7 +796,8 @@ bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, cons
     return false;
 }
 
-RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to)
+RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to,
+                        const std::vector<std::string> &titles)
 {
     RenameReach reach;
     const auto read = [&](const char *library, const std::string &catalogFile, const std::string &root) {
@@ -820,11 +821,10 @@ RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, c
         return reach;
     }
     const auto nodes = read("engine", engineDbOf(engine), engine);
-    // In any playlist spelled `from`: two of one spelling both count, as
-    // an edit cannot say which of them it means.
+    // In any playlist spelled `from`, unless the titles say which.
     const auto isInside = [&](const PlaylistPathsRead::Node &node) {
         return std::any_of(nodes.begin(), nodes.end(), [&](const PlaylistPathsRead::Node &folder) {
-            return folder.path == from && node.titles.size() > folder.titles.size()
+            return folder.path == from && (titles.empty() || folder.titles == titles) && node.titles.size() > folder.titles.size()
                 && std::equal(folder.titles.begin(), folder.titles.end(), node.titles.begin());
         });
     };

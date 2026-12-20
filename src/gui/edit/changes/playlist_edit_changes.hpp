@@ -228,7 +228,9 @@ PlaylistPathsRead playlistPathsIn(const std::string &catalog, const std::string 
 
 // What a rename of Engine's playlist at path `from` to `to` takes along
 // (#324). Engine only: in export.pdb and OneLibrary a playlist holds no
-// others, and a folder is not renamed.
+// others, and a folder is not renamed. `titles`: of the one playlist of
+// these titles, where another reads as `from` too; without them, of all
+// that do.
 struct RenameReach {
     // The paths, as the stick has them, of the playlists the tree holds
     // in it: by their titles, never because a path starts with `from`.
@@ -239,7 +241,8 @@ struct RenameReach {
     // The libraries that could not be read.
     QStringList unreadable;
 };
-RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to);
+RenameReach renameReach(const QString &pioneerRoot, const QString &enginePath, const std::string &from, const std::string &to,
+                        const std::vector<std::string> &titles = {});
 
 // #361: a "<name> tracks" playlist Seabass made on the Pioneer side holds
 // the own tracks of the Engine playlist "<name>". Moves the memberships of

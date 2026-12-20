@@ -49,6 +49,18 @@ inline std::string playlistPathAndPlace(const PlaylistMembership &membership)
     return membership.name + " (" + place + ")";
 }
 
+// The path of the playlist listed as `name`, given its titles: `name`
+// itself, unless that is playlistPathAndPlace()'s of these titles.
+inline std::string playlistPathListedAs(const std::string &name, const std::vector<std::string> &titles)
+{
+    PlaylistMembership membership;
+    for (const std::string &title : titles) {
+        membership.name += (membership.name.empty() ? "" : "/") + title;
+    }
+    membership.titles = titles;
+    return !titles.empty() && playlistPathAndPlace(membership) == name ? membership.name : name;
+}
+
 // Which playlist's tracks a whole-playlist action takes: B in the folder A
 // and a top-level "A/B" have one path, and only the titles tell them apart
 // (#324). Show it every membership of the stick first (see()); then

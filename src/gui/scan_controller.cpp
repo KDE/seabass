@@ -1590,7 +1590,7 @@ void ScanController::applyStagedPlaylistEdits(std::vector<domain::Track> &result
                                               const QString &shownName, std::set<std::string> &pendingAdditions,
                                               std::set<std::string> &pendingMoves) const
 {
-    // path-ok: #324, a playlist is its joined name here, as everywhere in Browse.
+    // The name the row has, its own also beside another of its path (m_playlistsNamed).
     const std::string playlistFilter = scannedFilter.toStdString();
     // The tracks staged into it, after the ones it has, in the order
     // they were added, as Save will write them.
