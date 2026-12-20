@@ -343,6 +343,7 @@ TestCase {
                                          + "another way, discard the staged changes with Cancel beside Save") >= 0,
                dialog.detailText);
         const takeBack = findChild(dialog, "restoreTakeBackButton");
+        compare(takeBack.text, "Discard restore", "says what it drops");
         compare(takeBack.visible, true, "Take back for the one this restore staged");
         // The plural forms.
         fake.lastRestore = {playlist: "Warm Up", track: "", staged: 1, alreadyStaged: 3, tracks: 4, leftAlone: []};

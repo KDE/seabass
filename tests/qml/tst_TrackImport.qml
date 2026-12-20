@@ -1027,6 +1027,7 @@ TestCase {
         compare(lines.count, 2);
         compare(findChild(page, "importDuplicatesButton").visible, true);
         compare(findChild(page, "importTakeBackButton").visible, true);
+        compare(findChild(page, "importTakeBackButton").text, "Discard import", "says what it drops");
         waitForRendering(page);
         if (screenshotDir && screenshotDir.length > 0) {
             grabImage(page).save(screenshotDir + "/browse_import_result.png");
@@ -1465,6 +1466,7 @@ TestCase {
         tryCompare(dialog, "opened", true);
         compare(dialog.headline, "7 tracks analysed again.");
         compare(findChild(page, "reanalysisTakeBackButton").visible, true);
+        compare(findChild(page, "reanalysisTakeBackButton").text, "Discard new analysis", "says what it drops");
         findChild(page, "reanalysisTakeBackButton").clicked();
         tryCompare(dialog, "visible", false);
         compare(JSON.stringify(fake.calls), JSON.stringify([["dropReanalysis", ""]]));

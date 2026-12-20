@@ -251,7 +251,7 @@ SeabassDialog {
             objectName: "restoreTakeBackButton"
             visible: dialog.staged > 0
             Keys.onBacktabPressed: (event) => event.accepted = cueTrackList.focusNextBox(cueTrackList.count, -1)
-            text: qsTr("Take back")
+            text: qsTr("Discard restore")
             DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
             onClicked: {
                 dialog.controller.dropStaged();

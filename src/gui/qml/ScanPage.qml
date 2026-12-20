@@ -1272,7 +1272,7 @@ Page {
             Button {
                 objectName: "importTakeBackButton"
                 visible: importResultDialog.staged + importResultDialog.added > 0
-                text: qsTr("Take back")
+                text: qsTr("Discard import")
                 DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
                 onClicked: {
                     root.trackImportController.dropStaged();
@@ -1496,7 +1496,7 @@ Page {
             Button {
                 objectName: "reanalysisTakeBackButton"
                 visible: reanalysisResultDialog.analysed > 0
-                text: qsTr("Take back")
+                text: qsTr("Discard new analysis")
                 DialogButtonBox.buttonRole: DialogButtonBox.DestructiveRole
                 onClicked: {
                     root.trackImportController.dropReanalysis(reanalysisResultDialog.playlist);
