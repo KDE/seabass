@@ -275,6 +275,28 @@ int main()
         std::cout << "case 10 (the write lock of a stick that is gone makes nothing) OK\n";
     }
 
+    // ---- 11. a root or a folder spelled with "..", "." or relatively is the same place (#308) -------------------
+    {
+        const fs::path root = scratch / "spelled-stick";
+        fs::create_directories(root / "Engine Library");
+        std::error_code ec;
+        const fs::path before = fs::current_path();
+        fs::current_path(scratch, ec);
+        assert(!ec);
+        assert(paths::makeFolderOnStick(fs::path("spelled-stick") / "Engine Library" / "Member" / "a", fs::path("spelled-stick"), ec)
+               && fs::is_directory(root / "Engine Library" / "Member" / "a") && "a relative root and folder");
+        assert(paths::makeFolderOnStick(root / "Engine Library" / ".." / "Engine Library" / "b", root / ".", ec)
+               && fs::is_directory(root / "Engine Library" / "b") && "\"..\" and \".\" in either");
+        assert(paths::makeFolderOnStick(root / "Engine Library" / "c", fs::path("spelled-stick") / "", ec)
+               && fs::is_directory(root / "Engine Library" / "c") && "a trailing separator on the root");
+        assert(paths::makeFolderOnStick(root / "Engine Library" / "e", fs::path("spelled-stick"), ec)
+               && fs::is_directory(root / "Engine Library" / "e") && "an absolute folder below a relative root");
+        assert(!paths::makeFolderOnStick(root / ".." / "left-the-root" / "d", root, ec) && !fs::exists(scratch / "left-the-root")
+               && "a folder that leaves the root through \"..\" is still refused");
+        fs::current_path(before, ec);
+        std::cout << "case 11 (the same place spelled relatively, with \"..\" or a trailing separator) OK\n";
+    }
+
     std::cout << "stick_folder_rule_test: all passed\n";
     return 0;
 }

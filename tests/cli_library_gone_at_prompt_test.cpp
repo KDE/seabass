@@ -89,7 +89,10 @@ int main(int argc, char **argv)
                 static_cast<char *>(nullptr));
         ::_exit(127);
     }
-    assert(child > 0);
+    if (child < 0) {
+        std::cerr << "FAIL: no pseudo-terminal could be made\n";
+        return 1;
+    }
 
     std::string out;
     const bool asked = readUntil(master, out, "[y/N]", 120);
@@ -109,8 +112,16 @@ int main(int argc, char **argv)
     const ssize_t written = ::write(master, answer, sizeof answer - 1);
     assert(written == static_cast<ssize_t>(sizeof answer - 1));
     (void)written;
-    readUntil(master, out, "", 120);
+    const bool ended = readUntil(master, out, "", 120);
     int status = 0;
+    if (!ended) {
+        // A CLI that does not come back must fail the test, not hold it until ctest's timeout.
+        ::kill(child, SIGKILL);
+        ::waitpid(child, &status, 0);
+        ::close(master);
+        std::cerr << "FAIL: the CLI did not end in 120 seconds after the answer; the output was:\n" << out << "\n";
+        return 1;
+    }
     ::waitpid(child, &status, 0);
     ::close(master);
 

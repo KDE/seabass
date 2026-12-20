@@ -461,12 +461,22 @@ bool makeFolderOnStick(const fs::path &folder, const fs::path &stickRoot, std::e
         // the first folder made cannot have its root made again at the mount point. Both spelled the same way
         // (no \\?\ prefix on either) before they are compared: the restore gives a long folder with the prefix
         // and its root without.
-        const fs::path relative = withoutLongPathPrefix(folder).lexically_relative(withoutLongPathPrefix(stickRoot));
+        // And absolute and normal (no "..", no ".", no trailing separator): a root named as ./stick or a folder
+        // with a ".." in it is the same place, and must not look as if it were not below the root.
+        const auto normal = [](const fs::path &path) {
+            fs::path result = fs::absolute(withoutLongPathPrefix(path)).lexically_normal();
+            if (result.filename().empty() && result.has_parent_path() && result != result.root_path()) {
+                result = result.parent_path();
+            }
+            return result;
+        };
+        const fs::path rootNormal = normal(stickRoot);
+        const fs::path relative = normal(folder).lexically_relative(rootNormal);
         if (relative.empty() || *relative.begin() == "..") {
             ec = std::make_error_code(std::errc::invalid_argument);  // not below the root
             return false;
         }
-        fs::path at = stickRoot;
+        fs::path at = rootNormal;
         for (const fs::path &part : relative) {
             if (part.empty() || part == ".") {
                 continue;

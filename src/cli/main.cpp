@@ -1066,7 +1066,7 @@ static void requireLibraryFolderThere(const std::string &catalogPath,
     // always holds its catalog.
     std::error_code ec;
     const std::filesystem::path folder = seabass::pathFromUtf8(catalogPath);
-    // (A catalog path may be the catalog file itself: that only has to exist.)
+    // (A catalog path that is a file only has to exist.)
     const bool there = std::filesystem::is_directory(folder, ec) ? !std::filesystem::is_empty(folder, ec)
                                                                  : std::filesystem::exists(folder, ec);
     const bool same = !atRead.known || seabass::infrastructure::paths::folderIdentityOf(folder) == atRead;
