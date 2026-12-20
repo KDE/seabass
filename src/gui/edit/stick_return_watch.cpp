@@ -1,0 +1,151 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "gui/edit/stick_return_watch.hpp"
+
+#include "application/path_key.hpp"
+#include "gui/async_request.hpp"
+#include "gui/edit/carry_on_check.hpp"
+#include "gui/stick_events.hpp"
+
+#include <QFuture>
+
+#include <atomic>
+
+namespace seabass::gui
+{
+
+namespace
+{
+
+// How long the check may take before it counts as "could not check": a
+// quick_check of a large Engine database on a slow stick takes a while,
+// a stick that hangs takes forever.
+constexpr int DefaultTimeLimitMs = 60000;
+
+const char *const AnotherLibrary = "the USB Stick came back with another library on it";
+const char *const UnknownLibrary = "Seabass could not tell which library is on the USB Stick";
+
+}  // namespace
+
+StickReturnWatch::StickReturnWatch(QObject *parent)
+    : QObject(parent), m_check(&stickProblemsBeforeCarryingOn)
+{
+    m_timer.setSingleShot(true);
+    m_timer.setInterval(DefaultTimeLimitMs);
+    connect(&m_timer, &QTimer::timeout, this, [this] {
+        if (m_checking) {
+            finish({"Seabass could not check the stick in time"});
+        }
+    });
+    connect(&StickEvents::instance(), &StickEvents::stickBack, this, &StickReturnWatch::onStickBack);
+}
+
+// A check still running is left to end on its own: it reads copies only,
+// and waiting here for a stick that hangs would freeze the window.
+StickReturnWatch::~StickReturnWatch() = default;
+
+void StickReturnWatch::arm(const QString &mountPoint, const QString &strongId, const QString &libraryId,
+                           const QString &rekordboxPath, const QString &enginePath)
+{
+    disarm();
+    m_armed = true;
+    m_mountPoint = mountPoint;
+    m_strongId = strongId;
+    m_libraryId = libraryId;
+    m_rekordboxPath = rekordboxPath;
+    m_enginePath = enginePath;
+}
+
+void StickReturnWatch::disarm()
+{
+    ++*m_run;
+    m_armed = false;
+    m_checking = false;
+    m_timer.stop();
+}
+
+void StickReturnWatch::onStickBack(const QString &mountPoint, const QString &identityStrength,
+                                   const QString &strongId)
+{
+    if (!m_armed || m_checking) {
+        return;
+    }
+    if (!application::samePath(mountPoint.toStdString(), m_mountPoint.toStdString())) {
+        return;
+    }
+    // An empty strength is MediaController saying "a stick nobody waited
+    // for" (#229), even when its strong id is known.
+    if (identityStrength.isEmpty() || strongId.isEmpty() || m_strongId.isEmpty() || strongId != m_strongId) {
+        // Another stick at the place, one nobody can tell apart, or one
+        // nobody waited for: the task keeps waiting for its own.
+        return;
+    }
+    if (m_previousCheckRunning && m_previousCheckRunning->load()) {
+        // The last check of this stick never came back and still holds a
+        // thread; another would only pile up behind it.
+        finish({"Seabass could not check the stick in time"});
+        return;
+    }
+
+    m_checking = true;
+    m_timer.start();
+    const int run = *m_run;
+    const std::weak_ptr<int> token = m_run;
+    const std::string rekordbox = m_rekordboxPath.toStdString();
+    const std::string engine = m_enginePath.toStdString();
+    auto running = std::make_shared<std::atomic<bool>>(true);
+    m_previousCheckRunning = running;
+    // Cleared when the work goes away: after it ran on its thread, or
+    // straight away when no thread could be had for it.
+    const std::shared_ptr<void> clearWhenGone(nullptr, [running](void *) { *running = false; });
+    // The library id is read here too, not on the GUI thread: finding it
+    // may read the stick, and a stick that hangs must meet the time limit.
+    // It is asked of the armed place: the stick came back at the same one.
+    runRead([check = m_check, libraryIdAt = m_libraryIdAt, mountPoint = m_mountPoint,
+             libraryId = m_libraryId, rekordbox, engine, clearWhenGone] {
+        if (libraryIdAt && !libraryId.isEmpty()) {
+            const QString now = libraryIdAt(mountPoint);
+            if (now.isEmpty()) {
+                return std::vector<std::string>{UnknownLibrary};
+            }
+            if (now != libraryId) {
+                // The same stick with another library on it now: what the
+                // task planned was for the one that went.
+                return std::vector<std::string>{AnotherLibrary};
+            }
+        }
+        return check(rekordbox, engine);
+    })
+        .then(this, [this, run, token](const std::vector<std::string> &problems) {
+            const auto current = token.lock();
+            if (!current || *current != run || !m_checking) {
+                return;
+            }
+            finish(problems);
+        })
+        .onFailed(this, [this, run, token] {
+            const auto current = token.lock();
+            if (!current || *current != run || !m_checking) {
+                return;
+            }
+            finish({"Seabass could not read the stick to check it"});
+        });
+}
+
+void StickReturnWatch::finish(const std::vector<std::string> &problems)
+{
+    disarm();
+    if (problems.empty()) {
+        emit cameBackClean();
+        return;
+    }
+    QStringList found;
+    for (const std::string &problem : problems) {
+        found << QString::fromStdString(problem);
+    }
+    emit cameBackWithProblems(found);
+}
+
+}  // namespace seabass::gui

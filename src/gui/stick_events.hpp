@@ -50,7 +50,9 @@ signals:
     void fileGoing(const QString &path);
     void stickGone(const QString &mountPoint);
     // Any stick: whether it is the one that went is for the listener.
-    void stickBack(const QString &mountPoint);
+    // `identityStrength` and `strongId` as announceStickBack() was given
+    // them (StickReturnWatch, #232).
+    void stickBack(const QString &mountPoint, const QString &identityStrength, const QString &strongId);
     void stickContentsChanged(const QString &stickRoot);
 
 private:

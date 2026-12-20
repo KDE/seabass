@@ -4506,6 +4506,7 @@ if(TARGET seabass_edit)
         src/gui/edit/edit_session_registry.cpp
         src/gui/edit/library_edit_session.cpp
         src/gui/edit/direct_write_hold.cpp
+        src/gui/edit/stick_return_watch.cpp
         src/gui/write_guard.cpp
         src/gui/qt_progress_reporter.hpp
     )
@@ -4694,6 +4695,13 @@ if(TARGET seabass_edit)
     target_link_libraries(prefetch_yield_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
     add_test(NAME prefetch_yield_test COMMAND prefetch_yield_test ${CMAKE_SOURCE_DIR}/tests/fixtures/anonymized_library)
     set_tests_properties(prefetch_yield_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 300)
+
+    # #232: a pulled stick's task waits for that very stick, then checks it.
+    add_executable(stick_return_watch_test tests/stick_return_watch_test.cpp)
+    target_include_directories(stick_return_watch_test PRIVATE src tests)
+    target_link_libraries(stick_return_watch_test PRIVATE seabass_gui_edit_session_testing seabass_edit Qt6::Core Qt6::Concurrent Qt6::Qml Qt6::Test)
+    add_test(NAME stick_return_watch_test COMMAND stick_return_watch_test)
+    set_tests_properties(stick_return_watch_test PROPERTIES ENVIRONMENT "SEABASS_IGNORE_REMOVABLE_MEDIA=1" TIMEOUT 120)
 
     # A save waits for another program that has a library file open (#271).
     add_executable(open_file_wait_test tests/open_file_wait_test.cpp)

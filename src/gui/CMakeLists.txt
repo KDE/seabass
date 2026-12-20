@@ -451,6 +451,8 @@ set(SEABASS_GUI_SOURCES
     edit/edit_session_registry.cpp
     edit/direct_write_hold.hpp
     edit/direct_write_hold.cpp
+    edit/stick_return_watch.hpp
+    edit/stick_return_watch.cpp
     preferences_categories.hpp
     preferences_category_names.hpp
     system_font_metrics.hpp
