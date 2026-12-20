@@ -6,6 +6,8 @@
 
 #include <optional>
 
+#include "domain/stick_performance.hpp"
+
 namespace seabass::domain
 {
 
@@ -61,10 +63,6 @@ struct StickSpeedFacts
 constexpr double kSlowSaveBytesPerSec = 15.0e6;
 // Saves needed before a stick's median says anything.
 constexpr int kSlowSaveMinSaves = 3;
-// The link speeds: USB 3's first generation is 5 Gbit/s; anything below
-// that is a USB 2 connection or slower.
-constexpr double kUsbThreeLinkMbps = 5000.0;
-
 StickSpeedAdvice stickSpeedAdviceFor(const StickSpeedFacts &facts);
 
 }  // namespace seabass::domain

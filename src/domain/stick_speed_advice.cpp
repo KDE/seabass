@@ -15,7 +15,7 @@ StickSpeedAdvice stickSpeedAdviceFor(const StickSpeedFacts &facts)
     const bool savesAreSlow = facts.saves >= kSlowSaveMinSaves && facts.medianBytesPerSec
                               && *facts.medianBytesPerSec < kSlowSaveBytesPerSec;
     const bool fasterPort = facts.computerHasFasterPort.value_or(false);
-    if (facts.linkMbps >= kUsbThreeLinkMbps) {
+    if (facts.linkMbps >= kSuperSpeedMbps) {
         return savesAreSlow ? StickSpeedAdvice::SlowStick : StickSpeedAdvice::None;
     }
     // A USB 2 connection from here on.

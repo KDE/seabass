@@ -6,6 +6,7 @@
 
 #include "domain/stick_performance.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/system/usb_sysfs.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -195,6 +196,10 @@ StickHardwareInfo readStickHardwareInfo(const std::string &mountPoint, const std
                         }
                         info.usbSpeedMbps = mbps;
                         info.usbSpeedLabel = classifySpeed(mbps);
+                        if (const char *syspath = udev_device_get_syspath(usbDev)) {
+                            info.usbGeneration = usbGenerationOf(syspath);
+                            info.computerHasFasterPort = fasterUsbSocketExists("/sys/bus/usb/devices", info.usbPort, mbps);
+                        }
                     }
                 }
             }

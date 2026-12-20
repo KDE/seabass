@@ -7,7 +7,10 @@
 #include <cstdint>
 #include <iosfwd>
 #include <string>
+#include <optional>
 #include <string_view>
+
+#include "domain/stick_speed_advice.hpp"
 
 namespace seabass::infrastructure::system
 {
@@ -52,6 +55,12 @@ struct StickHardwareInfo
     // same for the same socket. Empty where it is not read (macOS,
     // Windows) or not a USB device.
     std::string usbPort;
+    // What the stick itself can do (USB 2 only, or USB 3 whatever the port
+    // gives it) and whether this computer has a faster socket than the one
+    // in use (#351): read from sysfs on Linux, "not known" everywhere else
+    // and wherever sysfs does not say.
+    domain::StickSpeedFacts::StickGeneration usbGeneration = domain::StickSpeedFacts::StickGeneration::Unknown;
+    std::optional<bool> computerHasFasterPort;
     // Best-effort stable identifier for this specific physical stick
     // (filesystem UUID when available), so benchmark history can tell
     // "same stick, different session" apart from "different stick."

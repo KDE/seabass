@@ -721,6 +721,7 @@ add_library(seabass_core STATIC
     src/infrastructure/system/process_liveness.cpp
     src/infrastructure/system/available_memory.cpp
     src/infrastructure/system/stick_hardware_info.cpp
+    src/infrastructure/system/usb_sysfs.cpp
     src/infrastructure/zip_archive_writer.cpp
     src/infrastructure/hashing/sha256.cpp
     src/infrastructure/hashing/background_checksum.cpp
@@ -7180,6 +7181,11 @@ add_executable(stick_hardware_info_test tests/stick_hardware_info_test.cpp)
 target_include_directories(stick_hardware_info_test PRIVATE src tests)
 target_link_libraries(stick_hardware_info_test PRIVATE seabass_core)
 add_test(NAME stick_hardware_info_test COMMAND stick_hardware_info_test)
+
+add_executable(usb_sysfs_test tests/usb_sysfs_test.cpp)
+target_include_directories(usb_sysfs_test PRIVATE src tests)
+target_link_libraries(usb_sysfs_test PRIVATE seabass_core)
+add_test(NAME usb_sysfs_test COMMAND usb_sysfs_test)
 
 add_executable(find_stick_archive_test tests/find_stick_archive_test.cpp)
 target_include_directories(find_stick_archive_test PRIVATE src)
