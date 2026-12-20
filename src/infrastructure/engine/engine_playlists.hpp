@@ -396,6 +396,10 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, std::int64_
 // toTitles is part of that title.
 std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
                                 const std::vector<std::string> &toTitles);
+// The same for the playlist with this id, which another may spell the path
+// of. Throws when the id is no playlist any more.
+std::string engineRenameRefusalById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                                    const std::vector<std::string> &toTitles);
 
 // Puts the track into the playlist with this id right after the entry
 // for afterTrackId. With no anchor, or an anchor that is not in the list

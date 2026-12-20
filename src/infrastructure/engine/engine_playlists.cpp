@@ -2170,8 +2170,12 @@ int engineSmartlistsFiledUnder(const std::string &engineLibraryPath, std::int64_
     return smartlistsFiledUnderKey(db, smartlistKeyOfId(tree, playlistId));
 }
 
-std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
-                                const std::vector<std::string> &toTitles)
+namespace
+{
+
+// By its id when it is known, else by the path.
+std::string renameRefusal(const std::string &engineLibraryPath, std::optional<std::int64_t> playlistId, std::string fromPath,
+                          const std::vector<std::string> &toTitles)
 {
     if (toTitles.empty() || std::find(toTitles.begin(), toTitles.end(), std::string()) != toTitles.end()) {
         return "does not take a playlist or folder without a name; give every playlist and folder in the path a name and try again";
@@ -2182,14 +2186,17 @@ std::string engineRenameRefusal(const std::string &engineLibraryPath, const std:
     const std::string toPath = joinPlaylistPath(toTitles, toTitles.size());
     PlaylistWriter db(engineLibraryPath);
     const PlaylistTree tree = readPlaylistTree(db);
+    if (playlistId) {
+        fromPath = spelledPathOfId(tree, *playlistId);
+    }
     // renameEnginePlaylistById throws on this while writing; said now instead.
     if (fromPath != toPath && !tree.at(toPath).empty()) {
         return "already has a playlist named \"" + toPath + "\"; rename or move that one first";
     }
-    if (tree.at(fromPath).size() != 1) {
+    if (!playlistId && tree.at(fromPath).size() != 1) {
         return {};
     }
-    const std::int64_t subject = tree.at(fromPath).front();
+    const std::int64_t subject = playlistId ? *playlistId : tree.at(fromPath).front();
     // A move, as renameEnginePlaylistById takes it: the new parent's titles
     // must name exactly one playlist, and not the playlist itself or one
     // in it. Said now rather than thrown while writing, after the other
@@ -2221,6 +2228,20 @@ std::string engineRenameRefusal(const std::string &engineLibraryPath, const std:
         }
     }
     return {};
+}
+
+}  // namespace
+
+std::string engineRenameRefusal(const std::string &engineLibraryPath, const std::string &fromPath,
+                                const std::vector<std::string> &toTitles)
+{
+    return renameRefusal(engineLibraryPath, std::nullopt, fromPath, toTitles);
+}
+
+std::string engineRenameRefusalById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                                    const std::vector<std::string> &toTitles)
+{
+    return renameRefusal(engineLibraryPath, playlistId, {}, toTitles);
 }
 
 int reassignEnginePlaylistEntries(const std::string &engineLibraryPath, std::int64_t doomedTrackId,

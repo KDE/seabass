@@ -2058,6 +2058,63 @@ int main(int argc, char **argv)
         const auto again = save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "House", "House", both));
         assert(again.skippedIds.size() == 1 && "a skip is in appliedIds too");
 
+        // Two playlists of one path in every library, B in the folder "Tw"
+        // and a top-level "Tw/B": a rename that knows the titles is of that
+        // one, so either can be given another name (#324). Without titles
+        // it is refused, nothing written.
+        {
+            using Titles = std::vector<std::string>;
+            const QStringList three{QStringLiteral("rekordbox"), QStringLiteral("onelibrary"), QStringLiteral("engine")};
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+                rows.createPlaylist(rows.createPlaylist(0, "Tw", true), "B", false);
+                rows.createPlaylist(0, "Tw/B", false, std::nullopt, /*titleMayHoldSlash=*/true);
+                assert(rows.commit());
+            }
+            {
+                infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+                const auto folder = w.createPlaylistUnder(0, "Tw", true);
+                w.createPlaylistUnder(folder, "B", false);
+                w.createPlaylistUnder(0, "Tw/B", false);
+            }
+            {
+                auto db = djinterop::engine::load_database(pathToUtf8(library));
+                db.create_root_playlist("Tw").create_sub_playlist("B");
+                db.create_root_playlist("Tw/B");
+            }
+            const auto there = [&](const Titles &titles) { return playlistWhereaboutsByTitles(pioneerQ, libraryQ, titles).having; };
+            assert(there({"Tw", "B"}) == three && there({"Tw/B"}) == three);
+            const auto twin = [&](const std::string &to, Titles titles) {
+                return std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "Tw/B", to, three, std::move(titles));
+            };
+            SaveContext unsureCtx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult unsure = runSaveLoop({twin("Which", {})}, unsureCtx);
+            assert(unsure.appliedIds.isEmpty() && there({"Tw", "B"}) == three && there({"Tw/B"}) == three);
+            assert(unsure.error.contains(QStringLiteral("rename all but one")) && "which is not known");
+            const auto top = save(twin("Top", {"Tw/B"}));
+            if (!top.error.isEmpty()) {
+                std::cerr << "twin rename: " << top.error.toStdString() << "\n";
+            }
+            assert(top.error.isEmpty() && top.appliedIds.size() == 1 && top.skippedIds.isEmpty());
+            assert(there({"Top"}) == three && there({"Tw/B"}).isEmpty() && "the top-level one is renamed");
+            assert(there({"Tw", "B"}) == three && "the one in the folder keeps its name");
+            // And the other one, with a twin at the top again.
+            assert(save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "Top", "Top Solo", three, Titles{"Top"}))
+                       .appliedIds.size()
+                   == 1);
+            {
+                infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pioneer / "rekordbox" / "export.pdb"));
+                rows.createPlaylist(0, "Tw/B", false, std::nullopt, /*titleMayHoldSlash=*/true);
+                assert(rows.commit());
+                infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(pioneer)).createPlaylistUnder(0, "Tw/B", false);
+                djinterop::engine::load_database(pathToUtf8(library)).create_root_playlist("Tw/B");
+            }
+            const auto inside = save(twin("Inner", {"Tw", "B"}));
+            assert(inside.error.isEmpty() && inside.appliedIds.size() == 1);
+            assert(there({"Tw", "Inner"}) == three && there({"Tw", "B"}).isEmpty() && there({"Tw/B"}) == three);
+            std::cout << "case 20b (one of two playlists of one path is renamed, the other is not) OK\n";
+        }
+
         // A rename inside a folder whose name holds a "/": "A / B" holds
         // "Kid" in OneLibrary, renamed to "Kid2".
         oneLibraryExec("INSERT INTO playlist (playlist_id, sequenceNo, name, image_id, attribute, playlist_id_parent) VALUES "
