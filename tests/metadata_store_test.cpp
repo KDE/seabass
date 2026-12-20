@@ -2276,6 +2276,21 @@ int main()
             assert(std::abs(metadata.cuesFor(rows[0].id).at(0).positionMs - 45000.0) < 0.5);
         }
 
+        // A build that does not know the list (a 1.0.x sharing the store)
+        // writes the cues alone. A new colour or comment moves no cue: the
+        // list stays theirs.
+        rawExec(datDb, "UPDATE cues SET color = '#FF0000', comment = 'Drop' WHERE position_ms = 45000.0");
+        list = keptList();
+        assert(list && std::abs(list->at(0).positionMs - 44948.0) < 0.5 && "a colour leaves the list");
+
+        // A cue it moves leaves a list that belongs to other cues: none
+        // is read, though its rows are still there.
+        rawExec(datDb, "UPDATE cues SET position_ms = 46000.0 WHERE position_ms = 45000.0");
+        assert(!keptList().has_value() && "a list of cues another build replaced is not read");
+        assert(rawText(datDb, "SELECT COUNT(*) FROM dat_cues") == "2");
+        rawExec(datDb, "UPDATE cues SET position_ms = 45000.0 WHERE position_ms = 46000.0");
+        assert(keptList().has_value() && "the very cues back, the list is theirs again");
+
         // ...and when the new reading has none, the old list goes, as it
         // belongs to cues no longer stored.
         Track movedBare = moved;

@@ -23,7 +23,9 @@
 #include <set>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -316,6 +318,34 @@ std::string kindToText(CuePoint::Kind kind)
 CuePoint::Kind kindFromText(const std::string &text)
 {
     return text == "hot" ? CuePoint::Kind::Hot : CuePoint::Kind::Memory;
+}
+
+// What a kept .DAT list is tied to (#377): the cues stored beside it,
+// by place, number and kind, in a fixed order. Colour and comment take
+// no part: they do not move a cue. Places go in as their bits, not as
+// text, which LC_NUMERIC would spell with a comma under some locales.
+std::string cueListKey(const std::vector<CuePoint> &cues)
+{
+    const auto bits = [](double value) {
+        std::uint64_t pattern = 0;
+        std::memcpy(&pattern, &value, sizeof pattern);
+        return static_cast<unsigned long long>(pattern);
+    };
+    std::vector<std::string> lines;
+    lines.reserve(cues.size());
+    for (const CuePoint &cue : cues) {
+        char line[128];
+        std::snprintf(line, sizeof line, "%s %d %016llx %d %016llx", kindToText(cue.kind).c_str(), cue.hotCueNumber,
+                      bits(cue.positionMs), cue.isLoop ? 1 : 0, bits(cue.loopEndMs));
+        lines.emplace_back(line);
+    }
+    std::sort(lines.begin(), lines.end());
+    std::string all;
+    for (const std::string &line : lines) {
+        all += line;
+        all += '\n';
+    }
+    return hashing::toHex(hashing::Sha256::of(all));
 }
 
 std::string readWholeFile(const fs::path &path)
@@ -705,11 +735,15 @@ void MetadataStore::openAndMigrate()
     // Track::datCues (#377), with no version of their own either, for the
     // same reason. A track with a row in dat_cue_lists had its .DAT list
     // kept, empty or not; one without (every backup made before) did not,
-    // and its restore goes without the comparison.
+    // and its restore goes without the comparison. cues_key ties the list
+    // to the cues stored beside it: a build that does not know these
+    // tables (a 1.0.x sharing the store) can write other cues and leave
+    // the list, which is then no longer theirs and is not read.
     exec(m_db, R"sql(
         CREATE TABLE IF NOT EXISTS dat_cue_lists (
             track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
-            analysis_file TEXT NOT NULL
+            analysis_file TEXT NOT NULL,
+            cues_key TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS dat_cues (
             track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
@@ -1642,18 +1676,23 @@ void MetadataStore::replaceDatCues(std::int64_t trackId, const std::optional<std
     clear.bindInt64(1, trackId);
     clear.run();
     if (keep) {
-        Stmt mark(m_db, "INSERT INTO dat_cue_lists (track_id, analysis_file) VALUES (?, ?)");
+        // Keyed on the cues as stored (read back, so the key is of what a
+        // later read finds), which every caller has written by now.
+        Stmt mark(m_db, "INSERT INTO dat_cue_lists (track_id, analysis_file, cues_key) VALUES (?, ?, ?)");
         mark.bindInt64(1, trackId);
         mark.bind(2, analysisFile);
+        mark.bind(3, cueListKey(cuesFor(trackId)));
         mark.run();
     }
 }
 
 std::optional<std::vector<CuePoint>> MetadataStore::datCuesFor(std::int64_t trackId, std::string *analysisFile)
 {
-    Stmt kept(m_db, "SELECT analysis_file FROM dat_cue_lists WHERE track_id = ?");
+    Stmt kept(m_db, "SELECT analysis_file, cues_key FROM dat_cue_lists WHERE track_id = ?");
     kept.bindInt64(1, trackId);
-    if (!kept.step()) {
+    // A list whose cues were since replaced by a build that does not
+    // keep lists is not theirs: read as none.
+    if (!kept.step() || kept.columnText(1) != cueListKey(cuesFor(trackId))) {
         if (analysisFile) {
             analysisFile->clear();
         }

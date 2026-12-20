@@ -538,6 +538,7 @@ private:
     // The row's whole cue list replaced by `cues`.
     void replaceCues(std::int64_t trackId, const std::vector<domain::CuePoint> &cues, const std::string &table = "cues");
     // Track::datCues with Track::datCuesFile, or none kept (#377).
+    // Call after the track's cues are written: the list is keyed on them.
     void replaceDatCues(std::int64_t trackId, const std::optional<std::vector<domain::CuePoint>> &cues,
                         const std::string &analysisFile);
     void openAndMigrate();
