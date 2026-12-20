@@ -526,9 +526,10 @@ TestCase {
         row.parent.width = row.width + 2 * Theme.pageMargin;
         waitForRendering(row);
         compare(label.elide, Text.ElideRight);
-        verify(label.width > 0, "this row has room for part of the text");
-        verify(label.width < label.implicitWidth,
-               "the text must shorten (width " + label.width + " vs implicit " + label.implicitWidth + ")");
+        // The relayout after the narrowing lands a moment after the render (it came late once in ten
+        // runs, "width 194.86 vs implicit 194.86"): waited for, not read at once.
+        tryVerify(() => label.width > 0 && label.width < label.implicitWidth, 2000,
+                  "the text must shorten (width " + label.width + " vs implicit " + label.implicitWidth + ")");
         const labelLeft = label.mapToItem(row, 0, 0).x;
         const name = named(row, "stickLabel");
         const state = named(row, "stickStateRow");
