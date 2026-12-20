@@ -34,11 +34,16 @@ inline std::string backupDirForStickRoot(const std::string &stickRoot)
     return pathToUtf8(paths::stickBackupsDir(pathFromUtf8(stickRoot)));
 }
 
-// The stick root of a backups folder spelled as backupDirForStickRoot() makes it, "<root>/Seabass/backups";
-// empty for any other spelling (then it is not known to be on a stick).
+// The stick root of a backups folder spelled as backupDirForStickRoot() makes it, "<root>/Seabass/backups"
+// (trailing separators allowed); empty for any other spelling (then it is not known to be on a stick). A
+// backup that carries its stick root (UndoableBackup::stickRoot) does not need this.
 inline std::string stickRootForBackupDir(const std::string &backupDir)
 {
-    const std::filesystem::path dir = pathFromUtf8(backupDir);
+    std::filesystem::path dir = pathFromUtf8(backupDir);
+    // "<root>/Seabass/backups/" has an empty last name: the folder is the one before it.
+    while (!dir.empty() && dir.filename().empty() && dir.has_relative_path()) {
+        dir = dir.parent_path();
+    }
     const std::filesystem::path seabass = dir.parent_path();
     if (dir.filename() != "backups" || seabass.filename() != "Seabass") {
         return {};

@@ -25,6 +25,7 @@
 #include <system_error>
 
 #include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/stick_locks.hpp"
 #include "infrastructure/cleanup/pending_deletion_manifest.hpp"
 #include "infrastructure/logging/file_operation_log.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
@@ -161,6 +162,17 @@ int main()
         }
     }
     std::cout << "case 4 (a restore makes the folders of what it puts back on a stick only) OK\n";
+
+    // ---- 5. the stick root of a backups folder, in any spelling of its end -------------------------------
+    {
+        const fs::path root = scratch / "spelling";
+        const std::string backups = pathToUtf8(paths::stickBackupsDir(root));
+        assert(backup::stickRootForBackupDir(backups) == pathToUtf8(root));
+        assert(backup::stickRootForBackupDir(backups + "/") == pathToUtf8(root) && "a trailing separator is not another folder");
+        assert(backup::stickRootForBackupDir(backups + "//") == pathToUtf8(root));
+        assert(backup::stickRootForBackupDir(pathToUtf8(scratch / "elsewhere" / "backups")).empty() && "not spelled so: not known");
+        std::cout << "case 5 (the stick root of a backups folder, a trailing separator too) OK\n";
+    }
 
     std::cout << "stick_folder_rule_test: all passed\n";
     return 0;
