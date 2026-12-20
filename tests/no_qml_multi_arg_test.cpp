@@ -5,7 +5,8 @@
 // No String.arg() with more than one argument in the QML (#382): the multi-argument form throws "String.arg():
 // Invalid arguments" in Qt 6.8.3, silently inside a binding, which then evaluates to nothing: the "Not in every
 // library" dialog of ScanPage showed no text at all when the Engine DJ library lacked the track. Chain them
-// (.arg(a).arg(b)): one argument each, in every Qt.
+// (.arg(a).arg(b)): one argument each, in every Qt. Scans the .qml and the .js files they import, leaving out
+// comments and the inside of strings.
 
 #include <cstddef>
 #include <filesystem>
@@ -43,6 +44,36 @@ static std::size_t topLevelComma(const std::string &text, std::size_t from)
     return std::string::npos;
 }
 
+// The text with comments blanked and the inside of strings blanked (quotes kept, newlines kept so line numbers hold):
+// a ".arg(a, b)" in a comment or in a string is not a call.
+static std::string withoutCommentsAndStrings(const std::string &text)
+{
+    std::string out = text;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const char c = out[i];
+        if (c == '/' && i + 1 < out.size() && out[i + 1] == '/') {
+            for (; i < out.size() && out[i] != '\n'; ++i) {
+                out[i] = ' ';
+            }
+        } else if (c == '/' && i + 1 < out.size() && out[i + 1] == '*') {
+            const std::size_t end = out.find("*/", i + 2);
+            const std::size_t stop = end == std::string::npos ? out.size() : end + 2;
+            for (; i < stop; ++i) {
+                out[i] = out[i] == '\n' ? '\n' : ' ';
+            }
+            --i;
+        } else if (c == '"' || c == '\'' || c == '`') {
+            for (++i; i < out.size() && out[i] != c && (c == '`' || out[i] != '\n'); ++i) {
+                if (out[i] == '\\' && i + 1 < out.size()) {
+                    out[i++] = ' ';
+                }
+                out[i] = out[i] == '\n' ? '\n' : ' ';
+            }
+        }
+    }
+    return out;
+}
+
 int main()
 {
     const fs::path sourceDir = seabass::pathFromUtf8(SEABASS_SOURCE_DIR);
@@ -56,13 +87,13 @@ int main()
     std::size_t filesScanned = 0;
     std::size_t argCalls = 0;
     for (const auto &entry : fs::recursive_directory_iterator(qmlRoot)) {
-        if (!entry.is_regular_file() || entry.path().extension() != ".qml") {
+        if (!entry.is_regular_file() || (entry.path().extension() != ".qml" && entry.path().extension() != ".js")) {
             continue;
         }
         std::ifstream in(entry.path(), std::ios::binary);
         std::stringstream buffer;
         buffer << in.rdbuf();
-        const std::string text = buffer.str();
+        const std::string text = withoutCommentsAndStrings(buffer.str());
         ++filesScanned;
         for (std::size_t at = text.find(".arg("); at != std::string::npos; at = text.find(".arg(", at + 1)) {
             ++argCalls;
@@ -78,7 +109,7 @@ int main()
 
     // It has to be able to fail: no files, or no .arg() at all, means the scan looked in the wrong place.
     if (filesScanned == 0 || argCalls < 50) {
-        std::cerr << "FAIL: scanned " << filesScanned << " QML files with " << argCalls << " .arg() calls; the scan looked in the wrong place.\n";
+        std::cerr << "FAIL: scanned " << filesScanned << " QML/JS files with " << argCalls << " .arg() calls; the scan looked in the wrong place.\n";
         return 1;
     }
     if (!hits.empty()) {
@@ -88,6 +119,6 @@ int main()
         }
         return 1;
     }
-    std::cout << "no_qml_multi_arg_test: " << argCalls << " .arg() calls in " << filesScanned << " files, every one with one argument\n";
+    std::cout << "no_qml_multi_arg_test: " << argCalls << " .arg() calls in " << filesScanned << " QML/JS files, every one with one argument\n";
     return 0;
 }
