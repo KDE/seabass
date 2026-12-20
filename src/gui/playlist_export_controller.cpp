@@ -92,7 +92,8 @@ PlaylistExportController::~PlaylistExportController() = default;
 
 bool PlaylistExportController::prepare(const QString &sourceRekordbox, const QString &sourceEngine,
                                        const QString &targetRekordbox, const QString &targetEngine,
-                                       const QString &playlist, const QString &targetLibraryId)
+                                       const QString &playlist, const QString &targetLibraryId,
+                                       const QString &sourceFormat)
 {
     setErrorMessage({});
     if (busy()) {
@@ -117,6 +118,7 @@ bool PlaylistExportController::prepare(const QString &sourceRekordbox, const QSt
     m_request.targetRekordboxPath = targetRekordbox;
     m_request.targetEnginePath = targetEngine;
     m_request.playlist = playlist.toStdString();
+    m_request.sourceFormat = sourceFormat.toStdString();
     m_targetLibraryId = !targetLibraryId.isEmpty() ? targetLibraryId
         : EditSessionRegistry::instance()->libraryIdForPath(targetRekordbox.isEmpty() ? targetEngine : targetRekordbox);
     m_targetStrongId.clear();

@@ -88,9 +88,11 @@ public:
     // a request refused at once. targetLibraryId is B's
     // (StickIdentity::libraryId) where it was picked; empty, the stick at
     // B's place now is B. Another stick there later is never exported to.
+    // sourceFormat is the library of A the playlist was picked in, whose
+    // tracks and order are exported (PlaylistExportRequest::sourceFormat).
     Q_INVOKABLE bool prepare(const QString &sourceRekordbox, const QString &sourceEngine,
                              const QString &targetRekordbox, const QString &targetEngine, const QString &playlist,
-                             const QString &targetLibraryId = QString());
+                             const QString &targetLibraryId = QString(), const QString &sourceFormat = QString());
     // B has a playlist of that name: "add" puts the missing tracks at its
     // end, "rename" makes a new one named `newName`, "ask" takes the
     // answer back.

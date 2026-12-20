@@ -31,6 +31,8 @@ Page {
     required property string sourceEnginePath
     // The playlist, by its full path on A.
     required property string playlist
+    // A's library it was picked in: its tracks, in its order, are exported.
+    property string sourceFormat: ""
     // B: the stick it goes to.
     required property string targetLabel
     // What B is called on screen: its label, and where it is mounted when
@@ -124,7 +126,8 @@ Page {
     }
     function startExport() {
         root.exporter.prepare(root.sourceRekordboxPath, root.sourceEnginePath,
-                              root.targetRekordboxPath, root.targetEnginePath, root.playlist, root.targetLibraryId);
+                              root.targetRekordboxPath, root.targetEnginePath, root.playlist, root.targetLibraryId,
+                              root.sourceFormat);
     }
 
     PlaylistExportController {

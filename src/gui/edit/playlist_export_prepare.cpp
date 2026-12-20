@@ -578,6 +578,10 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         nodesBy.emplace_back(format, std::move(read.nodes));
     }
+    // The library the playlist was picked in says which one is meant,
+    // should another hold one of other titles under that name.
+    std::stable_partition(nodesBy.begin(), nodesBy.end(),
+                          [&](const auto &library) { return library.first == request.sourceFormat; });
     const playlist_export_rules::FoundPlaylist found = playlist_export_rules::findPlaylist(nodesBy, request.playlist);
     if (!found.refusal.empty()) {
         prepared.refusal = found.refusal;
@@ -596,7 +600,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                                     + "\", because a name in its path holds a \"/\". The export leaves that one out.");
     }
 
-    // The playlist on A in its order: from the first library that has it.
+    // The playlist on A in its order: from the library it was picked in.
     // Where A's libraries hold other entries in it, the overview says so.
     // A membership is of this node by the library's own id of it, not by
     // the name, which a playlist of other titles can read as too (a
@@ -630,7 +634,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     std::vector<std::pair<int, std::string>> ordered;
     std::string usedLibrary;
     for (const auto &[format, entries] : entriesBy) {
-        if (!entries.empty()) {
+        if (!entries.empty() && (request.sourceFormat.empty() || format == request.sourceFormat)) {
             ordered = entries;
             usedLibrary = format;
             break;
@@ -650,7 +654,11 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
     }
     if (ordered.empty()) {
-        prepared.refusal = "The playlist \"" + request.playlist + "\" holds no track on this stick.";
+        prepared.refusal = "The playlist \"" + request.playlist + "\" holds no track "
+                           + (request.sourceFormat.empty()
+                                  ? std::string("on this stick.")
+                                  : "in " + domain::catalogDisplayName(request.sourceFormat)
+                                        + " on this stick. Switch to a library that has its tracks and export it from there.");
         return prepared;
     }
 

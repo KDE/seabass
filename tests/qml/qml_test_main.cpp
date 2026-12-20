@@ -11,6 +11,7 @@
 #include <QBuffer>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QElapsedTimer>
 #include <QCoreApplication>
@@ -801,6 +802,29 @@ public:
         }
         m_roots.append(QString::fromStdString(seabass::pathToUtf8(root)));
         return m_roots.last();
+    }
+
+    // Every file under a stick's root with its SHA-256, sorted: what a test
+    // compares to say that nothing was written. Without the databases'
+    // "-shm" and "-wal": reading a database makes and removes those.
+    Q_INVOKABLE QStringList filesOf(const QString &stickRoot) const
+    {
+        QStringList files;
+        QDirIterator it(stickRoot, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            QFile file(it.next());
+            if (file.fileName().endsWith(QLatin1String("-shm")) || file.fileName().endsWith(QLatin1String("-wal"))) {
+                continue;
+            }
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file)) {
+                files << file.fileName() + QStringLiteral(" unreadable");
+                continue;
+            }
+            files << file.fileName().mid(stickRoot.size()) + QLatin1Char(' ') + QString::fromLatin1(hash.result().toHex());
+        }
+        files.sort();
+        return files;
     }
 
     // A row's cue points as the stick holds them now, read past every

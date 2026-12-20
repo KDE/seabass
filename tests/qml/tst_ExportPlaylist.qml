@@ -311,7 +311,9 @@ TestCase {
                 calls = calls.concat([["saveStaged"]]);
                 return saveStarts;
             }
-            function prepare(sr, se, tr, te, playlist, id) { calls = calls.concat([["prepare", sr, se, tr, te, playlist, id]]); }
+            function prepare(sr, se, tr, te, playlist, id, format) {
+                calls = calls.concat([["prepare", sr, se, tr, te, playlist, id, format]]);
+            }
             function setExistingPlaylist(choice, name) {
                 calls = calls.concat([["existing", choice, name]]);
                 overview = Object.assign({}, overview, {existingChoice: choice,
@@ -340,6 +342,7 @@ TestCase {
                 sourceRekordboxPath: "/nonexistent/TESTSTICK/PIONEER"
                 sourceEnginePath: "/nonexistent/TESTSTICK/Engine Library"
                 playlist: "Peak"
+                sourceFormat: "engine"
                 targetLabel: "OTHERSTICK"
                 targetLibraryId: "id-other"
                 targetRekordboxPath: "/nonexistent/OTHERSTICK/PIONEER"
@@ -374,7 +377,8 @@ TestCase {
         const page = made.page;
         compare(JSON.stringify(made.controller.calls[0]),
                 JSON.stringify(["prepare", "/nonexistent/TESTSTICK/PIONEER", "/nonexistent/TESTSTICK/Engine Library",
-                                "/nonexistent/OTHERSTICK/PIONEER", "/nonexistent/OTHERSTICK/Engine Library", "Peak", "id-other"]));
+                                "/nonexistent/OTHERSTICK/PIONEER", "/nonexistent/OTHERSTICK/Engine Library", "Peak", "id-other",
+                                "engine"]));
         compare(figureText(page, "toCopyFigure"), "3");
         compare(findChild(page, "toCopyFigure").label, "to copy (24.0 MB)");
         compare(figureText(page, "freeFigure"), "3.00 GB");
@@ -640,6 +644,75 @@ TestCase {
         compare(findChild(made.page, "exportSaveProgress"), null);
         session.writing = false;
         tryCompare(dialog, "visible", false);
+    }
+
+    readonly property string wholeStickRoot: {
+        const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
+        return decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1"));
+    }
+    Component {
+        id: realExportComponent
+        StackView {
+            id: realStack
+            property var parameters: ({})
+            Component { id: realPage; ExportPlaylistPage {} }
+            Component.onCompleted: push(realPage, parameters, StackView.Immediate)
+        }
+    }
+
+    // Two copies of a whole stick and the page's own controller: an export
+    // to a new playlist, every question answered, waits. Not a file of the
+    // other stick is written before Export Playlist is pressed, and once
+    // it is the playlist is saved.
+    function test_nothingIsWrittenBeforeThePress() {
+        const a = stickFixture.wholeStickCopy(testCase.wholeStickRoot);
+        const b = stickFixture.wholeStickCopy(testCase.wholeStickRoot);
+        verify(a.length > 0 && b.length > 0, "the fixture must copy");
+        // Reading a stick keeps a cache and a log on it, in Seabass's own
+        // folder. Its backups are there too, and those count.
+        const libraryFiles = () => stickFixture.filesOf(b).filter(file =>
+            !file.startsWith("/Seabass/caches/") && !file.startsWith("/Seabass/seabass.log "));
+        const before = libraryFiles();
+        verify(before.length > 5, "its files: " + before.length);
+        const libraryId = EditSessionRegistry.libraryIdForPath(b + "/PIONEER");
+        const stack = createTemporaryObject(realExportComponent, testCase, {width: 1000, height: 800, parameters: {
+            sourceLabel: "TESTSTICK", sourceRekordboxPath: a + "/PIONEER", sourceEnginePath: a + "/Engine Library",
+            playlist: "probe50", sourceFormat: "rekordbox", targetLabel: "OTHERSTICK",
+            targetRekordboxPath: b + "/PIONEER", targetEnginePath: b + "/Engine Library"}});
+        const page = stack.currentItem;
+        const exporter = page.exporter;
+        tryVerify(() => !exporter.busy && page.ready, 120000, "both sticks are read");
+        compare(page.overview.refusal, "");
+        const session = EditSessionRegistry.sessionFor(libraryId);
+        let began = false;
+        const look = () => { began = began || session.writing; };
+        session.stateChanged.connect(look);
+        verify(exporter.setExistingPlaylist("rename", "Friday"));
+        tryVerify(() => !exporter.busy && (page.overview.staged === true || began), 120000,
+                  "ready: " + JSON.stringify(page.overview.openQuestions) + exporter.errorMessage);
+        // Where the page saved by itself before, and some time past it.
+        tryVerify(() => exporter.readyToSaveItself || began, 60000, "ready to be saved");
+        wait(1500);
+        session.stateChanged.disconnect(look);
+        compare(began, false, "no save began unasked");
+        verify(session.pendingCount > 0, "it waits");
+        verify(page.overview.staged, "still staged");
+        compare(libraryFiles().filter(file => before.indexOf(file) < 0).join(", "), "", "no file changed or added");
+        compare(libraryFiles().length, before.length, "and none gone");
+        verify(findChild(page, "exportState").text.startsWith("Ready: Export Playlist saves it to "));
+
+        let summary = null;
+        const done = (result) => { summary = result; };
+        session.saveFinished.connect(done);
+        const button = findChild(page, "saveButton");
+        verify(button.enabled);
+        mouseClick(button);
+        tryVerify(() => session.writing || summary !== null, 10000, "the press saves");
+        tryVerify(() => summary !== null, 120000, "and the save ends");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "");
+        verify(libraryFiles().some(file => before.indexOf(file) < 0), "now it is written");
+        tryCompare(findChild(page, "exportState"), "text", "Saved to OTHERSTICK as \u201cFriday\u201d.");
     }
 
     // Adding to a playlist the other stick has waits for Save.

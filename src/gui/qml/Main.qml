@@ -834,6 +834,8 @@ ApplicationWindow {
                     sourceRekordboxPath: scanPage.rekordboxPath,
                     sourceEnginePath: scanPage.enginePath,
                     playlist: playlist,
+                    // The library on show: what is seen is what goes.
+                    sourceFormat: scanPage.format,
                     targetLabel: targetLabel,
                     targetName: targetName,
                     targetLibraryId: targetLibraryId,

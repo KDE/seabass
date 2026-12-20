@@ -66,6 +66,11 @@ struct PlaylistExportRequest
     // cut at a "/": preparing finds the one node of that name and goes on
     // by its titles (PreparedPlaylistExport::playlistTitles).
     std::string playlist;
+    // A's library the playlist was picked in ("rekordbox", "onelibrary" or
+    // "engine"): its tracks, in its order, are what is exported, and a
+    // playlist without tracks there is refused, not taken from another
+    // library. Empty: the first library that has tracks in it.
+    std::string sourceFormat;
     // The day of the export, "YYYY-MM-DD".
     std::string date;
     PlaylistExportChoices choices;

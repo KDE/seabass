@@ -28,7 +28,8 @@
 //    plan finds the very bytes on B, and the tempo that differs is asked about as for a track
 //    found the same.
 // 6.-8. A's analysis naming another file, part of B unread, A's libraries
-//    holding other tracks: each said in the overview.
+//    holding other tracks: each said in the overview. The library the
+//    playlist was picked in is the one exported.
 // 9. A playlist inside a folder, B without the folder: B gains the folder
 //    in every library, the playlist inside it; a playlist of B where the
 //    folder would go asks for a new name.
@@ -902,6 +903,26 @@ int main(int argc, char **argv)
                     && warning->find("follows rekordbox") != std::string::npos,
                 "the warning gives each library's count and the one followed: " + *warning);
         require(asked.rows.size() == placesInOrder.size(), "the export follows the library it names");
+
+        // Picked in OneLibrary, OneLibrary's five go, in its order.
+        uneven.sourceFormat = "onelibrary";
+        const PreparedPlaylistExport fromOneLibrary = prepare(uneven, b);
+        require(fromOneLibrary.refusal.empty(), "picked in OneLibrary: not refused: " + fromOneLibrary.refusal);
+        require(fromOneLibrary.rows.size() == placesInOrder.size() + 1
+                    && application::normalizedPathKey(fromOneLibrary.rows.back().sourceFile)
+                        == application::normalizedPathKey(extra),
+                "with the track only OneLibrary has, last");
+        require(std::any_of(fromOneLibrary.warnings.begin(), fromOneLibrary.warnings.end(),
+                            [](const std::string &one) { return one.find("follows OneLibrary") != std::string::npos; }),
+                "and the overview names OneLibrary");
+        uneven.sourceFormat = "rekordbox";
+        require(prepare(uneven, b).rows.size() == placesInOrder.size(), "picked in rekordbox: rekordbox's four");
+        // Engine has the playlist empty: nothing of another library's is
+        // exported in its name.
+        uneven.sourceFormat = "engine";
+        const PreparedPlaylistExport fromEngine = prepare(uneven, b);
+        require(fromEngine.rows.empty() && fromEngine.refusal.find("holds no track in Engine DJ") != std::string::npos,
+                "picked in Engine DJ, empty there: refused: " + fromEngine.refusal);
 
         const auto undone = testing::undoSave(added, a.pioneerPath(), a.enginePath());
         require(undone.error.isEmpty(), "Undo on A runs: " + undone.error.toStdString());
