@@ -376,6 +376,8 @@ Frame {
             // freeze() keeps what they were.
             property string title: root.controller.title || ""
             property string artist: root.controller.artist || ""
+            property real bpm: root.controller.bpm || 0
+            property string musicKey: root.controller.musicKey || ""
             property string artworkPath: root.controller.artworkPath || ""
             property string fallbackArtworkPath: root.controller.fallbackArtworkPath || ""
             property var waveform: root.controller.waveform
@@ -396,6 +398,8 @@ Frame {
             function freeze() {
                 face.title = face.title;
                 face.artist = face.artist;
+                face.bpm = face.bpm;
+                face.musicKey = face.musicKey;
                 face.artworkPath = face.artworkPath;
                 face.fallbackArtworkPath = face.fallbackArtworkPath;
                 face.waveform = face.waveform;
@@ -444,6 +448,18 @@ Frame {
                         font.bold: true
                         elide: Text.ElideRight
                         Layout.fillWidth: true
+                    }
+                    // The tempo and key the DJ picks the next track by (#391);
+                    // "-" where the track has none.
+                    Label {
+                        objectName: "playerBpm"
+                        text: face.bpm > 0 ? (Math.round(face.bpm * 10) / 10) + " BPM" : "-"
+                        color: Theme.textMuted
+                    }
+                    KeyBadge {
+                        objectName: "playerKey"
+                        keyName: face.musicKey
+                        notation: root.settings ? root.settings.keyNotation : "camelot"
                     }
                     // The loaded track's audio is still being taken out of
                     // a browsed backup's archive (#226). In this row, so

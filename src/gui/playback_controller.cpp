@@ -682,6 +682,8 @@ void PlaybackController::load(const QString &format, const QString &libraryPath,
     m_hasTrack = true;
     m_fallbackArtworkPath = fallbackArtworkPath.isEmpty()
         ? queueValue(currentQueueRow(), "fallbackArtworkPath").toString() : fallbackArtworkPath;
+    m_bpm = queueValue(currentQueueRow(), "bpm").toDouble();
+    m_musicKey = queueValue(currentQueueRow(), "key").toString();
     // A catalog names its artwork without checking it is on the stick
     // (that check is a stage of the catalog cache no page asks for just
     // to play a track). Settled here, once, with one stat: the player
@@ -860,6 +862,8 @@ void PlaybackController::loadFile(const QString &format, const QString &libraryP
     m_artist = artist;
     m_artworkPath.clear();
     m_fallbackArtworkPath.clear();
+    m_bpm = 0.0;
+    m_musicKey.clear();
     m_cues.clear();
     m_cueShiftMs = 0.0;
     m_beatShiftMs = 0.0;

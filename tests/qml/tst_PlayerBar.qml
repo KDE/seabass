@@ -45,6 +45,25 @@ TestCase {
         }
     }
 
+    // The bar names the loaded track's tempo and key, the key in the
+    // notation setting, and "-" for what the track lacks (#391).
+    function test_theBarShowsTheTracksBpmAndKey() {
+        const withData = Object.assign(fakeController(), {bpm: 127.5, musicKey: "8A"});
+        const bar = createTemporaryObject(barComponent, testCase, {controller: withData, settings: {keyNotation: "camelot"}});
+        verify(bar !== null);
+        waitForRendering(bar);
+        compare(findChild(bar, "playerBpm").text, "127.5 BPM");
+        compare(findChild(bar, "playerKey").keyName, "8A");
+        compare(findChild(bar, "playerKey").notation, "camelot");
+        bar.settings = {keyNotation: "traditional"};
+        compare(findChild(bar, "playerKey").notation, "traditional");
+
+        const without = createTemporaryObject(barComponent, testCase, {controller: fakeController()});
+        waitForRendering(without);
+        compare(findChild(without, "playerBpm").text, "-");
+        compare(findChild(without, "playerKey").keyName, "");
+    }
+
     // Out of the way until the pointer is over the player, in its top
     // right corner, and closing stops playback.
     function test_closeAppearsOnHoverAndStopsPlayback() {

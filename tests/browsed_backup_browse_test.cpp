@@ -2198,6 +2198,36 @@ int main(int argc, char **argv)
         assert(extractsInExtractsDir() == before);
     });
 
+    // #391: the player carries the loaded track's tempo and key from its
+    // queue row, and nothing from a row that has none.
+    runCase("case 48 (the loaded track's bpm and key come from its queue row)", [&] {
+        QStandardItemModel list;
+        list.setItemRoleNames({{Qt::UserRole + 1, "sourceId"}, {Qt::UserRole + 2, "filePath"},
+                               {Qt::UserRole + 3, "bpm"}, {Qt::UserRole + 4, "key"}});
+        const QString file = QString::fromStdString(seabass::pathToUtf8(leadFixture));
+        const auto addRow = [&](const QString &id, double bpm, const QString &key) {
+            auto *item = new QStandardItem;
+            item->setData(id, Qt::UserRole + 1);
+            item->setData(file, Qt::UserRole + 2);
+            item->setData(bpm, Qt::UserRole + 3);
+            item->setData(key, Qt::UserRole + 4);
+            list.appendRow(item);
+        };
+        addRow(QStringLiteral("with"), 127.5, QStringLiteral("8A"));
+        addRow(QStringLiteral("without"), 0.0, QString());
+        PlaybackController player;
+        player.setQueue(&list, QStringLiteral("rekordbox"), QString());
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("with"), file, QStringLiteral("t"),
+                    QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.bpm() == 127.5);
+        assert(player.musicKey() == QStringLiteral("8A"));
+        player.load(QStringLiteral("rekordbox"), QString(), QStringLiteral("without"), file, QStringLiteral("t"),
+                    QString(), QString(), QVariantList{}, QString(), false);
+        assert(player.bpm() == 0.0);
+        assert(player.musicKey().isEmpty());
+        player.stop();
+    });
+
     fs::remove_all(scratch);
     std::cout << "browsed_backup_browse_test: all cases passed\n";
     return 0;

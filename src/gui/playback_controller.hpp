@@ -79,6 +79,10 @@ class PlaybackController : public QObject
     Q_PROPERTY(QString currentFilePath READ currentFilePath NOTIFY trackChanged)
     Q_PROPERTY(QString title READ title NOTIFY trackChanged)
     Q_PROPERTY(QString artist READ artist NOTIFY trackChanged)
+    // The loaded track's tempo and key as its queue row lists them (#391):
+    // 0 and "" when the track is not in the queue or the row has none.
+    Q_PROPERTY(double bpm READ bpm NOTIFY trackChanged)
+    Q_PROPERTY(QString musicKey READ musicKey NOTIFY trackChanged)
     Q_PROPERTY(QString artworkPath READ artworkPath NOTIFY trackChanged)
     // Art to show when artworkPath names a file that is not there: an
     // Engine row's rekordbox sibling's cover (see TrackListModel's
@@ -202,6 +206,8 @@ public:
     QString currentFilePath() const { return m_currentFilePath; }
     QString title() const { return m_title; }
     QString artist() const { return m_artist; }
+    double bpm() const { return m_bpm; }
+    QString musicKey() const { return m_musicKey; }
     QString artworkPath() const { return m_artworkPath; }
     // False for artwork that is only in a browsed backup's archive (#226).
     bool artworkIsFile() const { return m_artworkIsFile; }
@@ -471,6 +477,8 @@ private:
     QString m_currentLibraryPath;
     QString m_title;
     QString m_artist;
+    double m_bpm = 0.0;
+    QString m_musicKey;
     QString m_artworkPath;
     bool m_artworkIsFile = false;
     QString m_fallbackArtworkPath;
