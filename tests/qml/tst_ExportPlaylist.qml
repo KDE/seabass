@@ -390,6 +390,43 @@ TestCase {
         compare(findChild(page, "differsTargetSide").text, "OTHERSTICK: 2 cues, 126.00 BPM");
     }
 
+    // While both sticks are read the report is in the middle of the window,
+    // with a bar, its title and Cancel clear of one another, over the whole
+    // page; and it alone says what is going on.
+    function test_readingSaysSoInTheMiddle() {
+        const made = makeExportPage();
+        const page = made.page;
+        made.controller.overview = {};
+        made.controller.busy = true;
+        const column = findChild(page, "busyOverlayColumn");
+        verify(column !== null && column.visible);
+        verify(waitForPolish(testCase.Window.window));
+        if (screenshotDir && screenshotDir.length > 0) {
+            waitForRendering(page);
+            grabImage(page).save(screenshotDir + "/ExportPlaylistPage-reading.png");
+        }
+        verify(column.width >= 300, "wide enough to read: " + column.width);
+        const at = column.mapToItem(null, column.width / 2, column.height / 2);
+        const win = testCase.Window.window;
+        verify(Math.abs(at.x - win.width / 2) <= 1, "centred across: " + at.x + " of " + win.width);
+        verify(Math.abs(at.y - win.height / 2) <= 1, "centred down: " + at.y + " of " + win.height);
+        const track = findChild(column, "progressTrack");
+        verify(track.width >= 300, "the bar's width: " + track.width);
+        const title = findChild(column, "busyOverlayTitle");
+        const cancel = findChild(column, "cancelButton");
+        compare(title.text, "Reading both sticks...");
+        verify(title.width >= title.implicitWidth - 1 || title.lineCount > 1, "the title fits");
+        verify(cancel.visible && cancel.width > 0);
+        const place = (item) => item.mapToItem(column, 0, 0);
+        verify(place(title).y + title.height <= place(track).y, "the title ends over the bar");
+        verify(place(track).y + track.height <= place(cancel).y, "Cancel is under the bar");
+        compare(findChild(page, "busyOverlayScrim").width, page.width);
+        compare(findChild(page, "exportHeadline").text, "\u201cPeak\u201d from TESTSTICK to OTHERSTICK",
+                "said once, by the report");
+        mouseClick(cancel);
+        compare(made.controller.calls[made.controller.calls.length - 1][0], "cancel");
+    }
+
     // A track on both sticks with other cues is answered with the other
     // stick's track, and the playlist there is added to: the page asks
     // the controller and shows the answers.

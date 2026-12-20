@@ -339,9 +339,7 @@ Page {
                 textFormat: Text.PlainText
                 font.family: Theme.titleFamily
                 font.pointSize: Theme.subtitleSize
-                text: (root.exporter?.busy ?? false) && !root.ready
-                    ? "Reading both sticks..."
-                    : "“" + root.playlist + "” from " + root.sourceLabel + " to " + root.targetName
+                text: "“" + root.playlist + "” from " + root.sourceLabel + " to " + root.targetName
             }
 
             Label {
@@ -785,6 +783,7 @@ Page {
     }
 
     BusyOverlay {
+        anchors.fill: parent
         busy: root.exporter?.busy ?? false
         label: "Reading both sticks..."
         cancellable: true
