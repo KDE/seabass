@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/restore_analysis_change.hpp"
-#include "gui/product_names.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -1519,7 +1518,7 @@ ChangeOutcome RestoreAnalysisChange::apply(SaveContext &ctx)
                 }
             };
             cueFact(2, rekordboxCues, QStringLiteral("rekordbox's libraries"));
-            cueFact(3, engineCueFate, productName(domain::product_names::kEngineDj));
+            cueFact(3, engineCueFate, QStringLiteral("Engine"));
             const auto stayed = [](CueFate fate) { return fate == CueFate::NotAsked || fate == CueFate::Gone; };
             said.worthSaying = stays != EngineStays::No || stayed(rekordboxCues) || stayed(engineCueFate);
             if (said.worthSaying) {
