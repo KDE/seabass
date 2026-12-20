@@ -461,6 +461,7 @@ public:
     QString subject() const override;
     QString unit() const override;
     QString verb() const override;
+    QStringList playlistNamesMade() const override { return {QString::fromStdString(m_playlist)}; }
     QString playlistEdited() const override;
     bool writesRows() const override { return false; }  // playlist tables only
     QStringList formatsTouched() const override;
@@ -946,6 +947,7 @@ public:
     }
     // Its old name: the new one is the editor's to check, as it stages.
     QStringList playlistNamesRemoved() const override { return {QString::fromStdString(m_playlist)}; }
+    QStringList playlistNamesMade() const override;
 
 private:
     QString m_pioneerRoot;
@@ -1004,6 +1006,10 @@ public:
     bool sharesHeldWrites() const override { return true; }
     bool reshapesPlaylistTree() const override { return true; }
     QStringList playlistNamesReliedOn() const override;
+    QStringList playlistNamesMade() const override;
+    QStringList playlistFoldersMoved() const override { return m_isFolder ? playlistNamesMade() : QStringList{}; }
+    // What is moved is a folder, as the stick was read.
+    void movesFolder(bool folder) { m_isFolder = folder; }
 
 private:
     QString m_pioneerRoot;
@@ -1013,6 +1019,7 @@ private:
     std::string m_before;
     QStringList m_libraries;
     int m_staging = 0;
+    bool m_isFolder = false;
 };
 
 // Creates an empty folder named `name` inside the folder `parent` (titles
@@ -1057,6 +1064,7 @@ public:
     bool reshapesPlaylistTree() const override { return true; }
     // The new folder's path, and the folder it goes into.
     QStringList playlistNamesReliedOn() const override;
+    QStringList playlistNamesMade() const override { return {QString::fromStdString(path())}; }
 
 private:
     // The new folder's titles joined by "/", parent first.

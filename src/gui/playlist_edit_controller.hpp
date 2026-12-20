@@ -726,6 +726,15 @@ private:
     // (or something holding one) or renames it away. `what` opens the
     // refusal ("Moving \"X\""). Empty when it can.
     QString treeEditReliesOnRemoved(const QStringList &reliedOn, const QString &what) const;
+    // Why a playlist cannot be made or renamed to `name` now (from `from`,
+    // empty for a new one): a folder waiting to be moved would hold what
+    // reads the same (#324). treeNameConflict() has the moved node itself.
+    QString movedFolderTakes(const QString &name, const QString &from = {}) const;
+    // The other way round: a new playlist or a new name waiting to be
+    // saved reads as `path`, where a move or a new folder goes, or
+    // (`holdsOthers`) as something a folder moved there may hold. `what`
+    // opens the refusal ("Moving \"X\"").
+    QString newNameReadsAs(const QString &path, bool holdsOthers, const QString &what) const;
     // The files each staged delete of a playlist's tracks takes, by the
     // change's id, spelt as paths are compared (normalizedPathKey).
     std::map<QString, std::set<std::string>> m_trackDeletes;

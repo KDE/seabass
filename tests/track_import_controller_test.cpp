@@ -8215,7 +8215,8 @@ int main(int argc, char **argv)
         QSignalSpy answered(&slash, &TrackImportController::resultReady);
         QSignalSpy written(its, &LibraryEditSession::saveFinished);
         assert(!slash.importFiles(pioneer41, engine41, one, QStringLiteral("AC;DC"), true));
-        assert(slash.errorMessage() == QStringLiteral("A playlist name cannot hold \";\"."));
+        assert(slash.errorMessage() == QStringLiteral("A playlist name cannot hold \";\": Engine DJ uses that character "
+                                                      "to tell a name from its folder. Choose another name."));
 
         assert(slash.importFiles(pioneer41, engine41, one, QStringLiteral("Twin/Set"), true));
         assert(waitUntil([&] { return !slash.busy(); }));

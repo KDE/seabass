@@ -272,6 +272,13 @@ public:
     // staged either (PlaylistEditController::treeNameConflict).
     virtual QStringList playlistNamesReliedOn() const { return {}; }
     virtual QStringList playlistNamesRemoved() const { return {}; }
+    // The paths an edit gives a playlist or folder: a new one's, a renamed
+    // one's new path, a moved one's where it lands in another folder. And
+    // of those, the moved folders': what is inside is spelled under them.
+    // A "/" in a title makes two of them read the same ("A/B" the playlist,
+    // and B in the folder A), which no library may hold twice (#324).
+    virtual QStringList playlistNamesMade() const { return {}; }
+    virtual QStringList playlistFoldersMoved() const { return {}; }
 
     // Asked of a change still waiting after a save wrote other changes it
     // belongs with (`stillPending`: the ids of every change still

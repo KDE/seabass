@@ -263,6 +263,19 @@ std::vector<DeleteTracksChange::Entry> entriesOf(const domain::PlaylistTracksDel
 // one after a restart.
 constexpr const char *LastAddKey = "lastAddPlaylist";
 
+// What cannot be in a name, why, and what next.
+QString semicolonRefusal(const QString &what)
+{
+    return QStringLiteral("%1: %2 uses that character to tell a name from its folder. Choose another name.")
+        .arg(what, productName(domain::product_names::kEngineDj));
+}
+QString slashOrSemicolonRefusal(const QString &what)
+{
+    return QStringLiteral("%1: Seabass finds it by its path, where \"/\" parts the names, and %2 uses \";\" for that. "
+                          "Choose another name.")
+        .arg(what, productName(domain::product_names::kEngineDj));
+}
+
 // A playlist name as a create or a rename takes it: trimmed; empty when
 // it is none, `why` saying so. A "/" in it is part of the one title
 // (#324); Engine parts titles with a ";", so that is never taken.
@@ -274,7 +287,7 @@ QString playlistName(const QString &name, QString &why)
         return {};
     }
     if (trimmed.contains(QLatin1Char(';'))) {
-        why = QStringLiteral("A playlist name cannot hold \";\".");
+        why = semicolonRefusal(QStringLiteral("A playlist name cannot hold \";\""));
         return {};
     }
     return trimmed;
@@ -505,6 +518,48 @@ QString PlaylistEditController::treeNameConflict(const QStringList &names) const
     return {};
 }
 
+QString PlaylistEditController::movedFolderTakes(const QString &name, const QString &from) const
+{
+    if (!m_session) {
+        return {};
+    }
+    for (const auto &change : m_session->pendingChanges()) {
+        for (const QString &folder : change->playlistFoldersMoved()) {
+            // Renamed inside that folder, it keeps its place there.
+            if (name != folder && within(name, folder) && (from.isEmpty() || !within(from, folder))) {
+                return QStringLiteral("\"%1\" cannot be a name now: a folder waiting to be moved will be \"%2\", and what "
+                                      "it holds may then read the same. Save or discard that move first, or choose "
+                                      "another name.")
+                    .arg(name, folder);
+            }
+        }
+    }
+    return {};
+}
+
+QString PlaylistEditController::newNameReadsAs(const QString &path, bool holdsOthers, const QString &what) const
+{
+    if (!m_session) {
+        return {};
+    }
+    for (const auto &change : m_session->pendingChanges()) {
+        if (change->reshapesPlaylistTree()) {
+            continue;
+        }
+        for (const QString &made : change->playlistNamesMade()) {
+            if (made == path || (holdsOthers && within(made, path))) {
+                return QStringLiteral("%1 cannot be staged now: a playlist waiting to be saved will be named \"%2\", "
+                                      "which would read the same as %3. Give that playlist another name, or save or "
+                                      "discard it first, then try again.")
+                    .arg(what, made,
+                         made == path ? QStringLiteral("this one in its folder")
+                                      : QStringLiteral("a playlist inside \"%1\"").arg(path));
+            }
+        }
+    }
+    return {};
+}
+
 QString PlaylistEditController::treeEditReliesOnRemoved(const QStringList &reliedOn, const QString &what) const
 {
     // The other way round: a tree edit staged after an edit, of any page,
@@ -646,8 +701,20 @@ bool PlaylistEditController::movePlaylistWithRefusal(const QString &rekordboxPat
                    refuse(refusal);
                    return;
                }
-               if (!m_session->stage(std::make_unique<MovePlaylistChange>(rekordboxPath, enginePath, playlist, parent,
-                                                                          before, where.onStick, staging))) {
+               const QString from = playlistTitles.join(QLatin1Char('/'));
+               const bool isFolder = !where.folders.isEmpty() || where.holdingOthers.contains(QLatin1String("engine"))
+                                     || madeAs(from, true) || (where.having.isEmpty() && treeEditWaiting());
+               if (playlistTitles.mid(0, playlistTitles.size() - 1) != parentTitles) {
+                   if (const QString refusal = newNameReadsAs(targetPrefix + playlistTitles.back(), isFolder, what);
+                       !refusal.isEmpty()) {
+                       refuse(refusal);
+                       return;
+                   }
+               }
+               auto change = std::make_unique<MovePlaylistChange>(rekordboxPath, enginePath, playlist, parent, before,
+                                                                  where.onStick, staging);
+               change->movesFolder(isFolder);
+               if (!m_session->stage(std::move(change))) {
                    // The session refused the change itself: the stick locked
                    // by another Seabass, or another page's edits (one library
                    // is edited by one page at a time). Say what happened, why
@@ -766,7 +833,7 @@ bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, cons
     setErrorMessage({});
     QString why;
     const QString folder =
-        nameWithoutSlash(name, QStringLiteral("A folder name cannot hold \"/\" or \";\"."), why);
+        nameWithoutSlash(name, slashOrSemicolonRefusal(QStringLiteral("A folder name cannot hold \"/\" or \";\"")), why);
     if (folder.isEmpty()) {
         setErrorMessage(why);
         return false;
@@ -822,7 +889,11 @@ bool PlaylistEditController::createFolderImpl(const QString &rekordboxPath, cons
             !refusal.isEmpty()) {
             return refusal;
         }
-        return treeEditReliesOnRemoved(reliedOn, QStringLiteral("A new folder \"%1\"").arg(folder));
+        const QString what = QStringLiteral("A new folder \"%1\"").arg(folder);
+        if (const QString refusal = newNameReadsAs(spoken, false, what); !refusal.isEmpty()) {
+            return refusal;
+        }
+        return treeEditReliesOnRemoved(reliedOn, what);
     };
     if (const QString refusal = taken(); !refusal.isEmpty()) {
         setErrorMessage(refusal);
@@ -1424,6 +1495,9 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
         if (const QString conflict = treeNameConflict({playlist}); !conflict.isEmpty()) {
             return conflict;
         }
+        if (const QString conflict = movedFolderTakes(playlist); !conflict.isEmpty()) {
+            return conflict;
+        }
         for (const Rename &r : m_renames) {
             if (r.to == playlist) {
                 return QStringLiteral("\"%1\" is the new name of \"%2\" already.").arg(playlist, r.from);
@@ -1446,7 +1520,8 @@ bool PlaylistEditController::createPlaylist(const QString &rekordboxPath, const 
         }
         if (!where.having.isEmpty()) {
             setErrorMessage(
-                QStringLiteral("There is already a playlist \"%1\" (in %2).").arg(playlist, displayNames(where.having)));
+                QStringLiteral("There is already a playlist or folder that reads \"%1\" (in %2). Choose another name.")
+                    .arg(playlist, displayNames(where.having)));
             emit createRefused(playlist);
             return;
         }
@@ -1485,7 +1560,7 @@ bool PlaylistEditController::createPlaylistWhereMissing(const QString &rekordbox
     m_replayNothingNeeded = false;
     QString why;
     const QString playlist =
-        nameWithoutSlash(name, QStringLiteral("This playlist's name cannot hold \"/\" or \";\"."), why);
+        nameWithoutSlash(name, slashOrSemicolonRefusal(QStringLiteral("This playlist's name cannot hold \"/\" or \";\"")), why);
     if (playlist.isEmpty()) {
         setErrorMessage(why);
         return false;
@@ -1536,7 +1611,11 @@ bool PlaylistEditController::stageCreateWhereMissing(const QString &rekordboxPat
     }
     const std::string path = playlist.toStdString();
     const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
-        return std::make_unique<CreatePlaylistChange>(rekordboxPath, enginePath, named, lacking);
+        auto change = std::make_unique<CreatePlaylistChange>(rekordboxPath, enginePath, named, lacking);
+        // By its one title, as a new playlist: renamed before it is made,
+        // its name may hold a "/" (#324).
+        change->makeFoldersFrom({named});
+        return change;
     };
     if (!m_session->stage(remake(path))) {
         return false;  // the session reported why (another page's edits)
@@ -2671,6 +2750,9 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
         if (const QString conflict = treeNameConflict(namesOf(playlist) + QStringList{renamed}); !conflict.isEmpty()) {
             return conflict;
         }
+        if (const QString conflict = movedFolderTakes(renamed, playlist); !conflict.isEmpty()) {
+            return conflict;
+        }
         if (isNewPlaylistStaged(renamed)) {
             return QStringLiteral("\"%1\" is already waiting to be created.").arg(renamed);
         }
@@ -2769,7 +2851,8 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                    return;
                }
                if (!there.having.isEmpty()) {
-                   setErrorMessage(QStringLiteral("There is already a playlist \"%1\" (in %2).")
+                   setErrorMessage(QStringLiteral("There is already a playlist or folder that reads \"%1\" (in %2). "
+                                                  "Choose another name.")
                                        .arg(renamed, displayNames(there.having)));
                    return;
                }

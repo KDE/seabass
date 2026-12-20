@@ -36,6 +36,7 @@
 #include "gui/async_request.hpp"
 #include "gui/future_result.hpp"
 #include "gui/local_file_url.hpp"
+#include "gui/product_names.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/seabass_settings.hpp"
 #include "gui/track_import_analysis.hpp"
@@ -917,7 +918,9 @@ bool TrackImportController::importFiles(const QString &rekordboxPath, const QStr
         into.create = create;
         if (create) {
             if (playlist.contains(QLatin1Char(';'))) {
-                setErrorMessage(tr("A playlist name cannot hold \";\"."));
+                setErrorMessage(tr("A playlist name cannot hold \";\": %1 uses that character to tell a name from its "
+                                   "folder. Choose another name.")
+                                    .arg(productName(domain::product_names::kEngineDj)));
                 return false;
             }
             // Made at the top level: a "/" in the name is part of its one

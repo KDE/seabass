@@ -1360,10 +1360,12 @@ TestCase {
         const file = scan.tracks.trackAt(0).filePath;
 
         verify(!edits.createPlaylist(pioneer, engine, "AC;DC"), "Engine parts titles with a ;");
-        compare(edits.errorMessage, "A playlist name cannot hold \";\".");
+        compare(edits.errorMessage, "A playlist name cannot hold \";\": Engine DJ uses that character to tell a name from its folder. " +
+                "Choose another name.");
         for (const name of ["AC/DC", "AC;DC"]) {
             verify(!edits.createFolder(pioneer, engine, name, []), "no folder " + name);
-            compare(edits.errorMessage, "A folder name cannot hold \"/\" or \";\".");
+            compare(edits.errorMessage, "A folder name cannot hold \"/\" or \";\": Seabass finds it by its path, where " +
+                    "\"/\" parts the names, and Engine DJ uses \";\" for that. Choose another name.");
         }
 
         edits.createPlaylist(pioneer, engine, "Draft/One");
@@ -1409,11 +1411,106 @@ TestCase {
         // Taken now, whichever way it is asked for.
         edits.createPlaylist(pioneer, engine, "AC/DC");
         tryCompare(edits, "busy", false, 60000);
-        verify(edits.errorMessage.indexOf("There is already a playlist \"AC/DC\"") === 0, edits.errorMessage);
+        verify(edits.errorMessage.indexOf("There is already a playlist or folder that reads \"AC/DC\"") === 0, edits.errorMessage);
         edits.renamePlaylist(pioneer, engine, "Back/In Black", "AC/DC", ["Back/In Black"]);
         tryCompare(edits, "busy", false, 60000);
-        verify(edits.errorMessage.indexOf("There is already a playlist \"AC/DC\"") === 0, edits.errorMessage);
+        verify(edits.errorMessage.indexOf("There is already a playlist or folder that reads \"AC/DC\"") === 0, edits.errorMessage);
         compare(session.pendingCount, 0);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // "A/B" the playlist, and B moved into the folder A, read the same, and
+    // no library may hold both: refused in either order, when staged (#324).
+    function test_aMoveAndANewNameThatReadTheSameAreRefusedInBothOrders() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const all = ["rekordbox", "onelibrary", "engine"];
+        for (const library of all) {
+            for (const folder of ["A", "Box"]) {
+                verify(stickFixture.plantFolder(stick, folder, library), folder + " planted in " + library);
+            }
+        }
+        for (const name of ["B", "C"]) {
+            compare(stickFixture.plantPlaylist(stick, name, all, 1).length, 1);
+        }
+        compare(stickFixture.plantPlaylist(stick, "Box/In", all, 1, ["Box", "In"]).length, 1);
+        compare(stickFixture.plantPlaylist(stick, "A/Keep", all, 1, ["A", "Keep"]).length, 1);
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const stage = (call) => {
+            call();
+            tryCompare(edits, "busy", false, 60000);
+            return edits.errorMessage;
+        };
+        const create = name => () => edits.createPlaylist(pioneer, engine, name);
+        const rename = name => () => edits.renamePlaylist(pioneer, engine, "C", name, ["C"]);
+        const move = (name, into) => () => edits.movePlaylist(pioneer, engine, [name], [into], "");
+        const pairs = [
+            {what: "new, B", name: create("A/B"), tree: move("B", "A")},
+            {what: "renamed, B", name: rename("A/B"), tree: move("B", "A")},
+            {what: "new, a folder's own", name: create("A/Box/In"), tree: move("Box", "A")},
+            {what: "renamed, a folder's own", name: rename("A/Box/In"), tree: move("Box", "A")},
+            {what: "new, a new folder", name: create("A/Fresh"),
+             tree: () => edits.createFolder(pioneer, engine, "Fresh", ["A"])},
+            {what: "new, a new folder holding", name: create("Fresh/B"), staged: 1,
+             tree: () => edits.createFolderHolding(pioneer, engine, "Fresh", [], ["B"])}];
+        const wrong = [];
+        for (const pair of pairs) {
+            for (const nameFirst of [true, false]) {
+                const first = nameFirst ? pair.name : pair.tree;
+                const second = nameFirst ? pair.tree : pair.name;
+                compare(stage(first), "", pair.what);
+                const waiting = session.pendingCount;
+                verify(waiting > 0, pair.what);
+                const said = stage(second);
+                if (said.length === 0 || session.pendingCount !== waiting) {
+                    wrong.push(pair.what + (nameFirst ? ", name first" : ", tree first") + ": \"" + said + "\"");
+                }
+                edits.discardLeftOverEdits(pioneer, engine);
+                session.discard();
+                tryCompare(session, "pendingCount", 0);
+            }
+        }
+        compare(wrong.join("; "), "");
+        // Others are not in the way.
+        compare(stage(create("A/Other")), "");
+        compare(stage(move("B", "A")), "");
+        compare(session.pendingCount, 2);
+        session.discard();
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
+    // A new playlist staged where it was missing, in no library yet, is
+    // renamed as any new one: to a name with a "/", and saved (#324).
+    function test_aPlaylistMadeWhereMissingTakesANameWithASlash() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        const edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        edits.createPlaylistWhereMissing(pioneer, engine, "Own Recordings");
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        edits.renamePlaylist(pioneer, engine, "Own Recordings", "Live/2026");
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        compare(JSON.stringify(edits.newPlaylists), JSON.stringify(["Live/2026"]));
+        session.save();
+        tryCompare(session, "writing", true, 5000);
+        tryVerify(() => !session.writing, 120000, "the save finishes");
+        compare(session.lastSummary.error || "", "");
+        compare(session.pendingCount, 0);
+        for (const library of ["rekordbox", "onelibrary", "engine"]) {
+            verify(stickFixture.playlistsIn(stick, library).indexOf("Live/2026") >= 0, library);
+            verify(stickFixture.topLevelFoldersIn(stick, library).indexOf("Live") < 0, library + ": no folder of it");
+        }
         edits.discardLeftOverEdits(pioneer, engine);
     }
 

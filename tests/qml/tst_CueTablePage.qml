@@ -464,7 +464,8 @@ TestCase {
         verify(log.indexOf("not added to \"Fresh Picks\" there: rekordbox has no row for the file") >= 0, log);
         verify(log.indexOf("not added to \"Fresh Picks\" there: Engine has no row for the file") >= 0, log);
         verify(!edited(browse, browse.createPlaylist(t.pioneer, engine, "Fresh Picks")), "the stick has it now");
-        compare(browse.errorMessage, "There is already a playlist \"Fresh Picks\" (in rekordbox, OneLibrary, Engine DJ).");
+        compare(browse.errorMessage, "There is already a playlist or folder that reads \"Fresh Picks\" (in rekordbox, OneLibrary, " +
+                "Engine DJ). Choose another name.");
 
         // Browse lists both in every library, the empty one too.
         for (const [format, path] of [["rekordbox", t.pioneer], ["onelibrary", t.pioneer], ["engine", engine]]) {

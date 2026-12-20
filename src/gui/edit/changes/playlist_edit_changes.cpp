@@ -3781,6 +3781,29 @@ QString MovePlaylistChange::idFor(const std::vector<std::string> &playlist, int 
     return id;
 }
 
+QStringList MovePlaylistChange::playlistNamesMade() const
+{
+    if (m_playlist.empty() || std::vector<std::string>(m_playlist.begin(), m_playlist.end() - 1) == m_parent) {
+        return {};  // placed anew in its own folder: it keeps its path
+    }
+    std::vector<std::string> titles = m_parent;
+    titles.push_back(m_playlist.back());
+    return {QString::fromStdString(joinedTitles(titles))};
+}
+
+QStringList RenamePlaylistChange::playlistNamesMade() const
+{
+    if (m_titles.empty()) {
+        // By spelling, for a staging check where a doubt refuses.
+        const auto slash = m_playlist.rfind('/');  // path-ok: a staging check, a doubt refuses
+        return {QString::fromStdString((slash == std::string::npos ? std::string() : m_playlist.substr(0, slash + 1))
+                                       + m_newName)};
+    }
+    std::vector<std::string> titles = m_titles;
+    titles.back() = m_newName;
+    return {QString::fromStdString(joinedTitles(titles))};
+}
+
 QStringList MovePlaylistChange::playlistNamesReliedOn() const
 {
     const auto joined = [](const std::vector<std::string> &titles) {
@@ -3870,6 +3893,48 @@ std::vector<BackupTarget> MovePlaylistChange::filesToBackup(SaveContext &) const
     return targets;
 }
 
+namespace
+{
+// `spelled`: every node of one library, its id and its path. The path of
+// a node outside `moving` that reads as one inside it would, once the
+// paths under `from` are under `to`; empty when none does. Two titles
+// apart may read the same ("A/B", and B in the folder A), and no library
+// may be left with both (#324).
+std::string readsAsMoved(const std::vector<std::pair<std::int64_t, std::string>> &spelled,
+                         const std::set<std::int64_t> &moving, const std::string &from, const std::string &to)
+{
+    std::set<std::string> outside;
+    for (const auto &[id, path] : spelled) {
+        if (!moving.contains(id)) {
+            outside.insert(path);
+        }
+    }
+    for (const auto &[id, path] : spelled) {
+        if (moving.contains(id) && path.size() >= from.size()) {
+            if (const auto same = outside.find(to + path.substr(from.size())); same != outside.end()) {
+                return *same;
+            }
+        }
+    }
+    return {};
+}
+
+template<typename Node>
+std::vector<std::pair<std::int64_t, std::string>> idsAndPaths(const std::vector<Node> &tree)
+{
+    std::vector<std::pair<std::int64_t, std::string>> out;
+    for (const auto &[node, spelled] : spelledPaths(tree)) {
+        out.emplace_back(static_cast<std::int64_t>(node.id), spelled);
+    }
+    return out;
+}
+
+std::string readsTheSame(const std::string &library, const std::string &path)
+{
+    return library + " already has a playlist or folder that reads \"" + path + "\"; rename one of them first";
+}
+}  // namespace
+
 ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
 {
     const std::string name = spokenTitles(m_playlist);
@@ -3879,6 +3944,9 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
     const std::string pioneer = m_pioneerRoot.toStdString();
     const std::string title = m_playlist.back();
     const std::string target = spokenTitles(m_parent);
+    std::vector<std::string> movedTitles = m_parent;
+    movedTitles.push_back(title);
+    const std::string movedTo = joinedTitles(movedTitles);
     // Every library is checked before the first write (#331): one refusal
     // and nothing is written anywhere.
     std::vector<std::string> refused;
@@ -3957,6 +4025,12 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 && static_cast<std::int64_t>(n.id) != plan.id) {
                 refused.push_back(library + " already has a \"" + title + "\" in " + (m_parent.empty() ? "" : "\"")
                                   + target + (m_parent.empty() ? "" : "\"") + "; rename one of them first");
+                return plan;
+            }
+        }
+        if (static_cast<std::int64_t>(nodes.front().parentId) != plan.parentId) {
+            if (const std::string same = readsAsMoved(idsAndPaths(tree), plan.subtree, name, movedTo); !same.empty()) {
+                refused.push_back(readsTheSame(library, same));
                 return plan;
             }
         }
@@ -4108,6 +4182,21 @@ ChangeOutcome MovePlaylistChange::apply(SaveContext &ctx)
                 const std::vector<std::string> oldParent(
                     m_playlist.empty() ? std::vector<std::string>()
                                        : std::vector<std::string>(m_playlist.begin(), m_playlist.end() - 1));
+                if (plan.write && oldParent != m_parent) {
+                    std::vector<std::pair<std::int64_t, std::string>> spelled;
+                    std::set<std::int64_t> moving;
+                    for (const auto &info : engine::listEnginePlaylists(root)) {
+                        spelled.emplace_back(info.id, info.path);
+                        if (info.titles.size() >= m_playlist.size()
+                            && std::equal(m_playlist.begin(), m_playlist.end(), info.titles.begin())) {
+                            moving.insert(info.id);
+                        }
+                    }
+                    if (const std::string same = readsAsMoved(spelled, moving, name, movedTo); !same.empty()) {
+                        refused.push_back(readsTheSame("Engine DJ", same));
+                        plan.write = false;
+                    }
+                }
                 if (plan.write && oldParent != m_parent) {
                     // Engine files a smart playlist by its parent's path,
                     // which a move does not follow (as for a rename).
@@ -4412,6 +4501,12 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
                 return std::nullopt;
             }
         }
+        for (const auto &[id, spelled] : idsAndPaths(tree)) {
+            if (spelled == spoken) {
+                refused.push_back(readsTheSame(library, spoken));
+                return std::nullopt;
+            }
+        }
         return parentId;
     };
     std::optional<std::int64_t> pdbParent;
@@ -4470,6 +4565,10 @@ ChangeOutcome CreateFolderChange::apply(SaveContext &ctx)
             if (parentFits) {
                 const auto ids = engine::enginePlaylistIdsByTitles(root, engineTitles);
                 engineWrite = ids.empty();
+                if (engineWrite && !engine::enginePlaylistIdsAtPath(root, spoken).empty()) {
+                    refused.push_back(readsTheSame("Engine DJ", spoken));
+                    engineWrite = false;
+                }
                 // Engine has no folder type: a row holding tracks is a
                 // playlist; one holding only playlists is the folder; an
                 // empty one is the folder where rekordbox or OneLibrary has

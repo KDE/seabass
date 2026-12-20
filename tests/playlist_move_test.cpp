@@ -2023,6 +2023,38 @@ int main(int argc, char **argv)
         std::cout << "case 34 (marks follow the right row of an \"A/B\" pair through move, rename and delete) done\n";
     }
 
+    {
+        // No library may be left with two nodes that read the same: a
+        // playlist titled "F1/P2" beside P2 moved into the folder F1
+        // (#324). Refused before the first write, in every library.
+        const Stick k = stick("reads-the-same");
+        made.push_back(k.root);
+        const auto titled = [&](const std::string &title) {
+            auto change = std::make_shared<CreatePlaylistChange>(k.pioneerQ, k.libraryQ, title, k.list);
+            change->makeFoldersFrom({title});
+            const SaveLoopResult r = save(k, {change});
+            check(r.error.isEmpty(), "reads the same: \"" + title + "\" made (got \"" + r.error.toStdString() + "\")");
+        };
+        titled("F1/P2");
+        titled("F2/F1/F1A");
+        titled("F2/New");
+        expectRefused(k, "a move onto another's spelling", {move(k, "P2", "F1", "")},
+                      {"rekordbox already has a playlist or folder that reads \"F1/P2\"; rename one of them first",
+                       "OneLibrary already has a playlist or folder that reads \"F1/P2\"",
+                       "Engine DJ already has a playlist or folder that reads \"F1/P2\""});
+        expectRefused(k, "a folder whose playlist lands on another's spelling", {move(k, "F1", "F2", "")},
+                      {"rekordbox already has a playlist or folder that reads \"F2/F1/F1A\"",
+                       "OneLibrary already has a playlist or folder that reads \"F2/F1/F1A\"",
+                       "Engine DJ already has a playlist or folder that reads \"F2/F1/F1A\""});
+        expectRefused(k, "a new folder on another's spelling",
+                      {std::make_shared<CreateFolderChange>(k.pioneerQ, k.libraryQ, "New", k.list,
+                                                            std::vector<std::string>{"F2"})},
+                      {"rekordbox already has a playlist or folder that reads \"F2/New\"",
+                       "OneLibrary already has a playlist or folder that reads \"F2/New\"",
+                       "Engine DJ already has a playlist or folder that reads \"F2/New\""});
+        std::cout << "case 35 (a move or a new folder onto another's spelling) done\n";
+    }
+
     if (g_failures != 0) {
         std::cerr << "playlist_move_test: " << g_failures << " check(s) failed\n";
         return 1;
