@@ -245,6 +245,16 @@ int main()
         // Nothing is faster than the fastest hub.
         check(fasterUsbSocketExists(devices, "2-1", 10000) == std::optional<bool>(false), "at 10000 nothing is faster");
     }
+    // Not known: no link speed, or a name that does not say which socket the stick is in.
+    {
+        const fs::path devices = scratch / "two" / "devices";
+        check(fasterUsbSocketExists(devices, "1-1", 0) == std::nullopt, "no link speed: not known");
+        check(fasterUsbSocketExists(devices, "1-1", -1) == std::nullopt, "a negative speed: not known");
+        for (const char *name : {"", "usb1", "1", "x-1", "1-", "1-x", "-1", "1-1x", "1-1:1.0"}) {
+            check(fasterUsbSocketExists(devices, name, 480) == std::nullopt, std::string("a name that is no device's: '") + name + "'");
+        }
+        check(fasterUsbSocketExists(devices, "1-1.2.3", 480) == std::optional<bool>(true), "a stick behind two hubs is named by its root port");
+    }
     check(fasterUsbSocketExists(scratch / "missing", "1-1", 480) == std::optional<bool>(false), "no sysfs: nothing to point at");
 
     if (failures != 0) {

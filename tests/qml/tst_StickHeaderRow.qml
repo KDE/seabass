@@ -154,6 +154,9 @@ TestCase {
             tryCompare(spy, "count", 1, 2000);
             compare(spy.signalArguments[0][3], "/media/MAIN");
         }
+        // An advice this build does not know: no empty badge.
+        const unknown = makeRow(makeStick({slowWrite: {advice: "somethingNew", adviceMBps: 3}}));
+        verify(!findChild(unknown, "speedAdviceBadge").visible, "an unrecognised advice shows nothing");
         // Slower than it was: that warning, and no advice beside it.
         const both = makeRow(makeStick({slowWrite: {nowMBps: 4.3, wasMBps: 11, untilMonth: "November",
                                                     advice: "slowStick", adviceMBps: 4.3}}));

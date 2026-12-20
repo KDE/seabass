@@ -159,16 +159,32 @@ domain::StickSpeedFacts::StickGeneration usbGenerationOf(const fs::path &deviceD
 
 std::optional<bool> fasterUsbSocketExists(const fs::path &devicesDir, const std::string &deviceName, double linkMbps)
 {
+    // The speed the stick runs at is not known: nothing to be faster than.
+    if (linkMbps <= 0.0) {
+        return std::nullopt;
+    }
     // The socket the stick is in: the stick's root port on its bus, and the
     // port the kernel names as that connector's other half (a USB 3 socket
-    // is a USB 2 port and a SuperSpeed port).
+    // is a USB 2 port and a SuperSpeed port). A name that does not say it
+    // ("<bus>-<port>[.<port>...]") leaves that socket unexcluded, and then
+    // it could be counted as another: not known.
     std::optional<fs::path> ownPort;
     std::optional<fs::path> ownPeer;
     const auto dash = deviceName.find('-');
-    if (dash != std::string::npos && dash > 0) {
-        const std::string bus = deviceName.substr(0, dash);
-        const auto rootPortEnd = deviceName.find_first_not_of("0123456789", dash + 1);
-        const std::string rootPort = deviceName.substr(dash + 1, rootPortEnd == std::string::npos ? std::string::npos : rootPortEnd - dash - 1);
+    const auto allDigits = [](const std::string &text) {
+        return !text.empty() && text.find_first_not_of("0123456789") == std::string::npos;
+    };
+    if (dash == std::string::npos) {
+        return std::nullopt;
+    }
+    const std::string bus = deviceName.substr(0, dash);
+    const auto rootPortEnd = deviceName.find_first_not_of("0123456789", dash + 1);
+    const std::string rootPort = deviceName.substr(
+        dash + 1, rootPortEnd == std::string::npos ? std::string::npos : rootPortEnd - dash - 1);
+    if (!allDigits(bus) || !allDigits(rootPort) || (rootPortEnd != std::string::npos && deviceName[rootPortEnd] != '.')) {
+        return std::nullopt;
+    }
+    {
         const fs::path hub = devicesDir / ("usb" + bus);
         for (const fs::path &port : portDirsOf(hub)) {
             if (port.filename().string() == "usb" + bus + "-port" + rootPort) {

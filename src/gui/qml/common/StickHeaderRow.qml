@@ -424,7 +424,7 @@ Rectangle {
                             }
                             StatusBadge {
                                 objectName: "speedAdviceBadge"
-                                visible: root.mounted && root.speedAdvice.length > 0
+                                visible: root.mounted && root.speedAdviceLabel.length > 0
                                 label: root.speedAdviceLabel
                                 badgeColor: Theme.warnIcon
                                 iconName: "dialog-warning"
