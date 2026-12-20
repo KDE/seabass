@@ -111,6 +111,7 @@ TestCase {
             {tag: "SelectableText", kind: "both", props: {text: "Some text"}},
             {tag: "SortableTableHeader", kind: "both", props: {label: "Name", sortKey: "name"}},
             {tag: "SpaceReclaimBar", kind: "height", props: {totalBytes: 1000, freeBytes: 400, reclaimableBytes: 200}},
+            {tag: "StatValue", kind: "both", props: {text: "1,234"}},
             {tag: "StatusBadge", kind: "both", props: {label: "OK", badgeColor: "green"}},
             {tag: "StickGoneDialog", kind: "both", props: {headline: "Gone", detailText: "Why"}},
             {tag: "StickHeaderRow", kind: "height", props: {row: {label: "TESTSTICK", mountPoint: "/nonexistent/TESTSTICK", devicePath: "", isSdCard: false, isFolder: false, mounted: true, readOnly: false, hasRekordbox: true, hasEngine: false, hasOneLibrary: false, rekordboxPath: "/nonexistent/TESTSTICK/PIONEER", enginePath: "", totalBytes: 1000, freeBytes: 400, capacityBytes: 1000, safeToUnplug: true, slowWrite: false, syncNeeded: false, engineUpdate: ""}, mediaController: realMedia, playbackController: realPlayback}},
