@@ -950,6 +950,29 @@ TestCase {
             browse.addAnyway("Made Here", file);
         }
         compare(t.session.pendingCount, 1, "the delete alone, and no playlist made");
+        browse.keepPlaylist("Playlist 000");
+        compare(t.session.pendingCount, 0);
+
+        // A delete another page staged: no track made where missing into
+        // its playlist, asked now or answered later.
+        const other = createTemporaryObject(askingEditComponent, testCase);
+        const words = "\"Playlist 000\" is to be deleted when you Save. Keep it first (the row's menu), then add to it.";
+        verify(edited(other, other.deletePlaylist(t.pioneer, engine, "Playlist 000")), other.errorMessage);
+        compare(t.session.pendingCount, 1);
+        browse.addToPlaylistMakingItWhereMissing(t.pioneer, engine, "Playlist 000", file, "A Track", -1);
+        tryVerify(() => !browse.busy, 60000);
+        compare(browse.errorMessage, words);
+        compare(t.session.pendingCount, 1, "asked now");
+        other.keepPlaylist("Playlist 000");
+        compare(t.session.pendingCount, 0);
+        const before = asks.count;
+        verify(edited(browse, browse.addToPlaylistMakingItWhereMissing(t.pioneer, engine, "Playlist 000", file, "A Track",
+                                                                       -1)), browse.errorMessage);
+        compare(asks.count, before + 1, "the page asks");
+        verify(edited(other, other.deletePlaylist(t.pioneer, engine, "Playlist 000")), other.errorMessage);
+        browse.addAnyway("Playlist 000", file);
+        compare(browse.errorMessage, words);
+        compare(t.session.pendingCount, 1, "answered later");
         const summary = saveAndWait(t.session);
         compare(summary.error, "", JSON.stringify(summary));
     }

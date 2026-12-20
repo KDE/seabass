@@ -1541,7 +1541,12 @@ QString PlaylistEditController::whereMissingRefusal(const QString &playlist) con
         !refusal.isEmpty()) {
         return refusal;
     }
-    if (isPlaylistStaged(playlist)) {
+    // Staged by any page: Save would make the add after the delete.
+    const QStringList staged = m_session ? m_session->pendingIds() : QStringList();
+    const QStringList names = namesOf(playlist);
+    if (isPlaylistStaged(playlist) || std::any_of(names.begin(), names.end(), [&](const QString &name) {
+            return staged.contains(DeletePlaylistChange::idFor(name.toStdString()));
+        })) {
         return QStringLiteral("\"%1\" is to be deleted when you Save. Keep it first (the row's menu), then add to it.")
             .arg(playlist);
     }
@@ -1863,7 +1868,8 @@ bool PlaylistEditController::requestAdd(const QString &rekordboxPath, const QStr
 void PlaylistEditController::stageAdd(const PendingAdd &add)
 {
     // Asked again now: the page's answer may have come after a delete was
-    // staged. One made where missing says its own below.
+    // staged. One made where missing is asked about its own playlist below
+    // (whereMissingRefusal), in its words.
     QStringList names = add.whereMissing ? QStringList() : namesOf(add.playlist);
     if (!add.moveFrom.isEmpty()) {
         names << namesOf(add.moveFrom);
