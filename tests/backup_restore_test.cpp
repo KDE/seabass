@@ -287,7 +287,7 @@ int main()
 
         std::vector<RestoreProgress> writing;
         f.restore.onProgress = [&](const RestoreProgress &p) {
-            if (p.phase == RestoreProgress::Phase::Writing) {
+            if (p.phase == RestoreProgress::Phase::Writing || p.phase == RestoreProgress::Phase::Flushing) {
                 writing.push_back(p);
             }
         };
@@ -377,7 +377,7 @@ int main()
             if (p.phase == RestoreProgress::Phase::Comparing) {
                 assert(writing.empty());
                 comparing.push_back(p);
-            } else if (p.phase == RestoreProgress::Phase::Writing) {
+            } else if (p.phase == RestoreProgress::Phase::Writing || p.phase == RestoreProgress::Phase::Flushing) {
                 writing.push_back(p);
             }
         };
@@ -588,7 +588,7 @@ int main()
         }
         std::vector<RestoreProgress> writing;
         f.restore.onProgress = [&](const RestoreProgress &p) {
-            if (p.phase == RestoreProgress::Phase::Writing) {
+            if (p.phase == RestoreProgress::Phase::Writing || p.phase == RestoreProgress::Phase::Flushing) {
                 writing.push_back(p);
             }
         };
@@ -604,6 +604,44 @@ int main()
         assert(fs::exists(f.target / "Contents" / "Sub" / "b.mp3"));
         assert(tempFilesUnder(f.target) == 0);
         std::cout << "case 7 (a damaged entry is reported and not written; the rest is) OK\n";
+    }
+
+    // ---- A file already on the drive: a read-only one is replaced, a damaged entry leaves it alone (#386) ----
+    {
+        Fixture f("replace-existing");
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        const std::string wanted = readFile(f.stick / "Contents" / "a.mp3");
+        // A read-only file with other content, as an older restore or a person left it.
+        fs::create_directories(f.target / "Contents");
+        writeFile(f.target / "Contents" / "a.mp3", "an older, shorter version", 1'600'000'000);
+        std::error_code ec;
+        fs::permissions(f.target / "Contents" / "a.mp3", fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read,
+                        fs::perm_options::replace, ec);
+        RestoreSummary summary = RestoreStickBackup::execute(f.restore);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(readFile(f.target / "Contents" / "a.mp3") == wanted && "a read-only file is replaced, not refused");
+        assert(tempFilesUnder(f.target) == 0);
+
+        // The same file, now with the backup's entry damaged: the old file stays, and the entry is reported.
+        fs::remove_all(f.target);
+        fs::create_directories(f.target / "Contents");
+        const std::string older = "the version that was on the drive before";
+        writeFile(f.target / "Contents" / "a.mp3", older, 1'600'000'000);
+        {
+            PosixArchiveFile file(f.archive, PosixArchiveFile::OpenMode::ReadWrite);
+            Zip64Reader reader = Zip64Reader::open(file);
+            const std::size_t victim = *reader.findEntry("Contents/a.mp3");
+            const std::uint64_t at = reader.dataOffset(victim) + 1000;
+            std::string bytes = readFile(f.archive);
+            bytes[static_cast<std::size_t>(at)] ^= 0x01;
+            std::ofstream(f.archive, std::ios::binary) << bytes;
+        }
+        summary = RestoreStickBackup::execute(f.restore);
+        assert(summary.status == RestoreSummary::Status::RestoredWithProblems);
+        assert(summary.writeErrors.size() == 1 && summary.writeErrors[0].find("Contents/a.mp3") != std::string::npos);
+        assert(readFile(f.target / "Contents" / "a.mp3") == older && "a damaged entry leaves the file on the drive as it was");
+        assert(tempFilesUnder(f.target) == 0);
+        std::cout << "case replace-existing (read-only file replaced; damaged entry leaves the old file) OK\n";
     }
 
     // ---- An entry past the threaded-hash threshold (1 MiB) restores, and

@@ -28,6 +28,7 @@ struct RestoreProgress
         Comparing,  // reading the files that look unchanged on the target
         Writing,
         Removing,  // exact mode: files not in the backup
+        Flushing,  // the last files going out to the drive; the bar is at what has reached it
         Checking,  // opening the restored database
     };
     Phase phase = Phase::Analyzing;

@@ -87,6 +87,7 @@ QString phaseName(RestoreProgress::Phase phase)
     case RestoreProgress::Phase::Comparing: return QStringLiteral("comparing");
     case RestoreProgress::Phase::Writing: return QStringLiteral("writing");
     case RestoreProgress::Phase::Removing: return QStringLiteral("removing");
+    case RestoreProgress::Phase::Flushing: return QStringLiteral("flushing");
     case RestoreProgress::Phase::Checking: return QStringLiteral("checking");
     }
     return {};

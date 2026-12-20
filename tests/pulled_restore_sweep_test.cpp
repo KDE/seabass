@@ -135,12 +135,6 @@ int main()
     std::cout << "the restore reports progress " << steps << " times\n";
     assert(steps >= 5);
 
-#if defined(_WIN32)
-    // Windows will not rename a folder that has a file open in it, and the restore reports its progress with
-    // one open: the target cannot be taken away mid-write there, so the sweep runs on the other platforms.
-    std::cout << "pulled_restore_sweep: not run on Windows (a folder with an open file cannot be renamed)\n";
-    return 0;
-#endif
     for (const bool mountPointStays : {false, true}) {
         const char *style = mountPointStays ? "an empty folder is left in its place" : "the folder is gone";
         std::size_t pulledMidRestore = 0;
@@ -158,11 +152,15 @@ int main()
             options.targetRoot = target;
             options.targetIsStick = true;  // the stick-root rule applies: a mount point that stays is not the stick
             options.onProgress = [&](const RestoreProgress &) {
-                if (!taken && seen++ == pullAt) {
-                    taken = true;
+                if (!taken && seen++ >= pullAt) {
+                    // Windows will not rename a folder that has a file open in it, and some reports come with
+                    // one open: the pull is retried at the next report until the folder lets go.
                     std::error_code ec;
                     fs::rename(target, away, ec);
-                    assert(!ec);
+                    if (ec) {
+                        return;
+                    }
+                    taken = true;
                     if (mountPointStays) {
                         fs::create_directories(target);  // the empty folder the mount point leaves
                     }

@@ -11,6 +11,7 @@
 // only the backup's bytes.
 
 #include <algorithm>
+#include <cerrno>
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
@@ -21,6 +22,7 @@
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
+#include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/stick_backup/stick_tree_walker.hpp"
 #include "infrastructure/stick_backup/zip_format.hpp"
 #include "infrastructure/work_counters.hpp"
@@ -202,6 +204,32 @@ int main()
         std::cout << "case flush-count (a handful of flushes for 5500 files, none per folder) OK\n";
     }
 
+    // ---- A flush that fails in the middle of the restore stops it: nothing is removed as an extra (#386) ----
+    {
+        Fixture f("flush-fails", 120, 40);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        fs::create_directories(f.target);
+        writeFile(f.target / "extra-not-in-the-backup.txt", "only on the drive", 1'600'000'000);
+        RestoreOptions options = f.restore;
+        options.exact = true;
+        options.flushGroupFiles = 50;
+        const std::string prefix = seabass::pathToUtf8(f.target);
+        std::size_t flushes = 0;
+        seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep step) {
+            if (step != seabass::infrastructure::DurableStep::Flush || path.rfind(prefix, 0) != 0) {
+                return 0;
+            }
+            return ++flushes > 1 ? EIO : 0;  // the first group goes out, the second one does not
+        });
+        const RestoreSummary summary = RestoreStickBackup::execute(options);
+        seabass::infrastructure::setDurableStepFailureForTests({});
+        assert(summary.status == RestoreSummary::Status::Failed && "a flush that failed in the middle fails the restore");
+        assert(!summary.driveRemoved);
+        assert(!summary.writeErrors.empty());
+        assert(fs::exists(f.target / "extra-not-in-the-backup.txt") && "nothing is removed as an extra after a failed flush");
+        std::cout << "case flush-fails (a failed mid-run flush stops the restore before extras are removed) OK\n";
+    }
+
     // ---- The bar counts what reached the drive: it moves, never goes back, and is not full before the end ----
     {
         Fixture f("progress", 400, 600);
@@ -215,7 +243,7 @@ int main()
         std::size_t reports = 0;
         std::size_t firstFull = 0;  // 1-based number of the first report that shows the bar full
         options.onProgress = [&](const RestoreProgress &p) {
-            if (p.phase != RestoreProgress::Phase::Writing) {
+            if (p.phase != RestoreProgress::Phase::Writing && p.phase != RestoreProgress::Phase::Flushing) {
                 return;
             }
             wentBack += p.bytesDone < last ? 1 : 0;
