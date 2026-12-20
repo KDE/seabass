@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+// The replug finds the save that was interrupted (#48, #308): LibraryEditSession::adoptInterruptedSave().
+//
+// A save that never finished leaves the note of its backup records in the stick's backups folder. A session
+// opened on the stick later (the replug) adopts the records that can still be restored from, offers Undo, and
+// the undo puts every file back. Driven through the real session over a scratch stick:
+//
+// - case 1: two records and a note, then the files changed as the save did: opening the session offers Undo,
+//   says it is an interrupted save, holds both records, each with the stick's root; undoLastSave() puts the
+//   files back and takes the offer away.
+// - case 2: a record the save was still writing when the stick went (named in the note, not restorable) is
+//   not adopted; the one whole record is.
+// - case 3: no note, no offer.
+
+#include <QCoreApplication>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/library_edit_session.hpp"
+#include "gui/qt_path.hpp"
+#include "infrastructure/backup/filesystem_backup_store.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
+#include "infrastructure/paths/seabass_paths.hpp"
+#include "infrastructure/paths/utf8_path.hpp"
+#include "nothing_else_running.hpp"
+#include "scratch_path.hpp"
+
+using namespace seabass::gui;
+using seabass::infrastructure::backup::FilesystemBackupStore;
+using seabass::pathToUtf8;
+namespace fs = std::filesystem;
+
+namespace
+{
+std::string read(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+void write(const fs::path &file, const std::string &bytes)
+{
+    fs::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << bytes;
+}
+
+struct Stick
+{
+    fs::path root;
+    fs::path pioneer;
+    fs::path backups;
+    fs::path pdb;
+    fs::path anlz;
+    std::string first;
+    std::string second;
+
+    explicit Stick(const fs::path &where) : root(where), pioneer(where / "PIONEER"), backups(where / "Seabass" / "backups")
+    {
+        fs::remove_all(root);
+        pdb = pioneer / "rekordbox" / "export.pdb";
+        anlz = pioneer / "USBANLZ" / "P001" / "ANLZ0000.EXT";
+        write(pdb, "pdb before the save");
+        write(anlz, "anlz before the save");
+        FilesystemBackupStore store(pathToUtf8(backups), pathToUtf8(root));
+        first = store.backup({pathToUtf8(pdb)}, "library-write").id;
+        second = store.backup({pathToUtf8(anlz)}, "analysis-write").id;
+        write(pdb, "pdb as the interrupted save left it");
+        write(anlz, "anlz as the interrupted save left it");
+    }
+};
+
+// What the registry does when the stick is plugged in again: a session over its libraries.
+LibraryEditSession *openOn(const Stick &stick)
+{
+    auto *registry = EditSessionRegistry::instance();
+    const QString libraryId = registry->libraryIdForPath(pathToQString(stick.pioneer));
+    assert(!libraryId.isEmpty() && "the scratch stick has a library id");
+    return registry->openSession(libraryId, QStringLiteral("STICK"), pathToQString(stick.pioneer), QString());
+}
+
+void closeOn(const Stick &stick)
+{
+    auto *registry = EditSessionRegistry::instance();
+    registry->closeSession(registry->libraryIdForPath(pathToQString(stick.pioneer)));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    seabass::tests::assumeNothingElseRunning();
+    qputenv("SEABASS_IGNORE_REMOVABLE_MEDIA", "1");
+    const fs::path scratch = seabass::testing::scratchRoot() / "adopt_interrupted_save_test";
+    fs::remove_all(scratch);
+    fs::create_directories(scratch);
+    seabass::testing::sandboxSeabassHome(scratch / "home");
+    seabass::testing::sandboxSettings(scratch / "config");
+    QCoreApplication app(argc, argv);
+
+    // ---- 1. two records and a note: Undo is offered, and puts the files back -------------------------
+    {
+        Stick stick(scratch / "STICK-one");
+        assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups), {stick.first, stick.second}));
+        LibraryEditSession *session = openOn(stick);
+        assert(session->canUndo() && "an interrupted save offers Undo on the replug");
+        assert(session->interruptedSave() && "and says it is one that did not finish");
+        const auto &records = session->lastSaveBackups();
+        assert(records.size() == 2);
+        for (const UndoableBackup &record : records) {
+            assert(pathFromQString(record.backupDir) == stick.backups);
+            assert(pathFromQString(record.stickRoot) == stick.root && "each record carries the root of its stick");
+        }
+        QSignalSpy finished(session, &LibraryEditSession::saveFinished);
+        session->undoLastSave();
+        assert(finished.wait(60000) && "the undo finishes");
+        const QVariantMap summary = finished.takeFirst().at(0).toMap();
+        assert(summary.value("error").toString().isEmpty());
+        assert(read(stick.pdb) == "pdb before the save" && read(stick.anlz) == "anlz before the save");
+        assert(!session->canUndo() && "the offer is gone once it is undone");
+        closeOn(stick);
+        std::cout << "case 1 (the replug offers Undo of the interrupted save, and the undo puts the files back) OK\n";
+    }
+
+    // ---- 2. a record the save was still writing is not adopted -------------------------------------------
+    {
+        Stick stick(scratch / "STICK-two");
+        assert(seabass::infrastructure::backup::noteSaveInProgress(pathToUtf8(stick.backups),
+                                                                    {stick.first, "20990101T000000-never-finished", stick.second}));
+        LibraryEditSession *session = openOn(stick);
+        assert(session->canUndo());
+        assert(session->lastSaveBackups().size() == 2 && "only the records that can be restored from are adopted");
+        closeOn(stick);
+        std::cout << "case 2 (a record named in the note that is not on the stick is not adopted) OK\n";
+    }
+
+    // ---- 3. no note, no offer ---------------------------------------------------------------------------------
+    {
+        Stick stick(scratch / "STICK-three");
+        LibraryEditSession *session = openOn(stick);
+        assert(!session->canUndo() && !session->interruptedSave() && "a stick with no note offers no Undo");
+        closeOn(stick);
+        std::cout << "case 3 (no note, no offer) OK\n";
+    }
+
+    std::cout << "adopt_interrupted_save_test: all passed\n";
+    return 0;
+}
