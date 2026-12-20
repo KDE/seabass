@@ -2060,6 +2060,37 @@ std::vector<std::string> spelledPlaylistPaths(const std::vector<PlaylistRow> &ro
     return paths;
 }
 
+// Where each node spelling `path` lies, for a refusal that names them:
+// '"C / D" at the top level and " D" in "C "'.
+std::string whereEachSpells(const std::vector<PlaylistRow> &rows, const std::string &path)
+{
+    std::map<int64_t, const PlaylistRow *> byId;
+    for (const auto &r : rows) {
+        byId[r.id] = &r;
+    }
+    const auto paths = spelledPlaylistPaths(rows);
+    std::vector<std::string> places;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (paths[i] != path) {
+            continue;
+        }
+        std::vector<std::string> folders;
+        int guard = 0;
+        for (int64_t p = rows[i].parentId; p != 0 && byId.count(p) && guard < 64; p = byId.at(p)->parentId, ++guard) {
+            folders.insert(folders.begin(), byId.at(p)->name);
+        }
+        const auto folder = domain::PlaylistPath::of(folders);
+        places.push_back("\"" + rows[i].name + "\" "
+                         + (folders.empty() ? std::string("at the top level")
+                                            : "in \"" + (folder ? folder->shown() : std::string("an unnamed folder")) + "\""));
+    }
+    std::string joined;
+    for (size_t i = 0; i < places.size(); ++i) {
+        joined += (i == 0 ? "" : i + 1 == places.size() ? " and " : ", ") + places[i];
+    }
+    return joined;
+}
+
 }  // namespace
 
 int OneLibraryCueWriter::playlistCountAtPath(const std::string &path)
@@ -2724,6 +2755,13 @@ bool OneLibraryCueWriter::renamePlaylist(const std::string &path, const std::str
     const auto id = playlistIdAtPath(writeConnection(), path);
     if (!id) {
         throw std::runtime_error("onelibrary: no playlist \"" + path + "\"");
+    }
+    // Two nodes spelling one path: which one is meant is not known, so
+    // neither is renamed (#324, as #325 refuses an add).
+    if (const int n = playlistCountAtPath(path); n > 1) {
+        throw std::runtime_error("onelibrary: " + std::to_string(n) + " playlists or folders have the path \"" + path + "\" ("
+                                 + whereEachSpells(playlistRows(verifyConnection()), path)
+                                 + "), so none was renamed. Rename one of them first.");
     }
     return renamePlaylistRow(*id, name, path);
 }

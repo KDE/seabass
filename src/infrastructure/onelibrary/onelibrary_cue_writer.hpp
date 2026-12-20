@@ -696,8 +696,9 @@ public:
     // column that carries it, the rest of the row and the level as they
     // were. Throws std::invalid_argument for a name that is empty or holds
     // a '/', or that its level already has, and std::runtime_error when
-    // there is no such playlist. Verified on a fresh connection. Returns
-    // false when the name is that already.
+    // there is no such playlist or more than one node spells `path` (the
+    // message names each; neither is renamed). Verified on a fresh
+    // connection. Returns false when the name is that already.
     bool renamePlaylist(const std::string &path, const std::string &name);
     // The same for the playlist or folder these titles name (#324): it
     // is found level by level by its titles, never by a spelled path, so

@@ -210,6 +210,26 @@ int main(int argc, char **argv)
     }
     std::cout << "a rename to a name holding a '/' stays refused OK\n";
 
+    // 6b. A rename by a path two nodes spell ("C / D" at the top and " D"
+    // in the folder "C ") is refused, naming both, and renames neither:
+    // it used to rename the one with the lowest id.
+    {
+        std::string what;
+        try {
+            w.renamePlaylist("C / D", "Other");
+        } catch (const std::runtime_error &e) {
+            what = e.what();
+        }
+        assert(!what.empty() && "refused");
+        assert(what.find("\"C / D\" at the top level") != std::string::npos);
+        assert(what.find("\" D\" in \"C \"") != std::string::npos);
+        const auto tree = w.playlistTree();
+        const auto *top = nodeWithId(tree, 5);
+        const auto *inner = nodeWithId(tree, 7);
+        assert(top && top->name == "C / D" && inner && inner->name == " D");
+    }
+    std::cout << "a rename by a path two playlists spell is refused, naming both, neither renamed OK\n";
+
     // 7. The default guard stays (#347): createPlaylist by a parent path
     // refuses a title holding a "/", and nothing is made; only
     // createPlaylistUnder, which finds the parent by its id, takes one.
