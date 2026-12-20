@@ -1871,9 +1871,10 @@ void PlaylistEditController::stageAdd(const PendingAdd &add)
     const std::optional<int> place = add.toIndex >= 0 ? std::optional<int>(add.toIndex) : std::nullopt;
     const auto remake = [rekordboxPath = add.rekordboxPath, enginePath = add.enginePath, file, title = add.title,
                          libraries = add.libraries, folders = add.folders, only = add.only,
-                         place](const std::string &named) -> std::unique_ptr<PendingChange> {
+                         place, shown = m_libraryShown](const std::string &named) -> std::unique_ptr<PendingChange> {
         auto change = std::make_unique<AddToPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries, place);
         change->sayLeftAlone(folders);  // said by the save's summary as well
+        change->shownIn(shown);
         // One made by this Save may be staged again under another name
         // (renameNewPlaylist): it is at the top level, so that name is its
         // one title.
@@ -2075,10 +2076,12 @@ bool PlaylistEditController::moveInPlaylist(const QString &rekordboxPath, const 
             setErrorMessage(unknown);
             return;
         }
+        const QString shown = m_libraryShown;
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
             auto change =
                 std::make_unique<MoveInPlaylistChange>(rekordboxPath, enginePath, named, file, title, toIndex, libraries);
             change->onlyOf(only);
+            change->shownIn(shown);
             return change;
         };
         if (!m_session->stage(remake(name))) {
@@ -2532,10 +2535,12 @@ bool PlaylistEditController::removeFromPlaylist(const QString &rekordboxPath, co
             setErrorMessage(unknown);
             return;
         }
+        const QString shown = m_libraryShown;
         const auto remake = [=](const std::string &named) -> std::unique_ptr<PendingChange> {
             auto change =
                 std::make_unique<RemoveFromPlaylistChange>(rekordboxPath, enginePath, named, file, title, libraries);
             change->onlyOf(only);
+            change->shownIn(shown);
             return change;
         };
         if (!m_session->stage(remake(name))) {

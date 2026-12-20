@@ -2127,6 +2127,45 @@ bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t
     return true;
 }
 
+bool reorderEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t listId, const std::vector<std::int64_t> &order)
+{
+    PlaylistWriter db(engineLibraryPath);
+    const std::string playlistPath = spelledPathOfId(readPlaylistTree(db), listId);
+    const auto entries = listEntries(db, listId);
+    const auto before = listInOrder(entries);
+    if (!before) {
+        throw std::runtime_error("engine: the entries of \"" + playlistPath
+                                 + "\" do not form one chain; refusing to reorder it");
+    }
+    if (*before == order) {
+        return false;
+    }
+    std::map<std::int64_t, std::int64_t> entryOf;
+    for (const auto &[id, e] : entries) {
+        if (!entryOf.emplace(e.trackId, id).second) {
+            throw std::runtime_error("engine: \"" + playlistPath + "\" holds track id=" + std::to_string(e.trackId)
+                                     + " more than once; refusing to reorder it");
+        }
+    }
+    const std::set<std::int64_t> asked(order.begin(), order.end());
+    if (asked.size() != order.size() || order.size() != entries.size()
+        || !std::all_of(order.begin(), order.end(), [&](std::int64_t track) { return entryOf.count(track) > 0; })) {
+        throw std::runtime_error("engine: the order asked for \"" + playlistPath + "\" is not of the tracks it holds");
+    }
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const std::int64_t entry = entryOf.at(order[i]);
+        const std::int64_t next = i + 1 < order.size() ? entryOf.at(order[i + 1]) : 0;
+        if (entries.at(entry).next != next) {
+            db.run("UPDATE PlaylistEntity SET nextEntityId = ? WHERE id = ?;", {next, entry});
+        }
+    }
+    if (listInOrder(listEntries(db, listId)) != order) {
+        throw std::runtime_error("engine: \"" + playlistPath + "\" does not read back in the order asked");
+    }
+    db.commit();
+    return true;
+}
+
 namespace
 {
 

@@ -632,7 +632,7 @@ Page {
         return qsTr("A recording a player left on the stick. Saved as FLAC, it is in the library as \"%1\", so "
                     + "this WAV is a second copy of it.").arg(title);
     }
-    property var playlistEditController: PlaylistEditController {}
+    property var playlistEditController: PlaylistEditController { libraryShown: root.format }
     Connections {
         target: ("objectName" in root.playlistEditController) ? root.playlistEditController : null
         ignoreUnknownSignals: true

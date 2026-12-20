@@ -451,6 +451,14 @@ std::vector<std::int64_t> engineTrackIdsInPlaylistById(const std::string &engine
 bool moveInEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId, std::int64_t trackId,
                               std::optional<std::int64_t> afterTrackId);
 
+// The whole playlist with this id in the order given: its entries relinked
+// in one transaction, each row keeping its id, databaseUuid and
+// membershipReference. `order` is the list's own tracks, each once; a list
+// holding one twice, or an order of other tracks, is refused. Returns
+// false, writing nothing, when it is in that order already.
+bool reorderEnginePlaylistById(const std::string &engineLibraryPath, std::int64_t playlistId,
+                               const std::vector<std::int64_t> &order);
+
 // Writing by the playlist's Engine id (#324). A spelled path is a poor
 // address: two playlists in different folders may spell one path when a
 // title holds a "/", and a caller that cut the path itself would cut a

@@ -584,6 +584,47 @@ TestCase {
         }
     }
 
+    // A playlist whose order differs between the libraries, edited in one:
+    // after Save all three have it in that one's order, whole.
+    function test_anEditedPlaylistIsInTheOrderShownInEveryLibrary_data() {
+        return [{tag: "engine"}, {tag: "rekordbox"}, {tag: "onelibrary"}];
+    }
+    function test_anEditedPlaylistIsInTheOrderShownInEveryLibrary(data) {
+        const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
+        const stick = stickFixture.wholeStickCopy(
+            decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1")));
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const order = format => {
+            const scan = createTemporaryObject(scanControllerComponent, testCase);
+            scan.scan(format, format === "engine" ? engine : pioneer);
+            tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, format + " scanned");
+            scan.filterByPlaylist("probe50");
+            const files = [];
+            for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+                files.push(scan.tracks.trackAt(i).filePath);
+            }
+            return files;
+        };
+        const names = files => files.map(file => file.split(/[\/\\]/).pop()).join(" ");
+        const at = order(data.tag);
+        verify(at.length > 4, "tracks: " + at.length);
+        verify(stickFixture.moveInOneLibrary(stick, data.tag, "probe50", at[0], at.length - 1));
+        const shown = order(data.tag);
+        const other = data.tag === "engine" ? "rekordbox" : "engine";
+        verify(names(order(other)) !== names(shown), "the libraries differ before");
+
+        const browse = createTemporaryObject(playlistEditComponent, testCase, {libraryShown: data.tag});
+        verify(edited(browse, browse.moveInPlaylist(pioneer, engine, "probe50", shown[2], "Moving", 0)), browse.errorMessage);
+        const summary = saveAndWait(EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer)));
+        compare(summary.error, "", JSON.stringify(summary));
+        const wanted = names([shown[2], shown[0], shown[1]].concat(shown.slice(3)));
+        for (const format of ["rekordbox", "onelibrary", "engine"]) {
+            compare(names(order(format)), wanted, format);
+        }
+    }
+
     // A track added at a place (dropped between two rows) with the real
     // controllers: one change, previewed at its place, flagged as added
     // and not moved; Save writes it there, and a rescan reads it there.

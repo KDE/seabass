@@ -625,6 +625,12 @@ public:
     // Leaves a library alone where the path is another playlist by now.
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
+    // The library Browse showed the playlist in as it was edited
+    // ("rekordbox", "onelibrary", "engine"): after the edit every other
+    // library edited has the playlist in that one's order, whole
+    // (followShownOrder() in the .cpp). Empty: each keeps its own.
+    void shownIn(QString format) { m_shownIn = std::move(format); }
+
 private:
     QString m_pioneerRoot;
     QString m_enginePath;
@@ -638,6 +644,7 @@ private:
     QStringList m_leftOutFolders;
     std::vector<std::string> m_titles;
     OnlyPlaylist m_only;
+    QString m_shownIn;
 };
 
 // Takes one file out of a playlist in every library on the stick that has
@@ -669,6 +676,12 @@ public:
     // Leaves a library alone where the path is another playlist by now.
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
+    // The library Browse showed the playlist in as it was edited
+    // ("rekordbox", "onelibrary", "engine"): after the edit every other
+    // library edited has the playlist in that one's order, whole
+    // (followShownOrder() in the .cpp). Empty: each keeps its own.
+    void shownIn(QString format) { m_shownIn = std::move(format); }
+
 private:
     QString m_pioneerRoot;
     QString m_enginePath;
@@ -677,6 +690,7 @@ private:
     QString m_title;
     QStringList m_libraries;
     OnlyPlaylist m_only;
+    QString m_shownIn;
 };
 
 // Moves one file within a playlist to `toIndex` (from 0, its place in
@@ -715,6 +729,12 @@ public:
     // Leaves a library alone where the path is another playlist by now.
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
+    // The library Browse showed the playlist in as it was edited
+    // ("rekordbox", "onelibrary", "engine"): after the edit every other
+    // library edited has the playlist in that one's order, whole
+    // (followShownOrder() in the .cpp). Empty: each keeps its own.
+    void shownIn(QString format) { m_shownIn = std::move(format); }
+
 private:
     QString m_pioneerRoot;
     QString m_enginePath;
@@ -724,6 +744,7 @@ private:
     int m_toIndex = 0;
     QStringList m_libraries;
     OnlyPlaylist m_only;
+    QString m_shownIn;
 };
 
 // The one playlist export.pdb has at `path` ("Folder/List"), which is not

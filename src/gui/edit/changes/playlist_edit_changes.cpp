@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 
 #include "gui/edit/changes/playlist_edit_changes.hpp"
+#include "application/path_key.hpp"
 #include "gui/product_names.hpp"
 
 #include <algorithm>
@@ -14,7 +15,9 @@
 #include <optional>
 #include <stdexcept>
 #include <set>
+#include <type_traits>
 
+#include "domain/playlist_order.hpp"
 #include "domain/playlist_tracks_child.hpp"
 #include "domain/playlist_tree_order.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -2352,6 +2355,147 @@ QStringList onlyWhereItIs(SaveContext &ctx, const QString &changeId, const QStri
 }
 }  // namespace
 
+namespace
+{
+// The playlist at `playlist` in each of `libraries` put into the order it
+// has in `shownIn`, the one it was edited in, as the save has it by now: a
+// move alone leaves orders that differed before different. A library keeps
+// the tracks it holds (domain::orderFollowing). One that cannot be put in
+// order is left as it is, and the save's summary says so. Returns how many
+// libraries were written.
+int followShownOrder(SaveContext &ctx, const QString &shownIn, const QStringList &libraries, const QString &pioneerRoot,
+                     const QString &enginePath, const std::string &playlist, const char *label)
+{
+    if (shownIn.isEmpty() || libraries.size() < 2 || !libraries.contains(shownIn)) {
+        return 0;
+    }
+    const std::string pioneer = pioneerRoot.toStdString();
+    const std::string stickRoot = ctx.stickRoot();
+    // An entry whose file is not known is like no other.
+    const auto keysOf = [](const std::vector<std::string> &files, const char *library) {
+        std::vector<std::string> keys;
+        for (const std::string &file : files) {
+            keys.push_back(file.empty() ? std::string("?") + library + std::to_string(keys.size())
+                                        : application::normalizedPathKey(file));
+        }
+        return keys;
+    };
+    std::map<QString, std::vector<std::string>> keys;
+    std::vector<std::string> files;
+
+    FormatWriteSession *pdbSession = nullptr;
+    std::optional<std::uint32_t> pdbList;
+    if (libraries.contains(QStringLiteral("rekordbox"))) {
+        pdbSession = &sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
+        infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, *pdbSession);
+        pdbList = pdbPlaylistId(rows, playlist);
+        if (pdbList && !folderAt(rows.playlistTree(), playlist)) {
+            files = pdbPlaylistFiles(rows, stickRoot, *pdbList);
+            keys[QStringLiteral("rekordbox")] = keysOf(files, "rekordbox");
+        }
+    }
+    infrastructure::onelibrary::OneLibraryCueWriter *oneLibrary = nullptr;
+    std::optional<std::int64_t> oneLibraryList;
+    if (libraries.contains(QStringLiteral("onelibrary"))) {
+        ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), label);
+        oneLibrary = &sharedOneLibraryWriter(ctx, pioneer);
+        requireOneOneLibraryPlaylist(*oneLibrary, playlist);
+        const auto tree = oneLibrary->playlistTree();
+        for (const auto &[node, spelled] : spelledPaths(tree)) {
+            if (spelled == playlist && !node.isFolder) {
+                oneLibraryList = node.id;
+            }
+        }
+        if (oneLibraryList) {
+            const auto held = oneLibraryPlaylistFiles(*oneLibrary, stickRoot, *oneLibraryList);
+            files.insert(files.end(), held.begin(), held.end());
+            keys[QStringLiteral("onelibrary")] = keysOf(held, "onelibrary");
+        }
+    }
+    FormatWriteSession *engineSession = nullptr;
+    std::optional<std::int64_t> engineList;
+    std::vector<std::int64_t> engineTracks;
+    if (libraries.contains(QStringLiteral("engine"))) {
+        engineSession = &sharedFormatWriteSession(ctx, "engine", enginePath.toStdString(), 1, label);
+        engineList = engineListIdOf(engineSession->writeRoot(), playlist);
+        if (engineList) {
+            engineTracks = infrastructure::engine::engineTrackIdsInPlaylistById(engineSession->writeRoot(), *engineList);
+            // Engine's rows by the files the other two list: a track they
+            // have none of stays beside its neighbour.
+            std::map<std::int64_t, std::string> fileOf;
+            auto &index = sharedEngineTrackFiles(ctx, *engineSession);
+            for (const std::string &file : files) {
+                if (!file.empty()) {
+                    for (const std::int64_t id : index.idsForFile(file)) {
+                        fileOf.emplace(id, file);
+                    }
+                }
+            }
+            std::vector<std::string> held;
+            for (const std::int64_t id : engineTracks) {
+                const auto at = fileOf.find(id);
+                held.push_back(at == fileOf.end() ? std::string() : at->second);
+            }
+            keys[QStringLiteral("engine")] = keysOf(held, "engine");
+        }
+    }
+    const auto shown = keys.find(shownIn);
+    if (shown == keys.end()) {
+        ctx.log().record(std::string(label) + ": \"" + playlist + "\" is not in " + shownIn.toStdString()
+                         + ", so the other libraries keep their order");
+        return 0;
+    }
+    int written = 0;
+    const auto inOrder = [&](const QString &library, const auto &ids) {
+        std::decay_t<decltype(ids)> wanted;
+        for (const std::size_t place : domain::orderFollowing(shown->second, keys.at(library))) {
+            wanted.push_back(ids.at(place));
+        }
+        return wanted;
+    };
+    const auto wrote = [&](const char *library) {
+        ++written;
+        ctx.log().record(std::string(label) + ": \"" + playlist + "\" in " + library + " is in the order shown in "
+                         + shownIn.toStdString() + " now");
+    };
+    if (shownIn != QLatin1String("rekordbox") && keys.count(QStringLiteral("rekordbox"))) {
+        infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, *pdbSession);
+        if (rows.reorderPlaylist(*pdbList, inOrder(QStringLiteral("rekordbox"), rows.playlistTrackIds(*pdbList)))) {
+            rows.endEdit();
+            pdbSession->noteItemApplied();
+            wrote("rekordbox");
+        }
+    }
+    if (shownIn != QLatin1String("onelibrary") && oneLibraryList) {
+        std::vector<int64_t> ids;
+        for (const auto &[content, sequence] : oneLibrary->playlistContentById(*oneLibraryList)) {
+            ids.push_back(content);
+        }
+        if (oneLibrary->reorderPlaylistContent(playlist, inOrder(QStringLiteral("onelibrary"), ids))) {
+            wrote("OneLibrary");
+        }
+    }
+    if (shownIn != QLatin1String("engine") && engineList) {
+        const std::vector<std::int64_t> wanted = inOrder(QStringLiteral("engine"), engineTracks);
+        if (std::set<std::int64_t>(engineTracks.begin(), engineTracks.end()).size() != engineTracks.size()) {
+            if (wanted != engineTracks) {
+                const QString note = QStringLiteral("\"%1\" keeps its own order in Engine DJ: it lists a track more than "
+                                                    "once there. Remove the second one in Engine DJ, then move a track "
+                                                    "here again.")
+                                         .arg(QString::fromStdString(playlist));
+                if (!ctx.summaryNotes().contains(note)) {
+                    ctx.addSummaryNote(note);
+                }
+            }
+        } else if (infrastructure::engine::reorderEnginePlaylistById(engineSession->writeRoot(), *engineList, wanted)) {
+            engineSession->noteItemApplied();
+            wrote("Engine DJ");
+        }
+    }
+    return written;
+}
+}  // namespace
+
 ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
 {
     QStringList libraries;
@@ -2650,6 +2794,9 @@ ChangeOutcome AddToPlaylistChange::apply(SaveContext &ctx)
         if (childrenChanged) {
             stageTracksChildren(ctx, stickRoot, children->pairs);
         }
+        if (added > 0) {
+            followShownOrder(ctx, m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, AddLabel);
+        }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
@@ -2851,6 +2998,9 @@ ChangeOutcome RemoveFromPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
+        if (removed > 0) {
+            followShownOrder(ctx, m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, RemoveLabel);
+        }
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
@@ -2933,6 +3083,7 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
     }
     const std::string pioneer = m_pioneerRoot.toStdString();
     int moved = 0;
+    int aligned = 0;  // in another order before: the whole of it written
     std::vector<std::string> leftAlone;
     try {
         if (libraries.contains(QStringLiteral("rekordbox"))) {
@@ -3017,13 +3168,14 @@ ChangeOutcome MoveInPlaylistChange::apply(SaveContext &ctx)
                 }
             }
         }
+        aligned = followShownOrder(ctx, m_shownIn, libraries, m_pioneerRoot, m_enginePath, m_playlist, MoveLabel);
     } catch (const std::exception &e) {
         return ChangeOutcome::failure(QString::fromStdString(e.what()));
     }
     for (const auto &why : leftAlone) {
         ctx.log().record("playlist-move: \"" + m_filePath + "\" not moved in \"" + m_playlist + "\" there: " + why);
     }
-    if (moved == 0) {
+    if (moved == 0 && aligned == 0) {
         ctx.log().record("playlist-move: \"" + m_filePath + "\" moved in \"" + m_playlist + "\" nowhere, skipped");
         return ChangeOutcome::skip();
     }

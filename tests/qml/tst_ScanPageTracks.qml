@@ -2237,6 +2237,16 @@ TestCase {
         compare(browse.errorMessage, "");
     }
 
+    // A playlist edit is made in the library on show: its order is the one
+    // Save writes in all of them.
+    function test_editsKnowTheLibraryShown() {
+        const page = makePage();
+        for (const format of ["engine", "rekordbox", "onelibrary"]) {
+            page.format = format;
+            compare(page.playlistEditController.libraryShown, format);
+        }
+    }
+
     // Create, add (confirmed past "Not in every library"), move, rename,
     // and a removal asked for under the new name: five edits.
     function stageFive(page, t) {

@@ -31,6 +31,7 @@
 
 #include "application/ports/cancellation_token.hpp"
 #include "application/ports/progress_reporter.hpp"
+#include "domain/playlist_order.hpp"
 #include "domain/playlist_sync.hpp"
 #include "gui/edit/changes/align_playlist_change.hpp"
 #include "gui/edit/changes/change_helpers.hpp"
@@ -594,6 +595,109 @@ int main(int argc, char **argv)
         result = save(placedAdd(A01, 0));
         assert(result.skippedIds.size() == 1 && "already there: a skip");
         assertOrder({A05, A02, A04, A01, A03}, "not moved by an add left alone");
+
+        // 9c. Edited in one library, the playlist is in that one's order in
+        //     all of them after it, also where they differed before
+        //     (Sebastian, 20 Dec). Told no library, each keeps its own.
+        const auto only = [&](const char *library, const File &f, int toIndex) {
+            const auto one = save(std::make_shared<MoveInPlaylistChange>(pioneerQ, libraryQ, "Q1", file(f), QStringLiteral("Tone"),
+                                                                         toIndex, QStringList{QLatin1String(library)}));
+            assert(one.appliedIds.size() == 1 && one.skippedIds.isEmpty());
+        };
+        const auto shownMove = [&](const char *library, const File &f, int toIndex) {
+            auto change = move(f, toIndex);
+            change->shownIn(QLatin1String(library));
+            return change;
+        };
+        const auto engineOrder = [&](const std::vector<File> &files) {
+            std::vector<std::int64_t> ids;
+            for (const File &f : files) {
+                ids.push_back(engineId[f.relative]);
+            }
+            return ids;
+        };
+        only("engine", A05, 4);      // Engine:     a02 a04 a01 a03 a05
+        only("onelibrary", A03, 0);  // OneLibrary: a03 a05 a02 a04 a01
+        result = save(move(A01, 0));
+        assert(result.appliedIds.size() == 1);
+        assert(engineMembers(library, "Q1") == engineOrder({A01, A02, A04, A03, A05}) && "told no library: its own order");
+        result = save(shownMove("engine", A01, 4));
+        assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty() && result.notes.isEmpty());
+        assertOrder({A02, A04, A03, A05, A01}, "Engine's order in all three");
+
+        only("rekordbox", A01, 0);
+        only("engine", A02, 4);
+        result = save(shownMove("onelibrary", A03, 0));
+        assert(result.appliedIds.size() == 1);
+        assertOrder({A03, A02, A04, A05, A01}, "OneLibrary's order in all three");
+
+        // The track is there already in the library shown: no skip, the
+        // others take the order.
+        only("engine", A03, 4);
+        result = save(shownMove("rekordbox", A03, 0));
+        assert(result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
+        assertOrder({A03, A02, A04, A05, A01}, "rekordbox's order in all three");
+        result = save(shownMove("rekordbox", A03, 0));
+        assert(result.skippedIds.size() == 1 && "all in that order already: a skip");
+
+        // A track taken out or added brings the order along too.
+        only("engine", A04, 0);
+        {
+            auto out = std::make_shared<RemoveFromPlaylistChange>(pioneerQ, libraryQ, "Q1", file(A03), QStringLiteral("Tone"), all);
+            out->shownIn(QStringLiteral("rekordbox"));
+            assert(save(out).appliedIds.size() == 1);
+            assert(engineMembers(library, "Q1") == engineOrder({A02, A04, A05, A01}));
+        }
+        only("engine", A04, 0);
+        {
+            auto in = placedAdd(A03, 1);
+            in->shownIn(QStringLiteral("rekordbox"));
+            assert(save(in).appliedIds.size() == 1);
+            assertOrder({A02, A03, A04, A05, A01}, "added, in the order shown");
+        }
+
+        // Engine lists a track twice (under another database's id): its
+        // order is left, and the summary says so.
+        const auto sql = [&](const std::string &statement) {
+            sqlite3 *db = nullptr;
+            assert(sqlite3_open(pathToUtf8(library / "Database2" / "m.db").c_str(), &db) == SQLITE_OK);
+            char *error = nullptr;
+            if (sqlite3_exec(db, statement.c_str(), nullptr, nullptr, &error) != SQLITE_OK) {
+                std::cerr << statement << ": " << (error ? error : "?") << "\n";
+                assert(false);
+            }
+            sqlite3_close(db);
+        };
+        const std::string list = "(SELECT id FROM Playlist WHERE title = 'Q1')";
+        sql("INSERT INTO PlaylistEntity (listId, trackId, databaseUuid, nextEntityId, membershipReference) VALUES (" + list + ", "
+            + std::to_string(engineId[A02.relative]) + ", 'another-database', 0, 0);");
+        // After the last one: that one points at it.
+        sql("UPDATE PlaylistEntity SET nextEntityId = (SELECT id FROM PlaylistEntity WHERE databaseUuid = 'another-database') "
+            "WHERE listId = " + list + " AND nextEntityId = 0 AND databaseUuid <> 'another-database';");
+        const auto twice = engineMembers(library, "Q1");
+        assert(twice.size() == 6);
+        result = save(shownMove("rekordbox", A01, 0));
+        assert(result.appliedIds.size() == 1);
+        assert(result.notes.size() == 1 && result.notes.front().contains(QStringLiteral("keeps its own order in Engine DJ")));
+        sql("DELETE FROM PlaylistEntity WHERE databaseUuid = 'another-database';");
+        result = save(shownMove("rekordbox", A05, 0));
+        assert(result.notes.isEmpty());
+        assertOrder({A05, A01, A02, A03, A04}, "once again, in the order shown");
+        for (const auto &[f, at] : std::vector<std::pair<File, int>>{{A01, 4}, {A03, 4}}) {
+            save(shownMove("rekordbox", f, at));
+        }
+        assertOrder({A05, A02, A04, A01, A03}, "as case 10 wants it");
+    }
+    {
+        // The rule itself: which places, in the shown order.
+        using Keys = std::vector<std::string>;
+        using Places = std::vector<std::size_t>;
+        assert(domain::orderFollowing(Keys{"a", "b", "c"}, Keys{"c", "a", "b"}) == (Places{1, 2, 0}));
+        assert(domain::orderFollowing(Keys{"a", "b", "c"}, Keys{"x", "c", "y", "a"}) == (Places{0, 3, 1, 2})
+               && "what the shown one has none of stays first, or after the one it followed");
+        assert(domain::orderFollowing(Keys{"a", "b", "a"}, Keys{"a", "a", "a", "b"}) == (Places{0, 3, 1, 2})
+               && "repeats in turn, those beyond after the last");
+        assert(domain::orderFollowing(Keys{}, Keys{"x", "y"}) == (Places{0, 1}) && domain::orderFollowing(Keys{"a"}, Keys{}).empty());
     }
     std::cout << "case 9 (a track moved within a playlist, and added at a place, in all three libraries) OK\n";
 

@@ -2134,6 +2134,23 @@ public:
         return files;
     }
 
+    // A track of a playlist moved to `toIndex` in one library of a stick
+    // copy alone, outside any edit session: what leaves the libraries with
+    // different orders. False on failure.
+    Q_INVOKABLE bool moveInOneLibrary(const QString &stickRoot, const QString &library, const QString &playlist,
+                                      const QString &file, int toIndex)
+    {
+        namespace gui = seabass::gui;
+        const QString engine = stickRoot + QStringLiteral("/Engine Library");
+        seabass::application::CancellationToken token;
+        gui::SaveContext ctx(token, seabass::application::NullProgressReporter::instance(), nullptr, {}, engine);
+        const gui::SaveLoopResult result = gui::runSaveLoop(
+            {std::make_shared<gui::MoveInPlaylistChange>(stickRoot + QStringLiteral("/PIONEER"), engine, playlist.toStdString(),
+                                                         file.toStdString(), file, toIndex, QStringList{library})},
+            ctx);
+        return result.error.isEmpty() && result.appliedIds.size() == 1 && result.skippedIds.isEmpty();
+    }
+
     // A folder `name` at the top level of one library of a stick copy
     // ("rekordbox", "onelibrary", or "engine", where a folder is a
     // playlist holding another, "<name>/Inside"), written straight to its

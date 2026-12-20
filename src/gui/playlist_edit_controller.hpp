@@ -75,6 +75,10 @@ class PlaylistEditController : public QObject
     // ("\"50th\" saved: 3 tracks added"), for the page to show; empty when
     // it wrote none of them.
     Q_PROPERTY(QString lastSavedSummary READ lastSavedSummary NOTIFY lastSavedSummaryChanged)
+    // The library the page shows ("rekordbox", "onelibrary", "engine"). A
+    // playlist edited here is written in that one's order, whole, in every
+    // library the edit reaches. Each edit keeps the one it was made in.
+    Q_PROPERTY(QString libraryShown MEMBER m_libraryShown NOTIFY libraryShownChanged)
 
 public:
     explicit PlaylistEditController(QObject *parent = nullptr);
@@ -406,6 +410,7 @@ signals:
     void lastAddPlaylistChanged();
     void busyChanged();
     void lastSavedSummaryChanged();
+    void libraryShownChanged();
     void pendingChanged();
     // A save wrote at least one of these edits: the page should rescan.
     void playlistsSaved();
@@ -772,6 +777,7 @@ private:
     std::map<QString, std::function<std::unique_ptr<PendingChange>(const std::string &playlist)>> m_creates;
     std::uint64_t m_sequence = 0;
     int m_pendingRevision = 0;
+    QString m_libraryShown;
     QString m_errorMessage;
 
     // The call that staged each change, by its id: what the snapshot

@@ -574,6 +574,7 @@ add_library(seabass_core STATIC
     src/domain/camelot_key.cpp
     src/domain/engine_overview.cpp
     src/domain/hidden_engine_cues.cpp
+    src/domain/playlist_order.cpp
     src/domain/playlist_sync.cpp
     src/domain/playlist_tree_order.cpp
     src/domain/tracks_in_no_playlist.cpp
@@ -862,6 +863,7 @@ add_library(seabass_core_testing STATIC
     src/domain/stick_write_speed.cpp
     src/domain/engine_cue_translation.cpp
     src/domain/hidden_engine_cues.cpp
+    src/domain/playlist_order.cpp
     src/domain/playlist_sync.cpp
     src/domain/playlist_tree_order.cpp
     src/domain/rekordbox_baseline.cpp
