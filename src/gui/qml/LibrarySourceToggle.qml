@@ -29,6 +29,10 @@ import SeabassGui
 T.ComboBox {
     id: root
     objectName: "librarySourceToggle"
+    // The template has no width of its own: without this the control is 0
+    // wide wherever nobody else gives it one, as in a page header.
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
     // Not the style's height: see Theme.compactControlHeight.
     implicitHeight: Theme.compactControlHeight
     property string current: "rekordbox"

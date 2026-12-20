@@ -125,6 +125,13 @@ TestCase {
         return all[0];
     }
 
+    // The page gives the library switcher no width: it has its own.
+    function test_theLibrarySwitcherHasAWidth() {
+        const page = makePage({withCues: 900, withoutCues: 340});
+        const toggle = findOne(page, "librarySourceToggle");
+        verify(toggle.visible && toggle.width >= Theme.compactComboWidth, toggle.width + " wide");
+    }
+
     function chooseLightSystemTheme() {
         // Material's light palette, as Main.qml pushes it in.
         Theme.useSystemTheme = true;

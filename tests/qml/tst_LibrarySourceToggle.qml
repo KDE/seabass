@@ -82,6 +82,37 @@ TestCase {
         }
     }
 
+    // As in a page header, where nobody gives it a width: it is as wide as
+    // the combos beside it, the whole name shows, and a click opens the
+    // list, whose entry asks for its catalog.
+    function test_hasAWidthOfItsOwn() {
+        const toggle = createTemporaryObject(toggleComponent, testCase, {current: "engine"});
+        waitForRendering(toggle);
+        for (const value of ["engine", "rekordbox", "onelibrary"]) {
+            toggle.current = value;
+            const name = findChild(toggle, "catalogName");
+            verify(toggle.width >= Theme.compactComboWidth, value + ": " + toggle.width + " wide");
+            waitForRendering(toggle);
+            verify(name.text.length > 0 && !name.truncated, value + ": the whole name shows");
+            const right = name.mapToItem(toggle, name.width, 0).x;
+            verify(right <= toggle.indicator.x, value + ": the name ends before the arrow");
+            verify(toggle.indicator.x > 0, value + ": the arrow is inside");
+        }
+        const spy = createTemporaryObject(spyComponent, testCase, {target: toggle, signalName: "sourceRequested"});
+        // As the pages do: what is asked for is shown at once.
+        toggle.sourceRequested.connect((value) => toggle.current = value);
+        mouseClick(toggle, toggle.width / 2, toggle.height / 2);
+        tryCompare(toggle.popup, "opened", true);
+        compare(toggle.popup.width, toggle.width);
+        const list = toggle.popup.contentItem;
+        tryVerify(() => list.itemAtIndex(0) !== null);
+        waitForRendering(list);
+        const entry = list.itemAtIndex(0);
+        mouseClick(entry, entry.width / 2, entry.height / 2);
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][0], "engine");
+    }
+
     function test_everyCatalogCarriesItsOwnTooltip() {
         var toggle = createTemporaryObject(toggleComponent, testCase, {});
         waitForRendering(toggle);

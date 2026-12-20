@@ -2115,6 +2115,20 @@ TestCase {
 
     // What a track does not have shows one hyphen, never two.
     // The same in a playlist's popup window and on the card of a drag.
+    // The library switcher stands whole in the header's corner, as wide as
+    // the sort combo under it.
+    function test_theLibrarySwitcherIsWholeInTheHeader() {
+        const held = makeHeldPage(3);
+        browseFixture.releaseCues();
+        waitForRendering(held.page);
+        const toggle = findChild(held.page, "librarySourceToggle");
+        verify(toggle.width >= findChild(held.page, "sortCombo").width, toggle.width + " wide");
+        const left = toggle.mapToItem(held.page, 0, 0).x;
+        verify(left > 0 && left + toggle.width <= held.page.width - Theme.pageMargin + 0.5,
+               "inside the page: " + left + " to " + (left + toggle.width) + " of " + held.page.width);
+        saveScreenshot(held.page, "library_switcher_in_header");
+    }
+
     // ---- The Plays column, behind a setting ----
 
 

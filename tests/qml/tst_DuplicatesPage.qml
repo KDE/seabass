@@ -148,6 +148,14 @@ TestCase {
         tryCompare(controller, "busy", false, 30000);
     }
 
+    // The header gives the library switcher no width: it has its own.
+    function test_theLibrarySwitcherHasAWidth() {
+        const page = makePage(960);
+        const toggle = findChild(page, "librarySourceToggle");
+        verify(toggle.visible && toggle.width >= Theme.compactComboWidth, toggle.width + " wide");
+        verify(toggle.mapToItem(page, toggle.width, 0).x <= page.width, "inside the page");
+    }
+
     // The page says what it is second to: a copy is a copy, and Clean Up
     // Duplicates is the page that removes it. The button goes there.
     function test_thePageSuggestsCleanUpInstead() {

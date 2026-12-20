@@ -235,6 +235,10 @@ TestCase {
         const toggleB = findChild(page, "sourceToggleB");
         verify(toggleA !== null && toggleB !== null);
         verify(toggleA.visible && toggleB.visible);
+        waitForRendering(page);
+        // The page gives them no width: they have their own.
+        verify(toggleA.width >= Theme.compactComboWidth, "A is " + toggleA.width + " wide");
+        verify(toggleB.width >= Theme.compactComboWidth, "B is " + toggleB.width + " wide");
         compare(findChild(page, "librarySourceToggle"), null, "no third switch in the header");
         compare(toggleA.current, "engine");
         compare(toggleB.current, "engine");
