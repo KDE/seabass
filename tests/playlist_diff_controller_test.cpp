@@ -439,6 +439,12 @@ void testPlaylistsInThePlayersOrder(const fs::path &fixture, const fs::path &scr
         engine::createEnginePlaylist(library, std::vector<std::string>{title});
         assert(engine::insertIntoEnginePlaylistById(library, engine::resolveEnginePlaylistId(library, {title}), 1, std::nullopt));
     }
+    // A playlist with tracks that also holds another: a folder in the tree
+    // and a playlist to its tracks. By name it would be first.
+    engine::createEnginePlaylist(library, std::vector<std::string>{"Order F"});
+    assert(engine::insertIntoEnginePlaylistById(library, engine::resolveEnginePlaylistId(library, {"Order F"}), 1, std::nullopt));
+    engine::createEnginePlaylist(library, std::vector<std::string>{"Order F", "Kid"});
+    assert(engine::insertIntoEnginePlaylistById(library, engine::resolveEnginePlaylistId(library, {"Order F", "Kid"}), 1, std::nullopt));
     PlaylistDiffController controller;
     controller.scan(QString(), seabass::gui::pathToQString(stick / "Engine Library"));
     waitUntilIdle(controller);
@@ -451,6 +457,13 @@ void testPlaylistsInThePlayersOrder(const fs::path &fixture, const fs::path &scr
         std::cerr << "order: " << names.join(QStringLiteral(", ")).toStdString() << "\n";
     }
     assert(zulu >= 0 && zulu < mike && mike < alpha && "the library's order, not the names'");
+    const qsizetype folderWithTracks = names.indexOf(QStringLiteral("Order F"));
+    const qsizetype kid = names.indexOf(QStringLiteral("Order F/Kid"));
+    if (!(alpha < folderWithTracks && folderWithTracks < kid)) {
+        std::cerr << "order: " << names.join(QStringLiteral(", ")).toStdString() << "\n";
+    }
+    assert(folderWithTracks >= 0 && alpha < folderWithTracks && folderWithTracks < kid
+           && "a playlist that holds children ranks where the tree has it, not among the leftovers by name");
     assert(names.indexOf(QStringLiteral("Playlist 000")) < zulu && "the fixture's own playlists were there first");
     std::cout << "testPlaylistsInThePlayersOrder OK\n";
 }

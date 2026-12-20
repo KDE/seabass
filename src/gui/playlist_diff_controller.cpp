@@ -290,7 +290,12 @@ void PlaylistDiffController::scan(const QString &rekordboxPath, const QString &e
                         qWarning("Playlist tree of the %s library not read, listing its playlists by name: %s",
                                  format.c_str(), tree.error.c_str());
                     }
-                    catalog.treeOrder = std::move(tree.paths);
+                    // Every node, folders too: an Engine playlist that holds
+                    // tracks and has children is a folder in the tree and a
+                    // playlist to its tracks, and ranks where the tree has it.
+                    for (const auto &node : tree.nodes) {
+                        catalog.treeOrder.push_back(node.path);
+                    }
                     result.catalogs.emplace(QString::fromStdString(format), std::move(catalog));
                 } catch (const application::OperationCancelled &) {
                     result.cancelled = true;
