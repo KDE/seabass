@@ -127,6 +127,11 @@ Item {
         objectName: "coverRowWheel"
         enabled: row.interactive && row.count > 1
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        // Both axes: a tilting wheel or a touchpad swipes sideways only.
+        // With the default vertical orientation Qt drops a sideways event
+        // whenever the handler is not active, which it is only for
+        // activeTimeout (100 ms) after the last event of a plain wheel.
+        orientation: Qt.Horizontal | Qt.Vertical
         property real remainder: 0
         onWheel: event => {
             const dx = event.angleDelta.x;

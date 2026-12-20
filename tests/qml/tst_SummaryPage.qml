@@ -378,6 +378,7 @@ TestCase {
     function test_wheelMovesTheRow() {
         const page = makeSummaryPage();
         const row = part(page, "summaryCoverRow");
+        const wheel = part(page, "coverRowWheel");
         const x = row.width / 2;
         const y = row.height / 2;
         compare(row.currentIndex, 6);
@@ -388,6 +389,14 @@ TestCase {
         // Up: back.
         mouseWheel(row, x, y, 0, 120);
         tryCompare(row, "currentIndex", 6);
+        // A plain mouse wheel's events carry no scroll phase, so Qt lets
+        // the handler go inactive 100 ms after the last one it handled
+        // (WheelHandler.activeTimeout). On a loaded machine the next
+        // wheel arrived after that, and a handler that wants only
+        // vertical events then drops a sideways one. Wait for the
+        // handler to be inactive, as it is on that machine.
+        tryVerify(() => !wheel.active, 5000,
+                  "the wheel handler went inactive after a pause");
         // Sideways, as a touchpad or a tilting wheel sends it.
         mouseWheel(row, x, y, -240, 0);
         tryCompare(row, "currentIndex", 8);
