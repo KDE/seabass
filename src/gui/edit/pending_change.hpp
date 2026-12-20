@@ -248,6 +248,13 @@ public:
     // page, has to be there before it looks.
     virtual bool appliesLast() const { return false; }
 
+    // Whether staging this again under the same id
+    // (LibraryEditSession::stage) puts it behind the changes staged since,
+    // rather than in the place of the one it replaces. For an edit whose
+    // outcome hangs on the ones before it: a track moved, another moved,
+    // and the first moved again is shown, and saved, in that order.
+    virtual bool restagedGoesLast() const { return false; }
+
     // Whether this change reshapes the playlist tree (a playlist or folder
     // moved, a new folder). Such changes name playlists by their titles in
     // the tree as every other staged edit leaves it, while the other edits

@@ -594,6 +594,8 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
+    // The import stages its adds in one batch with what places them.
+    bool restagedGoesLast() const override { return !m_forImport; }
 
     std::optional<int> toIndex() const { return m_toIndex; }
     const std::string &playlist() const { return m_playlist; }
@@ -675,6 +677,7 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
+    bool restagedGoesLast() const override { return true; }
     // Leaves a library alone where the path is another playlist by now.
     void onlyOf(OnlyPlaylist only) { m_only = std::move(only); }
 
@@ -728,6 +731,7 @@ public:
     ChangeOutcome apply(SaveContext &ctx) override;
     // export.pdb only through sharedPdbRows().
     bool sharesHeldWrites() const override { return true; }
+    bool restagedGoesLast() const override { return true; }
 
     int toIndex() const { return m_toIndex; }
     // Leaves a library alone where the path is another playlist by now.

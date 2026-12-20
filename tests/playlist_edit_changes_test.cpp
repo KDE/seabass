@@ -730,7 +730,7 @@ int main(int argc, char **argv)
         beside->shownIn(QStringLiteral("rekordbox"));
         result = save(beside);
         assert(result.error.isEmpty() && result.appliedIds.size() == 1 && result.skippedIds.isEmpty());
-        assert(result.notes.size() == 1 && result.notes.front().contains(QStringLiteral("Engine DJ's list of its tracks is damaged")));
+        assert(result.notes.size() == 1 && result.notes.front().contains(QStringLiteral("its tracks in Engine DJ could not be read")));
         sql("UPDATE PlaylistEntity SET nextEntityId = (SELECT next FROM test_kept k WHERE k.id = PlaylistEntity.id) WHERE listId = "
             + list + "; DROP TABLE test_kept; UPDATE Track SET path = substr(path, 1, length(path) - 5) WHERE id = "
             + std::to_string(engineId[B01.relative]) + ";");
@@ -750,6 +750,35 @@ int main(int argc, char **argv)
             assert(two.error.isEmpty() && two.appliedIds.size() == 2);
         }
         assertOrder({A03, A01, A02, A04, A05}, "the order of the view edited last");
+
+        // Stopped between the two: the first stands, each library in its
+        // own order, and saving the rest puts them all in the last view's.
+        only("engine", A05, 0);  // Engine: a05 a03 a01 a02 a04
+        {
+            application::CancellationToken stop;
+            struct Stopping : MoveInPlaylistChange
+            {
+                using MoveInPlaylistChange::MoveInPlaylistChange;
+                application::CancellationToken *token = nullptr;
+                ChangeOutcome apply(SaveContext &ctx) override
+                {
+                    const ChangeOutcome outcome = MoveInPlaylistChange::apply(ctx);
+                    token->cancel();
+                    return outcome;
+                }
+            };
+            auto first = std::make_shared<Stopping>(pioneerQ, libraryQ, "Q1", file(A04), QStringLiteral("Tone"), 0, all);
+            first->token = &stop;
+            first->shownIn(QStringLiteral("rekordbox"));
+            auto rest = shownMove("engine", A02, 1);
+            SaveContext ctx(stop, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+            const SaveLoopResult stopped = runSaveLoop({first, rest}, ctx);
+            assert(stopped.cancelled && stopped.error.isEmpty() && stopped.appliedIds == QStringList{first->id()});
+            assert(pdbOrder() == pdbIds({A04, A03, A01, A02, A05}));
+            assert(engineMembers(library, "Q1") == engineOrder({A04, A05, A03, A01, A02}));
+            assert(save(rest).appliedIds.size() == 1);
+        }
+        assertOrder({A04, A02, A05, A03, A01}, "the rest saved: the order of the view edited last");
         for (const auto &[f, at] : std::vector<std::pair<File, int>>{{A05, 0}, {A02, 1}, {A04, 2}, {A01, 3}}) {
             save(shownMove("engine", f, at));
         }

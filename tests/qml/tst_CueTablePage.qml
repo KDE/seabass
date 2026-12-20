@@ -640,6 +640,57 @@ TestCase {
         }
     }
 
+    // One track moved, another, and the first again: it is the last edit.
+    // Save writes what the list showed before it, in one view and in two
+    // whose orders differ.
+    function test_aTrackMovedAgainIsTheLastEdit_data() {
+        return [{tag: "one view", between: "rekordbox"}, {tag: "two views", between: "engine"}];
+    }
+    function test_aTrackMovedAgainIsTheLastEdit(data) {
+        const url = Qt.resolvedUrl("../fixtures/cue-offsets/stick").toString();
+        const stick = stickFixture.wholeStickCopy(
+            decodeURIComponent(url.replace(/^file:\/\//, "").replace(/^\/([A-Za-z]:)/, "$1")));
+        verify(stick.length > 0, "the fixture must copy");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const scanned = format => {
+            const scan = createTemporaryObject(scanControllerComponent, testCase);
+            scan.scan(format, format === "engine" ? engine : pioneer);
+            tryVerify(() => !scan.busy && scan.playlistNames.length > 0, 120000, format + " scanned");
+            scan.filterByPlaylist("probe50");
+            return scan;
+        };
+        const order = scan => {
+            const files = [];
+            for (let i = 0; i < scan.tracks.trackCount(); ++i) {
+                files.push(scan.tracks.trackAt(i).filePath);
+            }
+            return files;
+        };
+        const names = files => files.map(file => file.split(/[\/\\]/).pop()).join(" ");
+        const inEngine = order(scanned("engine"));
+        verify(stickFixture.moveInOneLibrary(stick, "engine", "probe50", inEngine[inEngine.length - 1], 0));
+
+        const shown = scanned("rekordbox");
+        const files = order(shown);
+        const browse = createTemporaryObject(playlistEditComponent, testCase, {libraryShown: "rekordbox"});
+        verify(edited(browse, browse.moveInPlaylist(pioneer, engine, "probe50", files[0], "First", 3)), browse.errorMessage);
+        browse.libraryShown = data.between;
+        verify(edited(browse, browse.moveInPlaylist(pioneer, engine, "probe50", files[1], "Second", 4)), browse.errorMessage);
+        browse.libraryShown = "rekordbox";
+        verify(edited(browse, browse.moveInPlaylist(pioneer, engine, "probe50", files[0], "First", 1)), browse.errorMessage);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        compare(session.pendingCount, 2);
+        shown.setPendingEdits(browse.pendingAdditions, browse.pendingMoves);
+        const wanted = names(order(shown));
+        compare(wanted, names([files[2], files[0], files[3], files[4], files[1]].concat(files.slice(5))), "shown before Save");
+        const summary = saveAndWait(session);
+        compare(summary.error, "", JSON.stringify(summary));
+        for (const format of ["rekordbox", "onelibrary", "engine"]) {
+            compare(names(order(scanned(format))), wanted, format);
+        }
+    }
+
     // A track added at a place (dropped between two rows) with the real
     // controllers: one change, previewed at its place, flagged as added
     // and not moved; Save writes it there, and a rescan reads it there.

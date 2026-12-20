@@ -2437,9 +2437,9 @@ int followShownOrder(SaveContext &ctx, const QString &changeId, const QString &s
             } catch (const std::exception &e) {
                 // The edit itself may not have touched Engine: it stands.
                 ctx.log().record(std::string(label) + ": " + e.what());
-                note(QStringLiteral("\"%1\" was not put in the same order in every library: Engine DJ's list of its tracks "
-                                    "is damaged. Open the playlist in Engine DJ, or make it again there, then edit it "
-                                    "here again.")
+                note(QStringLiteral("\"%1\" was not put in the same order in every library: its tracks in Engine DJ "
+                                    "could not be read. The log says why. Open the playlist in Engine DJ to see "
+                                    "whether it is whole there, then edit it here again.")
                          .arg(QString::fromStdString(playlist)));
                 engineList.reset();
             }

@@ -231,7 +231,8 @@ public:
 
     // Stages one change. The first one acquires the edit lock; a refusal
     // (another instance holds it) emits lockRefused(holder), stages
-    // nothing and returns false. Re-staging an id replaces the old change.
+    // nothing and returns false. Re-staging an id replaces the old change,
+    // in its place or last (PendingChange::restagedGoesLast).
     // A refusal while a save writes emits writeRefused() only when
     // announceRefusal: an edit the user just asked for is said in a
     // dialog, one staged in the background (a prepare that finished, a

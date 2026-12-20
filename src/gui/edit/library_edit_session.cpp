@@ -428,6 +428,10 @@ bool LibraryEditSession::stage(std::unique_ptr<PendingChange> change, bool annou
     bool wasDirty = dirty();
     auto existing = std::find_if(m_changes.begin(), m_changes.end(),
                                  [&](const auto &c) { return c->id() == id; });
+    if (existing != m_changes.end() && change->restagedGoesLast()) {
+        m_changes.erase(existing);
+        existing = m_changes.end();
+    }
     if (existing != m_changes.end()) {
         // A change staged again under the same id replaces the old one
         // whole: one of a folder's delete must carry its FolderDeleteGuard
