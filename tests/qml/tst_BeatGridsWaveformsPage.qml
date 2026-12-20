@@ -1906,7 +1906,7 @@ TestCase {
     // a run that lands says its outcome. With the page's Connections to its
     // repairer deleted this test fails on the popup that never opens.
     function test_theRepairIsSaidWhileItRunsWhenItFailsAndWhenItLands() {
-        const o = openOn(t73(), {appSettingsController: {experimentalFeaturesEnabled: true}});
+        const o = openOn(t73(), {appSettingsController: {experimentalFeaturesEnabled: true, keyNotation: "camelot"}});
         waitSettled(o.c);
         const repairer = findChild(o.page, "damagedRepairer");
         verify(repairer !== null);
