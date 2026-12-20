@@ -1505,6 +1505,39 @@ int main(int argc, char **argv)
         std::cout << "case 18 (export.pdb stores a relinked file's own spelling, as OneLibrary does) OK\n";
     }
 
+    // 19. A relink to a file beside the stick that reaches Save without the
+    //     scan's refusal (staged as it is, relinkRefusalFor() never asked)
+    //     fails at Save before export.pdb is written, and nothing stays
+    //     written (#187: the check again in apply()).
+    if (runs(19)) {
+        const FixtureStick f(fixture, "seabass_moved_file_beside");
+        fs::path onStick;
+        domain::MovedFileFinding finding = f.relinkableRekordboxFinding(onStick);
+        assert(finding.rows.size() == 2);
+        const fs::path besideDir = f.stick.parent_path() / "seabass_moved_file_beside-elsewhere";
+        const fs::path beside = besideDir / onStick.filename();
+        write(beside, "audio bytes");
+        finding.candidates.push_back({fileAt(beside), domain::MovedFileCandidate::Confidence::High, "the same"});
+        assert(relinkRefusalFor(pathToQString(f.pioneer), finding, pathToUtf8(beside)).find("not on the stick")
+                   != std::string::npos
+               && "precondition: the scan would have refused it");
+        const fs::path pdb = f.pioneer / "rekordbox" / "export.pdb";
+        const std::string pdbBefore = read(pdb);
+        const std::set<std::string> before = f.snapshot();
+        auto change = std::make_shared<RelinkMovedFileChange>(pathToQString(f.pioneer), pathToQString(f.engine),
+                                                              finding, finding.candidates[0].file);
+        const auto result = save({change}, pathToQString(f.pioneer), pathToQString(f.engine));
+        if (!result.error.contains("not on the stick")) {
+            std::cerr << "a relink beside the stick at Save: \"" << result.error.toStdString() << "\"\n";
+        }
+        assert(result.error.contains("not on the stick") && result.appliedIds.isEmpty());
+        assert(read(pdb) == pdbBefore && "export.pdb as it was");
+        assert(f.snapshot() == before && "every catalog as it was");
+        std::error_code ec;
+        fs::remove_all(besideDir, ec);
+        std::cout << "case 19 (a relink beside the stick fails at Save, nothing written) OK\n";
+    }
+
     std::cout << "moved_file_change_test: all cases OK\n";
     return 0;
 }
