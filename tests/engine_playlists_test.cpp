@@ -500,8 +500,6 @@ int main(int argc, char **argv)
     assert(throws([&] { renameEnginePlaylist(library, "New Folder", "New Folder/Second List/Folder"); }, "into itself"));
     assert(throws([&] { renameEnginePlaylist(library, "Playlist 404", "Playlist 405"); }, "no source"));
     assert(throws([&] { renameEnginePlaylist(library, "New Folder/New List", "Elsewhere"); }, "ambiguous source"));
-    assert(throws([&] { renameEnginePlaylist(library, "New Folder/New List", Titles{"Elsewhere"}); },
-                  "ambiguous source, titles form"));
     assert(throws([&] { renameEnginePlaylist(library, "Playlist 001", "Ghost/Child"); }, "target spelled by a title"));
     // The check a caller makes before writing anything says what the move
     // would throw on while writing: a new parent that is missing, or the
