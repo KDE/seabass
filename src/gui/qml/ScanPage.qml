@@ -4294,8 +4294,21 @@ Page {
     ConfirmationToast {
         id: savedToast
         objectName: "savedToast"
-        parent: trackListView
-        anchors.centerIn: parent
+        // A child of the page, not of the list: with the Track panel open
+        // the list's column is narrow, and a toast held to the list's
+        // width wraps to a sliver the list's own clip cuts off (#273).
+        // So it sizes to the page and sits centred on the list where that
+        // fits, overflowing the panel rather than being cut.
+        parent: root
+        // Above the SplitView's panes (the open Track panel among them),
+        // like the drop note below.
+        z: 970
+        x: Math.max(Theme.pageMargin,
+                    Math.min(trackListView.x + (trackListView.width - width) / 2,
+                             root.width - width - Theme.pageMargin))
+        y: Math.max(Theme.pageMargin,
+                    Math.min(trackListView.y + (trackListView.height - height) / 2,
+                             root.height - height - Theme.pageMargin))
     }
     // A drop that Shift or Ctrl chose at once, said where it landed: a
     // small note above the drop point that holds for dropNoteHold and

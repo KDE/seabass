@@ -1966,6 +1966,53 @@ TestCase {
         cleanupExperimental();
     }
 
+    // The saved toast is said over the list, but never squeezed into it:
+    // with the Track panel open the list's column is narrow, and a toast
+    // held to the list's width wraps to a sliver that the list's clip
+    // cuts off (#273). It has to size to the page, sit centred on the
+    // list where that fits, and stay whole.
+    function test_theSavedToastIsWholeWithTheTrackPanelOpen() {
+        const page = makeEditingPage();
+        const toast = findChild(page, "savedToast");
+        const list = findChild(page, "trackListView");
+        const label = findChild(page, "confirmationToastLabel");
+        toast.duration = 100000;
+        // A short window, as a small laptop or a split screen leaves:
+        // the open panel takes the list's column down to a sliver.
+        page.height = 480;
+        page.trackPanelOpen = true;
+        waitForRendering(page);
+        verify(list.width < 300, "the open panel leaves the list narrow, at " + list.width);
+        page.showSaved({written: 12, total: 12, skipped: 0, unit: "cues",
+                        verb: "added to \"Peak\" and 2 more playlists", error: "", cancelled: false});
+        compare(toast.showing, true);
+        waitForRendering(page);
+        verify(toast.x >= 0 && toast.y >= 0,
+               "the toast starts inside the page, at " + toast.x + "," + toast.y);
+        verify(toast.x + toast.width <= page.width + 0.5 && toast.y + toast.height <= page.height + 0.5,
+               "and ends inside it, at " + (toast.x + toast.width) + "," + (toast.y + toast.height)
+               + " of " + page.width + "x" + page.height);
+        verify(label.width > list.width,
+               "the text is not wrapped into the list's " + list.width + " wide sliver: label " + label.width);
+        compare(label.truncated, false, "nothing elided");
+        // Still centred on the list where the page has room for that.
+        const centreOff = Math.abs((toast.x + toast.width / 2) - (list.x + list.width / 2));
+        verify(centreOff <= (page.width - list.width) / 2 + 0.5,
+               "centred on the list as far as the page allows, off by " + centreOff);
+        toast.dismiss();
+
+        // The panel closed, the toast is centred in the list as ever.
+        page.trackPanelOpen = false;
+        waitForRendering(page);
+        page.showSaved({written: 3, total: 3, skipped: 0, unit: "cues", verb: "added", error: "", cancelled: false});
+        compare(toast.showing, true);
+        waitForRendering(page);
+        compare(toast.x, list.x + (list.width - toast.width) / 2, "centred in the list");
+        compare(toast.y, list.y + (list.height - toast.height) / 2, "and vertically too");
+        toast.dismiss();
+        cleanupExperimental();
+    }
+
     // Graduated 2026-11-19: Add to is in the row menu with Experimental off.
     function test_withoutExperimentalTracksHaveAddTo() {
         const page = makeEditingPage();
