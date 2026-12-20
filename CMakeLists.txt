@@ -5963,6 +5963,16 @@ if(TARGET seabass_edit)
     endif()
     add_test(NAME copy_cues_mirror_test COMMAND copy_cues_mirror_test)
 
+    # #308: the readers of the libraries on a stick whose folder is gone return at once.
+    add_executable(pulled_readers_test tests/pulled_readers_test.cpp)
+    target_include_directories(pulled_readers_test PRIVATE src tests)
+    target_compile_definitions(pulled_readers_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(pulled_readers_test PRIVATE seabass_edit Qt6::Core ZLIB::ZLIB SQLite::SQLite3)
+    if(NOT WIN32)
+        target_link_libraries(pulled_readers_test PRIVATE ${CMAKE_DL_LIBS})
+    endif()
+    add_test(NAME pulled_readers_test COMMAND pulled_readers_test)
+
     # Cues moved between copies of one song land on the sound they marked:
     # Cues on Duplicate Copies and Clean Up end to end on a scratch Engine
     # library made of pairs from tests/fixtures/alignment, every written
