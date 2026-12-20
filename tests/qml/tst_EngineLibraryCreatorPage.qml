@@ -79,6 +79,19 @@ TestCase {
     // counts as detail (#91); the line under the button opens with the
     // same first sentence. A real create, onto a copy of the fixture's
     // rekordbox export in the scratch directory.
+    // The page notes the stick it shows when it opens (#383): a different
+    // stick put in at the same place before Create is refused on the page.
+    function test_aDifferentStickBeforeCreateIsRefused() {
+        controllerFixture.setStickStrongIdAt("/nonexistent/TESTSTICK", "uuid-A");
+        const page = makePage();
+        controllerFixture.setStickStrongIdAt("/nonexistent/TESTSTICK", "uuid-B");
+        page.controller.create(page.rekordboxPath, 2, "TESTSTICK");
+        controllerFixture.restoreStickIdentityProbe();
+        verify(!page.controller.busy, "nothing starts");
+        verify(page.controller.errorMessage.indexOf("not the one this page read") >= 0,
+               "said on the page: " + page.controller.errorMessage);
+    }
+
     function test_aCreatedLibrarySaysWhatToDoNext() {
         const stick = stickFixture.rekordboxOnlyStickCopy(fixture());
         verify(stick.length > 0, "the fixture copy must be made");

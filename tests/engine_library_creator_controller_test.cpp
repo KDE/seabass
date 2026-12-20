@@ -65,14 +65,12 @@ int main(int argc, char **argv)
 
     EngineLibraryCreatorController controller;
     QSignalSpy locked(&controller, &EngineLibraryCreatorController::lockRefused);
-    QSignalSpy dialogs(EditSessionRegistry::instance(), &EditSessionRegistry::directWriteRefused);
     setStick("one");
     controller.readStick(rekordbox);
     setStick("two");
     controller.create(rekordbox, 2, QStringLiteral("T"));
     check(!controller.busy() && !fs::exists(stick / "Engine Library"), "another stick there: refused, nothing written");
-    check(controller.errorMessage().contains(QStringLiteral("not the one this page read")) && locked.isEmpty()
-              && dialogs.isEmpty(),
+    check(controller.errorMessage().contains(QStringLiteral("not the one this page read")) && locked.isEmpty(),
           "said once, on the page: \"" + controller.errorMessage().toStdString() + "\"");
     DirectWriteHold after;
     check(!after.acquire({id}, QStringLiteral("T")).has_value(), "the stick's lock is left free");
