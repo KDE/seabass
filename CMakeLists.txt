@@ -2638,6 +2638,9 @@ add_test(NAME no_plain_progressbars_test COMMAND no_plain_progressbars_test)
 add_executable(no_qml_multi_arg_test tests/no_qml_multi_arg_test.cpp)
 target_compile_definitions(no_qml_multi_arg_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME no_qml_multi_arg_test COMMAND no_qml_multi_arg_test)
+add_executable(no_control_hovered_tooltip_test tests/no_control_hovered_tooltip_test.cpp)
+target_compile_definitions(no_control_hovered_tooltip_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_test(NAME no_control_hovered_tooltip_test COMMAND no_control_hovered_tooltip_test)
 
 add_executable(no_silent_toggles_test tests/no_silent_toggles_test.cpp)
 target_compile_definitions(no_silent_toggles_test PRIVATE SEABASS_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
@@ -8641,7 +8644,7 @@ foreach(_lint_test
         no_product_name_spelling_test
         no_float_charconv_test no_large_temp_files_test
         no_manual_file_urls_test no_narrow_path_conversions_test no_stick_create_directories_test no_unrooted_stick_writers_test
-        no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test no_qml_multi_arg_test
+        no_plain_checkboxes_test no_plain_dialogs_test no_plain_progressbars_test no_qml_multi_arg_test no_control_hovered_tooltip_test
         no_playlist_path_split_test no_qt_audio_decoder_test no_raw_future_reads_test
         no_raw_icon_toolbuttons_test no_silent_toggles_test
         nothing_else_running_test onelibrary_writer_readback_handled_test
