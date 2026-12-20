@@ -7247,6 +7247,15 @@ target_include_directories(pulled_backup_sweep_test PRIVATE src tests)
 target_link_libraries(pulled_backup_sweep_test PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3)
 add_test(NAME pulled_backup_sweep_test COMMAND pulled_backup_sweep_test)
 
+# #308: Clone a stick with the source or the target pulled at every report, then asked again.
+add_executable(pulled_clone_sweep_test
+    src/application/use_cases/clone_stick.cpp
+    tests/pulled_clone_sweep_test.cpp
+)
+target_include_directories(pulled_clone_sweep_test PRIVATE src tests)
+target_link_libraries(pulled_clone_sweep_test PRIVATE seabass_core_testing ZLIB::ZLIB SQLite::SQLite3)
+add_test(NAME pulled_clone_sweep_test COMMAND pulled_clone_sweep_test)
+
 add_executable(archive_write_lock_test tests/archive_write_lock_test.cpp)
 target_link_libraries(archive_write_lock_test PRIVATE seabass_core_testing)
 target_include_directories(archive_write_lock_test PRIVATE src)
