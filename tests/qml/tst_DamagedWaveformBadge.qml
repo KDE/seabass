@@ -140,19 +140,22 @@ TestCase {
         verify(offer !== null, "the badge has its offer");
         compare(offer.opened, false);
         mouseClick(badge, badge.width / 2, badge.height / 2);
-        verify(offer.opened, "a click opens the offer");
+        // tryVerify, not verify: under a style whose dialogs animate, `opened`
+        // is true only once the transition has run (org.kde.desktop, Breeze).
+        tryVerify(() => offer.opened, 2000, "a click opens the offer");
         const confirm = findChild(offer, "damagedWaveformRepairConfirmButton");
         const cancel = findChild(offer, "damagedWaveformRepairCancelButton");
         verify(confirm !== null && cancel !== null);
         verify(confirm.enabled, "experimental on, a repairer there: the confirm is enabled");
         cancel.clicked();
         compare(repairer.asked.length, 0, "cancel asks nothing");
+        tryVerify(() => !offer.visible && !offer.opened, 2000, "cancel closes it");
         mouseClick(badge, badge.width / 2, badge.height / 2);
-        verify(offer.opened);
+        tryVerify(() => offer.opened, 2000);
         confirm.clicked();
         compare(repairer.asked, [["/stick/PIONEER", "/stick/Engine Library", "/stick/Contents/a.mp3"]],
                 "the confirm asks Analyse again for the track's file");
-        compare(offer.opened, false, "and closes");
+        tryVerify(() => !offer.opened, 2000, "and closes");
     }
 
     // Experimental off: the offer says so and its confirm is disabled, so a
@@ -169,7 +172,7 @@ TestCase {
         });
         mouseClick(badge, badge.width / 2, badge.height / 2);
         const offer = findChild(badge, "damagedWaveformRepairOffer");
-        verify(offer.opened);
+        tryVerify(() => offer.opened, 2000);
         waitForRendering(badge);
         const confirm = findChild(offer, "damagedWaveformRepairConfirmButton");
         compare(confirm.enabled, false, "the confirm is disabled");
@@ -232,7 +235,7 @@ TestCase {
         // A click on the badge offers the repair for that track.
         mouseClick(badge, badge.width / 2, badge.height / 2);
         const offer = findChild(badge, "damagedWaveformRepairOffer");
-        verify(offer.opened, "a click opens the offer");
+        tryVerify(() => offer.opened, 2000, "a click opens the offer");
         findChild(offer, "damagedWaveformRepairConfirmButton").clicked();
         compare(repairer.asked, [[pioneer, stick + "/Engine Library", damagedRow.filePath]],
                 "Analyse again is asked for the damaged track's file");
