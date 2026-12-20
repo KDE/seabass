@@ -77,6 +77,24 @@ void noteFileFlush(const fs::path &path)
     }
 }
 
+DurableStepFailureForTests &durableStepFailureForTests()
+{
+    static DurableStepFailureForTests failure;
+    return failure;
+}
+
+// True, with errno set, where a test makes the step fail. Every way: the
+// sweeps that pull a stick count the steps and fail each in turn (#380).
+bool failsForTests(const fs::path &path, DurableStep step)
+{
+    const DurableStepFailureForTests &failure = durableStepFailureForTests();
+    const int why = failure ? failure(pathToUtf8(path), step) : 0;
+    if (why != 0) {
+        errno = why;
+    }
+    return why != 0;
+}
+
 #if defined(_WIN32)
 
 // The private halves take the fs::path: on Windows its c_str() is the
@@ -93,9 +111,10 @@ bool writeFileDurably(const fs::path &path, const std::string &data, bool /*clos
         return false;
     }
     DWORD written = 0;
-    BOOL ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+    BOOL ok = failsForTests(path, DurableStep::Write) ? FALSE
+                                                      : WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
     if (ok && written == data.size()) {
-        ok = flush ? FlushFileBuffers(h) != 0 : TRUE;
+        ok = flush ? FlushFileBuffers(h) != 0 && !failsForTests(path, DurableStep::Flush) : TRUE;
     } else {
         ok = FALSE;
     }
@@ -122,6 +141,10 @@ bool flushWrittenFile(const fs::path &path, std::error_code &error)
     BOOL ok = FlushFileBuffers(h);
     if (!ok) {
         error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+    }
+    if (failsForTests(path, DurableStep::Flush)) {
+        error = std::error_code(errno, std::generic_category());
+        ok = FALSE;
     }
     if (!CloseHandle(h) && ok) {
         error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
@@ -151,9 +174,10 @@ bool appendDurably(const fs::path &path, const std::string &data)
     LARGE_INTEGER before{};
     const BOOL haveSize = SetFilePointerEx(h, LARGE_INTEGER{}, &before, FILE_END);
     DWORD written = 0;
-    BOOL ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
+    BOOL ok = failsForTests(path, DurableStep::Write) ? FALSE
+                                                      : WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &written, nullptr);
     if (ok && written == data.size()) {
-        ok = FlushFileBuffers(h) != 0;
+        ok = FlushFileBuffers(h) != 0 && !failsForTests(path, DurableStep::Flush);
     } else {
         ok = FALSE;
     }
@@ -370,23 +394,6 @@ private:
     bool m_started = false;
     std::atomic<unsigned> m_delayMs{0};
 };
-
-DurableStepFailureForTests &durableStepFailureForTests()
-{
-    static DurableStepFailureForTests failure;
-    return failure;
-}
-
-// True, with errno set, where a test makes the step fail.
-bool failsForTests(const fs::path &path, DurableStep step)
-{
-    const DurableStepFailureForTests &failure = durableStepFailureForTests();
-    const int why = failure ? failure(pathToUtf8(path), step) : 0;
-    if (why != 0) {
-        errno = why;
-    }
-    return why != 0;
-}
 
 // What a file's close must not be deferred for, by its name or its first
 // bytes: an SQLite database and its journals. A close drops this process's
@@ -1537,11 +1544,7 @@ void setFilesystemFlushForTests(FilesystemFlushForTests flush)
 
 void setDurableStepFailureForTests(DurableStepFailureForTests failure)
 {
-#if defined(_WIN32)
-    (void)failure;
-#else
     durableStepFailureForTests() = std::move(failure);
-#endif
 }
 
 void setFileFlushObserverForTests(FileFlushObserverForTests observer)

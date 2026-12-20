@@ -13,6 +13,7 @@
 
 #include <QString>
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <filesystem>
@@ -48,6 +49,14 @@ namespace sb = seabass::infrastructure::stick_backup;
 
 namespace
 {
+// The hook is given the path as the code under test spelled it, which on Windows can mix "/" and a backslash.
+bool underPrefix(std::string path, std::string prefix)
+{
+    std::replace(path.begin(), path.end(), '\\', '/');
+    std::replace(prefix.begin(), prefix.end(), '\\', '/');
+    return path.rfind(prefix, 0) == 0;
+}
+
 using Files = std::map<std::string, std::string>;
 
 bool isSqliteSidecar(const std::string &name)
@@ -164,7 +173,7 @@ int main()
     std::size_t steps = 0;
     {
         seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
-            if (path.rfind(prefix, 0) == 0) {
+            if (underPrefix(path, prefix)) {
                 ++steps;
             }
             return 0;
@@ -181,6 +190,13 @@ int main()
     // that follow, with no such file). Either way the folder is put back afterwards, as a replug would, and
     // the undo copy must hold the original bytes of every file that is not as it was.
     for (const bool folderGone : {false, true}) {
+#if defined(_WIN32)
+        // Windows will not rename a folder that has a file open in it, and the save has one open at every step:
+        // the folder cannot be taken away mid-write there, so only the EIO pull runs.
+        if (folderGone) {
+            continue;
+        }
+#endif
         std::size_t pulledMidSave = 0;
         std::size_t changedWithoutCopy = 0;
         const fs::path away = fs::path(scratch) += ".gone";
@@ -190,7 +206,7 @@ int main()
             std::size_t seen = 0;
             bool taken = false;
             seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
-                if (path.rfind(prefix, 0) != 0) {
+                if (!underPrefix(path, prefix)) {
                     return 0;
                 }
                 if (seen++ < pullAt) {

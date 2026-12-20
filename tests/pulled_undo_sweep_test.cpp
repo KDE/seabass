@@ -15,6 +15,7 @@
 
 #include <QString>
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <filesystem>
@@ -47,6 +48,14 @@ namespace fs = std::filesystem;
 
 namespace
 {
+// The hook is given the path as the code under test spelled it, which on Windows can mix "/" and a backslash.
+bool underPrefix(std::string path, std::string prefix)
+{
+    std::replace(path.begin(), path.end(), '\\', '/');
+    std::replace(prefix.begin(), prefix.end(), '\\', '/');
+    return path.rfind(prefix, 0) == 0;
+}
+
 std::string read(const fs::path &file)
 {
     std::ifstream in(file, std::ios::binary);
@@ -113,7 +122,7 @@ int main()
     {
         SavedStick saved(scratch);
         seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
-            if (path.rfind(prefix, 0) == 0) {
+            if (underPrefix(path, prefix)) {
                 ++steps;
             }
             return 0;
@@ -129,6 +138,13 @@ int main()
     assert(steps >= 4);
 
     for (const bool folderGone : {false, true}) {
+#if defined(_WIN32)
+        // Windows will not rename a folder that has a file open in it, and the undo has one open at every step:
+        // the folder cannot be taken away mid-write there, so only the EIO pull runs.
+        if (folderGone) {
+            continue;
+        }
+#endif
         std::size_t pulledMidUndo = 0;
         std::size_t problems = 0;
         std::size_t halfUndone = 0;  // pull points that leave some files undone and some not
@@ -137,7 +153,7 @@ int main()
             std::size_t seen = 0;
             bool taken = false;
             seabass::infrastructure::setDurableStepFailureForTests([&](const std::string &path, seabass::infrastructure::DurableStep) {
-                if (path.rfind(prefix, 0) != 0 || seen++ < pullAt) {
+                if (!underPrefix(path, prefix) || seen++ < pullAt) {
                     return 0;
                 }
                 if (folderGone && !taken) {
