@@ -770,6 +770,21 @@ int main()
         assert(readLongPathFile(destination) == content);
         assert(!fs::exists(longPathSafe(temp)));
         std::cout << "case 10 (destination past MAX_PATH: a leftover temp is replaced, not appended to) OK\n";
+
+        // The same archive onto a stick that has none of its folders yet, with the target held as a stick
+        // (#308): the restore makes the folder itself, level by level below the root. It gives the folder with
+        // the long-path prefix on Windows and the root without; the rule spells both the same way.
+        fs::remove_all(longPathSafe(target));
+        fs::create_directories(target);
+        RestoreOptions onStick;
+        onStick.archivePath = archive;
+        onStick.targetRoot = target;
+        onStick.targetIsStick = true;
+        summary = RestoreStickBackup::execute(onStick);
+        assert(summary.status == RestoreSummary::Status::Restored);
+        assert(summary.filesWritten == 1 && summary.writeErrors.empty());
+        assert(readLongPathFile(destination) == content);
+        std::cout << "case 10b (a deep folder is made on a target held as a stick) OK\n";
         removeTreeBestEffort(root);
     }
 
