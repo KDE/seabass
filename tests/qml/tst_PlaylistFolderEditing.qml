@@ -1275,6 +1275,66 @@ TestCase {
     // renamed, which is the way out, and any other edit says so and stages
     // nothing. The rename is of that row alone, also when it is kept over a
     // crash (#324).
+    // A rename of one of two playlists of one path, kept over a crash, and
+    // the other one gone from the stick meanwhile: Browse lists the one left
+    // by its path alone, and the rename is of that row.
+    function test_aKeptRenameAfterTheOtherOfItsPathIsGone() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0, "the fixture stick copies");
+        verify(stickFixture.plantEngineSlashTwin(stick, "AC", "DC", true), "two playlists spell AC/DC");
+        const pioneer = stick + "/PIONEER";
+        const engine = stick + "/Engine Library";
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        let edits = createTemporaryObject(realEditsComponent, testCase);
+        edits.discardLeftOverEdits(pioneer, engine);
+        const scan = createTemporaryObject(twinScanComponent, testCase);
+        const read = () => {
+            scan.scan("engine", engine);
+            tryCompare(scan, "busy", false, 60000);
+        };
+        const shown = () => scan.playlistNames.filter(n => n.indexOf("AC/DC") === 0 || n === "Volt" || n === "Ampere").sort().join("|");
+        const top = "AC/DC (top level)";
+        read();
+        const file = scan.folderTracks(["AC/DC (DC in AC)"])[0].filePath;
+        edits.renamePlaylist(pioneer, engine, top, "Volt", ["AC/DC"]);
+        tryCompare(edits, "busy", false, 60000);
+        compare(JSON.stringify(edits.pendingRenames), JSON.stringify({[top]: "Volt"}));
+        edits.destroy();
+        wait(50);
+        EditSessionRegistry.discardAll();
+        verify(stickFixture.deleteEnginePlaylistByTitles(stick, ["AC", "DC"]), "the other one is gone");
+
+        edits = createTemporaryObject(realEditsComponent, testCase);
+        verify(edits.keepLeftOverEdits(pioneer, engine), edits.errorMessage);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        read();
+        compare(shown(), "AC/DC", "the one left goes by its path");
+        compare(JSON.stringify(edits.pendingRenames), JSON.stringify({"AC/DC": "Volt"}));
+        verify(edits.isRenameStaged("AC/DC"), "the rename is of the row on screen");
+        scan.setPlaylistAliases(edits.pendingRenames);
+        compare(shown(), "Volt");
+        // Renamed again, and given a track: both reach it at Save.
+        edits.renamePlaylist(pioneer, engine, "Volt", "Ampere", ["Volt"]);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        compare(JSON.stringify(edits.pendingRenames), JSON.stringify({"AC/DC": "Ampere"}));
+        edits.addToPlaylist(pioneer, engine, "Ampere", file, "T", -1, "", ["Ampere"]);
+        tryCompare(edits, "busy", false, 60000);
+        compare(edits.errorMessage, "");
+        compare(session.pendingCount, 2);
+        session.save();
+        tryCompare(session, "writing", true, 5000);
+        tryVerify(() => !session.writing, 120000, "the save finishes");
+        compare(session.pendingCount, 0);
+        scan.setPlaylistAliases({});
+        read();
+        compare(shown(), "Ampere");
+        compare(scan.playlistTrackCounts["Ampere"], 2);
+        edits.discardLeftOverEdits(pioneer, engine);
+    }
+
     function test_oneOfTwoPlaylistsOfOnePathIsRenamed() {
         const stick = stickFixture.stickCopy(testCase.fixtureRoot);
         verify(stick.length > 0, "the fixture stick copies");

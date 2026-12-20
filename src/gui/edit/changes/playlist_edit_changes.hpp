@@ -67,6 +67,10 @@ struct PlaylistWhereabouts
     // have to guess there, so Browse refuses, and the changes fail rather
     // than guess if it happens by Save.
     QStringList several;
+    // The ones taken out of `several` by an asker that knew the titles:
+    // another playlist has the path there too. Empty from
+    // playlistWhereabouts() itself.
+    QStringList toldApart;
     // The ones where the node at that path is a folder (rekordbox,
     // OneLibrary), counted in `having` all the same. A folder is not the
     // playlist Browse lists by that name: it takes no tracks, and an add,

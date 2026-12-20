@@ -20,6 +20,8 @@ namespace seabass::domain
 // path, and where the playlist is too only when another one has that path
 // (B in the folder A and a top-level "A/B", #324). Count every membership
 // of a library, merge the libraries, then ask.
+// A third playlist whose own title is "A/B (top level)" would be listed as
+// the top-level "A/B" is; what is written goes by the titles.
 class PlaylistNames
 {
 public:

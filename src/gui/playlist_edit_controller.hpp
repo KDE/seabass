@@ -551,7 +551,8 @@ private:
     QStringList namesOf(const QString &shown) const;
     // Whether `path` is `folder` or spelled below it. The spelling alone:
     // a title may hold "/", so a match refuses an edit, or at most takes
-    // back one that waits for Save. What Save writes never goes by it.
+    // back one that waits for Save. Rename::gives(), which what Save writes
+    // does go by, asks the tree as well.
     static bool within(const QString &path, const QString &folder);
     // The edits staged under a name at or spelled below `path`.
     std::vector<QString> editsAddressing(const QString &path) const;

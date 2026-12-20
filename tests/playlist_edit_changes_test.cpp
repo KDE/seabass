@@ -2098,6 +2098,21 @@ int main(int argc, char **argv)
             assert(top.error.isEmpty() && top.appliedIds.size() == 1 && top.skippedIds.isEmpty());
             assert(there({"Top"}) == three && there({"Tw/B"}).isEmpty() && "the top-level one is renamed");
             assert(there({"Tw", "B"}) == three && "the one in the folder keeps its name");
+            // Asked for again with only the one in the folder left, as a
+            // kept rename is whose playlist went meanwhile: nothing is
+            // renamed, and the save says the path is another playlist's.
+            {
+                SaveContext goneCtx(token, application::NullProgressReporter::instance(), nullptr, {}, libraryQ);
+                const SaveLoopResult gone = runSaveLoop({twin("Wrong", {"Tw/B"})}, goneCtx);
+                const bool said = gone.error.isEmpty() && gone.skippedIds.size() == 1
+                    && (gone.notes + gone.info).join(QLatin1Char(' ')).contains(QStringLiteral("there it is another playlist"));
+                if (!said || there({"Tw", "B"}) != three || !there({"Wrong"}).isEmpty() || !there({"Tw", "Wrong"}).isEmpty()) {
+                    std::cerr << "rename of a playlist that is gone: \"" << (gone.notes + gone.info + QStringList{gone.error}).join(QLatin1Char(' ')).toStdString() << "\", the other in "
+                              << there({"Tw", "B"}).join(", ").toStdString() << "\n";
+                }
+                assert(said && there({"Tw", "B"}) == three);
+                assert(there({"Wrong"}).isEmpty() && there({"Tw", "Wrong"}).isEmpty());
+            }
             // And the other one, with a twin at the top again.
             assert(save(std::make_shared<RenamePlaylistChange>(pioneerQ, libraryQ, "Top", "Top Solo", three, Titles{"Top"}))
                        .appliedIds.size()

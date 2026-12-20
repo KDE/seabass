@@ -90,6 +90,7 @@ void narrowToTitles(PlaylistWhereabouts &where, const PlaylistTitlesWhereabouts 
             continue;
         }
         where.several.removeAll(library);
+        where.toldApart << library;
         where.folders.removeAll(library);
         where.holdingOthers.removeAll(library);
         where.titles[library] = titled.having.contains(library) ? titles : std::vector<std::string>{};
@@ -2673,7 +2674,7 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
     }
     const QString from = stickPathOf(playlist);
     const auto before = renameOf(playlist);
-    const QString row = before == m_renames.end() ? listed : before->from;
+    const QString listedBefore = before == m_renames.end() ? listed : before->from;
     // The stick's path as titles, kept with the staged rename so that a
     // restart makes it again (renamed in this session, the folders are
     // the same and only the last title is the stick's).
@@ -2809,6 +2810,11 @@ bool PlaylistEditController::renamePlaylist(const QString &rekordboxPath,
                if (!m_session->stage(std::move(change))) {
                    return;
                }
+               // The row it is of. Asked for by path and place (a rename kept
+               // over a crash), and no other playlist has the path by now:
+               // Browse lists it by the path alone.
+               const bool onlyOne = where.toldApart.isEmpty() && others.isEmpty();
+               const QString row = onlyOne ? pathListedAs(listedBefore, fromTitles) : listedBefore;
                const QString id = RenamePlaylistChange::idFor(from.toStdString());
                m_staged.insert(id);
                std::erase_if(m_renames, [&](const Rename &r) { return r.id == id; });
@@ -2937,7 +2943,7 @@ QVariantMap PlaylistEditController::pendingRenames() const
 
 bool PlaylistEditController::within(const QString &path, const QString &folder)
 {
-    return path == folder || path.startsWith(folder + QLatin1Char('/'));  // path-ok: by spelling, so a doubt refuses; no write goes by it
+    return path == folder || path.startsWith(folder + QLatin1Char('/'));  // path-ok: by spelling, so a doubt refuses; where a write follows, Rename::gives() also asks the tree
 }
 
 void PlaylistEditController::moveMade(const QString &from, const QString &to)

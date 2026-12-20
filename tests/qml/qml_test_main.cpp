@@ -2211,6 +2211,24 @@ public:
         return false;
     }
 
+    // Engine's playlist of these titles deleted, as Engine DJ or another
+    // computer would between two runs of Seabass. False on failure.
+    Q_INVOKABLE bool deleteEnginePlaylistByTitles(const QString &stickRoot, const QStringList &titles)
+    {
+        namespace engine = seabass::infrastructure::engine;
+        std::vector<std::string> wanted;
+        for (const QString &title : titles) {
+            wanted.push_back(title.toStdString());
+        }
+        try {
+            const std::string library = (stickRoot + QStringLiteral("/Engine Library")).toStdString();
+            return engine::deleteEnginePlaylistById(library, engine::resolveEnginePlaylistId(library, wanted)) > 0;
+        } catch (const std::exception &e) {
+            qWarning() << "deleteEnginePlaylistByTitles:" << e.what();
+        }
+        return false;
+    }
+
     // A playlist_content row for `file` under OneLibrary's node at `name`,
     // folder or not, written straight to the file: what released builds
     // left against a folder of a playlist's name (#151), and what makes
