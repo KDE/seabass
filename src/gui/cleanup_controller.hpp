@@ -429,6 +429,11 @@ class CleanupController : public QObject
     // consulted, walkIncomplete, refusal}. state is "idle" before a look,
     // "scanning", "nothing", "list" or "refused".
     Q_PROPERTY(QVariantMap unusedFiles READ unusedFiles NOTIFY unusedFilesChanged)
+    // The files unusedFiles counts, each {path, bytesHuman, kind} ("analysis", "artwork" or "leftover"), for
+    // the page to show before anything is staged.
+    Q_PROPERTY(QVariantList unusedFilesList READ unusedFilesList NOTIFY unusedFilesChanged)
+    // The removal is staged and waits for Save.
+    Q_PROPERTY(bool unusedFilesStaged READ unusedFilesStaged NOTIFY unusedFilesChanged)
     Q_PROPERTY(seabass::gui::PendingDeletionListModel *pendingDeletions READ pendingDeletionsModel CONSTANT)
     Q_PROPERTY(int pendingDeletionsIncludedCount READ pendingDeletionsIncludedCount NOTIFY pendingDeletionsChanged)
     Q_PROPERTY(QString totalPendingBytesHuman READ totalPendingBytesHuman NOTIFY pendingDeletionsChanged)
@@ -473,6 +478,8 @@ public:
     int includedVisibleCount() const { return m_model.includedVisibleCount(); }
     QVariantMap unreferencedFiles() const;
     QVariantMap unusedFiles() const;
+    QVariantList unusedFilesList() const;
+    bool unusedFilesStaged() const;
     PendingDeletionListModel *pendingDeletionsModel() { return &m_pendingModel; }
     int pendingDeletionsIncludedCount() const { return m_pendingModel.includedCount(); }
     QString totalPendingBytesHuman() const;
@@ -582,6 +589,11 @@ public:
     // Looks on the stick `libraryPath` belongs to for files no library on
     // it uses, off the GUI thread; unusedFiles follows. Lists only.
     Q_INVOKABLE void refreshUnusedFiles(const QString &libraryPath);
+    // Stages the removal of the files unusedFiles lists, as a save of its own (RemoveUnusedFilesChange):
+    // refused, and said, while anything else is staged, while a write runs, or when the stick has not the
+    // room to back every file up for Undo. False when nothing was staged.
+    Q_INVOKABLE bool stageUnusedFilesRemoval();
+    Q_INVOKABLE void unstageUnusedFilesRemoval();
     // Deletes the listed stale backups, oldest first, under the stick's
     // write lock, cancellable between two records like
     // deleteSelectedPendingFiles(). What Undo needs is worked out again
@@ -672,6 +684,7 @@ private:
     bool m_unusedLooked = false;
     infrastructure::cleanup::UnusedFilesScan m_unusedFiles;
     QString m_unusedError;
+    QString m_unusedLibraryPath;
     bool m_pruning = false;
     bool m_listingStaleBackups = false;
     QString m_format;

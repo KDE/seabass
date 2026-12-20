@@ -341,6 +341,33 @@ Page {
                         Layout.fillWidth: true
                         info: cleanupController.unusedFiles
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: cleanupController.unusedFiles.state === "list" || cleanupController.unusedFilesStaged
+                        spacing: Theme.tightSpacing
+                        Button {
+                            objectName: "reviewUnusedFilesButton"
+                            visible: !cleanupController.unusedFilesStaged
+                            enabled: !cleanupController.writing
+                            text: "Review the Files..."
+                            onClicked: unusedFilesDialog.open()
+                        }
+                        Label {
+                            objectName: "unusedFilesStagedLabel"
+                            visible: cleanupController.unusedFilesStaged
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: Theme.textMuted
+                            text: "Their removal is staged. Save puts it on the stick; Undo puts the files back."
+                        }
+                        Button {
+                            objectName: "takeBackUnusedFilesButton"
+                            visible: cleanupController.unusedFilesStaged
+                            enabled: !cleanupController.writing
+                            text: "Take Back"
+                            onClicked: cleanupController.unstageUnusedFilesRemoval()
+                        }
+                    }
                 }
             }
 
@@ -573,6 +600,35 @@ Page {
         alternateText: "Stage All " + groups(cleanupController.includedCount) + " Selected"
         onAlternateRequested: cleanupController.apply(false)
         onAccepted: cleanupController.apply(true)
+    }
+
+    // What would be removed, shown before anything is staged: every file, with its size. Nothing is
+    // removed by this; Save does it, and Undo puts the files back.
+    MessageDialog {
+        id: unusedFilesDialog
+        objectName: "unusedFilesDialog"
+        severity: SeabassDialog.Question
+        title: "Remove the files no library uses?"
+        headline: root.plural(cleanupController.unusedFiles.fileCount || 0, "file", "files") + ", "
+            + (cleanupController.unusedFiles.bytesHuman || "") + ", that no library on this stick uses."
+        detailText: "Each is backed up on the stick first, and Undo puts them all back. Nothing is removed until you press Save."
+        acceptText: "Stage the Removal"
+        acceptEnabled: (cleanupController.unusedFiles.fileCount || 0) > 0
+        onAccepted: cleanupController.stageUnusedFilesRemoval()
+        ListView {
+            objectName: "unusedFilesList"
+            width: parent ? parent.width : 400
+            implicitHeight: 220
+            clip: true
+            model: cleanupController.unusedFilesList
+            ScrollBar.vertical: ScrollBar {}
+            delegate: Label {
+                required property var modelData
+                width: ListView.view.width
+                elide: Text.ElideMiddle
+                text: modelData.path + "   " + modelData.bytesHuman
+            }
+        }
     }
 
     // A save that landed whole, said over the list for a moment in the

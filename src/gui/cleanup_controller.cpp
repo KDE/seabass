@@ -74,6 +74,8 @@
 #include "infrastructure/rekordbox/rekordbox_cleanup_writer.hpp"
 #include "infrastructure/rekordbox/rekordbox_cue_writer.hpp"
 #include "gui/edit/changes/cleanup_group_change.hpp"
+#include "gui/edit/changes/kept_analysis_save.hpp"
+#include "gui/edit/changes/remove_unused_files_change.hpp"
 #include "gui/playlist_scope.hpp"
 #include "gui/qt_path.hpp"
 #include "application/use_cases/fill_file_sizes.hpp"
@@ -1610,6 +1612,13 @@ void CleanupController::attachSession()
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (changeId == QStringLiteral("undo:last-save")) {
                     rescan(true);  // prior file bytes are back; the plan list is stale
+                    refreshUnusedFiles(m_unusedLibraryPath);  // and so may be files that were removed
+                    return;
+                }
+                if (changeId == RemoveUnusedFilesChange::changeId()) {
+                    // The files are gone: the look is made again, and says what is left.
+                    clearStagedStatusIfNothingStaged();
+                    refreshUnusedFiles(m_unusedLibraryPath);
                     return;
                 }
                 for (auto it = m_stagedBySurvivor.begin(); it != m_stagedBySurvivor.end(); ++it) {
@@ -1633,6 +1642,7 @@ void CleanupController::attachSession()
                     }
                 }
             });
+            connect(m_session, &LibraryEditSession::pendingChanged, this, &CleanupController::unusedFilesChanged);
             connect(m_session, &LibraryEditSession::changesDiscarded, this, [this]() {
                 m_stagedBySurvivor.clear();
                 m_model.clearStaged();
@@ -1700,6 +1710,10 @@ void CleanupController::stagePlan(size_t rawIndex)
     }
     if (writing()) {
         setErrorMessage("A write is running. Stage more once it has finished.");
+        return;
+    }
+    if (unusedFilesStaged()) {
+        setErrorMessage("The removal of unused files is staged and saves on its own: save it or take it back first.");
         return;
     }
     const auto &plan = plans[rawIndex];
@@ -1889,6 +1903,7 @@ void CleanupController::refreshUnusedFiles(const QString &libraryPath)
         return;
     }
     const int generation = ++m_unusedGeneration;
+    m_unusedLibraryPath = libraryPath;
     m_unusedScanning = true;
     emit unusedFilesChanged();
     auto *watcher = new QFutureWatcher<UnusedFilesTaskResult>(this);
@@ -1919,6 +1934,106 @@ void CleanupController::refreshUnusedFiles(const QString &libraryPath)
         }
         return result;
     }));
+}
+
+QVariantList CleanupController::unusedFilesList() const
+{
+    QVariantList list;
+    if (m_unusedScanning || !m_unusedFiles.usable) {
+        return list;
+    }
+    for (const auto &file : m_unusedFiles.files) {
+        QVariantMap entry;
+        entry["path"] = QString::fromStdString(file.relativePath);
+        entry["bytesHuman"] = humanSize(file.bytes);
+        switch (file.kind) {
+        case infrastructure::cleanup::UnusedFileKind::Analysis:
+            entry["kind"] = QStringLiteral("analysis");
+            break;
+        case infrastructure::cleanup::UnusedFileKind::Artwork:
+            entry["kind"] = QStringLiteral("artwork");
+            break;
+        case infrastructure::cleanup::UnusedFileKind::WriteTemp:
+            entry["kind"] = QStringLiteral("leftover");
+            break;
+        }
+        list.push_back(entry);
+    }
+    return list;
+}
+
+bool CleanupController::unusedFilesStaged() const
+{
+    return m_session && m_session->hasChange(RemoveUnusedFilesChange::changeId());
+}
+
+bool CleanupController::stageUnusedFilesRemoval()
+{
+    if (busy() || m_unusedScanning || !m_unusedLooked || !m_unusedFiles.usable || m_unusedFiles.files.empty()) {
+        return false;
+    }
+    setErrorMessage({});
+    if (!m_session) {
+        attachSession();
+        if (!m_session) {
+            setErrorMessage(QStringLiteral("This stick's library could not be identified; nothing was changed."));
+            return false;
+        }
+    }
+    if (writing()) {
+        setErrorMessage(QStringLiteral("A write is running. Stage the removal once it has finished."));
+        return false;
+    }
+    if (m_session->hasChange(RemoveUnusedFilesChange::changeId())) {
+        return true;
+    }
+    // A save of its own: Undo Last Save restores what the last save held, so it can never reach past this
+    // removal to rows that name what it took. Anything else waiting would be saved with it.
+    if (m_session->pendingCount() > 0 || !m_stagedBySurvivor.empty()) {
+        setErrorMessage(QStringLiteral("Save or take back the other changes first: the removal of unused files is "
+                                       "a save of its own, so Undo can put exactly these files back."));
+        return false;
+    }
+    // Every file is backed up on the stick before it goes, so Undo can put each back: the stick needs room
+    // for all of them at once.
+    constexpr std::uint64_t InHand = 16ull * 1024 * 1024;  // the backup's record
+    const std::string stickRoot = infrastructure::paths::stickRootForCatalogPath(m_unusedLibraryPath.toStdString());
+    if (const auto available = stickBytesAvailable(stickRoot); available && *available < m_unusedFiles.bytes + InHand) {
+        setErrorMessage(QStringLiteral("Seabass did not stage this. Before it removes a file, it keeps a backup of "
+                                       "it on the stick so Undo can put it back, and the stick has %1 free where "
+                                       "these backups need %2. Make room on the stick, for example by pruning the "
+                                       "backups of earlier saves under Free Up Space, then try again.")
+                            .arg(humanSize(*available), humanSize(m_unusedFiles.bytes + InHand)));
+        return false;
+    }
+    std::vector<std::string> relative;
+    relative.reserve(m_unusedFiles.files.size());
+    for (const auto &file : m_unusedFiles.files) {
+        relative.push_back(file.relativePath);
+    }
+    const std::string libraryPath = m_unusedLibraryPath.toStdString();
+    auto change = std::make_unique<RemoveUnusedFilesChange>(
+        QString::fromStdString(stickRoot), std::move(relative), [libraryPath]() {
+            return readAllStickCatalogTracks(libraryPath, application::CancellationToken::none()).failed;
+        });
+    if (!m_session->stage(std::move(change))) {
+        return false;  // the session reported the lock refusal; the page shows it
+    }
+    setStagedStatusMessage(QStringLiteral("Staged removing %1 files no library uses (%2). Press Save to remove them; "
+                                          "Undo puts them back.")
+                               .arg(m_unusedFiles.files.size())
+                               .arg(humanSize(m_unusedFiles.bytes)));
+    emit unusedFilesChanged();
+    return true;
+}
+
+void CleanupController::unstageUnusedFilesRemoval()
+{
+    if (m_session && m_session->hasChange(RemoveUnusedFilesChange::changeId())) {
+        m_session->unstage(RemoveUnusedFilesChange::changeId());
+        clearStagedStatusIfNothingStaged();
+        emit unusedFilesChanged();
+    }
 }
 
 QVariantMap CleanupController::unusedFiles() const

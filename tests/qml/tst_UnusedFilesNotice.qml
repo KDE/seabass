@@ -119,4 +119,78 @@ TestCase {
         verify(controller.unusedFiles.refusal.length > 0);
         compare(make(controller.unusedFiles).text, controller.unusedFiles.refusal);
     }
+
+    // The removal is staged on its own, saved, and undone: the files go, the
+    // list says nothing is left, and Undo puts every one back.
+    function test_theRemovalIsStagedSavedAndUndone() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        const pioneer = stick + "/PIONEER";
+        verify(stickFixture.makeDirectory(pioneer + "/USBANLZ/P0ZZ/DEADBEEF"));
+        for (const ext of ["DAT", "EXT", "2EX"]) {
+            verify(stickFixture.writeText(pioneer + "/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000." + ext, "analysis"));
+        }
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        controller.scan("rekordbox", pioneer, "", "");
+        tryVerify(() => !controller.busy, 120000, "scanned");
+        controller.refreshUnusedFiles(pioneer);
+        tryVerify(() => controller.unusedFiles.state === "list", 120000);
+        const count = controller.unusedFiles.fileCount;
+        const names = controller.unusedFilesList.map(f => f.path);
+        verify(names.indexOf("PIONEER/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.DAT") >= 0, "the planted file is on the list");
+        compare(controller.unusedFilesList.length, count);
+
+        // Staged, taken back, staged again.
+        verify(controller.stageUnusedFilesRemoval(), controller.errorMessage);
+        compare(controller.unusedFilesStaged, true);
+        controller.unstageUnusedFilesRemoval();
+        compare(controller.unusedFilesStaged, false);
+        verify(controller.stageUnusedFilesRemoval(), controller.errorMessage);
+
+        // While it is staged, nothing else is staged beside it.
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        verify(session !== null);
+        compare(session.pendingCount, 1);
+
+        session.save();
+        tryVerify(() => !session.writing && session.pendingCount === 0, 120000, "saved");
+        verify(!stickFixture.fileExists(pioneer + "/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.DAT"), "the file is gone");
+        tryVerify(() => controller.unusedFiles.state === "nothing", 120000, "nothing is left to remove: " + controller.unusedFiles.state);
+        compare(controller.unusedFilesStaged, false);
+
+        // Undo puts them all back, and the list finds them again.
+        verify(session.canUndo);
+        controller.undoLastOperation();
+        tryVerify(() => !session.writing && controller.unusedFiles.state === "list", 120000, "undone");
+        verify(stickFixture.fileExists(pioneer + "/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.DAT"), "Undo put the file back");
+        compare(controller.unusedFiles.fileCount, count);
+    }
+
+    // Anything else staged first: the removal is refused and says why.
+    function test_theRemovalWaitsForOtherChangesToBeSaved() {
+        const stick = stickFixture.stickCopy(testCase.fixtureRoot);
+        verify(stick.length > 0);
+        const pioneer = stick + "/PIONEER";
+        verify(stickFixture.makeDirectory(pioneer + "/USBANLZ/P0ZZ/DEADBEEF"));
+        verify(stickFixture.writeText(pioneer + "/USBANLZ/P0ZZ/DEADBEEF/ANLZ0000.DAT", "analysis"));
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        controller.scan("rekordbox", pioneer, "", "");
+        tryVerify(() => !controller.busy, 120000, "scanned");
+        controller.refreshUnusedFiles(pioneer);
+        tryVerify(() => controller.unusedFiles.state === "list", 120000);
+        verify(controller.stageUnusedFilesRemoval(), controller.errorMessage);
+        // A cleanup group staged beside it is refused.
+        controller.setAllIncluded(true);
+        controller.apply(false);
+        verify(controller.errorMessage.length === 0 || controller.errorMessage.indexOf("unused files") >= 0, controller.errorMessage);
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(pioneer));
+        compare(session.pendingCount, 1, "only the removal is staged");
+        controller.unstageUnusedFilesRemoval();
+        // And the other way: with a group staged, the removal is refused.
+        controller.apply(false);
+        if (session.pendingCount > 0) {
+            verify(!controller.stageUnusedFilesRemoval());
+            verify(controller.errorMessage.indexOf("Save or take back the other changes") === 0, controller.errorMessage);
+        }
+    }
 }
