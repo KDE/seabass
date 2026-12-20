@@ -84,7 +84,7 @@ TestCase {
                 objectName: "hostBadge"
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                state: {
+                damageState: {
                     DamagedAnalysisMarks.revision;
                     return host.filePath.length > 0
                         ? DamagedAnalysisMarks.stateFor(host.format, host.libraryPath, host.filePath) : "";
@@ -110,17 +110,17 @@ TestCase {
     // It shows for a broken file only, and its tooltip and its screen-reader
     // name are the sentence.
     function test_itShowsForABrokenFileOnly() {
-        const badge = makeBadge({state: ""});
+        const badge = makeBadge({damageState: ""});
         compare(badge.visible, false, "nothing checked yet: no badge");
-        badge.state = "missing";
+        badge.damageState = "missing";
         compare(badge.visible, false, "the file missing is not damaged: no badge");
-        badge.state = "damaged";
+        badge.damageState = "damaged";
         compare(badge.visible, true, "damaged: the badge");
         compare(badge.ToolTip.text, testCase.tooltip, "the tooltip says the file is damaged and a click repairs it");
         compare(badge.Accessible.name, testCase.tooltip, "and so does its name");
-        badge.state = "unreadable";
+        badge.damageState = "unreadable";
         compare(badge.visible, true, "unreadable: the badge too");
-        badge.state = "";
+        badge.damageState = "";
         compare(badge.visible, false, "sound again: gone");
     }
 
@@ -129,7 +129,7 @@ TestCase {
     function test_aClickOffersTheRepair() {
         const repairer = createTemporaryObject(fakeRepairerComponent, testCase);
         const badge = makeBadge({
-            state: "damaged",
+            damageState: "damaged",
             filePath: "/stick/Contents/a.mp3",
             rekordboxPath: "/stick/PIONEER",
             enginePath: "/stick/Engine Library",
@@ -163,7 +163,7 @@ TestCase {
     function test_experimentalOffDisablesTheConfirm() {
         const repairer = createTemporaryObject(fakeRepairerComponent, testCase);
         const badge = makeBadge({
-            state: "damaged",
+            damageState: "damaged",
             filePath: "/stick/Contents/a.mp3",
             rekordboxPath: "/stick/PIONEER",
             enginePath: "/stick/Engine Library",
@@ -230,7 +230,7 @@ TestCase {
         verify(badge !== null);
         compare(badge.visible, false, "before the check lands: no badge yet");
         tryVerify(() => badge.visible, 60000, "the damaged file's check lands and the badge shows");
-        compare(badge.state, "damaged");
+        compare(badge.damageState, "damaged");
 
         // A click on the badge offers the repair for that track.
         mouseClick(badge, badge.width / 2, badge.height / 2);

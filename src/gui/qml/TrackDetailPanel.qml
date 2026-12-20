@@ -980,7 +980,7 @@ Pane {
                 objectName: "trackDetailDamagedWaveformBadge"
                 anchors.right: parent.right
                 anchors.top: parent.top
-                state: {
+                damageState: {
                     DamagedAnalysisMarks.revision;
                     return !waveformView.hasWaveform && panel.trackFilePath.length > 0
                         ? DamagedAnalysisMarks.stateFor(panel.trackFormat || "", panel.trackLibraryPath || "",

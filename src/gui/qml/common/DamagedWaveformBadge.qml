@@ -17,8 +17,9 @@ Item {
     id: badge
 
     // "damaged" or "unreadable": the waveform file is there but broken.
-    // Anything else (also "", not checked yet): no badge.
-    property string state: ""
+    // Anything else (also "", not checked yet): no badge. Not `state`: that
+    // is Item's own, and shadowing it breaks the item's state machine.
+    property string damageState: ""
     // The track the waveform is of, for the repair.
     property string filePath: ""
     property string rekordboxPath: ""
@@ -28,7 +29,7 @@ Item {
     property var repairer: null
     // Analyse again is experimental; the page binds the app's setting.
     property bool experimental: false
-    readonly property bool broken: state === "damaged" || state === "unreadable"
+    readonly property bool broken: damageState === "damaged" || damageState === "unreadable"
     readonly property string tooltipText: qsTr("The waveform file of this track is damaged. Click to repair it.")
 
     // The height of the badge's body (the drawing's 21-unit rectangle); it

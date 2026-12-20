@@ -6652,7 +6652,7 @@ Page {
                                     objectName: "rowDamagedWaveformBadge"
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    state: {
+                                    damageState: {
                                         DamagedAnalysisMarks.revision;
                                         return waveStrip.wanted && !waveStrip.ready
                                             && trackDelegate.filePath.length > 0

@@ -980,7 +980,7 @@ Page {
                                 objectName: "rekordboxLaneDamagedBadge"
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                state: {
+                                damageState: {
                                     DamagedAnalysisMarks.revision;
                                     const t = trackRow.playTrack;
                                     return !rekordboxLane.hasWaveform && (t.filePath || "").length > 0
@@ -1160,7 +1160,7 @@ Page {
                                 objectName: "rowWaveformDamagedBadge"
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                state: {
+                                damageState: {
                                     DamagedAnalysisMarks.revision;
                                     const t = trackRow.playTrack;
                                     return !rowWaveform.hasWaveform && (t.filePath || "").length > 0
