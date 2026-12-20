@@ -133,6 +133,19 @@ int main()
         writeBytes(cut / "bos_descriptors", {5, 0x0F});
         check(usbGenerationOf(cut) == Gen::Unknown, "a BOS cut short says nothing");
 
+        // A BOS that is not whole says nothing: never "USB 2 only" (Mistral on #351).
+        const auto garbled = [&](const std::string &name, std::vector<std::uint8_t> bytes, const std::string &what) {
+            const fs::path dir = scratch / name;
+            write(dir / "version", " 2.10");
+            writeBytes(dir / "bos_descriptors", bytes);
+            check(usbGenerationOf(dir) == Gen::Unknown, what);
+        };
+        garbled("bosTotalTooLong", {5, 0x0F, 12, 0, 1, 7, 0x10, 0x03}, "a BOS cut short in a capability");
+        garbled("bosWrongType", {5, 0x0E, 5, 0, 0}, "a header that is not a BOS");
+        garbled("bosCountWrong", {5, 0x0F, 12, 0, 2, 7, 0x10, 0x02, 0, 0, 0, 0}, "two capabilities counted, one there");
+        garbled("bosShortCapability", {5, 0x0F, 8, 0, 1, 2, 0x10, 0x03}, "a capability shorter than its header");
+        garbled("bosNotACapability", {5, 0x0F, 12, 0, 1, 7, 0x05, 0x03, 0, 0, 0, 0}, "a capability of the wrong descriptor type");
+        garbled("bosTotalWrong", {5, 0x0F, 13, 0, 1, 7, 0x10, 0x03, 0, 0, 0, 0}, "a total length that is not the file's");
         check(usbGenerationOf(scratch / "nothing") == Gen::Unknown, "no version file: not told");
     }
 

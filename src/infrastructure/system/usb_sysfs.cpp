@@ -46,26 +46,43 @@ std::optional<double> numberOf(const fs::path &file)
     }
 }
 
-// The device capability types of a BOS descriptor: 0x03 SuperSpeed USB, 0x0A
-// SuperSpeedPlus. The descriptor is 5 bytes (length, type 0x0F, total
-// length, number of capabilities) and then each capability (length, type
-// 0x10, capability type, ...).
-bool bosHasSuperSpeed(const std::vector<std::uint8_t> &bytes)
+// What a BOS descriptor says: whether it holds a SuperSpeed (0x03) or
+// SuperSpeedPlus (0x0A) device capability, or that it is not a whole,
+// well-formed descriptor and says nothing. The descriptor is 5 bytes
+// (length 5, type 0x0F, total length, number of capabilities) and then each
+// capability (length, type 0x10, capability type, ...), filling exactly the
+// total length. A garbled or cut one is "not known", never "USB 2 only".
+enum class BosAnswer
 {
-    if (bytes.size() < 5 || bytes[1] != 0x0F) {
-        return false;
+    Malformed,
+    NoSuperSpeed,
+    SuperSpeed,
+};
+
+BosAnswer readBos(const std::vector<std::uint8_t> &bytes)
+{
+    if (bytes.size() < 5 || bytes[0] != 5 || bytes[1] != 0x0F) {
+        return BosAnswer::Malformed;
     }
-    for (std::size_t at = bytes[0]; at + 3 <= bytes.size();) {
+    const std::size_t total = static_cast<std::size_t>(bytes[2]) | (static_cast<std::size_t>(bytes[3]) << 8);
+    if (total != bytes.size()) {
+        return BosAnswer::Malformed;
+    }
+    bool superSpeed = false;
+    std::size_t counted = 0;
+    for (std::size_t at = 5; at < bytes.size();) {
         const std::size_t length = bytes[at];
-        if (length < 3) {
-            return false;
+        if (length < 3 || at + length > bytes.size() || bytes[at + 1] != 0x10) {
+            return BosAnswer::Malformed;
         }
-        if (bytes[at + 1] == 0x10 && (bytes[at + 2] == 0x03 || bytes[at + 2] == 0x0A)) {
-            return true;
-        }
+        superSpeed = superSpeed || bytes[at + 2] == 0x03 || bytes[at + 2] == 0x0A;
+        ++counted;
         at += length;
     }
-    return false;
+    if (counted != bytes[4]) {
+        return BosAnswer::Malformed;
+    }
+    return superSpeed ? BosAnswer::SuperSpeed : BosAnswer::NoSuperSpeed;
 }
 
 bool sameFile(const fs::path &a, const fs::path &b)
@@ -129,10 +146,15 @@ domain::StickSpeedFacts::StickGeneration usbGenerationOf(const fs::path &deviceD
         return Gen::Unknown;  // the kernel offers none, or the device has none: not told
     }
     const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(bos)), std::istreambuf_iterator<char>());
-    if (bytes.size() < 5) {
-        return Gen::Unknown;
+    switch (readBos(bytes)) {
+    case BosAnswer::SuperSpeed:
+        return Gen::UsbThreeCapable;
+    case BosAnswer::NoSuperSpeed:
+        return Gen::UsbTwoOnly;
+    case BosAnswer::Malformed:
+        break;
     }
-    return bosHasSuperSpeed(bytes) ? Gen::UsbThreeCapable : Gen::UsbTwoOnly;
+    return Gen::Unknown;
 }
 
 std::optional<bool> fasterUsbSocketExists(const fs::path &devicesDir, const std::string &deviceName, double linkMbps)
