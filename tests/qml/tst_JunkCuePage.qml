@@ -711,7 +711,9 @@ TestCase {
         compare(saved.error, "", JSON.stringify(saved));
         verify(saved.written > 0, JSON.stringify(saved));
 
-        compare(session.writingPassively, false, "not a save in the background");
+        // The summary says so: writingPassively is cleared before
+        // saveFinished, so it would read false either way.
+        compare(saved.passive, false, "not a save in the background");
         verify(shownWhileWriting, "the save's progress showed while it wrote: " + JSON.stringify(labels));
         const firstCopy = labels.findIndex(l => l.startsWith("Saving an undo copy"));
         verify(firstCopy >= 0, "the undo copy is named in the progress: " + JSON.stringify(labels));
