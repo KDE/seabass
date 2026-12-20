@@ -17,16 +17,10 @@ import SeabassGui
 // side by side and nothing written until each is answered: a playlist of
 // that name on B, a track on both sticks with other cues or another
 // tempo, a track that cannot be matched with certainty. With every
-// question answered the export is staged into B's edit session. One that
-// makes a new playlist on B saves by itself then, in the background
-// (LibraryEditSession::saveInBackground), its progress on this page; one
-// that adds to a playlist B has waits for Save. Either way backup first,
-// with Undo after. Nothing is written to A.
-//
-// Nothing saves by itself once the person turned away from it: on the way
-// off the page, under a question about leaving, discarding or closing
-// (heldBack), and after a discard, a save of their own or a pulled stick
-// (waitsForSave).
+// question answered the export is staged into B's edit session, where it waits
+// for Save: nothing is written before that is pressed. Then backup first,
+// with the progress dialog every save has, and Undo after. Nothing is
+// written to A.
 Page {
     id: root
     objectName: "exportPlaylistPage"
@@ -59,42 +53,13 @@ Page {
     // The export adds to a playlist B has, rather than making a new one.
     readonly property bool addsToExisting: root.overview.playlistExists === true
         && root.overview.existingChoice === "add"
-    // A new playlist saves by itself as soon as the exporter says it may
-    // (readyToSaveItself has the whole rule of what is staged) and nobody
-    // is turning away from it (heldBack). Off, every export waits for Save.
-    property bool savesNewPlaylists: true
-    // Not now: the page is leaving or covered, or a question is open whose
-    // answer may be no. Asked again once it is over.
-    readonly property bool heldBack: root.StackView.status !== StackView.Active || editHost.askingAboutChanges
-        || root.Window.window?.askingToClose === true
-    // Not any more, for as long as the page is open: it saved once, or
-    // tried to; someone pressed Save; what was staged was discarded; the
-    // stick was pulled.
-    property bool waitsForSave: false
-    property bool ownSave: false
-    // That save wrote the whole export; and Undo took it back.
+    // A save wrote the whole export; and Undo took it back.
     property bool saved: false
     property bool undone: false
     // What was staged was discarded, and nothing is prepared since.
     property bool discarded: false
     // Not readonly: tests put a session of their own here.
     property var writeSession: editHost.session
-    readonly property bool savingItself: root.ownSave && !root.saved && root.writeSession?.writing === true
-        && root.writeSession.writingPassively === true
-    function saveNewPlaylist() {
-        if (!root.savesNewPlaylists || root.waitsForSave || root.heldBack
-            || root.exporter.readyToSaveItself !== true) {
-            return;
-        }
-        root.waitsForSave = true;
-        root.ownSave = root.exporter.saveStaged();
-    }
-    // Later, not here: a dialog is closed before its answer is acted on.
-    onHeldBackChanged: {
-        if (!root.heldBack) {
-            Qt.callLater(root.saveNewPlaylist);
-        }
-    }
     // The save running or last run began while a changed answer was still
     // worked out (Save in the question about leaving): it wrote the one
     // before it, and the page is not done.
@@ -102,13 +67,8 @@ Page {
     readonly property bool targetWriting: root.writeSession?.writing === true
     onTargetWritingChanged: {
         if (root.targetWriting) {
-            root.waitsForSave = true;
             root.savedWhileReading = root.exporter?.busy ?? false;
         }
-    }
-    // The window says so when the stick this page is for is gone.
-    function stickWentAway() {
-        root.waitsForSave = true;
     }
     // Left with the sticks still being read: the run would stage into the
     // other stick's session, with no page to save or discard it.
@@ -194,8 +154,6 @@ Page {
         onSaveBlockedClicked: root.showNextQuestion()
         // An answer just changed: what is staged still has the old one.
         saveHeld: root.exporter?.busy ?? false
-        // The page says itself that its own save landed.
-        quietCleanSaves: root.ownSave
         onBackupLocationAccepted: root.exporter.localBackupAccepted = true
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
     }
@@ -207,10 +165,7 @@ Page {
                 root.discarded = false;
             }
         }
-        function onReadyToSaveItselfChanged() {
-            root.saveNewPlaylist();
-        }
-        // All of it written, by the page's own save or the person's: done,
+        // All of it written: done,
         // and said so. Read again, B would have the playlist now, and the
         // page would ask what to do about it. After any other save both
         // sticks are read again, so the page says what B has now.
@@ -219,7 +174,6 @@ Page {
                 root.saved = true;
                 return;
             }
-            root.ownSave = false;
             root.exporter.refresh();
         }
     }
@@ -229,13 +183,10 @@ Page {
         // Discarded, also while a newer answer is prepared: that one is
         // not staged in its place.
         function onChangesDiscarded() {
-            root.waitsForSave = true;
             root.discarded = true;
             root.exporter.cancel();
         }
         function onSaveFinished(summary) {
-            // Refused before it wrote anything is an answer too.
-            root.waitsForSave = true;
             if (root.saved && summary.undo === true && summary.cancelled !== true
                 && (summary.error ?? "").length === 0) {
                 root.undone = true;
@@ -444,10 +395,6 @@ Page {
                             ? "Saved: the missing tracks are in “" + (root.overview.targetPlaylist ?? "") + "” on " + root.targetName + "."
                             : "Saved to " + root.targetName + " as “" + (root.overview.targetPlaylist ?? "") + "”.";
                     }
-                    if (root.savingItself) {
-                        return "Saving to " + root.targetName + " as “" + (root.overview.targetPlaylist ?? "")
-                            + "”, with a backup first. Do not remove the stick until it is done.";
-                    }
                     if (root.overview.fits === false) {
                         return "The tracks to copy do not fit on " + root.targetName + ".";
                     }
@@ -475,31 +422,13 @@ Page {
                 }
             }
 
-            // The way back from a save nobody pressed.
+            // The way back.
             Button {
                 objectName: "undoExportButton"
                 visible: root.saved && !root.undone && root.writeSession?.canUndo === true
                 enabled: root.writeSession?.writing !== true
                 text: "Undo Last Save"
                 onClicked: root.writeSession.undoLastSave()
-            }
-
-            // The page's own save as it runs, in place of the modal dialog.
-            PassiveProgress {
-                objectName: "exportSaveProgress"
-                Layout.fillWidth: true
-                Layout.preferredHeight: implicitHeight
-                visible: running
-                running: root.savingItself
-                done: root.writeSession?.writeCurrent ?? 0
-                total: root.writeSession?.writeTotal ?? 0
-                summary: root.writeSession?.writeLabel ?? ""
-                note: root.writeSession?.writeNotice ?? ""
-                hasDetail: false
-                // Not while it puts the stick back: that has to finish.
-                cancellable: root.writeSession?.waitingToPutBack !== true
-                focusFallback: root
-                onCancelRequested: root.writeSession.cancelWrite()
             }
 
             // A playlist of that name on B, or one where a folder of it would go.

@@ -604,20 +604,13 @@ TestCase {
         return controller.calls.filter(call => call[0] === "saveStaged").length;
     }
 
-    // Every test of the page's save by itself starts here.
-    function makeSelfSavingPage() {
-        const made = makeExportPage();
-        compare(made.page.savesNewPlaylists, true);
-        return made;
-    }
-
-    // With that switched off a finished export to a new playlist stays
-    // staged until Save.
+    // Nothing is written before Export Playlist is pressed (Sebastian, 20
+    // Dec), also where the exporter would let the page save by itself.
     function test_aNewPlaylistWaitsForSave() {
         const made = makeExportPage();
-        made.page.savesNewPlaylists = false;
         made.controller.saveStarts = true;
         stageNewPlaylist(made.controller);
+        wait(20);
         compare(saveCalls(made.controller), 0);
         compare(made.controller.calls.filter(call => call[0] === "dropStaged").length, 0);
         compare(findChild(made.page, "exportState").text,
@@ -631,25 +624,22 @@ TestCase {
         compare(made.controller.calls.filter(call => call[0] === "refresh").length, 0);
     }
 
-    // An export that makes a new playlist is saved by the page itself,
-    // once, and the page says it is done and asks nothing more.
-    function test_aNewPlaylistSavesByItself() {
-        const made = makeSelfSavingPage();
-        const page = made.page;
-        made.controller.saveStarts = true;
-        compare(saveCalls(made.controller), 0, "not while questions are open");
-        made.controller.stagedCount = 3;
-        made.controller.overview = Object.assign({}, made.controller.overview, {
-            playlistName: "Peak", targetPlaylist: "Sets/Peak", playlistExists: false, openQuestions: 0, staged: true});
-        compare(saveCalls(made.controller), 0, "staged is not enough: the exporter says when");
-        made.controller.readyToSaveItself = true;
-        compare(saveCalls(made.controller), 1);
-        made.controller.stagedCount = 0;
-        made.controller.exported(true);
-        compare(findChild(page, "exportState").text, "Saved to OTHERSTICK as “Sets/Peak”.");
-        compare(findChild(page, "exportFigures").visible, false);
-        compare(findChild(page, "differsSection").visible, false);
-        compare(made.controller.calls.filter(call => call[0] === "refresh").length, 0, "nothing is asked again");
+    // Saving shows the progress dialog every save has, in front of the
+    // page, and no bar of the page's own.
+    function test_savingShowsTheProgressDialog() {
+        const made = makeExportPage();
+        const session = createTemporaryObject(fakeSessionComponent, testCase);
+        made.page.writeSession = session;
+        const dialog = findChild(made.page, "writeProgressDialog");
+        dialog.session = session;
+        stageNewPlaylist(made.controller);
+        compare(dialog.visible, false, "nothing is saved yet");
+        session.writing = true;
+        tryCompare(dialog, "opened", true);
+        compare(dialog.modal, true);
+        compare(findChild(made.page, "exportSaveProgress"), null);
+        session.writing = false;
+        tryCompare(dialog, "visible", false);
     }
 
     // Adding to a playlist the other stick has waits for Save.
@@ -666,21 +656,15 @@ TestCase {
 
     // Stopped part way, the page reads the sticks again and leaves the
     // rest to Save.
-    function test_aStoppedSaveIsNotStartedAgain() {
-        const made = makeSelfSavingPage();
-        made.controller.saveStarts = true;
-        made.controller.stagedCount = 3;
-        const staged = Object.assign({}, made.controller.overview, {playlistExists: false, openQuestions: 0, staged: true});
-        made.controller.overview = staged;
-        made.controller.readyToSaveItself = true;
-        compare(saveCalls(made.controller), 1);
+    function test_aStoppedSaveReadsTheSticksAgain() {
+        const made = makeExportPage();
+        stageNewPlaylist(made.controller);
+        const staged = made.controller.overview;
         made.controller.stagedCount = 1;
         made.controller.exported(false);
         compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
         made.controller.overview = Object.assign({}, staged);
-        made.controller.readyToSaveItself = false;
-        made.controller.readyToSaveItself = true;
-        compare(saveCalls(made.controller), 1);
+        compare(saveCalls(made.controller), 0);
         verify(findChild(made.page, "exportState").text.startsWith("Ready: "));
     }
 
@@ -694,10 +678,8 @@ TestCase {
     // A save that skipped something left nothing waiting, and is still not
     // said to have saved it all.
     function test_aSaveThatSkippedIsNotSaidToBeWhole() {
-        const made = makeSelfSavingPage();
-        made.controller.saveStarts = true;
+        const made = makeExportPage();
         stageNewPlaylist(made.controller);
-        compare(saveCalls(made.controller), 1);
         made.controller.stagedCount = 0;
         made.controller.exported(false);
         verify(!findChild(made.page, "exportState").text.startsWith("Saved to "));
@@ -705,7 +687,7 @@ TestCase {
     }
 
     // No room for the backup on the stick: the exporter hears of the yes to
-    // a backup on this computer, which its save by itself waits for, and
+    // a backup on this computer, and
     // of nothing when that is declined.
     function test_aBackupOnThisComputerIsAskedFirst_data() {
         return [{tag: "accepted", accept: true}, {tag: "declined", accept: false}];
@@ -731,6 +713,13 @@ TestCase {
         QtObject {
             property bool writing: false
             property bool writingPassively: false
+            property string stickLabel: "OTHERSTICK"
+            property string writeLabel: "Backing up"
+            property string writeNotice: ""
+            property int writeCurrent: 1
+            property int writeTotal: 3
+            property bool cancelRequested: false
+            property bool waitingToPutBack: false
             property bool canUndo: false
             property int undone: 0
             signal saveFinished(var summary)
@@ -779,7 +768,6 @@ TestCase {
         const page = win.stack.push(pushedPageComponent, {controller: controller});
         tryCompare(win.stack, "busy", false);
         compare(page.StackView.status, StackView.Active);
-        compare(page.heldBack, false);
         return {win: win, stack: win.stack, page: page, controller: controller};
     }
     function called(controller, name) {
@@ -787,8 +775,8 @@ TestCase {
     }
 
     // Every way off the page while the sticks are still read: the run is
-    // cancelled, and what comes in while the page fades saves nothing.
-    function test_leavingSavesNothing_data() {
+    // cancelled, so nothing is staged behind the page.
+    function test_leavingStopsTheReading_data() {
         return [
             {tag: "Back", leave: made => findChild(made.page.header, "backButton").clicked()},
             {tag: "Home", leave: made => findChild(made.page, "exportEditHost").requestLeave(() => made.stack.pop(null))},
@@ -796,88 +784,12 @@ TestCase {
             {tag: "another page instead", leave: made => made.stack.replace(made.win.blank)},
             {tag: "no backup here", leave: made => findChild(made.page, "exportEditHost").backupLocationDeclined()}];
     }
-    function test_leavingSavesNothing(data) {
+    function test_leavingStopsTheReading(data) {
         const made = makePushedPage();
         data.leave(made);
         compare(made.page.StackView.status, StackView.Deactivating);
         compare(called(made.controller, "cancel"), 1);
-        wait(40);
-        verify(made.stack.busy, "still fading");
-        stageNewPlaylist(made.controller);
-        compare(saveCalls(made.controller), 0);
         tryCompare(made.stack, "busy", false);
-        wait(20);
-        compare(saveCalls(made.controller), 0);
-    }
-
-    // Under another page nothing is saved unseen; back in front it is.
-    function test_aCoveredPageSavesNothing() {
-        const made = makePushedPage();
-        made.stack.push(made.win.blank);
-        stageNewPlaylist(made.controller);
-        tryCompare(made.stack, "busy", false);
-        wait(20);
-        compare(saveCalls(made.controller), 0);
-        made.stack.pop();
-        tryVerify(() => saveCalls(made.controller) === 1);
-    }
-
-    // A question about the changes is open as the export gets ready: it
-    // waits for the answer. Discarded, nothing is saved; kept, it is.
-    function test_aQuestionHoldsTheSaveBack_data() {
-        return [
-            {tag: "leave, discard", dialog: "unsavedDialog", button: "discardButton", saves: 0},
-            {tag: "discard, yes", dialog: "discardDialog", button: "confirmDiscardButton", saves: 0},
-            {tag: "discard, keep editing", dialog: "discardDialog", button: "keepEditingButton", saves: 1},
-            {tag: "close, yes", dialog: "", discards: true, saves: 0},
-            {tag: "close, no", dialog: "", discards: false, saves: 1}];
-    }
-    function test_aQuestionHoldsTheSaveBack(data) {
-        const made = makePushedPage();
-        const session = createTemporaryObject(fakeSessionComponent, testCase);
-        made.page.writeSession = session;
-        const dialog = data.dialog.length > 0 ? findChild(made.page, data.dialog) : null;
-        if (dialog) {
-            dialog.open();
-        } else {
-            made.win.askingToClose = true;
-        }
-        compare(made.page.heldBack, true);
-        stageNewPlaylist(made.controller);
-        wait(20);
-        compare(saveCalls(made.controller), 0, "while it is asked");
-        if (dialog) {
-            tryCompare(dialog, "opened", true);
-            findChild(dialog.footer, data.button).clicked();
-        }
-        // The session says it was discarded, as the real one does.
-        if (data.saves === 0) {
-            compare(saveCalls(made.controller), 0, "as it is answered");
-            session.changesDiscarded();
-        }
-        made.win.askingToClose = false;
-        tryCompare(made.page, "heldBack", false);
-        wait(20);
-        compare(saveCalls(made.controller), data.saves);
-    }
-
-    // After any of these the export waits for Save, whatever gets ready.
-    function test_onceTurnedDownItWaitsForSave_data() {
-        return [
-            {tag: "discarded", does: (made, session) => session.changesDiscarded()},
-            {tag: "saved by hand, cancelled", does: (made, session) => { session.writing = true; session.writing = false; }},
-            {tag: "a Save refused", does: (made, session) => session.saveFinished({written: 0, error: "Locked."})},
-            {tag: "the stick pulled", does: (made, session) => made.page.stickWentAway()}];
-    }
-    function test_onceTurnedDownItWaitsForSave(data) {
-        const made = makePushedPage();
-        const session = createTemporaryObject(fakeSessionComponent, testCase);
-        made.page.writeSession = session;
-        data.does(made, session);
-        stageNewPlaylist(made.controller);
-        wait(20);
-        compare(saveCalls(made.controller), 0);
-        verify(findChild(made.page, "exportState").text.startsWith("Ready: Export Playlist saves it to "));
     }
 
     // Discarded while a newer answer is prepared: that one is stopped too,
@@ -927,12 +839,11 @@ TestCase {
         tryCompare(win, "askingToClose", false);
     }
 
-    // Nobody pressed Save, so the page offers the way back beside "Saved".
+    // The page offers the way back beside "Saved".
     function test_theSaveCanBeUndoneHere() {
-        const made = makeSelfSavingPage();
+        const made = makeExportPage();
         const session = createTemporaryObject(fakeSessionComponent, testCase);
         made.page.writeSession = session;
-        made.controller.saveStarts = true;
         const undo = findChild(made.page, "undoExportButton");
         compare(undo.visible, false);
         stageNewPlaylist(made.controller);
