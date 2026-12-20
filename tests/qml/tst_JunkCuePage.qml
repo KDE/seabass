@@ -677,6 +677,52 @@ TestCase {
         tryCompare(undo, "visible", false, 5000, "and there is nothing left to undo");
     }
 
+    // #357: Clean Up saves as the other saving pages do. The press goes
+    // through the page's own save button, the save's progress is the
+    // shared modal dialog (not a save in the background), and its first
+    // step is the undo copy, before the cues are removed.
+    function test_aCleanUpShowsTheUndoCopyInTheSaveProgress() {
+        const page = openScanned();
+        const controller = page.consistencyController;
+        const session = EditSessionRegistry.sessionFor(EditSessionRegistry.libraryIdForPath(page.rekordboxPath));
+        const dialog = findChild(page, "writeProgressDialog");
+        verify(dialog !== null, "the page has the shared save progress");
+        mouseClick(findChild(rowItem(page, 0), "rowStageCheck"));
+        verify(controller.stagedJunkCueCount >= 1, "precondition: one row staged");
+
+        const labels = [];
+        let shownWhileWriting = false;
+        const seen = () => {
+            if (session.writing && session.writeLabel.length > 0) {
+                labels.push(session.writeLabel);
+                shownWhileWriting = shownWhileWriting || dialog.visible;
+            }
+        };
+        let saved = null;
+        const done = (result) => { saved = result; };
+        session.writeProgressChanged.connect(seen);
+        session.saveFinished.connect(done);
+        const button = findChild(findChild(page, "saveOverlay"), "saveButton");
+        tryVerify(() => button.visible && button.enabled, 5000, "Clean Up is offered");
+        mouseClick(button);
+        tryVerify(() => saved !== null, 300000, "the save finishes");
+        session.writeProgressChanged.disconnect(seen);
+        session.saveFinished.disconnect(done);
+        compare(saved.error, "", JSON.stringify(saved));
+        verify(saved.written > 0, JSON.stringify(saved));
+
+        compare(session.writingPassively, false, "not a save in the background");
+        verify(shownWhileWriting, "the save's progress showed while it wrote: " + JSON.stringify(labels));
+        const firstCopy = labels.findIndex(l => l.startsWith("Saving an undo copy"));
+        verify(firstCopy >= 0, "the undo copy is named in the progress: " + JSON.stringify(labels));
+        // "Preparing" opens every save; anything after it that is not the
+        // undo copy is a change being written.
+        const firstOther = labels.findIndex(l => l !== "Preparing" && !l.startsWith("Saving an undo copy"));
+        verify(firstOther < 0 || firstCopy < firstOther,
+               "the undo copy comes before the cues are removed: " + JSON.stringify(labels));
+        tryVerify(() => !controller.busy, 300000, "the save's rescan finishes");
+    }
+
     // A stray cue's row on a track with a file, and the row's delegate.
     function playableRow(page) {
         const controller = page.consistencyController;
