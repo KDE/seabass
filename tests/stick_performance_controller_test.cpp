@@ -14,18 +14,24 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QMetaObject>
 #include <QSignalSpy>
+#include <QStringList>
 #include <QThread>
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "gui/edit/direct_write_hold.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 #include "gui/qt_path.hpp"
+#include "gui/stick_events.hpp"
 #include "gui/stick_performance_controller.hpp"
 #include "infrastructure/local/file_library_edit_lock_store.hpp"
 #include "nothing_else_running.hpp"
@@ -57,6 +63,14 @@ bool waitUntil(const std::function<bool()> &done, int ms = 120000)
         QThread::msleep(2);
     }
     return done();
+}
+
+// Lets events run for `ms`, for checking that something does NOT happen.
+void processFor(int ms)
+{
+    QElapsedTimer timer;
+    timer.start();
+    waitUntil([&]() { return timer.elapsed() >= ms; }, ms + 1000);
 }
 
 void writeTestHoldsTheStick(const fs::path &stick, bool scratchFiles)
@@ -138,6 +152,179 @@ void writeTestHoldsTheStick(const fs::path &stick, bool scratchFiles)
     other.leaveDirectWrite(id);
 }
 
+
+// The write test stopped by a pulled stick runs again by itself once that
+// very stick is back, with a toast; another stick, or a stop asked for,
+// runs nothing (#232).
+void pulledWriteTestRunsAgain(const fs::path &stick)
+{
+    const QString root = seabass::gui::pathToQString(stick);
+    auto *registry = EditSessionRegistry::instance();
+    EditSessionRegistry::setStickIdentityProbeForTesting(
+        [](const QString &) { return EditSessionRegistry::ProbedIdentity{QStringLiteral("one"), true}; });
+    QStringList toasts;
+    QObject listening;  // the connection ends with this function
+    QObject::connect(registry, &EditSessionRegistry::taskRunsAgain, &listening,
+                     [&toasts](const QString &message) { toasts << message; });
+    // The pull announced while the test runs, or (as it usually goes: the
+    // stick list hears of it after a debounce) only after it ended.
+    struct Way {
+        QString back;
+        bool late;
+    };
+    for (const Way way : {Way{QStringLiteral("two"), false}, Way{QStringLiteral("one"), false},
+                          Way{QStringLiteral("one"), true}}) {
+        const QString back = way.back;
+        const bool late = way.late;
+        const std::string what =
+            "pulled write test, " + back.toStdString() + " back" + (late ? ", the pull heard late" : "") + ": ";
+        toasts.clear();
+        std::atomic<int> runs = 0;
+        StickPerformanceController::setWriteTaskForTesting(
+            [root, &runs, late](const std::string &, seabass::application::CancellationToken) {
+                seabass::gui::StickWriteResult result;
+                if (++runs == 1) {
+                    if (!late) {
+                        QMetaObject::invokeMethod(
+                            qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); },
+                            Qt::QueuedConnection);
+                    }
+                    result.errorMessage = QStringLiteral("The stick went away.");
+                } else {
+                    result.measurement.insert(QStringLiteral("streamingWriteBytesPerSecond"), 1.0);
+                }
+                return result;
+            });
+        StickPerformanceController controller;
+        controller.writeRerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        controller.measureWrites({}, {}, root);
+        check(waitUntil([&]() { return !controller.anyBusy(); }) && runs == 1
+                  && !controller.writeErrorMessage().isEmpty(),
+              what + "the first run failed");
+        if (late) {
+            check(!controller.writeRerunForTesting().waiting(), what + "nothing waits before the pull is heard");
+            seabass::gui::StickEvents::instance().announceStickGone(root);
+        }
+        check(controller.writeRerunForTesting().waiting(), what + "it waits for the stick");
+        seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), back);
+        waitUntil([&]() { return runs >= 2 && !controller.anyBusy(); }, 3000);
+        if (back == QStringLiteral("one")) {
+            check(runs == 2 && controller.writeErrorMessage().isEmpty() && !controller.writeMeasurement().isEmpty(),
+                  what + "it ran again and measured");
+            check(toasts.size() == 1 && toasts.front().contains(QStringLiteral("The write test"))
+                      && toasts.front().contains(QStringLiteral("runs again")),
+                  what + "a toast says so");
+            check(!registry->hasDirectHold(registry->libraryIdForPath(root)), what + "the stick is let go");
+        } else {
+            check(runs == 1 && toasts.isEmpty() && controller.writeRerunForTesting().waiting(),
+                  what + "nothing runs, it still waits for its own");
+        }
+    }
+
+    // A pull heard only after the settle window did not stop this run.
+    {
+        StickPerformanceController::setWriteTaskForTesting(
+            [](const std::string &, seabass::application::CancellationToken) {
+                seabass::gui::StickWriteResult result;
+                result.errorMessage = QStringLiteral("Something else went wrong.");
+                return result;
+            });
+        StickPerformanceController controller;
+        controller.writeRerunForTesting().setSettleMsForTesting(100);
+        controller.measureWrites({}, {}, root);
+        check(waitUntil([&]() { return !controller.anyBusy(); }), "pulled write test, pull heard much later: it ended");
+        QElapsedTimer pause;
+        pause.start();
+        waitUntil([&]() { return pause.elapsed() > 400; }, 1000);
+        seabass::gui::StickEvents::instance().announceStickGone(root);
+        check(!controller.writeRerunForTesting().waiting(), "pulled write test, pull heard much later: nothing waits");
+    }
+
+    // A run again pulled in its turn waits for nothing: once per run the
+    // user started.
+    {
+        std::atomic<int> pulledRuns = 0;
+        StickPerformanceController::setWriteTaskForTesting(
+            [root, &pulledRuns](const std::string &, seabass::application::CancellationToken) {
+                ++pulledRuns;
+                QMetaObject::invokeMethod(
+                    qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); },
+                    Qt::QueuedConnection);
+                seabass::gui::StickWriteResult result;
+                result.errorMessage = QStringLiteral("The stick went away.");
+                return result;
+            });
+        StickPerformanceController controller;
+        controller.writeRerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        controller.measureWrites({}, {}, root);
+        waitUntil([&]() { return !controller.anyBusy() && controller.writeRerunForTesting().waiting(); });
+        seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), QStringLiteral("one"));
+        waitUntil([&]() { return pulledRuns >= 2 && !controller.anyBusy(); }, 3000);
+        processFor(100);
+        check(pulledRuns == 2 && !controller.writeRerunForTesting().waiting(),
+              "pulled write test, the run again pulled too: nothing waits any more");
+        seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), QStringLiteral("one"));
+        processFor(300);
+        check(pulledRuns == 2, "pulled write test, the run again pulled too: it does not run a third time");
+    }
+
+    // A stick not back within the wait limit starts nothing when it comes.
+    {
+        std::atomic<int> limitRuns = 0;
+        StickPerformanceController::setWriteTaskForTesting(
+            [root, &limitRuns](const std::string &, seabass::application::CancellationToken) {
+                ++limitRuns;
+                QMetaObject::invokeMethod(
+                    qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); },
+                    Qt::QueuedConnection);
+                seabass::gui::StickWriteResult result;
+                result.errorMessage = QStringLiteral("The stick went away.");
+                return result;
+            });
+        StickPerformanceController controller;
+        controller.writeRerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        controller.writeRerunForTesting().setWaitLimitMsForTesting(100);
+        controller.measureWrites({}, {}, root);
+        check(waitUntil([&]() { return !controller.anyBusy() && controller.writeRerunForTesting().waiting(); }),
+              "pulled write test, back too late: it waits at first");
+        processFor(400);
+        check(!controller.writeRerunForTesting().waiting(), "pulled write test, back too late: the wait ran out");
+        seabass::gui::StickEvents::instance().announceStickBack(root, QStringLiteral("hardware"), QStringLiteral("one"));
+        processFor(300);
+        check(limitRuns == 1, "pulled write test, back too late: nothing runs again");
+    }
+
+    // A failure that does not fit a stick that went (lateCounts false):
+    // a pull heard just after it does not arm.
+    {
+        seabass::gui::PulledTaskRerun rerun;
+        rerun.begin(QStringLiteral("A task"), {{root, {}, {}}});
+        rerun.end(true, false);
+        seabass::gui::StickEvents::instance().announceStickGone(root);
+        check(!rerun.waiting(), "pulled task refused for another reason, pull heard late: nothing waits");
+    }
+
+    // Stopped by the user while the stick went: it stays stopped.
+    std::atomic<int> runs = 0;
+    StickPerformanceController::setWriteTaskForTesting(
+        [root, &runs](const std::string &, seabass::application::CancellationToken) {
+            ++runs;
+            QMetaObject::invokeMethod(
+                qApp, [root] { seabass::gui::StickEvents::instance().announceStickGone(root); }, Qt::QueuedConnection);
+            seabass::gui::StickWriteResult result;
+            result.cancelled = true;
+            return result;
+        });
+    StickPerformanceController controller;
+    controller.measureWrites({}, {}, root);
+    check(waitUntil([&]() { return !controller.anyBusy(); }) && !controller.writeRerunForTesting().waiting(),
+          "pulled write test, stopped by the user: nothing waits to run again");
+    StickPerformanceController::setWriteTaskForTesting({});
+    EditSessionRegistry::setStickIdentityProbeForTesting({});
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -154,6 +341,7 @@ int main(int argc, char **argv)
         fs::create_directories(stick);
         writeTestHoldsTheStick(stick, scratchFiles);
     }
+    pulledWriteTestRunsAgain(scratch / "STICK");
     fs::remove_all(scratch);
     std::cout << "stick_performance_controller_test: "
               << (failures > 0 ? std::to_string(failures) + " FAILED" : std::string("all passed")) << "\n";

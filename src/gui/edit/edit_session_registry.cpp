@@ -509,8 +509,13 @@ QString EditSessionRegistry::libraryIdForPath(const QString &anyLibraryPath)
             return id;
         }
     }
-    // No media controller (tests) or a mount point it never saw: the same
-    // filesystem-UUID-else-label+size rule, read straight from the mount.
+    // No media controller (tests) or a mount point it never saw.
+    return libraryIdReadFromMount(mountPoint);
+}
+
+QString EditSessionRegistry::libraryIdReadFromMount(const QString &mountPoint)
+{
+    // The filesystem-UUID-else-label+size rule MediaController keys by.
     std::string label = pathToUtf8(pathFromQString(mountPoint).filename());
     auto info = infrastructure::system::readStickHardwareInfo(mountPoint.toStdString(), label);
     return QString::fromStdString(info.stickIdentifier);

@@ -784,8 +784,17 @@ StickWearResult runWearTask(std::string stickRoot, std::string stickLabel, std::
     return result;
 }
 
+StickPerformanceController::WriteTask &writeTaskForTesting()
+{
+    static StickPerformanceController::WriteTask task;
+    return task;
+}
+
 StickWriteResult runWriteTask(std::string stickRoot, application::CancellationToken cancel)
 {
+    if (const auto &task = writeTaskForTesting()) {
+        return task(stickRoot, cancel);
+    }
     StickWriteResult result;
     try {
         auto measurement = infrastructure::benchmark::StickWriteProbe::run(stickRoot, cancel);
@@ -801,12 +810,19 @@ StickWriteResult runWriteTask(std::string stickRoot, application::CancellationTo
 
 }  // namespace
 
+void StickPerformanceController::setWriteTaskForTesting(WriteTask task)
+{
+    writeTaskForTesting() = std::move(task);
+}
+
 StickPerformanceController::StickPerformanceController(QObject *parent) : QObject(parent)
 {
     connect(&m_watcher, &QFutureWatcher<StickPerformanceResult>::finished, this,
             &StickPerformanceController::onFinished);
     connect(&m_writeWatcher, &QFutureWatcher<StickWriteResult>::finished, this,
             &StickPerformanceController::onWriteFinished);
+    connect(&m_writeRerun, &PulledTaskRerun::rerunNow, this,
+            [this] { measureWrites(m_writeRekordboxPath, m_writeEnginePath, m_writeMountPoint); });
     connect(&m_wearWatcher, &QFutureWatcher<StickWearResult>::finished, this,
             &StickPerformanceController::onWearFinished);
 }
@@ -950,6 +966,10 @@ void StickPerformanceController::measureWrites(const QString &rekordboxPath, con
     if (!held) {
         return;
     }
+    m_writeRekordboxPath = rekordboxPath;
+    m_writeEnginePath = enginePath;
+    m_writeMountPoint = mountPoint;
+    m_writeRerun.begin(QStringLiteral("The write test"), {{qtPathFromUtf8(stickRoot), rekordboxPath, enginePath}});
     setWriteBusy(true);
     m_writeCancel = application::CancellationToken();
     // Awake for the write test: see SleepInhibitor.
@@ -995,6 +1015,9 @@ void StickPerformanceController::onWriteFinished()
         result.errorMessage = thrown;
     }
     m_stickHold.release(result.errorMessage.isEmpty() && !result.cancelled);
+    // Stopped by the user it stays stopped; failed because the stick went,
+    // it runs again when it is back.
+    m_writeRerun.end(!result.cancelled && !result.errorMessage.isEmpty());
     setWriteBusy(false);
     if (result.cancelled) {
         return;

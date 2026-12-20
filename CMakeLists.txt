@@ -4510,6 +4510,7 @@ if(TARGET seabass_edit)
         src/gui/edit/library_edit_session.cpp
         src/gui/edit/direct_write_hold.cpp
         src/gui/edit/stick_return_watch.cpp
+        src/gui/edit/pulled_task_rerun.cpp
         src/gui/write_guard.cpp
         src/gui/qt_progress_reporter.hpp
     )

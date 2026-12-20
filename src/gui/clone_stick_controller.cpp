@@ -136,6 +136,7 @@ CloneStickController::CloneStickController(QObject *parent) : QObject(parent)
 {
     connect(&m_runWatcher, &QFutureWatcher<std::shared_ptr<RunResult>>::finished, this,
             &CloneStickController::onRunFinished);
+    connect(&m_rerun, &PulledTaskRerun::rerunNow, this, [this] { start(m_lastExact); });
 }
 
 CloneStickController::~CloneStickController()
@@ -182,6 +183,8 @@ void CloneStickController::configure(const QString &sourceLabel, const QString &
     m_targetIdAtRead = EditSessionRegistry::instance()->strongStickIdentityAt(m_targetRoot);
     m_archivePath = archivePathForLabel(backupDirectory, sourceLabel);
     m_shownArchivePath = m_archivePath;
+    // Other sticks now: what waited for the old ones to come back is off.
+    m_rerun.cancel();
     emit configuredChanged();
     refresh();
 }
@@ -405,6 +408,9 @@ void CloneStickController::start(bool exact)
     setStatusMessage({});
     m_result.clear();
     emit resultChanged();
+    m_lastExact = exact;
+    m_rerun.begin(QStringLiteral("The copy to %1").arg(m_targetLabel.isEmpty() ? QStringLiteral("the USB Stick") : QStringLiteral("USB Stick ") + m_targetLabel),
+                  {{m_sourceRoot, m_sourceRekordboxPath, m_sourceEnginePath}, {m_targetRoot, {}, {}}});
     m_cloning = true;
     emit busyChanged();
     resetProgress();
@@ -501,6 +507,14 @@ void CloneStickController::clearResult()
     setStatusMessage({});
 }
 
+bool CloneStickController::pullHeardLateCounts(application::CloneStickOutcome::Status status,
+                                               application::BackupOutcomeStatus backupStatus)
+{
+    return status == application::CloneStickOutcome::Status::BackupIncomplete
+           && (backupStatus == application::BackupOutcomeStatus::KeptPartial
+               || backupStatus == application::BackupOutcomeStatus::Failed);
+}
+
 void CloneStickController::onRunFinished()
 {
     QString thrown;
@@ -529,6 +543,12 @@ void CloneStickController::onRunFinished()
     } else {
         m_writeHold.release();
     }
+    // Runs again only when the target was never touched and the archive is
+    // on neither stick (then the backup step wrote only to this computer),
+    // and not when the user stopped it.
+    m_rerun.end(thrown.isEmpty() && result && result->refusal.isEmpty() && !result->outcome.restoreStarted
+                    && result->outcome.status != Status::Cancelled && !m_archiveOnSource && !m_archiveOnTarget,
+                result && pullHeardLateCounts(result->outcome.status, result->outcome.backupStatus));
     m_cloning = false;
     emit busyChanged();
     if (!thrown.isEmpty()) {

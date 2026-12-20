@@ -18,6 +18,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "application/use_cases/clone_stick.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 #include "infrastructure/system/stick_hardware_info.hpp"
 
 namespace seabass::gui
@@ -77,6 +78,12 @@ public:
     // source stick.
     using StickReader = std::function<infrastructure::system::StickHardwareInfo(const QString &stickRoot)>;
     static void setStickReaderForTesting(StickReader reader);
+    PulledTaskRerun &rerunForTesting() { return m_rerun; }
+    // Whether a pull heard only just after a run that wrote nothing still
+    // counts as having stopped it: when the backup step broke off, not after
+    // a refusal or a database left out for a reason of its own.
+    static bool pullHeardLateCounts(application::CloneStickOutcome::Status status,
+                                    application::BackupOutcomeStatus backupStatus);
     ~CloneStickController() override;
 
     QString sourceLabel() const { return m_sourceLabel; }
@@ -158,6 +165,10 @@ private:
     QString m_sourceIdAtRead;  // strongStickIdentityAt of each root when configured
     QString m_targetIdAtRead;
     DirectWriteHold m_writeHold;
+    // A copy stopped by a pulled stick before it wrote anything starts
+    // again once that stick is back (#232).
+    PulledTaskRerun m_rerun;
+    bool m_lastExact = false;
     // Where the backup folder was at the last start(): which stick takes the archive.
     bool m_archiveOnSource = false;
     bool m_archiveOnTarget = false;

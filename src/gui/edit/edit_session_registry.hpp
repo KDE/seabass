@@ -144,6 +144,13 @@ public:
     // folder) or stick root, via MediaController's identities -- also for
     // a stick that has since been pulled.
     Q_INVOKABLE QString libraryIdForPath(const QString &anyLibraryPath);
+    // The library id at a mount point read from the mount itself, without
+    // a media controller. Any thread.
+    static QString libraryIdReadFromMount(const QString &mountPoint);
+    // A task that stopped when its stick was pulled runs again by itself
+    // now that the stick is back (PulledTaskRerun, #232): Main.qml says
+    // `message` as a toast.
+    void announceTaskRunsAgain(const QString &message) { emit taskRunsAgain(message); }
     // The library id of the drive that `folder` (any folder on it, not only
     // a catalog folder) is on: the id of its mount root. Empty when the
     // folder is not there.
@@ -303,6 +310,7 @@ signals:
     // came back while its "stick removed" notice was up: the notice has
     // been closed by itself (#232). The window says so in a short note.
     void stickReturnedQuietly(const QString &stickLabel, bool staged);
+    void taskRunsAgain(const QString &message);
     void quitAfterSaveChanged();
     void quittingChanged();
     void queuedImportsChanged();

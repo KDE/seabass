@@ -1,0 +1,171 @@
+// SPDX-FileCopyrightText: 2026 Sebastian Kügler <sebas@kde.org>
+//
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+
+#include "gui/edit/pulled_task_rerun.hpp"
+
+#include "application/path_key.hpp"
+#include "gui/edit/edit_session_registry.hpp"
+#include "gui/stick_events.hpp"
+
+#include <algorithm>
+
+namespace seabass::gui
+{
+
+PulledTaskRerun::PulledTaskRerun(QObject *parent) : QObject(parent), m_watch(this)
+{
+    connect(&StickEvents::instance(), &StickEvents::stickGone, this, &PulledTaskRerun::onStickGone);
+    connect(&m_watch, &StickReturnWatch::cameBackClean, this, &PulledTaskRerun::onCameBackClean);
+    // The library compared is read the same way at begin() and when the
+    // stick is back: from the mount, off the GUI thread under the watch's
+    // time limit, so not through the registry and its media controller.
+    m_watch.setLibraryIdAt([](const QString &mountPoint) { return EditSessionRegistry::libraryIdReadFromMount(mountPoint); });
+    // A write cut by a pull usually ends before the stick list hears of the
+    // pull (debounce and a detect run first): a pull announced shortly
+    // after a run that wrote nothing still counts as having stopped it.
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(5000);
+    // A stick pulled to stop a task and plugged in much later must not
+    // start it again by itself.
+    m_waitLimit.setSingleShot(true);
+    m_waitLimit.setInterval(5 * 60 * 1000);
+    connect(&m_waitLimit, &QTimer::timeout, this, &PulledTaskRerun::cancel);
+}
+
+PulledTaskRerun::~PulledTaskRerun() = default;
+
+void PulledTaskRerun::begin(const QString &what, const std::vector<Stick> &sticks)
+{
+    m_watch.disarm();
+    m_settle.stop();
+    m_waitLimit.stop();
+    // One run again per run the user started: a stick that keeps dropping
+    // out does not keep starting it.
+    m_thisIsRerun = m_inRerun;
+    m_what = what;
+    m_sticks.clear();
+    m_pulled.clear();
+    auto *registry = EditSessionRegistry::instance();
+    for (const Stick &stick : sticks) {
+        if (stick.mountPoint.isEmpty()) {
+            continue;
+        }
+        const bool seen = std::any_of(m_sticks.begin(), m_sticks.end(), [&](const Tracked &tracked) {
+            return application::samePath(tracked.stick.mountPoint.toStdString(), stick.mountPoint.toStdString());
+        });
+        if (seen) {
+            continue;  // a copy within one stick is one stick to wait for
+        }
+        m_sticks.push_back({stick, registry->strongStickIdentityAt(stick.mountPoint),
+                            EditSessionRegistry::libraryIdReadFromMount(stick.mountPoint)});
+    }
+    m_running = true;
+}
+
+void PulledTaskRerun::end(bool nothingWritten, bool lateCounts)
+{
+    if (!m_running) {
+        return;
+    }
+    m_running = false;
+    // Something written is S4's "Carry on", never a re-run.
+    if (!nothingWritten) {
+        m_pulled.clear();
+        return;
+    }
+    if (m_pulled.empty()) {
+        if (lateCounts) {
+            m_settle.start();  // the pull may be announced in a moment
+        }
+        return;
+    }
+    armIfOnePulled();
+}
+
+void PulledTaskRerun::armIfOnePulled()
+{
+    // Only one stick can be waited for; two gone is for the user to start
+    // again.
+    if (m_pulled.size() != 1 || m_thisIsRerun) {
+        m_pulled.clear();
+        return;
+    }
+    // Every stick the task works on must be one that can be told apart
+    // from another: the re-run checks each is still the very stick, and
+    // nobody is there to confirm a stick swapped in meanwhile.
+    const bool allKnown = std::all_of(m_sticks.begin(), m_sticks.end(), [](const Tracked &tracked) {
+        return !tracked.strongId.isEmpty() && !tracked.libraryId.isEmpty();
+    });
+    if (!allKnown) {
+        m_pulled.clear();
+        return;
+    }
+    const Tracked &gone = m_sticks[static_cast<std::size_t>(m_pulled.front())];
+    m_watch.arm(gone.stick.mountPoint, gone.strongId, gone.libraryId, gone.stick.rekordboxPath,
+                gone.stick.enginePath);
+    m_waitLimit.start();
+}
+
+void PulledTaskRerun::cancel()
+{
+    m_watch.disarm();
+    m_settle.stop();
+    m_waitLimit.stop();
+    m_running = false;
+    m_pulled.clear();
+}
+
+void PulledTaskRerun::onStickGone(const QString &mountPoint)
+{
+    for (std::size_t i = 0; i < m_sticks.size(); ++i) {
+        if (!application::samePath(m_sticks[i].stick.mountPoint.toStdString(), mountPoint.toStdString())) {
+            continue;
+        }
+        if (m_watch.armed()) {
+            // Another of its sticks went while waiting: the user is at it,
+            // nothing runs by itself.
+            if (std::find(m_pulled.begin(), m_pulled.end(), static_cast<int>(i)) == m_pulled.end()) {
+                cancel();
+            }
+            return;
+        }
+        if (!m_running && !m_settle.isActive()) {
+            return;
+        }
+        if (std::find(m_pulled.begin(), m_pulled.end(), static_cast<int>(i)) == m_pulled.end()) {
+            m_pulled.push_back(static_cast<int>(i));
+        }
+    }
+    if (!m_running && m_settle.isActive() && !m_pulled.empty()) {
+        m_settle.stop();
+        armIfOnePulled();
+    }
+}
+
+void PulledTaskRerun::onCameBackClean()
+{
+    m_waitLimit.stop();
+    // Every stick must still be the very one recorded at begin(): the one
+    // back too, which could have gone again while it was checked.
+    auto *registry = EditSessionRegistry::instance();
+    for (std::size_t i = 0; i < m_sticks.size(); ++i) {
+        if (registry->strongStickIdentityAt(m_sticks[i].stick.mountPoint) != m_sticks[i].strongId) {
+            cancel();
+            return;
+        }
+    }
+    m_pulled.clear();
+    const QString what = m_what;
+    m_inRerun = true;
+    emit rerunNow();
+    m_inRerun = false;
+    // Said only once it really runs again: begin() is called again by a
+    // start that got as far as holding its sticks.
+    if (m_running) {
+        EditSessionRegistry::instance()->announceTaskRunsAgain(
+            what + QStringLiteral(" stopped when the USB Stick was pulled out. It is back, so it runs again."));
+    }
+}
+
+}  // namespace seabass::gui

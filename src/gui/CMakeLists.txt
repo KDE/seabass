@@ -453,6 +453,8 @@ set(SEABASS_GUI_SOURCES
     edit/direct_write_hold.cpp
     edit/stick_return_watch.hpp
     edit/stick_return_watch.cpp
+    edit/pulled_task_rerun.hpp
+    edit/pulled_task_rerun.cpp
     preferences_categories.hpp
     preferences_category_names.hpp
     system_font_metrics.hpp

@@ -16,6 +16,7 @@
 #include "application/ports/cancellation_token.hpp"
 #include "gui/async_request.hpp"
 #include "gui/edit/direct_write_hold.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 
 namespace seabass::gui
 {
@@ -122,6 +123,11 @@ public:
     // progress to this object from its thread, and the scratch-file
     // measurement and the write test write to the stick.
     ~StickPerformanceController() override;
+    // Tests: what the write test runs in place of the write probe, on its
+    // thread. Unset, the probe.
+    using WriteTask = std::function<StickWriteResult(const std::string &stickRoot, application::CancellationToken cancel)>;
+    static void setWriteTaskForTesting(WriteTask task);
+    PulledTaskRerun &writeRerunForTesting() { return m_writeRerun; }
 
     bool busy() const { return m_busy || m_measure.busy(); }
     QString errorMessage() const { return m_errorMessage; }
@@ -234,6 +240,13 @@ private:
 
     // The stick, while either write test runs.
     DirectWriteHold m_stickHold;
+    // The write test stopped by a pulled stick runs again once that stick
+    // is back (#232). It writes only its own scratch files, so it is never
+    // past a point of no return.
+    PulledTaskRerun m_writeRerun;
+    QString m_writeRekordboxPath;
+    QString m_writeEnginePath;
+    QString m_writeMountPoint;
     // The root the last read measurement read, and the strong id there.
     std::string m_readRoot;
     QString m_strongIdAtRead;

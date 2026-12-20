@@ -8,6 +8,9 @@
 // its identifier names.
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QMetaObject>
+#include <QStringList>
 #include <QThread>
 
 #include <atomic>
@@ -18,10 +21,12 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "application/use_cases/backup_stick.hpp"
 #include "application/use_cases/restore_stick_backup.hpp"
 #include "gui/edit/edit_session_registry.hpp"
+#include "gui/edit/pulled_task_rerun.hpp"
 #include "gui/clone_stick_controller.hpp"
 #include "gui/qt_path.hpp"
 #include "gui/stick_backup_controller.hpp"
@@ -408,6 +413,152 @@ void pulledDuringAClone()
     }
 }
 
+
+// Pulled before it wrote anything, a clone starts again by itself once that
+// very stick is back with the same library and nothing wrong on it, and a
+// toast says so (#232). Another stick at the place starts nothing; nor does
+// a target swapped for another stick meanwhile, or a backup step that wrote
+// to an archive on the target.
+void pulledCloneRunsAgainWhenTheStickIsBack()
+{
+    enum class Case { OtherStickBack, SameStickBack, TargetSwapped, GoneAgainWhileChecked, ArchiveOnTarget };
+    for (const Case c : {Case::OtherStickBack, Case::SameStickBack, Case::TargetSwapped, Case::GoneAgainWhileChecked,
+                         Case::ArchiveOnTarget}) {
+        const std::string what = c == Case::OtherStickBack          ? "pulled clone, another stick back: "
+                                 : c == Case::SameStickBack         ? "pulled clone, the same stick back: "
+                                 : c == Case::TargetSwapped         ? "pulled clone, target swapped meanwhile: "
+                                 : c == Case::GoneAgainWhileChecked ? "pulled clone, gone again while checked: "
+                                                                    : "pulled clone, archive on the target: ";
+        Fixture f;
+        f.certain = true;
+        f.backUpA(f.archive);
+        writeFile(f.mount / "Contents" / "new.mp3", "new");
+        const std::string before = readFile(f.archive);
+        const fs::path target = f.root / "TARGET";
+        fs::create_directories(target);
+        // The target is a stick of its own, told apart for certain.
+        std::atomic<bool> swapped = false;
+        // The stick back but gone again by the time its check has passed.
+        std::atomic<bool> goneAgain = false;
+        EditSessionRegistry::setStickIdentityProbeForTesting([&f, &swapped, &goneAgain, target](const QString &stickRoot) {
+            const fs::path at = seabass::gui::pathFromQString(stickRoot);
+            if (QDir::cleanPath(stickRoot) == QDir::cleanPath(pathToQString(target))) {
+                return EditSessionRegistry::ProbedIdentity{swapped ? QStringLiteral("uuid-X") : QStringLiteral("uuid-T"),
+                                                           true};
+            }
+            if (goneAgain && QDir::cleanPath(stickRoot) == QDir::cleanPath(pathToQString(f.mount))) {
+                return EditSessionRegistry::ProbedIdentity{QString(), false};
+            }
+            const std::string id = stickAt(at);
+            return EditSessionRegistry::ProbedIdentity{QString::fromStdString(id), f.certain && id.starts_with("uuid-")};
+        });
+        // Gone from the second read of the first run (the walk) until it is
+        // announced back.
+        std::atomic<bool> gone = false;
+        std::atomic<bool> back = false;
+        std::atomic<int> reads = 0;
+        const QString mount = pathToQString(f.mount);
+        seabass::gui::CloneStickController::setStickReaderForTesting([&reads, &gone, &back, mount](const QString &) {
+            seabass::infrastructure::system::StickHardwareInfo info;
+            if (++reads == 2 && !gone.exchange(true)) {
+                QMetaObject::invokeMethod(
+                    qApp, [mount] { seabass::gui::StickEvents::instance().announceStickGone(mount); },
+                    Qt::QueuedConnection);
+            }
+            info.stickIdentifier = gone && !back ? "MYSTICK-0" : "uuid-A";
+            return info;
+        });
+        seabass::gui::CloneStickController clone;
+        clone.rerunForTesting().watchForTesting().setCheck(
+            [](const std::string &, const std::string &) { return std::vector<std::string>{}; });
+        QStringList toasts;
+        QObject::connect(EditSessionRegistry::instance(), &EditSessionRegistry::taskRunsAgain, &clone,
+                         [&toasts](const QString &message) { toasts << message; });
+        // The helper's own ask, apart from whether start() then refuses.
+        int asked = 0;
+        QObject::connect(&clone.rerunForTesting(), &seabass::gui::PulledTaskRerun::rerunNow, &clone,
+                         [&asked] { ++asked; });
+        int runs = 0;
+        bool wasCloning = false;  // cloning, not the preview that follows a run
+        QObject::connect(&clone, &seabass::gui::CloneStickController::busyChanged, &clone, [&clone, &runs, &wasCloning] {
+            if (clone.cloning() && !wasCloning) {
+                ++runs;
+            }
+            wasCloning = clone.cloning();
+        });
+        const auto wait = [&clone] {
+            for (int i = 0; i < 3000 && clone.busy(); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents);
+                QThread::msleep(10);
+            }
+            assert(!clone.busy());
+        };
+        const fs::path backups = c == Case::ArchiveOnTarget ? target / "Backups" : f.backups;
+        clone.configure(QStringLiteral("MYSTICK"), pathToQString(f.mount / "PIONEER"), QString(), pathToQString(target),
+                        QStringLiteral("TARGET"), pathToQString(backups));
+        wait();
+        reads = 0;  // the preview's do not count
+        gone = false;
+        runs = 0;
+        clone.start(false);
+        wait();
+        if (c == Case::ArchiveOnTarget) {
+            expect(runs == 1 && !clone.rerunForTesting().waiting(), what + "the target was written to, nothing waits");
+        } else {
+            expect(readFile(f.archive) == before && fs::is_empty(target) && runs == 1, what + "the first run wrote nothing");
+            expect(clone.rerunForTesting().waiting(), what + "it waits for the stick that went");
+        }
+
+        back = c != Case::OtherStickBack;
+        swapped = c == Case::TargetSwapped;
+        goneAgain = c == Case::GoneAgainWhileChecked;
+        seabass::gui::StickEvents::instance().announceStickBack(
+            mount, QStringLiteral("hardware"), c == Case::OtherStickBack ? QStringLiteral("uuid-B") : QStringLiteral("uuid-A"));
+        for (int i = 0; i < 300 && runs < 2; ++i) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents);
+            QThread::msleep(10);
+        }
+        wait();
+        if (c == Case::SameStickBack) {
+            // The fixture stick has no library a restore could fill the
+            // target with: that the backup step and the restore ran is what
+            // shows the second run.
+            expect(runs == 2 && readFile(f.archive) != before
+                       && clone.result().value("status").toString().startsWith(QStringLiteral("cloned")),
+                   what + "it ran again and copied");
+            expect(toasts.size() == 1 && toasts.front().contains(QStringLiteral("The copy to USB Stick TARGET"))
+                       && toasts.front().contains(QStringLiteral("runs again")),
+                   what + "a toast says what runs again and why");
+        } else {
+            expect(runs == 1 && asked == 0 && toasts.isEmpty() && readFile(f.archive) == before,
+                   what + "nothing runs again");
+            if (c == Case::OtherStickBack) {
+                expect(clone.rerunForTesting().waiting(), what + "it still waits for its own");
+            } else {
+                expect(!clone.rerunForTesting().waiting(), what + "nothing waits any more");
+            }
+        }
+        seabass::gui::CloneStickController::setStickReaderForTesting({});
+    }
+}
+void pullHeardLateCountsOnlyWhenTheBackupBrokeOff()
+{
+    using Status = seabass::application::CloneStickOutcome::Status;
+    using Backup = seabass::application::BackupOutcomeStatus;
+    for (const Status status : {Status::Cloned, Status::ClonedWithProblems, Status::Refused, Status::BackupIncomplete,
+                                Status::RestoreFailed, Status::Cancelled}) {
+        for (const Backup backup : {Backup::Complete, Backup::NothingToDo, Backup::Cancelled, Backup::KeptPartial,
+                                    Backup::Discarded, Backup::ConflictAborted, Backup::DbTooLarge, Backup::DbUnstable,
+                                    Backup::Failed}) {
+            const bool expected
+                = status == Status::BackupIncomplete && (backup == Backup::KeptPartial || backup == Backup::Failed);
+            expect(seabass::gui::CloneStickController::pullHeardLateCounts(status, backup) == expected,
+                   "clone, a pull heard late counts only when the backup step broke off (status "
+                       + std::to_string(static_cast<int>(status)) + ", backup " + std::to_string(static_cast<int>(backup))
+                       + ")");
+        }
+    }
+}
 }  // namespace
 
 int main(int argc, char **argv)
@@ -431,6 +582,8 @@ int main(int argc, char **argv)
     replaceAsksWhichStickIsThere();
     pulledDuringTheWalk();
     pulledDuringAClone();
+    pulledCloneRunsAgainWhenTheStickIsBack();
+    pullHeardLateCountsOnlyWhenTheBackupBrokeOff();
 
     fs::remove_all(sandbox, ec);
     assert(failures == 0);

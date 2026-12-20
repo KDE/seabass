@@ -310,6 +310,10 @@ ApplicationWindow {
             window.sayDone((stickLabel.length > 0 ? "USB Stick " + stickLabel : "The USB Stick")
                            + " is back." + (staged ? " Your staged changes are still there." : ""));
         }
+        // A task pulled before it wrote anything runs again on its own.
+        function onTaskRunsAgain(message) {
+            window.sayDone(message);
+        }
     }
 
     // ---- a stick pulled out from under a page that was reading it ----
