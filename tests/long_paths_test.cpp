@@ -552,17 +552,42 @@ int main()
     // The old walk reached the folders on the way by path, which needs search (x) and not read (r).
     {
         const fs::path root = freshRoot("remove_tree_search_only");
-        fs::create_directories(root / "base" / "record");
-        writeThrough(root / "base" / "record" / "a.txt", "a");
-        fs::permissions(root / "base", fs::perms::owner_write | fs::perms::owner_exec, fs::perm_options::replace);
-        const auto result = removeTree(root / "base" / "record", root / "base");
-        fs::permissions(root / "base", fs::perms::owner_all, fs::perm_options::replace);
-        if (!result.ok()) {
-            std::cerr << "a folder this user may enter but not read: " << result.why() << "\n";
+        if (::geteuid() == 0) {
+            std::cout << "case 13 SKIPPED: running as root, which may read every folder (nothing to prove)\n";
+        } else {
+            fs::create_directories(root / "base" / "record");
+            writeThrough(root / "base" / "record" / "a.txt", "a");
+            fs::permissions(root / "base", fs::perms::owner_write | fs::perms::owner_exec, fs::perm_options::replace);
+            const auto result = removeTree(root / "base" / "record", root / "base");
+            fs::permissions(root / "base", fs::perms::owner_all, fs::perm_options::replace);
+            if (!result.ok()) {
+                std::cerr << "a folder this user may enter but not read: " << result.why() << "\n";
+            }
+            assert(result.ok() && result.removed == 2 && !fs::exists(root / "base" / "record"));
+            std::cout << "case 13 (removeTree(path, root): a root that may be entered but not read still works) OK\n";
         }
-        assert(result.ok() && result.removed == 2 && !fs::exists(root / "base" / "record"));
         removeTreeBestEffort(root);
-        std::cout << "case 13 (removeTree(path, root): a root that may be entered but not read still works) OK\n";
+    }
+
+    // ---- removeTree(path, root): a folder on the way that may be entered but not read still works (#186) ----
+    // Case 13 makes the root search-only; this one a folder in the middle, which the loop opens itself.
+    {
+        const fs::path root = freshRoot("remove_tree_search_only_on_the_way");
+        if (::geteuid() == 0) {
+            std::cout << "case 15 SKIPPED: running as root, which may read every folder (nothing to prove)\n";
+        } else {
+            fs::create_directories(root / "base" / "mid" / "record");
+            writeThrough(root / "base" / "mid" / "record" / "a.txt", "a");
+            fs::permissions(root / "base" / "mid", fs::perms::owner_write | fs::perms::owner_exec, fs::perm_options::replace);
+            const auto result = removeTree(root / "base" / "mid" / "record", root / "base");
+            fs::permissions(root / "base" / "mid", fs::perms::owner_all, fs::perm_options::replace);
+            if (!result.ok()) {
+                std::cerr << "a folder on the way this user may enter but not read: " << result.why() << "\n";
+            }
+            assert(result.ok() && result.removed == 2 && !fs::exists(root / "base" / "mid" / "record"));
+            std::cout << "case 15 (removeTree(path, root): a folder on the way that may be entered but not read still works) OK\n";
+        }
+        removeTreeBestEffort(root);
     }
 
     // ---- removeTree(path, root): a tree deeper than the descriptors of the process is told (#186) ----
