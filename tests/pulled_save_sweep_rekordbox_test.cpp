@@ -29,9 +29,11 @@
 #include "application/ports/progress_reporter.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/changes/copy_cues_change.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/backup/interrupted_save.hpp"
 #include "infrastructure/durable_file_write.hpp"
 #include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
@@ -244,6 +246,49 @@ int main()
             }
             const Files after = snapshot(pioneer);
             const Files kept = keptBy(result);
+            // The replug finds the interrupted save (#48): the note in the stick's backups folder names the
+            // records of a save that did not finish, so that Undo is offered.
+            {
+                const std::string backupDir = seabass::pathToUtf8(scratch / "Seabass" / "backups");
+                const std::vector<std::string> noted = seabass::infrastructure::backup::interruptedSaveRecords(backupDir);
+                bool changedAny = false;
+                for (const auto &[name, original] : before) {
+                    const auto now = after.find(name);
+                    changedAny = changedAny || now == after.end() || now->second != original;
+                }
+                const char *style = folderGone ? "folder gone" : "EIO";
+                // A save that finished leaves the note for the session to clear (LibraryEditSession), so none is
+                // asked of runSaveLoop here.
+                if (!finished && changedAny && noted.empty()) {
+                    ++changedWithoutCopy;
+                    std::cerr << style << " at step " << pullAt << ": files changed and no note names the records of the save\n";
+                }
+                if (!finished && !noted.empty()) {
+                    // What the session does on opening: the noted records are the undo of the interrupted save.
+                    std::vector<UndoableBackup> backups;
+                    for (const std::string &id : noted) {
+                        backups.push_back({QString::fromStdString(backupDir), QString::fromStdString(id)});
+                    }
+                    seabass::application::CancellationToken token;
+                    auto &noProgress = seabass::application::NullProgressReporter::instance();
+                    SaveContext undoCtx(token, noProgress, {}, pathToQString(pioneer), {});
+                    std::vector<std::shared_ptr<PendingChange>> undoChanges = {std::make_shared<RestoreBackupsChange>(backups)};
+                    const SaveLoopResult undone = runSaveLoop(undoChanges, undoCtx);
+                    if (!undone.error.isEmpty()) {
+                        ++changedWithoutCopy;
+                        std::cerr << style << " at step " << pullAt << ": the undo of the noted records says " << undone.error.toStdString() << "\n";
+                    }
+                    const Files restored = snapshot(pioneer);
+                    for (const auto &[name, original] : before) {
+                        const auto now = restored.find(name);
+                        if (now == restored.end() || now->second != original) {
+                            ++changedWithoutCopy;
+                            std::cerr << style << " at step " << pullAt << ": after the undo of the noted records " << name
+                                      << " is not as it was\n";
+                        }
+                    }
+                }
+            }
             for (const auto &[name, original] : before) {
                 const auto now = after.find(name);
                 if (now != after.end() && now->second == original) {
