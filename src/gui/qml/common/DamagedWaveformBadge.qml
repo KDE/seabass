@@ -14,6 +14,10 @@ import SeabassGui
 // from the audio as Library Health's repair does; the tooltip says the
 // file is damaged and that a click repairs it.
 //
+// Deliberately not a StatusBadge: that is a text pill for a row's state,
+// and this is the broken-wave drawing with no words in it, as
+// DamagedAudioBadge is -- a StatusBadge here would say "Damaged" where the
+// drawing already says it, in every row.
 Item {
     id: badge
 
