@@ -85,7 +85,8 @@ TestCase {
     // copy per variant, so the process-wide catalog cache serves each
     // analysis after the first from RAM instead of re-reading the stick
     // (a copy of the fixture costs several seconds here, and this file
-    // opens a page nineteen times).
+    // opens a page nineteen times). The shared copy is never written
+    // through: a test that saves passes fresh and gets a copy of its own.
     property string sharedStick: ""
     property string sharedStickWithCovers: ""
     function openOnAFreshCopy(withCovers, fresh) {
