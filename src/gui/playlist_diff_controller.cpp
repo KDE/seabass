@@ -282,6 +282,15 @@ void PlaylistDiffController::scan(const QString &rekordboxPath, const QString &e
                     // is left out (said why), never shown with the child
                     // as a playlist of its own.
                     foldPairedTracksChildren(catalog.tracks, format, path);
+                    // The order the players list the playlists in (#350).
+                    // A tree that cannot be read leaves the names by name,
+                    // and says so.
+                    PlaylistPathsRead tree = playlistPathsIn(format, path);
+                    if (!tree.error.empty()) {
+                        qWarning("Playlist tree of the %s library not read, listing its playlists by name: %s",
+                                 format.c_str(), tree.error.c_str());
+                    }
+                    catalog.treeOrder = std::move(tree.paths);
                     result.catalogs.emplace(QString::fromStdString(format), std::move(catalog));
                 } catch (const application::OperationCancelled &) {
                     result.cancelled = true;
@@ -456,8 +465,20 @@ void PlaylistDiffController::indexPlaylists(Catalog &catalog)
         catalog.playlists.emplace(name, std::move(entries));
         catalog.names.push_back(name);
     }
-    std::sort(catalog.names.begin(), catalog.names.end(),
-              [](const QString &x, const QString &y) { return x.compare(y, Qt::CaseInsensitive) < 0; });
+    // The library's own order first, then what it does not list, by name.
+    std::map<QString, std::size_t> rank;
+    for (const std::string &path : catalog.treeOrder) {
+        rank.emplace(QString::fromStdString(path), rank.size());
+    }
+    const auto rankOf = [&rank](const QString &name) {
+        const auto found = rank.find(name);
+        return found == rank.end() ? rank.size() : found->second;
+    };
+    std::stable_sort(catalog.names.begin(), catalog.names.end(), [&](const QString &x, const QString &y) {
+        const std::size_t rx = rankOf(x);
+        const std::size_t ry = rankOf(y);
+        return rx != ry ? rx < ry : x.compare(y, Qt::CaseInsensitive) < 0;
+    });
 }
 
 // A side whose catalog was not read falls back to the stick's Engine

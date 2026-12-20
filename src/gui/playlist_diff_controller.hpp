@@ -222,6 +222,10 @@ private:
         std::vector<std::string> identities;
         std::map<QString, Entries> playlists;
         QStringList names;
+        // The library's own playlist order (the players'), as the paths of
+        // its playlists: names follow it, the ones it does not list after
+        // them by name (#350). Empty when the tree was not read.
+        std::vector<std::string> treeOrder;
     };
     struct ScanResult
     {

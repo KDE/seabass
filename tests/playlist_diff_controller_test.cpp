@@ -35,6 +35,7 @@
 #include "gui/edit/save_loop.hpp"
 #include "gui/playlist_diff_controller.hpp"
 #include "gui/qt_path.hpp"
+#include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/local/playlist_tracks_children_file.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -422,6 +423,38 @@ void testPairedTracksChildIsItsEnginePlaylist(const fs::path &fixture, const fs:
     std::cout << "paired tracks child compared as its Engine playlist: ok\n";
 }
 
+// #350: the playlists are listed in the order the library keeps them (the
+// players'), not by name; the ones its tree does not list follow by name.
+void testPlaylistsInThePlayersOrder(const fs::path &fixture, const fs::path &scratch)
+{
+    namespace engine = seabass::infrastructure::engine;
+    const fs::path stick = scratch / "order-stick";
+    fs::remove_all(stick);
+    fs::create_directories(stick);
+    fs::copy(fixture / "engine", stick / "Engine Library", fs::copy_options::recursive);
+    const std::string library = seabass::pathToUtf8(stick / "Engine Library");
+    // By name they would be Alpha, Mike, Zulu, and ahead of the fixture's
+    // own "Playlist nnn"; made Zulu, Mike, Alpha they are last in that order.
+    for (const char *title : {"Order Zulu", "Order Mike", "Order Alpha"}) {
+        engine::createEnginePlaylist(library, std::vector<std::string>{title});
+        assert(engine::insertIntoEnginePlaylistById(library, engine::resolveEnginePlaylistId(library, {title}), 1, std::nullopt));
+    }
+    PlaylistDiffController controller;
+    controller.scan(QString(), seabass::gui::pathToQString(stick / "Engine Library"));
+    waitUntilIdle(controller);
+    assert(controller.errorMessage().isEmpty());
+    const QStringList names = controller.playlistNamesA();
+    const qsizetype zulu = names.indexOf(QStringLiteral("Order Zulu"));
+    const qsizetype mike = names.indexOf(QStringLiteral("Order Mike"));
+    const qsizetype alpha = names.indexOf(QStringLiteral("Order Alpha"));
+    if (!(zulu >= 0 && zulu < mike && mike < alpha)) {
+        std::cerr << "order: " << names.join(QStringLiteral(", ")).toStdString() << "\n";
+    }
+    assert(zulu >= 0 && zulu < mike && mike < alpha && "the library's order, not the names'");
+    assert(names.indexOf(QStringLiteral("Playlist 000")) < zulu && "the fixture's own playlists were there first");
+    std::cout << "testPlaylistsInThePlayersOrder OK\n";
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -565,6 +598,7 @@ int main(int argc, char **argv)
     testRescanDropsTheOldCatalog(scratch);
     testPercentInANameIsText();
     testPairedTracksChildIsItsEnginePlaylist(fixture, scratch);
+    testPlaylistsInThePlayersOrder(fixture, scratch);
 
     std::cout << "playlist_diff_controller_test: ok\n";
     return 0;
