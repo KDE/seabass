@@ -1224,6 +1224,28 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(src/domain/audio_alignment.cpp PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 endif()
 
+# pkg-config may answer for a MinGW tree (an MSYS2 one on PATH) in an MSVC
+# build: its headers include MinGW's own float.h and corecrt.h ahead of the
+# compiler's (uintptr_t, __declspec(nothrow), __asm__ do not compile) and its
+# .a libraries are MinGW code (__stack_chk_guard does not link). For MSVC a
+# pkg-config result (the prefix given to pkg_check_modules) counts only when
+# an avutil.lib sits in one of its library directories; for any other
+# compiler it always counts. Sets RESULT_VAR.
+function(seabass_pkg_built_for_compiler prefix result_var)
+    if(NOT MSVC)
+        set(${result_var} TRUE PARENT_SCOPE)
+        return()
+    endif()
+    foreach(_dir IN LISTS ${prefix}_LIBRARY_DIRS ${prefix}_LIBDIR)
+        if(EXISTS "${_dir}/avutil.lib")
+            set(${result_var} TRUE PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    message(STATUS "${prefix}: pkg-config's FFmpeg (library directories ${${prefix}_LIBRARY_DIRS} ${${prefix}_LIBDIR}) has no avutil.lib: a MinGW FFmpeg, rejected for MSVC")
+    set(${result_var} FALSE PARENT_SCOPE)
+endfunction()
+
 if(TARGET Qt6::Multimedia)
     # A decoder of our own on FFmpeg's libraries (ffmpeg_pcm_source.hpp),
     # for what an analysis reads: built where pkg-config finds them, and
@@ -1238,21 +1260,11 @@ if(TARGET Qt6::Multimedia)
             pkg_check_modules(SEABASS_FFMPEG QUIET IMPORTED_TARGET
                 "libavformat>=59.27.100" "libavcodec>=59.37.100" "libavutil>=57.28.100")
         endif()
-        if(MSVC AND SEABASS_FFMPEG_FOUND)
-            # pkg-config may find a MinGW FFmpeg (an MSYS2 tree on PATH): its
-            # headers include MinGW's own float.h and corecrt.h ahead of the
-            # compiler's (uintptr_t, __declspec(nothrow), __asm__ do not
-            # compile) and its libavutil.a is MinGW code (__stack_chk_guard
-            # does not link). Only FFmpeg built for MSVC (avutil.lib) counts.
-            set(_seabass_ffmpeg_msvc FALSE)
-            foreach(_dir IN LISTS SEABASS_FFMPEG_LIBRARY_DIRS)
-                if(EXISTS "${_dir}/avutil.lib")
-                    set(_seabass_ffmpeg_msvc TRUE)
-                endif()
-            endforeach()
-            if(NOT _seabass_ffmpeg_msvc)
-                message(STATUS "FFmpeg found by pkg-config is not built for MSVC (no avutil.lib in ${SEABASS_FFMPEG_LIBRARY_DIRS}): not used")
+        if(SEABASS_FFMPEG_FOUND)
+            seabass_pkg_built_for_compiler(SEABASS_FFMPEG _seabass_ffmpeg_usable)
+            if(NOT _seabass_ffmpeg_usable)
                 set(SEABASS_FFMPEG_FOUND FALSE)
+                set(_seabass_ffmpeg_rejected TRUE)
             endif()
         endif()
     endif()
@@ -1274,16 +1286,20 @@ if(TARGET Qt6::Multimedia)
         # that takes FFmpeg's headers away fails here, where it is seen,
         # and not in a DJ's analysis. A package that is to go without says
         # so itself with -DSEABASS_FFMPEG_DECODER=OFF.
+        if(_seabass_ffmpeg_rejected)
+            set(_seabass_ffmpeg_missing "pkg-config finds a MinGW FFmpeg, which is rejected for MSVC (it has no avutil.lib), and no FFmpeg built for MSVC")
+        else()
+            set(_seabass_ffmpeg_missing "pkg-config finds no libavformat >= 59.27.100, libavcodec >= 59.37.100 and libavutil >= 57.28.100")
+        endif()
         if(SEABASS_PUBLISHED_BUILD AND SEABASS_FFMPEG_DECODER)
             message(FATAL_ERROR
                 "A published build (SEABASS_PUBLISHED_BUILD) was asked for with Seabass's own decoder "
-                "(SEABASS_FFMPEG_DECODER, on by default), but pkg-config finds no libavformat >= 59.27.100, "
-                "libavcodec >= 59.37.100 and libavutil >= 57.28.100. Give the build FFmpeg's development "
-                "files, or pass -DSEABASS_FFMPEG_DECODER=OFF to make a package that decodes through Qt "
-                "Multimedia, knowingly.")
+                "(SEABASS_FFMPEG_DECODER, on by default), but ${_seabass_ffmpeg_missing}. Give the build "
+                "FFmpeg's development files (for MSVC, built for it), or pass -DSEABASS_FFMPEG_DECODER=OFF to "
+                "make a package that decodes through Qt Multimedia, knowingly.")
         endif()
         if(SEABASS_FFMPEG_DECODER)
-            set(_seabass_decoder_why "pkg-config finds no libavformat >= 59.27.100, libavcodec >= 59.37.100 and libavutil >= 57.28.100")
+            set(_seabass_decoder_why "${_seabass_ffmpeg_missing}")
         else()
             set(_seabass_decoder_why "switched off with -DSEABASS_FFMPEG_DECODER=OFF")
         endif()
@@ -1294,6 +1310,7 @@ if(TARGET Qt6::Multimedia)
             "files (libavformat, libavcodec, libavutil >= 5.1) for Seabass's own decoder; the retry that is "
             "in place only covers the stall.")
         unset(_seabass_decoder_why)
+        unset(_seabass_ffmpeg_missing)
     endif()
     add_library(seabass_audio_qt STATIC
         src/infrastructure/audio/qt_multimedia_duration_probe.cpp
@@ -7432,6 +7449,12 @@ target_link_libraries(mp3_lead_in_dump PRIVATE seabass_mp3_lead_in)
 find_package(PkgConfig QUIET)
 if(PkgConfig_FOUND)
     pkg_check_modules(SEABASS_MP3_DECODERS QUIET IMPORTED_TARGET libmpg123 libavformat libavcodec libavutil)
+endif()
+if(SEABASS_MP3_DECODERS_FOUND)
+    seabass_pkg_built_for_compiler(SEABASS_MP3_DECODERS _seabass_mp3_decoders_usable)
+    if(NOT _seabass_mp3_decoders_usable)
+        set(SEABASS_MP3_DECODERS_FOUND FALSE)
+    endif()
 endif()
 if(SEABASS_MP3_DECODERS_FOUND)
     message(STATUS "mp3_decoder_offset_check: built (libmpg123, libavformat, libavcodec, libavutil found)")
