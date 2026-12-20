@@ -118,7 +118,8 @@ private:
 };
 
 // Why pointing the catalogs at `newPath` cannot be offered for this
-// finding, or empty when it can: export.pdb takes only plain ASCII, and
+// finding, or empty when it can: export.pdb and OneLibrary take only a
+// file on the stick, export.pdb only plain ASCII, and
 // only a path and filename of exactly the lengths the row holds. Reads
 // export.pdb's row for each rekordbox row of the finding (a whole-file
 // read, once per call), so it is for a scan, not a binding.
@@ -128,7 +129,7 @@ std::string relinkRefusalFor(const QString &pioneerRoot, const domain::MovedFile
 // "/Contents/..." as export.pdb stores a file on the stick whose PIONEER
 // folder is `pioneerRoot`: infrastructure::paths::spellingBelowStickRoot()
 // of the stick root, from the strings alone, as OneLibrary stores the same
-// file (#187). `filePath` itself when it is not below the stick.
+// file (#187). Empty when it is not below the stick.
 std::string rekordboxPathOnStick(const std::string &pioneerRoot, const std::string &filePath);
 
 // The spellings export.pdb's rows for `filePath`, a path a reader made by

@@ -1483,6 +1483,25 @@ int main(int argc, char **argv)
         assert(stored == "/Contents/SpelledLink/Track.mp3" && "the spelling asked for, not the link's target's");
         assert(rekordboxPathOnStick(pathToUtf8(pioneer), pathToUtf8(stick / "Contents" / "A" / "b.mp3"))
                == "/Contents/A/b.mp3");
+        // A file beside the stick has no path there, and neither catalog
+        // is pointed at it: refused at scan time, before export.pdb is
+        // read, where a full path would have been stored.
+        const std::string beside = pathToUtf8(stick.parent_path() / "Beside" / "Track.mp3");
+        assert(rekordboxPathOnStick(pathToUtf8(pioneer), beside).empty());
+        for (const char *format : {"rekordbox", "onelibrary"}) {
+            domain::Track row;
+            row.format = format;
+            row.filePath = pathToUtf8(stick / "Contents" / "Gone" / "Track.mp3");
+            row.sourceId = "1";
+            domain::MovedFileFinding finding;
+            finding.expectedPath = row.filePath;
+            finding.rows = {row};
+            const std::string refusal = relinkRefusalFor(pathToQString(pioneer), finding, beside);
+            if (refusal.find("not on the stick") == std::string::npos) {
+                std::cerr << format << ": a file beside the stick: \"" << refusal << "\"\n";
+            }
+            assert(refusal.find("not on the stick") != std::string::npos);
+        }
         std::cout << "case 18 (export.pdb stores a relinked file's own spelling, as OneLibrary does) OK\n";
     }
 

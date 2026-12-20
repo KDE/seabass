@@ -127,9 +127,11 @@ std::string rekordboxPathOnStick(const std::string &pioneerRoot, const std::stri
     // From the strings, as OneLibrary's setTrackPath() stores the same
     // file (#187): through fs::relative() a link inside the stick gave
     // its target's spelling here and the link's there.
+    // Empty off the stick: a full path stored in a row would point the
+    // player at nothing, so the callers refuse instead.
     return infrastructure::paths::spellingBelowStickRoot(
                infrastructure::paths::normalStickRootForCatalogPath(pioneerRoot), filePath)
-        .value_or(filePath);
+        .value_or(std::string());
 }
 
 namespace
@@ -168,14 +170,24 @@ std::string relinkRefusalFor(const QString &pioneerRoot, const domain::MovedFile
                              const std::string &newPath)
 {
     bool rekordbox = false;
+    bool oneLibrary = false;
     for (const auto &row : finding.rows) {
         rekordbox = rekordbox || row.format == "rekordbox";
+        oneLibrary = oneLibrary || row.format == "onelibrary";
     }
-    if (!rekordbox) {
-        return {};  // Engine and OneLibrary take any path
+    if (!rekordbox && !oneLibrary) {
+        return {};  // Engine takes any path
     }
     const std::string pioneer = pioneerRoot.toStdString();
     const std::string stored = rekordboxPathOnStick(pioneer, newPath);
+    if (stored.empty()) {
+        // Both store the path below the stick; OneLibrary's setTrackPath()
+        // refuses one beside it too (#187).
+        return "\"" + newPath + "\" is not on the stick, and the stick's catalogs can only point at a file on it";
+    }
+    if (!rekordbox) {
+        return {};  // OneLibrary takes any path on the stick
+    }
     const std::string name = basenameOf(newPath);
     for (unsigned char c : stored) {
         if (c >= 0x80) {
@@ -703,6 +715,13 @@ ChangeOutcome RelinkMovedFileChange::apply(SaveContext &ctx)
             FormatWriteSession &session = sharedFormatWriteSession(ctx, "rekordbox", pioneer, 1, label);
             infrastructure::rekordbox::PdbRowWriter pdb(exportPdbOf(session.writeRoot()));
             const std::string stored = rekordboxPathOnStick(pioneer, newPath);
+            if (stored.empty()) {
+                // relinkRefusalFor() said so at scan time; checked again
+                // before export.pdb is written (#187).
+                return ChangeOutcome::failure(
+                    QStringLiteral("%1 is not on the stick, so export.pdb is not pointed at it.")
+                        .arg(QString::fromStdString(newPath)));
+            }
             const std::string name = basenameOf(newPath);
             for (const auto &[spelling, listed] : rows->second) {
                 // By the path, not the id from the scan: a re-export renumbers.
