@@ -72,6 +72,22 @@ TestCase {
         }
     }
 
+    // #381: created with NO width and no anchors, the picker must still
+    // have an implicit size to hand a layout. A T.ComboBox whose
+    // content item only fills width reports implicitWidth 0, and every
+    // page header that drops the picker into a row then lays out a
+    // 0 px wide control while this file's other tests, which set a
+    // width, stay green.
+    function test_createdBareItHasAnImplicitSize() {
+        const toggle = createTemporaryObject(toggleComponent, testCase, {});
+        verify(toggle !== null);
+        waitForRendering(toggle);
+        verify(toggle.implicitWidth > 0,
+               "bare LibrarySourceToggle has implicitWidth " + toggle.implicitWidth);
+        verify(toggle.implicitHeight > 0,
+               "bare LibrarySourceToggle has implicitHeight " + toggle.implicitHeight);
+    }
+
     function test_showsTheCatalogItIsOn() {
         var toggle = createTemporaryObject(toggleComponent, testCase, {current: "engine", width: 240});
         waitForRendering(toggle);

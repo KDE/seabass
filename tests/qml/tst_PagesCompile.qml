@@ -6,6 +6,8 @@ import QtQuick
 import QtTest
 import SeabassGui
 
+import "PageSpecs.js" as PageSpecs
+
 // Every page in the SeabassGui module must compile *and* survive being
 // built and laid out.
 //
@@ -40,8 +42,6 @@ TestCase {
     visible: true
     when: windowShown
 
-    readonly property string qmlDir: "qrc:/qt/qml/SeabassGui/src/gui/qml/"
-
     // The real controllers, not hand-written stand-ins. Every one is a
     // QML_ELEMENT, so the test can build the same objects the application
     // builds -- with the same properties, signals and models. A JS fake
@@ -63,75 +63,31 @@ TestCase {
     RecordingsController { id: realRecordings }
     KeepRecordingController { id: realKeepRecording }
 
-    readonly property var stick: ({
-        stickLabel: "TESTSTICK",
-        rekordboxPath: "/nonexistent/TESTSTICK/PIONEER",
-        enginePath: "/nonexistent/TESTSTICK/Engine Library",
-    })
+    // The page inventory, the stick stand-in and the size helpers live in
+    // PageSpecs.js now, shared with tst_PageControlSizes; these thin
+    // wrappers keep every call below reading as it always did.
+    readonly property string qmlDir: PageSpecs.qmlDir()
+    readonly property var stick: PageSpecs.stick()
+    readonly property var windowPages: PageSpecs.windowPages()
+
+    function controllers() {
+        return {
+            media: realMedia, playback: realPlayback, appSettings: realAppSettings, scan: realScan,
+            advisor: realAdvisor, formatUsb: realFormatUsb, restore: realRestore, clone: realClone,
+            stickBackup: realStickBackup, recordings: realRecordings, keepRecording: realKeepRecording,
+        };
+    }
 
     function props(extra) {
-        var out = {width: 880, height: 660};
-        for (var key in extra) {
-            out[key] = extra[key];
-        }
-        return out;
+        return PageSpecs.props(extra);
     }
 
     function stickProps(extra) {
-        var out = props(stick);
-        for (var key in extra) {
-            out[key] = extra[key];
-        }
-        return out;
+        return PageSpecs.stickProps(extra);
     }
 
-    // Main is an ApplicationWindow rather than a Page: it owns the stack
-    // and the media controller, so instantiating it here would start the
-    // application rather than test a page. Compile-only, deliberately.
-    readonly property var windowPages: ["Main"]
-
     function pageSpecs() {
-        return [
-            {name: "AboutPage", props: props({})},
-            {name: "DonationPage", props: props({})},
-            {name: "AppSettingsPage", props: props({appSettingsController: realAppSettings})},
-            {name: "AnonymizeLibraryPage", props: props({mediaController: realMedia, appSettingsController: realAppSettings})},
-            {name: "FormatUsbPage", props: props({controller: realFormatUsb})},
-            {name: "RestoreStickBackupPage", props: props({controller: realRestore, appSettingsController: realAppSettings})},
-            {name: "CloneStickPage", props: props({controller: realClone})},
-            {name: "SettingsPage", props: props({stickLabel: stick.stickLabel, pioneerRoot: stick.rekordboxPath})},
-            {name: "EngineLibraryCreatorPage", props: props({stickLabel: stick.stickLabel, rekordboxPath: stick.rekordboxPath,
-                mediaController: realMedia})},
-            {name: "StickListPage", props: props({mediaController: realMedia, playbackController: realPlayback,
-                appSettingsController: realAppSettings, backupAdvisor: realAdvisor})},
-            {name: "JunkCuePage", props: stickProps({appSettingsController: realAppSettings})},
-            {name: "BackupsPage", props: {controller: ({backupDirectory: "/tmp", currentArchivePath: "", openArchivePaths: [], backups: [], totalBytes: 0, listing: false, deleting: false, errorMessage: "", statusMessage: "", refresh: function() {}, deleteBackup: function(p) {}, browsedArchiveFor: function(r) { return ""; }, isOpen: function(p) { return false; }})}},
-            {name: "PendingDeletionsPage", props: stickProps({})},
-            {name: "RecordingsPage", props: stickProps({controller: realRecordings, playbackController: realPlayback, keepController: realKeepRecording, keepEnabled: true})},
-            {name: "MetadataBackupPage", props: stickProps({libraryId: "", appSettingsController: realAppSettings})},
-            {name: "MetadataRestorePage", props: stickProps({libraryId: ""})},
-            {name: "LibraryHealthHubPage", props: stickProps({playbackController: realPlayback})},
-            {name: "LibraryConsistencyPage", props: stickProps({playbackController: realPlayback})},
-            {name: "CoverArtPage", props: stickProps({})},
-            {name: "CuesAtZeroPage", props: stickProps({playbackController: realPlayback})},
-            {name: "ImportPromptPage", props: stickProps({})},
-            {name: "SampleRatesPage", props: stickProps({})},
-            {name: "BeatGridsWaveformsPage", props: stickProps({})},
-            {name: "SyncPage", props: stickProps({playbackController: realPlayback, appSettingsController: realAppSettings})},
-            {name: "RekordboxExportSyncPage", props: stickProps({appSettingsController: realAppSettings})},
-            {name: "ScanPage", props: stickProps({playbackController: realPlayback, appSettingsController: realAppSettings})},
-            {name: "DuplicatesPage", props: stickProps({playbackController: realPlayback, appSettingsController: realAppSettings})},
-            {name: "CleanupPage", props: stickProps({playbackController: realPlayback, appSettingsController: realAppSettings})},
-            {name: "StickStatisticsPage", props: stickProps({playbackController: realPlayback, appSettingsController: realAppSettings})},
-            {name: "StickPerformancePage", props: stickProps({})},
-            {name: "PlaylistDiffPage", props: stickProps({appSettingsController: realAppSettings})},
-            {name: "StickBackupPage", props: stickProps({appSettingsController: realAppSettings, controller: realStickBackup})},
-            {name: "TrackDetailPage", props: props({scanController: realScan, trackIndex: -1, format: "rekordbox",
-                libraryPath: stick.rekordboxPath, playbackController: realPlayback, appSettingsController: realAppSettings})},
-            {name: "MatchingPage", props: props({scanController: realScan, keyNotation: "standard", anchorSourceId: "1",
-                anchorTitle: "T", anchorArtist: "A", anchorKey: "Am", anchorBpm: 128.0, anchorArtworkPath: "",
-                anchorPlaylistNames: [], browseSelectedPlaylistIndex: -1})},
-        ];
+        return PageSpecs.pageSpecs(controllers());
     }
 
     function crumbIn(item) {
