@@ -470,6 +470,7 @@ TestCase {
         QtObject {
             property bool dirty: true
             property int pendingCount: 1
+            property var pendingDescriptions: ["Change one thing"]
             property string state: "idle"
             property var changes: []
             property int saves: 0
