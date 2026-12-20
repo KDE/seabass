@@ -1595,12 +1595,22 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // per file and folder (#386). In the order written, so folder by
     // folder. UTF-8, by the rule in utf8_path.hpp.
     std::vector<std::string> written;
-    const auto flushWritten = [&written, &options]() -> std::string {
+    // How much of `written` is on the drive already, and how much is not: the
+    // data goes out in groups while the restore runs (by default about 64 MB or
+    // 2000 files), so the bar counts what has reached the drive, and the flush at
+    // the end has only the last group to wait for, not the whole restore.
+    std::size_t flushedFiles = 0;
+    std::uint64_t unflushedBytes = 0;
+    bool groupFlushFailed = false;
+    const auto flushWritten = [&]() -> std::string {
         std::string error;
-        if (!infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), written, error)) {
+        const std::vector<std::string> rest(written.begin() + static_cast<std::ptrdiff_t>(flushedFiles), written.end());
+        if (!infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), rest, error)) {
             return "the restored files could not all be written out to the drive: " + error;
         }
         written.clear();
+        flushedFiles = 0;
+        unflushedBytes = 0;
         return {};
     };
 
@@ -1608,7 +1618,10 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     // already on the target counts as done from the start, so a restore
     // run again after an interruption picks the bar up where it was.
     progress.filesAlreadyPresent = plan.unchanged;
+    std::uint64_t highestWritten = 0;
     const auto wrote = [&](std::uint64_t bytes) {
+        bytes = std::max(bytes, highestWritten);  // the bar never goes back
+        highestWritten = bytes;
         progress.bytesDone = bar.writing(bytes);
         progress.bytesMoved = bytes;
         progress.bytesLeft = bar.toWrite - std::min(bytes, bar.toWrite);
@@ -1632,8 +1645,9 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         ++filesPassed;
         bytesPassed += file.size;
         progress.filesDone = std::max(progress.filesDone, filesPassed);
-        wrote(bytesPassed);
-        reporter.tick(progress.filesDone);
+        wrote(bytesPassed - std::min(bytesPassed, unflushedBytes));  // what is still on its way is not counted
+        const std::size_t onItsWay = written.size() - flushedFiles;
+        reporter.tick(progress.filesDone - std::min(progress.filesDone, onItsWay));
         report(RestoreProgress::Phase::Writing);
     };
     report(RestoreProgress::Phase::Writing);
@@ -1732,7 +1746,7 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
         // has one, is written right after the main file.
         const bool replaceSidecars = file.databaseMember && file.setMainPath == file.name;
         const auto wroteSoFar = [&](std::uint64_t bytes) {
-            wrote(bytesPassed + bytes);
+            wrote(bytesPassed - std::min(bytesPassed, unflushedBytes) + bytes);
             report(RestoreProgress::Phase::Writing);
         };
         std::string error = file.databaseMember
@@ -1767,10 +1781,28 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
             summary.filesRepaired += file.content == OnTarget::Differs ? 1 : 0;
             summary.filesUnreadable += file.content == OnTarget::Unreadable ? 1 : 0;
             summary.bytesWritten += opened.reader->entries()[file.index].size;
+            unflushedBytes += opened.reader->entries()[file.index].size;
         }
         passFile(file);
+        if (!groupFlushFailed && &file != &plan.files.back()  // the last group is the end's flush
+            && (unflushedBytes >= options.flushGroupBytes || written.size() - flushedFiles >= options.flushGroupFiles)) {
+            // A group landed: the bar moves by it. A flush that fails is left
+            // for the one at the end to name, once.
+            std::string groupError;
+            const std::vector<std::string> group(written.begin() + static_cast<std::ptrdiff_t>(flushedFiles), written.end());
+            if (infrastructure::flushWrittenFiles(pathToUtf8(options.targetRoot), group, groupError)) {
+                flushedFiles = written.size();
+                unflushedBytes = 0;
+                wrote(bytesPassed);
+                reporter.tick(progress.filesDone);
+                report(RestoreProgress::Phase::Writing);
+            } else {
+                groupFlushFailed = true;
+            }
+        }
     }
-    reporter.finish();
+    // The reporter finishes after the last flush (below): a bar at its end
+    // while the drive still takes data would hang there.
 
     // What an earlier restore that stopped part-way left behind: a
     // partly written file (it can be most of a track), a database's old
@@ -2147,6 +2179,9 @@ RestoreSummary RestoreStickBackup::execute(const RestoreOptions &options, Progre
     if (std::string flushError = flushWritten(); !flushError.empty()) {
         summary.writeErrors.push_back(std::move(flushError));
     }
+    wrote(bytesPassed);
+    report(RestoreProgress::Phase::Writing);
+    reporter.finish();
 
     if (options.libraryCheck) {
         report(RestoreProgress::Phase::Checking);

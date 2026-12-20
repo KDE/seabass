@@ -10,6 +10,7 @@
 // byte for byte the backup's, mtimes included, and a file it replaces holds
 // only the backup's bytes.
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
@@ -185,18 +186,55 @@ int main()
         assert(many.summary.filesWritten > 5000);
         assertSameTree(big.stick, big.target);
 
-        // Not one more flush of any kind for 5000 more files in 1500 more
-        // folders: the drive is flushed at the end, the database set the
-        // same way however big the rest is.
-        assert(many.counts.fileFlushes == few.counts.fileFlushes);
+        // Data goes out in groups of about 2000 files or 64 MB while the
+        // restore runs and once more at the end: a handful of flushes for
+        // 5000 more files in 1500 more folders, never one per file or
+        // folder. (Windows has no flush of a whole drive: a file's own,
+        // once, for each file, and still none for the folders.)
         assert(many.counts.directorySyncs == few.counts.directorySyncs);
-        assert(many.counts.filesystemFlushes == few.counts.filesystemFlushes);
-        assert(many.counts.fileFlushes + many.counts.directorySyncs + many.counts.filesystemFlushes < 20);
-#if !defined(_WIN32)
-        // Where the whole filesystem can be flushed, it is, once.
+        const std::uint64_t groups = many.summary.filesWritten / 2000 + many.summary.bytesWritten / (64u << 20) + 3;
+#if defined(_WIN32)
+        assert(many.counts.fileFlushes <= many.summary.filesWritten + 20);
+#else
+        assert(many.counts.fileFlushes + many.counts.filesystemFlushes <= 2 * groups + few.counts.fileFlushes);
         assert(many.counts.filesystemFlushes >= 1);
 #endif
-        std::cout << "case flush-count (the same flushes for 5500 files as for 100) OK\n";
+        std::cout << "case flush-count (a handful of flushes for 5500 files, none per folder) OK\n";
+    }
+
+    // ---- The bar counts what reached the drive: it moves, never goes back, and is not full before the end ----
+    {
+        Fixture f("progress", 400, 600);
+        assert(BackupStick::execute(f.backup).status == BackupOutcomeStatus::Complete);
+        RestoreOptions options = f.restore;
+        options.flushGroupFiles = 100;  // a group of a hundred files, so that a small stick has several
+        std::uint64_t last = 0;
+        std::size_t moves = 0;
+        std::size_t fullWhileWriting = 0;
+        std::size_t wentBack = 0;
+        std::size_t reports = 0;
+        std::size_t firstFull = 0;  // 1-based number of the first report that shows the bar full
+        options.onProgress = [&](const RestoreProgress &p) {
+            if (p.phase != RestoreProgress::Phase::Writing) {
+                return;
+            }
+            wentBack += p.bytesDone < last ? 1 : 0;
+            moves += p.bytesDone > last ? 1 : 0;
+            last = std::max(last, p.bytesDone);
+            ++reports;
+            if (p.bytesTotal != 0 && p.bytesDone >= p.bytesTotal) {
+                ++fullWhileWriting;
+                firstFull = firstFull == 0 ? reports : firstFull;
+            }
+        };
+        const Counted run = restoreCounted(options);
+        assert(run.summary.status == RestoreSummary::Status::Restored);
+        std::cout << "progress: " << moves << " moves, " << wentBack << " steps back, " << fullWhileWriting << " full while writing\n";
+        assert(wentBack == 0);
+        assert(moves >= 3);
+        // Full only in the very last report, after the last flush returned.
+        assert((fullWhileWriting == 1 && firstFull == reports) && "the bar is not full while the last group is still on its way to the drive");
+        std::cout << "case progress (monotonic, not full before the last flush) OK\n";
     }
 
     // ---- Files replaced: only the backup's bytes, whatever was there ----

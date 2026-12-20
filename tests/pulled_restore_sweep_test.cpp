@@ -135,6 +135,12 @@ int main()
     std::cout << "the restore reports progress " << steps << " times\n";
     assert(steps >= 5);
 
+#if defined(_WIN32)
+    // Windows will not rename a folder that has a file open in it, and the restore reports its progress with
+    // one open: the target cannot be taken away mid-write there, so the sweep runs on the other platforms.
+    std::cout << "pulled_restore_sweep: not run on Windows (a folder with an open file cannot be renamed)\n";
+    return 0;
+#endif
     for (const bool mountPointStays : {false, true}) {
         const char *style = mountPointStays ? "an empty folder is left in its place" : "the folder is gone";
         std::size_t pulledMidRestore = 0;

@@ -109,6 +109,10 @@ struct RestoreOptions
     // are reported.
     bool targetIsStick = false;
     std::size_t chunkSize = 1u << 20;
+    // The written files go out to the drive in groups of this many bytes or files while the restore runs (the
+    // bar counts what has reached it); the rest at the end (#386).
+    std::uint64_t flushGroupBytes = 64ull << 20;
+    std::size_t flushGroupFiles = 2000;
     std::uint64_t freeSpaceMarginBytes = 64u << 20;
     // Stands in for asking the target's volume how much room it has.
     std::function<std::uint64_t(const std::filesystem::path &)> freeBytesForTesting;
