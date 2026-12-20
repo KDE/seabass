@@ -6282,6 +6282,9 @@ int main(int argc, char **argv)
             for (const Lost &loss : losses) {
                 const std::string name = "o lost " + std::to_string(++number) + ".wav";
                 const QString playlist = QStringLiteral("Lost %1").arg(number);
+                // Every file the same 24 s: they are told apart by name,
+                // and no check below reads a duration or a hash of the
+                // audio (the import's only hash is of a cover's bytes).
                 writeBeatChordWav(dir / name, 24, 120.0, aMinor);
                 assert(offer(QVariantList{pathToQString(dir / name)}, playlist, true));
                 saveOf(session);
@@ -6458,6 +6461,9 @@ int main(int argc, char **argv)
             for (const Damage &damage : damages) {
                 const std::string name = "o harm " + std::to_string(++number) + ".wav";
                 const QString playlist = QStringLiteral("Harm %1").arg(number);
+                // Every file the same 24 s: they are told apart by name,
+                // and no check below reads a duration or a hash of the
+                // audio (the import's only hash is of a cover's bytes).
                 writeBeatChordWav(dir / name, 24, 120.0, aMinor);
                 assert(offer(QVariantList{pathToQString(dir / name)}, playlist, true));
                 saveOf(session);
