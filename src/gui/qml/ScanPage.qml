@@ -2083,6 +2083,12 @@ Page {
     Menu {
         id: playlistMenu
         objectName: "playlistMenu"
+        // No opening animation: the FluentWinUI3 Menu of Qt 6.8.3 grows its
+        // height from a third to the full size, and with the export entries
+        // taken in and out it stayed at the third: the entries below the
+        // top were clipped and a click on them closed the menu with nothing
+        // asked for (tst_ExportPlaylist under the fluent style).
+        enter: Transition {}
         property string playlist: ""
         // The row the menu is for, by its place in the list's treeRows (-1:
         // none known): two rows may show one path.
