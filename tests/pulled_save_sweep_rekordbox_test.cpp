@@ -183,7 +183,7 @@ int main()
     for (const bool folderGone : {false, true}) {
         std::size_t pulledMidSave = 0;
         std::size_t changedWithoutCopy = 0;
-        const fs::path away = fs::path(scratch.native() + ".gone");
+        const fs::path away = fs::path(scratch) += ".gone";
         for (std::size_t pullAt = 0; pullAt <= steps + 1; ++pullAt) {
             pioneer = freshCopy(scratch);
             const Files before = snapshot(pioneer);

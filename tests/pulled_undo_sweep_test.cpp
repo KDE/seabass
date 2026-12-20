@@ -107,7 +107,7 @@ int main()
     seabass::tests::assumeNothingElseRunning();
     const fs::path scratch = seabass::testing::scratchRoot() / "seabass_pulled_undo_sweep";
     const std::string prefix = pathToUtf8(scratch);
-    const fs::path away = fs::path(scratch.native() + ".gone");
+    const fs::path away = fs::path(scratch) += ".gone";
 
     std::size_t steps = 0;
     {
