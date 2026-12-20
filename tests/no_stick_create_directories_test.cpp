@@ -41,7 +41,7 @@ const std::map<std::string, int> Listed = {
     {"src/application/use_cases/anonymize_library.cpp", 1},
     {"src/application/use_cases/backup_stick.cpp", 1},
     {"src/application/use_cases/open_stick_backup.cpp", 2},
-    {"src/cli/main.cpp", 2},
+    {"src/cli/main.cpp", 0},
     {"src/gui/anonymize_library_controller.cpp", 1},
     {"src/gui/app_color_scheme.cpp", 1},
     {"src/gui/cover_cache.cpp", 1},

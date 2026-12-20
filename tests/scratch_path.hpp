@@ -185,10 +185,6 @@ inline std::filesystem::path scratchRoot()
     return ec ? root : canonical;
 }
 
-// Points SEABASS_HOME at a directory under the test's scratch tree unless
-// ctest has already sandboxed it, so a test run by hand can never write
-// into the real ~/Seabass. Read every call by seabass_paths, so this
-// takes effect immediately.
 // An empty SEABASS_HOME for this process, where ctest gave one (<build>/test-home/<test>, emptied once per ctest
 // session by the seabass_test_home_reset fixture): a second run in the same session found what the first left
 // (stick-trouble-history.tsv made stick_write_errors_test see a worn stick; the metadata store of the first run
@@ -207,6 +203,10 @@ inline void freshSeabassHome()
     }
 }
 
+// Points SEABASS_HOME at a directory under the test's scratch tree unless
+// ctest has already sandboxed it, so a test run by hand can never write
+// into the real ~/Seabass. Read every call by seabass_paths, so this
+// takes effect immediately.
 inline void sandboxSeabassHome(const std::filesystem::path &home)
 {
     if (std::getenv("SEABASS_HOME") != nullptr) {
