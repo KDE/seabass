@@ -79,10 +79,6 @@ QString existingName(PlaylistExportChoices::Existing existing)
 PlaylistExportController::PlaylistExportController(QObject *parent)
     : QObject(parent)
 {
-    connect(this, &PlaylistExportController::overviewChanged, this, &PlaylistExportController::updateReadyToSaveItself);
-    connect(this, &PlaylistExportController::busyChanged, this, &PlaylistExportController::updateReadyToSaveItself);
-    connect(this, &PlaylistExportController::localBackupAcceptedChanged, this,
-            &PlaylistExportController::updateReadyToSaveItself);
 }
 
 // m_prepare tells its worker to stop and waits a bounded moment for it,
@@ -234,10 +230,6 @@ bool PlaylistExportController::attachSession()
                     m_prepare.fail(tr("A save began on the other stick while it was read. Prepare the export again."));
                 }
             });
-            for (const auto changed : {&LibraryEditSession::stateChanged, &LibraryEditSession::pendingChanged,
-                                       &LibraryEditSession::stickSpaceChanged, &LibraryEditSession::canUndoChanged}) {
-                connect(m_session, changed, this, &PlaylistExportController::updateReadyToSaveItself);
-            }
             connect(m_session, &LibraryEditSession::changeApplied, this, [this](const QString &changeId) {
                 if (m_staged.erase(changeId) > 0) {
                     ++m_applied;
@@ -302,9 +294,6 @@ QStringList PlaylistExportController::stillStaged() const
 
 bool PlaylistExportController::start()
 {
-    // Before anything is refused: what is staged is from earlier answers.
-    ++m_answers;
-    updateReadyToSaveItself();
     if (!attachSession()) {
         return false;
     }
@@ -327,14 +316,14 @@ bool PlaylistExportController::start()
                     stickRootOf(m_request.targetRekordboxPath, m_request.targetEnginePath)},
         [request = m_request](application::CancellationToken cancel) { return preparePlaylistExport(request, cancel); },
         {
-            [this, answers = m_answers](PreparedPlaylistExport &&prepared) { onPrepared(std::move(prepared), answers); },
+            [this](PreparedPlaylistExport &&prepared) { onPrepared(std::move(prepared)); },
             [this](const QString &message) { setErrorMessage(message); },
             {},
         });
     return true;
 }
 
-void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared, int answers)
+void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared)
 {
     // The sticks may have changed places while the run read them.
     if (!targetIsThere()) {
@@ -425,54 +414,12 @@ void PlaylistExportController::onPrepared(PreparedPlaylistExport prepared, int a
     }
     overview[QStringLiteral("rows")] = rows;
     m_overview = overview;
-    m_addsToExisting = prepared.playlistExists && m_request.choices.existing == PlaylistExportChoices::Existing::AddMissing;
-    m_stagedAnswers = answers;
     emit overviewChanged();
 }
 
 void PlaylistExportController::cancel()
 {
     m_prepare.cancel();
-}
-
-void PlaylistExportController::setLocalBackupAccepted(bool accepted)
-{
-    if (m_localBackupAccepted != accepted) {
-        m_localBackupAccepted = accepted;
-        emit localBackupAcceptedChanged();
-    }
-}
-
-bool PlaylistExportController::mayThisSaveItself()
-{
-    return m_session
-        // What is staged is what the answers now given come to.
-        && !busy() && m_stagedAnswers == m_answers && !m_addsToExisting && !stillStaged().isEmpty()
-        // Nothing else of B's is written along, or by now; nor is the undo
-        // of an earlier save left unfinished replaced.
-        && !othersPending() && !m_session->writing() && !m_session->interruptedSave()
-        // It is known where the backup goes, and agreed to.
-        && m_session->stickSpaceMeasured() && (!m_session->backupGoesLocal() || m_localBackupAccepted)
-        // And B is the stick picked.
-        && targetIsThere();
-}
-
-void PlaylistExportController::updateReadyToSaveItself()
-{
-    const bool ready = mayThisSaveItself();
-    if (m_readyToSaveItself != ready) {
-        m_readyToSaveItself = ready;
-        emit readyToSaveItselfChanged();
-    }
-}
-
-bool PlaylistExportController::saveStaged()
-{
-    if (!mayThisSaveItself()) {
-        return false;
-    }
-    m_session->saveInBackground();
-    return m_session->writing();
 }
 
 void PlaylistExportController::dropStaged()

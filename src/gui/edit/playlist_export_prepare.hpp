@@ -237,13 +237,18 @@ struct FoundPlaylist
     // The ones whose playlist of that name has other titles (a "/" inside
     // one of them): another playlist, left out of the export.
     std::vector<std::string> otherTitles;
+    // The ones beside `picked` with several playlists of that name that
+    // cannot be told apart: not compared with the one exported.
+    std::vector<std::string> unclear;
 };
 // Two nodes of the name in one library cannot be told apart, and are
 // refused; a folder of export.pdb or OneLibrary holds no tracks, so it is
 // not one of them. An Engine folder (a playlist with children) may hold
-// tracks, so it counts.
+// tracks, so it counts. With `picked`, the library the playlist was picked
+// in, that one alone decides: its titles are the ones meant, and two of
+// the name in another library refuse nothing.
 FoundPlaylist findPlaylist(const std::vector<std::pair<std::string, std::vector<PlaylistPathsRead::Node>>> &nodesBy,
-                           const std::string &playlist);
+                           const std::string &playlist, const std::string &picked = {});
 
 // A library's entries of the playlist, (position, file), in its order:
 // by position, and entries of one position by their file (not the order

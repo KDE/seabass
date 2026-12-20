@@ -302,15 +302,7 @@ TestCase {
                      reason: "other cues", targetFile: "/b/Contents/two.mp3", candidates: [], sourceCueCount: 5,
                      targetCueCount: 2, sourceBpm: 126, targetBpm: 126, choice: "", answered: false}]
             })
-            property bool readyToSaveItself: false
-            property bool localBackupAccepted: false
-            // What saveStaged() answers: whether the save started.
-            property bool saveStarts: false
             signal exported(bool whole)
-            function saveStaged() {
-                calls = calls.concat([["saveStaged"]]);
-                return saveStarts;
-            }
             function prepare(sr, se, tr, te, playlist, id, format) {
                 calls = calls.concat([["prepare", sr, se, tr, te, playlist, id, format]]);
             }
@@ -604,18 +596,15 @@ TestCase {
                    "Ready: Export Playlist saves it to OTHERSTICK as “Sets/Peak”, with a backup first.");
     }
 
-    function saveCalls(controller) {
-        return controller.calls.filter(call => call[0] === "saveStaged").length;
-    }
-
     // Nothing is written before Export Playlist is pressed (Sebastian, 20
-    // Dec), also where the exporter would let the page save by itself.
+    // Dec): the page says it is ready and waits.
     function test_aNewPlaylistWaitsForSave() {
         const made = makeExportPage();
-        made.controller.saveStarts = true;
+        const session = createTemporaryObject(fakeSessionComponent, testCase);
+        made.page.writeSession = session;
         stageNewPlaylist(made.controller);
         wait(20);
-        compare(saveCalls(made.controller), 0);
+        compare(session.saves, 0);
         compare(made.controller.calls.filter(call => call[0] === "dropStaged").length, 0);
         compare(findChild(made.page, "exportState").text,
                 "Ready: Export Playlist saves it to OTHERSTICK as “Peak”, with a backup first.");
@@ -691,7 +680,7 @@ TestCase {
         tryVerify(() => !exporter.busy && (page.overview.staged === true || began), 120000,
                   "ready: " + JSON.stringify(page.overview.openQuestions) + exporter.errorMessage);
         // Where the page saved by itself before, and some time past it.
-        tryVerify(() => exporter.readyToSaveItself || began, 60000, "ready to be saved");
+        tryVerify(() => session.stickSpaceMeasured || began, 60000, "ready to be saved");
         wait(1500);
         session.stateChanged.disconnect(look);
         compare(began, false, "no save began unasked");
@@ -711,8 +700,30 @@ TestCase {
         tryVerify(() => summary !== null, 120000, "and the save ends");
         session.saveFinished.disconnect(done);
         compare(summary.error, "");
-        verify(libraryFiles().some(file => before.indexOf(file) < 0), "now it is written");
+        // The libraries' files, without Engine's m.db: after a save and
+        // after an undo Seabass sets the player's import counter in it.
+        const compared = files => files.filter(file => !file.startsWith("/Seabass/")
+                                                       && !file.startsWith("/Engine Library/Database2/m.db "));
+        for (const name of ["export.pdb", "exportLibrary.db"]) {
+            verify(compared(libraryFiles()).some(file => file.startsWith("/PIONEER/rekordbox/" + name + " ")
+                                                         && before.indexOf(file) < 0), name + " is written now");
+        }
+        verify(libraryFiles().some(file => /^\/Seabass\/backups\/.+\/backup\.zip /.test(file)), "with a backup on the stick");
         tryCompare(findChild(page, "exportState"), "text", "Saved to OTHERSTICK as \u201cFriday\u201d.");
+
+        // The backup was made before the first write: undone from it,
+        // every file is as it was before the press.
+        summary = null;
+        session.saveFinished.connect(done);
+        verify(session.canUndo);
+        session.undoLastSave();
+        tryVerify(() => summary !== null, 120000, "the undo ends");
+        session.saveFinished.disconnect(done);
+        compare(summary.error, "");
+        const undone = compared(libraryFiles());
+        compare(undone.filter(file => before.indexOf(file) < 0)
+                    .concat(compared(before).filter(file => undone.indexOf(file) < 0)).join(", "),
+                "", "the backup holds the files from before");
     }
 
     // Adding to a playlist the other stick has waits for Save.
@@ -720,7 +731,6 @@ TestCase {
         const made = makeExportPage();
         made.controller.overview = Object.assign({}, made.controller.overview, {
             playlistExists: true, existingChoice: "add", openQuestions: 0, staged: true});
-        compare(saveCalls(made.controller), 0);
         compare(findChild(made.page, "exportState").text,
                 "Ready: Export Playlist adds the missing tracks to “Peak” on OTHERSTICK, with a backup first.");
         made.controller.exported(true);
@@ -737,7 +747,6 @@ TestCase {
         made.controller.exported(false);
         compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
         made.controller.overview = Object.assign({}, staged);
-        compare(saveCalls(made.controller), 0);
         verify(findChild(made.page, "exportState").text.startsWith("Ready: "));
     }
 
@@ -745,7 +754,6 @@ TestCase {
     function stageNewPlaylist(controller) {
         controller.overview = Object.assign({}, controller.overview, {
             playlistExists: false, targetPlaylist: "Peak", openQuestions: 0, staged: true});
-        controller.readyToSaveItself = true;
     }
 
     // A save that skipped something left nothing waiting, and is still not
@@ -759,25 +767,24 @@ TestCase {
         compare(made.controller.calls[made.controller.calls.length - 1][0], "refresh");
     }
 
-    // No room for the backup on the stick: the exporter hears of the yes to
-    // a backup on this computer, and
-    // of nothing when that is declined.
+    // No room for the backup on the stick: agreed to on this computer the
+    // page stays, declined it goes back.
     function test_aBackupOnThisComputerIsAskedFirst_data() {
         return [{tag: "accepted", accept: true}, {tag: "declined", accept: false}];
     }
     function test_aBackupOnThisComputerIsAskedFirst(data) {
         stickSpaceHooks.setNoRoom(true);
-        const made = makeExportPage();
+        const made = makePushedPage();
         const dialog = findChild(made.page, "lowSpaceDialog");
         tryCompare(dialog, "opened", true);
-        compare(made.controller.localBackupAccepted, false);
         if (data.accept) {
             dialog.accept();
         } else {
             dialog.reject();
         }
         tryCompare(dialog, "visible", false);
-        compare(made.controller.localBackupAccepted, data.accept);
+        tryCompare(made.stack, "busy", false);
+        compare(made.stack.currentItem === made.page, data.accept);
     }
 
     // What the page reads of the other stick's edit session.
@@ -795,6 +802,9 @@ TestCase {
             property bool waitingToPutBack: false
             property bool canUndo: false
             property int undone: 0
+            property int saves: 0
+            function save() { saves += 1; }
+            function saveInBackground() { saves += 1; }
             signal saveFinished(var summary)
             signal changesDiscarded()
             function undoLastSave() { undone += 1; }
@@ -802,7 +812,7 @@ TestCase {
     }
 
     // The app's window and page stack, with the page on it as Browse
-    // pushes it. A window's `askingToClose` is Main.qml's.
+    // pushes it.
     Component {
         id: stackWindowComponent
         Window {
@@ -810,7 +820,6 @@ TestCase {
             width: 1000
             height: 800
             visible: true
-            property bool askingToClose: false
             property alias stack: pages
             property Component blank: Item {}
             FadeStackView {
@@ -836,7 +845,6 @@ TestCase {
     function makePushedPage() {
         const win = createTemporaryObject(stackWindowComponent, null);
         const controller = createTemporaryObject(fakeControllerComponent, testCase);
-        controller.saveStarts = true;
         win.stack.push(pushedPageComponent);
         const page = win.stack.push(pushedPageComponent, {controller: controller});
         tryCompare(win.stack, "busy", false);
@@ -883,35 +891,9 @@ TestCase {
         compare(findChild(made.page, "exportState").text, "Nothing to export.");
     }
 
-    // The app's own window says when it asks whether to close.
     // Held until the next one: without a parent it could be collected
     // before its destroy() runs, and its popups would warn.
     property var openedMain: null
-    function test_theWindowSaysItAsksToClose_data() {
-        return [{tag: "quitDialog"}, {tag: "queueCloseDialog"}, {tag: "listenCloseDialog"}, {tag: "copyCloseDialog"},
-                {tag: "quitSummaryDialog"}, {tag: "quitAfterSave"}, {tag: "quitting"}];
-    }
-    function test_theWindowSaysItAsksToClose(data) {
-        const comp = Qt.createComponent("qrc:/qt/qml/SeabassGui/src/gui/qml/Main.qml");
-        compare(comp.status, Component.Ready, comp.errorString());
-        const win = createTemporaryObject(comp, null, {});
-        verify(win !== null);
-        testCase.openedMain = win;
-        compare(win.askingToClose, false);
-        if (data.tag.startsWith("quit") && !data.tag.endsWith("Dialog")) {
-            EditSessionRegistry[data.tag] = true;
-            compare(win.askingToClose, true);
-            EditSessionRegistry[data.tag] = false;
-        } else {
-            const dialog = findChild(win, data.tag);
-            verify(dialog !== null);
-            dialog.open();
-            compare(win.askingToClose, true);
-            dialog.close();
-        }
-        tryCompare(win, "askingToClose", false);
-    }
-
     // The page offers the way back beside "Saved".
     function test_theSaveCanBeUndoneHere() {
         const made = makeExportPage();
@@ -1015,7 +997,7 @@ TestCase {
         compare(dialog.saveHeld, false);
         compare(dialog.saveOffered, false, "nothing is staged after the wait");
         dialog.close();
-        tryCompare(win, "askingToClose", false);
+        tryCompare(dialog, "visible", false);
     }
 
     // A save that began while a changed answer was still worked out wrote

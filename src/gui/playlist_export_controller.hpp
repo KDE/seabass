@@ -32,8 +32,9 @@ class LibraryEditSession;
 // prepare() reads both sticks off the GUI thread
 // (preparePlaylistExport); `busy` meanwhile. Then `overview` says what
 // the export comes to, and with every question answered its changes are
-// staged into B's edit session as one batch: saveStaged() or Save writes
-// them, backup first, with Undo after. Nothing is written to A.
+// staged into B's edit session as one batch: the person's Save writes
+// them, backup first, with Undo after, and nothing here starts one.
+// Nothing is written to A.
 //
 // Each answer (setExistingPlaylist(), setUnsureChoice(),
 // setDifferingChoice()) prepares the export again from both sticks as
@@ -59,15 +60,6 @@ class PlaylistExportController : public QObject
     Q_PROPERTY(QVariantMap overview READ overview NOTIFY overviewChanged)
     // How many changes of the export wait in B's session.
     Q_PROPERTY(int stagedCount READ stagedCount NOTIFY overviewChanged)
-    // The export may be saved without a press of Save (saveStaged()): it
-    // makes a new playlist, what is staged is what the answers given come
-    // to, with none being prepared, B's free space is measured, its backup
-    // has a place, and nothing else of B's waits or is written. The whole
-    // rule is mayThisSaveItself(), asked again whenever any of it changes.
-    Q_PROPERTY(bool readyToSaveItself READ readyToSaveItself NOTIFY readyToSaveItselfChanged)
-    // The person agreed to a backup on this computer, for a B without room.
-    Q_PROPERTY(bool localBackupAccepted READ localBackupAccepted WRITE setLocalBackupAccepted NOTIFY
-                   localBackupAcceptedChanged)
 
 public:
     explicit PlaylistExportController(QObject *parent = nullptr);
@@ -77,9 +69,6 @@ public:
     QString errorMessage() const { return m_errorMessage; }
     QVariantMap overview() const { return m_overview; }
     int stagedCount() const { return static_cast<int>(m_staged.size()); }
-    bool readyToSaveItself() const { return m_readyToSaveItself; }
-    bool localBackupAccepted() const { return m_localBackupAccepted; }
-    void setLocalBackupAccepted(bool accepted);
 
     // The playlist `playlist` (its full path) of the stick whose PIONEER
     // and Engine Library folders are sourceRekordbox and sourceEngine, to
@@ -114,11 +103,6 @@ public:
     Q_INVOKABLE bool refresh();
     // Stops the preparing; what was staged stays.
     Q_INVOKABLE void cancel();
-    // Saves the staged batch in the background
-    // (LibraryEditSession::saveInBackground): what the page does by itself
-    // for a new playlist. Whether the save started: never when
-    // readyToSaveItself would be false if asked now.
-    Q_INVOKABLE bool saveStaged();
     // Takes the staged batch back out of B's session.
     Q_INVOKABLE void dropStaged();
 
@@ -126,8 +110,6 @@ signals:
     void busyChanged();
     void errorMessageChanged();
     void overviewChanged();
-    void readyToSaveItselfChanged();
-    void localBackupAcceptedChanged();
     // A save wrote the export to B; whole when it wrote every change,
     // none skipped and none left waiting.
     void exported(bool whole);
@@ -147,12 +129,7 @@ private:
     // export makes way, never another page's edit staged over one.
     QStringList stillStaged() const;
     bool start();
-    // `answers`: m_answers as the run was started.
-    void onPrepared(PreparedPlaylistExport prepared, int answers);
-    // The one rule for a save nobody pressed (readyToSaveItself). Last of
-    // it, the stick: another one in B's place sets errorMessage.
-    bool mayThisSaveItself();
-    void updateReadyToSaveItself();
+    void onPrepared(PreparedPlaylistExport prepared);
     void setErrorMessage(const QString &message);
     void forgetStaged();
 
@@ -166,15 +143,6 @@ private:
     QVariantMap m_overview;
     std::map<QString, std::shared_ptr<PendingChange>> m_staged;
     int m_applied = 0;
-    // Counts every answer given or taken back, and every preparing asked
-    // for: what is staged came from m_stagedAnswers, and is out of date
-    // when that is not the last (its run still going, refused, cancelled
-    // or failed).
-    int m_answers = 0;
-    int m_stagedAnswers = -1;
-    bool m_addsToExisting = false;
-    bool m_localBackupAccepted = false;
-    bool m_readyToSaveItself = false;
     // Each preparing has a watcher of its own: a newer one supersedes it
     // and its late answer is swallowed. Last, so it goes first, waiting
     // a bounded moment for its worker.

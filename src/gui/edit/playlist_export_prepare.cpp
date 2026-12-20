@@ -138,25 +138,45 @@ std::string libraryDisagreement(const std::vector<std::pair<std::string, std::ve
 }
 
 FoundPlaylist findPlaylist(const std::vector<std::pair<std::string, std::vector<PlaylistPathsRead::Node>>> &nodesBy,
-                           const std::string &playlist)
+                           const std::string &playlist, const std::string &picked)
 {
-    FoundPlaylist found;
+    using Node = PlaylistPathsRead::Node;
+    std::vector<std::pair<std::string, std::vector<const Node *>>> namedBy;
     for (const auto &[format, nodes] : nodesBy) {
-        std::vector<const PlaylistPathsRead::Node *> named;
-        for (const PlaylistPathsRead::Node &node : nodes) {
+        std::vector<const Node *> named;
+        for (const Node &node : nodes) {
             // Listed by its path and its place, it is that one of several.
             if ((node.path == playlist || domain::playlistPathListedAs(playlist, node.titles) != playlist)
                 && !(node.folder && format != "engine")) {
                 named.push_back(&node);
             }
         }
-        if (named.size() > 1) {
+        if (!named.empty()) {
+            namedBy.emplace_back(format, std::move(named));
+        }
+    }
+    // The library it was picked in says which one is meant.
+    std::stable_partition(namedBy.begin(), namedBy.end(), [&](const auto &library) { return library.first == picked; });
+
+    FoundPlaylist found;
+    for (auto &[format, named] : namedBy) {
+        if (named.size() > 1 && (picked.empty() || format == picked)) {
             found.refusal = "This stick has two playlists listed as \"" + playlist + "\" in "
                             + domain::catalogDisplayName(format)
                             + ", and which one to export cannot be told. Rename one of them first.";
             return found;
         }
-        if (named.empty()) {
+        if (named.size() > 1 && !found.titles.empty()) {
+            // Beside the one picked: its titles may tell them apart.
+            std::vector<const Node *> same;
+            std::copy_if(named.begin(), named.end(), std::back_inserter(same),
+                         [&](const Node *node) { return node->titles == found.titles; });
+            if (same.size() == 1) {
+                named = same;
+            }
+        }
+        if (named.size() > 1) {
+            found.unclear.push_back(format);
             continue;
         }
         if (found.titles.empty()) {
@@ -578,11 +598,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
         nodesBy.emplace_back(format, std::move(read.nodes));
     }
-    // The library the playlist was picked in says which one is meant,
-    // should another hold one of other titles under that name.
-    std::stable_partition(nodesBy.begin(), nodesBy.end(),
-                          [&](const auto &library) { return library.first == request.sourceFormat; });
-    const playlist_export_rules::FoundPlaylist found = playlist_export_rules::findPlaylist(nodesBy, request.playlist);
+    const playlist_export_rules::FoundPlaylist found =
+        playlist_export_rules::findPlaylist(nodesBy, request.playlist, request.sourceFormat);
     if (!found.refusal.empty()) {
         prepared.refusal = found.refusal;
         return prepared;
@@ -599,6 +616,11 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                                     + request.playlist
                                     + "\", because a name in its path holds a \"/\". The export leaves that one out.");
     }
+    for (const std::string &format : found.unclear) {
+        prepared.warnings.push_back(domain::catalogDisplayName(format) + " has two playlists listed as \"" + request.playlist
+                                    + "\", so it was not compared. The export follows "
+                                    + domain::catalogDisplayName(request.sourceFormat) + ".");
+    }
 
     // The playlist on A in its order: from the library it was picked in.
     // Where A's libraries hold other entries in it, the overview says so.
@@ -611,7 +633,8 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
     std::vector<std::pair<std::string, std::vector<std::pair<int, std::string>>>> entriesBy;
     for (const auto &[format, catalog] : sourceLibraries) {
         if (!*catalog
-            || std::find(found.otherTitles.begin(), found.otherTitles.end(), format) != found.otherTitles.end()) {
+            || std::find(found.otherTitles.begin(), found.otherTitles.end(), format) != found.otherTitles.end()
+            || std::find(found.unclear.begin(), found.unclear.end(), format) != found.unclear.end()) {
             continue;
         }
         std::vector<std::pair<int, std::string>> entries;
@@ -654,11 +677,20 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
         }
     }
     if (ordered.empty()) {
+        // Where its tracks are, if anywhere.
+        std::string elsewhere;
+        for (const auto &[format, entries] : entriesBy) {
+            if (!entries.empty()) {
+                elsewhere += (elsewhere.empty() ? "" : ", ") + domain::catalogDisplayName(format) + " "
+                             + std::to_string(entries.size());
+            }
+        }
         prepared.refusal = "The playlist \"" + request.playlist + "\" holds no track "
-                           + (request.sourceFormat.empty()
-                                  ? std::string("on this stick.")
-                                  : "in " + domain::catalogDisplayName(request.sourceFormat)
-                                        + " on this stick. Switch to a library that has its tracks and export it from there.");
+                           + (request.sourceFormat.empty() ? std::string("on this stick")
+                                                           : "in " + domain::catalogDisplayName(request.sourceFormat))
+                           + (elsewhere.empty() ? std::string(", so there is nothing to export.")
+                                                : ". Other libraries have its tracks (" + elsewhere
+                                                      + "): switch to one of them and export it from there.");
         return prepared;
     }
 

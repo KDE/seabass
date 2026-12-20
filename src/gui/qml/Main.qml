@@ -148,11 +148,6 @@ ApplicationWindow {
         // starts on the way out.
         EditSessionRegistry.quitting = true;
     }
-    // The window is closing, or asks whether to: a page that saves by
-    // itself (ExportPlaylistPage) starts nothing then.
-    readonly property bool askingToClose: quitDialog.visible || queueCloseGuard.visible || listenCloseGuard.visible
-        || listenCloseGuard.closeWhenEnded || copyCloseDialog.visible || quitSummaryDialog.visible
-        || EditSessionRegistry.quitAfterSave || EditSessionRegistry.quitting
     function queuedImportsText() {
         return queueCloseGuard.textFor(EditSessionRegistry.queuedImports);
     }

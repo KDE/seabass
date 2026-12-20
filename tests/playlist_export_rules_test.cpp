@@ -234,6 +234,23 @@ void twinsRefused()
     require(top.refusal.empty() && top.titles == std::vector<std::string>{"A/B"} && top.ids.count("engine") == 1
                 && top.ids.at("engine") == 2,
             "listed with its place: that one is found");
+    // Picked in rekordbox, where it is the only one: Engine's two refuse
+    // nothing. The one of the same titles is it; two that cannot be told
+    // apart are left out, and named.
+    const Nodes unique{node({"A"}, true), node({"A", "B"}, false, 7)};
+    const Nodes twinsThere{node({"A"}, true), node({"A/B"}, false, 8), node({"A", "B"}, false, 9)};
+    const FoundPlaylist told = findPlaylist({{"engine", twinsThere}, {"rekordbox", unique}}, "A/B", "rekordbox");
+    require(told.refusal.empty() && told.titles == std::vector<std::string>{"A", "B"},
+            "picked where it is unique: not refused: " + told.refusal);
+    require(told.ids == std::map<std::string, std::int64_t>{{"rekordbox", 7}, {"engine", 9}} && told.unclear.empty(),
+            "Engine's is the one of those titles");
+    const FoundPlaylist untold = findPlaylist(
+        {{"engine", {node({"A", "B"}, false, 8), node({"A", "B"}, false, 9)}}, {"rekordbox", unique}}, "A/B", "rekordbox");
+    require(untold.refusal.empty() && untold.holding == std::set<std::string>{"rekordbox"}
+                && untold.unclear == std::vector<std::string>{"engine"},
+            "two of the same titles in Engine: left out, rekordbox's is exported: " + untold.refusal);
+    const FoundPlaylist pickedTwins = findPlaylist({{"rekordbox", unique}, {"engine", twinsThere}}, "A/B", "engine");
+    require(pickedTwins.refusal.find("in Engine DJ") != std::string::npos, "picked where there are two: refused");
     std::cout << "two playlists of one name: refused OK\n";
 }
 

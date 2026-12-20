@@ -26,7 +26,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -139,17 +141,11 @@ int main(int argc, char **argv)
     testing::sandboxSeabassHome(testing::scratchRoot() / "playlist_export_controller_home");
     testing::sandboxSettings(testing::scratchRoot() / "playlist_export_controller_config");
     QCoreApplication app(argc, argv);
-    // The stick's free space as a slow stick measures it (held back), and
-    // with or without room for a backup, whatever this computer's disk has.
-    static std::atomic<bool> spaceHeld{false};
-    static std::atomic<bool> noRoom{false};
+    // A stick with room for a backup, whatever this computer's disk has.
     LibraryEditSession::setStickSpaceMeasureForTesting([](const fs::path &) {
-        while (spaceHeld) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
         infrastructure::backup::StickSpace space;
         space.capacityBytes = std::uint64_t{32} << 30;
-        space.freeBytes = noRoom ? std::uint64_t{1} << 20 : std::uint64_t{30} << 30;
+        space.freeBytes = std::uint64_t{30} << 30;
         space.worstCaseBackupBytes = std::uint64_t{64} << 20;
         return space;
     });
@@ -301,53 +297,22 @@ int main(int argc, char **argv)
     }
     std::cout << "case 5 (a change of the same id put over the export's: not taken for the export's) OK\n";
 
-    // 6. The export of a new playlist saved by itself: in the background,
-    //    so no modal dialog, and B has the playlist. Nothing to save, or
-    //    another page's edit waiting, or an earlier save left unfinished,
-    //    starts no save.
+    // 6. The staged export, saved as the page's button saves it. Beside
+    //    another program on the stick nothing is written and all of it
+    //    still waits; the save after that gives B the playlist.
     {
         controller.dropStaged();
-        require(!controller.saveStaged(), "nothing staged, no save");
         const std::string tenth = "Superseded Check Tenth";
         stageUnder(QString::fromStdString(tenth));
-        auto other = std::make_shared<CreatePlaylistChange>(b.pioneerPath(), b.enginePath(), "Unrelated Check", all, 2);
-        require(session->stageAll(std::vector<std::shared_ptr<PendingChange>>{other}), "an unrelated edit of B is staged");
-        require(!controller.saveStaged() && !session->writing(), "another edit waits: no save takes it along");
-        session->unstageAll(QStringList{other->id()});
-        // The fixture's own saves leave their note on B, as one a pulled
-        // stick stopped does. A save that ends takes it away.
-        require(session->interruptedSave(), "B's last save reads as unfinished");
-        require(!controller.saveStaged() && !session->writing(), "an unfinished save's undo is not replaced unasked");
-        controller.dropStaged();
-        // B has no Engine library to make it in.
-        auto alone = std::make_shared<CreatePlaylistChange>(
-            b.pioneerPath(), QString(), "Unrelated Check",
-            QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")}, 2);
-        require(session->stageAll(std::vector<std::shared_ptr<PendingChange>>{alone}), "another edit is staged alone");
-        session->save();
-        require(waitUntil([&] { return !session->writing(); }), "the other edit's save ends in time");
-        require(!session->interruptedSave(), "B's last save has finished: "
-                + session->lastSummary().value(QStringLiteral("error")).toString().toStdString());
-        stageUnder(QString::fromStdString(tenth));
-
-        // A direct write (a backup, a restore) holds B: the save does not
-        // start, and the export waits for Save.
         const int waiting = controller.stagedCount();
-        {
-            const auto hold = registry->enterDirectWrite(session->libraryId(), QStringLiteral("B"));
-            require(!hold.has_value(), "B is held by a direct write");
-            require(!controller.saveStaged() && !session->writing(), "no save beside a direct write");
-            registry->leaveDirectWriteNothingWritten(session->libraryId(), true);
-        }
         // Another program holds the stick's lock: the save ends with
         // nothing written, and the export waits for Save.
         {
             const fs::path backups = pathFromUtf8(session->stickBackupDir());
             fs::create_directories(backups);
             const infrastructure::backup::StickWriteLock held(backups / infrastructure::backup::WriteLockName);
-            if (controller.saveStaged()) {
-                require(waitUntil([&] { return !session->writing(); }), "the refused save ends in time");
-            }
+            session->save();
+            require(waitUntil([&] { return !session->writing(); }), "the refused save ends in time");
             require(session->lastSummary().value(QStringLiteral("written")).toInt() == 0
                         && !session->lastSummary().value(QStringLiteral("error")).toString().isEmpty(),
                     "nothing is written beside another program, and the summary says so");
@@ -361,9 +326,8 @@ int main(int argc, char **argv)
                          [&](const QVariantMap &finished) { summary = finished; });
         QObject::connect(&controller, &PlaylistExportController::exported, &controller,
                          [&](bool whole) { exported += whole ? 1 : 100; });
-        require(controller.saveStaged(), "the save starts: " + summary.value(QStringLiteral("error")).toString().toStdString());
-        require(session->writing() && session->writingPassively(), "it runs in the background");
-        require(!controller.saveStaged(), "not a second one while it runs");
+        session->save();
+        require(session->writing() && !session->writingPassively(), "the save runs, with the progress dialog every save has");
         require(waitUntil([&] { return !session->writing(); }), "the save ends in time");
         require(summary.value(QStringLiteral("error")).toString().isEmpty()
                     && summary.value(QStringLiteral("written")).toInt() > 0,
@@ -378,7 +342,7 @@ int main(int argc, char **argv)
                                        [&](const auto &held) { return held.name == tenth; });
                 }), "B has the new playlist with its track");
     }
-    std::cout << "case 6 (a staged export saves in the background) OK\n";
+    std::cout << "case 6 (a staged export is saved, or waits whole) OK\n";
 
     // 7. The stick the export is for is pulled with a question open, and
     //    another one is mounted in its place: no answer, no run in hand and
@@ -410,6 +374,10 @@ int main(int argc, char **argv)
             require(waitUntil([&] { return !controller.busy(); }), "the run lands in time");
             QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
         };
+        const auto onB = [&] {
+            std::ifstream pdb(b.pioneer / "rekordbox" / "export.pdb", std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(pdb), {});
+        };
         int round = 0;
         for (const bool byUuid : {true, false}) {
             const auto right = [&] { mount(byUuid ? "STICK-X" : "", "SERIAL-X"); };
@@ -431,7 +399,7 @@ int main(int argc, char **argv)
                         + registry->strongStickIdentityAt(pathToQString(b.root)).toStdString());
             require(!controller.errorMessage().isEmpty(), "the page is told why");
             landed();
-            require(pendingAt() == 0 && !controller.saveStaged() && pendingAt() == 0, "nothing for the other stick");
+            require(pendingAt() == 0, "nothing for the other stick");
 
             right();
             require(controller.setExistingPlaylist(QStringLiteral("rename"), name), "the right stick back: answered");
@@ -444,10 +412,17 @@ int main(int argc, char **argv)
             require(controller.setExistingPlaylist(QStringLiteral("rename"), name), "answered again");
             landed();
             require(controller.stagedCount() > 0, "staged for the right stick");
-            require(waitUntil([&] { return controller.readyToSaveItself(); }), "and ready to be saved");
+            const int waiting = controller.stagedCount();
+            LibraryEditSession *ours = registry->sessionFor(picked);
+            require(ours->pendingCount() == waiting, "in the right stick's session");
+            const auto before = onB();
             wrong();
-            require(!controller.saveStaged(), "no save to the other stick");
-            require(!controller.errorMessage().isEmpty(), "the page is told why");
+            ours->save();
+            require(waitUntil([&] { return !ours->writing(); }), "the save ends in time");
+            require(!ours->lastSummary().value(QStringLiteral("error")).toString().isEmpty()
+                        && ours->lastSummary().value(QStringLiteral("written")).toInt() == 0,
+                    "a save with the other stick there is refused, and says so");
+            require(onB() == before && controller.stagedCount() == waiting, "nothing of it is written, and it still waits");
             right();
             controller.dropStaged();
             require(pendingAt() == 0, "nothing is left staged");
@@ -463,112 +438,51 @@ int main(int argc, char **argv)
     }
     std::cout << "case 7 (another stick in the place of the one picked: nothing goes to it) OK\n";
 
-    // 8. A save nobody pressed writes what the answers now given come to,
-    //    or nothing. The page's part is played here: it calls saveStaged()
-    //    as readyToSaveItself turns true. B's free space comes in while
-    //    an answer is prepared again, as on a slow stick.
+    // 8. What is saved is what the answers now given come to: an answer
+    //    taken back leaves nothing staged, and another name's batch takes
+    //    the place of the one before it.
     {
         LibraryEditSession *there = registry->sessionFor(registry->libraryIdForPath(b.pioneerPath()));
         PlaylistExportController c;
-        int ready = 0;
-        QObject::connect(&c, &PlaylistExportController::readyToSaveItselfChanged, &c,
-                         [&] { ready += c.readyToSaveItself() ? 1 : 0; });
         const auto landed = [&] {
             require(waitUntil([&] { return !c.busy(); }), "the run lands in time");
             QCoreApplication::processEvents(QEventLoop::AllEvents, 200);
         };
-        const auto measured = [&] {
-            spaceHeld = false;
-            require(waitUntil([&] { return there->stickSpaceMeasured(); }), "the free space is measured");
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-        };
         const QString rename = QStringLiteral("rename");
         const auto stageOld = [&] {
-            spaceHeld = true;
             require(c.setExistingPlaylist(rename, QStringLiteral("Old Answer")),
                     "answered: " + c.errorMessage().toStdString());
             landed();
-            require(c.stagedCount() > 0 && ready == 0 && !c.saveStaged(), "staged, and waiting for the free space");
-        };
-        const auto onB = [&](const std::string &name) {
-            LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
-            const StickCatalogRead read =
-                readAllStickCatalogTracks(pathToUtf8(b.pioneer), application::CancellationToken::none());
-            require(read.catalogs.rekordbox.has_value(), "B reads");
-            return std::any_of(read.catalogs.rekordbox->begin(), read.catalogs.rekordbox->end(), [&](const auto &track) {
-                return std::any_of(track.playlists.begin(), track.playlists.end(),
-                                   [&](const auto &held) { return held.name == name; });
-            });
+            require(c.stagedCount() > 0, "staged");
         };
         require(c.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(), QString::fromStdString(playlist)),
                 "prepared: " + c.errorMessage().toStdString());
         landed();
 
-        // Taken back.
         stageOld();
         require(c.setExistingPlaylist(QStringLiteral("ask")), "the answer is taken back");
-        measured();
-        require(c.busy(), "the free space came in while it is prepared again");
-        require(ready == 0 && !c.readyToSaveItself(), "an answer taken back is not saved");
-        require(!c.saveStaged() && !there->writing(), "nor when asked to, while busy");
         landed();
-        require(ready == 0 && !c.saveStaged() && there->pendingCount() == 0, "nothing is left of it");
+        require(c.stagedCount() == 0 && there->pendingCount() == 0, "nothing is left of it");
 
-        // Taken back, and the preparing cancelled: what is staged is still
-        // the old answer's.
-        stageOld();
-        require(c.setExistingPlaylist(QStringLiteral("ask")), "the answer is taken back");
-        c.cancel();
-        require(!c.busy() && c.stagedCount() > 0, "cancelled, the old batch staged");
-        measured();
-        require(ready == 0 && !c.saveStaged() && !there->writing(), "the old answer's batch waits for Save");
-
-        // No room on B: not before a backup on this computer is agreed to.
-        noRoom = true;
-        stageOld();
-        measured();
-        require(ready == 0 && !c.saveStaged(), "not before the question is answered");
-        c.setLocalBackupAccepted(true);
-        require(ready == 1 && c.readyToSaveItself(), "agreed to: ready");
-        c.setLocalBackupAccepted(false);
-        noRoom = false;
-        ready = 0;
-
-        // Another name.
         stageOld();
         require(c.setExistingPlaylist(rename, QStringLiteral("New Answer")), "another answer");
-        measured();
-        require(c.busy() && ready == 0, "the old answer is not saved while the new one is prepared");
-        require(!c.saveStaged() && !there->writing(), "nor when asked to, while busy");
         landed();
-        require(waitUntil([&] { return c.readyToSaveItself(); }) && ready == 1, "the new answer is ready, once");
-        require(c.saveStaged(), "and is saved");
+        require(c.stagedCount() > 0 && there->pendingCount() == c.stagedCount(), "the new batch alone is staged");
+        there->save();
         require(waitUntil([&] { return !there->writing(); }), "the save ends in time");
-        require(onB("New Answer") && !onB("Old Answer"), "B has the new answer's playlist alone");
-
-        // Added to a playlist B has: that waits for Save.
-        const std::string adding = "Adding Check";
-        makePlaylist(a, adding, place);
-        const auto empty = testing::saveChanges(
-            {std::make_shared<CreatePlaylistChange>(b.pioneerPath(), QString(), adding,
-                                                    QStringList{QStringLiteral("rekordbox"), QStringLiteral("onelibrary")},
-                                                    2)},
-            b.pioneerPath(), QString());
-        require(empty.error.isEmpty(), "B gets an empty playlist");
-        LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(a.root));
         LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(b.root));
-        ready = 0;
-        require(c.prepare(a.pioneerPath(), a.enginePath(), b.pioneerPath(), QString(), QString::fromStdString(adding)),
-                "prepared: " + c.errorMessage().toStdString());
-        landed();
-        require(c.setExistingPlaylist(QStringLiteral("add")), "added to the playlist B has");
-        landed();
-        measured();
-        require(c.stagedCount() > 0, "staged");
-        require(ready == 0 && !c.saveStaged() && !there->writing(), "adding to a playlist waits for Save");
-        c.dropStaged();
+        const StickCatalogRead read =
+            readAllStickCatalogTracks(pathToUtf8(b.pioneer), application::CancellationToken::none());
+        require(read.catalogs.rekordbox.has_value(), "B reads");
+        const auto onB = [&](const std::string &name) {
+            return std::any_of(read.catalogs.rekordbox->begin(), read.catalogs.rekordbox->end(), [&](const auto &track) {
+                return std::any_of(track.playlists.begin(), track.playlists.end(),
+                                   [&](const auto &held) { return held.name == name; });
+            });
+        };
+        require(onB("New Answer") && !onB("Old Answer"), "B has the new answer's playlist alone");
     }
-    std::cout << "case 8 (a save nobody pressed: the answers now given, or nothing) OK\n";
+    std::cout << "case 8 (what is saved is what the answers now given come to) OK\n";
 
     std::cout << "playlist_export_controller_test: all cases passed\n";
     return 0;

@@ -157,7 +157,6 @@ Page {
         onSaveBlockedClicked: root.showNextQuestion()
         // An answer just changed: what is staged still has the old one.
         saveHeld: root.exporter?.busy ?? false
-        onBackupLocationAccepted: root.exporter.localBackupAccepted = true
         onBackupLocationDeclined: editHost.requestLeave(() => root.StackView.view.pop())
     }
 

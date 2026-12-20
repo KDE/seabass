@@ -923,6 +923,8 @@ int main(int argc, char **argv)
         const PreparedPlaylistExport fromEngine = prepare(uneven, b);
         require(fromEngine.rows.empty() && fromEngine.refusal.find("holds no track in Engine DJ") != std::string::npos,
                 "picked in Engine DJ, empty there: refused: " + fromEngine.refusal);
+        require(fromEngine.refusal.find("rekordbox 4, OneLibrary 5") != std::string::npos,
+                "and where its tracks are is said: " + fromEngine.refusal);
 
         const auto undone = testing::undoSave(added, a.pioneerPath(), a.enginePath());
         require(undone.error.isEmpty(), "Undo on A runs: " + undone.error.toStdString());
