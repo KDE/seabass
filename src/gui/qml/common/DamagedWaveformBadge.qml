@@ -13,6 +13,7 @@ import SeabassGui
 // "damaged" or "unreadable"). A click offers to repair it, Analyse again
 // from the audio as Library Health's repair does; the tooltip says the
 // file is damaged and that a click repairs it.
+//
 Item {
     id: badge
 
@@ -42,9 +43,19 @@ Item {
     width: 41 * badge.unit
     height: 29 * badge.unit
 
+    // Anything clickable is also reachable by keyboard: on the Tab order
+    // while it shows, Enter, Return and Space open the offer, and a screen
+    // reader's press action does the same. The badge is an Item, so the
+    // style draws no focus ring of its own: the ring below is ours.
+    activeFocusOnTab: badge.broken
     Accessible.role: Accessible.Button
     Accessible.name: badge.tooltipText
     Accessible.description: badge.tooltipText
+    Accessible.onPressAction: repairOffer.open()
+
+    Keys.onReturnPressed: (event) => { repairOffer.open(); event.accepted = true; }
+    Keys.onEnterPressed: (event) => { repairOffer.open(); event.accepted = true; }
+    Keys.onSpacePressed: (event) => { repairOffer.open(); event.accepted = true; }
 
     Image {
         anchors.fill: parent
@@ -56,7 +67,22 @@ Item {
         smooth: true
     }
 
-    HoverHandler { id: hover }
+    // The keyboard focus ring, in the accent colour as the rail's cursor.
+    Rectangle {
+        objectName: "focusRing"
+        anchors.fill: parent
+        anchors.margins: -Theme.scaled(2)
+        radius: Theme.scaled(4)
+        color: "transparent"
+        border.width: Theme.scaled(2)
+        border.color: Theme.accent
+        visible: badge.activeFocus
+    }
+
+    HoverHandler {
+        id: hover
+        cursorShape: Qt.PointingHandCursor
+    }
     ToolTip.visible: hover.hovered
     ToolTip.delay: 400
     ToolTip.text: badge.tooltipText

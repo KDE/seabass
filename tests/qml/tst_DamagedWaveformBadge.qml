@@ -98,6 +98,35 @@ TestCase {
         }
     }
 
+    // A host with a focusable control before the badge, to come into the
+    // badge's Tab stop with a real Tab key.
+    Component {
+        id: keyHostComponent
+        Item {
+            id: keyHost
+            property var repairer: null
+            width: 320
+            height: 120
+            Button {
+                objectName: "beforeButton"
+                text: "Before"
+                x: 8
+                y: 40
+            }
+            DamagedWaveformBadge {
+                objectName: "keyBadge"
+                x: 240
+                y: 40
+                damageState: "damaged"
+                filePath: "/stick/Contents/a.mp3"
+                rekordboxPath: "/stick/PIONEER"
+                enginePath: "/stick/Engine Library"
+                repairer: keyHost.repairer
+                experimental: true
+            }
+        }
+    }
+
     Component {
         id: scanComponent
         ScanController {}
@@ -155,6 +184,45 @@ TestCase {
         confirm.clicked();
         compare(repairer.asked, [["/stick/PIONEER", "/stick/Engine Library", "/stick/Contents/a.mp3"]],
                 "the confirm asks Analyse again for the track's file");
+        tryVerify(() => !offer.opened, 2000, "and closes");
+    }
+
+    // The badge is on the Tab order while it shows (not when it does not),
+    // a real Tab lands on it with the focus ring showing, and Enter, Return
+    // and Space each open the offer.
+    function test_keyboardReachesItAndEnterOpensTheOffer() {
+        const repairer = createTemporaryObject(fakeRepairerComponent, testCase);
+        const host = createTemporaryObject(keyHostComponent, testCase, {repairer: repairer});
+        const before = findChild(host, "beforeButton");
+        const badge = findChild(host, "keyBadge");
+        verify(before !== null && badge !== null);
+        compare(badge.activeFocusOnTab, true, "damaged: on the Tab order");
+        badge.damageState = "";
+        compare(badge.activeFocusOnTab, false, "sound: off it");
+        badge.damageState = "damaged";
+        before.forceActiveFocus();
+        keyClick(Qt.Key_Tab);
+        verify(badge.activeFocus, "a real Tab lands on the badge");
+        const ring = findChild(badge, "focusRing");
+        verify(ring !== null, "the badge has its focus ring");
+        compare(ring.visible, true, "and it shows while the badge has focus");
+        const offer = findChild(badge, "damagedWaveformRepairOffer");
+        verify(offer !== null);
+        keyClick(Qt.Key_Return);
+        tryVerify(() => offer.opened, 2000, "Return opens the offer");
+        findChild(offer, "damagedWaveformRepairCancelButton").clicked();
+        tryVerify(() => !offer.opened, 2000, "cancel closes it");
+        badge.forceActiveFocus();
+        keyClick(Qt.Key_Enter);
+        tryVerify(() => offer.opened, 2000, "Enter opens it");
+        findChild(offer, "damagedWaveformRepairCancelButton").clicked();
+        tryVerify(() => !offer.opened, 2000);
+        badge.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        tryVerify(() => offer.opened, 2000, "Space opens it");
+        findChild(offer, "damagedWaveformRepairConfirmButton").clicked();
+        compare(repairer.asked, [["/stick/PIONEER", "/stick/Engine Library", "/stick/Contents/a.mp3"]],
+                "the confirm from the keyboard asks Analyse again for the track's file");
         tryVerify(() => !offer.opened, 2000, "and closes");
     }
 
