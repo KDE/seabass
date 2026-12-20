@@ -18,6 +18,7 @@
 #include <fstream>
 #include <iostream>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -79,8 +80,23 @@ int main()
         std::ostringstream text;
         text << in.rdbuf();
         const std::string body = text.str();
-        for (std::sregex_iterator it(body.begin(), body.end(), construction), end; it != end; ++it) {
-            const std::size_t open = static_cast<std::size_t>(it->position() + it->length() - 1);
+        // std::regex is very slow over a whole source file in a Debug build: look only where one of the names
+        // (or an optional's emplace) is, in a window around it, and take each construction once.
+        std::vector<std::size_t> hits;
+        for (const char *word : {"FilesystemBackupStore", "FileOperationLog", "PendingDeletionManifest", "Opt.emplace("}) {
+            for (std::size_t at = body.find(word); at != std::string::npos; at = body.find(word, at + 1)) {
+                hits.push_back(at);
+            }
+        }
+        std::set<std::size_t> opens;
+        for (const std::size_t hit : hits) {
+            const std::size_t start = hit > 40 ? hit - 40 : 0;
+            const std::string window = body.substr(start, std::min<std::size_t>(200, body.size() - start));
+            for (std::sregex_iterator it(window.begin(), window.end(), construction), end; it != end; ++it) {
+                const std::size_t open = start + static_cast<std::size_t>(it->position() + it->length() - 1);
+                if (!opens.insert(open).second) {
+                    continue;
+                }
             if (body[open] != '(' && body[open] != '{') {
                 continue;
             }
@@ -96,6 +112,7 @@ int main()
                 std::cerr << seabass::pathToGenericUtf8(fs::relative(entry.path(), source)) << ":" << line
                           << ": built from a stick's own path and not told the stick's root\n";
             }
+        }
         }
     }
     if (seen < 15) {
