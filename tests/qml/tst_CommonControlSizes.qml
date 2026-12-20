@@ -53,7 +53,8 @@ TestCase {
 
     function test_everySharedControlHasAnImplicitSize_data() {
         return [
-            {tag: "ActionCard", kind: "both", props: {text: "Open", cardTitle: "Title", cardSubtitle: "Sub", cardIcon: "arrow-down"}},
+            {tag: "ActionCard", kind: "both",
+             props: {text: "Open", cardTitle: "Title", cardSubtitle: "Sub", cardIcon: "arrow-down"}},
             {tag: "AppHeaderButtons", kind: "both", props: {current: "home"}},
             {tag: "AppHeaderOverlay", kind: "both", props: {stackView: testCase}},
             {tag: "ArtworkImage", kind: "parent", props: {}},
@@ -80,8 +81,10 @@ TestCase {
             {tag: "HeartIcon", kind: "both", props: {}},
             {tag: "HomeIcon", kind: "both", props: {}},
             {tag: "HomeRail", kind: "both", props: {sticks: []}},
-            {tag: "IconLabel", kind: "both", props: {text: "Label", iconName: "arrow-down"}},
-            {tag: "IconToolButton", kind: "both", props: {iconName: "arrow-down", text: "Home"}},
+            {tag: "IconLabel", kind: "both",
+             props: {text: "Label", iconName: "arrow-down"}},
+            {tag: "IconToolButton", kind: "both",
+             props: {iconName: "arrow-down", text: "Home"}},
             {tag: "InfoButton", kind: "both", props: {explanationTitle: "Title", explanationText: "Text"}},
             {tag: "ListenCloseGuard", kind: "both", props: {headline: "Leaving", detailText: "Why"}},
             {tag: "LockedLibraryDialog", kind: "both", props: {headline: "Locked", detailText: "Why"}},
@@ -106,7 +109,8 @@ TestCase {
             {tag: "SeabassBusyIndicator", kind: "both", props: {}},
             {tag: "SeabassCheckBox", kind: "both", props: {text: "Check"}},
             {tag: "SeabassDialog", kind: "both", props: {headline: "Head", detailText: "Detail"}},
-            {tag: "SeabassIcon", kind: "both", props: {iconName: "arrow-down"}},
+            {tag: "SeabassIcon", kind: "both",
+             props: {iconName: "arrow-down"}},
             {tag: "SelectableLine", kind: "both", props: {text: "Line"}},
             {tag: "SelectableText", kind: "both", props: {text: "Some text"}},
             {tag: "SortableTableHeader", kind: "both", props: {label: "Name", sortKey: "name"}},
