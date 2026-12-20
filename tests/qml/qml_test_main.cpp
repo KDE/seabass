@@ -2449,9 +2449,29 @@ public:
     Q_INVOKABLE bool addOneLibraryRow(const QString &stickRoot, const QString &name, const QString &file)
     {
         try {
-            seabass::infrastructure::onelibrary::OneLibraryCueWriter writer(
-                (stickRoot + QStringLiteral("/PIONEER")).toStdString());
-            return writer.addToPlaylist(name.toStdString(), file.toStdString());
+            // Written as rows, not through the writer: a released build put
+            // rows against a folder, which the writer refuses now (#361).
+            namespace ol = seabass::infrastructure::onelibrary;
+            const std::string pioneer = (stickRoot + QStringLiteral("/PIONEER")).toStdString();
+            const std::vector<int64_t> rows = ol::OneLibraryCueWriter(pioneer).contentIdsForFile(file.toStdString());
+            if (rows.empty()) {
+                return false;
+            }
+            const std::string db = ol::OneLibraryCueWriter::dbPathFor(pioneer);
+            ol::SqlCipherLibrary lib;
+            ol::SqlCipherDb conn(lib, db, /*readOnly=*/false);
+            conn.exec(ol::oneLibraryKeyPragma(db));
+            ol::SqlCipherStatement list(conn, "SELECT playlist_id FROM playlist WHERE name = ? AND "
+                                              "coalesce(playlist_id_parent, 0) = 0");
+            list.bindText(1, name.toStdString());
+            if (!list.step()) {
+                return false;
+            }
+            const std::string playlist = std::to_string(list.columnInt64(0));
+            conn.exec("INSERT INTO playlist_content (content_id, playlist_id, sequenceNo) SELECT "
+                      + std::to_string(rows.front()) + ", " + playlist
+                      + ", coalesce(max(sequenceNo), 0) + 1 FROM playlist_content WHERE playlist_id = " + playlist);
+            return true;
         } catch (const std::exception &e) {
             qWarning() << "addOneLibraryRow:" << e.what();
         }
