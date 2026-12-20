@@ -328,6 +328,33 @@ struct CrateStick
     // the stick; nothing when the scan finds no difference there.
     std::shared_ptr<AlignPlaylistChange> follow(const std::vector<std::string> &titles) const
     {
+        auto planned = plan(titles);
+        if (!planned) {
+            return nullptr;
+        }
+        return std::make_shared<AlignPlaylistChange>(pathToQString(pioneer), pathToQString(engine), planned->first,
+                                                     "engine", std::move(planned->second), 1,
+                                                     std::map<std::string, int>{}, titles);
+    }
+    // What Library Health says before Save: the libraries where following
+    // Engine fills a folder's "<name> tracks" (pioneerTracksChildFormats).
+    std::vector<std::string> saysTracksChild(const std::vector<std::string> &titles) const
+    {
+        const auto planned = plan(titles);
+        if (!planned) {
+            return {};
+        }
+        std::map<std::string, PlaylistPathsRead> trees;
+        if (withPdb) {
+            trees["rekordbox"] = playlistPathsIn("rekordbox", pathToUtf8(pioneer));
+        }
+        trees["onelibrary"] = playlistPathsIn("onelibrary", pathToUtf8(pioneer));
+        trees["engine"] = playlistPathsIn("engine", pathToUtf8(engine));
+        return pioneerTracksChildFormats(planned->second, titles, trees);
+    }
+    std::optional<std::pair<std::string, std::vector<domain::PlaylistAlignment>>>
+    plan(const std::vector<std::string> &titles) const
+    {
         std::string path;
         for (const auto &t : titles) {
             path += (path.empty() ? "" : "/") + t;
@@ -345,12 +372,10 @@ struct CrateStick
         const auto key = [](const std::string &f) { return application::normalizedPathKey(f); };
         for (const auto &d : domain::findPlaylistDifferences(catalogs, key)) {
             if (d.name == path) {
-                return std::make_shared<AlignPlaylistChange>(pathToQString(pioneer), pathToQString(engine), path, "engine",
-                                                             domain::alignTo(d, "engine", catalogs, key), 1,
-                                                             std::map<std::string, int>{}, titles);
+                return std::make_pair(path, domain::alignTo(d, "engine", catalogs, key));
             }
         }
-        return nullptr;
+        return std::nullopt;
     }
     SaveLoopResult save(std::shared_ptr<PendingChange> change) const
     {
@@ -391,6 +416,8 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         CrateStick stick(pdbFixtures, olFixture, "both", Has::Folder);
         stick.makeBoth("Crate", "Inner", false);
         const std::string pdbBefore = stick.bytesOf(stick.pdbFile());
+        check((stick.saysTracksChild(crate) == std::vector<std::string>{"rekordbox", "onelibrary"}),
+              "a: said before Save for both");
         const auto change = stick.follow(crate);
         assert(change && "Engine only has Crate's tracks");
         const auto result = stick.save(change);
@@ -414,6 +441,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
     {
         CrateStick stick(pdbFixtures, olFixture, "onelibrary", Has::Folder, /*pdb=*/false);
         stick.makeBoth("Crate", "Inner", false);
+        check((stick.saysTracksChild(crate) == std::vector<std::string>{"onelibrary"}), "b: said before Save");
         const auto result = stick.save(stick.follow(crate));
         check(result.error.isEmpty() && result.appliedIds.size() == 1, "b: the save stands: " + result.error.toStdString());
         is(stick.inOneLibrary(), made, "b: OneLibrary");
@@ -423,6 +451,8 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
     //    go into it.
     {
         CrateStick stick(pdbFixtures, olFixture, "nothing", Has::Nothing);
+        check((stick.saysTracksChild(crate) == std::vector<std::string>{"rekordbox", "onelibrary"}),
+              "c: said before Save");
         const auto result = stick.save(stick.follow(crate));
         check(result.error.isEmpty(), "c: the save stands: " + result.error.toStdString());
         const Children alone{{"Crate tracks", 2}, {"(itself)", 0}};
@@ -430,6 +460,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         is(stick.inOneLibrary(), alone, "c: OneLibrary");
         const auto change = stick.follow(inner);
         assert(change && "Inner is in Engine only");
+        check(stick.saysTracksChild(inner).empty(), "c: Inner is a playlist as it is, nothing said");
         const auto second = stick.save(change);
         check(second.error.isEmpty(), "c: Inner goes into it: " + second.error.toStdString());
         const Children whole{{"Crate tracks", 2}, {"Inner", 1}, {"(itself)", 0}};
@@ -454,6 +485,7 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
     //    it, said in plain words.
     for (const bool withPdb : {true, false}) {
         CrateStick stick(pdbFixtures, olFixture, "playlist", Has::Playlist, withPdb);
+        check(stick.saysTracksChild(crate).empty() && stick.saysTracksChild(inner).empty(), "e: nothing said");
         const auto result = stick.save(stick.follow(inner));
         check(result.error.contains(QStringLiteral("\"Crate\" is a playlist, and a playlist there cannot hold another one")),
               "e: refused: " + result.error.toStdString());
@@ -479,6 +511,8 @@ int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixtu
         }
         const auto change = stick.follow(crate);
         assert(change && "the tracks are in Engine only again");
+        check((stick.saysTracksChild(crate) == std::vector<std::string>{"rekordbox", "onelibrary"}),
+              "f: said before Save");
         const auto result = stick.save(change);
         check(result.error.isEmpty(), "f: the save stands: " + result.error.toStdString());
         is(stick.inPdb(), made, "f: export.pdb");

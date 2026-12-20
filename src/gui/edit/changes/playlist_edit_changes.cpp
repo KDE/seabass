@@ -784,6 +784,37 @@ std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const Q
     return std::nullopt;
 }
 
+std::vector<std::string> pioneerTracksChildFormats(const std::vector<domain::PlaylistAlignment> &alignments,
+                                                   const std::vector<std::string> &titles,
+                                                   const std::map<std::string, PlaylistPathsRead> &trees)
+{
+    std::vector<std::string> formats;
+    if (titles.empty()) {
+        return formats;
+    }
+    bool engineHoldsPlaylists = false;
+    if (const auto engine = trees.find("engine"); engine != trees.end()) {
+        engineHoldsPlaylists = std::any_of(engine->second.nodes.begin(), engine->second.nodes.end(), [&](const auto &n) {
+            return n.titles.size() > titles.size() && std::equal(titles.begin(), titles.end(), n.titles.begin());
+        });
+    }
+    for (const auto &a : alignments) {
+        if (!a.create || a.format == "engine") {
+            continue;
+        }
+        const auto tree = trees.find(a.format);
+        if (tree == trees.end()) {
+            continue;
+        }
+        const auto node = std::find_if(tree->second.nodes.begin(), tree->second.nodes.end(),
+                                       [&](const auto &n) { return n.titles == titles; });
+        if (node != tree->second.nodes.end() ? node->folder : engineHoldsPlaylists) {
+            formats.push_back(a.format);
+        }
+    }
+    return formats;
+}
+
 QString pioneerTracksChildRefusal(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
                                   const std::vector<PioneerPlaylistNode> &tree, const std::string &path)
 {

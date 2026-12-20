@@ -226,6 +226,10 @@ struct PlaylistFinding
     // from, and what the save finds the one Engine playlist by (#327;
     // a stopgap for #324's playlist path type).
     std::map<std::string, std::vector<std::string>> titlesByReference;
+    // Per reference, the Pioneer libraries where following it fills the
+    // folder's "<name> tracks" playlist, made with the folder where they
+    // are missing (#361): what the page says before Save.
+    std::map<std::string, std::vector<std::string>> tracksChildByReference;
 };
 
 // One bar for the whole scan (#58): what each leg will announce, counted

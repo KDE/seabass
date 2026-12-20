@@ -66,6 +66,12 @@ HealthCheckPage {
             text = "Creates it in " + root.spokenList(creates) + " with " + tracks
                 + (tracks === 1 ? " track. " : " tracks. ");
         }
+        const asChild = reference.tracksChildIn ?? [];
+        if (asChild.length > 0) {
+            text += "In " + root.spokenList(asChild) + " a playlist holds tracks or other playlists, not both, so "
+                + "the tracks go into the playlist \"" + reference.tracksChildName + "\", first in the folder, made "
+                + "with the folder where missing. ";
+        }
         text += "Make every other library's copy of this playlist hold what " + reference.library + "'s holds: "
             + (parts.length > 0 ? parts.join(", ") : "nothing to change") + ".";
         if (reference.leftOut > 0) {

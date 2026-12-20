@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "domain/playlist_path.hpp"
+#include "domain/playlist_sync.hpp"
 #include "domain/playlist_tracks_deletion.hpp"
 #include "domain/track.hpp"
 #include "gui/edit/pending_change.hpp"
@@ -816,6 +817,17 @@ std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const Q
 // holds as the folder's playlist, never a playlist of its own there.
 bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
                               const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
+// The Pioneer libraries where following a reference for the playlist
+// `titles` (from the top level down) fills a folder's "<name> tracks"
+// playlist rather than a playlist of that name (#361), as the change
+// decides it: those `alignments` create the playlist in, where the
+// library has a folder there, or nothing there while Engine's playlist
+// holds playlists. `trees`: each library's tree (playlistPathsIn), by
+// format. For the page to say before Save what will be made.
+std::vector<std::string> pioneerTracksChildFormats(const std::vector<domain::PlaylistAlignment> &alignments,
+                                                   const std::vector<std::string> &titles,
+                                                   const std::map<std::string, PlaylistPathsRead> &trees);
+
 // Why makePioneerTracksChildren() cannot make the "<name> tracks" playlist
 // of the folder at `path` in `format`: it already holds a playlist of that
 // name that Seabass did not make. Empty when it can. Asked before the

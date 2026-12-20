@@ -35,6 +35,7 @@
 #include "infrastructure/local/metadata_cache.hpp"
 #include "infrastructure/paths/seabass_paths.hpp"
 #include "domain/junk_cue.hpp"
+#include "domain/playlist_tracks_child.hpp"
 #include "domain/sync_planning.hpp"
 #include "domain/track_scope.hpp"
 #include "gui/stick_path.hpp"
@@ -788,6 +789,24 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                             auto titles = side.titles.empty() ? titlesIn(side.format, difference.name) : side.titles;
                             if (!titles.empty()) {
                                 finding.titlesByReference[side.format] = std::move(titles);
+                            }
+                        }
+                        if (std::any_of(kept.begin(), kept.end(),
+                                        [](const auto &a) { return a.create && a.format != "engine"; })) {
+                            auto titles = finding.titlesByReference.count(side.format) > 0
+                                              ? finding.titlesByReference[side.format]
+                                              : titlesIn(side.format, difference.name);
+                            // Each library's tree read once: those it creates
+                            // in, and Engine's, whose playlist may hold others.
+                            for (const auto &a : kept) {
+                                titlesIn(a.format, difference.name);
+                            }
+                            if (!enginePath.isEmpty()) {
+                                titlesIn("engine", difference.name);
+                            }
+                            const auto formats = pioneerTracksChildFormats(kept, titles, trees);
+                            if (!formats.empty()) {
+                                finding.tracksChildByReference[side.format] = formats;
                             }
                         }
                         finding.byReference[side.format] = std::move(kept);
@@ -2658,6 +2677,13 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
                 }
             }
             const auto left = finding.leftOutByReference.find(format);
+            QStringList tracksChildIn;
+            if (const auto child = finding.tracksChildByReference.find(format);
+                child != finding.tracksChildByReference.end()) {
+                for (const auto &library : child->second) {
+                    tracksChildIn << libraryNameOf(library);
+                }
+            }
             references << QVariantMap{{"format", QString::fromStdString(format)},
                                       {"library", libraryNameOf(format)},
                                       {"adds", adds - swaps},
@@ -2666,7 +2692,14 @@ QVariantList LibraryConsistencyController::playlistDifferences() const
                                       {"leftOut", left == finding.leftOutByReference.end() ? 0 : left->second},
                                       {"leavesAlone", leftAloneBy(d, format)},
                                       {"creates", creates},
-                                      {"createdTracks", createdTracks}};
+                                      {"createdTracks", createdTracks},
+                                      {"tracksChildIn", tracksChildIn},
+                                      {"tracksChildName",
+                                       QString::fromStdString(domain::playlistTracksChildName(
+                                           finding.titlesByReference.count(format) > 0
+                                                   && !finding.titlesByReference.at(format).empty()
+                                               ? finding.titlesByReference.at(format).back()
+                                               : d.name))}};
         }
         m["references"] = references;
         auto staged = m_stagedPlaylists.find(AlignPlaylistChange::idFor(d.name));

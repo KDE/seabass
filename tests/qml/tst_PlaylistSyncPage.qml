@@ -162,6 +162,24 @@ TestCase {
         verify(tip.indexOf("Engine stays as it is: another playlist there.") >= 0, tip);
     }
 
+    // Following Engine for a playlist that holds playlists there fills a
+    // folder's "<name> tracks" on the Pioneer side: said before Save (#361).
+    function test_theTipSaysWhereATracksPlaylistIsMade() {
+        const controller = createTemporaryObject(controllerComponent, testCase);
+        const page = createTemporaryObject(pageComponent, testCase, {sharedController: controller});
+        waitForRendering(page);
+        const reference = {format: "engine", library: "Engine", adds: 2, removes: 0, swaps: 0, leftOut: 0,
+                           creates: ["rekordbox", "OneLibrary"], createdTracks: 2,
+                           tracksChildIn: ["rekordbox", "OneLibrary"], tracksChildName: "Crate tracks"};
+        const tip = page.referenceTip(reference);
+        verify(tip.indexOf("In rekordbox and OneLibrary a playlist holds tracks or other playlists, not both, so the "
+                           + "tracks go into the playlist \"Crate tracks\", first in the folder, made with the "
+                           + "folder where missing.") >= 0, tip);
+        verify(tip.indexOf("\u2014") < 0 && tip.indexOf("--") < 0, "no dashes on screen");
+        const plain = page.referenceTip(Object.assign({}, reference, {tracksChildIn: []}));
+        verify(plain.indexOf("Crate tracks") < 0, plain);
+    }
+
     // A playlist only Engine has: following Engine creates it in rekordbox
     // (the tooltip says so), and Delete Playlist, on every row, stages
     // deleting it from the libraries that have it, with a note and Unstage.
