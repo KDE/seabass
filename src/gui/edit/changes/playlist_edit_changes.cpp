@@ -540,13 +540,14 @@ PairedChild pairedChildIn(const domain::PlaylistTracksChildren &pairs, const std
 // `create` ("<name> tracks", first in the folder) and paired. Nothing,
 // with `why` saying what happened, why and what next, when the paired
 // one is gone (deleted or moved on the Pioneer side: never made again
-// unasked), or the folder already holds a playlist of that name that
+// unasked; `remakeGone` says it was asked for), or the folder already holds a playlist of that name that
 // Seabass did not make.
 std::optional<std::int64_t> tracksChildIn(TracksChildren &children, bool &changed, const std::string &format,
                                           const QString &library, std::int64_t folderId, std::int64_t engineId,
                                           const std::string &enginePath, const std::vector<TreeNode> &tree,
                                           const std::function<bool(std::int64_t)> &onlyEngine,
-                                          const std::function<std::int64_t(const std::string &)> &create, QString &why)
+                                          const std::function<std::int64_t(const std::string &)> &create, QString &why,
+                                          bool remakeGone = false)
 {
     const auto folderAt = std::find_if(tree.begin(), tree.end(), [&](const TreeNode &n) { return n.id == folderId; });
     const TreeNode *folder = folderAt == tree.end() ? nullptr : &*folderAt;
@@ -566,6 +567,11 @@ std::optional<std::int64_t> tracksChildIn(TracksChildren &children, bool &change
         return childId;
     }
     case PairedChild::Gone:
+        if (remakeGone) {
+            std::erase_if(children.pairs, [&](const auto &p) { return p.format == format && p.folderId == folderId; });
+            changed = true;
+            break;
+        }
         why = (QStringLiteral("In %1 the playlist that held the tracks of \"%2\" is gone from the folder \"%3\": it "
                              "was deleted or moved there. Seabass does not make it again by itself, so the track was "
                              "added in ")
@@ -736,6 +742,11 @@ std::vector<std::string> pioneerTitlesAt(const std::vector<PioneerPlaylistNode> 
     return titlesAt(tree, path);
 }
 
+bool pioneerFolderAt(const std::vector<PioneerPlaylistNode> &tree, const std::string &path)
+{
+    return folderAt(tree, path);
+}
+
 std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const QString &pioneerRoot,
                                                        const std::string &format,
                                                        const std::vector<PioneerPlaylistNode> &tree,
@@ -771,6 +782,37 @@ std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const Q
         }
     }
     return std::nullopt;
+}
+
+QString pioneerTracksChildRefusal(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
+                                  const std::vector<PioneerPlaylistNode> &tree, const std::string &path)
+{
+    const PioneerPlaylistNode *folder = nullptr;
+    for (const auto &[node, spelled] : spelledPaths(tree)) {
+        if (spelled == path && node.isFolder) {
+            const auto at = std::find_if(tree.begin(), tree.end(), [id = node.id](const auto &n) { return n.id == id; });
+            folder = at == tree.end() ? nullptr : &*at;
+        }
+    }
+    if (!folder) {
+        return {};
+    }
+    const std::string name = domain::playlistTracksChildName(folder->name);
+    const auto child = std::find_if(tree.begin(), tree.end(),
+                                    [&](const auto &n) { return n.parentId == folder->id && n.name == name; });
+    if (child == tree.end()) {
+        return {};
+    }
+    const TracksChildren children = tracksChildrenOf(ctx, stickRootOfPioneer(pioneerRoot));
+    const domain::PlaylistTracksChild *pair = domain::pairedChildOf(children.pairs, format, folder->id);
+    if (pair && pair->childId == child->id && !child->isFolder) {
+        return {};
+    }
+    return QStringLiteral("In %1 the folder \"%2\" already holds a playlist \"%3\" that Seabass did not make, so it "
+                          "cannot put the tracks of Engine's \"%2\" there: nothing was changed. Rename that playlist, "
+                          "then scan the stick again.")
+        .arg(format == "onelibrary" ? QStringLiteral("OneLibrary") : productName(domain::product_names::kRekordbox),
+             QString::fromStdString(path), QString::fromStdString(name));
 }
 
 bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
@@ -1474,6 +1516,37 @@ int foldPairedTracksChildren(std::vector<domain::Track> &tracks, const std::stri
 
 namespace
 {
+// The folder a playlist of `titles` goes into in OneLibrary, its id, 0 for
+// the top level, as pdbMakeFolders() does for export.pdb.
+std::int64_t oneLibraryMakeFolders(infrastructure::onelibrary::OneLibraryCueWriter &writer,
+                                   const std::vector<std::string> &titles)
+{
+    // Each folder above it that OneLibrary lacks, from the top
+    // level down; one that is there but is a playlist refuses.
+    std::int64_t parent = 0;
+    for (std::size_t i = 0; i + 1 < titles.size(); ++i) {
+        std::vector<infrastructure::onelibrary::OneLibraryCueWriter::PlaylistNode> here;
+        for (const auto &node : writer.playlistTree()) {
+            if (node.parentId == parent && node.name == titles[i]) {
+                here.push_back(node);
+            }
+        }
+        const std::string path = joinedTitles(
+            std::vector<std::string>(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1)));
+        if (here.size() > 1) {
+            throw std::runtime_error("OneLibrary has more than one \"" + path + "\" where a folder would go");
+        }
+        if (here.empty()) {
+            parent = writer.createPlaylistUnder(parent, titles[i], true);
+        } else if (!here.front().isFolder) {
+            throw std::runtime_error("OneLibrary has a playlist \"" + path + "\" where a folder would go");
+        } else {
+            parent = here.front().id;
+        }
+    }
+    return parent;
+}
+
 // createPlaylistIn's makeFolders: every library finds the playlist, and
 // each folder above it, by parent and title, and makes what it lacks. A
 // title keeps any "/" it holds, and a node of other titles that reads as
@@ -1513,29 +1586,7 @@ QStringList createPlaylistByTitlesIn(SaveContext &ctx, const QString &pioneerRoo
             throw twice("OneLibrary");
         }
         if (there.empty()) {
-            // Each folder above it that OneLibrary lacks, from the top
-            // level down; one that is there but is a playlist refuses.
-            std::int64_t parent = 0;
-            for (std::size_t i = 0; i + 1 < titles.size(); ++i) {
-                std::vector<infrastructure::onelibrary::OneLibraryCueWriter::PlaylistNode> here;
-                for (const auto &node : writer.playlistTree()) {
-                    if (node.parentId == parent && node.name == titles[i]) {
-                        here.push_back(node);
-                    }
-                }
-                const std::string path = joinedTitles(
-                    std::vector<std::string>(titles.begin(), titles.begin() + static_cast<std::ptrdiff_t>(i + 1)));
-                if (here.size() > 1) {
-                    throw std::runtime_error("OneLibrary has more than one \"" + path + "\" where a folder would go");
-                }
-                if (here.empty()) {
-                    parent = writer.createPlaylistUnder(parent, titles[i], true);
-                } else if (!here.front().isFolder) {
-                    throw std::runtime_error("OneLibrary has a playlist \"" + path + "\" where a folder would go");
-                } else {
-                    parent = here.front().id;
-                }
-            }
+            const std::int64_t parent = oneLibraryMakeFolders(writer, titles);
             writer.createPlaylistUnder(parent, titles.back(), false);
             created << QStringLiteral("onelibrary");
         }
@@ -1743,6 +1794,18 @@ void refreshEngineFolderMarksAfterTreeEdit(SaveContext &ctx, const std::string &
     }
 }
 
+namespace
+{
+// Engine's playlist may hold playlists; on the Pioneer side only a folder
+// does, and a playlist there is not turned into one (#361).
+std::runtime_error parentIsPlaylist(const std::string &library, const std::string &parent, const std::string &name)
+{
+    return std::runtime_error("\"" + name + "\" was not made: in " + library + " \"" + parent
+                              + "\" is a playlist, and a playlist there cannot hold another one. Rename \"" + parent
+                              + "\" in " + library + ", then scan the stick again.");
+}
+}  // namespace
+
 QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const QString &enginePath,
                              const std::string &playlist, const QStringList &libraries, int itemCountHint,
                              const char *label, const std::vector<std::string> &titles, bool makeFolders)
@@ -1774,6 +1837,9 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
                 if (!folder) {
                     throw std::runtime_error("rekordbox has no folder \"" + parent + "\" to create \"" + name + "\" in");
                 }
+                if (!folderAt(rows.playlistTree(), parent)) {
+                    throw parentIsPlaylist("rekordbox", parent, name);
+                }
                 parentId = *folder;
             }
             rows.createPlaylist(parentId, name, false);
@@ -1789,6 +1855,9 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
         auto &writer = sharedOneLibraryWriter(ctx, pioneer);
         requireOneOneLibraryPlaylist(writer, playlist);
         if (writer.playlistCountAtPath(playlist) == 0) {
+            if (!parent.empty() && writer.playlistCountAtPath(parent) == 1 && !folderAt(writer.playlistTree(), parent)) {
+                throw parentIsPlaylist("OneLibrary", parent, name);
+            }
             writer.createPlaylist(parent, name, false);
             created << QStringLiteral("onelibrary");
         }
@@ -1833,6 +1902,78 @@ QStringList createPlaylistIn(SaveContext &ctx, const QString &pioneerRoot, const
         }
     }
     return created;
+}
+
+BackupTarget pioneerTracksChildrenBackup(const QString &pioneerRoot, const char *label)
+{
+    return tracksChildrenBackup(pioneerRoot, label);
+}
+
+std::map<std::string, PioneerTracksChildMade> makePioneerTracksChildren(
+    SaveContext &ctx, const QString &pioneerRoot, const std::vector<std::string> &formats,
+    const std::vector<std::string> &titles, std::int64_t engineId, const std::set<std::string> &engineFiles,
+    const std::function<std::string(const std::string &)> &fileKey, int itemCountHint, const char *label)
+{
+    const std::string pioneer = pioneerRoot.toStdString();
+    const std::string stickRoot = stickRootOfPioneer(pioneerRoot);
+    const std::string path = joinedTitles(titles);
+    // The folder is what a playlist inside it would go into.
+    std::vector<std::string> inside = titles;
+    inside.push_back(domain::playlistTracksChildName(titles.back()));
+    TracksChildren children = tracksChildrenOf(ctx, stickRoot);
+    bool changed = false;
+    std::map<std::string, PioneerTracksChildMade> result;
+    const auto onlyEngine = [&](const std::vector<std::string> &files) {
+        return !files.empty() && std::all_of(files.begin(), files.end(), [&](const std::string &file) {
+            return !file.empty() && engineFiles.contains(fileKey(file));
+        });
+    };
+    for (const std::string &format : formats) {
+        PioneerTracksChildMade &here = result[format];
+        QString why;
+        std::optional<std::int64_t> child;
+        if (format == "rekordbox") {
+            FormatWriteSession &session = sharedFormatWriteSession(ctx, format, pioneer, itemCountHint, label);
+            infrastructure::rekordbox::PdbRowWriter &rows = sharedPdbRows(ctx, session);
+            const std::uint32_t folderId = pdbMakeFolders(rows, inside);
+            child = tracksChildIn(
+                children, changed, format, productName(domain::product_names::kRekordbox), folderId, engineId, path,
+                treeNodesOf(rows.playlistTree()),
+                [&](std::int64_t id) {
+                    return onlyEngine(pdbPlaylistFiles(rows, stickRoot, static_cast<std::uint32_t>(id)));
+                },
+                [&](const std::string &name) -> std::int64_t {
+                    here.made = true;
+                    return rows.createPlaylist(folderId, name, false, 0, /*titleMayHoldSlash=*/true);
+                },
+                why, /*remakeGone=*/true);
+            if (here.made) {
+                rows.endEdit();
+                session.noteItemApplied();
+            }
+        } else {
+            ctx.backupOnce(infrastructure::onelibrary::OneLibraryCueWriter::dbPathFor(pioneer), label);
+            auto &writer = sharedOneLibraryWriter(ctx, pioneer);
+            const std::int64_t folderId = oneLibraryMakeFolders(writer, inside);
+            child = tracksChildIn(
+                children, changed, format, QStringLiteral("OneLibrary"), folderId, engineId, path,
+                treeNodesOf(writer.playlistTree()),
+                [&](std::int64_t id) { return onlyEngine(oneLibraryPlaylistFiles(writer, stickRoot, id)); },
+                [&](const std::string &name) -> std::int64_t {
+                    here.made = true;
+                    return writer.createPlaylistUnder(folderId, name, false, 0);
+                },
+                why, /*remakeGone=*/true);
+        }
+        if (!child) {
+            throw std::runtime_error(why.toStdString());
+        }
+        here.id = *child;
+    }
+    if (changed) {
+        stageTracksChildren(ctx, stickRoot, std::move(children.pairs));
+    }
+    return result;
 }
 
 CreatePlaylistChange::CreatePlaylistChange(QString pioneerRoot, QString enginePath, std::string playlist, QStringList libraries,

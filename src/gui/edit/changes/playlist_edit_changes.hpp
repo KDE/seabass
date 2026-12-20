@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <set>
+#include <functional>
 #include <QString>
 #include <QtGlobal>
 #include <QStringList>
@@ -792,6 +794,8 @@ std::vector<PioneerPlaylistNode> pioneerTreeOf(const std::vector<Node> &tree)
 // The titles, top level first, of the node spelling `path`, by the
 // tree's own parent links (#324); none when there is none.
 std::vector<std::string> pioneerTitlesAt(const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
+// Whether the node spelling `path` is a folder.
+bool pioneerFolderAt(const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
 
 // The "<name> tracks" playlist Seabass paired with the one folder of
 // `format` ("rekordbox" or "onelibrary") at `folderPath`: it holds the
@@ -812,6 +816,33 @@ std::optional<PioneerTracksChild> pioneerTracksChildAt(SaveContext &ctx, const Q
 // holds as the folder's playlist, never a playlist of its own there.
 bool isPioneerTracksChildPath(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
                               const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
+// Why makePioneerTracksChildren() cannot make the "<name> tracks" playlist
+// of the folder at `path` in `format`: it already holds a playlist of that
+// name that Seabass did not make. Empty when it can. Asked before the
+// first write; writes nothing.
+QString pioneerTracksChildRefusal(SaveContext &ctx, const QString &pioneerRoot, const std::string &format,
+                                  const std::vector<PioneerPlaylistNode> &tree, const std::string &path);
+// What makePioneerTracksChildren() found or made in one library.
+struct PioneerTracksChildMade
+{
+    std::int64_t id = 0;
+    bool made = false;
+};
+// The "<name> tracks" playlist of the folder `titles` names, in each of
+// `formats` ("rekordbox", "onelibrary"), for the own tracks of the Engine
+// playlist `engineId` (#361): the one paired with it, or one made now,
+// first in the folder, and paired; the folder itself, and those above it,
+// made where missing. A paired one deleted on the Pioneer side is made
+// again: for a caller the DJ asked to match Engine's playlist, never for
+// an add. `engineFiles` are the Engine playlist's files as `fileKey`
+// spells them, by which a renamed child is told. The pairs are written
+// when the save is committed, so the change must have the pairing file in
+// its undo copy (pioneerTracksChildrenBackup()). Throws, saying why.
+std::map<std::string, PioneerTracksChildMade> makePioneerTracksChildren(
+    SaveContext &ctx, const QString &pioneerRoot, const std::vector<std::string> &formats,
+    const std::vector<std::string> &titles, std::int64_t engineId, const std::set<std::string> &engineFiles,
+    const std::function<std::string(const std::string &)> &fileKey, int itemCountHint, const char *label);
+BackupTarget pioneerTracksChildrenBackup(const QString &pioneerRoot, const char *label);
 // The folder a playlist of `titles` (from the top level down) goes into,
 // each folder above it that export.pdb lacks made, last in its level: its
 // id, 0 for the top level. Each folder is found by its parent and its own

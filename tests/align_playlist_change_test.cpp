@@ -33,6 +33,7 @@
 #include <djinterop/djinterop.hpp>
 
 #include "application/ports/cancellation_token.hpp"
+#include "application/path_key.hpp"
 #include "application/ports/progress_reporter.hpp"
 #include "domain/playlist_sync.hpp"
 #include "gui/edit/changes/align_playlist_change.hpp"
@@ -40,6 +41,7 @@
 #include "gui/edit/changes/engine_playlist_changes.hpp"
 #include "gui/edit/changes/playlist_edit_changes.hpp"
 #include "gui/edit/changes/remove_dangling_playlist_entries_change.hpp"
+#include "gui/edit/changes/restore_backups_change.hpp"
 #include "gui/edit/format_write_session.hpp"
 #include "gui/edit/save_context.hpp"
 #include "gui/edit/save_loop.hpp"
@@ -48,6 +50,7 @@
 #include "infrastructure/engine/libdjinterop_engine_reader.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/onelibrary/onelibrary_key.hpp"
+#include "infrastructure/onelibrary/onelibrary_reader.hpp"
 #include "infrastructure/onelibrary/sqlcipher_dyn.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
 #include "infrastructure/rekordbox/kaitai_rekordbox_reader.hpp"
@@ -209,6 +212,286 @@ private:
     std::string m_from;
     std::string m_to;
 };
+
+// 11. #361: Follow Engine for an Engine playlist that holds tracks and
+//     playlists at once, which a Pioneer library has as a folder or not at
+//     all. Read by the app's readers and planned by the domain, as Library
+//     Health does it, on a fresh stick per case.
+//     Engine's "Crate" holds a02 and a01, in that order, and the playlist
+//     "Inner" with a03.
+struct CrateStick
+{
+    using Children = std::vector<std::pair<std::string, size_t>>;
+    enum class Pioneer { Folder, Nothing, Playlist };
+
+    fs::path root, pioneer, engine;
+    bool withPdb;
+
+    CrateStick(const fs::path &pdbFixtures, const fs::path &olFixture, const std::string &name, Pioneer has, bool pdb = true)
+        : root(testing::scratchRoot() / ("seabass_align_crate_" + name)), pioneer(root / "PIONEER"),
+          engine(root / "Engine Library"), withPdb(pdb)
+    {
+        fs::remove_all(root);
+        fs::create_directories(pioneer / "rekordbox");
+        for (const char *file : {"exportLibrary.db", "exportLibrary.db-wal"}) {
+            fs::copy_file(olFixture / "0-base" / "PIONEER" / "rekordbox" / file, pioneer / "rekordbox" / file);
+        }
+        if (withPdb) {
+            fs::copy_file(pdbFixtures / "3-folder.pdb", pdbFile());
+        }
+        if (has != Pioneer::Nothing) {
+            makeBoth("", "Crate", has == Pioneer::Folder);
+        }
+        auto db = djinterop::engine::create_database(pathToUtf8(engine));
+        auto crate = db.create_root_playlist("Crate");
+        auto inner = crate.create_sub_playlist("Inner");
+        std::vector<djinterop::track> tracks;
+        for (const char *f : {A01, A02, A03}) {
+            djinterop::track_snapshot t;
+            t.relative_path = std::string("../Contents/") + f;
+            tracks.push_back(db.create_track(t));
+        }
+        crate.add_track_back(tracks[1]);
+        crate.add_track_back(tracks[0]);
+        inner.add_track_back(tracks[2]);
+    }
+    fs::path pdbFile() const { return pioneer / "rekordbox" / "export.pdb"; }
+    fs::path pairsFile() const { return root / "Seabass" / "playlist-tracks-children.tsv"; }
+
+    void makeBoth(const std::string &parent, const std::string &name, bool folder)
+    {
+        if (withPdb) {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+            rows.createPlaylist(parent.empty() ? 0 : idIn(rows.playlistTree(), 0, parent), name, folder);
+            assert(rows.commit());
+        }
+        infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+        w.createPlaylist(parent, name, folder);
+    }
+    template<typename Tree>
+    static std::uint32_t idIn(const Tree &tree, std::int64_t parent, const std::string &name)
+    {
+        for (const auto &n : tree) {
+            if (n.parentId == parent && n.name == name) {
+                return static_cast<std::uint32_t>(n.id);
+            }
+        }
+        return 0;
+    }
+    // Crate's children in their order with how many tracks each holds, and
+    // last what is written against Crate itself; "(playlist)" first when
+    // Crate is one, nothing when it is not there.
+    template<typename Tree, typename Place, typename Count>
+    static Children describe(const Tree &tree, Place place, Count count)
+    {
+        Children out;
+        const std::uint32_t crate = idIn(tree, 0, "Crate");
+        if (crate == 0) {
+            return out;
+        }
+        std::vector<std::pair<std::int64_t, std::pair<std::string, size_t>>> at;
+        bool folder = false;
+        for (const auto &n : tree) {
+            folder = static_cast<std::uint32_t>(n.id) == crate ? n.isFolder : folder;
+            if (static_cast<std::uint32_t>(n.parentId) == crate) {
+                at.push_back({place(n), {n.name, count(n.id)}});
+            }
+        }
+        std::sort(at.begin(), at.end());
+        if (!folder) {
+            out.push_back({"(playlist)", 0});
+        }
+        for (const auto &[unused, child] : at) {
+            out.push_back(child);
+        }
+        out.push_back({"(itself)", count(crate)});
+        return out;
+    }
+    Children inPdb() const
+    {
+        const infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(pdbFile()));
+        return describe(rows.playlistTree(), [](const auto &n) { return static_cast<std::int64_t>(n.sortOrder); },
+                        [&](auto id) { return rows.playlistTrackIds(static_cast<std::uint32_t>(id)).size(); });
+    }
+    Children inOneLibrary() const
+    {
+        infrastructure::onelibrary::OneLibraryCueWriter w(pathToUtf8(pioneer));
+        return describe(w.playlistTree(), [](const auto &n) { return static_cast<std::int64_t>(n.sequenceNo); },
+                        [&](auto id) { return w.playlistContentById(static_cast<std::int64_t>(id)).size(); });
+    }
+    std::string bytesOf(const fs::path &file) const
+    {
+        QFile in(pathToQString(file));
+        return in.open(QIODevice::ReadOnly) ? in.readAll().toStdString() : std::string("(none)");
+    }
+    // Follow Engine for `path`, as Library Health plans it from a scan of
+    // the stick; nothing when the scan finds no difference there.
+    std::shared_ptr<AlignPlaylistChange> follow(const std::vector<std::string> &titles) const
+    {
+        std::string path;
+        for (const auto &t : titles) {
+            path += (path.empty() ? "" : "/") + t;
+        }
+        const std::string pioneerText = pathToUtf8(pioneer);
+        std::vector<domain::PlaylistCatalog> catalogs;
+        if (withPdb) {
+            catalogs.push_back({"rekordbox", infrastructure::rekordbox::KaitaiRekordboxReader(pioneerText).readTracks()});
+        }
+        catalogs.push_back({"onelibrary", infrastructure::onelibrary::OneLibraryReader(pioneerText).readTracks()});
+        catalogs.push_back({"engine", infrastructure::engine::LibdjinteropEngineReader(pathToUtf8(engine)).readTracks()});
+        for (auto &c : catalogs) {
+            foldPairedTracksChildren(c.tracks, c.format, pioneerText);
+        }
+        const auto key = [](const std::string &f) { return application::normalizedPathKey(f); };
+        for (const auto &d : domain::findPlaylistDifferences(catalogs, key)) {
+            if (d.name == path) {
+                return std::make_shared<AlignPlaylistChange>(pathToQString(pioneer), pathToQString(engine), path, "engine",
+                                                             domain::alignTo(d, "engine", catalogs, key), 1,
+                                                             std::map<std::string, int>{}, titles);
+            }
+        }
+        return nullptr;
+    }
+    SaveLoopResult save(std::shared_ptr<PendingChange> change) const
+    {
+        application::CancellationToken token;
+        SaveContext ctx(token, application::NullProgressReporter::instance(), nullptr, {}, pathToQString(engine));
+        return runSaveLoop({std::move(change)}, ctx);
+    }
+};
+
+int followEngineIntoFolders(const fs::path &pdbFixtures, const fs::path &olFixture)
+{
+    using Children = CrateStick::Children;
+    using Has = CrateStick::Pioneer;
+    int failed = 0;
+    // Every check runs, so one fault does not hide the next.
+    const auto check = [&failed](bool ok, const std::string &what) {
+        if (!ok) {
+            std::cerr << "FAILED case 11" << what << "\n";
+            ++failed;
+        }
+    };
+    const auto is = [&check](const Children &now, const Children &wanted, const std::string &what) {
+        check(now == wanted, what);
+        if (now != wanted) {
+            for (const auto &[name, entries] : now) {
+                std::cerr << "    has \"" << name << "\": " << entries << "\n";
+            }
+        }
+    };
+    const std::vector<std::string> crate{"Crate"};
+    const std::vector<std::string> inner{"Crate", "Inner"};
+    const Children made{{"Crate tracks", 2}, {"Inner", 0}, {"(itself)", 0}};
+
+    // a. A folder in both: "Crate tracks" first in it, in Engine's order,
+    //    nothing against the folder; the next scan finds no difference; the
+    //    same change again is a skip; Undo takes it all back.
+    {
+        CrateStick stick(pdbFixtures, olFixture, "both", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        const std::string pdbBefore = stick.bytesOf(stick.pdbFile());
+        const auto change = stick.follow(crate);
+        assert(change && "Engine only has Crate's tracks");
+        const auto result = stick.save(change);
+        check(result.error.isEmpty() && result.appliedIds.size() == 1, "a: the save stands: " + result.error.toStdString());
+        is(stick.inPdb(), made, "a: export.pdb");
+        is(stick.inOneLibrary(), made, "a: OneLibrary");
+        check((pdbMembers(stick.pioneer, "Crate/Crate tracks") == std::vector<uint32_t>{2, 1}), "a: in Engine's order");
+        check(fs::exists(stick.pairsFile()), "a: paired on the stick");
+        check(stick.follow(crate) == nullptr, "a: the next scan finds no difference");
+        const auto again = stick.save(change);
+        check(again.error.isEmpty() && again.skippedIds.size() == 1, "a: again is a skip");
+        is(stick.inPdb(), made, "a: no second child");
+        const auto undone = stick.save(std::make_shared<RestoreBackupsChange>(result.backups));
+        check(undone.error.isEmpty() && undone.appliedIds.size() == 1, "a: Undo");
+        check(stick.bytesOf(stick.pdbFile()) == pdbBefore, "a: Undo puts export.pdb back byte for byte");
+        is(stick.inOneLibrary(), Children{{"Inner", 0}, {"(itself)", 0}}, "a: Undo in OneLibrary");
+        check(!fs::exists(stick.pairsFile()), "a: Undo removes the pairing file");
+        fs::remove_all(stick.root);
+    }
+    // b. No export.pdb: the same in OneLibrary alone.
+    {
+        CrateStick stick(pdbFixtures, olFixture, "onelibrary", Has::Folder, /*pdb=*/false);
+        stick.makeBoth("Crate", "Inner", false);
+        const auto result = stick.save(stick.follow(crate));
+        check(result.error.isEmpty() && result.appliedIds.size() == 1, "b: the save stands: " + result.error.toStdString());
+        is(stick.inOneLibrary(), made, "b: OneLibrary");
+        fs::remove_all(stick.root);
+    }
+    // c. Not there at all: the folder is made, not a playlist, so Inner can
+    //    go into it.
+    {
+        CrateStick stick(pdbFixtures, olFixture, "nothing", Has::Nothing);
+        const auto result = stick.save(stick.follow(crate));
+        check(result.error.isEmpty(), "c: the save stands: " + result.error.toStdString());
+        const Children alone{{"Crate tracks", 2}, {"(itself)", 0}};
+        is(stick.inPdb(), alone, "c: export.pdb");
+        is(stick.inOneLibrary(), alone, "c: OneLibrary");
+        const auto change = stick.follow(inner);
+        assert(change && "Inner is in Engine only");
+        const auto second = stick.save(change);
+        check(second.error.isEmpty(), "c: Inner goes into it: " + second.error.toStdString());
+        const Children whole{{"Crate tracks", 2}, {"Inner", 1}, {"(itself)", 0}};
+        is(stick.inPdb(), whole, "c: export.pdb with Inner");
+        is(stick.inOneLibrary(), whole, "c: OneLibrary with Inner");
+        fs::remove_all(stick.root);
+    }
+    // d. The folder holds a "Crate tracks" Seabass did not make, in
+    //    OneLibrary only: refused, and rekordbox's is not touched either.
+    {
+        CrateStick stick(pdbFixtures, olFixture, "foreign", Has::Folder);
+        infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer)).createPlaylist("Crate", "Crate tracks", false);
+        const std::string before = stick.bytesOf(stick.pdbFile());
+        const auto result = stick.save(stick.follow(crate));
+        check(result.error.contains(QStringLiteral("that Seabass did not make")), "d: refused: " + result.error.toStdString());
+        check(stick.bytesOf(stick.pdbFile()) == before, "d: export.pdb untouched");
+        is(stick.inOneLibrary(), Children{{"Crate tracks", 0}, {"(itself)", 0}}, "d: OneLibrary untouched");
+        check(!fs::exists(stick.pairsFile()), "d: nothing paired");
+        fs::remove_all(stick.root);
+    }
+    // e. A plain playlist "Crate" on the Pioneer side: Inner cannot go into
+    //    it, said in plain words.
+    for (const bool withPdb : {true, false}) {
+        CrateStick stick(pdbFixtures, olFixture, "playlist", Has::Playlist, withPdb);
+        const auto result = stick.save(stick.follow(inner));
+        check(result.error.contains(QStringLiteral("\"Crate\" is a playlist, and a playlist there cannot hold another one")),
+              "e: refused: " + result.error.toStdString());
+        is(stick.inOneLibrary(), Children{{"(playlist)", 0}, {"(itself)", 0}}, "e: OneLibrary untouched");
+        fs::remove_all(stick.root);
+    }
+    // f. "Crate tracks" deleted on the Pioneer side since: matching Engine
+    //    makes it again (an add does not, playlist_edit_changes_test 13d).
+    {
+        CrateStick stick(pdbFixtures, olFixture, "deleted", Has::Folder);
+        stick.makeBoth("Crate", "Inner", false);
+        (void)stick.save(stick.follow(crate));
+        {
+            infrastructure::rekordbox::PdbRowWriter rows(pathToUtf8(stick.pdbFile()));
+            const auto tree = rows.playlistTree();
+            const std::uint32_t child = CrateStick::idIn(tree, CrateStick::idIn(tree, 0, "Crate"), "Crate tracks");
+            check(child != 0, "f: there to delete");
+            if (child != 0) {
+                rows.deletePlaylist(child);
+                assert(rows.commit());
+                infrastructure::onelibrary::OneLibraryCueWriter(pathToUtf8(stick.pioneer)).deletePlaylist("Crate/Crate tracks");
+            }
+        }
+        const auto change = stick.follow(crate);
+        assert(change && "the tracks are in Engine only again");
+        const auto result = stick.save(change);
+        check(result.error.isEmpty(), "f: the save stands: " + result.error.toStdString());
+        is(stick.inPdb(), made, "f: export.pdb");
+        is(stick.inOneLibrary(), made, "f: OneLibrary");
+        check(stick.follow(crate) == nullptr, "f: the next scan finds no difference");
+        fs::remove_all(stick.root);
+    }
+    if (failed == 0) {
+        std::cout << "case 11 (Follow Engine puts the tracks of a playlist that holds playlists into the folder's "
+                     "\"<name> tracks\", or refuses) OK\n";
+    }
+    return failed;
+}
 
 }  // namespace
 
@@ -1282,6 +1565,9 @@ int main(int argc, char **argv)
     std::cout << "case 10 (the scan's choice of one Engine twin is staged with its id, or refused) OK\n";
 
     fs::remove_all(three);
+    if (followEngineIntoFolders(pdbFixtures, olFixture) != 0) {
+        return 1;
+    }
     std::cout << "align_playlist_change_test: all cases passed\n";
     return 0;
 }
