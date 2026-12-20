@@ -719,7 +719,7 @@ LibraryConsistencyScanResult runScanTask(QString format, QString path, QString p
                     if (rekordbox != nullptr) {
                         for (const auto &t : rekordbox->tracks) {
                             for (const auto &m : t.playlists) {
-                                if (m.name == difference.name && !t.filePath.empty()) {
+                                if (m.name == difference.name && !t.filePath.empty()) {  // path-ok: two of this path are refused at Save
                                     inRekordbox.insert(key(t.filePath));
                                 }
                             }

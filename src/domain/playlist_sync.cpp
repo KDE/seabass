@@ -86,7 +86,7 @@ std::vector<std::string> titlesOfMembers(const std::map<std::string, const Track
     std::vector<std::string> titles;
     for (const auto &[k, track] : members) {
         for (const auto &membership : track->playlists) {
-            if (membership.name != playlist || membership.titles.empty()) {
+            if (membership.name != playlist || membership.titles.empty()) {  // path-ok: none when the titles differ
                 continue;
             }
             if (!titles.empty() && titles != membership.titles) {
@@ -368,8 +368,8 @@ std::optional<std::vector<PlaylistAlignment>> alignFromOneEnginePlaylist(
         for (auto &track : catalog.tracks) {
             bool unkeyed = false;
             std::erase_if(track.playlists, [&](const PlaylistMembership &m) {
-                unkeyed = unkeyed || (m.name == difference.name && m.playlistId == 0);
-                return m.name == difference.name && static_cast<std::int64_t>(m.playlistId) != engineId;
+                unkeyed = unkeyed || (m.name == difference.name && m.playlistId == 0);  // path-ok: then by id
+                return m.name == difference.name && static_cast<std::int64_t>(m.playlistId) != engineId;  // path-ok: then by id
             });
             if (unkeyed) {
                 return std::nullopt;

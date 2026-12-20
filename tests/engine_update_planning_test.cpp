@@ -5109,6 +5109,18 @@ int main()
             assert(moved.name == "X" && moved.titles == std::vector<std::string>{"X"});
             assert(tracks[2].playlists[0].titles == (std::vector<std::string>{"X", "Sub"}));
         }
+        // A track whose row gives no playlist id: only the child's own titles
+        // move it, not those of a top-level playlist called "X/X tracks"
+        // (#324).
+        {
+            auto tracks = pioneer.rekordbox;
+            auto lists = seabass::testing::titled(pioneer.rekordboxPlaylists);
+            tracks[0].playlists = {{"X/X tracks", 0, 0, {"X", "X tracks"}}};
+            tracks[1].playlists = {{"X/X tracks", 0, 0, {"X/X tracks"}}};
+            foldTracksChildren(tracks, lists, nullptr, pairs);
+            assert(tracks[0].playlists[0].name == "X" && tracks[0].playlists[0].playlistId == 10);
+            assert(tracks[1].playlists[0].name == "X/X tracks" && tracks[1].playlists[0].playlistId == 0);
+        }
         std::cout << "a tracks child folds back into Engine DJ's playlist; one gone is asked, never removed (#361) OK\n";
     }
 

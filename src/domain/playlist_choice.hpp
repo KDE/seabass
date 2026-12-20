@@ -114,7 +114,7 @@ public:
 private:
     bool reads(const PlaylistMembership &membership) const
     {
-        return membership.name == m_path
+        return membership.name == m_path  // path-ok: holds() and see() go on to the titles
             || (m_path.size() > membership.name.size() && m_path.back() == ')' && m_path.starts_with(membership.name)
                 && !membership.titles.empty() && playlistPathAndPlace(membership) == m_path);
     }

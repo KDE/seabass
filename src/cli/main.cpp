@@ -1460,7 +1460,7 @@ std::string trackLine(const Track &track, const std::string &stickRoot)
 std::string positionIn(const Track &track, const std::string &playlistPath)
 {
     for (const auto &membership : track.playlists) {
-        if (membership.name == playlistPath && membership.position >= 0) {
+        if (membership.name == playlistPath && membership.position >= 0) {  // path-ok: only printed
             return " #" + std::to_string(membership.position);
         }
     }

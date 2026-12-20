@@ -84,7 +84,7 @@ void fillGapsFrom(domain::Track &into, const domain::Track &from)
     for (const auto &membership : from.playlists) {
         const auto known = std::find_if(into.playlists.begin(), into.playlists.end(),
                                         [&membership](const domain::PlaylistMembership &existing) {
-                                            return existing.name == membership.name
+                                            return existing.name == membership.name  // path-ok: with the titles, below
                                                 && (existing.titles == membership.titles || existing.titles.empty()
                                                     || membership.titles.empty());
                                         });

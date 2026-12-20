@@ -643,7 +643,7 @@ PreparedPlaylistExport preparePlaylistExport(const PlaylistExportRequest &reques
                 for (const domain::PlaylistMembership &membership : row.playlists) {
                     const bool ofThisNode = membership.playlistId != 0
                                                 ? membership.playlistId == found.ids.at(format)
-                                                : membership.titles.empty() ? membership.name == foundPath
+                                                : membership.titles.empty() ? membership.name == foundPath  // path-ok: no titles known
                                                                             : membership.titles == found.titles;
                     if (ofThisNode) {
                         entries.emplace_back(membership.position, row.filePath);

@@ -56,6 +56,13 @@ namespace seabass::gui
 namespace
 {
 
+// Whether this is a membership of the playlist listed as `name`. The scan
+// gives two playlists of one path names that differ (nameMemberships()).
+bool listedAs(const domain::PlaylistMembership &membership, const std::string &name)
+{
+    return membership.name == name;  // path-ok: the listed name, one playlist's alone
+}
+
 // `name` under `aliases` ({scanned path: path shown}, every renamed path
 // spelled out, as ScanController::treeAliases() makes it): its new path,
 // or unchanged. Never by a prefix: a title may hold a "/" (#324).
@@ -1237,7 +1244,7 @@ void ScanController::refreshRecordings()
         const std::string playlist = scannedPlaylistName(m_recordingsPlaylist).toStdString();
         for (const domain::Track &track : m_allTracks) {
             const bool inIt = std::any_of(track.playlists.begin(), track.playlists.end(),
-                                          [&playlist](const auto &membership) { return membership.name == playlist; });
+                                          [&playlist](const auto &membership) { return listedAs(membership, playlist); });
             const QString file = QString::fromStdString(track.filePath);
             if (inIt && file.endsWith(QStringLiteral(".flac"), Qt::CaseInsensitive)) {
                 flacs.push_back(track.filePath);
@@ -1577,7 +1584,7 @@ namespace
 std::optional<int> playlistPosition(const domain::Track &track, const std::string &playlistName)
 {
     for (const auto &p : track.playlists) {
-        if (p.name == playlistName) {
+        if (listedAs(p, playlistName)) {
             return p.position;
         }
     }
@@ -1659,7 +1666,7 @@ void ScanController::applyStagedPlaylistEdits(std::vector<domain::Track> &result
         }
         for (size_t k = 0; k < order.size(); ++k) {
             for (auto &membership : result[order[k]].playlists) {
-                if (membership.name == playlistFilter) {
+                if (listedAs(membership, playlistFilter)) {
                     membership.position = static_cast<int>(k);
                 }
             }
@@ -1864,7 +1871,7 @@ void ScanController::applyFilters(bool inPlace)
                     }
                     for (auto &track : result) {
                         for (auto &membership : track.playlists) {
-                            if (membership.name == playlistFilter) {
+                            if (listedAs(membership, playlistFilter)) {
                                 membership.position = at[track.sourceId];
                             }
                         }
@@ -2449,7 +2456,7 @@ QVariantMap ScanController::playlistSummary(const QString &playlist) const
             continue;
         }
         for (const auto &membership : track.playlists) {
-            if (membership.name == name) {
+            if (listedAs(membership, name)) {
                 entries.emplace_back(membership.position, &track);
             }
         }

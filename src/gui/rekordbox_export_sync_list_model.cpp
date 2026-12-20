@@ -71,7 +71,7 @@ QString pathOnStick(const Track &track, const std::string &stickRoot)
 QString positionIn(const Track &track, const std::string &playlistPath)
 {
     for (const auto &membership : track.playlists) {
-        if (membership.name == playlistPath && membership.position >= 0) {
+        if (membership.name == playlistPath && membership.position >= 0) {  // path-ok: only shown
             return QStringLiteral(" #%1").arg(membership.position);
         }
     }
@@ -1607,7 +1607,7 @@ QStringList RekordboxExportSyncListModel::detailsOf(const Row &row) const
                 + q(t.title.empty() ? t.filename : t.title);
             QStringList others;
             for (const auto &membership : t.playlists) {
-                if (membership.name != row.groupPlaylist) {
+                if (membership.name != row.groupPlaylist) {  // path-ok: only shown
                     others << quotedText(membership.name);
                 }
             }

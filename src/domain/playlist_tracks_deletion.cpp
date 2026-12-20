@@ -38,7 +38,7 @@ PlaylistTracksDeletion planPlaylistTracksDeletion(const std::vector<PlaylistCata
                 // Only the playlist itself: a library the delete reaches holds
                 // nothing below it, so a name spelled below it is another
                 // playlist, its own name holding a "/".
-                (!alone && membership.name == playlist ? here : elsewhere) = true;
+                (!alone && membership.name == playlist ? here : elsewhere) = true;  // path-ok: the caller refuses a library with two of this path
             }
             if (track.filePath.empty()) {
                 withoutFile += here ? 1 : 0;

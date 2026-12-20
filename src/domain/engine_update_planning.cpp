@@ -4119,11 +4119,21 @@ std::vector<PlaylistTracksChild> foldTracksChildren(std::vector<Track> &rekordbo
             continue;
         }
         const std::string childPath = child->path;
+        const std::vector<std::string> childTitles = child->titles;
+        // By the titles where both are known: another playlist can have the
+        // child's path (#324).
+        const auto isChild = [&](const PlaylistMembership &membership) {
+            if (membership.playlistId != 0) {
+                return membership.playlistId == childId;
+            }
+            return membership.titles.empty() || childTitles.empty() ? membership.name == childPath  // path-ok: no titles known
+                                                                    : membership.titles == childTitles;
+        };
         const std::string folderPath = folder->path;
         const std::vector<std::string> folderTitles = folder->titles;
         for (auto &track : rekordbox) {
             for (auto &membership : track.playlists) {
-                if (membership.playlistId == childId || (membership.playlistId == 0 && membership.name == childPath)) {
+                if (isChild(membership)) {
                     membership.name = folderPath;
                     membership.playlistId = folderId;
                     membership.titles = folderTitles;

@@ -16,6 +16,10 @@
 // forms; and s[n] == '/' or c == '/' in a hand-written splitting loop. A line that carries "// path-ok: <reason>" on the same line as the code
 // is exempt; the reason is required.
 //
+// It also finds a track's membership (PlaylistMembership) compared by its
+// `name` alone, which is that joined string: two playlists can have it.
+// Compare the id or the titles, or say on the line why the name will do.
+//
 // Files that already had hits when the test was written are on the
 // allowlist below, with their number of hits. The list may only shrink:
 // more hits than listed fails, and so do fewer, so that the entry is
@@ -30,6 +34,7 @@
 #include <iostream>
 #include <map>
 #include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -101,6 +106,26 @@ const std::vector<std::regex> &patterns()
     return all;
 }
 
+// `x.name == y` and `y != x.name`, for every x that is a PlaylistMembership
+// in this file: declared as one, or the variable of a loop over a track's
+// `playlists`.
+std::vector<std::regex> membershipPatterns(const std::vector<std::string> &lines)
+{
+    static const std::regex declared(R"(\bPlaylistMembership\s*&\s*(\w+))");
+    static const std::regex looped(R"(\bfor\s*\([^:;]*?(\w+)\s*:\s*[^;]*\bplaylists\))");
+    std::set<std::string> names{"membership"};
+    for (const std::string &line : lines) {
+        if (std::smatch found; std::regex_search(line, found, declared) || std::regex_search(line, found, looped)) {
+            names.insert(found[1].str());
+        }
+    }
+    std::vector<std::regex> all;
+    for (const std::string &name : names) {
+        all.emplace_back("\\b" + name + R"((\.|->)name\s*[!=]=|[!=]=\s*)" + name + R"((\.|->)name\b)");
+    }
+    return all;
+}
+
 // "// path-ok: reason" on the same line, after the last "//" of the line;
 // a reason is required.
 bool hasMarker(const std::string &line)
@@ -152,11 +177,15 @@ int main()
             continue;
         }
         const std::string relative = seabass::pathToGenericUtf8(entry.path().lexically_relative(sourceDir));
+        std::vector<std::regex> searched = patterns();
+        for (std::regex &pattern : membershipPatterns(lines)) {
+            searched.push_back(std::move(pattern));
+        }
         for (std::size_t i = 0; i < lines.size(); ++i) {
             if (isCommentLine(lines[i]) || hasMarker(lines[i])) {
                 continue;
             }
-            for (const std::regex &pattern : patterns()) {
+            for (const std::regex &pattern : searched) {
                 if (std::regex_search(lines[i], pattern)) {
                     hitsByFile[relative].push_back({static_cast<int>(i) + 1, trimmed(lines[i])});
                     break;
@@ -177,14 +206,14 @@ int main()
             continue;
         }
         failed = true;
-        std::cerr << "FAIL: " << file << " has " << hits.size() << " place(s) that split a path on \"/\" in a file about "
-                  << "playlists (allowed: " << limit << "):\n";
+        std::cerr << "FAIL: " << file << " has " << hits.size() << " place(s) that split a playlist's path on \"/\" "
+                  << "or compare a playlist by its name alone (allowed: " << limit << "):\n";
         for (const Hit &hit : hits) {
             std::cerr << "  " << file << ":" << hit.line << ": " << hit.text << "\n";
         }
         std::cerr << "  Why: a playlist is addressed by (library, playlist id) or by a list of names. A joined \"/\" string "
                      "breaks on a name that contains \"/\" and cannot tell two playlists with the same path apart.\n"
-                  << "  Next: use the playlist id or PlaylistPath. If the string is a file path or display only, "
+                  << "  Next: use the playlist id, its titles or PlaylistPath. If the string is a file path or display only, "
                      "add \"// path-ok: <reason>\" on that line.\n";
     }
     for (const auto &[file, limit] : allowlist()) {
