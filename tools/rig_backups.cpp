@@ -184,6 +184,13 @@ struct Page
     Page(const fs::path &mount, const fs::path &backups)
     {
         QObject::connect(&controller, &StickBackupController::previewChanged, [this] { ++previews; });
+        // What each run said when it ended, success or not: the page's
+        // error is the next preview's by the time it comes to rest.
+        QObject::connect(&controller, &StickBackupController::actionFeedback, [this](const QString &message, bool isError) {
+            ++outcomes;
+            lastOutcome = message.toStdString();
+            lastOutcomeFailed = isError;
+        });
         controller.configure(QString::fromLatin1(Label), pathToQString(mount / "PIONEER"), pathToQString(mount / "Engine Library"),
                              pathToQString(backups));
         settle(0);
@@ -220,6 +227,9 @@ struct Page
 
     StickBackupController controller;
     int previews = 0;
+    int outcomes = 0;
+    std::string lastOutcome;
+    bool lastOutcomeFailed = false;
 };
 
 // ---- FB10 ----------------------------------------------------------------------
@@ -394,6 +404,7 @@ void pulledOrSwapped(Check &check, const fs::path &fixture)
             Page page(mount, backups);
             need(page.offersBackUp(), "the page offers Back Up Now: " + page.controller.lastBackup().value("error").toString().toStdString());
             const int previews = page.previews;
+            const int outcomes = page.outcomes;
             page.controller.backUp();
             const bool writing = waitUntil(
                 [&] {
@@ -401,21 +412,32 @@ void pulledOrSwapped(Check &check, const fs::path &fixture)
                     return !page.controller.busy() || fs::file_size(archive, ec) > before.size() + (4u << 20);
                 },
                 60);
-            cut = writing && page.controller.busy();
-            if (cut) {
+            const bool pulled = writing && page.controller.busy();
+            if (pulled) {
                 fs::rename(mount, away);
                 if (swapped) {
                     fs::rename(other, mount);
                 }
             }
             page.settle(previews);
-            said = page.error();
-            std::cout << "  " << name << ", attempt " << attempt << ": " << (cut ? "in the middle; the page says: " + said : "too late")
+            // Still busy at the pull is not yet cut: the run's last step
+            // commits after every read, and a run that got there finished
+            // (its archive rightly changed). Only a run that failed was
+            // cut, and what it said is its own outcome, not the preview's
+            // after it.
+            const bool failed = page.outcomes > outcomes && page.lastOutcomeFailed;
+            const bool finished = pulled && !failed;
+            cut = pulled && failed;
+            said = cut ? page.lastOutcome : std::string();
+            std::cout << "  " << name << ", attempt " << attempt << ": "
+                      << (cut        ? "in the middle; the backup says: " + said
+                          : finished ? "too late, the backup finished before the pull: " + page.lastOutcome
+                                     : "too late")
                       << std::endl;
-            if (cut && swapped) {
+            if (pulled && swapped) {
                 fs::rename(mount, other);
             }
-            if (cut) {
+            if (pulled) {
                 fs::rename(away, mount);
             }
         }
