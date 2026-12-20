@@ -91,8 +91,8 @@ int main(int argc, char **argv)
         pdb.appendPlaylistEntries(pdb.createPlaylist(odd, "Kid", false), {rows[0]});
         pdb.appendPlaylistEntries(pdb.createPlaylist(0, "Odd/Kid", false, std::nullopt, /*titleMayHoldSlash=*/true), {rows[1]});
         // One in each library.
-        const auto far = pdb.createPlaylist(0, "Far", true);
-        pdb.appendPlaylistEntries(pdb.createPlaylist(far, "Kid", false), {rows[0]});
+        const auto farFolder = pdb.createPlaylist(0, "Far", true);
+        pdb.appendPlaylistEntries(pdb.createPlaylist(farFolder, "Kid", false), {rows[0]});
         pdb.appendPlaylistEntries(pdb.createPlaylist(0, "Only", false), {rows[2]});
         require(pdb.commit(), "rekordbox's playlists are written");
         auto db = djinterop::engine::load_database(stick.engineUtf8());
