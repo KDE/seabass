@@ -2250,10 +2250,10 @@ int main()
 
         // A reading the cues only resemble (40 ms off, inside half a
         // beat): the stored cues stay, and so does their list.
-        Track near = track;
-        near.cues = {hotCue(1, 32040.0), hotCue(2, 60040.0)};
-        near.datCues = std::vector<CuePoint>{hotCue(1, 31000.0), hotCue(2, 59000.0)};
-        backUp(near, CatalogNew);
+        Track resembling = track;
+        resembling.cues = {hotCue(1, 32040.0), hotCue(2, 60040.0)};
+        resembling.datCues = std::vector<CuePoint>{hotCue(1, 31000.0), hotCue(2, 59000.0)};
+        backUp(resembling, CatalogNew);
         list = keptList();
         assert(list && std::abs(list->at(0).positionMs - 31948.0) < 0.5 && "a resembling reading leaves the list");
 
