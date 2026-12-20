@@ -182,6 +182,56 @@ int main()
         hubWithPorts(devices, 2, 5000, {{1, ""}, {2, "hotplug"}});
         check(fasterUsbSocketExists(devices, "1-1", 480) == std::optional<bool>(true), "one told hotplug socket is enough");
     }
+    // Frame's real sysfs (#351), read-only copy of what it holds: version has
+    // a leading space, a port's connect_type may be "not used" with a space,
+    // and root hubs 2/4/6/8 are SuperSpeed+ at 10000.
+    {
+        const fs::path devices = scratch / "frame" / "devices";
+        for (const int bus : {1, 3, 5, 7}) {
+            write(devices / ("usb" + std::to_string(bus)) / "version", " 2.00");
+        }
+        for (const int bus : {2, 4, 6, 8}) {
+            write(devices / ("usb" + std::to_string(bus)) / "version", " 3.10");
+        }
+        hubWithPorts(devices, 1, 480,
+                     {{1, "hotplug"}, {2, "hotplug"}, {3, "hotplug"}, {4, "hardwired"}, {5, "hardwired"}});
+        hubWithPorts(devices, 2, 10000, {{1, "hotplug"}, {2, "hotplug"}});
+        hubWithPorts(devices, 3, 480, {{1, "hardwired"}});
+        hubWithPorts(devices, 4, 10000, {{1, "not used"}});
+        hubWithPorts(devices, 5, 480, {{1, "hotplug"}});
+        hubWithPorts(devices, 6, 10000, {{1, "hotplug"}});
+        hubWithPorts(devices, 7, 480, {{1, "hotplug"}});
+        hubWithPorts(devices, 8, 10000, {{1, "hotplug"}});
+        pair(devices, 1, 2, 1);
+        pair(devices, 1, 2, 2);
+        pair(devices, 5, 6, 1);
+        pair(devices, 7, 8, 1);
+
+        // "Disk 20" on 6-1 and 8-1: USB 3.20, 5000, with a BOS holding the
+        // USB 2.0 extension (02) and SuperSpeed (03).
+        const std::vector<std::uint8_t> diskBos{0x05, 0x0f, 0x16, 0x00, 0x02, 0x07, 0x10, 0x02, 0x06, 0x00, 0x00, 0x00,
+                                                0x0a, 0x10, 0x03, 0x00, 0x0e, 0x00, 0x03, 0x00, 0x00, 0x00};
+        for (const char *disk : {"6-1", "8-1"}) {
+            write(devices / disk / "version", " 3.20");
+            write(devices / disk / "speed", "5000");
+            writeBytes(devices / disk / "bos_descriptors", diskBos);
+            check(usbGenerationOf(devices / disk) == Gen::UsbThreeCapable, std::string("Disk 20 on ") + disk + " can do USB 3");
+        }
+        // A wireless dongle on 1-5: 2.10 with only the USB 2.0 extension.
+        write(devices / "1-5" / "version", " 2.10");
+        write(devices / "1-5" / "speed", "480");
+        writeBytes(devices / "1-5" / "bos_descriptors", {0x05, 0x0f, 0x0c, 0x00, 0x01, 0x07, 0x10, 0x02, 0x00, 0x00, 0x00, 0x00});
+        check(usbGenerationOf(devices / "1-5") == Gen::UsbTwoOnly, "a 2.10 device with no SuperSpeed capability is not USB 3");
+
+        // A USB 2 stick in 1-5's socket (hardwired, no peer): the SuperSpeed sockets are faster.
+        check(fasterUsbSocketExists(devices, "1-5", 480) == std::optional<bool>(true), "from a USB 2 socket: a faster one exists");
+        // In 1-1 (a connector with a peer): the other connectors are faster, that one is not counted twice.
+        check(fasterUsbSocketExists(devices, "1-1", 480) == std::optional<bool>(true), "from connector 1: connector 2 is faster");
+        // At 5000 on bus 6: the 10000 hubs 2, 4 and 8 are faster; bus 8's socket is another.
+        check(fasterUsbSocketExists(devices, "6-1", 5000) == std::optional<bool>(true), "5000 on bus 6: bus 8's socket is faster");
+        // Nothing is faster than the fastest hub.
+        check(fasterUsbSocketExists(devices, "2-1", 10000) == std::optional<bool>(false), "at 10000 nothing is faster");
+    }
     check(fasterUsbSocketExists(scratch / "missing", "1-1", 480) == std::optional<bool>(false), "no sysfs: nothing to point at");
 
     if (failures != 0) {
