@@ -465,14 +465,23 @@ TestCase {
     }
 
     // A narrow window: the name and the badges keep their room, and the
-    // text shortens into what is left instead of running over them.
+    // text shortens into what is left instead of running over them. The
+    // row is sized from the label's own implicitWidth, not a fixed width:
+    // at a fixed 560 the text just fits with some fonts, so whether it
+    // gets cut there depends on the machine's font.
     function test_aSlowEjectInANarrowRowShortensInsteadOfOverlapping() {
         const media = fakeMediaController({busy: true, busyDevicePath: "/dev/sdb1", busyIsUnmount: true});
         const row = makeRow(makeStick({label: "A-LONGER-STICK-NAME"}),
-                            {mediaController: media, slowEjectMs: 10}, 560);
+                            {mediaController: media, slowEjectMs: 10});
         const label = named(row, "slowEjectLabel");
         tryCompare(label, "visible", true);
         waitForPolish(row);
+        // Narrow the row until only half of the text fits: whatever the
+        // font measures, the text must shorten on every machine. The
+        // relayout runs on render, not on polish alone.
+        row.width -= label.roomLeft - label.implicitWidth / 2;
+        row.parent.width = row.width + 2 * Theme.pageMargin;
+        waitForRendering(row);
         compare(label.elide, Text.ElideRight);
         verify(label.width > 0, "this row has room for part of the text");
         verify(label.width < label.implicitWidth,
