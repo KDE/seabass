@@ -25,6 +25,12 @@ import "WheelStep.js" as WheelStep
 // and saved through the host's "Sync Engine" lands, the page analyses
 // again and offers Undo. One left line. Screenshots when
 // SEABASS_SCREENSHOT_DIR is set.
+//
+// Split in two on 2026-12-20 (the rows from the fifteenth case on are in
+// tst_RekordboxExportSyncRows.qml): one file of 27 cases took 263 s to 335 s
+// per style lane. The read-only cases share one copy of the fixture, so the
+// process-wide catalog cache serves each analysis after the first; the one
+// case that saves takes a copy of its own.
 TestCase {
     id: testCase
     name: "RekordboxExportSyncPage"
@@ -93,11 +99,33 @@ TestCase {
     }
 
     // withCovers: every Engine track names one real cover on the copy
-    // (StickFixture::stickCopyWithEngineCovers).
-    function openOnAFreshCopy(withCovers) {
-        const stick = withCovers ? stickFixture.stickCopyWithEngineCovers(testCase.fixtureRoot)
-                                 : stickFixture.stickCopy(testCase.fixtureRoot);
-        verify(stick.length > 0, "the fixture must copy");
+    // (StickFixture::stickCopyWithEngineCovers). fresh: a copy of its own,
+    // for a test that saves to the stick -- every other test shares one
+    // copy per variant, so the process-wide catalog cache serves each
+    // analysis after the first from RAM instead of re-reading the stick
+    // (a copy of the fixture costs several seconds here, and this file
+    // opens a page nineteen times).
+    property string sharedStick: ""
+    property string sharedStickWithCovers: ""
+    function openOnAFreshCopy(withCovers, fresh) {
+        let stick;
+        if (fresh) {
+            stick = withCovers ? stickFixture.stickCopyWithEngineCovers(testCase.fixtureRoot)
+                               : stickFixture.stickCopy(testCase.fixtureRoot);
+            verify(stick.length > 0, "the fixture must copy");
+        } else if (withCovers) {
+            if (sharedStickWithCovers === "") {
+                sharedStickWithCovers = stickFixture.stickCopyWithEngineCovers(testCase.fixtureRoot);
+                verify(sharedStickWithCovers.length > 0, "the fixture must copy");
+            }
+            stick = sharedStickWithCovers;
+        } else {
+            if (sharedStick === "") {
+                sharedStick = stickFixture.stickCopy(testCase.fixtureRoot);
+                verify(sharedStick.length > 0, "the fixture must copy");
+            }
+            stick = sharedStick;
+        }
         const page = createTemporaryObject(pageComponent, testCase,
             {rekordboxPath: stick + "/PIONEER", enginePath: stick + "/Engine Library"});
         verify(page !== null, "the page must instantiate");
@@ -543,7 +571,9 @@ TestCase {
     }
 
     function test_aSmallSelectionSavedThroughTheHost() {
-        const page = openOnAFreshCopy();
+        // Saves to the stick: on a copy of its own, so the shared one the
+        // other tests read stays as the fixture made it.
+        const page = openOnAFreshCopy(false, true);
         for (const name of ["playlists", "tracksToAdd", "tracksToRemove", "membership", "metadataToEngine",
                             "cuesToEngine", "restoresToRekordbox"]) {
             page.controller.setSectionIncluded(name, false);
@@ -816,96 +846,9 @@ TestCase {
 
     // One left line: the breadcrumb, the intro, a section header's box
     // and a row's box all start at the page margin.
-    function test_oneLeftLine() {
-        const page = openOnAFreshCopy();
-        const crumb = findChild(page.header, "breadcrumb");
-        compare(leftOf(page, crumb), Theme.pageMargin);
-        compare(leftOf(page, findChild(page.header, "introLabel")), Theme.pageMargin);
-        compare(leftOf(page, findChild(page.header, "legendChip")), Theme.pageMargin);
-        compare(leftOf(page, listOf(page)), Theme.pageMargin);
-        const header = sectionHeader(page, "membership");
-        const sectionBox = findChild(header, "sectionCheck_membership");
-        compare(leftOf(page, sectionBox.indicator), Theme.pageMargin);
-        const create = createRow(page);
-        compare(leftOf(page, findChild(rowItem(page, create), "rowCheck").indicator), Theme.pageMargin);
-        // Their padding is every side's, under any style: FluentWinUI3 sets
-        // leftPadding itself, which outweighs a plain `padding: 0`, and put
-        // both boxes 4 px off the line on Windows.
-        for (const control of [sectionBox, findChild(rowItem(page, create), "rowCheck"),
-                               findChild(header, "sectionChevron")]) {
-            verify(control !== null);
-            compare([control.leftPadding, control.rightPadding, control.topPadding, control.bottomPadding].join(),
-                    "0,0,0,0", control.objectName + "'s padding");
-        }
-        // A row gap between the box and the chip, and the section's title
-        // over its rows' chips.
-        const chip = findChild(rowItem(page, create), "directionChip");
-        const box = findChild(rowItem(page, create), "rowCheck");
-        verify(leftOf(page, chip) - (leftOf(page, box.indicator) + box.indicator.width) >= Theme.rowSpacing,
-               "chip at " + leftOf(page, chip) + ", box ends at " + (leftOf(page, box.indicator) + box.indicator.width));
-        compare(leftOf(page, findChild(sectionHeader(page, "membership"), "sectionTitle")),
-                leftOf(page, findChild(rowItem(page, firstRowWhere(page, (i) => rowData(page, i, "section") === "membership")),
-                                       "directionChip")));
-        // A section without a box puts its title on the line.
-        compare(leftOf(page, findChild(sectionHeader(page, "conflicts"), "sectionTitle")), Theme.pageMargin);
-        // Every title in one column, whatever the row carries.
-        const kept = firstRowWhere(page, (i) => rowData(page, i, "section") === "engineOwnKept");
-        page.toggleSection("engineOwnKept");
-        compare(leftOf(page, findChild(rowItem(page, kept), "rowTitle")),
-                leftOf(page, findChild(rowItem(page, create), "rowTitle")));
-        compare(leftOf(page, findChild(rowItem(page, 0), "rowTitle")), leftOf(page, findChild(rowItem(page, create), "rowTitle")));
-    }
-
     // A track's row shows its cover where the model names one, the
     // placeholder square where it names none; a playlist's row leaves the
     // slot empty; the titles stay in one column either way.
-    function test_trackRowsShowTheirCovers() {
-        const page = openOnAFreshCopy(true);
-        // A conflict about an Engine row rekordbox no longer lists:
-        // Engine's copy, so Engine's cover.
-        const first = firstRowWhere(page, (i) => rowData(page, i, "kind") === "conflict" && rowData(page, i, "hasTrack"));
-        verify(first >= 0);
-        const url = rowData(page, first, "artworkPath");
-        verify(url.indexOf("file:") === 0, url);
-        verify(url.indexOf("seabass-test-cover.png") > 0, url);
-        let item = rowItem(page, first);
-        const slot = findChild(item, "rowCoverSlot");
-        verify(slot.visible);
-        const art = findChild(item, "rowArtwork");
-        compare(art.source.toString(), url);
-        tryCompare(art, "showing", "source", 5000, "the cover loads");
-        verify(findChild(art, "artworkImage").sourceSize.width > 0, "decoded at the size it is drawn");
-        compare(slot.width, page.coverSide);
-        // A membership's track is rekordbox's, whose cover the fixture
-        // names but does not have (the anonymizer strips the images): the
-        // load fails and the placeholder square shows, never a broken frame.
-        const member = firstRowWhere(page, (i) => rowData(page, i, "kind") === "addMember");
-        const memberUrl = rowData(page, member, "artworkPath");
-        verify(memberUrl.indexOf("/PIONEER/Artwork/") > 0, memberUrl);
-        item = rowItem(page, member);
-        verify(findChild(item, "rowCoverSlot").visible, "the placeholder square");
-        const memberArt = findChild(item, "rowArtwork");
-        compare(memberArt.source.toString(), memberUrl);
-        tryCompare(memberArt, "sourceFailed", true, 5000, "the named file is not there");
-        compare(memberArt.showing, "");
-        // A playlist's row: no slot drawn, its title in the same column.
-        const create = createRow(page);
-        compare(rowData(page, create, "hasTrack"), false);
-        compare(rowData(page, create, "artworkPath"), "");
-        const createItem = rowItem(page, create);
-        compare(findChild(createItem, "rowCoverSlot").visible, false);
-        compare(leftOf(page, findChild(createItem, "rowTitle")), leftOf(page, findChild(rowItem(page, member), "rowTitle")));
-        if (screenshotDir && screenshotDir.length > 0) {
-            listOf(page).positionViewAtBeginning();
-            const headerDetails = findChild(page.header, "headerDetails");
-            tryVerify(() => headerDetails.visible && headerDetails.height === headerDetails.implicitHeight, 2000);
-            tryCompare(findChild(rowItem(page, first), "rowArtwork"), "showing", "source", 5000);
-            waitForRendering(page);
-            wait(300);
-            grabImage(page).save(screenshotDir + "/rekordbox-export-sync-page-covers.png");
-        }
-    }
-
     // Rows of each section the view shows (rowsModel's "shown" group),
     // and whether every one of them is drawn: by section name.
     function shownBySection(page) {
@@ -974,28 +917,6 @@ TestCase {
     }
 
     // Each section by itself, on the fixture.
-    function test_everySectionFoldsAndUnfoldsToItsRows() {
-        const page = openOnAFreshCopy();
-        const counts = page.controller.sectionCounts;
-        const shown = shownBySection(page);
-        for (const name of page.sectionOrder) {
-            compare(shown[name] || 0, expectedShown(page, name, counts[name] || 0), name + " at the start");
-        }
-        foldEverySectionAndBack(page);
-        // And with an answer's rows after the conflicts: every conflict
-        // answered toward rekordbox adds removal rows to their section.
-        page.controller.resolveAllConflicts(true);
-        tryVerify(() => (page.controller.sectionCounts["tracksToRemove"] || 0) > 0, 2000);
-        wait(50);
-        const answered = page.controller.sectionCounts;
-        const shownAnswered = shownBySection(page);
-        for (const name of page.sectionOrder) {
-            compare(shownAnswered[name] || 0, expectedShown(page, name, answered[name] || 0),
-                    name + " after the answers");
-        }
-        foldEverySectionAndBack(page);
-    }
-
     // The same on rows built by hand (StickFixture's), where the small
     // sections hold several rows each: four playlist rows, three cue
     // rows. A stand-in for the controller hands them to the page.
@@ -1048,55 +969,6 @@ TestCase {
             function undoLastOperation() {}
         }
     }
-    function test_everySectionFoldsAndUnfoldsOnHandBuiltRows() {
-        const fake = createTemporaryObject(fakeControllerComponent, testCase,
-                                           {rows: stickFixture.handBuiltExportSyncRows()});
-        const page = createTemporaryObject(pageComponent, testCase, {controller: fake});
-        verify(page !== null);
-        waitForRendering(page);
-        compare(fake.sectionCounts["playlists"], 4);
-        compare(fake.sectionCounts["cuesToEngine"], 3);
-        const shown = shownBySection(page);
-        for (const name of page.sectionOrder) {
-            compare(shown[name] || 0, expectedShown(page, name, fake.sectionCounts[name] || 0), name + " at the start");
-        }
-        foldEverySectionAndBack(page);
-        // Through the header, as a person does it: fold Playlists, then
-        // open it again from its chevron.
-        mouseClick(findChild(sectionHeader(page, "playlists"), "sectionChevron"));
-        compare(shownBySection(page)["playlists"], 1);
-        mouseClick(findChild(sectionHeader(page, "playlists"), "sectionChevron"));
-        compare(shownBySection(page)["playlists"], 4, "Playlists opens to its four rows");
-        mouseClick(findChild(sectionHeader(page, "cuesToEngine"), "sectionTitle"));
-        mouseClick(findChild(sectionHeader(page, "cuesToEngine"), "sectionTitle"));
-        compare(shownBySection(page)["cuesToEngine"], 3, "Cues to Engine DJ opens to its three rows");
-        // Every section folded through its header, then each opened again.
-        for (const name of page.sectionOrder) {
-            if ((fake.sectionCounts[name] || 0) > 0 && !page.isCollapsed(name)) {
-                mouseClick(findChild(sectionHeader(page, name), "sectionChevron"));
-            }
-        }
-        for (const name of page.sectionOrder) {
-            const count = fake.sectionCounts[name] || 0;
-            if (count === 0) {
-                continue;
-            }
-            compare(shownBySection(page)[name], 1, name + " folded");
-            mouseClick(findChild(sectionHeader(page, name), "sectionChevron"));
-            compare(page.isCollapsed(name), false, name + " opened");
-            compare(shownBySection(page)[name], count, name + " opens to its rows");
-            const first = firstRowWhere(page, (i) => rowData(page, i, "section") === name);
-            for (let i = first; i < first + count; ++i) {
-                const item = rowItem(page, i);
-                verify(item.visible && item.height > 0, name + " row " + i + " is drawn");
-                // Drawn as itself: the delegate's section and title are
-                // the model's for that row.
-                compare(item.section, name, "row " + i + "'s delegate says its section");
-                compare(item.title, rowData(page, i, "title"), "row " + i + "'s delegate shows its title");
-            }
-        }
-    }
-
     // The page's "shown" group (rowsModel): the rows the view holds.
     function shownGroup(page) {
         const groups = page.rowsModel.groups;
@@ -1146,37 +1018,6 @@ TestCase {
     // of 3089 back out of the middle and the end, and the view's anchor
     // jumped. The view must only ever gain rows while the page opens: it
     // holds nothing it then loses.
-    function test_theViewNeverLosesARowDuringTheOpen() {
-        const opened = openOnLargeRows();
-        const page = opened.page;
-        const list = listOf(page);
-        const shown = shownGroup(page);
-        verify(shown !== null);
-        compare(shown.count, 0);
-        const counts = [];
-        const positions = [];
-        const onCount = () => counts.push(shown.count);
-        const onMove = () => positions.push(Math.round(list.contentY) + "/" + Math.round(list.originY));
-        shown.countChanged.connect(onCount);
-        list.contentYChanged.connect(onMove);
-        list.originYChanged.connect(onMove);
-        fillLargeRows(opened);
-        shown.countChanged.disconnect(onCount);
-        list.contentYChanged.disconnect(onMove);
-        list.originYChanged.disconnect(onMove);
-        const total = expectedShownTotal(page);
-        console.log("rows " + page.rowsModel.items.count + ", shown at the end " + total + ", shown over the open: "
-                    + JSON.stringify(counts) + ", contentY/originY over the open: " + JSON.stringify(positions));
-        compare(page.rowsModel.items.count, 3060);
-        compare(total, 3060 - 1297, "1297 rows folded away at the start");
-        verify(counts.length > 0, "the view took the rows");
-        for (let i = 1; i < counts.length; ++i) {
-            verify(counts[i] >= counts[i - 1], "the view lost rows during the open: " + JSON.stringify(counts));
-        }
-        verify(Math.max(...counts) <= total, "the view held rows a fold then took out: " + JSON.stringify(counts));
-        compare(list.count, total);
-    }
-
     // At the top: the list at its origin, the first section's header at
     // the top of the view and the first row of it under that header.
     function expectAtTheTop(page, when) {
@@ -1195,316 +1036,23 @@ TestCase {
     }
     // The page opens at the top, and comes back to it every time its rows
     // are analysed again, a fold changed by hand kept by name.
-    function test_opensAtTheTopAndStaysThereThroughAReset() {
-        const opened = openOnLargeRows();
-        const page = opened.page;
-        const list = listOf(page);
-        fillLargeRows(opened);
-        console.log("after the open: contentY " + list.contentY + ", originY " + list.originY);
-        expectAtTheTop(page, "on open");
-        // Engine's own opened by hand, the list scrolled down it, then the
-        // rows analysed again.
-        page.toggleSection("engineOwnKept");
-        compare(shownBySection(page)["engineOwnKept"], 1000);
-        const kept = firstRowWhere(page, (i) => rowData(page, i, "section") === "engineOwnKept");
-        list.positionViewAtIndex(page.viewIndexOf(kept), ListView.Beginning);
-        waitForRendering(list);
-        verify(list.contentY > list.originY + 1000, "scrolled down: " + list.contentY);
-        const group = shownGroup(page);
-        const counts = [];
-        const onCount = () => counts.push(group.count);
-        group.countChanged.connect(onCount);
-        fillLargeRows(opened);
-        group.countChanged.disconnect(onCount);
-        console.log("after the second reset: contentY " + list.contentY + ", originY " + list.originY
-                    + ", shown over the reset: " + JSON.stringify(counts));
-        verify(counts.every((count) => count <= expectedShownTotal(page)),
-               "the view held rows a fold then took out: " + JSON.stringify(counts));
-        expectAtTheTop(page, "analysed again");
-        compare(page.isCollapsed("engineOwnKept"), false, "the hand's fold holds");
-        const shown = shownBySection(page);
-        compare(shown["engineOwnKept"], 1000);
-        compare(shown["engineOnlyPlaylists"], 1, "still folded");
-        compare(shown["notAdded"], 1, "still folded");
-        compare(shown["membership"], 600);
-    }
-
     // A cue row, opened, draws each copy's cues on its waveform as Sync
     // Cue Points does: rekordbox's and Engine's side by side, the copy the
     // save writes marked as the target. Closed, it draws none; a
     // membership row draws none even open.
-    function test_aCueRowShowsBothCopiesCuesWhenOpened() {
-        const page = openOnAFreshCopy();
-        const cueRow = firstRowWhere(page, (i) => rowData(page, i, "section") === "cuesToEngine");
-        verify(cueRow >= 0, "the fixture has cues to Engine DJ");
-        const sides = rowData(page, cueRow, "cueSides");
-        compare(sides.length, 2);
-        compare(sides[0].side, "rekordbox");
-        compare(sides[1].side, "engine");
-        compare(sides[1].written, true, "cues to Engine DJ write Engine DJ's copy");
-        let item = rowItem(page, cueRow);
-        compare(findChild(item, "cueStrips").visible, false, "closed: no strips");
-        mouseClick(findChild(item, "rowTitle"));
-        item = rowItem(page, cueRow);
-        const strips = findChild(item, "cueStrips");
-        verify(strips.visible);
-        const built = findChildrenWhere(strips, (o) => o.objectName === "cueStrip");
-        compare(built.length, 2, "one strip per copy");
-        const waveforms = findChildrenWhere(strips, (o) => o.objectName === "cueStripWaveform");
-        compare(waveforms.length, 2);
-        let markers = 0;
-        for (let i = 0; i < 2; ++i) {
-            compare(waveforms[i].format, sides[i].side);
-            // Every cue of that copy is a marker on its strip.
-            compare(waveforms[i].cueData.length, sides[i].cues.length, sides[i].side + "'s cues on its strip");
-            markers += waveforms[i].cueData.length;
-            verify(waveforms[i].height >= 40);
-        }
-        verify(markers > 0, "the strips carry markers");
-        const texts = findChildrenWhere(strips, (o) => o.objectName === "cueStripText").map((o) => o.text);
-        compare(texts, [sides[0].cueText, sides[1].cueText]);
-        verify(texts[1].indexOf("gains") >= 0 || texts[1].indexOf("loses") >= 0, texts[1]);
-        if (screenshotDir && screenshotDir.length > 0) {
-            listOf(page).positionViewAtIndex(page.viewIndexOf(cueRow), ListView.Beginning);
-            waitForRendering(page);
-            wait(300);
-            grabImage(page).save(screenshotDir + "/rekordbox-export-sync-page-cue-row-open.png");
-        }
-        // A membership row: nothing to draw, open or not.
-        const member = firstRowWhere(page, (i) => rowData(page, i, "section") === "membership");
-        compare(rowData(page, member, "cueSides").length, 0);
-        mouseClick(findChild(rowItem(page, member), "rowTitle"));
-        const memberItem = rowItem(page, member);
-        compare(findChild(memberItem, "cueStrips").visible, false);
-        compare(findChildrenWhere(memberItem, (o) => o.objectName === "cueStrip").length, 0);
-    }
-
     // A section folds from its chevron or its title: its rows are gone
     // and the next section moves up; the header stays with its count.
     // Engine's own and the refused adds start folded. A fold is kept by
     // name while the list is analysed again.
-    function test_sectionsFold() {
-        const page = openOnAFreshCopy();
-        compare(page.isCollapsed("engineOwnKept"), true);
-        compare(page.isCollapsed("notAdded"), true);
-        compare(page.isCollapsed("engineOnlyPlaylists"), true);
-        compare(page.isCollapsed("conflicts"), false);
-        compare(page.isCollapsed("membership"), false);
-        compare(findChild(sectionHeader(page, "engineOwnKept"), "sectionChevron").iconName, "arrow-right");
-        // What the two never-written sections are, beside their counts.
-        const keptNote = findChild(sectionHeader(page, "engineOwnKept"), "sectionNote");
-        compare(keptNote.text, "Engine DJ's own changes. Nothing here is written; Sync Cue Points syncs them back to "
-                + "rekordbox.");
-        verify(Qt.colorEqual(String(keptNote.color), String(Theme.textMuted)));
-        const onlyHeader = sectionHeader(page, "engineOnlyPlaylists");
-        compare(findChild(onlyHeader, "sectionTitle").text, "Playlists only Engine DJ has");
-        compare(findChild(onlyHeader, "sectionNote").text,
-                "rekordbox has no playlist of this name; nothing is written, and nothing is removed");
-        const countLabel = findChild(onlyHeader, "sectionCount");
-        verify(findChild(onlyHeader, "sectionNote").mapToItem(onlyHeader, 0, 0).x
-               < countLabel.mapToItem(onlyHeader, 0, 0).x + countLabel.width + 3 * Theme.rowSpacing, "beside the count");
-        compare(findChild(onlyHeader, "sectionChevron").iconName, "arrow-right", "folded at the start");
-        const onlyRow = firstRowWhere(page, (i) => rowData(page, i, "section") === "engineOnlyPlaylists");
-        verify(/^\d+ tracks?$|^folder$/.test(rowData(page, onlyRow, "detail")), rowData(page, onlyRow, "detail"));
-        const kept = firstRowWhere(page, (i) => rowData(page, i, "section") === "engineOwnKept");
-        let keptItem = rowItem(page, kept);
-        compare(keptItem.visible, false, "a folded section's row is not shown");
-        compare(keptItem.height, 0);
-
-        const create = createRow(page);
-        // From the playlists' header to the membership's: content
-        // coordinates move as the list lays out, the distance does not.
-        const gap = () => {
-            const playlists = sectionHeader(page, "playlists");
-            return findChildWhere(listOf(page), (o) => o.objectName === "sectionHeader_membership" && o.visible).y
-                - playlists.y;
-        };
-        const membershipGap = gap();
-        const playlistsHeader = sectionHeader(page, "playlists");
-        const chevron = findChild(playlistsHeader, "sectionChevron");
-        compare(chevron.iconName, "arrow-down");
-        mouseClick(chevron);
-        compare(page.isCollapsed("playlists"), true);
-        let item = rowItem(page, create);
-        compare(item.visible, false, "the create's row is gone");
-        compare(item.height, 0);
-        compare(findChild(item, "rowTitle"), null, "nothing is built inside a folded row");
-        verify(gap() < membershipGap - 20, "the next header moved up: " + gap() + ", was " + membershipGap);
-        compare(findChild(sectionHeader(page, "playlists"), "sectionCount").text, "1", "the count stays");
-        verify(findChild(sectionHeader(page, "playlists"), "sectionCheck_playlists").visible, "the box stays");
-        compare(page.controller.sectionCounts["playlists"], 1, "the model is not filtered");
-        // A long section: only its first row stays in the view, as the
-        // empty shell that carries the header.
-        const members = firstRowWhere(page, (i) => rowData(page, i, "section") === "membership");
-        const shownBefore = listOf(page).count;
-        mouseClick(findChild(sectionHeader(page, "membership"), "sectionChevron"));
-        compare(listOf(page).count, shownBefore - 924);
-        compare(page.viewIndexOf(members + 1), -1);
-        compare(rowItem(page, members).height, 0);
-        compare(findChild(sectionHeader(page, "membership"), "sectionCount").text, "925");
-        mouseClick(findChild(sectionHeader(page, "membership"), "sectionChevron"));
-        compare(listOf(page).count, shownBefore);
-        if (screenshotDir && screenshotDir.length > 0) {
-            listOf(page).positionViewAtIndex(page.viewIndexOf(create), ListView.Center);
-            waitForRendering(page);
-            wait(300);
-            grabImage(page).save(screenshotDir + "/rekordbox-export-sync-page-section-folded.png");
-        }
-
-        // Analysed again: the fold holds, by name.
-        page.controller.analyze(page.stickLabel, page.rekordboxPath, page.enginePath);
-        tryVerify(() => page.controller.busy, 5000, "the analysis starts");
-        tryCompare(page.controller, "busy", false, 120000);
-        compare(page.isCollapsed("playlists"), true);
-        compare(rowItem(page, createRow(page)).visible, false, "still folded after the analysis");
-
-        // The title opens it again.
-        mouseClick(findChild(sectionHeader(page, "playlists"), "sectionTitle"));
-        compare(page.isCollapsed("playlists"), false);
-        item = rowItem(page, createRow(page));
-        verify(item.visible && item.height > 0, "the row is back");
-        verify(findChild(item, "rowTitle") !== null);
-        compare(findChild(sectionHeader(page, "playlists"), "sectionChevron").iconName, "arrow-down");
-        tryVerify(() => Math.abs(gap() - membershipGap) < 1, 2000, "the next header is back where it was");
-    }
-
     // What picking a side means: a line under the conflicts' header, the
     // two sentences in its help and on the buttons that answer all.
-    function test_conflictsSayWhatASideMeans() {
-        const page = openOnAFreshCopy();
-        const header = sectionHeader(page, "conflicts");
-        const line = findChild(header, "conflictExplanation");
-        verify(line.visible);
-        compare(line.text, "Each button says what it writes. Nothing is written for a conflict you leave open.");
-        verify(Qt.colorEqual(String(line.color), String(Theme.textMuted)), "muted");
-        const title = findChild(header, "sectionTitle");
-        verify(line.mapToItem(header, 0, 0).y > title.mapToItem(header, 0, 0).y + title.height - 1,
-               "under the header's title");
-        compare(page.conflictExplanation,
-                "rekordbox's side makes Engine DJ match what rekordbox has now, for example by removing a track "
-                + "rekordbox no longer lists. Engine DJ's side keeps what Engine DJ has, and for some cues and ratings "
-                + "puts Engine DJ's version back onto rekordbox, or for a playlist rekordbox may have renamed adds "
-                + "rekordbox's beside Engine DJ's.");
-        const info = findChild(header, "conflictInfoButton");
-        verify(info.visible);
-        compare(info.summaryText, page.conflictExplanation);
-        verify(findChild(header, "rekordboxSideForAllButton").toolTipText.indexOf(page.conflictExplanation) > 0);
-        verify(findChild(header, "engineSideForAllButton").toolTipText.indexOf(page.conflictExplanation) > 0);
-        compare(findChild(sectionHeader(page, "membership"), "conflictExplanation").visible, false);
-        compare(findChild(sectionHeader(page, "membership"), "conflictInfoButton").visible, false);
-        // A row's buttons are its own concrete answer: a track's, and a
-        // playlist's worth of them in one row.
-        const single = firstRowWhere(page, (i) => rowData(page, i, "kind") === "conflict"
-            && rowData(page, i, "rekordboxChoiceLabel") === "Remove this track from Engine DJ");
-        verify(single >= 0);
-        compare(findChild(rowItem(page, single), "engineChoiceButton").text, "Keep it in Engine DJ");
-        const group = firstRowWhere(page, (i) => rowData(page, i, "kind") === "conflictGroup");
-        verify(group >= 0);
-        const groupItem = rowItem(page, group);
-        verify(/^Remove these \d+ tracks from Engine DJ$/.test(findChild(groupItem, "rekordboxChoiceButton").text));
-        compare(findChild(groupItem, "engineChoiceButton").text, "Keep them in Engine DJ");
-    }
-
     // The tracks Engine imported that rekordbox no longer lists, asked
     // per Engine playlist rather than per track: a playlist removed or
     // emptied in rekordbox made every one of its tracks a conflict, each
     // with a page of metadata, and nothing said why.
-    function test_tracksRekordboxNoLongerListsAreAskedPerPlaylist() {
-        const page = openOnAFreshCopy();
-        const group = firstRowWhere(page, (i) => rowData(page, i, "kind") === "conflictGroup");
-        verify(group >= 0);
-        compare(rowData(page, group, "isConflict"), true);
-        compare(rowData(page, group, "hasTrack"), false);
-        const detail = rowData(page, group, "detail");
-        verify(/^\d+ tracks rekordbox no longer lists$/.test(detail), detail);
-        const n = parseInt(detail);
-        verify(n >= 2);
-        verify(rowData(page, group, "reason").indexOf("no longer lists") > 0, rowData(page, group, "reason"));
-        compare(findChild(rowItem(page, group), "rowReason").visible, true);
-        compare(findChild(rowItem(page, group), "rowCoverSlot").visible, false);
-        page.toggleExpanded(group);
-        const lines = findChild(rowItem(page, group), "rowDetails").text.split("\n");
-        compare(lines[0].indexOf("Why: "), 0);
-        compare(lines.length, 6 + n, "what each button does once, then one line a track");
-        verify(lines.every((line) => line.indexOf("Title: ") < 0 && line.indexOf("BPM: ") < 0), "no field lists");
-        const removalsBefore = page.controller.sectionCounts["tracksToRemove"];
-        const openBefore = page.controller.conflictCount;
-        mouseClick(findChild(rowItem(page, group), "rekordboxChoiceButton"));
-        compare(page.controller.sectionCounts["tracksToRemove"], removalsBefore + n, "one removal a track");
-        compare(page.controller.conflictCount, openBefore - 1, "one question answered");
-        mouseClick(findChild(rowItem(page, group), "undoChoiceButton"));
-        compare(page.controller.sectionCounts["tracksToRemove"], removalsBefore);
-    }
-
     // A track's row plays from its cover: the key shows over the cover
     // while the row is hovered, plays the row's copy, and stays while that
     // is the track playing.
-    function test_aTrackRowPlaysFromItsCover() {
-        const page = openOnAFreshCopy(true);
-        const row = firstRowWhere(page, (i) => rowData(page, i, "kind") === "conflict" && rowData(page, i, "hasTrack")
-            && (rowData(page, i, "playTrack").filePath || "").length > 0);
-        verify(row >= 0);
-        const track = rowData(page, row, "playTrack");
-        const item = rowItem(page, row);
-        const play = findChild(item, "rowPlayButton");
-        mouseMove(page, 1, 1);
-        compare(play.visible, false, "hidden until the row is hovered");
-        // Repeated until the hover lands, as for the stage button's tip.
-        tryVerify(() => { mouseMove(item, item.width / 2, item.height / 2); return play.visible; }, 5000,
-                  "the row's play key shows on hover");
-        mouseClick(play);
-        tryCompare(realPlayback, "currentSourceId", track.sourceId);
-        compare(realPlayback.currentFormat, track.side);
-        mouseMove(page, 1, 1);
-        verify(play.visible, "shown while it is the track playing");
-        // A playlist's row has no cover, so no key.
-        const create = createRow(page);
-        compare(findChild(rowItem(page, create), "rowPlayButton").visible, false);
-        realPlayback.pause();
-    }
-
     // A track with no file to play: the key on its cover is disabled and
     // the cover says why (#133).
-    function test_aCoverWithoutAFileSaysWhy() {
-        realPlayback.stop();
-        const page = openOnAFreshCopy(true);
-        const row = firstRowWhere(page, (i) => rowData(page, i, "kind") === "conflict" && rowData(page, i, "hasTrack")
-            && (rowData(page, i, "playTrack").filePath || "").length > 0);
-        verify(row >= 0);
-        const item = rowItem(page, row);
-        // Mid list, so the tooltip has room above the cover.
-        listOf(page).positionViewAtIndex(page.viewIndexOf(row), ListView.Center);
-        // Held still before the pointer goes there: the list settles a
-        // moment after it is moved.
-        tryVerify(() => !listOf(page).moving, 5000);
-        wait(500);
-        waitForRendering(listOf(page));
-        item.playTrack = Object.assign({}, rowData(page, row, "playTrack"), {filePath: ""});
-        const cover = findChild(item, "rowCoverSlot");
-        const key = findChild(item, "rowPlayButton");
-        // Repeated until the hover lands, as for the stage button's tip.
-        tryVerify(() => { mouseMove(cover, cover.width / 2, cover.height / 2); return key.visible; }, 5000,
-                  "the cover's key shows on hover");
-        compare(key.enabled, false, "nothing to play");
-        tryVerify(() => cover.ToolTip.visible, 2000, "the cover says why");
-        compare(cover.ToolTip.text, "No audio file on the stick for this track");
-        mouseClick(key);
-        wait(100);
-        compare(realPlayback.hasTrack, false, "and nothing is loaded");
-    }
-
-    function test_screenshot() {
-        if (!screenshotDir || screenshotDir.length === 0) {
-            skip("SEABASS_SCREENSHOT_DIR not set");
-        }
-        const page = openOnAFreshCopy(true);
-        waitForRendering(page);
-        wait(100);
-        grabImage(page).save(screenshotDir + "/rekordbox-export-sync-page.png");
-        // Past the conflicts: the header folded, the writable sections.
-        listOf(page).positionViewAtIndex(page.viewIndexOf(createRow(page)), ListView.Beginning);
-        waitForRendering(page);
-        wait(400);
-        grabImage(page).save(screenshotDir + "/rekordbox-export-sync-page-playlists.png");
-    }
 }

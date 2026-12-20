@@ -713,9 +713,12 @@ int main(int argc, char **argv)
     };
 
     // The import: three tracks into "Kept", one into "Alone".
-    const std::map<std::string, int> lengths{{"t one.wav", 40},   {"t two.wav", 41},   {"t three.wav", 42},
-                                             {"t four.wav", 43},  {"t five.wav", 44},  {"t six.wav", 45},
-                                             {"t seven.wav", 46}, {"t eight.wav", 47}};
+    // Twenty-four seconds up: the cases read a cue on beat 8 and a grid of
+    // more than twenty beats, which twelve seconds of kicks at 120 BPM
+    // already gives; forty seconds of it only made the test slow.
+    const std::map<std::string, int> lengths{{"t one.wav", 24},   {"t two.wav", 25},   {"t three.wav", 26},
+                                             {"t four.wav", 27},  {"t five.wav", 28},  {"t six.wav", 29},
+                                             {"t seven.wav", 30}, {"t eight.wav", 31}};
     for (const auto &[name, seconds] : lengths) {
         writeBeatWav(computer / name, seconds, 120.0);
     }

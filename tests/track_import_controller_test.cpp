@@ -5158,7 +5158,7 @@ int main(int argc, char **argv)
         //     told and nothing is said.
         const fs::path damagedDir = computer / "Damaged";
         fs::create_directories(damagedDir);
-        const std::vector<std::int32_t> kicks = hand_flac::kickTrain(40.0, 120.0);
+        const std::vector<std::int32_t> kicks = hand_flac::kickTrain(30.0, 120.0);
         const std::string middle = pathToUtf8(damagedDir / "d middle.flac");
         const std::string intact = pathToUtf8(damagedDir / "d intact.flac");
         assert(hand_flac::writeHandFlac(middle, 16, 1, kicks) && hand_flac::breakFrame(middle, 1000));
@@ -6282,7 +6282,7 @@ int main(int argc, char **argv)
             for (const Lost &loss : losses) {
                 const std::string name = "o lost " + std::to_string(++number) + ".wav";
                 const QString playlist = QStringLiteral("Lost %1").arg(number);
-                writeBeatChordWav(dir / name, 60 + number, 120.0, aMinor);
+                writeBeatChordWav(dir / name, 24, 120.0, aMinor);
                 assert(offer(QVariantList{pathToQString(dir / name)}, playlist, true));
                 saveOf(session);
                 Files files;
@@ -6306,7 +6306,7 @@ int main(int argc, char **argv)
                     saveOf(session);
                     assert(bytesAt(files.dat) != files.datWithoutCue);
                 }
-                writeBeatChordWav(pathFromUtf8(files.row.filePath), 60 + number, 120.0, aMinor, 0.29);
+                writeBeatChordWav(pathFromUtf8(files.row.filePath), 24, 120.0, aMinor, 0.29);
                 loss.lose(files);
                 const std::string datBefore = bytesAt(files.dat);
                 LibraryCatalogCache::instance().invalidateEveryCatalogOn(pathToUtf8(stick.root));
@@ -6458,7 +6458,7 @@ int main(int argc, char **argv)
             for (const Damage &damage : damages) {
                 const std::string name = "o harm " + std::to_string(++number) + ".wav";
                 const QString playlist = QStringLiteral("Harm %1").arg(number);
-                writeBeatChordWav(dir / name, 80 + number, 120.0, aMinor);
+                writeBeatChordWav(dir / name, 24, 120.0, aMinor);
                 assert(offer(QVariantList{pathToQString(dir / name)}, playlist, true));
                 saveOf(session);
                 const auto rekordboxRow = [&]() {
@@ -6487,7 +6487,7 @@ int main(int argc, char **argv)
                 files[0] = stick.root / pathFromUtf8(row.analysisFile.substr(1));
                 files[1] = fs::path(files[0]).replace_extension("EXT");
                 files[2] = fs::path(files[0]).replace_extension("2EX");
-                writeBeatChordWav(pathFromUtf8(row.filePath), 80 + number, 120.0, aMinor, 0.29);
+                writeBeatChordWav(pathFromUtf8(row.filePath), 24, 120.0, aMinor, 0.29);
                 damage.harm(files, row);
                 std::array<std::optional<std::string>, 3> harmed;
                 for (std::size_t i = 0; i < files.size(); ++i) {

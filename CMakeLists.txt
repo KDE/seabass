@@ -2086,7 +2086,7 @@ if(SEABASS_GUI AND Qt6_FOUND)
         # tst_PlaylistFolderEditing: 350 and 557 s in the Breeze lane under
         # ctest -j6 on miro with its disk busy (2026-12-19).
         set(_seabass_qml_slow_files tst_CoverArtPage=1200 tst_OwnRecordings=1200 tst_OwnRecordingsEdits=1200
-            tst_PlaylistFolderEditing=1200)
+            tst_OwnRecordingsPlaylist=1200 tst_OwnRecordingsSaves=1200 tst_PlaylistFolderEditing=1200)
         set(_seabass_qml_serial_files)
         if(WIN32)
             # Seven files scan a fixture library and are slow in an MSVC
@@ -2127,8 +2127,12 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 tst_LibraryHealthHub=2400
                 tst_PlaylistNames=1200
                 tst_RekordboxExportSyncPage=1200
+                tst_RekordboxExportSyncRows=1200
                 tst_ScanLifetime=1200
                 tst_ScanPage=1200
+                tst_ScanPageHeld=1200
+                tst_ScanPageTracksList=1200
+                tst_ScanPagePopup=1200
                 tst_ScanPageTracks=1200
                 tst_StagedScanRequests=1200)
             # tst_OwnRecordings: 75 cases, most copying a stick, keeping a
@@ -2138,7 +2142,8 @@ if(SEABASS_GUI AND Qt6_FOUND)
             # 1139 s Debug, so past 600 s in Debug always; 1307 s by
             # 2026-12-19, hence the split. Each half takes about half of
             # that: twice the figure, and alone, as the seven above (#214).
-            list(APPEND _seabass_qml_slow_files tst_OwnRecordings=1500 tst_OwnRecordingsEdits=1500)
+            list(APPEND _seabass_qml_slow_files tst_OwnRecordings=1500 tst_OwnRecordingsEdits=1500
+                tst_OwnRecordingsPlaylist=1500 tst_OwnRecordingsSaves=1500)
             # These wait a fixed time for a cover to load or a scan to end
             # and lost that wait beside five other tests in the same round
             # ("property showing", "property visible", "the scan must
@@ -2156,12 +2161,18 @@ if(SEABASS_GUI AND Qt6_FOUND)
                 tst_LibraryHealthHub
                 tst_OwnRecordings
                 tst_OwnRecordingsEdits
+                tst_OwnRecordingsPlaylist
+                tst_OwnRecordingsSaves
                 tst_PlayerBar
                 tst_PlaylistNames
                 tst_PlaylistSummary
                 tst_RekordboxExportSyncPage
+                tst_RekordboxExportSyncRows
                 tst_ScanLifetime
                 tst_ScanPage
+                tst_ScanPageHeld
+                tst_ScanPageTracksList
+                tst_ScanPagePopup
                 tst_ScanPageTracks
                 tst_StagedScanRequests
                 tst_StickProgressBars
