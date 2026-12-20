@@ -934,7 +934,7 @@ Page {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.WordWrap
-                            text: "No USB stick"
+                            text: root.mediaController.listing === true ? "Looking for USB sticks..." : "No USB stick"
                             color: Theme.text
                             font.pointSize: Theme.fontLarge
                             font.bold: true
@@ -944,6 +944,7 @@ Page {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.WordWrap
+                            visible: root.mediaController.listing !== true
                             text: "Nothing here without a USB stick. Insert one to get started."
                             color: Theme.textMuted
                             font.pointSize: Theme.subtitleSize

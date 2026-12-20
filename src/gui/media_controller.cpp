@@ -657,7 +657,11 @@ MediaController::MediaController(QObject *parent) : QObject(parent)
     connect(&m_stampTimer, &QTimer::timeout, this, &MediaController::checkCatalogStamps);
 
     loadOpenedFolder();
-    detectNow();
+    // The first list: asked on a thread of its own, and given a moment to answer so a list that comes at
+    // once is not shown empty; a stick that does not answer holds the window up for that moment and no
+    // longer (#285).
+    detectInBackground();
+    m_detected.applyIfAnsweredWithin(FirstAnswerWait);
 
     m_monitor = infrastructure::media::createRemovableMediaMonitor();
     m_monitor->start([this]() {
@@ -1111,6 +1115,14 @@ MediaController::Detected MediaController::gather(const std::optional<applicatio
 {
     Detected found;
     found.sticks = walkDrives();
+    addOpenedFolder(found, openedFolder);
+    return found;
+}
+
+// The opened folder's row, put in `found` after the drives (#285: split from gather() so a folder opened
+// or closed does not walk the drives again on the GUI thread).
+void MediaController::addOpenedFolder(Detected &found, const std::optional<application::DetectedStick> &openedFolder)
+{
     std::vector<application::DetectedStick> &sticks = found.sticks;
     // The opened folder is listed only while it is there with a library in
     // it -- a card with nothing to open is clutter -- and re-scanned every
@@ -1155,11 +1167,26 @@ MediaController::Detected MediaController::gather(const std::optional<applicatio
         }
     }
     found.folderListed = folderListed;
-    return found;
 }
 
 void MediaController::detect()
 {
+    detectInBackground();
+}
+
+void MediaController::detectAfterFolderChange()
+{
+    // What was asked before is out of date once this is in place.
+    m_detected.dropOlder();
+    Detected found;
+    for (const application::DetectedStick &stick : m_model.sticks()) {
+        if (!stick.isFolder) {
+            found.sticks.push_back(stick);
+        }
+    }
+    addOpenedFolder(found, m_openedFolder);
+    // Not the drives' answer: "listing" ends with the walk's answer, not with a folder.
+    applyDetected(std::move(found), false);
     detectInBackground();
 }
 
@@ -1191,8 +1218,12 @@ void MediaController::onDetected(Detected &&found)
     applyDetected(std::move(found));
 }
 
-void MediaController::applyDetected(Detected found)
+void MediaController::applyDetected(Detected found, bool answersTheDrives)
 {
+    if (answersTheDrives && m_listing) {
+        m_listing = false;
+        emit listingChanged();
+    }
     std::vector<application::DetectedStick> sticks = std::move(found.sticks);
     const bool folderListed = found.folderListed;
     if (m_openedFolder && folderListed != m_openedFolderListed) {
@@ -1377,7 +1408,7 @@ QString MediaController::openFolder(const QString &path, const QString &label)
     }
     m_openedFolder = std::move(folder);
     saveOpenedFolder();
-    detectNow();
+    detectAfterFolderChange();
     return {};
 }
 
@@ -1435,7 +1466,7 @@ void MediaController::closeFolder(const QString &path)
     m_openedFolder.reset();
     m_openedFolderListed = false;
     saveOpenedFolder();
-    detectNow();
+    detectAfterFolderChange();
 }
 
 void MediaController::announceOpenedFolder(const application::DetectedStick &folder, bool listed)

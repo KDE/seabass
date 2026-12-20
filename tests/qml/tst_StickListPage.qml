@@ -451,6 +451,20 @@ TestCase {
         }
     }
 
+    // While the first walk of the drives is out (a stick that does not
+    // answer, #285), an empty list is not "No USB stick".
+    function test_theListSaysItIsLookingWhileTheFirstWalkIsOut() {
+        const media = {sticks: [], errorMessage: "", busy: false, busyDevicePath: "", calls: [], listing: true,
+                       openFolder: function(p) { return ""; }, closeFolder: function(p) {}, openBackup: function(p) { return ""; }};
+        const page = makePage([], {}, {mediaController: media});
+        compare(findByName(page, "noStickTitle").text, "Looking for USB sticks...");
+        compare(findByName(page, "noStickHint").visible, false, "no 'insert one' while it is being looked for");
+        media.listing = false;
+        const answered = makePage([], {}, {mediaController: media});
+        compare(findByName(answered, "noStickTitle").text, "No USB stick");
+        compare(findByName(answered, "noStickHint").visible, true);
+    }
+
     // A card below the fold is scrolled into view before a test clicks
     // it (Live.scrollIntoView): a click at the centre of a card outside
     // the pane lands on nothing. A short window, as a laptop with the

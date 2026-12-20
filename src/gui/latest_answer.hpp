@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 #include "gui/future_result.hpp"
@@ -103,6 +104,27 @@ public:
     {
         m_floor = m_nextSeq;
         m_pending = nullptr;
+    }
+
+    // Gives the newest run that is out `wait` to answer, and applies its answer here, with no event loop,
+    // when it does: for the first answer of a window, so a stick list that answers at once is not shown
+    // empty for a moment, while one that hangs holds the caller up for `wait` and no longer. Whether it
+    // answered.
+    bool applyIfAnsweredWithin(std::chrono::milliseconds wait)
+    {
+        if (m_running.empty()) {
+            return false;
+        }
+        const std::uint64_t seq = m_running.rbegin()->first;
+        const auto until = std::chrono::steady_clock::now() + wait;
+        while (!m_running.at(seq).watcher->future().isFinished()) {
+            if (std::chrono::steady_clock::now() >= until) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        finished(seq);
+        return true;
     }
 
     // Whether an ask is out, and how many.

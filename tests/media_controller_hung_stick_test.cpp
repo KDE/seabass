@@ -17,6 +17,8 @@
 // - case 4: a locator that throws on the worker: the list stays, nothing terminates.
 // - case 5: an older background answer does not land over a newer detectNow().
 // - case 6: after a mount task ends the drives are asked off the GUI thread.
+// - case 8: opening and closing a folder do not walk the drives on the GUI thread (#285).
+// - case 9: the constructor waits a moment for the first walk and no longer; the list says it is being looked for.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -283,6 +285,72 @@ int main(int argc, char **argv)
         ticksIn(200);
         seabass::infrastructure::media::setStandInSticksForTesting({});
         std::cout << "case 7 (an ask kept from before openFolder() does not repeat itself) OK\n";
+    }
+
+    // ---- 8. a folder opened and closed while a drive does not answer --------
+    {
+        const fs::path folder = scratch / "FOLDER8";
+        fs::create_directories(folder / "PIONEER" / "rekordbox");
+        {
+            std::ofstream out(folder / "PIONEER" / "rekordbox" / "export.pdb");
+            out << "x";
+        }
+        held = true;
+        seabass::infrastructure::media::setStandInSticksForTesting([&]() {
+            holdWhileHeld();
+            return std::vector<DetectedStick>{};
+        });
+        QElapsedTimer clock;
+        clock.start();
+        const QString problem = controller.openFolder(seabass::gui::pathToQString(folder));
+        const qint64 openTook = clock.elapsed();
+        if (openTook > 1000) {
+            std::cerr << "openFolder() took " << openTook << " ms while the drives were being asked: the GUI thread walked them\n";
+        }
+        assert(problem.isEmpty() && openTook < 1000 && "opening a folder does not wait for a drive that does not answer");
+        bool folderListed = false;
+        for (const DetectedStick &stick : controller.sticksModel()->sticks()) {
+            folderListed = folderListed || stick.isFolder;
+        }
+        assert(folderListed && "the folder is listed at once, before the drives answer");
+        clock.restart();
+        controller.closeFolder(seabass::gui::pathToQString(folder));
+        const qint64 closeTook = clock.elapsed();
+        if (closeTook > 1000) {
+            std::cerr << "closeFolder() took " << closeTook << " ms\n";
+        }
+        assert(closeTook < 1000 && "closing a folder does not wait for a drive that does not answer");
+        for (const DetectedStick &stick : controller.sticksModel()->sticks()) {
+            assert(!stick.isFolder && "the folder's row is gone at once");
+        }
+        held = false;
+        ticksIn(300);
+        seabass::infrastructure::media::setStandInSticksForTesting({});
+        std::cout << "case 8 (opening and closing a folder do not walk the drives on the GUI thread) OK\n";
+    }
+
+    // ---- 9. a window opened while a drive does not answer -------------------
+    {
+        held = true;
+        seabass::infrastructure::media::setStandInSticksForTesting([&]() {
+            holdWhileHeld();
+            return std::vector<DetectedStick>{aStick(mount)};
+        });
+        QElapsedTimer clock;
+        clock.start();
+        MediaController opened;
+        const qint64 tookToOpen = clock.elapsed();
+        if (tookToOpen > 1500) {
+            std::cerr << "the constructor took " << tookToOpen << " ms with a drive that does not answer\n";
+        }
+        assert(tookToOpen < 1500 && "the window is made after a moment, not after the drive");
+        assert(opened.listing() && "the list says it is being looked for");
+        assert(opened.sticksModel()->sticks().empty());
+        held = false;
+        assert(waitUntil([&] { return !opened.listing(); }, 5000) && "the answer ends the looking");
+        assert(opened.sticksModel()->sticks().size() == 1);
+        seabass::infrastructure::media::setStandInSticksForTesting({});
+        std::cout << "case 9 (the constructor does not wait for a drive that does not answer) OK\n";
     }
 
     std::cout << "media_controller_hung_stick_test: all passed\n";

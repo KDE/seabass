@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <QAbstractListModel>
 #include <QFutureWatcher>
@@ -296,6 +297,9 @@ class MediaController : public QObject
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(seabass::gui::DetectedStickListModel *sticks READ sticksModel CONSTANT)
+    // True until the drives have been asked once and answered, so a list that is empty only because the
+    // first walk is still out (a stick that does not answer, #285) is not shown as "No USB stick".
+    Q_PROPERTY(bool listing READ listing NOTIFY listingChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(QString busyDevicePath READ busyDevicePath NOTIFY busyChanged)
@@ -338,6 +342,7 @@ public:
     // stick that does not answer cannot hold the window up. What a plug-in, a pull, a finished mount or
     // eject and a write that changed a stick start. Asks made while one is out give one more run.
     Q_INVOKABLE void detect();
+    bool listing() const { return m_listing; }
     void detectInBackground();
     // As detect(), the answer in place before it returns: for what must have the list at once (the
     // constructor, opening and closing a folder) and for tests. It walks the drives on the calling thread.
@@ -379,6 +384,8 @@ public:
     // exported onto it, a player wrote m.db): a change restarts that
     // stick's request, as refreshSyncNeeded() does after a save.
     static constexpr int CatalogStampIntervalMs = 5000;
+    // How long the constructor waits for the first walk of the drives before it shows the window without it.
+    static constexpr std::chrono::milliseconds FirstAnswerWait{300};
 
     // The engine-update request's work, on a worker thread: the counter
     // test, the baseline's header, and only when that says the record is
@@ -505,6 +512,7 @@ public:
     std::string mountPointFor(const application::StickIdentity &identity) const;
 
 signals:
+    void listingChanged();
     void errorMessageChanged();
     void busyChanged();
     void ejectHeldChanged();
@@ -589,13 +597,19 @@ public:
         bool folderListed = false;
     };
     static Detected gather(const std::optional<application::DetectedStick> &openedFolder);
-    void applyDetected(Detected found);
+    static void addOpenedFolder(Detected &found, const std::optional<application::DetectedStick> &openedFolder);
+    // A folder was opened or closed: the list as it is now, with the folder's row put in or taken out
+    // and the drives as they were last seen, here before it returns; the drives are asked again on their
+    // own thread. No drive is walked on the calling thread (#285).
+    void detectAfterFolderChange();
+    void applyDetected(Detected found, bool answersTheDrives = true);
     void onDetected(Detected &&found);
     LatestAnswer<Detected> m_detected{this, AskKind::Drives, [this](Detected &&found) { onDetected(std::move(found)); }};
     LatestAnswer<Stamps> m_stampsAsk{this, AskKind::Stamps, [this](Stamps &&stamps) { onStamps(std::move(stamps)); }};
     // The sticks whose catalogs are watched for a change from outside: asked about, whether their stamp
     // is in m_catalogStamps yet or not.
     std::set<std::string> m_watched;
+    bool m_listing = true;
 
     // The opened folder survives a restart: nothing re-detects it, so
     // forgetting it on quit would mean opening a backup again every time.
