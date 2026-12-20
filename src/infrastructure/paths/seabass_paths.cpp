@@ -131,7 +131,7 @@ fs::path withoutLongPathPrefix(const fs::path &path)
     using Char = fs::path::value_type;
     const fs::path::string_type &native = path.native();
     const auto slash = [](Char c) { return c == Char('\\') || c == Char('/'); };
-    // The prefix is \\?\ (or //?/), and only a path that is not a UNC one has it stripped.
+    // The prefix is \\?\ (or //?/): taken off, and \\?\UNC\ of a share becomes \\ again.
     if (native.size() >= 4 && slash(native[0]) && slash(native[1]) && native[2] == Char('?') && slash(native[3])) {
         const bool unc = native.size() >= 8 && (native[4] == Char('U') || native[4] == Char('u'))
                          && (native[5] == Char('N') || native[5] == Char('n')) && (native[6] == Char('C') || native[6] == Char('c'))
