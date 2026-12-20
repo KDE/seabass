@@ -824,6 +824,56 @@ std::vector<EnginePlaylistRawRow> readEnginePlaylistRows(sqlite3 *db, bool flat)
 
 }  // namespace
 
+std::vector<std::string> enginePioneerPathStrings(const std::string &engineLibraryPath)
+{
+    const StickDatabaseRead read = StickDatabaseRead::engine(engineLibraryPath);
+    bool flat = false;
+    sqlite3 *raw = openEngineDbReadOnly(read, flat);
+    if (raw == nullptr) {
+        throw std::runtime_error("m.db could not be opened");
+    }
+    std::vector<std::string> found;
+    try {
+        const auto rows = [&](const std::string &sql, const std::function<void(sqlite3_stmt *)> &each) {
+            sqlite3_stmt *stmt = nullptr;
+            if (sqlite3_prepare_v2(raw, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+                const std::string why = sqlite3_errmsg(raw);
+                sqlite3_finalize(stmt);
+                throw std::runtime_error("m.db could not be read: " + why);
+            }
+            int step = SQLITE_ROW;
+            while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
+                each(stmt);
+            }
+            sqlite3_finalize(stmt);
+            if (step != SQLITE_DONE) {
+                throw std::runtime_error(std::string("m.db could not be read: ") + sqlite3_errmsg(raw));
+            }
+        };
+        const auto text = [](sqlite3_stmt *stmt, int column) {
+            const unsigned char *value = sqlite3_column_text(stmt, column);
+            return value ? std::string(reinterpret_cast<const char *>(value)) : std::string();
+        };
+        std::vector<std::string> tables;
+        rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+             [&](sqlite3_stmt *stmt) { tables.push_back(text(stmt, 0)); });
+        for (const std::string &table : tables) {
+            std::vector<std::string> columns;
+            rows("PRAGMA table_info(\"" + table + "\")", [&](sqlite3_stmt *stmt) { columns.push_back(text(stmt, 1)); });
+            for (const std::string &column : columns) {
+                rows("SELECT \"" + column + "\" FROM \"" + table + "\" WHERE typeof(\"" + column + "\") = 'text' AND \""
+                         + column + "\" LIKE '%/pioneer/%'",
+                     [&](sqlite3_stmt *stmt) { found.push_back(text(stmt, 0)); });
+            }
+        }
+    } catch (...) {
+        sqlite3_close(raw);
+        throw;
+    }
+    sqlite3_close(raw);
+    return found;
+}
+
 std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const std::string &engineLibraryPath)
 {
     // The same open as listEnginePlaylists, so an unreadable library

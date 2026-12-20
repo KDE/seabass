@@ -26,11 +26,13 @@ namespace seabass::infrastructure::cleanup
 //    "/PIONEER/USBANLZ/..." and "/PIONEER/Artwork/..." in them, spelled in
 //    ASCII or UTF-16, whichever table or row holds it;
 //  - exportLibrary.db (OneLibrary), through its rows (analysisDataFilePath
-//    and image.path).
+//    and image.path);
+//  - Engine's m.db, through every text value that names a place under
+//    /PIONEER/ (a rekordbox import stores its covers there).
 // A track's analysis is three files, .DAT, .EXT and .2EX, that differ only
 // in extension, and a row names the .DAT: each is used when the stem is.
-// An artwork image comes in two sizes, a7.jpg and a7_m.jpg, and a row names
-// the first: both are used when the stem is.
+// An artwork image comes in sizes, a7.jpg and a7_m.jpg and any other
+// "a7_<suffix>", and a row names the first: all are used when any is named.
 enum class UnusedFileKind
 {
     Analysis,
@@ -67,8 +69,11 @@ struct UnusedFilesScan
 
 // `failedCatalogs` names the libraries present on the stick that could not
 // be read (gui::StickCatalogRead::failed): any makes the scan refuse, as
-// scanStrayFiles does. A temporary file modified within `tempGraceSeconds`
-// (a save in progress) is not offered.
+// scanStrayFiles does. A temporary file modified within `tempGraceSeconds` is
+// not offered: an extra, for a look made while nothing holds the stick's
+// save lock (the Clean Up notice). A caller that holds the lock has nothing of
+// ours mid-save and passes 0, as a save that waits for one commit at the end
+// leaves its temporaries for longer than any grace.
 UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<std::string> &failedCatalogs,
                                 const application::CancellationToken &cancel, std::int64_t tempGraceSeconds = 600);
 

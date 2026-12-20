@@ -6,7 +6,9 @@
 // who says a file is used, what is kept when in doubt, and every case where
 // nothing is offered.
 
+#include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -14,6 +16,8 @@
 #include <set>
 #include <string>
 #include <vector>
+
+#include <sqlite3.h>
 
 #include "fixture_copy.hpp"
 #include "infrastructure/cleanup/unused_files_scan.hpp"
@@ -194,16 +198,66 @@ int main(int argc, char **argv)
         const UnusedFilesScan scan = scanOf(empty);
         check(scan.usable && scan.files.empty(), "a stick without PIONEER: nothing to list");
     }
+    // Engine's m.db: a rekordbox import stores its covers there by their place under PIONEER.
+    {
+        const fs::path withEngine = fresh("engine");
+        fs::copy(fixture / "engine", withEngine / "Engine Library", fs::copy_options::recursive);
+        put(withEngine / "PIONEER" / "Artwork" / "00099" / "a99.jpg");
+        put(withEngine / "PIONEER" / "Artwork" / "00099" / "a99_m.jpg");
+        put(withEngine / "PIONEER" / "Artwork" / "00098" / "a98.jpg");
+        put(withEngine / "PIONEER" / "rekordbox" / "exportExt.pdb", "/PIONEER/Artwork/00001/a1.jpg");  // some artwork is named
+        const auto before = names(scanOf(withEngine));
+        check(before.count("PIONEER/Artwork/00099/a99.jpg") == 1 && before.count("PIONEER/Artwork/00098/a98.jpg") == 1,
+              "artwork nothing names is listed");
+        sqlite3 *db = nullptr;
+        const std::string mdb = seabass::pathToUtf8(withEngine / "Engine Library" / "Database2" / "m.db");
+        check(sqlite3_open(mdb.c_str(), &db) == SQLITE_OK, "m.db opens");
+        check(sqlite3_exec(db,
+                           "CREATE TABLE PathsOfTheTest (p TEXT); INSERT INTO PathsOfTheTest VALUES "
+                           "('image://fileart//media/MY STICK/PIONEER/Artwork/00099/a99.jpg')",
+                           nullptr, nullptr, nullptr) == SQLITE_OK,
+              "a string naming the cover is planted");
+        sqlite3_close(db);
+        const UnusedFilesScan after = scanOf(withEngine);
+        check(after.usable, "still usable: " + after.refusal);
+        check(names(after).count("PIONEER/Artwork/00099/a99.jpg") == 0 && names(after).count("PIONEER/Artwork/00099/a99_m.jpg") == 0,
+              "a cover only Engine's m.db names is used, with its other size");
+        check(names(after).count("PIONEER/Artwork/00098/a98.jpg") == 1, "and the one nobody names is not");
+        check(std::find(after.consulted.begin(), after.consulted.end(), "m.db") != after.consulted.end(), "m.db is asked");
+        // An m.db that cannot be read refuses.
+        const fs::path broken = fresh("brokenengine");
+        fs::create_directories(broken / "Engine Library" / "Database2");
+        put(broken / "Engine Library" / "Database2" / "m.db", "this is not a database");
+        const UnusedFilesScan refused = scanOf(broken);
+        check(!refused.usable && refused.files.empty() && refused.refusal.find("m.db") != std::string::npos,
+              "an m.db that cannot be read: nothing offered: " + refused.refusal);
+    }
+    // A truncated export.pdb: nothing offered.
+    {
+        const fs::path cut = fresh("truncated");
+        const fs::path pdb = cut / "PIONEER" / "rekordbox" / "export.pdb";
+        std::string bytes;
+        {
+            std::ifstream in(pdb, std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        }
+        fs::remove(pdb);
+        put(pdb, bytes.substr(0, bytes.size() * 6 / 10));
+        const UnusedFilesScan refused = scanOf(cut);
+        check(!refused.usable && refused.files.empty(), "an export.pdb cut short: nothing offered: " + refused.refusal);
+    }
     // Artwork: a row names a7.jpg, the a7_m.jpg beside it is used with it.
     {
         const fs::path withArt = fresh("art");
         put(withArt / "PIONEER" / "rekordbox" / "exportExt.pdb", "/PIONEER/Artwork/00001/a7.jpg");
         put(withArt / "PIONEER" / "Artwork" / "00001" / "a7.jpg");
         put(withArt / "PIONEER" / "Artwork" / "00001" / "a7_m.jpg");
+        put(withArt / "PIONEER" / "Artwork" / "00001" / "a7_s.jpg");
         put(withArt / "PIONEER" / "Artwork" / "00001" / "a70.jpg");
         const auto listed = names(scanOf(withArt));
         check(listed.count("PIONEER/Artwork/00001/a7.jpg") == 0 && listed.count("PIONEER/Artwork/00001/a7_m.jpg") == 0,
               "a7 and a7_m are used");
+        check(listed.count("PIONEER/Artwork/00001/a7_s.jpg") == 0, "any a7_<suffix> is used with a7");
         check(listed.count("PIONEER/Artwork/00001/a70.jpg") == 1, "a70 is not a7");
     }
     // The stems.

@@ -227,6 +227,14 @@ std::vector<domain::EnginePlaylistInfo> listEnginePlaylists(const std::string &e
 // library cannot be opened.
 std::vector<domain::EnginePlaylistInfo> listEnginePlaylistsInPlayerOrder(const std::string &engineLibraryPath);
 
+// Every text value in m.db that names a place under "/PIONEER/": a rekordbox
+// import stores its covers there ("image://fileart//media/<label>/PIONEER/
+// Artwork/00001/a7.jpg"), so a file in PIONEER can be used by Engine and by
+// nothing else (#385). Read from the same copy or open as the other readers
+// of m.db. Throws when m.db cannot be read: a caller deciding what is unused
+// must not go on without it.
+std::vector<std::string> enginePioneerPathStrings(const std::string &engineLibraryPath);
+
 // The library's Information.uuid, read from its database; empty when there
 // is none or it cannot be read. Never throws.
 std::string engineLibraryUuid(const std::string &engineLibraryPath);

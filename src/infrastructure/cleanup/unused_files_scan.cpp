@@ -14,9 +14,11 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "infrastructure/engine/engine_playlists.hpp"
 #include "infrastructure/long_paths.hpp"
 #include "infrastructure/onelibrary/onelibrary_cue_writer.hpp"
 #include "infrastructure/paths/utf8_path.hpp"
+#include "infrastructure/rekordbox/anlz_path_index.hpp"
 
 namespace seabass::infrastructure::cleanup
 {
@@ -255,10 +257,60 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
             scan.refusal = std::string(name) + " could not be read, so which files it names is unknown. Nothing is offered.";
             return scan;
         }
-        for (const std::string &stem : referencedStemsInBytes(bytes)) {
+        const std::vector<std::string> byteStems = referencedStemsInBytes(bytes);
+        for (const std::string &stem : byteStems) {
             used.insert(stem);
         }
+        // export.pdb as the reader parses it must agree with the bytes: a
+        // file cut short parses to fewer rows, and the stems the parse finds
+        // must all be among those the bytes name. Where they do not agree
+        // the file is not whole, and nothing is offered.
+        if (file == pdb) {
+            try {
+                const rekordbox::AnlzPathIndex index(pathToUtf8(pioneer));
+                const std::set<std::string> named(byteStems.begin(), byteStems.end());
+                for (const std::string &path : index.paths()) {
+                    used.insert(referenceStem(path));
+                    if (named.count(referenceStem(path)) == 0) {
+                        scan.refusal = "export.pdb names an analysis file its bytes do not hold, so it is not whole. "
+                                       "Nothing is offered.";
+                        return scan;
+                    }
+                }
+            } catch (const std::exception &e) {
+                scan.refusal = std::string("export.pdb could not be read as a database (") + e.what()
+                               + "), so which files it names is unknown. Nothing is offered.";
+                return scan;
+            }
+        }
         scan.consulted.push_back(name);
+    }
+    // Engine: a rekordbox import stores its covers in m.db by their place under PIONEER, so a file there
+    // can be used by Engine and by nothing else. Any string of m.db naming such a place counts; an m.db that
+    // cannot be read refuses.
+    {
+        const fs::path engineLibrary = root / "Engine Library";
+        bool engineProbeFailed = false;
+        const bool hasEngine = existsOrSay(engineLibrary / "Database2" / "m.db", engineProbeFailed)
+                               || existsOrSay(engineLibrary / "m.db", engineProbeFailed);
+        if (engineProbeFailed) {
+            scan.refusal = "The Engine library on this stick could not be looked for, so nothing is offered.";
+            return scan;
+        }
+        if (hasEngine) {
+            try {
+                for (const std::string &text : engine::enginePioneerPathStrings(pathToUtf8(engineLibrary))) {
+                    for (const std::string &stem : referencedStemsInBytes(text)) {
+                        used.insert(stem);
+                    }
+                }
+                scan.consulted.push_back("m.db");
+            } catch (const std::exception &e) {
+                scan.refusal = std::string("The Engine library's m.db could not be read (") + e.what()
+                               + "), so which files it names is unknown. Nothing is offered.";
+                return scan;
+            }
+        }
     }
     if (hasOneLibrary) {
         try {
@@ -357,11 +409,21 @@ UnusedFilesScan scanUnusedFiles(const std::string &stickRoot, const std::vector<
     if (!artwork.empty() && !anyArtworkUsed) {
         scan.notes.push_back("The libraries on this stick name no artwork at all, so no artwork is listed.");
     } else {
+        // An image comes in sizes: a7.jpg, a7_m.jpg and whatever else a player or rekordbox keeps
+        // beside it. Any "<name>_<suffix>" is used when any of the family is named.
+        const auto familyOf = [](const std::string &stem) {
+            const std::size_t slash = stem.find_last_of('/');
+            const std::size_t underscore = stem.find('_', slash == std::string::npos ? 0 : slash);
+            return underscore == std::string::npos ? stem : stem.substr(0, underscore);
+        };
+        std::set<std::string> usedFamilies;
+        for (const std::string &stem : used) {
+            if (startsWith(stem, kArtworkPrefix)) {
+                usedFamilies.insert(familyOf(stem));
+            }
+        }
         for (Candidate &candidate : artwork) {
-            // a7_m.jpg is used with a7.jpg, which is the one a row names.
-            const bool medium = endsWith(candidate.stem, "_m");
-            const std::string small = medium ? candidate.stem.substr(0, candidate.stem.size() - 2) : candidate.stem;
-            if (used.count(small) == 0 && used.count(small + "_m") == 0) {
+            if (usedFamilies.count(familyOf(candidate.stem)) == 0) {
                 scan.files.push_back(std::move(candidate.file));
             }
         }
