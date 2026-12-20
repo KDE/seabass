@@ -84,6 +84,7 @@ int main(int argc, char **argv)
     fs::remove_all(dir);
     fs::create_directories(dir / "STICK" / "Engine Library");
     fs::create_directories(dir / "STICK2");
+    testing::freshSeabassHome();
     testing::sandboxSeabassHome(dir / "home");
     testing::sandboxSettings(dir / "config");
     QCoreApplication app(argc, argv);

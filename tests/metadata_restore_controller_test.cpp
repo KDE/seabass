@@ -324,6 +324,7 @@ int main(int argc, char **argv)
     const fs::path scratch = testing::scratchRoot() / "metadata_restore_controller_test";
     fs::remove_all(scratch);
     fs::create_directories(scratch);
+    testing::freshSeabassHome();
     testing::sandboxSeabassHome(scratch / "home");
     testing::sandboxSettings(scratch / "config");
     QSettings::setDefaultFormat(QSettings::IniFormat);

@@ -189,6 +189,24 @@ inline std::filesystem::path scratchRoot()
 // ctest has already sandboxed it, so a test run by hand can never write
 // into the real ~/Seabass. Read every call by seabass_paths, so this
 // takes effect immediately.
+// An empty SEABASS_HOME for this process, where ctest gave one (<build>/test-home/<test>, emptied once per ctest
+// session by the seabass_test_home_reset fixture): a second run in the same session found what the first left
+// (stick-trouble-history.tsv made stick_write_errors_test see a worn stick; the metadata store of the first run
+// filled the second's). For the tests that need to start from nothing and seed it themselves; not for a binary
+// that seeds before it sandboxes (qml_test_main). A home someone gave by hand (not under test-home) is not ours
+// to empty.
+inline void freshSeabassHome()
+{
+    if (const char *given = std::getenv("SEABASS_HOME"); given != nullptr) {
+        const std::filesystem::path home(given);
+        if (home.parent_path().filename() == "test-home") {
+            std::error_code ec;
+            std::filesystem::remove_all(home, ec);
+            std::filesystem::create_directories(home, ec);
+        }
+    }
+}
+
 inline void sandboxSeabassHome(const std::filesystem::path &home)
 {
     if (std::getenv("SEABASS_HOME") != nullptr) {
