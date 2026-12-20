@@ -219,7 +219,7 @@ bool nodesBelow(const std::vector<Node> &tree, const std::string &path)
 
 // Whether a playlist spelling `path` in Engine's library at
 // `engineLibraryPath` has playlists below it. Engine's delete takes those
-// along (deleteEnginePlaylist). By the reader's tree, as nodesBelow.
+// along (deleteEnginePlaylistById). By the reader's tree, as nodesBelow.
 bool enginePlaylistsBelow(const std::string &engineLibraryPath, const std::string &path)
 {
     const auto playlists = infrastructure::engine::listEnginePlaylists(engineLibraryPath);
@@ -3442,7 +3442,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
                                      infrastructure::engine::enginePlaylistCountAtPath(root, enginePlan.renamed), false,
                                      false);
             if (enginePlan.write) {
-                // What renameEnginePlaylist would throw on while writing:
+                // What renameEnginePlaylistById would throw on while writing:
                 // said now, before anything is written (#331).
                 if (const std::string why = infrastructure::engine::engineRenameRefusalById(root, engineIds.front(), enginePlan.renamedTitles);
                     !why.empty()) {
@@ -3452,7 +3452,7 @@ ChangeOutcome RenamePlaylistChange::apply(SaveContext &ctx)
             }
             if (enginePlan.write) {
                 // Engine files a smart playlist by its parent's path, which
-                // renameEnginePlaylist does not follow: renamed, they would
+                // renameEnginePlaylistById does not follow: renamed, they would
                 // point at a path that is gone.
                 if (const int smart = infrastructure::engine::engineSmartlistsFiledUnder(root, engineIds.front()); smart > 0) {
                     refused.push_back(smart == 1 ? std::string("Engine DJ files a smart playlist under it, which would "

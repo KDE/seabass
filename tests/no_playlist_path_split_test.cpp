@@ -46,12 +46,11 @@ struct Hit
     std::string text;
 };
 
-// Hits per file that existed before the test. Never add an entry or raise
-// a number; lower it when the test asks for it.
+// Hits per file that existed before the test: none are left (#324). Never
+// add an entry.
 const std::map<std::string, int> &allowlist()
 {
-    static const std::map<std::string, int> all = {
-    };
+    static const std::map<std::string, int> all = {};
     return all;
 }
 
