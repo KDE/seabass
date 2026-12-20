@@ -142,6 +142,20 @@ int main()
         if (!threw && !backedUp(first)) {
             ++pulledMidBackup;
         }
+        // A first run that says it backed the stick up must hold what the stick held (a pull that cut a read
+        // short must not have been reported as done).
+        if (!threw && backedUp(first)) {
+            fs::remove_all(target);
+            fs::create_directories(target);
+            RestoreOptions check;
+            check.archivePath = archive;
+            check.targetRoot = target;
+            const RestoreSummary checked = RestoreStickBackup::execute(check);
+            if (checked.status != RestoreSummary::Status::Restored || filesUnder(target) != original) {
+                ++problems;
+                std::cerr << "pull at report " << pullAt << ": the first backup said it was done, and its archive does not hold the stick's files\n";
+            }
+        }
         // The stick is back: the same backup asked again finishes, and the archive is the stick's.
         BackupStickOutcome again;
         try {

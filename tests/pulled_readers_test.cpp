@@ -7,11 +7,12 @@
 // A page that opens a library reads it from the stick; a stick that was pulled has no folder any more. Each
 // reader of a stick's library (rekordbox's export.pdb, Device Library Plus, Engine's m.db) is run on a stick
 // that reads whole, and then on the same stick with its folder renamed away: it must return within seconds,
-// with an error that names what went wrong or nothing at all, never wait, and never find the library of the
+// with an error that names what went wrong, never an empty library, never wait, and never find the library of the
 // stick that is not there. Run on a thread of its own, so a reader that never comes back fails the test
 // instead of ending it.
 
 #include <cassert>
+#include <cstdlib>
 #include <chrono>
 #include <exception>
 #include <filesystem>
@@ -64,11 +65,10 @@ Reading timed(Read read)
         return made;
     });
     if (future.wait_for(std::chrono::seconds(10)) != std::future_status::ready) {
-        reading.returned = false;
-        // A reader that never comes back is left to finish on its own: the test goes on to fail.
-        static std::future<Reading> stuck;
-        stuck = std::move(future);
-        return reading;
+        // A reader that never comes back cannot be waited for (the state of an async future blocks the thread
+        // that drops it): the test says so and ends at once, so a second one cannot make it hang.
+        std::cerr << "FAIL: a reader did not come back in ten seconds\n";
+        std::_Exit(1);
     }
     reading = future.get();
     reading.milliseconds =
@@ -122,7 +122,11 @@ int main()
             ++problems;
             std::cerr << reader.name << ": found " << gone.tracks << " tracks on a stick that is gone\n";
         }
-        if (gone.threw && gone.why.empty()) {
+        // The contract: a stick that is gone is told, not read as an empty library.
+        if (!gone.threw) {
+            ++problems;
+            std::cerr << reader.name << ": read a stick that is gone as an empty library, with no error\n";
+        } else if (gone.why.empty()) {
             ++problems;
             std::cerr << reader.name << ": threw with no word of why\n";
         }
@@ -140,6 +144,6 @@ int main()
     }
     fs::rename(away, stick, ec);
     assert(problems == 0 && "a reader of a library whose stick is gone returns at once, calmly, and finds nothing");
-    std::cout << "pulled_readers: the readers of a gone stick return at once with an error or nothing\n";
+    std::cout << "pulled_readers: the readers of a gone stick return at once with an error\n";
     return 0;
 }
