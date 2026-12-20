@@ -1031,7 +1031,7 @@ Canvas {
             && (noWaveformYet || root.hoveredDamageText.length > 0 || explainMissing || explainLength
                 || root.hoveredCueText.length > 0)
         readonly property string toolTipText: noWaveformYet
-            ? "No waveform yet: " + FormatLabels.engineDjOs + " generates this the first time the track is loaded on the hardware."
+            ? qsTr("No waveform yet: %1 generates this the first time the track is loaded on the hardware.").arg(FormatLabels.engineDjOs)
             // Both a damage mark and a cue under the pointer: the damage
             // sentence wins over the cue's own words.
             : (root.hoveredDamageText.length > 0 ? root.hoveredDamageText

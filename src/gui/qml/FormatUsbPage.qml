@@ -637,8 +637,8 @@ Page {
                         wrapMode: Text.WordWrap
                         color: Theme.textMuted
                         font.pointSize: Theme.fontSmall
-                        text: "CDJ-3000(X), OPUS-QUAD, XDJ-XZ/RX3/AZ/AN, OMNIS-DUO, Denon Prime & "
-                            + FormatLabels.engineDjOs + " (2022 or newer). Older players won't read it at all."
+                        text: qsTr("CDJ-3000(X), OPUS-QUAD, XDJ-XZ/RX3/AZ/AN, OMNIS-DUO, Denon Prime & "
+                            + "%1 (2022 or newer). Older players won't read it at all.").arg(FormatLabels.engineDjOs)
                     }
 
                     Label {

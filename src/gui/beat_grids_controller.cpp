@@ -175,7 +175,7 @@ BeatGridTrackListModel::State BeatGridTrackListModel::stateOf(const Row &row)
         return {QStringLiteral("Lists differ"), QStringLiteral("warn"), row.note};
     }
     if (!row.matched) {
-        return {QStringLiteral("Not in Engine"), QStringLiteral("muted"), row.note};
+        return {QStringLiteral("Not in %1").arg(productName(domain::product_names::kEngineDj)), QStringLiteral("muted"), row.note};
     }
     if (row.pending) {
         return {};

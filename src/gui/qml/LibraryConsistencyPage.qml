@@ -147,8 +147,8 @@ HealthCheckPage {
         destructive: true
         title: "Stage deleting this orphaned entry?"
         headline: "No copy of this track was found anywhere else in this catalog. It's really gone."
-        detailText: "Backed up first, but there's nothing to restore it from besides re-adding the track "
-            + "via " + FormatLabels.rekordbox + " or " + FormatLabels.engineDjDesktop + " and re-exporting."
+        detailText: qsTr("Backed up first, but there's nothing to restore it from besides re-adding the track "
+            + "via %1 or %2 and re-exporting.").arg(FormatLabels.rekordbox).arg(FormatLabels.engineDjDesktop)
         acceptText: "Stage Deletion"
         onAccepted: if (pendingIndex >= 0) consistencyController?.deleteOrphan(pendingIndex)
     }
@@ -458,10 +458,10 @@ HealthCheckPage {
                                     + "them manually.";
                             }
                             return issueDelegate.format === "onelibrary"
-                                ? "No copy found anywhere in OneLibrary. Re-add via " + FormatLabels.rekordbox
-                                  + " or " + FormatLabels.engineDjDesktop + ", or delete this orphaned entry."
-                                : "No copy found anywhere in this catalog. Re-add the track via "
-                                  + (issueDelegate.format === "engine" ? FormatLabels.engineDjDesktop : FormatLabels.rekordbox) + ".";
+                                ? qsTr("No copy found anywhere in OneLibrary. Re-add via %1 or %2, or delete this orphaned entry.")
+                                    .arg(FormatLabels.rekordbox).arg(FormatLabels.engineDjDesktop)
+                                : qsTr("No copy found anywhere in this catalog. Re-add the track via %1.")
+                                    .arg(issueDelegate.format === "engine" ? FormatLabels.engineDjDesktop : FormatLabels.rekordbox);
                             }
                         }
                     }

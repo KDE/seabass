@@ -74,9 +74,9 @@ T.ComboBox {
             value: "rekordbox",
             label: FormatLabels.label("rekordbox"),
             selectable: root.hasRekordbox,
-            tooltip: "Pioneer's classic per-stick export, read directly by CDJs "
-                + "and XDJs. The older of the two " + FormatLabels.rekordbox + " catalogs, and every "
-                + FormatLabels.rekordbox + " export has it."
+            tooltip: qsTr("Pioneer's classic per-stick export, read directly by CDJs "
+                + "and XDJs. The older of the two %1 catalogs, and every "
+                + "%1 export has it.").arg(FormatLabels.rekordbox)
         },
         {
             value: "onelibrary",
@@ -94,15 +94,15 @@ T.ComboBox {
 
     function oneLibraryTooltip() {
         if (!root.hasOneLibrary) {
-            return "Not present on this export: OneLibrary only exists on "
-                + "newer " + FormatLabels.rekordbox + " exports.";
+            return qsTr("Not present on this export: OneLibrary only exists on "
+                + "newer %1 exports.").arg(FormatLabels.rekordbox);
         }
         if (!root.oneLibrarySupported && root.oneLibraryUnsupportedReason.length > 0) {
             return root.oneLibraryUnsupportedReason;
         }
-        return "Pioneer's newer catalog, written by " + FormatLabels.rekordbox + " 7. Mirrors "
+        return qsTr("Pioneer's newer catalog, written by %1 7. Mirrors "
             + "DeviceLibrary's tracks in a richer schema, and you can add "
-            + "cues to it directly.";
+            + "cues to it directly.").arg(FormatLabels.rekordbox);
     }
 
     model: entries

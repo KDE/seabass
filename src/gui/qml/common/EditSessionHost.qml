@@ -665,7 +665,7 @@ Item {
         switch (owner) {
         case "settings": return "Device Profile";
         case "sync": return "Sync Cue Points";
-        case "rekordbox-export-sync": return "Sync after " + FormatLabels.rekordbox + " Export";
+        case "rekordbox-export-sync": return qsTr("Sync after %1 Export").arg(FormatLabels.rekordbox);
         case "beat-grids": return "Beat Grids & Waveforms";
         case "library-health": return "Library Health";
         case "cleanup": return "Clean Up Duplicates";

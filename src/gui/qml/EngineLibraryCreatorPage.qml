@@ -185,7 +185,7 @@ Page {
                         // A screen reader ticks it as a click does (see SeabassCheckBox).
                         Accessible.onToggleAction: click()
                         Accessible.onPressAction: click()
-                        text: FormatLabels.engineDjOs + " 1.x (MCX8000, units never updated)"
+                        text: qsTr("%1 1.x (MCX8000, units never updated)").arg(FormatLabels.engineDjOs)
                         ButtonGroup.group: schemaGroup
                         checked: root.schemaGeneration === 0
                         onToggled: if (checked) root.schemaGeneration = 0
@@ -194,7 +194,7 @@ Page {
                         // A screen reader ticks it as a click does (see SeabassCheckBox).
                         Accessible.onToggleAction: click()
                         Accessible.onPressAction: click()
-                        text: FormatLabels.engineDjOs + " 2.x (hardware not updated since 2023)"
+                        text: qsTr("%1 2.x (hardware not updated since 2023)").arg(FormatLabels.engineDjOs)
                         ButtonGroup.group: schemaGroup
                         checked: root.schemaGeneration === 1
                         onToggled: if (checked) root.schemaGeneration = 1
@@ -203,7 +203,7 @@ Page {
                         // A screen reader ticks it as a click does (see SeabassCheckBox).
                         Accessible.onToggleAction: click()
                         Accessible.onPressAction: click()
-                        text: FormatLabels.engineDjOs + " 3.x and newer (all current hardware, " + FormatLabels.engineDj + " 3.0 and later)"
+                        text: qsTr("%1 3.x and newer (all current hardware, %2 3.0 and later)").arg(FormatLabels.engineDjOs).arg(FormatLabels.engineDj)
                         ButtonGroup.group: schemaGroup
                         checked: root.schemaGeneration === 2
                         onToggled: if (checked) root.schemaGeneration = 2

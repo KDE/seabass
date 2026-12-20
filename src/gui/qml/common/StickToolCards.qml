@@ -492,7 +492,7 @@ Item {
                 cardTitle: "Device Profile"
                 readOnly: root.lockedByOther
                 onReadOnlyClicked: root.explainLockRequested(root.libraryId)
-                cardSubtitle: "View this stick's saved " + FormatLabels.rekordbox + " player settings"
+                cardSubtitle: qsTr("View this stick's saved %1 player settings").arg(FormatLabels.rekordbox)
                 cardIcon: "view-media-equalizer"
                 visible: root.group === "explore" && root.showDeviceProfile
                 enabled: root.hasRekordbox
@@ -548,13 +548,13 @@ Item {
                 Layout.preferredWidth: grid.cellWidth
                 Layout.maximumWidth: grid.cellWidth
                 Layout.fillHeight: true
-                cardTitle: "Sync after " + FormatLabels.rekordbox + " Export"
+                cardTitle: qsTr("Sync after %1 Export").arg(FormatLabels.rekordbox)
                 readOnly: root.lockedByOther || root.stickNotWritable
                 readOnlyReason: root.writeBlockNote
                 readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
-                cardSubtitle: "Bring the " + FormatLabels.engineDjLibrary + " in line with the latest changes after a "
-                    + FormatLabels.rekordbox + " export"
+                cardSubtitle: qsTr("Bring the %1 in line with the latest changes after a %2 export")
+                    .arg(FormatLabels.engineDjLibrary).arg(FormatLabels.rekordbox)
                 cardIcon: "document-import"
                 visible: root.group === "sync" && root.showRekordboxExportSync
                 onClicked: root.rekordboxExportSyncRequested(root.label, root.rekordboxPath, root.enginePath)
@@ -630,7 +630,7 @@ Item {
                 readOnlyReason: root.writeBlockNote
                 readOnlyMarked: root.writeBlockMarked
                 onReadOnlyClicked: root.explainWriteBlock()
-                cardSubtitle: "Build a new " + FormatLabels.engineDjLibrary + " from this stick's DeviceLibrary export"
+                cardSubtitle: qsTr("Build a new %1 from this stick's DeviceLibrary export").arg(FormatLabels.engineDjLibrary)
                 cardIcon: "server-database"
                 // Graduated 2026-11-19 (docs/experimental-features.md).
                 visible: root.group === "sync" && root.showCreateEngine

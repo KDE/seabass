@@ -379,8 +379,8 @@ std::multiset<std::string> expectedProposal()
         "put into T73 Renamed: " + b04 + " after " + b03,
         "put into T73 Renamed: " + b12 + " after " + b04,
         // Ratings and comments to Engine (2)
-        "rating to Engine " + b01 + ": 4",
-        "comment to Engine " + b01 + ": \"T73 comment\"",
+        "rating to Engine DJ " + b01 + ": 4",
+        "comment to Engine DJ " + b01 + ": \"T73 comment\"",
     };
     std::multiset<std::string> ticked;
     for (const auto &row : out) {
@@ -4013,7 +4013,7 @@ void testReusedInRenamedFolder()
         "[x] put into T73 Fresh: " + b07->pathKey + " after (first)",
     };
     for (const auto &track : record->tracks) {
-        want.insert("[x] rating to Engine " + track.pathKey + ": " + std::to_string(track.rating == 5 ? 3 : 5));
+        want.insert("[x] rating to Engine DJ " + track.pathKey + ": " + std::to_string(track.rating == 5 ? 3 : 5));
     }
     assert(record->tracks.size() >= 11 && "with the four playlist rows, 15 Engine changes");
     assert(sameList(want, got));

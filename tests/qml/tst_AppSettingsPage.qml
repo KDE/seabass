@@ -209,7 +209,7 @@ TestCase {
         verify(line.text.indexOf("Sync after rekordbox Export") === 0, line.text);
         // Exactly the workflows that honour the switches.
         verify(line.text.indexOf("Sync Cue Points the tracks whose cues it copies to Engine DJ") > 0, line.text);
-        verify(line.text.indexOf("Create Engine DJ library every track it creates") > 0, line.text);
+        verify(line.text.indexOf("Create Engine Library every track it creates") > 0, line.text);
         verify(line.text.indexOf("kept on the stick first") > 0, line.text);
         verify(line.text.indexOf("Beat Grids & Waveforms page") > 0, line.text);
         for (const text of [grids.text, waveforms.text, line.text]) {

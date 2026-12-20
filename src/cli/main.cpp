@@ -1974,8 +1974,8 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
         Console::warn("Cues differ on both sides for " + std::to_string(hotCueChoices.size())
                       + " track(s) in a way sync cannot settle. Not changed: choose a side in the Seabass app's Sync page.");
         for (const auto &choice : hotCueChoices) {
-            Console::info("  \"" + choice.sourceA.filename + "\": " + choice.sourceA.format + " "
-                          + describeCues(choice.sourceA.cues) + "  vs  " + choice.sourceB.format + " "
+            Console::info("  \"" + choice.sourceA.filename + "\": " + seabass::domain::catalogDisplayName(choice.sourceA.format) + " "
+                          + describeCues(choice.sourceA.cues) + "  vs  " + seabass::domain::catalogDisplayName(choice.sourceB.format) + " "
                           + describeCues(choice.sourceB.cues));
             Console::info("  why: " + choice.reasonText);
             const std::string leftOut = seabass::domain::describeCuesLeftOut(choice.cuesLeftOut, choice.reasonText);
@@ -1990,8 +1990,8 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
                       + " track(s). Not changed: choose a side in the Seabass app's Sync page.");
         for (const auto &conflict : sourceConflicts) {
             Console::info("  \"" + conflict.target.filename + "\" (" + conflict.target.format + "): "
-                          + conflict.sourceA.format + " " + describeCues(conflict.cuesFromA) + "  vs  "
-                          + conflict.sourceB.format + " " + describeCues(conflict.cuesFromB));
+                          + seabass::domain::catalogDisplayName(conflict.sourceA.format) + " " + describeCues(conflict.cuesFromA) + "  vs  "
+                          + seabass::domain::catalogDisplayName(conflict.sourceB.format) + " " + describeCues(conflict.cuesFromB));
             Console::info("  why: " + conflict.reasonText);
         }
     }
@@ -2017,7 +2017,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
     }
     if (!withLeftOut.empty()) {
         Console::info("");
-        Console::info("Engine's eight pads are full for " + std::to_string(withLeftOut.size()) + " track(s):");
+        Console::info(seabass::domain::catalogDisplayName("engine") + "'s eight pads are full for " + std::to_string(withLeftOut.size()) + " track(s):");
         for (const auto *plan : withLeftOut) {
             const auto &named = plan->match.trackA.format == "engine" ? plan->match.trackB : plan->match.trackA;
             Console::info("  \"" + named.filename + "\": " + seabass::domain::describeCuesLeftOut(plan->cuesLeftOut));
@@ -2043,7 +2043,7 @@ int runSyncCommand(bool wantRekordbox, bool wantEngine, const std::optional<std:
 
     if (!toEngine.empty()) {
         Console::info("");
-        Console::info("Would copy cues to Engine for " + std::to_string(toEngine.size()) + " track(s):");
+        Console::info("Would copy cues to " + seabass::domain::catalogDisplayName("engine") + " for " + std::to_string(toEngine.size()) + " track(s):");
         for (const auto *plan : toEngine) {
             bool conflict = plan->kind == SyncPlan::Kind::Conflict;
             Console::info("  \"" + targetOf(*plan)->filename + "\": " + describeCues(seabass::domain::copiedCuesOf(*plan)) +

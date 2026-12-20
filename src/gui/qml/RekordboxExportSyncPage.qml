@@ -137,32 +137,32 @@ Page {
     readonly property var sectionTitles: ({
         conflicts: "Conflicts",
         playlists: "Playlists to create, rename or delete",
-        tracksToAdd: "Tracks to add to " + FormatLabels.label("engine"),
-        tracksToRemove: "Tracks to remove from " + FormatLabels.label("engine"),
+        tracksToAdd: qsTr("Tracks to add to %1").arg(FormatLabels.label("engine")),
+        tracksToRemove: qsTr("Tracks to remove from %1").arg(FormatLabels.label("engine")),
         membership: "Playlist membership",
-        metadataToEngine: "Ratings and comments to " + FormatLabels.label("engine"),
-        cuesToEngine: "Cues to " + FormatLabels.label("engine"),
+        metadataToEngine: qsTr("Ratings and comments to %1").arg(FormatLabels.label("engine")),
+        cuesToEngine: qsTr("Cues to %1").arg(FormatLabels.label("engine")),
         restoresToRekordbox: "Cues and ratings back onto rekordbox",
-        engineOwnKept: FormatLabels.label("engine") + "'s own, kept",
-        engineOnlyPlaylists: "Playlists only " + FormatLabels.label("engine") + " has",
+        engineOwnKept: qsTr("%1's own, kept").arg(FormatLabels.label("engine")),
+        engineOnlyPlaylists: qsTr("Playlists only %1 has").arg(FormatLabels.label("engine")),
         notAdded: "Not added",
     })
     readonly property var sectionNotes: ({
         restoresToRekordbox: "What the export dropped that Seabass had written",
-        engineOwnKept: FormatLabels.label("engine") + "'s own changes. Nothing here is written; Sync Cue Points syncs them back to rekordbox.",
-        engineOnlyPlaylists: FormatLabels.rekordbox + " has no playlist of this name; nothing is written, and nothing is removed",
-        notAdded: FormatLabels.rekordbox + " lists these, but they cannot be added; nothing is written",
+        engineOwnKept: qsTr("%1's own changes. Nothing here is written; Sync Cue Points syncs them back to %2.").arg(FormatLabels.label("engine")).arg(FormatLabels.rekordbox),
+        engineOnlyPlaylists: qsTr("%1 has no playlist of this name; nothing is written, and nothing is removed").arg(FormatLabels.rekordbox),
+        notAdded: qsTr("%1 lists these, but they cannot be added; nothing is written").arg(FormatLabels.rekordbox),
     })
     // What picking a side means, in two sentences: the conflicts' help
     // and the buttons that answer all of them. Each row's buttons say
     // what that answer writes (EngineUpdateConflict's labels).
-    readonly property string conflictExplanation: FormatLabels.rekordbox + "'s side makes "
-        + FormatLabels.label("engine") + " match what " + FormatLabels.rekordbox + " has now, "
-        + "for example by removing a track " + FormatLabels.rekordbox + " no longer lists. "
-        + FormatLabels.label("engine") + "'s side keeps what " + FormatLabels.label("engine") + " has, and "
-        + "for some cues and ratings puts " + FormatLabels.label("engine") + "'s version back onto "
-        + FormatLabels.rekordbox + ", or for a playlist " + FormatLabels.rekordbox + " may "
-        + "have renamed adds " + FormatLabels.rekordbox + "'s beside " + FormatLabels.label("engine") + "'s."
+    readonly property string conflictExplanation: qsTr("%1's side makes "
+        + "%2 match what %1 has now, "
+        + "for example by removing a track %1 no longer lists. "
+        + "%2's side keeps what %2 has, and "
+        + "for some cues and ratings puts %2's version back onto "
+        + "%1, or for a playlist %1 may "
+        + "have renamed adds %1's beside %2's.").arg(FormatLabels.rekordbox).arg(FormatLabels.label("engine"))
 
     // The sections folded shut, by name, so a fold holds while the list is
     // analysed again after a save; for this page only, never stored. Its
@@ -434,7 +434,7 @@ Page {
                     objectName: "breadcrumb"
                     stack: root.StackView.view
                     stickLabel: root.stickLabel
-                    title: "Sync after " + FormatLabels.rekordbox + " Export"
+                    title: qsTr("Sync after %1 Export").arg(FormatLabels.rekordbox)
                     backEnabled: !root.controller.writing
                     onHomeRequested: editHost.requestLeave(() => root.StackView.view.pop(null))
                     onBackRequested: editHost.requestLeave(() => root.StackView.view.pop())
@@ -473,8 +473,8 @@ Page {
                             ? "This stick is in sync: Engine already matches its rekordbox library."
                             : root.controller.proposalEmpty
                             ? "Engine already matches this stick's rekordbox library."
-                            : FormatLabels.rekordbox + " has changed the library on this stick. This page brings everything back "
-                              + "in step with " + FormatLabels.label("engine") + "."
+                            : qsTr("%1 has changed the library on this stick. This page brings everything back "
+                              + "in step with %2.").arg(FormatLabels.rekordbox).arg(FormatLabels.label("engine"))
                     }
 
                     Label {
@@ -983,7 +983,7 @@ Page {
                             visible: sectionHeader.conflicts
                             Layout.leftMargin: Theme.rowSpacing
                             Layout.alignment: Qt.AlignVCenter
-                            text: FormatLabels.rekordbox + "'s side for all"
+                            text: qsTr("%1's side for all").arg(FormatLabels.rekordbox)
                             enabled: root.idle
                             ToolTip.visible: hovered
                             // Named, so a test can read what the tip says.
@@ -997,10 +997,10 @@ Page {
                             visible: sectionHeader.conflicts
                             Layout.leftMargin: Theme.tightSpacing
                             Layout.alignment: Qt.AlignVCenter
-                            text: FormatLabels.label("engine") + "'s side for all"
+                            text: qsTr("%1's side for all").arg(FormatLabels.label("engine"))
                             enabled: root.idle
                             ToolTip.visible: hovered
-                            readonly property string toolTipText: "Answer every conflict with " + FormatLabels.label("engine") + "'s side. "
+                            readonly property string toolTipText: qsTr("Answer every conflict with %1's side. ").arg(FormatLabels.label("engine"))
                                 + root.conflictExplanation
                             ToolTip.text: toolTipText
                             onClicked: root.controller.resolveAllConflicts(false)
@@ -1312,7 +1312,7 @@ Page {
                                         highlighted: row.resolvedSide === "engine"
                                         enabled: root.idle
                                         ToolTip.visible: hovered
-                                        ToolTip.text: "Keep " + FormatLabels.label("engine") + "'s side"
+                                        ToolTip.text: qsTr("Keep %1's side").arg(FormatLabels.label("engine"))
                                         onClicked: root.controller.resolveConflict(row.modelRow, false)
                                     }
                                     Label {
@@ -1321,7 +1321,7 @@ Page {
                                         Layout.leftMargin: Theme.rowSpacing
                                         color: Theme.good
                                         font.pointSize: Theme.fontSmall
-                                        text: row.resolvedSide === "rekordbox" ? FormatLabels.rekordbox + "'s side chosen" : FormatLabels.label("engine") + "'s side chosen"
+                                        text: row.resolvedSide === "rekordbox" ? qsTr("%1's side chosen").arg(FormatLabels.rekordbox) : qsTr("%1's side chosen").arg(FormatLabels.label("engine"))
                                     }
                                     ToolButton {
                                         objectName: "undoChoiceButton"

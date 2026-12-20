@@ -64,11 +64,11 @@ PreferencesCategory {
                 summaryText: "Two tracks that agree on artist and title are treated as the same "
                     + "recording when their stored lengths are this close."
                 explanationText:
-                    "## Why it is not zero\n\n"
-                    + FormatLabels.rekordbox + " and " + FormatLabels.engineDj + " record slightly different lengths for one and the same "
+                    qsTr("## Why it is not zero\n\n"
+                    + "%1 and %2 record slightly different lengths for one and the same "
                     + "file, and a length read from a file's tags differs again from one its DJ "
                     + "software computed. Two seconds absorbs that without letting a radio edit pass "
-                    + "for an extended mix.\n\n"
+                    + "for an extended mix.\n\n").arg(FormatLabels.rekordbox).arg(FormatLabels.engineDj)
                     + "## What it affects\n\n"
                     + "- Which copies Clean Up Duplicates groups together\n"
                     + "- Which tracks share their cue points when cues are consolidated\n"
@@ -268,14 +268,14 @@ PreferencesCategory {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             color: Theme.textMuted
-            text: "Sync after " + FormatLabels.rekordbox + " Export then also gives the tracks it adds to "
-                + FormatLabels.label("engine") + " or updates there "
-                + "rekordbox's analysis, Sync Cue Points the tracks whose cues it copies to " + FormatLabels.label("engine")
-                + ", and Create " + FormatLabels.engineDjLibrary + " every track it creates. "
-                + FormatLabels.label("engine") + "'s own analysis of a track is kept on the stick "
+            text: qsTr("Sync after %1 Export then also gives the tracks it adds to "
+                + "%2 or updates there "
+                + "%1's analysis, Sync Cue Points the tracks whose cues it copies to %2"
+                + ", and Create Engine Library every track it creates. "
+                + "%2's own analysis of a track is kept on the stick "
                 + "first and can be put back on the Beat Grids & Waveforms page. A beat grid locked or moved "
                 + "on the player is left alone, and a track the player has not analysed yet, a new one "
-                + "included, is only completed with both on."
+                + "included, is only completed with both on.").arg(FormatLabels.rekordbox).arg(FormatLabels.label("engine"))
         }
     }
 }

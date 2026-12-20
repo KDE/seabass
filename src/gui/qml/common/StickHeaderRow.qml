@@ -362,17 +362,19 @@ Rectangle {
                             StatusBadge {
                                 objectName: "syncNeededBadge"
                                 visible: root.mounted && (root.engineUpdate !== "" || root.syncNeeded)
-                                label: root.libraryNeedsSync ? FormatLabels.label("engine") + " needs syncing" : "Sync Needed"
+                                label: root.libraryNeedsSync ? qsTr("%1 needs syncing").arg(FormatLabels.label("engine")) : "Sync Needed"
                                 badgeColor: Theme.warnIcon
                                 clickable: true
                                 tooltipText: root.libraryNeedsSync
-                                    ? FormatLabels.rekordbox + " changed tracks, playlists or ratings since Seabass last recorded "
-                                      + "this stick, and " + FormatLabels.label("engine") + " has not caught up. Click to open Sync after "
-                                      + FormatLabels.rekordbox + " Export, which brings " + FormatLabels.label("engine") + " in line."
-                                    : FormatLabels.rekordbox + " exported since " + FormatLabels.label("engine") + " last caught up, so cue points may differ "
+                                    ? qsTr("%1 changed tracks, playlists or ratings since Seabass last recorded "
+                                      + "this stick, and %2 has not caught up. Click to open Sync after "
+                                      + "%1 Export, which brings %2 in line.")
+                                        .arg(FormatLabels.rekordbox).arg(FormatLabels.label("engine"))
+                                    : qsTr("%1 exported since %2 last caught up, so cue points may differ "
                                       + "and the player may offer an import that replaces the "
-                                      + FormatLabels.label("engine") + " side. Click "
-                                      + "to open Sync Cue Points, where a save settles it."
+                                      + "%2 side. Click "
+                                      + "to open Sync Cue Points, where a save settles it.")
+                                        .arg(FormatLabels.rekordbox).arg(FormatLabels.label("engine"))
                                 onClicked: {
                                     const rekordboxPath = root.hasRow ? String(root.row.rekordboxPath || "") : "";
                                     const enginePath = root.hasRow ? String(root.row.enginePath || "") : "";
@@ -511,7 +513,7 @@ Rectangle {
             wrapMode: Text.WordWrap
             color: Theme.textMuted
             text: root.mounted
-                ? "No DeviceLibrary or " + FormatLabels.engineDjLibrary + " detected on this stick. "
+                ? qsTr("No DeviceLibrary or %1 detected on this stick. ").arg(FormatLabels.engineDjLibrary)
                   + (root.cloneSource !== null && root.cloneSource !== undefined
                      ? root.cloneSource.detail + " "
                      : "")
